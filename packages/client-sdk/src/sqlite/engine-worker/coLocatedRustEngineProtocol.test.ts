@@ -349,6 +349,30 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         params: { containerId: "c1" },
         slice: "explorer",
       },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 120,
+        initialCrawl: false,
+        method: "syncStart",
+      },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 121,
+        method: "syncStart",
+        session: {
+          issuedAtMs: 1_700_000_000_000,
+          token: "tok-1",
+          userId: "u1",
+        },
+      },
     ];
     for (const sample of validExtra) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -359,6 +383,26 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       readonly method: string;
       [k: string]: unknown;
     }> = [
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 200,
+        method: "syncStart",
+        session: { token: "", userId: "u1" },
+      },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 221,
+        method: "syncStart",
+        session: "not-an-object",
+      },
       { containerId: "", id: 201, method: "getContainer" },
       { id: 202, method: "listChildContainers" },
       { id: 203, ids: [""], method: "deleteContainers" },

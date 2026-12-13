@@ -422,4 +422,65 @@ fn remote_auth_device_pairing_full_round_trip_root_and_enrolled_device_approvers
             actor: json!({ "kind": "enrolledDevice" }),
         },
     );
+
+    // 3) Verify deviceStateRead tracks headKeyEpoch + active epoch KEM key across rotation.
+    assert_device_state_read_tracks_key_epoch_rotation(
+        &root_host,
+        &mut root_state,
+        &mut server,
+        (
+            &root_verify_b64,
+            &encode_canonical_base64(&sign_key),
+            &root_encap_b64,
+            &encode_canonical_base64(&decap_key),
+        ),
+    );
+}
+
+fn assert_device_state_read_tracks_key_epoch_rotation(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    keys: (&str, &str, &str, &str),
+) {
+    let (v_b64, s_b64, e_b64, d_b64) = keys;
+    let read_req = json!({
+        "operation": "deviceStateRead", "userId": TEST_USER_ID,
+        "rootSigningPublicKeyBase64": v_b64, "rootRecoveryPublicKeyBase64": e_b64,
+    });
+    let r1 = call_ok(host, state, "remoteAuthWorkflow", &read_req);
+    let d1 = drive_workflow(host, state, server, r1)["lastWorkflowResult"]["data"].clone();
+    assert_eq!(d1["present"], true);
+    assert_eq!(d1["headKeyEpoch"], 1);
+    let ep1_pk = d1["headUserEncryptionPublicKey"].as_str().unwrap();
+    let ep1_fp = d1["headUserEncryptionKeyFingerprint"].as_str().unwrap();
+    assert_ne!(ep1_pk, "");
+    assert_eq!(ep1_fp.len(), 64);
+
+    let rot = call_ok(
+        host,
+        state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "rotateDeviceKeyEpoch", "userId": TEST_USER_ID,
+            "rootSigningPublicKeyBase64": v_b64, "rootRecoveryPublicKeyBase64": e_b64,
+            "actor": {
+                "kind": "root", "signingPublicKeyBase64": v_b64, "signingSecretKeyBase64": s_b64,
+                "recoveryPublicKeyBase64": e_b64, "recoverySecretKeyBase64": d_b64,
+            },
+        }),
+    );
+    assert_eq!(
+        drive_workflow(host, state, server, rot)["lastWorkflowResult"]["data"]["keyEpoch"],
+        2
+    );
+
+    let r2 = call_ok(host, state, "remoteAuthWorkflow", &read_req);
+    let d2 = drive_workflow(host, state, server, r2)["lastWorkflowResult"]["data"].clone();
+    assert_eq!(d2["headKeyEpoch"], 2);
+    assert_ne!(d2["headUserEncryptionPublicKey"].as_str().unwrap(), ep1_pk);
+    assert_ne!(
+        d2["headUserEncryptionKeyFingerprint"].as_str().unwrap(),
+        ep1_fp
+    );
 }

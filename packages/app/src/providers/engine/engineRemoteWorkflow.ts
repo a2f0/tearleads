@@ -68,7 +68,7 @@ function raceWithAbort<T>(
   });
 }
 
-function enqueueClientWorkflow<T>(
+export function enqueueClientWorkflow<T>(
   client: EngineClient,
   work: () => Promise<T>,
   signal?: AbortSignal | undefined,
@@ -251,7 +251,7 @@ async function runSingleWorkflowAttempt<
   });
 }
 
-async function dispatchAndAwaitWorkflowResult<
+export async function dispatchAndAwaitWorkflowResult<
   TResult extends EngineWasmSyncWorkflowResult,
 >(input: {
   readonly claimToken?: string | undefined;
@@ -291,7 +291,7 @@ type EngineRemoteWorkflowResult = Extract<
   { readonly kind: EngineWasmRemoteWorkflowKind }
 >;
 
-async function runTypedRemoteWorkflow(
+export async function runTypedRemoteWorkflow(
   client: EngineClient,
   kind: EngineWasmRemoteWorkflowKind,
   command: EngineClientCommand,

@@ -4,25 +4,18 @@ import {
 } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import { useMemo } from "react";
 import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
-import {
-  type RuntimeSnapshot,
-  useTearleads,
-} from "../../../providers/sdk/TearleadsProvider";
+import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
 import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
+import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
 
 export function useFavoritesContainerContext(appData: RuntimeSnapshot) {
-  const tearleads = useTearleads();
   const { isEnabled } = useAppFeatureFlags();
-  const scopeKey = appData.state.domainScope;
 
-  const containerStore = useMemo(
-    () => tearleads.deviceFirst.open().containerStore,
-    [scopeKey, tearleads],
-  );
+  const { containerStore } = useOptionalDeviceFirstContainerContents();
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
   const isPersonalOrganization = appData.auth.isAuthenticated
     ? appData.auth.organizationId !== null &&

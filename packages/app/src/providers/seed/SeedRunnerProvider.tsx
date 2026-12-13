@@ -12,6 +12,7 @@ import {
   useRef,
 } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useLog } from "../logging/LogProvider";
 import { useDiagnosticBreadcrumb } from "../logging/useDiagnosticBreadcrumb";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -259,6 +260,78 @@ function useDisasterRecoverySeedAction(
   }, [canRun, dispatch, log, sdk, startRun]);
 }
 
+function useSyncEnabledRef(): RefObject<boolean> {
+  const { syncEnabled } = useSyncMode();
+  const ref = useRef(syncEnabled);
+  useEffect(() => {
+    ref.current = syncEnabled;
+  }, [syncEnabled]);
+  return ref;
+}
+
+function useSyncRefusalsSeedAction(input: {
+  readonly accounts: SeedAccounts;
+  readonly dispatch: Dispatch<SeedRunnerEvent>;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly log: (message: string) => void;
+  readonly preconditions: ReturnType<typeof useSeedPreconditions>;
+  readonly sdk: ReturnType<typeof useTearleads>;
+  readonly startRun: ReturnType<typeof useSeedRunLauncher>;
+  readonly syncEnabledRef: RefObject<boolean>;
+}) {
+  const {
+    accounts,
+    dispatch,
+    engineClient,
+    log,
+    preconditions,
+    sdk,
+    startRun,
+    syncEnabledRef,
+  } = input;
+  return useCallback(
+    (options: StartSyncRefusalsSeedOptions = {}) => {
+      const includeRemote = options.includeRemote ?? true;
+      const allowed = includeRemote
+        ? preconditions.canRunSyncRefusalsRemote
+        : preconditions.canRunSyncRefusalsLocalOnly;
+      if (!allowed) return;
+      if (preconditions.rustEngineBacked && !engineClient) return;
+      startRun(
+        "sync-refusals",
+        includeRemote
+          ? "Seeding remote sync-refusal fixtures"
+          : "Seeding local sync-refusal fixtures",
+        async (runId, signal, trace) =>
+          runBrowserSyncRefusalsSeed({
+            collaboratorAccounts: includeRemote
+              ? runAccounts(accounts, options.includeCollaborator, signal)
+              : null,
+            engineClient,
+            getConfiguredSyncEnabled: () => syncEnabledRef.current,
+            includeRemote,
+            log,
+            onProgress: (update) =>
+              dispatch({ ...update, runId, type: "progress" }),
+            sdk,
+            signal,
+            trace,
+          }),
+      );
+    },
+    [
+      accounts,
+      dispatch,
+      engineClient,
+      log,
+      preconditions,
+      sdk,
+      startRun,
+      syncEnabledRef,
+    ],
+  );
+}
+
 function useSeedActions(
   activeRunRef: RefObject<ActiveSeedRun | null>,
   dispatch: Dispatch<SeedRunnerEvent>,
@@ -266,11 +339,8 @@ function useSeedActions(
   accounts: SeedAccounts,
 ) {
   const sdk = useTearleads();
-  const { syncEnabled } = useSyncMode();
-  const syncEnabledRef = useRef(syncEnabled);
-  useEffect(() => {
-    syncEnabledRef.current = syncEnabled;
-  }, [syncEnabled]);
+  const engineClient = useIdentityEngineClient();
+  const syncEnabledRef = useSyncEnabledRef();
   const { log } = useLog();
   const startRun = useSeedRunLauncher(activeRunRef, dispatch);
   const startDisasterRecoverySeed = useDisasterRecoverySeedAction(
@@ -278,17 +348,37 @@ function useSeedActions(
     preconditions.canRunDisasterRecovery,
     startRun,
   );
+  const startSyncRefusalsSeed = useSyncRefusalsSeedAction({
+    accounts,
+    dispatch,
+    engineClient,
+    log,
+    preconditions,
+    sdk,
+    startRun,
+    syncEnabledRef,
+  });
 
   const startContinuitySeed = useCallback(
     (options: StartContinuitySeedOptions = {}) => {
-      const { continuityAssetsUrl, canRunContinuity } = preconditions;
+      const { continuityAssetsUrl, canRunContinuity, rustEngineBacked } =
+        preconditions;
       if (!continuityAssetsUrl || !canRunContinuity) return;
+      if (
+        rustEngineBacked &&
+        (!engineClient ||
+          options.includeRoster === true ||
+          Boolean(options.shareFoldersWithUserId))
+      ) {
+        return;
+      }
       startRun(
         "continuity",
         "Downloading Continuity dataset",
         async (runId, signal, trace) =>
           runBrowserContinuitySeed({
             continuityAssetsUrl,
+            engineClient,
             log,
             onProgress: (update) =>
               dispatch({ ...update, runId, type: "progress" }),
@@ -305,38 +395,7 @@ function useSeedActions(
           }),
       );
     },
-    [accounts, dispatch, log, preconditions, sdk, startRun],
-  );
-
-  const startSyncRefusalsSeed = useCallback(
-    (options: StartSyncRefusalsSeedOptions = {}) => {
-      const includeRemote = options.includeRemote ?? true;
-      const allowed = includeRemote
-        ? preconditions.canRunSyncRefusalsRemote
-        : preconditions.canRunSyncRefusalsLocalOnly;
-      if (!allowed) return;
-      startRun(
-        "sync-refusals",
-        includeRemote
-          ? "Seeding remote sync-refusal fixtures"
-          : "Seeding local sync-refusal fixtures",
-        async (runId, signal, trace) =>
-          runBrowserSyncRefusalsSeed({
-            collaboratorAccounts: includeRemote
-              ? runAccounts(accounts, options.includeCollaborator, signal)
-              : null,
-            getConfiguredSyncEnabled: () => syncEnabledRef.current,
-            includeRemote,
-            log,
-            onProgress: (update) =>
-              dispatch({ ...update, runId, type: "progress" }),
-            sdk,
-            signal,
-            trace,
-          }),
-      );
-    },
-    [accounts, dispatch, log, preconditions, sdk, startRun],
+    [accounts, dispatch, engineClient, log, preconditions, sdk, startRun],
   );
 
   const { cancel, reset } = useSeedRunControls(activeRunRef, dispatch);
@@ -391,7 +450,9 @@ export function SeedRunnerProvider({
       cancel,
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
-      derivedAccounts: accounts.status,
+      derivedAccounts: preconditions.rustEngineBacked
+        ? "unsupported"
+        : accounts.status,
       disasterRecoveryBlockedReason:
         preconditions.disasterRecoveryBlockedReason,
       peerSharingSupported: preconditions.peerSharingSupported,

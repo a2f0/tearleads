@@ -97,6 +97,43 @@ function postPushEvent(
   }
 }
 
+function hasLocalSeedingOptInFlag(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.get("allowLocalSeeding") === "1") {
+      return true;
+    }
+    const rawHash = parsed.hash.startsWith("#")
+      ? parsed.hash.slice(1)
+      : parsed.hash;
+    return (
+      rawHash.length > 0 &&
+      new URLSearchParams(rawHash).get("allowLocalSeeding") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readWorkerLocationHref(): string | null {
+  const loc = Reflect.get(globalThis, "location");
+  if (typeof loc === "object" && loc !== null) {
+    const href = Reflect.get(loc, "href");
+    if (typeof href === "string" && href.length > 0) {
+      return href;
+    }
+  }
+  return null;
+}
+
+function resolveWorkerStartupLocalSeedingOptIn(): boolean {
+  const locationHref = readWorkerLocationHref();
+  if (locationHref !== null && hasLocalSeedingOptInFlag(locationHref)) {
+    return true;
+  }
+  return hasLocalSeedingOptInFlag(import.meta.url);
+}
+
 /**
  * Registers the browser Dedicated Worker host that co-locates
  * `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
@@ -105,6 +142,7 @@ function postPushEvent(
  */
 export function registerCoLocatedRustEngineWorker(
   scope?: CoLocatedRustEngineWorkerScope,
+  options?: { readonly allowLocalSeeding?: boolean | undefined },
 ): CoLocatedRustEngineWorkerHost {
   const resolvedScope =
     scope ??
@@ -116,7 +154,10 @@ export function registerCoLocatedRustEngineWorker(
       "Co-located Rust engine worker must run inside a Dedicated Worker scope.",
     );
   }
+  const allowLocalSeeding =
+    options?.allowLocalSeeding ?? resolveWorkerStartupLocalSeedingOptIn();
   const host = createCoLocatedRustEngineWorkerHost({
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     backend: createSqliteWasmCoLocatedBackend(),
     blobs: async (openOptions) => {
       if (openOptions.persistence === "opfs-sahpool") {

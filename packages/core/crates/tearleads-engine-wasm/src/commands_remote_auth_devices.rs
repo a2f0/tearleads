@@ -82,6 +82,9 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                     "present": true,
                     "headVersion": s.checkpoint.version,
                     "headStateHash": s.checkpoint.state_hash,
+                    "headKeyEpoch": s.head_key_epoch,
+                    "headUserEncryptionKeyFingerprint": s.head_state.user_encryption_key_fingerprint,
+                    "headUserEncryptionPublicKey": s.head_user_encryption_public_key,
                     "activeDeviceCount": s.head_state.devices.len(),
                     "activeDeviceIds": s
                         .head_state

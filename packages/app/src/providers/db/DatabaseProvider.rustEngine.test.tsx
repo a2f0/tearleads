@@ -66,6 +66,7 @@ function renderRustEngineDatabaseHarness(
   }
 
   const hostConfig = createHostConfigForTest({
+    allowLocalSeeding: true,
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
     disableLocalIdentityPersistence: true,
@@ -152,9 +153,10 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
   expect(captured.db?.waitingForAnotherTab).toBe(false);
   expect(captured.db?.id).toBe(sqliteDbNameForSigningFingerprint(activeFp));
   expect(captured.db?.client).toBeNull();
-  // Legacy SQL seeding must stay blocked even when rust-engine database status is "ready".
+  // Local-only seeding is unblocked from the DB gate once the Rust engine
+  // finishes migrating, and now only waits for a personal org and root folder.
   expect(captured.seedBlockedReason).toBe(
-    "Waiting for local database to finish loading.",
+    "Waiting for a registered personal organization and root folder.",
   );
 
   // Purging another identity calls deleteEngineDatabase without disturbing the active engine.

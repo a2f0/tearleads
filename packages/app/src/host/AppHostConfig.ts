@@ -44,6 +44,8 @@ export { APP_HOST_PROFILES, type AppHostProfile, resolveAppHostProfile };
 export type CreateSQLiteRuntimeFn = () => SQLiteRuntime;
 /** @public */
 export interface CreateEngineClientOptions {
+  /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). */
+  readonly allowLocalSeeding?: boolean | undefined;
   /** Optional explicit 32-byte AES-256-GCM key for encrypted local blobs. */
   readonly blobKey?: Uint8Array | undefined;
   /** Optional blob namespace (defaults to `scopeKey`). */
@@ -249,6 +251,20 @@ export interface AppHostConfigOptions {
    * offer those accounts. WebViews cannot (see `reuseDatabaseWorker`).
    */
   readonly createSeedAccountSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
+  /**
+   * Whether the Rust engine host permits local Continuity and Sync Refusals
+   * fixture seeding (`allowLocalSeeding: true` on engine worker/host startup).
+   * Production builds leave this `false`/unset so local seeding stays disabled.
+   */
+  readonly allowLocalSeeding?: boolean | undefined;
+  /**
+   * Ephemeral in-memory Rust {@link EngineClient} factory (with
+   * `allowLocalSeeding: true`) for each account a manual seed derives from the
+   * owner's key in `"rust-engine"` mode.
+   */
+  readonly createSeedAccountEngineClient?:
+    | (() => Promise<EngineClient>)
+    | undefined;
   readonly disableLocalIdentityPersistence?: boolean | undefined;
   /**
    * Hides print actions, for shells whose WebView may ignore `window.print()`

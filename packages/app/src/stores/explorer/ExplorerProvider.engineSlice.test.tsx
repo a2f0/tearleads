@@ -260,7 +260,20 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
   view.unmount();
 });
 
-test("ExplorerProvider fails closed read-only when overlaying live Rust slice over unready legacy store", async () => {
+test("ExplorerProvider enables writes and Trash provisioning through EngineClient when Rust engine is active", async () => {
+  const ensuredSlots: string[] = [];
+  const projectsSummary = {
+    displayName: "Projects",
+    effectiveAccessLevel: "admin" as const,
+    id: "folder-projects",
+    localUpdatedAt: "2026-01-01T00:00:00Z",
+    organizationId: "org-1",
+    parentId: null,
+    primaryDocumentId: "doc-1",
+    rootLaneMember: true,
+    syncState: "synced" as const,
+    systemSlot: null,
+  };
   const transport: EngineTransport = {
     async close() {},
     async execute(command) {
@@ -273,15 +286,13 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
           slice: "explorer",
           state: {
             containers: [
+              projectsSummary,
               {
-                displayName: "Projects",
-                effectiveAccessLevel: "admin",
-                id: "folder-projects",
-                localUpdatedAt: "2026-01-01T00:00:00Z",
-                organizationId: "org-1",
-                parentId: null,
-                rootLaneMember: true,
-                systemSlot: null,
+                ...projectsSummary,
+                displayName: "Shared ReadOnly",
+                effectiveAccessLevel: "read",
+                id: "folder-ro",
+                primaryDocumentId: null,
               },
             ],
             documents: [],
@@ -290,6 +301,34 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
           },
         };
         return { kind: "sliceSnapshot", snapshot };
+      }
+      if (command.method === "listContainers") {
+        return { containers: [projectsSummary], kind: "containers" };
+      }
+      if (command.method === "ensureSystemContainer") {
+        ensuredSlots.push(command.params.systemSlot);
+        return {
+          kind: "systemContainerEnsured",
+          result: {
+            container: {
+              effectiveAccessLevel: "admin",
+              icon: command.params.icon ?? null,
+              id: "trash-engine-1",
+              metadataDocumentId: null,
+              metadataReady: true,
+              name: command.params.name,
+              organizationId: command.params.organizationId,
+              parentId: command.params.parentId,
+              primaryDocumentId: null,
+              rootLaneMember: false,
+              systemSlot: command.params.systemSlot,
+            },
+            created: true,
+            intentEnqueued: true,
+            metadataUpdated: false,
+            promoted: false,
+          },
+        };
       }
       return { kind: "closed" };
     },
@@ -335,8 +374,10 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
         defaultOrganizationId: "org-1",
         isAuthenticated: true,
         organizationId: "org-1",
+        userId: "user-1",
       },
       state: { containerId: "root" },
+      util: { logError: () => undefined },
     } as never,
     view: {} as never,
   });
@@ -391,7 +432,7 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
     </AppHostConfigProvider>,
   );
 
-  // Legacy mode with unready store also fails closed without creating Trash.
+  // Legacy mode with unready store still fails closed without creating Trash.
   expect(captured.explorer?.engineSlice).toBeNull();
   expect(captured.explorer?.canResolveTrashContainer).toBe(false);
   expect(await captured.explorer?.ensureTrashContainer()).toBeNull();
@@ -399,7 +440,7 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
 
   await act(async () => {
     await captured.host?.open({
-      dbName: "explorer-readonly-test",
+      dbName: "explorer-writable-test",
       key: "k",
       persistence: "memory",
       scopeKey: "alice",
@@ -408,11 +449,26 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
 
   await waitFor(() => {
     expect(captured.explorer?.engineSlice?.status).toBe("ready");
-    expect(captured.explorer?.nodes.map((n) => n.name)).toEqual(["Projects"]);
+    expect(captured.explorer?.nodes.map((n) => n.name)).toEqual([
+      "Projects",
+      "Shared ReadOnly",
+    ]);
   });
-  expect(captured.explorer?.nodes[0]?.effectiveAccessLevel).toBe("read");
-  expect(captured.explorer?.canResolveTrashContainer).toBe(false);
-  expect(await captured.explorer?.ensureTrashContainer()).toBeNull();
+  // Rust engine write mode preserves authoritative per-container access levels.
+  expect(
+    captured.explorer?.nodes.find((n) => n.id === "folder-projects")
+      ?.effectiveAccessLevel,
+  ).toBe("admin");
+  expect(
+    captured.explorer?.nodes.find((n) => n.id === "folder-ro")
+      ?.effectiveAccessLevel,
+  ).toBe("read");
+  expect(captured.explorer?.canResolveTrashContainer).toBe(true);
+  const ensuredTrash = await captured.explorer?.ensureTrashContainer();
+  expect(ensuredTrash?.id).toBe("trash-engine-1");
+  expect(ensuredSlots).toEqual([
+    "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+  ]);
   expect(ensureCalls).toBe(0);
 
   view.unmount();

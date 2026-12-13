@@ -33,9 +33,11 @@ export function dispatchRustSyncCommand(
     case "syncStart": {
       syncRunner?.stop();
       engine.syncInit(request.config);
-      engine.syncSetSession(request.session);
-      if (request.initialCrawl !== false) {
-        engine.syncRequestCrawl();
+      if (request.session !== undefined) {
+        engine.syncSetSession(request.session);
+        if (request.initialCrawl !== false) {
+          engine.syncRequestCrawl();
+        }
       }
       const status = engine.syncStep();
       syncRunner?.applyStatus(status);

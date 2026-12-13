@@ -7,9 +7,10 @@ import {
   type SeedProgressCallback,
   throwIfSeedAborted,
 } from "@tearleads/app-domain/providers/seed/seedSession";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
+import { runEngineContinuitySeed } from "./engineSeedRunner";
 import { createLiveSeedSession } from "./liveSeedSession";
 import {
   type SeedContinuityOwnerResult,
@@ -21,6 +22,8 @@ export interface RunBrowserContinuitySeedInput {
   /** Override the default HTTP asset fetcher (used in tests). */
   readonly assetReader?: ContinuityAssetReader | undefined;
   readonly continuityAssetsUrl: string;
+  /** When non-null, seeds and verifies through the Rust engine (`seedLocalContinuity` + `seedVerifyLocal`). */
+  readonly engineClient?: EngineClient | null | undefined;
   readonly log?: ((message: string) => void) | undefined;
   readonly onProgress?: SeedProgressCallback | undefined;
   readonly peerLabel?: string | undefined;
@@ -35,6 +38,17 @@ export interface RunBrowserContinuitySeedInput {
 export async function runBrowserContinuitySeed(
   input: RunBrowserContinuitySeedInput,
 ): Promise<BrowserSeedOutcome> {
+  if (input.engineClient) {
+    if (input.rosterAccounts || input.shareFoldersWithUserId) {
+      throw new Error(
+        "Continuity roster and peer folder sharing are not yet supported on the Rust engine path.",
+      );
+    }
+    return runEngineContinuitySeed({
+      ...input,
+      engineClient: input.engineClient,
+    });
+  }
   const { log, onProgress, sdk, signal, trace } = input;
   throwIfSeedAborted(signal);
   onProgress?.({ step: "Downloading and verifying Continuity dataset" });

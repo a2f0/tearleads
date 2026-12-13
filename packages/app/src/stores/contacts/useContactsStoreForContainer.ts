@@ -7,10 +7,21 @@ import type {
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo, useRef } from "react";
+import {
+  createEngineDocumentQueries,
+  loadEngineDocumentSummary,
+} from "../../providers/engine/engineDocumentQueries";
+import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
+import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
-import { useTearleads } from "../../providers/sdk/TearleadsProvider";
+import {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
+import { getOrCreateEngineDocumentStore } from "../documents/engineDocumentStore";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
+import { createEngineDocumentLinks } from "../explorer/engineDocumentLinks";
 import {
   type ContactsRuntime,
   type ContactsStore,
@@ -105,22 +116,60 @@ export function useContactsStoreForContainer(
   return useMemo(() => ({ ...store, removeContact }), [removeContact, store]);
 }
 
+function moveContactDocumentToTrashViaLinks(
+  documentLinks: ReturnType<Tearleads["containerContents"]["documentLinks"]>,
+  note: Parameters<ContactsRuntime["moveDocumentToTrash"]>[0],
+  targetContainerId: string,
+) {
+  return documentLinks
+    .moveDocumentToContainer({
+      expandNode: () => undefined,
+      mergeDocumentSummary: () => undefined,
+      note,
+      replaceLinkedContainers: true,
+      setLinkedContainerIdsForDocument: () => undefined,
+      sourceContainerId: note.containerId,
+      targetContainerId,
+    })
+    .then((result) => result.note);
+}
+
 function useContactsRuntime(
   contactsContainerId: string | null,
   resolveTrashContainerForDocument: ContactsRuntime["resolveTrashContainerForDocument"],
 ): ContactsRuntime {
   const tearleads = useTearleads();
-  const documentsRuntime = useRuntimeScopedMemo(
+  const appData = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
+  const rawDocumentsRuntime = useRuntimeScopedMemo(
     () => tearleads.documents.workflowRuntime(contactsContainerId),
     [contactsContainerId, tearleads],
   );
+  // Project Rust-engine dbStatus overlay onto the contacts documents runtime so
+  // ContactsStore initialization and write guards unlock without legacy SQLite.
+  const documentsRuntime = useMemo(
+    () =>
+      engineClient
+        ? withEngineWorkflowInfraOverlay(rawDocumentsRuntime, appData.infra)
+        : rawDocumentsRuntime,
+    [appData.infra, engineClient, rawDocumentsRuntime],
+  );
   const documentLinks = useRuntimeScopedMemo(
-    () => tearleads.containerContents.documentLinks(),
-    [tearleads],
+    () =>
+      engineClient
+        ? createEngineDocumentLinks(engineClient, tearleads, appData.infra)
+        : tearleads.containerContents.documentLinks(),
+    [appData.infra, engineClient, tearleads],
   );
   const documentQueries = useRuntimeScopedMemo(
-    () => tearleads.containerContents.documentQueries(),
-    [tearleads],
+    () =>
+      engineClient
+        ? createEngineDocumentQueries(
+            engineClient,
+            tearleads.containerContents.documentQueries(),
+          )
+        : tearleads.containerContents.documentQueries(),
+    [engineClient, tearleads],
   );
   return useMemo(
     () =>
@@ -129,23 +178,19 @@ function useContactsRuntime(
         documentsRuntime,
         resolveTrashContainerForDocument,
         (note, targetContainerId) =>
-          documentLinks
-            .moveDocumentToContainer({
-              expandNode: () => undefined,
-              mergeDocumentSummary: () => undefined,
-              note,
-              replaceLinkedContainers: true,
-              setLinkedContainerIdsForDocument: () => undefined,
-              sourceContainerId: note.containerId,
-              targetContainerId,
-            })
-            .then((result) => result.note),
+          moveContactDocumentToTrashViaLinks(
+            documentLinks,
+            note,
+            targetContainerId,
+          ),
         (localId) => documentQueries.loadDocumentSummary(localId),
+        engineClient,
       ),
     [
       documentLinks,
       documentQueries,
       documentsRuntime,
+      engineClient,
       resolveTrashContainerForDocument,
       tearleads,
     ],
@@ -184,6 +229,16 @@ function createContactsStore(
         if (tearleads.domainScope !== scope) return null;
         const activeEngine = engineClientRef?.current ?? null;
         if (activeEngine) {
+          if (userId === tearleads.session.userId) {
+            const own = await getLocalUserIdentity({
+              encapsulationKeyPair: tearleads.identity.encapsulationKeyPair,
+              rootIdentity: tearleads.identity.rootIdentity,
+              signingFingerprint: tearleads.identity.signingFingerprint,
+              signingKeyPair: tearleads.identity.signingKeyPair,
+              userId,
+            });
+            return tearleads.domainScope === scope ? own : null;
+          }
           // `resolveVerified` must only return keys established by a verified
           // out-of-band identity link or this device's own keys — never a
           // server fetch. Fail closed until the Rust engine exposes a
@@ -206,21 +261,168 @@ function createContactsStore(
   );
 }
 
+function emitChangedContactsFromSlice(
+  contacts: ReadonlyArray<{
+    readonly containerId: string | null;
+    readonly documentId: string | null;
+    readonly firstName: string;
+    readonly lastName: string;
+    readonly localId: string;
+    readonly nickname: string;
+    readonly updatedAt: string;
+  }>,
+  fallbackContainerId: string | null,
+  emittedSignatureByLocalId: Map<string, string>,
+  listener: Parameters<
+    NonNullable<ContactsRuntime["subscribeToPersistedDocuments"]>
+  >[0],
+): void {
+  const activeIds = new Set<string>();
+  for (const contact of contacts) {
+    activeIds.add(contact.localId);
+    const title =
+      [contact.firstName, contact.lastName].filter(Boolean).join(" ") ||
+      contact.nickname;
+    const resolvedContainerId = contact.containerId ?? fallbackContainerId;
+    const signature = [
+      resolvedContainerId ?? "",
+      contact.documentId ?? "",
+      title,
+      contact.updatedAt,
+    ].join("\u0000");
+    if (emittedSignatureByLocalId.get(contact.localId) === signature) continue;
+    emittedSignatureByLocalId.set(contact.localId, signature);
+    listener({
+      containerId: resolvedContainerId,
+      documentId: contact.documentId,
+      documentKind: "contact",
+      id: contact.localId,
+      title,
+      updatedAt: contact.updatedAt,
+    });
+  }
+  for (const id of Array.from(emittedSignatureByLocalId.keys())) {
+    if (!activeIds.has(id)) emittedSignatureByLocalId.delete(id);
+  }
+}
+
+function createEngineContactsSliceSubscriber(
+  engineClient: EngineClient,
+  containerId: string | null,
+): ContactsRuntime["subscribeToPersistedDocuments"] {
+  return (listener) => {
+    const emittedSignatureByLocalId = new Map<string, string>();
+    return subscribeEngineSliceUpdates(
+      engineClient,
+      "contacts",
+      (sliceState) => {
+        emitChangedContactsFromSlice(
+          sliceState.contacts,
+          containerId,
+          emittedSignatureByLocalId,
+          listener,
+        );
+      },
+      containerId ? { containerId } : undefined,
+    );
+  };
+}
+
+function createEngineContactsRuntime(input: {
+  readonly documentsRuntime: ContactsRuntime["documents"];
+  readonly engineClient: EngineClient;
+  readonly loadDocumentSummary:
+    | ContactsRuntime["loadDocumentSummary"]
+    | undefined;
+  readonly moveDocumentToTrash:
+    | ContactsRuntime["moveDocumentToTrash"]
+    | undefined;
+  readonly resolveTrashContainerForDocument: ContactsRuntime["resolveTrashContainerForDocument"];
+  readonly tearleads: Tearleads;
+}): ContactsRuntime {
+  const { documentsRuntime, engineClient, tearleads } = input;
+  const engineQueries = createEngineDocumentQueries(
+    engineClient,
+    tearleads.containerContents.documentQueries(),
+  );
+  const engineLinks = createEngineDocumentLinks(
+    engineClient,
+    tearleads,
+    documentsRuntime.infra,
+  );
+  const containerId = documentsRuntime.state.containerId;
+  return {
+    documents: documentsRuntime,
+    engineClient,
+    listPendingWrites: () => engineQueries.listPendingWrites(),
+    loadDocumentSummary:
+      input.loadDocumentSummary ??
+      ((localId) => loadEngineDocumentSummary(engineClient, localId)),
+    moveDocumentToTrash:
+      input.moveDocumentToTrash ??
+      ((note, targetContainerId) =>
+        moveContactDocumentToTrashViaLinks(
+          engineLinks,
+          note,
+          targetContainerId,
+        )),
+    openDocumentStore: (openInput) => {
+      const openOptions = {
+        ...openInput,
+        containerId: openInput.containerId ?? containerId,
+      };
+      const store = getOrCreateEngineDocumentStore(
+        engineClient,
+        openInput.localId,
+        documentsRuntime,
+        openOptions,
+      );
+      store.joinOpen(openOptions);
+      store.updateRuntime(documentsRuntime);
+      return store;
+    },
+    resolveTrashContainerForDocument: input.resolveTrashContainerForDocument,
+    subscribeToPersistedDocuments: createEngineContactsSliceSubscriber(
+      engineClient,
+      containerId,
+    ),
+  };
+}
+
 export function createContactsRuntimeForContainer(
   tearleads: Tearleads,
   documentsRuntime: ContactsRuntime["documents"],
   resolveTrashContainerForDocument: ContactsRuntime["resolveTrashContainerForDocument"] = undefined,
-  moveDocumentToTrash: ContactsRuntime["moveDocumentToTrash"] = () =>
-    Promise.resolve(null),
-  loadDocumentSummary: ContactsRuntime["loadDocumentSummary"] = (localId) =>
-    tearleads.containerContents.documentQueries().loadDocumentSummary(localId),
+  moveDocumentToTrash:
+    | ContactsRuntime["moveDocumentToTrash"]
+    | undefined = undefined,
+  loadDocumentSummary:
+    | ContactsRuntime["loadDocumentSummary"]
+    | undefined = undefined,
+  engineClient: EngineClient | null = null,
 ): ContactsRuntime {
+  if (engineClient) {
+    return createEngineContactsRuntime({
+      documentsRuntime,
+      engineClient,
+      loadDocumentSummary,
+      moveDocumentToTrash,
+      resolveTrashContainerForDocument,
+      tearleads,
+    });
+  }
   return {
     documents: documentsRuntime,
+    engineClient: null,
     listPendingWrites: () =>
       tearleads.containerContents.documentQueries().listPendingWrites(),
-    loadDocumentSummary,
-    moveDocumentToTrash,
+    loadDocumentSummary:
+      loadDocumentSummary ??
+      ((localId) =>
+        tearleads.containerContents
+          .documentQueries()
+          .loadDocumentSummary(localId)),
+    moveDocumentToTrash: moveDocumentToTrash ?? (() => Promise.resolve(null)),
     openDocumentStore: (input) =>
       tearleads.documents.open(input, {
         workflowRuntime: documentsRuntime,
@@ -236,6 +438,11 @@ export function createContactsRuntimeForContainer(
 export function getOrCreateContactsStoreForRuntime(
   tearleads: Tearleads,
   runtime: ContactsRuntime,
+  engineClient: EngineClient | null = runtime.engineClient ?? null,
 ): ContactsStore {
-  return createContactsStore(runtime, tearleads);
+  return createContactsStore(
+    runtime,
+    tearleads,
+    engineClient ? { current: engineClient } : undefined,
+  );
 }

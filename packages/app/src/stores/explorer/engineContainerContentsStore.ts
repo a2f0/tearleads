@@ -1,0 +1,192 @@
+import type {
+  ContainerContentsSnapshot,
+  ContainerContentsStore,
+  ContainerContentsStoreRuntime,
+  ContainerNode,
+  EngineClient,
+} from "@tearleads/client-sdk";
+import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
+import {
+  createEngineContainerStoreOperations,
+  type EngineContainerOpsContext,
+} from "./engineContainerContentsOps";
+import { mapEngineContainersToExplorerNodes } from "./useExplorerEngineSlice";
+
+const ENGINE_CONTAINER_STORE_CLIENT = Symbol("engineContainerStoreClient");
+
+interface EngineBackedContainerContentsStore extends ContainerContentsStore {
+  readonly [ENGINE_CONTAINER_STORE_CLIENT]: EngineClient;
+}
+
+const storesByClient = new WeakMap<
+  EngineClient,
+  EngineBackedContainerContentsStore
+>();
+
+function sortContainerNodes(
+  nodes: ReadonlyArray<ContainerNode>,
+): ReadonlyArray<ContainerNode> {
+  return Array.from(nodes).sort((left, right) =>
+    left.name.localeCompare(right.name, "en", { sensitivity: "base" }),
+  );
+}
+
+/**
+ * Checks whether `store` is already an engine-backed `ContainerContentsStore`
+ * bound to `client`.
+ */
+export function isEngineContainerContentsStoreForClient(
+  store: ContainerContentsStore,
+  client: EngineClient,
+): boolean {
+  return Reflect.get(store, ENGINE_CONTAINER_STORE_CLIENT) === client;
+}
+
+interface EngineContainerStoreState {
+  readonly listeners: Set<() => void>;
+  runtime: ContainerContentsStoreRuntime;
+  snapshot: ContainerContentsSnapshot;
+  summariesById: Map<string, EngineWasmContainerSummary>;
+  unsubscribeSlice: (() => void) | null;
+}
+
+function createContainerStoreLifecycle(
+  client: EngineClient,
+  state: EngineContainerStoreState,
+) {
+  const emit = () => {
+    for (const listener of Array.from(state.listeners)) listener();
+  };
+
+  const applySummaries = (
+    containers: ReadonlyArray<EngineWasmContainerSummary>,
+  ) => {
+    state.summariesById = new Map(
+      containers.map((summary) => [summary.id, summary]),
+    );
+    state.snapshot = {
+      nodes: sortContainerNodes(mapEngineContainersToExplorerNodes(containers)),
+      ready: true,
+    };
+    emit();
+  };
+
+  const applyUpsertedNode = (node: ContainerNode) => {
+    const nextNodes = state.snapshot.nodes.some((item) => item.id === node.id)
+      ? state.snapshot.nodes.map((item) => (item.id === node.id ? node : item))
+      : [...state.snapshot.nodes, node];
+    state.snapshot = { nodes: sortContainerNodes(nextNodes), ready: true };
+    emit();
+  };
+
+  const refreshLocalContainers = async (): Promise<void> => {
+    try {
+      const response = await client.dispatch({ method: "listContainers" });
+      if (response.kind === "containers") applySummaries(response.containers);
+    } catch {
+      // Ignore refresh failures on closed/unready transports.
+    }
+  };
+
+  const ensureSliceSubscription = () => {
+    if (state.unsubscribeSlice) return;
+    state.unsubscribeSlice = client.subscribe("explorer", () => {
+      const view = client.getSnapshot("explorer");
+      if (view.status === "ready") applySummaries(view.state.containers);
+    });
+    void refreshLocalContainers();
+  };
+
+  const releaseSliceSubscriptionIfUnused = () => {
+    if (state.listeners.size === 0 && state.unsubscribeSlice) {
+      state.unsubscribeSlice();
+      state.unsubscribeSlice = null;
+    }
+  };
+
+  const findFreshNodeOrFallback = async (
+    containerId: string,
+    fallback: ContainerNode,
+  ): Promise<ContainerNode> => {
+    await refreshLocalContainers();
+    const found = state.snapshot.nodes.find((node) => node.id === containerId);
+    if (found) return found;
+    applyUpsertedNode(fallback);
+    return fallback;
+  };
+
+  return {
+    ensureSliceSubscription,
+    findFreshNodeOrFallback,
+    refreshLocalContainers,
+    releaseSliceSubscriptionIfUnused,
+  };
+}
+
+/**
+ * Creates (or retrieves the scoped singleton) `ContainerContentsStore` backed
+ * directly by the Rust `EngineClient` for all container queries, live slice
+ * subscriptions, and mutations. Performs no side-effecting runtime mutations
+ * on lookup; callers sync runtime in an effect.
+ */
+export function getOrCreateEngineContainerContentsStore(
+  client: EngineClient,
+  initialRuntime: ContainerContentsStoreRuntime,
+): ContainerContentsStore {
+  const existing = storesByClient.get(client);
+  if (existing) {
+    return existing;
+  }
+
+  const state: EngineContainerStoreState = {
+    listeners: new Set(),
+    runtime: initialRuntime,
+    snapshot: { nodes: [], ready: false },
+    summariesById: new Map(),
+    unsubscribeSlice: null,
+  };
+  const lifecycle = createContainerStoreLifecycle(client, state);
+  const opsCtx: EngineContainerOpsContext = {
+    client,
+    findFreshNodeOrFallback: lifecycle.findFreshNodeOrFallback,
+    getNodes: () => state.snapshot.nodes,
+    getReady: () => state.snapshot.ready,
+    getRuntime: () => state.runtime,
+    getSummary: (id) => state.summariesById.get(id),
+    listSummaries: () => Array.from(state.summariesById.values()),
+    logError: (message, error) =>
+      state.runtime.util?.logError?.(message, error),
+    refreshLocalContainers: lifecycle.refreshLocalContainers,
+  };
+
+  const store: EngineBackedContainerContentsStore = {
+    [ENGINE_CONTAINER_STORE_CLIENT]: client,
+    ...createEngineContainerStoreOperations(opsCtx),
+    getCachedContainerWriterProjection: () => null,
+    getSnapshot: () => state.snapshot,
+    prepareGroupRewrap: async () => null,
+    refreshLocalContainers: lifecycle.refreshLocalContainers,
+    subscribe(listener) {
+      state.listeners.add(listener);
+      lifecycle.ensureSliceSubscription();
+      return () => {
+        state.listeners.delete(listener);
+        lifecycle.releaseSliceSubscriptionIfUnused();
+      };
+    },
+    updateRuntime(nextRuntime) {
+      const wasReady = state.runtime.infra?.dbStatus === "ready";
+      state.runtime = nextRuntime;
+      if (
+        nextRuntime.infra?.dbStatus === "ready" &&
+        (!wasReady || !state.snapshot.ready) &&
+        state.listeners.size > 0
+      ) {
+        void lifecycle.refreshLocalContainers();
+      }
+    },
+  };
+
+  storesByClient.set(client, store);
+  return store;
+}

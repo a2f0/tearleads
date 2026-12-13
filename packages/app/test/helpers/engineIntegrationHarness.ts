@@ -100,12 +100,15 @@ export function createRustEngineHostConfigForTest(
 }
 
 export async function openWasmEngineClientForTest(options?: {
+  readonly allowLocalSeeding?: boolean | undefined;
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
 }): Promise<EngineClient> {
   const wasmModule = await loadEngineWasmBytes();
   const db = new Database(":memory:");
+  const allowLocalSeeding = options?.allowLocalSeeding === true;
   const host = createEngineWasmHost({
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     blobEncryption: {
       key: new Uint8Array(32).fill(0x5a),
       namespace: "wave7b-wasm-test",
@@ -119,6 +122,7 @@ export async function openWasmEngineClientForTest(options?: {
     host.migrateSchema();
   }
   const transport = createDirectEngineTransport(host, {
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     closeHostOnClose: true,
   });
   return createEngineClient({
@@ -258,6 +262,7 @@ export async function createTestTearleads(options?: {
 
 export function createWorkflowTransportHarness(options: {
   readonly busyCount?: number | undefined;
+  readonly onClose?: (() => void) | undefined;
   readonly onCommand?: (
     command: EngineClientCommand,
   ) => Promise<EngineClientCommandResult> | EngineClientCommandResult;
@@ -357,7 +362,9 @@ export function createWorkflowTransportHarness(options: {
   };
 
   const transport: EngineTransport = {
-    async close() {},
+    async close() {
+      options.onClose?.();
+    },
     async execute(command) {
       commands.push(command);
       if (command.method === "takeRemoteWorkflowResult") {
@@ -380,21 +387,14 @@ export function createWorkflowTransportHarness(options: {
           },
         };
       }
-      if (command.method === "remoteAuthWorkflow") {
+      if (
+        command.method === "remoteAuthWorkflow" ||
+        command.method === "remoteOrgWorkflow" ||
+        command.method === "remoteContainerMutation" ||
+        command.method === "remoteRootAdmin"
+      ) {
         return handleRemoteWorkflow(
-          "remoteAuthWorkflow",
-          command.input as unknown as Readonly<Record<string, unknown>>,
-        );
-      }
-      if (command.method === "remoteOrgWorkflow") {
-        return handleRemoteWorkflow(
-          "remoteOrgWorkflow",
-          command.input as unknown as Readonly<Record<string, unknown>>,
-        );
-      }
-      if (command.method === "remoteRootAdmin") {
-        return handleRemoteWorkflow(
-          "remoteRootAdmin",
+          command.method,
           command.input as unknown as Readonly<Record<string, unknown>>,
         );
       }

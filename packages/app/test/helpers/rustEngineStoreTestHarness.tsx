@@ -1,0 +1,184 @@
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { act, render, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { AppRuntimeProvider } from "../../src/providers/AppRuntimeProvider";
+import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
+import { useIdentity } from "../../src/providers/identity/IdentityProvider";
+import {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../src/providers/sdk/TearleadsProvider";
+import {
+  createRustEngineHostConfigForTest,
+  openWasmEngineClientForTest,
+} from "./engineIntegrationHarness";
+
+export interface BootedRustEngineApp {
+  readonly client: EngineClient;
+  readonly organizationId: string;
+  readonly rootContainerId: string;
+  readonly tearleads: Tearleads;
+  readonly unmount: () => void;
+}
+
+/**
+ * Renders `<AppRuntimeProvider engineRuntimeMode="rust-engine">` backed by a
+ * real compiled `tearleads_engine_wasm.wasm` instance, generates an identity,
+ * waits for `dbStatus === "ready"`, bootstraps a local root container in Rust
+ * SQLite, and returns the live handles + cleanup function.
+ */
+export async function bootRealWasmAppRuntime(options: {
+  readonly allowLocalSeeding?: boolean | undefined;
+  readonly authenticated?: boolean | undefined;
+  readonly autoProvisionEnabled?: boolean | undefined;
+  readonly children: ReactNode;
+  readonly continuityAssetsUrl?: string | undefined;
+  readonly organizationId?: string | undefined;
+  readonly rootContainerId?: string | undefined;
+  readonly runtimePeerSeed?: string | undefined;
+  readonly userId?: string | undefined;
+}): Promise<BootedRustEngineApp> {
+  const organizationId =
+    options.organizationId ?? "11111111-1111-4111-8111-111111111111";
+  const rootContainerId =
+    options.rootContainerId ?? "22222222-2222-4222-8222-222222222222";
+  const userId = options.userId ?? "33333333-3333-4333-8333-333333333333";
+
+  let openedClient: EngineClient | null = null;
+  const baseConfig = createRustEngineHostConfigForTest(async () => {
+    openedClient = await openWasmEngineClientForTest({
+      allowLocalSeeding: options.allowLocalSeeding,
+      migrate: false,
+      runtimePeerSeed: options.runtimePeerSeed ?? "wave8a-wasm-peer",
+    });
+    return openedClient;
+  });
+  const hostConfig = baseConfig.withOverrides({
+    allowLocalSeeding: options.allowLocalSeeding === true,
+    ...(options.continuityAssetsUrl
+      ? { continuityAssetsUrl: options.continuityAssetsUrl }
+      : {}),
+  });
+
+  const captured: {
+    client: EngineClient | null;
+    dbStatus: string;
+    generateKey: (() => Promise<boolean>) | null;
+    tearleads: Tearleads | null;
+  } = {
+    client: null,
+    dbStatus: "idle",
+    generateKey: null,
+    tearleads: null,
+  };
+
+  function BootProbe() {
+    captured.client = useIdentityEngineClient();
+    captured.dbStatus = useTearleadsRuntime().infra.dbStatus;
+    captured.generateKey = useIdentity().generateKey;
+    captured.tearleads = useTearleads();
+    return null;
+  }
+
+  const view = render(
+    <AppRuntimeProvider
+      autoProvisionEnabled={options.autoProvisionEnabled ?? false}
+      engineRuntimeMode="rust-engine"
+      hostConfig={hostConfig}
+    >
+      <BootProbe />
+      {options.children}
+    </AppRuntimeProvider>,
+  );
+
+  await act(async () => {
+    await captured.generateKey?.();
+  });
+
+  await waitFor(
+    () => {
+      if (captured.dbStatus !== "ready" || !captured.client) {
+        throw new Error("Waiting for Rust engine runtime to become ready");
+      }
+    },
+    { timeout: 15_000 },
+  );
+
+  const client = captured.client;
+  const tearleads = captured.tearleads;
+  if (!client || !tearleads) {
+    throw new Error("Rust engine client or Tearleads SDK failed to initialize");
+  }
+
+  await act(async () => {
+    await client.dispatch({
+      method: "upsertContainer",
+      params: {
+        displayName: "/",
+        effectiveAccessLevel: "admin",
+        id: rootContainerId,
+        organizationId,
+        rootLaneMember: true,
+        ...(options.authenticated
+          ? { serverCreatedAt: "2026-04-01T00:00:00.000Z" }
+          : {}),
+      },
+    });
+    tearleads.session.setContext({
+      authToken: options.authenticated ? "test-auth-token" : null,
+      containerId: rootContainerId,
+      defaultOrganizationId: organizationId,
+      isAuthenticated: options.authenticated === true,
+      organizationId,
+      userId: options.authenticated ? userId : null,
+    });
+  });
+
+  return {
+    client,
+    organizationId,
+    rootContainerId,
+    tearleads,
+    unmount: () => {
+      view.unmount();
+    },
+  };
+}
+
+/** Lists `localId`s of all documents currently placed in `containerId`. */
+export async function listEngineContainerDocumentIds(
+  client: EngineClient,
+  containerId: string,
+): Promise<ReadonlyArray<string>> {
+  const res = await client.dispatch({
+    method: "listAllDocuments",
+    options: { containerId },
+  });
+  if (res.kind !== "allDocuments") {
+    throw new Error(`Unexpected listAllDocuments result kind: ${res.kind}`);
+  }
+  return res.result.documents.map((doc) => doc.localId);
+}
+
+/** Upserts a container directly into Rust SQLite for integration test setup. */
+export async function upsertEngineTestContainer(
+  client: EngineClient,
+  params: {
+    readonly displayName: string;
+    readonly effectiveAccessLevel?: "admin" | "read" | "write";
+    readonly id: string;
+    readonly metadataDocumentId?: string;
+    readonly organizationId: string;
+    readonly parentId: string;
+    readonly serverCreatedAt?: string;
+    readonly systemSlot?: string;
+  },
+): Promise<void> {
+  await client.dispatch({
+    method: "upsertContainer",
+    params: {
+      effectiveAccessLevel: params.effectiveAccessLevel ?? "admin",
+      ...params,
+    },
+  });
+}

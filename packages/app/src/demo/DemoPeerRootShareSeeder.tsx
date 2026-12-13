@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useIdentityEngineClient } from "../providers/engine/useIdentityEngineClient";
 import { useLog } from "../providers/logging/LogProvider";
 import {
   useTearleads,
@@ -163,6 +164,46 @@ function usePersonalRootShareSeedLoop(input: {
   }, [actions, enabled, log, logError, peerUserId, rootContainerId, scopeKey]);
 }
 
+async function loadEngineContainerGrantsInfo(input: {
+  readonly containerId: string;
+  readonly engineClient: NonNullable<
+    ReturnType<typeof useIdentityEngineClient>
+  >;
+  readonly organizationId: string | null;
+  readonly userId: string | null;
+}): Promise<{
+  readonly remoteInfo: {
+    readonly grants: ReadonlyArray<{
+      readonly subjectId: string;
+      readonly subjectType: "group" | "user";
+    }>;
+  };
+} | null> {
+  if (!input.organizationId) return null;
+  const res = await input.engineClient.dispatch({
+    method: "getOrgReadModel",
+    organizationId: input.organizationId,
+    ...(input.userId ? { requesterUserId: input.userId } : {}),
+  });
+  if (res.kind !== "orgReadModel") return null;
+  const grants: Array<{
+    readonly subjectId: string;
+    readonly subjectType: "group" | "user";
+  }> = [];
+  for (const grant of res.readModel.grants) {
+    if (
+      grant.containerId === input.containerId &&
+      (grant.subjectType === "user" || grant.subjectType === "group")
+    ) {
+      grants.push({
+        subjectId: grant.subjectId,
+        subjectType: grant.subjectType,
+      });
+    }
+  }
+  return { remoteInfo: { grants } };
+}
+
 /**
  * Headless seeder: on Peer 1 (`side === "left"`), once Peer 2 is settled on
  * Peer 1's personal organization roster and Peer 1's root container has
@@ -181,6 +222,7 @@ export function DemoPeerRootShareSeeder({
   const side = usePaneSide();
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const { containerStore } = useDeviceFirstContainerContents();
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
   const { log, logError } = useLog();
@@ -200,15 +242,34 @@ export function DemoPeerRootShareSeeder({
   });
   const actions = useMemo<PeerRootShareSeedActions>(
     () => ({
-      loadContainerInfo: (containerId) =>
-        tearleads.containerContents.loadContainerInfo({
-          containerId,
-          remoteInfoMode: "always",
-        }),
+      loadContainerInfo: (containerId) => {
+        const containerOrgId =
+          containerStore
+            .getSnapshot()
+            .nodes.find((node) => node.id === containerId)?.organizationId ??
+          runtime.auth.organizationId;
+        return engineClient
+          ? loadEngineContainerGrantsInfo({
+              containerId,
+              engineClient,
+              organizationId: containerOrgId,
+              userId: runtime.auth.userId,
+            })
+          : tearleads.containerContents.loadContainerInfo({
+              containerId,
+              remoteInfoMode: "always",
+            });
+      },
       shareWithUser: (containerId, userId, accessLevel) =>
         containerStore.shareWithUser(containerId, userId, accessLevel),
     }),
-    [containerStore, tearleads],
+    [
+      containerStore,
+      engineClient,
+      runtime.auth.organizationId,
+      runtime.auth.userId,
+      tearleads,
+    ],
   );
 
   usePersonalRootShareSeedLoop({

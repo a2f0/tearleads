@@ -20,6 +20,7 @@ import { stripStripeRedirectParams } from "./stripeRedirectParams";
 import { createWebDirectCheckout } from "./webDirectCheckout";
 import {
   createWebEngineClient,
+  createWebSeedAccountEngineClient,
   deleteWebEngineDatabase,
 } from "./webEngineClient";
 
@@ -59,7 +60,13 @@ const continuityAssetsUrl =
     ? "/continuity"
     : undefined;
 
+// Only enable local Continuity/Sync-Refusals seeding in non-production builds
+// and the dedicated `demo` app variant (whose DemoSeedRunnerProvider seeds the
+// local workspace on boot); standard production builds stay locked down.
+const allowLocalSeeding = continuityAssetsUrl !== undefined;
+
 const hostConfig = createAppHostConfig({
+  allowLocalSeeding,
   diagnostics,
   apiBaseUrl,
   // Stamped by scripts/lib/withBuildInfoEnv.sh and inlined by `bun build --env`.
@@ -71,7 +78,14 @@ const hostConfig = createAppHostConfig({
   }),
   continuityAssetsUrl,
   createDirectCheckout: createWebDirectCheckout,
-  createEngineClient: createWebEngineClient,
+  createEngineClient: (options) =>
+    createWebEngineClient({
+      ...options,
+      ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
+    }),
+  ...(allowLocalSeeding
+    ? { createSeedAccountEngineClient: createWebSeedAccountEngineClient }
+    : {}),
   deleteEngineDatabase: deleteWebEngineDatabase,
   // A browser runs a dedicated worker beside the page's own for each account
   // a manual seed signs in as, holding its database in memory.

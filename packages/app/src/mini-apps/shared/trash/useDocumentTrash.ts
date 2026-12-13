@@ -4,11 +4,13 @@ import {
 } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useDiagnosticBreadcrumb } from "../../../providers/logging/useDiagnosticBreadcrumb";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
+import { createEngineDocumentLinks } from "../../../stores/explorer/engineDocumentLinks";
 import {
   ensureTrashSystemContainer,
   resolveDeleteToTrashTarget,
@@ -38,6 +40,7 @@ interface DocumentTrash {
 export function useDocumentTrash(): DocumentTrash {
   const breadcrumb = useDiagnosticBreadcrumb();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const { containerStore: store, runtime } = useDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(store);
 
@@ -97,7 +100,9 @@ export function useDocumentTrash(): DocumentTrash {
       }
       const targetContainerId = target.trashContainerId;
 
-      const documentLinks = tearleads.containerContents.documentLinks();
+      const documentLinks = engineClient
+        ? createEngineDocumentLinks(engineClient, tearleads, runtime.infra)
+        : tearleads.containerContents.documentLinks();
       breadcrumb("move-to-trash");
       const result = await documentLinks.moveDocumentToContainer({
         expandNode: () => undefined,
@@ -113,6 +118,8 @@ export function useDocumentTrash(): DocumentTrash {
     [
       breadcrumb,
       currentOrganizationId,
+      engineClient,
+      runtime.infra,
       snapshot.ready,
       store,
       tearleads,

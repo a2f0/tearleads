@@ -1,10 +1,16 @@
 import { useMemo } from "react";
 import { useAccountBootstrapPhase } from "../../identity/useAccountBootstrapProgress";
 import { useDatabase } from "../db/DatabaseProvider";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
 import { isSeedRunnerBusy, type SeedRunnerState } from "./seedRunnerMachine";
+
+const RUST_ENGINE_UNWIRED_SEED_REASON =
+  "This seed mode is not yet wired to the Rust engine.";
+const RUST_ENGINE_LOCAL_SEED_DISABLED_REASON =
+  "Local fixture seeding is disabled in this build.";
 
 function resolveOnlineSeedBlockReason(input: {
   readonly dbReady: boolean;
@@ -44,81 +50,124 @@ function resolveLocalOnlySeedBlockReason(input: {
   return null;
 }
 
-export function useSeedPreconditions(state: SeedRunnerState) {
-  const accountBootstrapPhase = useAccountBootstrapPhase();
-  const hostConfig = useAppHostConfig();
-  const database = useDatabase();
-  const sdk = useTearleads();
-  const runtime = useTearleadsRuntime();
-  const { syncEnabled } = useSyncMode();
-
-  // Seeding executes through the legacy SQLite `requireExecSql` path, so keep
-  // it blocked when `useDatabase()` is bridged onto the Rust engine.
-  const dbReady = database.status === "ready" && !database.rustEngineBacked;
+function computeSeedBlockReasons(input: {
+  readonly accountBootstrapPhase: ReturnType<typeof useAccountBootstrapPhase>;
+  readonly continuityAssetsAvailable: boolean;
+  readonly dbReady: boolean;
+  readonly localSeedingAllowed: boolean;
+  readonly runtime: ReturnType<typeof useTearleadsRuntime>;
+  readonly rustEngineBacked: boolean;
+  readonly sdkContainerId: string | null;
+  readonly syncEnabled: boolean;
+}) {
+  const { auth, crypto, state } = input.runtime;
   const isPersonalOrg =
-    runtime.auth.organizationId !== null &&
-    runtime.auth.organizationId === runtime.auth.defaultOrganizationId;
-  const continuityAssetsUrl = hostConfig.continuityAssetsUrl;
-  const continuityAssetsAvailable = Boolean(continuityAssetsUrl);
+    auth.organizationId !== null &&
+    auth.organizationId === auth.defaultOrganizationId;
   const onlineBlockReason = resolveOnlineSeedBlockReason({
-    dbReady,
-    isAuthenticated: runtime.auth.isAuthenticated,
+    dbReady: input.dbReady,
+    isAuthenticated: auth.isAuthenticated,
     isPersonalOrg,
-    online: runtime.state.online,
-    syncEnabled,
+    online: state.online,
+    syncEnabled: input.syncEnabled,
   });
-  const continuityBlockedReason = !continuityAssetsAvailable
-    ? "Continuity dataset assets are not packaged on this host."
+  const unwiredOrOnline = input.rustEngineBacked
+    ? RUST_ENGINE_UNWIRED_SEED_REASON
     : onlineBlockReason;
   const inOtherOrganization =
-    runtime.auth.defaultOrganizationId !== null &&
-    runtime.auth.organizationId !== null &&
-    runtime.auth.organizationId !== runtime.auth.defaultOrganizationId;
+    auth.defaultOrganizationId !== null &&
+    auth.organizationId !== null &&
+    auth.organizationId !== auth.defaultOrganizationId;
   // Registration commits the personal organization before `/auth/verify` lands.
   // Hold local-only seeding until automatic registration/sign-in settles so the
   // session-boundary rotation on sign-in does not retire the seed writer scope.
   const signingIn =
-    accountBootstrapPhase === "signing-in" ||
-    accountBootstrapPhase === "creating-account";
-  const syncRefusalsLocalBlockedReason = resolveLocalOnlySeedBlockReason({
+    input.accountBootstrapPhase === "signing-in" ||
+    input.accountBootstrapPhase === "creating-account";
+  const localSeedOptInBlocked =
+    input.rustEngineBacked && !input.localSeedingAllowed
+      ? RUST_ENGINE_LOCAL_SEED_DISABLED_REASON
+      : null;
+  return {
+    continuityBlockedReason: !input.continuityAssetsAvailable
+      ? "Continuity dataset assets are not packaged on this host."
+      : (localSeedOptInBlocked ?? onlineBlockReason),
+    disasterRecoveryBlockedReason: unwiredOrOnline,
+    syncRefusalsLocalBlockedReason:
+      localSeedOptInBlocked ??
+      resolveLocalOnlySeedBlockReason({
+        dbReady: input.dbReady,
+        hasIdentity: Boolean(crypto.signingFingerprint),
+        hasOrganization: Boolean(
+          auth.defaultOrganizationId ?? auth.organizationId,
+        ),
+        hasRoot: Boolean(auth.rootContainerId ?? input.sdkContainerId),
+        inOtherOrganization,
+        signingIn,
+      }),
+    syncRefusalsRemoteBlockedReason: unwiredOrOnline,
+  };
+}
+
+export function useSeedPreconditions(state: SeedRunnerState) {
+  const accountBootstrapPhase = useAccountBootstrapPhase();
+  const hostConfig = useAppHostConfig();
+  const database = useDatabase();
+  const engineClient = useIdentityEngineClient();
+  const sdk = useTearleads();
+  const runtime = useTearleadsRuntime();
+  const { syncEnabled } = useSyncMode();
+
+  const rustEngineBacked = database.rustEngineBacked === true;
+  const dbReady =
+    database.status === "ready" && (!rustEngineBacked || engineClient !== null);
+  const continuityAssetsUrl = hostConfig.continuityAssetsUrl;
+  const continuityAssetsAvailable = Boolean(continuityAssetsUrl);
+  const reasons = computeSeedBlockReasons({
+    accountBootstrapPhase,
+    continuityAssetsAvailable,
     dbReady,
-    hasIdentity: Boolean(runtime.crypto.signingFingerprint),
-    hasOrganization: Boolean(
-      runtime.auth.defaultOrganizationId ?? runtime.auth.organizationId,
-    ),
-    hasRoot: Boolean(runtime.auth.rootContainerId ?? sdk.session.containerId),
-    inOtherOrganization,
-    signingIn,
+    localSeedingAllowed: hostConfig.allowLocalSeeding === true,
+    runtime,
+    rustEngineBacked,
+    sdkContainerId: sdk.session.containerId,
+    syncEnabled,
   });
   const isBusy = isSeedRunnerBusy(state);
   const signingFingerprint = runtime.crypto.signingFingerprint;
-  const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
+  const peerSharingSupported =
+    hostConfig.profile.features.panePeerUserIds && !rustEngineBacked;
 
   return useMemo(
     () => ({
-      canRunContinuity: !isBusy && continuityBlockedReason === null,
-      canRunDisasterRecovery: !isBusy && onlineBlockReason === null,
+      canRunContinuity: !isBusy && reasons.continuityBlockedReason === null,
+      canRunDisasterRecovery:
+        !isBusy && reasons.disasterRecoveryBlockedReason === null,
       canRunSyncRefusalsLocalOnly:
-        !isBusy && syncRefusalsLocalBlockedReason === null,
-      canRunSyncRefusalsRemote: !isBusy && onlineBlockReason === null,
+        !isBusy && reasons.syncRefusalsLocalBlockedReason === null,
+      canRunSyncRefusalsRemote:
+        !isBusy && reasons.syncRefusalsRemoteBlockedReason === null,
       continuityAssetsAvailable,
       continuityAssetsUrl,
-      continuityBlockedReason,
-      disasterRecoveryBlockedReason: onlineBlockReason,
+      continuityBlockedReason: reasons.continuityBlockedReason,
+      disasterRecoveryBlockedReason: reasons.disasterRecoveryBlockedReason,
       peerSharingSupported,
+      rustEngineBacked,
       signingFingerprint,
-      syncRefusalsLocalBlockedReason,
-      syncRefusalsRemoteBlockedReason: onlineBlockReason,
+      syncRefusalsLocalBlockedReason: reasons.syncRefusalsLocalBlockedReason,
+      syncRefusalsRemoteBlockedReason: reasons.syncRefusalsRemoteBlockedReason,
     }),
     [
       continuityAssetsAvailable,
       continuityAssetsUrl,
-      continuityBlockedReason,
       isBusy,
-      onlineBlockReason,
       peerSharingSupported,
+      reasons.continuityBlockedReason,
+      reasons.disasterRecoveryBlockedReason,
+      reasons.syncRefusalsLocalBlockedReason,
+      reasons.syncRefusalsRemoteBlockedReason,
+      rustEngineBacked,
       signingFingerprint,
-      syncRefusalsLocalBlockedReason,
     ],
   );
 }

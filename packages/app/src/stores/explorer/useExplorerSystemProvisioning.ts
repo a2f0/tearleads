@@ -86,10 +86,18 @@ export function useExplorerSystemProvisioning(input: {
     [builtInSystemContainers, contactsSystemSlot, systemContainers],
   );
 
-  return {
-    builtInSystemContainers,
-    contactsSystemSlot,
-    trashSystemSlot,
-    visibleSystemSlots,
-  };
+  return useMemo(
+    () => ({
+      builtInSystemContainers,
+      contactsSystemSlot,
+      trashSystemSlot,
+      visibleSystemSlots,
+    }),
+    [
+      builtInSystemContainers,
+      contactsSystemSlot,
+      trashSystemSlot,
+      visibleSystemSlots,
+    ],
+  );
 }

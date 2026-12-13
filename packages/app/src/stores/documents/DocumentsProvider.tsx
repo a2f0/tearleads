@@ -5,6 +5,7 @@ import {
   type DocumentHistoryView,
   type DocumentStore,
   type DocumentsRuntime,
+  type EngineClient,
   type EngineSliceView,
   getOrCreateDocumentStore,
   type StoredDocumentKind,
@@ -19,17 +20,27 @@ import {
   useState,
 } from "react";
 import { DocumentRelinkedNotice } from "../../components/shared/DocumentRelinkedNotice";
+import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
   projectFacade,
 } from "../../providers/sdk/projectFacade";
-import { useTearleads } from "../../providers/sdk/TearleadsProvider";
+import {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import {
   DocumentHistoryViewContext,
   useHistoricalDocumentStore,
 } from "../document-history/historicalDocumentView";
+import {
+  type EngineDocumentStore,
+  getOrCreateEngineDocumentStore,
+  isEngineDocumentStore,
+} from "./engineDocumentStore";
 import {
   applyDocumentSessionEngineSlice,
   useDocumentSessionEngineSlice,
@@ -104,6 +115,117 @@ export function DocumentsProvider(props: DocumentsProviderProps) {
   );
 }
 
+function useResolvedDocumentsRuntime(
+  containerId: string | null | undefined,
+  engineClient: EngineClient | null,
+): DocumentsRuntime {
+  const tearleads = useTearleads();
+  const appData = useTearleadsRuntime();
+  const rawRuntime = useRuntimeScopedMemo<DocumentsRuntime>(
+    () =>
+      containerId === undefined
+        ? tearleads.documents.workflowRuntime()
+        : tearleads.documents.workflowRuntime(containerId),
+    [containerId, tearleads],
+  );
+  // In rust-engine mode, DatabaseProvider overlays dbStatus onto
+  // RuntimeContext without mutating legacy tearleads.database, so project that
+  // readiness onto the workflow runtime handed to EngineDocumentStore.
+  return useMemo<DocumentsRuntime>(
+    () =>
+      engineClient
+        ? withEngineWorkflowInfraOverlay(rawRuntime, appData.infra)
+        : rawRuntime,
+    [appData.infra, engineClient, rawRuntime],
+  );
+}
+
+function useDocumentWriteScope(
+  runtime: DocumentsRuntime,
+  engineClient: EngineClient | null,
+) {
+  return useMemo(
+    () => ({
+      containerId: runtime.state.containerId,
+      dbStatus: runtime.infra.dbStatus,
+      domainScope: runtime.state.domainScope,
+      engineClient,
+      execSql: runtime.infra.execSql,
+      isAuthenticated: runtime.auth.isAuthenticated,
+      signingFingerprint: runtime.crypto.signingFingerprint,
+      userId: runtime.auth.userId,
+    }),
+    [
+      engineClient,
+      runtime.auth.isAuthenticated,
+      runtime.auth.userId,
+      runtime.crypto.signingFingerprint,
+      runtime.infra.dbStatus,
+      runtime.infra.execSql,
+      runtime.state.containerId,
+      runtime.state.domainScope,
+    ],
+  );
+}
+
+function useResolvedDocumentStore(input: {
+  readonly containerId: string | null | undefined;
+  readonly documentId: string | null;
+  readonly engineClient: EngineClient | null;
+  readonly initialDocumentKind: StoredDocumentKind;
+  readonly initialText: string;
+  readonly localId: string;
+  readonly runtime: DocumentsRuntime;
+}): {
+  readonly engineStore: EngineDocumentStore | null;
+  readonly store: DocumentStore;
+} {
+  const {
+    containerId,
+    documentId,
+    engineClient,
+    initialDocumentKind,
+    initialText,
+    localId,
+    runtime,
+  } = input;
+  return useMemo(() => {
+    if (engineClient) {
+      const engineStore = getOrCreateEngineDocumentStore(
+        engineClient,
+        localId,
+        runtime,
+        {
+          containerId: containerId ?? runtime.state.containerId,
+          documentId,
+          initialDocumentKind,
+          initialText,
+        },
+      );
+      return { engineStore, store: engineStore };
+    }
+    // Resolve the scoped handle here; defer runtime metadata notifications
+    // until this render commits instead of using open's immediate refresh.
+    const legacyStore = getOrCreateDocumentStore(
+      runtime.state.domainScope,
+      localId,
+      runtime,
+      documentId,
+      initialText,
+      initialDocumentKind,
+    );
+    return { engineStore: null, store: legacyStore };
+  }, [
+    containerId,
+    documentId,
+    engineClient,
+    initialDocumentKind,
+    initialText,
+    localId,
+    runtime,
+  ]);
+}
+
 function DocumentsProviderSession({
   children,
   localId = DEFAULT_DOCUMENT_ID,
@@ -114,54 +236,45 @@ function DocumentsProviderSession({
   onReopen,
   readOnly = false,
 }: DocumentsProviderProps & { onReopen: () => void }) {
-  const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const historyView = useContext(DocumentHistoryViewContext);
   const engineSlice = useDocumentSessionEngineSlice(localId);
-  const runtime = useRuntimeScopedMemo<DocumentsRuntime>(
-    () =>
-      containerId === undefined
-        ? tearleads.documents.workflowRuntime()
-        : tearleads.documents.workflowRuntime(containerId),
-    [containerId, tearleads],
-  );
-  const writeScope = useMemo(
-    () => ({
-      domainScope: runtime.state.domainScope,
-      execSql: runtime.infra.execSql,
-      dbStatus: runtime.infra.dbStatus,
-      containerId: runtime.state.containerId,
-      userId: runtime.auth.userId,
-      isAuthenticated: runtime.auth.isAuthenticated,
-      signingFingerprint: runtime.crypto.signingFingerprint,
-    }),
-    [
-      runtime.state.domainScope,
-      runtime.infra.execSql,
-      runtime.infra.dbStatus,
-      runtime.state.containerId,
-      runtime.auth.userId,
-      runtime.auth.isAuthenticated,
-      runtime.crypto.signingFingerprint,
-    ],
-  );
-  const store = useMemo(
-    () =>
-      // Resolve the scoped handle here; defer runtime metadata notifications
-      // until this render commits instead of using open's immediate refresh.
-      getOrCreateDocumentStore(
-        runtime.state.domainScope,
-        localId,
-        runtime,
-        documentId,
-        initialText,
-        initialDocumentKind,
-      ),
-    [documentId, initialDocumentKind, initialText, localId, runtime],
-  );
+  const runtime = useResolvedDocumentsRuntime(containerId, engineClient);
+  const writeScope = useDocumentWriteScope(runtime, engineClient);
+  const { engineStore, store } = useResolvedDocumentStore({
+    containerId,
+    documentId,
+    engineClient,
+    initialDocumentKind,
+    initialText,
+    localId,
+    runtime,
+  });
 
   useLayoutEffect(() => {
+    engineStore?.joinOpen({
+      containerId: containerId ?? runtime.state.containerId,
+      documentId,
+      initialDocumentKind,
+      initialText,
+    });
     store.updateRuntime(runtime);
-  }, [store, runtime]);
+  }, [
+    containerId,
+    documentId,
+    engineStore,
+    initialDocumentKind,
+    initialText,
+    runtime,
+    store,
+  ]);
+
+  // Retain the Rust interactive CRDT editing session for the mounted view and
+  // close it when switching documents, switching identities, or unmounting.
+  useEffect(() => {
+    if (!engineStore) return undefined;
+    return engineStore.retainSession();
+  }, [engineStore]);
 
   // Opening the document is the first access that checks its held files.
   useEffect(() => {
@@ -260,29 +373,25 @@ export function useDocument(): AppDocumentContextValue {
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const engineSlice = useContext(DocumentEngineSliceContext);
   const readOnly = useContext(DocumentReadOnlyContext);
+  const engineBacked = isEngineDocumentStore(store);
   const effectiveSnapshot = useMemo(
-    () => applyDocumentSessionEngineSlice(snapshot, engineSlice),
-    [engineSlice, snapshot],
+    () =>
+      engineBacked && snapshot.ready
+        ? snapshot
+        : applyDocumentSessionEngineSlice(snapshot, engineSlice),
+    [engineBacked, engineSlice, snapshot],
   );
-
-  // Mutations still write through the legacy DocumentStore, so fail closed
-  // read-only whenever a live Rust `"document-session"` snapshot is overlaid
-  // to prevent reading Rust state while writing against a separate store.
-  const engineOverlayActive =
-    engineSlice?.status === "ready" && engineSlice.state.document !== null;
 
   return useMemo(
     () => ({
       ...projectFacade(store, documentContextStoreKeys),
       ...effectiveSnapshot,
-      // Fold the host read-only flag and live Rust overlay guard into both
-      // write gates so trashed documents and Rust read-only overlays never
-      // expose mismatched write controls.
-      canAttach:
-        effectiveSnapshot.canAttach && !readOnly && !engineOverlayActive,
-      canWrite: effectiveSnapshot.canWrite && !readOnly && !engineOverlayActive,
+      // Fold the host read-only flag (e.g. Trash or historical versions) into
+      // both write gates while preserving access-plane canWrite/canAttach.
+      canAttach: effectiveSnapshot.canAttach && !readOnly,
+      canWrite: effectiveSnapshot.canWrite && !readOnly,
       engineSlice,
     }),
-    [effectiveSnapshot, engineOverlayActive, engineSlice, readOnly, store],
+    [effectiveSnapshot, engineSlice, readOnly, store],
   );
 }

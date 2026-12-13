@@ -3,8 +3,13 @@ import {
   isDatabaseUnavailableError,
   isProjectionVerificationCancelledError,
 } from "@tearleads/client-sdk";
-import { useTearleads } from "../../providers/sdk/TearleadsProvider";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
+import { createEngineDocumentLinks } from "./engineDocumentLinks";
 
 // Teardown rather than a failed action: the runtime is released under
 // in-flight callers on every identity switch, logout, and Explorer retry, and
@@ -18,10 +23,15 @@ export function isIgnorableDatabaseWorkerError(error: unknown): boolean {
 }
 
 export function useExplorerDocumentLinks(): ContainerDocumentLinks {
-  const { containerContents } = useTearleads();
+  const tearleads = useTearleads();
+  const appData = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
 
   return useRuntimeScopedMemo(
-    () => containerContents.documentLinks(),
-    [containerContents],
+    () =>
+      engineClient
+        ? createEngineDocumentLinks(engineClient, tearleads, appData.infra)
+        : tearleads.containerContents.documentLinks(),
+    [appData.infra, engineClient, tearleads],
   );
 }

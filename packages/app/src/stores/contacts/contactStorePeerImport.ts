@@ -4,6 +4,10 @@ import {
 } from "@tearleads/client-sdk";
 import { findContactByUserId } from "./contactStoreLookup";
 import type { ContactsStoreState } from "./contactStoreTypes";
+import {
+  findEngineLocalIdByDocumentId,
+  loadEngineContactDocumentRecord,
+} from "./engineContactQueries";
 
 export type PeerContactImportTarget =
   | {
@@ -34,15 +38,20 @@ export async function loadPeerContactImportTarget(
   const fixedLocalId = `contact_v1_${containerId}_${userId}`;
   const documentId = await deriveStableDocumentId(fixedLocalId);
   const { execSql } = state.runtime.documents.infra;
-  const alias = await defaultDocumentsPersistence.findLocalIdByDocumentId(
-    execSql,
-    documentId,
-  );
+  const engineClient = state.runtime.engineClient ?? null;
+  const alias = engineClient
+    ? await findEngineLocalIdByDocumentId(engineClient, documentId)
+    : await defaultDocumentsPersistence.findLocalIdByDocumentId(
+        execSql,
+        documentId,
+      );
   if (!current()) return { status: "refused" };
   if (!alias || alias === fixedLocalId) {
     return { status: "create", contactId: fixedLocalId, aliasOf: null };
   }
-  const record = await defaultDocumentsPersistence.loadDocument(execSql, alias);
+  const record = engineClient
+    ? await loadEngineContactDocumentRecord(engineClient, alias)
+    : await defaultDocumentsPersistence.loadDocument(execSql, alias);
   if (!current() || !record) return { status: "refused" };
   const placements = await state.runtime.listPendingWrites();
   if (!current()) return { status: "refused" };

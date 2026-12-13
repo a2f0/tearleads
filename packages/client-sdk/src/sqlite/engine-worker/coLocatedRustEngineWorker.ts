@@ -20,6 +20,7 @@ import {
   resolveWorkerBlobStore,
   validateWorkerOpenPolicy,
 } from "./coLocatedRustEngineDispatch";
+import { assertLocalSeedingAllowed } from "./coLocatedRustEngineMutationDispatch";
 import {
   type ClearableEngineBlobStore,
   type ClosableEngineBlobStore,
@@ -402,6 +403,7 @@ class CoLocatedRustEngineWorkerHostImpl
   private async runEngineCommand(
     request: CoLocatedRustEngineCommandRequest,
   ): Promise<CoLocatedRustEngineResultPayload> {
+    assertLocalSeedingAllowed(request.method, this.options.allowLocalSeeding);
     if (this.workerState.status !== "open") {
       throw new Error(
         `Co-located Rust engine worker is not open (status: ${this.workerState.status}).`,

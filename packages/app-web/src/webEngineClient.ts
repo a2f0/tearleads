@@ -8,6 +8,17 @@ import type {
   DeleteEngineDatabaseOptions,
 } from "app/host/AppHostConfig";
 
+function randomHexKey32Bytes(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let hex = "";
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  bytes.fill(0);
+  return hex;
+}
+
 /**
  * Opens the browser `/engine-worker.js` Rust engine client. Kept in a relative
  * helper module imported after `app/client` so `app/host/cspSafeValidation`
@@ -18,6 +29,21 @@ export async function createWebEngineClient(
   options: CreateEngineClientOptions,
 ): Promise<EngineClient> {
   return createBrowserRustEngineClient(options);
+}
+
+/**
+ * Opens an ephemeral in-memory browser `/engine-worker.js` Rust engine client
+ * opted in to local seeding for a derived multi-account browser seed session.
+ */
+export async function createWebSeedAccountEngineClient(): Promise<EngineClient> {
+  const id = crypto.randomUUID();
+  return createBrowserRustEngineClient({
+    allowLocalSeeding: true,
+    dbName: `seed-account-${id}`,
+    key: randomHexKey32Bytes(),
+    persistence: "memory",
+    scopeKey: `seed-account-${id}`,
+  });
 }
 
 /**

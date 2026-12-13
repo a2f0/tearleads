@@ -26,6 +26,7 @@ export async function contactsRuntimeWritable(
 export function captureContactsScope(state: ContactsStoreState): () => boolean {
   const { containerId, domainScope } = state.runtime.documents.state;
   const { execSql } = state.runtime.documents.infra;
+  const engineClient = state.runtime.engineClient ?? null;
   const { userId, isAuthenticated, organizationId } =
     state.runtime.documents.auth;
   const { signingFingerprint } = state.runtime.documents.crypto;
@@ -36,6 +37,7 @@ export function captureContactsScope(state: ContactsStoreState): () => boolean {
     state.authorityGeneration === authorityGeneration &&
     state.runtime.documents.state.containerId === containerId &&
     state.runtime.documents.state.domainScope === domainScope &&
+    (state.runtime.engineClient ?? null) === engineClient &&
     state.runtime.documents.infra.execSql === execSql &&
     state.runtime.documents.infra.dbStatus === "ready" &&
     state.runtime.documents.auth.userId === userId &&

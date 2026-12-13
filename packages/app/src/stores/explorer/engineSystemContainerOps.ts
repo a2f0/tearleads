@@ -1,0 +1,200 @@
+import type {
+  ContainerContentsStore,
+  ContainerContentsStoreRuntime,
+  ContainerNode,
+  EngineClient,
+} from "@tearleads/client-sdk";
+import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { runEngineContainerDeletePurge } from "../../providers/engine/engineContainerRemoteWorkflow";
+import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
+import { mapEngineProjectionContainerToNode } from "./useExplorerEngineSlice";
+
+export interface EngineContainerOpsContext {
+  readonly client: EngineClient;
+  readonly findFreshNodeOrFallback: (
+    containerId: string,
+    fallback: ContainerNode,
+  ) => Promise<ContainerNode>;
+  readonly getNodes: () => ReadonlyArray<ContainerNode>;
+  readonly getReady: () => boolean;
+  readonly getRuntime: () => ContainerContentsStoreRuntime;
+  readonly getSummary: (
+    containerId: string,
+  ) => EngineWasmContainerSummary | undefined;
+  readonly listSummaries: () => ReadonlyArray<EngineWasmContainerSummary>;
+  readonly logError: (message: string, error: unknown) => void;
+  readonly refreshLocalContainers: () => Promise<void>;
+}
+
+function resolveSystemContainerRootTarget(
+  nodes: ReadonlyArray<ContainerNode>,
+  runtime: ContainerContentsStoreRuntime,
+): { readonly organizationId: string; readonly parentId: string } | null {
+  const preferredRootId =
+    runtime.state.containerId ?? runtime.auth.rootContainerId;
+  const preferredOrgId =
+    runtime.auth.organizationId ?? runtime.auth.defaultOrganizationId;
+  const rootById = preferredRootId
+    ? nodes.find((node) => node.id === preferredRootId)
+    : undefined;
+  const rootNode =
+    rootById ??
+    nodes.find(
+      (node) =>
+        node.parentId === null &&
+        (!preferredOrgId || node.organizationId === preferredOrgId),
+    ) ??
+    nodes.find((node) => node.parentId === null);
+  const parentId = rootNode?.id ?? preferredRootId;
+  const organizationId = rootNode?.organizationId ?? preferredOrgId;
+  if (!parentId || !organizationId) return null;
+  return { organizationId, parentId };
+}
+
+function isLocalOnlySummary(summary: EngineWasmContainerSummary): boolean {
+  return (
+    !summary.metadataDocumentId &&
+    !summary.serverCreatedAt &&
+    (summary.syncState === undefined || summary.syncState === "local-only")
+  );
+}
+
+function hasRemoteContainerBacking(
+  summary: EngineWasmContainerSummary,
+): boolean {
+  return Boolean(summary.metadataDocumentId || summary.serverCreatedAt);
+}
+
+async function hasPendingContainerIntent(
+  client: EngineClient,
+  containerId: string,
+): Promise<boolean> {
+  const intentsRes = await client.dispatch({ method: "listLocalIntents" });
+  return (
+    intentsRes.kind === "localIntents" &&
+    intentsRes.intents.some((intent) => intent.subjectId === containerId)
+  );
+}
+
+async function foldLocalContainerIntoRemoteSibling(
+  ctx: EngineContainerOpsContext,
+  containerId: string,
+  siblingId: string,
+): Promise<ContainerNode | null> {
+  const docs = await listEngineAllDocuments(ctx.client, { containerId });
+  for (const doc of docs) {
+    await ctx.client.dispatch({
+      method: "relinkDocument",
+      params: {
+        localId: doc.id,
+        sourceContainerId: containerId,
+        targetContainerId: siblingId,
+      },
+    });
+  }
+  await runEngineContainerDeletePurge(
+    ctx.client,
+    { containerId, method: "deleteContainer" },
+    "deleteContainer",
+  );
+  await ctx.refreshLocalContainers();
+  return ctx.getNodes().find((node) => node.id === siblingId) ?? null;
+}
+
+export async function reslotEngineLocalSystemContainer(
+  ctx: EngineContainerOpsContext,
+  containerId: string,
+  systemSlot: ContainerSystemSlot,
+): Promise<ContainerNode | null> {
+  try {
+    await ctx.refreshLocalContainers();
+    const current = ctx.getSummary(containerId);
+    if (!current?.systemSlot || !current.parentId) return null;
+    if (current.systemSlot === systemSlot) {
+      return ctx.getNodes().find((node) => node.id === containerId) ?? null;
+    }
+    if (
+      !isLocalOnlySummary(current) ||
+      (await hasPendingContainerIntent(ctx.client, containerId))
+    ) {
+      return null;
+    }
+    const sibling = ctx
+      .listSummaries()
+      .find(
+        (other) =>
+          other.id !== containerId &&
+          other.parentId === current.parentId &&
+          other.systemSlot === systemSlot,
+      );
+    if (sibling) {
+      return hasRemoteContainerBacking(sibling)
+        ? foldLocalContainerIntoRemoteSibling(ctx, containerId, sibling.id)
+        : null;
+    }
+    await ctx.client.dispatch({
+      method: "upsertContainer",
+      params: {
+        ...(current.displayName !== null
+          ? { displayName: current.displayName }
+          : {}),
+        effectiveAccessLevel: current.effectiveAccessLevel,
+        ...(current.icon ? { icon: current.icon } : {}),
+        id: current.id,
+        ...(current.localCreatedAt
+          ? { localCreatedAt: current.localCreatedAt }
+          : {}),
+        localUpdatedAt: new Date().toISOString(),
+        organizationId: current.organizationId,
+        parentId: current.parentId,
+        rootLaneMember: current.rootLaneMember,
+        systemSlot,
+      },
+    });
+    await ctx.refreshLocalContainers();
+    return ctx.getNodes().find((node) => node.id === containerId) ?? null;
+  } catch (error) {
+    ctx.logError("Failed to reslot local system container in engine", error);
+    return null;
+  }
+}
+
+export async function ensureEngineSystemContainer(
+  ctx: EngineContainerOpsContext,
+  systemSlot: ContainerSystemSlot,
+  name: string,
+  options?: Parameters<ContainerContentsStore["ensureSystemContainer"]>[2],
+): Promise<ContainerNode | null> {
+  const trimmedName = name.trim();
+  if (trimmedName.length === 0) return null;
+  try {
+    if (!ctx.getReady()) await ctx.refreshLocalContainers();
+    const runtime = ctx.getRuntime();
+    const target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    if (!target) return null;
+    const deferRemoteSync = options?.deferRemoteSync === true;
+    const userId = runtime.auth.userId ?? undefined;
+    const response = await ctx.client.dispatch({
+      method: "ensureSystemContainer",
+      params: {
+        deferRemoteSync,
+        ...(options?.icon !== undefined ? { icon: options.icon } : {}),
+        name: trimmedName,
+        organizationId: target.organizationId,
+        parentId: target.parentId,
+        promoteLocalOnly: !deferRemoteSync,
+        systemSlot,
+        ...(userId ? { userId } : {}),
+      },
+    });
+    if (response.kind !== "systemContainerEnsured") return null;
+    const fallback = mapEngineProjectionContainerToNode(
+      response.result.container,
+    );
+    return ctx.findFreshNodeOrFallback(fallback.id, fallback);
+  } catch (error) {
+    ctx.logError("Failed to ensure system container in engine", error);
+    return null;
+  }
+}

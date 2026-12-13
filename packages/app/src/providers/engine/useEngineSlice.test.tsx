@@ -21,7 +21,11 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import { useEngineSyncStatus, useOptionalEngineSlice } from "./useEngineSlice";
+import {
+  subscribeEngineSliceUpdates,
+  useEngineSyncStatus,
+  useOptionalEngineSlice,
+} from "./useEngineSlice";
 
 afterEach(cleanup);
 
@@ -317,3 +321,74 @@ test.if(isNativeLibraryAvailable())(
     view.unmount();
   },
 );
+
+test("subscribeEngineSliceUpdates skips initial hydration on cold slices and delivers the first update on already-hydrated slices", async () => {
+  const mem = makeMemoryTransport();
+  const client = createEngineClient(mem.transport);
+  try {
+    // 1. Cold slice: skips initial hydration emission, delivers subsequent update.
+    const coldUpdates: number[] = [];
+    const unsubCold = subscribeEngineSliceUpdates(client, "explorer", (s) => {
+      coldUpdates.push(s.containers.length);
+    });
+    await waitFor(() => {
+      expect(client.getSnapshot("explorer").status).toBe("ready");
+    });
+    expect(coldUpdates).toEqual([]);
+
+    // 2. Already-hydrated slice: very first subsequent invalidation MUST be delivered!
+    const warmUpdates: number[] = [];
+    const unsubWarm = subscribeEngineSliceUpdates(client, "explorer", (s) => {
+      warmUpdates.push(s.containers.length);
+    });
+
+    mem.setExplorerCount(2);
+    mem.emitPush.invalidate(["explorer"]);
+    await waitFor(() => {
+      expect(coldUpdates).toEqual([2]);
+      expect(warmUpdates).toEqual([2]);
+    });
+
+    unsubCold();
+    unsubWarm();
+  } finally {
+    await client.close();
+  }
+});
+
+test("subscribeEngineSliceUpdates delivers recovery update when slice starts in error state", async () => {
+  const mem = makeMemoryTransport();
+  let failNext = true;
+  const transport: EngineTransport = {
+    close: () => mem.transport.close?.() ?? Promise.resolve(),
+    async execute(command) {
+      if (command.method === "getSliceSnapshot" && failNext) {
+        failNext = false;
+        throw new Error("transient slice read failure");
+      }
+      return mem.transport.execute(command);
+    },
+    subscribePushEvents: (h) =>
+      mem.transport.subscribePushEvents?.(h) ?? (() => {}),
+  };
+  const client = createEngineClient(transport);
+  try {
+    const keepAlive = client.subscribe("explorer", () => {});
+    await waitFor(() => {
+      expect(client.getSnapshot("explorer").status).toBe("error");
+    });
+
+    mem.setExplorerCount(3);
+    const recovered: number[] = [];
+    const unsub = subscribeEngineSliceUpdates(client, "explorer", (s) => {
+      recovered.push(s.containers.length);
+    });
+    await waitFor(() => {
+      expect(recovered).toEqual([3]);
+    });
+    unsub();
+    keepAlive();
+  } finally {
+    await client.close();
+  }
+});

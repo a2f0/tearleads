@@ -24,6 +24,7 @@ import {
   useEffect,
   useMemo,
 } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
   projectFacade,
@@ -61,6 +62,7 @@ import { useContactsStoreForContainer } from "./useContactsStoreForContainer";
 
 interface ContactsProviderContextValue {
   canWrite: boolean;
+  engineBacked?: boolean | undefined;
   engineSlice?: EngineSliceView<"contacts"> | null | undefined;
   store: ContactsStore;
 }
@@ -346,6 +348,7 @@ function useContactsSystemContainerBootstrap(input: {
 export function ContactsProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const appData = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const containerContentsRuntime = useRuntimeScopedMemo(
     () => tearleads.containerContents.workflowRuntime(),
     [tearleads],
@@ -409,8 +412,13 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     enabled: contactsSliceEnabled,
   });
   const contextValue = useMemo<ContactsProviderContextValue>(
-    () => ({ canWrite: contactsContainer.canWrite, engineSlice, store }),
-    [contactsContainer.canWrite, engineSlice, store],
+    () => ({
+      canWrite: contactsContainer.canWrite,
+      engineBacked: engineClient !== null,
+      engineSlice,
+      store,
+    }),
+    [contactsContainer.canWrite, engineClient, engineSlice, store],
   );
 
   useContactsSystemContainerBootstrap({
@@ -435,13 +443,21 @@ export function useContacts(): ContactsContextValue {
   if (!contextValue) {
     throw new Error("useContacts must be used within a ContactsProvider.");
   }
-  const { canWrite, engineSlice = null, store } = contextValue;
+  const {
+    canWrite,
+    engineBacked = false,
+    engineSlice = null,
+    store,
+  } = contextValue;
 
   const snapshot = useTearleadsExternalStoreSnapshot(store);
-  // Mutations still target the legacy ContactsStore, so fail closed read-only
-  // while overlaying live Rust engine contacts over an unready legacy store.
+  // In Rust engine write mode, mutations route through the engine-backed
+  // ContactsStore so write permission comes directly from the Contacts
+  // container access level rather than waiting on a legacy store.
   const effectiveCanWrite =
-    engineSlice?.status === "ready" ? snapshot.ready && canWrite : canWrite;
+    engineBacked || engineSlice?.status === "ready"
+      ? snapshot.ready && canWrite
+      : canWrite;
   const engineEntries = useMemo(
     () =>
       engineSlice?.status === "ready"

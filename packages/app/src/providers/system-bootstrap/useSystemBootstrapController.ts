@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { subscribeEngineSliceUpdates } from "../engine/useEngineSlice";
 import {
   hasSystemBootstrapCompleted,
   initialSystemBootstrapState,
@@ -176,30 +177,40 @@ function useContactsPersistenceWakeup(
     if (!input.enabled || !source?.bootstrapContacts || !containerId || !owner)
       return;
     let active = true;
+    const wake = () => {
+      if (!active || !authority.isCurrent(owner)) return;
+      const current = stateRef.current;
+      const run =
+        current.status === "running"
+          ? current.run
+          : current.status === "waiting"
+            ? current.attempt?.run
+            : null;
+      if (run && runBelongsToOwner(run, owner)) {
+        dispatch({ run, type: "contacts-persisted" });
+      }
+    };
     const unsubscribe = source.tearleads.documents.subscribe(
       (document) => {
         if (
-          !active ||
-          !authority.isCurrent(owner) ||
           document.documentKind !== "contact" ||
           document.containerId !== containerId
-        )
+        ) {
           return;
-        const current = stateRef.current;
-        const run =
-          current.status === "running"
-            ? current.run
-            : current.status === "waiting"
-              ? current.attempt?.run
-              : null;
-        if (run && runBelongsToOwner(run, owner))
-          dispatch({ run, type: "contacts-persisted" });
+        }
+        wake();
       },
       { containerId },
     );
+    const unsubscribeEngine = source.engineClient
+      ? subscribeEngineSliceUpdates(source.engineClient, "contacts", wake, {
+          containerId,
+        })
+      : null;
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeEngine?.();
     };
   }, [
     dispatch,

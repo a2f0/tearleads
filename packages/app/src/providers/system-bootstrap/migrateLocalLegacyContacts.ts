@@ -8,10 +8,16 @@ import type {
   ContainerContentsStore,
   ContainerNode,
   DocumentSnapshot,
+  EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
 import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
+import { createEngineDocumentLinks } from "../../stores/explorer/engineDocumentLinks";
+import {
+  listEngineAllDocuments,
+  loadEngineDocumentSummary,
+} from "../engine/engineDocumentQueries";
 
 const MIGRATION_PAGE_SIZE = 100;
 const SELF_SYSTEM_FIELD_KEYS = new Set([
@@ -63,7 +69,12 @@ function findSupersededLocalContactsNodes(input: {
 async function listAllContainerDocumentIds(
   tearleads: Tearleads,
   containerId: string,
+  engineClient?: EngineClient | null | undefined,
 ): Promise<string[]> {
+  if (engineClient) {
+    const docs = await listEngineAllDocuments(engineClient, { containerId });
+    return docs.map((doc) => doc.id);
+  }
   const queries = tearleads.containerContents.documentQueries();
   const ids: string[] = [];
   let offset = 0;
@@ -81,6 +92,7 @@ async function listAllContainerDocumentIds(
 }
 
 async function migrateSingleLegacyContactDocument(input: {
+  readonly engineClient?: EngineClient | null | undefined;
   readonly localId: string;
   readonly selfLocalId: string | null;
   readonly sourceContainerId: string;
@@ -88,15 +100,21 @@ async function migrateSingleLegacyContactDocument(input: {
   readonly tearleads: Tearleads;
 }): Promise<boolean> {
   const {
+    engineClient,
     localId,
     selfLocalId,
     sourceContainerId,
     targetContainerId,
     tearleads,
   } = input;
-  const queries = tearleads.containerContents.documentQueries();
-  const links = tearleads.containerContents.documentLinks();
-  const summary = await queries.loadDocumentSummary(localId);
+  const links = engineClient
+    ? createEngineDocumentLinks(engineClient, tearleads)
+    : tearleads.containerContents.documentLinks();
+  const summary = engineClient
+    ? await loadEngineDocumentSummary(engineClient, localId)
+    : await tearleads.containerContents
+        .documentQueries()
+        .loadDocumentSummary(localId);
   if (!summary || summary.containerId !== sourceContainerId) return true;
 
   if (selfLocalId && summary.id === selfLocalId && !summary.documentId) {
@@ -136,6 +154,7 @@ async function migrateSingleLegacyContactDocument(input: {
  * containers are non-deletable) and is hidden from Explorer by `activeSlots`.
  */
 export async function migrateLocalLegacyContactsContainer(input: {
+  readonly engineClient?: EngineClient | null | undefined;
   readonly isCurrent: () => boolean;
   readonly localLegacyContainerId: string;
   readonly signingFingerprint: string | null;
@@ -143,6 +162,7 @@ export async function migrateLocalLegacyContactsContainer(input: {
   readonly tearleads: Tearleads;
 }): Promise<boolean> {
   const {
+    engineClient,
     isCurrent,
     localLegacyContainerId,
     signingFingerprint,
@@ -155,10 +175,12 @@ export async function migrateLocalLegacyContactsContainer(input: {
   const documentIds = await listAllContainerDocumentIds(
     tearleads,
     localLegacyContainerId,
+    engineClient,
   );
   for (const localId of documentIds) {
     if (!isCurrent()) return false;
     const migrated = await migrateSingleLegacyContactDocument({
+      engineClient,
       localId,
       selfLocalId,
       sourceContainerId: localLegacyContainerId,
@@ -168,6 +190,13 @@ export async function migrateLocalLegacyContactsContainer(input: {
     if (!migrated) return false;
   }
   if (!isCurrent()) return false;
+  if (engineClient) {
+    const remaining = await listEngineAllDocuments(engineClient, {
+      containerId: localLegacyContainerId,
+      limit: 1,
+    });
+    return remaining.length === 0;
+  }
   const remaining = await tearleads.containerContents
     .documentQueries()
     .listContainerDocumentSidebarWindow({
@@ -183,6 +212,7 @@ interface UseMigrateLocalLegacyContactsInput {
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly enabled: boolean;
+  readonly engineClient?: EngineClient | null | undefined;
   readonly isAuthenticated: boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly signingFingerprint: string | null;
@@ -249,6 +279,7 @@ export function planLocalContactsMigrations(input: {
 export async function foldOrDrainSupersededContacts(input: {
   readonly activeNode: ContainerNode;
   readonly currentSlot: UserSystemContainer["systemSlot"];
+  readonly engineClient?: EngineClient | null | undefined;
   readonly isCurrent: () => boolean;
   readonly legacyNode: ContainerNode;
   readonly signingFingerprint: string | null;
@@ -272,6 +303,7 @@ export async function foldOrDrainSupersededContacts(input: {
     if (moved || !input.isCurrent()) return false;
   }
   return migrateLocalLegacyContactsContainer({
+    engineClient: input.engineClient,
     isCurrent: input.isCurrent,
     localLegacyContainerId: legacyNode.id,
     signingFingerprint: input.signingFingerprint,
@@ -285,6 +317,7 @@ function startLegacyContactsMigrations(input: {
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly drainedKeys: Set<string>;
+  readonly engineClient?: EngineClient | null | undefined;
   readonly isCurrent: () => boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly migratingKeys: Set<string>;
@@ -309,6 +342,7 @@ function startLegacyContactsMigrations(input: {
     void foldOrDrainSupersededContacts({
       activeNode,
       currentSlot: plan.currentSlot,
+      engineClient: input.engineClient,
       isCurrent: input.isCurrent,
       legacyNode,
       signingFingerprint: input.signingFingerprint,
@@ -340,6 +374,7 @@ export function useMigrateLocalLegacyContacts(
     currentOrganizationId,
     currentRootContainerId,
     enabled,
+    engineClient,
     isAuthenticated,
     logError,
     signingFingerprint,
@@ -379,6 +414,7 @@ export function useMigrateLocalLegacyContacts(
       currentOrganizationId,
       currentRootContainerId,
       drainedKeys: drainedKeysRef.current,
+      engineClient,
       isCurrent: () => {
         const latest = scopeRef.current;
         return (
@@ -403,6 +439,7 @@ export function useMigrateLocalLegacyContacts(
     currentOrganizationId,
     currentRootContainerId,
     enabled,
+    engineClient,
     isAuthenticated,
     logError,
     signingFingerprint,

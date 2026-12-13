@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createWebEngineClient,
+  createWebSeedAccountEngineClient,
   deleteWebEngineDatabase,
 } from "../src/webEngineClient";
 
@@ -167,5 +168,12 @@ describe("createWebEngineClient", () => {
         scopeKey: "scope-other",
       },
     });
+
+    // Ephemeral seed-account engine client opens in-memory with allowLocalSeeding opt-in.
+    const seedClient = await createWebSeedAccountEngineClient();
+    const seedVer = await seedClient.dispatch({ method: "version" });
+    expect(seedVer.kind).toBe("version");
+    expect(workerUrls.at(-1)).toBe("/engine-worker.js#allowLocalSeeding=1");
+    await seedClient.close();
   });
 });
