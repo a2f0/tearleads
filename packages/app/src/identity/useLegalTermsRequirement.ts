@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useReducer } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../providers/db/DatabaseProvider";
+import { useOptionalEngineHost } from "../providers/engine/EngineProvider";
+import { readEngineBoundUserId } from "../providers/engine/engineAuthActions";
+import { useOptionalAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import {
@@ -25,7 +28,19 @@ export function useLegalTermsRequirement(
   recovered: boolean,
 ): LegalTermsRequirement {
   const tearleads = useTearleads();
-  const { client: dbClient } = useDatabase();
+  const hostConfig = useOptionalAppHostConfig();
+  const engineHost = useOptionalEngineHost();
+  const {
+    client: dbClient,
+    rustEngineBacked,
+    status: dbStatus,
+  } = useDatabase();
+  const engineClient = engineHost?.client ?? null;
+  const vaultReady =
+    dbClient !== null ||
+    (Boolean(rustEngineBacked) &&
+      dbStatus === "ready" &&
+      engineClient !== null);
   const { containerId, userId } = useCryptoSession();
   const { localIdentityRestoredFingerprint, signingFingerprint } =
     useIdentity();
@@ -61,7 +76,7 @@ export function useLegalTermsRequirement(
     ) &&
     userId === null &&
     containerId !== null &&
-    dbClient !== null
+    vaultReady
       ? signingFingerprint
       : null;
 
@@ -75,14 +90,20 @@ export function useLegalTermsRequirement(
     if (lookupFingerprint === null) return;
     const request = Symbol(lookupFingerprint);
     send({ fingerprint: lookupFingerprint, request, type: "check-started" });
-    void tearleads.session
-      .boundUserId()
+    const lookup = engineClient
+      ? readEngineBoundUserId(
+          engineClient,
+          hostConfig?.apiBaseUrl ?? "",
+          lookupFingerprint,
+        )
+      : tearleads.session.boundUserId();
+    void lookup
       .then(
         (boundUserId) => boundUserId !== null,
         () => false,
       )
       .then((bound) => send({ bound, request, type: "check-settled" }));
-  }, [lookupFingerprint, tearleads]);
+  }, [engineClient, hostConfig?.apiBaseUrl, lookupFingerprint, tearleads]);
 
   return requirement;
 }

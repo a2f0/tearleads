@@ -1,6 +1,6 @@
 import type { RootIdentity } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
   describeRootFailure,
   describeThrown,
@@ -30,7 +30,7 @@ export function useRootIdentities(
   filter: RootIdentityFilter | null,
   rootOnly: boolean,
 ) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [state, setState] = useState<RootIdentitiesState>(EMPTY_STATE);
   const requestSequence = useRef(0);
 
@@ -46,9 +46,9 @@ export function useRootIdentities(
         // cannot resume paging past identities it never showed.
         nextCursor: cursor === null ? null : current.nextCursor,
       }));
-      let outcome: Awaited<ReturnType<typeof tearleads.root.listIdentities>>;
+      let outcome: Awaited<ReturnType<typeof root.listIdentities>>;
       try {
-        outcome = await tearleads.root.listIdentities({
+        outcome = await root.listIdentities({
           ...(cursor === null ? {} : { cursor }),
           ...filter,
           ...(rootOnly ? { rootOnly } : {}),
@@ -77,7 +77,7 @@ export function useRootIdentities(
         nextCursor: outcome.data.nextCursor,
       }));
     },
-    [filter, rootOnly, tearleads],
+    [filter, root, rootOnly],
   );
 
   useEffect(() => {

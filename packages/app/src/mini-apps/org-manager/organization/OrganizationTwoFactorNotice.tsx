@@ -1,9 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   MiniAppButton,
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { getEngineTwoFactorStatus } from "../../../providers/engine/engineDevicesAndTwoFactor";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
@@ -20,18 +22,43 @@ function useOrganizationTwoFactorRequired(
   signedIn: boolean,
 ): boolean {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const { logError } = useLog();
   const status = useTearleadsStoreSnapshot(tearleads.twoFactor);
   const { authToken } = useTearleadsStoreSnapshot(tearleads.session);
+  const [engineRequiredOrgIds, setEngineRequiredOrgIds] = useState<
+    readonly string[] | null
+  >(null);
 
   useEffect(() => {
-    if (!signedIn || !authToken || status !== null) return;
+    if (!signedIn || !authToken) {
+      setEngineRequiredOrgIds(null);
+      return;
+    }
+    if (engineClient) {
+      let active = true;
+      void getEngineTwoFactorStatus(engineClient)
+        .then((next) => {
+          if (active) setEngineRequiredOrgIds(next.requiredByOrganizationIds);
+        })
+        .catch((error: unknown) => {
+          logError("Failed to load two-factor status", error);
+        });
+      return () => {
+        active = false;
+      };
+    }
+    if (status !== null) return undefined;
     tearleads.twoFactor.status().catch((error: unknown) => {
       logError("Failed to load two-factor status", error);
     });
-  }, [authToken, logError, signedIn, status, tearleads]);
+    return undefined;
+  }, [authToken, engineClient, logError, signedIn, status, tearleads]);
 
-  return Boolean(status?.requiredByOrganizationIds.includes(organizationId));
+  const requiredIds = engineClient
+    ? (engineRequiredOrgIds ?? status?.requiredByOrganizationIds ?? [])
+    : (status?.requiredByOrganizationIds ?? []);
+  return requiredIds.includes(organizationId);
 }
 
 /** Explains a refusal by the organization's two-factor requirement. */

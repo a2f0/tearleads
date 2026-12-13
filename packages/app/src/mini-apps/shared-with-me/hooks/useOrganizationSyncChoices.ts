@@ -4,6 +4,12 @@ import type {
   OrganizationSyncPauseResult,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  listEngineUserOrganizations,
+  setEngineOrganizationLeaveRequested,
+  setEngineOrgSyncPause,
+} from "../../../providers/engine/engineOrgQueries";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -47,7 +53,13 @@ function leaveErrorMessage(
 /** The paused set on this device and the memberships the server reports. */
 function useMembershipState() {
   const tearleads = useTearleads();
-  const scopeKey = useTearleadsRuntime().state.domainScope;
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const runtime = useTearleadsRuntime();
+  const scopeKey = runtime.state.domainScope;
+  const canReachServer =
+    runtime.infra?.dbStatus === "ready" &&
+    runtime.auth?.isAuthenticated === true &&
+    runtime.state?.online === true;
   const pausedOrganizationIds = usePausedOrganizationIds();
   const [memberships, setMemberships] = useState<ReadonlyMap<
     string,
@@ -56,6 +68,18 @@ function useMembershipState() {
 
   useEffect(() => {
     let active = true;
+    setMemberships(null);
+    if (engineClient) {
+      if (!canReachServer) return;
+      void listEngineUserOrganizations(engineClient)
+        .then((list) => {
+          if (active) setMemberships(byOrganizationId(list));
+        })
+        .catch(() => undefined);
+      return () => {
+        active = false;
+      };
+    }
     const membershipConduit = tearleads.organizations.memberships;
     // Every refresh, including one a memberships hint triggers after a change
     // on another device, replaces the list shown here.
@@ -64,15 +88,15 @@ function useMembershipState() {
         if (active) setMemberships(byOrganizationId(list));
       },
     );
-    setMemberships(null);
     void membershipConduit.refresh();
     return () => {
       active = false;
       unsubscribeMemberships();
     };
-  }, [scopeKey, tearleads]);
+  }, [canReachServer, engineClient, scopeKey, tearleads]);
 
   return {
+    engineClient,
     memberships,
     pausedOrganizationIds,
     scopeKey,
@@ -139,6 +163,7 @@ function useScopedChange(scopeKey: unknown) {
  */
 export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const {
+    engineClient,
     memberships,
     pausedOrganizationIds,
     scopeKey,
@@ -152,23 +177,31 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
     (organizationId: string, paused: boolean) =>
       runChange(organizationId, async () =>
         pauseErrorMessage(
-          await tearleads.organizations.memberships.setSyncPaused(
-            organizationId,
-            paused,
-          ),
+          engineClient
+            ? await setEngineOrgSyncPause(engineClient, organizationId, paused)
+            : await tearleads.organizations.memberships.setSyncPaused(
+                organizationId,
+                paused,
+              ),
         ),
       ),
-    [runChange, tearleads],
+    [engineClient, runChange, tearleads],
   );
 
   const setLeaveRequested = useCallback(
     (organizationId: string, requested: boolean) =>
       runChange(organizationId, async (isCurrent) => {
-        const result =
-          await tearleads.organizations.memberships.setLeaveRequested(
-            organizationId,
-            requested,
-          );
+        const result = engineClient
+          ? await setEngineOrganizationLeaveRequested(
+              engineClient,
+              tearleads,
+              organizationId,
+              requested,
+            )
+          : await tearleads.organizations.memberships.setLeaveRequested(
+              organizationId,
+              requested,
+            );
         if (result.status === "updated" && isCurrent()) {
           setMemberships((current) =>
             new Map(current).set(organizationId, result.membership),
@@ -176,7 +209,7 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
         }
         return leaveErrorMessage(result);
       }),
-    [runChange, setMemberships, tearleads],
+    [engineClient, runChange, setMemberships, tearleads],
   );
 
   return {

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../providers/db/DatabaseProvider";
+import { useOptionalEngineHost } from "../providers/engine/EngineProvider";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
@@ -256,7 +257,12 @@ function useRegistrationRuns(signingFingerprint: string | null) {
  * run reads when it gets to them rather than when it started.
  */
 function useAutoAuthentication(pending: PendingRegistration) {
-  const { client: dbClient } = useDatabase();
+  const {
+    client: dbClient,
+    rustEngineBacked,
+    status: dbStatus,
+  } = useDatabase();
+  const engineHost = useOptionalEngineHost();
   const { containerId, isAuthenticated, login, pendingInitialSignIn, userId } =
     useCryptoSession();
   const { canRegisterCurrentIdentity, registerCurrentIdentity } =
@@ -265,11 +271,16 @@ function useAutoAuthentication(pending: PendingRegistration) {
   const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
     useIdentity();
   const { accountName, awaitingInput } = pendingRegistration(pending);
+  const vaultReady =
+    dbClient !== null ||
+    (Boolean(rustEngineBacked) &&
+      dbStatus === "ready" &&
+      engineHost?.client !== null);
   const authentication = resolveAutoAuthentication({
     canRegisterCurrentIdentity,
     identityTransitionInFlight,
     isAuthenticated,
-    localStoreReady: containerId !== null && dbClient !== null,
+    localStoreReady: containerId !== null && vaultReady,
     pendingInitialSignIn,
     signingFingerprint,
     signingKeyPair,

@@ -1,4 +1,5 @@
 import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { RootBootstrapEventKind, RootBootstrapStatus } from "@tearleads/core";
 import type { useDatabase } from "../db/DatabaseProvider";
 import type { useTearleads } from "../sdk/TearleadsProvider";
@@ -7,7 +8,7 @@ import type { useTearleads } from "../sdk/TearleadsProvider";
 export interface RootBootstrapAttempt {
   readonly signIn: () => boolean;
   readonly scope: ReturnType<typeof useTearleads>["domainScope"];
-  readonly dbClient: ReturnType<typeof useDatabase>["client"];
+  readonly dbClient: ReturnType<typeof useDatabase>["client"] | EngineClient;
   readonly signingFingerprint: string;
 }
 

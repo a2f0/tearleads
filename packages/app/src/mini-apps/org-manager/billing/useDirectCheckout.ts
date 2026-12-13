@@ -1,7 +1,9 @@
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectCheckout as useDirectCheckoutCapability } from "../../../providers/direct-checkout/DirectCheckoutProvider";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { loadEngineStripeCheckoutOptions } from "../../../providers/engine/engineOrgBilling";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -126,6 +128,7 @@ export function useCheckoutOption(
   enabled: boolean,
   organizationId: string,
   tearleads: Tearleads,
+  engineClient: EngineClient | null = null,
 ): { readonly offer: CheckoutOptionState; readonly reload: () => void } {
   const [offer, setOffer] = useState(CHECKOUT_OPTION_OFF);
   const send = useCallback((event: CheckoutOptionEvent) => {
@@ -146,10 +149,11 @@ export function useCheckoutOption(
     send({ type: "load" });
     void (async () => {
       try {
-        const result =
-          await tearleads.organizations.loadStripeCheckoutOptions(
-            organizationId,
-          );
+        const result = engineClient
+          ? await loadEngineStripeCheckoutOptions(engineClient, organizationId)
+          : await tearleads.organizations.loadStripeCheckoutOptions(
+              organizationId,
+            );
         if (!cancelled) {
           // An empty list means the server integration is intentionally not
           // configured. A rejected request is an actionable load failure.
@@ -174,6 +178,7 @@ export function useCheckoutOption(
     available,
     canSubscribe,
     enabled,
+    engineClient,
     organizationId,
     send,
     tearleads,
@@ -186,6 +191,7 @@ function useCheckoutOptionForFlow(
   input: Pick<FlowInput, "canSubscribe" | "enabled" | "organizationId">,
   available: boolean,
   tearleads: Tearleads,
+  engineClient: EngineClient | null,
 ) {
   return useCheckoutOption(
     available,
@@ -193,6 +199,7 @@ function useCheckoutOptionForFlow(
     input.enabled,
     input.organizationId,
     tearleads,
+    engineClient,
   );
 }
 
@@ -281,6 +288,7 @@ function useActionDeps(
   available: boolean,
   options: readonly StripeSyncOptionResponse[],
   reloadOptions: () => void,
+  engineClient: EngineClient | null,
 ): {
   readonly begin: BeginCheckoutDeps;
   readonly confirm: ConfirmCheckoutDeps;
@@ -298,13 +306,21 @@ function useActionDeps(
   );
   const confirm = useMemo<ConfirmCheckoutDeps>(
     () => ({
+      engineClient,
       logError,
       onPaid: input.onPaid,
       organizationId: input.organizationId,
       reloadOptions,
       tearleads,
     }),
-    [input.onPaid, input.organizationId, logError, reloadOptions, tearleads],
+    [
+      engineClient,
+      input.onPaid,
+      input.organizationId,
+      logError,
+      reloadOptions,
+      tearleads,
+    ],
   );
   return { begin, confirm };
 }
@@ -324,6 +340,7 @@ export function useDirectCheckoutFlow(input: {
 }): DirectCheckoutState {
   const capability = useDirectCheckoutCapability();
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const { logError } = useLog();
   const { machine, state } = useCheckoutMachine();
   const available = capability.isAvailable;
@@ -331,6 +348,7 @@ export function useDirectCheckoutFlow(input: {
     input,
     available,
     tearleads,
+    engineClient,
   );
   const cancel = useCallback(() => {
     machine.send({ type: "teardown" });
@@ -340,7 +358,7 @@ export function useDirectCheckoutFlow(input: {
 
   // Only a settled offer can be bought; none exists while it (re)loads.
   const options = offer.status === "ready" ? offer.options : NO_OPTIONS;
-  const deps = useActionDeps(input, available, options, reload);
+  const deps = useActionDeps(input, available, options, reload, engineClient);
   const begin = useBeginCheckout(machine, deps.begin);
   const changePlan = useChangePlan(machine, options);
   const openStripePage = useOpenStripePage(machine, deps.confirm);

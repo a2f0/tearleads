@@ -1,4 +1,4 @@
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { retryWhileDatabaseBusy } from "@tearleads/client-sdk/sqlite";
 import {
   createIdentitySeedPhrase,
@@ -6,6 +6,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
+import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthActions";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 
 export interface GenerateKeyOptions {
@@ -25,6 +26,7 @@ async function installGeneratedIdentity(
     readonly ensureIdentityDatabaseReady: (
       signingFingerprint: string,
     ) => Promise<void>;
+    readonly getEngineClient?: (() => EngineClient | null) | undefined;
     readonly persistLocalIdentity: (
       shouldPersist?: () => boolean,
     ) => Promise<void>;
@@ -52,10 +54,17 @@ async function installGeneratedIdentity(
     seedPhrase,
     signingKeyPair,
   });
-  // Opt-in `rust-engine` mode disables legacy `DatabaseProvider`, so legacy
-  // SQLite root container bootstrapping cannot run yet; root container creation
-  // will route through the Rust engine once Section 2 workflow parity lands.
-  if (!input.skipLegacyDatabaseBootstrap) {
+  const activeEngineClient = input.getEngineClient?.() ?? null;
+  if (activeEngineClient) {
+    await bootstrapEngineLocalRootContainer(
+      activeEngineClient,
+      tearleads,
+      isCurrent,
+    );
+    if (!isCurrent()) {
+      return false;
+    }
+  } else if (!input.skipLegacyDatabaseBootstrap) {
     // Another tab's transaction can hold the statements off; they did not run,
     // so they run again rather than fail an automatic generation that is not
     // retried until reload (#3360).
@@ -82,6 +91,7 @@ export function useGenerateKey(input: {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly getEngineClient?: (() => EngineClient | null) | undefined;
   readonly persistLocalIdentity: (
     shouldPersist?: () => boolean,
   ) => Promise<void>;
@@ -92,6 +102,7 @@ export function useGenerateKey(input: {
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap,
     tearleads,
@@ -111,6 +122,7 @@ export function useGenerateKey(input: {
         return await installGeneratedIdentity(
           {
             ensureIdentityDatabaseReady,
+            getEngineClient,
             persistLocalIdentity,
             skipLegacyDatabaseBootstrap,
             tearleads,
@@ -138,6 +150,7 @@ export function useGenerateKey(input: {
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      getEngineClient,
       persistLocalIdentity,
       skipLegacyDatabaseBootstrap,
       tearleads,

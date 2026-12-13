@@ -1,6 +1,6 @@
 import type { RootOpsHealthReport } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
 
 interface RootOpsHealthReportState {
@@ -11,7 +11,7 @@ interface RootOpsHealthReportState {
 
 /** Loads the ops-health report; a refresh drops any reply still in flight. */
 export function useRootOpsHealthReport() {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [state, setState] = useState<RootOpsHealthReportState>({
     error: null,
     loading: false,
@@ -22,9 +22,9 @@ export function useRootOpsHealthReport() {
   const load = useCallback(async () => {
     const sequence = ++requestSequence.current;
     setState((current) => ({ ...current, error: null, loading: true }));
-    let outcome: Awaited<ReturnType<typeof tearleads.root.loadOpsHealthReport>>;
+    let outcome: Awaited<ReturnType<typeof root.loadOpsHealthReport>>;
     try {
-      outcome = await tearleads.root.loadOpsHealthReport();
+      outcome = await root.loadOpsHealthReport();
     } catch (error) {
       outcome = { message: describeThrown(error), ok: false, status: null };
     }
@@ -34,7 +34,7 @@ export function useRootOpsHealthReport() {
         ? { error: null, loading: false, report: outcome.data }
         : { error: describeRootFailure(outcome), loading: false, report: null },
     );
-  }, [tearleads]);
+  }, [root]);
 
   useEffect(() => {
     void load();

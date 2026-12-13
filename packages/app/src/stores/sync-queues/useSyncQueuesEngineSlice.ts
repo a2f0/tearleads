@@ -27,6 +27,22 @@ function isPendingFolderMoveIntent(
   return isContainerMove && isActive;
 }
 
+function countOrgScopedItems(
+  organizationIds: ReadonlyArray<string | null>,
+  accessibleSet: ReadonlySet<string> | null,
+): { readonly active: number; readonly detached: number } {
+  let active = 0;
+  let detached = 0;
+  for (const orgId of organizationIds) {
+    if (accessibleSet && orgId && !accessibleSet.has(orgId)) {
+      detached += 1;
+    } else {
+      active += 1;
+    }
+  }
+  return { active, detached };
+}
+
 /**
  * Projects a live Rust `"sync-queues"` slice snapshot into the shared
  * {@link RecoverySummary} shape consumed by Explorer, Sync Status, and System
@@ -37,50 +53,55 @@ export function projectSyncQueuesEngineRecoverySummary(
   input: {
     readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
     readonly currentOrganizationId: string | null;
+    readonly orphanedDocumentCount?: number | undefined;
+    readonly recoveryFolders?:
+      | ReadonlyArray<{ readonly organizationId: string }>
+      | undefined;
   },
 ): RecoverySummary {
-  const accessibleSet =
-    input.accessibleOrganizationIds !== undefined &&
-    input.accessibleOrganizationIds.length > 0
-      ? new Set(input.accessibleOrganizationIds)
-      : input.currentOrganizationId
-        ? new Set([input.currentOrganizationId])
-        : null;
+  const accessibleSet = input.accessibleOrganizationIds?.length
+    ? new Set(input.accessibleOrganizationIds)
+    : input.currentOrganizationId
+      ? new Set([input.currentOrganizationId])
+      : null;
 
-  let activeNotices = 0;
-  let detachedNotices = 0;
-  for (const notice of state.notices) {
-    const organizationId = notice.organizationId;
-    if (
-      accessibleSet !== null &&
-      organizationId !== null &&
-      organizationId.length > 0 &&
-      !accessibleSet.has(organizationId)
-    ) {
-      detachedNotices += 1;
-    } else {
-      activeNotices += 1;
-    }
-  }
-
-  let pendingFolderMoveCount = 0;
-  for (const intent of state.intents) {
-    if (isPendingFolderMoveIntent(intent)) {
-      pendingFolderMoveCount += 1;
-    }
-  }
-
-  const noticeCount = activeNotices + detachedNotices;
-  const activeOrgItemCount = activeNotices + pendingFolderMoveCount;
-  const detachedOrgItemCount = detachedNotices;
+  const notices = countOrgScopedItems(
+    state.notices.map((n) => n.organizationId),
+    accessibleSet,
+  );
+  const folders = countOrgScopedItems(
+    (input.recoveryFolders ?? []).map((f) => f.organizationId),
+    accessibleSet,
+  );
+  const pendingFolderMoveCount = state.intents.filter(
+    isPendingFolderMoveIntent,
+  ).length;
+  const noticeCount = notices.active + notices.detached;
+  const orphanedDocumentCount =
+    input.orphanedDocumentCount ?? state.orphanedDocumentCount ?? 0;
+  const sliceRecoveryFolders =
+    input.recoveryFolders === undefined ? (state.recoveryFolderCount ?? 0) : 0;
+  const retainedFolderCount =
+    input.recoveryFolders === undefined
+      ? sliceRecoveryFolders
+      : folders.active + folders.detached;
 
   return {
-    activeOrgItemCount,
-    detachedOrgItemCount,
+    activeOrgItemCount:
+      notices.active +
+      folders.active +
+      sliceRecoveryFolders +
+      orphanedDocumentCount +
+      pendingFolderMoveCount,
+    detachedOrgItemCount: notices.detached + folders.detached,
     noticeCount,
-    orphanedDocumentCount: 0,
+    orphanedDocumentCount,
     pendingFolderMoveCount,
-    retainedFolderCount: 0,
-    totalCount: noticeCount + pendingFolderMoveCount,
+    retainedFolderCount,
+    totalCount:
+      noticeCount +
+      orphanedDocumentCount +
+      pendingFolderMoveCount +
+      retainedFolderCount,
   };
 }

@@ -12,7 +12,10 @@ import {
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
-import { useTearleads } from "../sdk/TearleadsProvider";
+import {
+  TearleadsRuntimeInfraOverlay,
+  useTearleads,
+} from "../sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
 import { useRustEngineDatabaseBridge } from "./rustEngineDatabaseBridge";
 import { createSqliteCipherKeyResolver } from "./sqliteCipherKey";
@@ -50,7 +53,12 @@ function RustEngineDatabaseProvider({
   const value = useRustEngineDatabaseBridge(engineHost);
   return (
     <DatabaseContext.Provider value={value}>
-      {children}
+      <TearleadsRuntimeInfraOverlay
+        dbId={value.id}
+        dbStatus={value.status === "disabled" ? "idle" : value.status}
+      >
+        {children}
+      </TearleadsRuntimeInfraOverlay>
     </DatabaseContext.Provider>
   );
 }

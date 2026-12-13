@@ -16,7 +16,7 @@ import {
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { RootFacts } from "../organizations/RootFacts";
 import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
@@ -114,10 +114,10 @@ function RunOutput({ run }: { run: RootJobRun }) {
 
 /** One run: when it ran, how each step went, and what the steps logged. */
 export function JobRunView({ jobId, runId }: { jobId: string; runId: string }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const load = useCallback(
-    () => tearleads.root.loadJobRun(jobId, runId),
-    [jobId, runId, tearleads],
+    () => root.loadJobRun(jobId, runId),
+    [jobId, root, runId],
   );
   const { refresh, state } = useRootRequest(load);
   const loading = state.status === "loading";

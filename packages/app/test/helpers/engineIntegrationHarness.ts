@@ -1,0 +1,350 @@
+import { Database } from "bun:sqlite";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  createDirectEngineTransport,
+  createEngineClient,
+  createMemoryBlobStore,
+  type EngineClient,
+  type EngineClientCommand,
+  type EngineClientCommandResult,
+  type EngineTransport,
+  type EngineTransportPushHandlers,
+  type EngineWasmSyncStatus,
+  Tearleads,
+} from "@tearleads/client-sdk";
+import {
+  createEngineWasmHost,
+  type EngineWasmBlobStore,
+  type EngineWasmRemoteWorkflowKind,
+  type EngineWasmSqliteDatabase,
+} from "@tearleads/core/engine-wasm";
+import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+} from "@tearleads/crypto";
+import { readRecordField } from "../../src/providers/engine/engineRemoteWorkflow";
+
+const ENGINE_WASM_PATH = resolve(
+  import.meta.dir,
+  "../../../core/pkg/engine/tearleads_engine_wasm.wasm",
+);
+
+let cachedWasmBytes: Uint8Array | null = null;
+
+async function loadEngineWasmBytes(): Promise<Uint8Array> {
+  if (!cachedWasmBytes) {
+    cachedWasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+  }
+  return cachedWasmBytes;
+}
+
+function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
+  let lastChanges = 0;
+  let totalChanges = 0;
+  return {
+    changes(total) {
+      return total ? totalChanges : lastChanges;
+    },
+    exec(sql, options) {
+      const stmt = db.query(sql);
+      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
+        string | number | bigint | Uint8Array | null
+      >;
+      if (stmt.columnNames.length > 0) {
+        if (options?.columnNames) {
+          options.columnNames.push(...stmt.columnNames);
+        }
+        const rows = stmt.values(...rawBindings);
+        if (options?.resultRows) {
+          for (const row of rows) {
+            options.resultRows.push(row as unknown[]);
+          }
+        }
+        lastChanges = 0;
+      } else {
+        const res = stmt.run(...rawBindings);
+        lastChanges = Number(res.changes);
+        totalChanges += lastChanges;
+      }
+    },
+  };
+}
+
+function createMemoryEngineBlobStore(): EngineWasmBlobStore {
+  const map = new Map<string, Uint8Array>();
+  return {
+    deleteBlob(key) {
+      map.delete(key);
+    },
+    readBlob(key) {
+      return map.get(key) ?? null;
+    },
+    writeBlob(key, bytes) {
+      map.set(key, bytes.slice());
+    },
+  };
+}
+
+export async function openWasmEngineClientForTest(options?: {
+  readonly migrate?: boolean | undefined;
+  readonly runtimePeerSeed?: string | undefined;
+}): Promise<EngineClient> {
+  const wasmModule = await loadEngineWasmBytes();
+  const db = new Database(":memory:");
+  const host = createEngineWasmHost({
+    blobEncryption: {
+      key: new Uint8Array(32).fill(0x5a),
+      namespace: "wave7b-wasm-test",
+    },
+    blobs: createMemoryEngineBlobStore(),
+    database: createBunSqliteAdapter(db),
+    runtimePeerSeed: options?.runtimePeerSeed ?? "wave7b-test-peer",
+    wasmModule,
+  });
+  if (options?.migrate !== false) {
+    host.migrateSchema();
+  }
+  const transport = createDirectEngineTransport(host, {
+    closeHostOnClose: true,
+  });
+  return createEngineClient({
+    ...transport,
+    async close() {
+      await transport.close?.();
+      db.close();
+    },
+  });
+}
+
+export interface WorkflowCompletionSpec {
+  readonly data?: Readonly<Record<string, unknown>> | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: string | null | undefined;
+  readonly ok: boolean;
+  readonly sensitiveData?: Readonly<Record<string, unknown>> | undefined;
+  readonly serverMayHaveCommitted?: boolean | undefined;
+  readonly status?: number | null | undefined;
+}
+
+export interface WorkflowTransportHarness {
+  readonly client: EngineClient;
+  readonly commands: EngineClientCommand[];
+  readonly emitInvalidate: (slices: ReadonlyArray<string>) => void;
+  readonly emitSyncStatus: (status: EngineWasmSyncStatus) => void;
+}
+
+export function makeBaseSyncStatus(
+  overrides: Partial<EngineWasmSyncStatus> = {},
+): EngineWasmSyncStatus {
+  return {
+    authenticated: true,
+    credentialsInstalled: true,
+    effects: [],
+    lastWorkflowResult: null,
+    lifecycle: "active",
+    pendingAttachmentSyncs: [],
+    pendingDocumentSyncs: [],
+    pendingHttpRequestId: null,
+    primaryAttention: null,
+    realtimeState: "acknowledged",
+    treeReady: true,
+    ...overrides,
+  };
+}
+
+export async function createTestTearleads(options?: {
+  readonly authenticated?: boolean | undefined;
+  readonly containerId?: string | null | undefined;
+  readonly isRoot?: boolean | undefined;
+  readonly organizationId?: string | null | undefined;
+  readonly userId?: string | null | undefined;
+}): Promise<Tearleads> {
+  const tearleads = new Tearleads({
+    apiBaseUrl: "https://api.example.test",
+    blobStoreFactory: () => createMemoryBlobStore(),
+  });
+  const seedPhrase = createIdentitySeedPhrase();
+  const { encapsulationKeyPair, signingKeyPair } =
+    generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+  await tearleads.identity.setKeyPairs({
+    encapsulationKeyPair,
+    seedPhrase,
+    signingKeyPair,
+  });
+  if (options?.authenticated) {
+    tearleads.session.setContext({
+      authToken: "test-token",
+      containerId: options.containerId ?? "root-container-1",
+      defaultOrganizationId: options.organizationId ?? "org-1",
+      isAuthenticated: true,
+      isRoot: options.isRoot === true,
+      organizationId: options.organizationId ?? "org-1",
+      userId: options.userId ?? "user-1",
+    });
+  }
+  return tearleads;
+}
+
+export function createWorkflowTransportHarness(options: {
+  readonly busyCount?: number | undefined;
+  readonly onCommand?: (
+    command: EngineClientCommand,
+  ) => Promise<EngineClientCommandResult> | EngineClientCommandResult;
+  readonly onWorkflow?: (
+    kind: EngineWasmRemoteWorkflowKind,
+    operation: string,
+    input: Readonly<Record<string, unknown>>,
+  ) => WorkflowCompletionSpec;
+}): WorkflowTransportHarness {
+  const commands: EngineClientCommand[] = [];
+  let pushHandlers: EngineTransportPushHandlers | null = null;
+  let nextWorkflowId = 100;
+  let remainingBusy = options.busyCount ?? 0;
+  const stashedSecrets = new Map<
+    number,
+    {
+      readonly claimToken: string;
+      readonly data: Readonly<Record<string, unknown>>;
+      readonly kind: EngineWasmRemoteWorkflowKind;
+      readonly operation: string;
+    }
+  >();
+
+  const emitSyncStatus = (status: EngineWasmSyncStatus) => {
+    pushHandlers?.onSyncStatus?.(status);
+  };
+
+  const emitInvalidate = (slices: ReadonlyArray<string>) => {
+    pushHandlers?.onInvalidateSlices?.(slices);
+  };
+
+  const handleRemoteWorkflow = (
+    kind: EngineWasmRemoteWorkflowKind,
+    input: Readonly<Record<string, unknown>>,
+  ): EngineClientCommandResult => {
+    if (remainingBusy > 0) {
+      remainingBusy -= 1;
+      queueMicrotask(() => {
+        emitSyncStatus(makeBaseSyncStatus({ pendingHttpRequestId: null }));
+      });
+      throw new Error("[sync_http_busy] another HTTP workflow is in flight");
+    }
+    const operation = String(readRecordField(input, "operation") ?? "");
+    const rawClaimToken = readRecordField(input, "claimToken");
+    const claimToken = typeof rawClaimToken === "string" ? rawClaimToken : null;
+    const workflowId = ++nextWorkflowId;
+    const spec = options.onWorkflow?.(kind, operation, input) ?? {
+      data: {},
+      ok: true,
+    };
+
+    const sensitiveAvailable = Boolean(spec.sensitiveData && claimToken);
+    if (sensitiveAvailable && spec.sensitiveData && claimToken) {
+      stashedSecrets.set(workflowId, {
+        claimToken,
+        data: spec.sensitiveData,
+        kind,
+        operation,
+      });
+    }
+
+    queueMicrotask(() => {
+      emitSyncStatus(
+        makeBaseSyncStatus({
+          lastWorkflowResult: spec.ok
+            ? {
+                data: spec.data ?? {},
+                kind,
+                ok: true,
+                operation,
+                requestId: workflowId,
+                ...(sensitiveAvailable
+                  ? { sensitiveResultAvailable: true }
+                  : {}),
+              }
+            : {
+                error: spec.error ?? "workflow failed",
+                errorCode: spec.errorCode ?? null,
+                kind,
+                ok: false,
+                operation,
+                requestId: workflowId,
+                ...(spec.serverMayHaveCommitted !== undefined
+                  ? { serverMayHaveCommitted: spec.serverMayHaveCommitted }
+                  : {}),
+                status: spec.status ?? null,
+              },
+          pendingHttpRequestId: null,
+        }),
+      );
+    });
+
+    return {
+      kind: "syncStatus",
+      status: makeBaseSyncStatus({ pendingHttpRequestId: workflowId }),
+    };
+  };
+
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      commands.push(command);
+      if (command.method === "takeRemoteWorkflowResult") {
+        const stashed = stashedSecrets.get(command.workflowId);
+        if (!stashed || stashed.claimToken !== command.claimToken) {
+          return {
+            kind: "remoteWorkflowResult",
+            result: { found: false, workflowId: command.workflowId },
+          };
+        }
+        stashedSecrets.delete(command.workflowId);
+        return {
+          kind: "remoteWorkflowResult",
+          result: {
+            data: stashed.data,
+            found: true,
+            kind: stashed.kind,
+            operation: stashed.operation,
+            workflowId: command.workflowId,
+          },
+        };
+      }
+      if (command.method === "remoteAuthWorkflow") {
+        return handleRemoteWorkflow(
+          "remoteAuthWorkflow",
+          command.input as unknown as Readonly<Record<string, unknown>>,
+        );
+      }
+      if (command.method === "remoteOrgWorkflow") {
+        return handleRemoteWorkflow(
+          "remoteOrgWorkflow",
+          command.input as unknown as Readonly<Record<string, unknown>>,
+        );
+      }
+      if (command.method === "remoteRootAdmin") {
+        return handleRemoteWorkflow(
+          "remoteRootAdmin",
+          command.input as unknown as Readonly<Record<string, unknown>>,
+        );
+      }
+      if (options.onCommand) {
+        return options.onCommand(command);
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents(handlers) {
+      pushHandlers = handlers;
+      return () => {
+        pushHandlers = null;
+      };
+    },
+  };
+
+  return {
+    client: createEngineClient(transport),
+    commands,
+    emitInvalidate,
+    emitSyncStatus,
+  };
+}

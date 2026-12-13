@@ -1,5 +1,7 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback } from "react";
+import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -12,11 +14,21 @@ export function useDocumentSummaryPrimer(): (
 ) => void {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
-  const { execSql } = runtime.infra;
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const { dbStatus, execSql } = runtime.infra;
   const { domainScope } = runtime.state;
   const { organizationId, userId } = runtime.auth;
   return useCallback(
     (summaries: ReadonlyArray<DocumentSummary>) => {
+      if (engineClient) {
+        if (dbStatus !== "ready") return;
+        for (const summary of summaries) {
+          void loadEngineDocumentSummary(engineClient, summary.id).catch(
+            () => undefined,
+          );
+        }
+        return;
+      }
       const isCurrent = () => {
         const current = tearleads.runtime.input();
         return (
@@ -34,6 +46,14 @@ export function useDocumentSummaryPrimer(): (
         summaries,
       });
     },
-    [domainScope, execSql, organizationId, tearleads, userId],
+    [
+      dbStatus,
+      domainScope,
+      engineClient,
+      execSql,
+      organizationId,
+      tearleads,
+      userId,
+    ],
   );
 }

@@ -139,6 +139,9 @@ async function openEngineForGeneration(params: {
   const namespace = refs.localIdentityNamespace.current;
   const scopeKey = scopeKeyForIdentity(namespace, fingerprint);
   const activePersistence = refs.persistence.current;
+  const backend =
+    activePersistence === "memory" ? "in-memory" : "persistent OPFS";
+  refs.log.current?.(`Initializing database: ${dbName} (${backend})`);
   let blobKey: Uint8Array | null = null;
   try {
     if (isWorkerStorageWipePending()) {

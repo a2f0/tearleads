@@ -1,5 +1,7 @@
 import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { cancelEngineDevicePairing } from "../../../providers/engine/enginePairingAndDevices";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
@@ -60,6 +62,7 @@ function usePairThisDeviceLifecycle(input: {
   readonly onPaired: (result: PairedDeviceResult) => void;
 }) {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const identity = useIdentity();
   const initialRequestRef = useRef<symbol | null>(null);
   if (initialRequestRef.current === null) {
@@ -106,8 +109,11 @@ function usePairThisDeviceLifecycle(input: {
 
   const cancelActive = useCallback(() => {
     const pairingId = cancellablePairingIdRef.current;
-    if (pairingId) void tearleads.devices.cancelPairing(pairingId);
-  }, [tearleads]);
+    if (!pairingId) return;
+    void (engineClient
+      ? cancelEngineDevicePairing(engineClient, pairingId)
+      : tearleads.devices.cancelPairing(pairingId));
+  }, [engineClient, tearleads]);
   useEffect(() => () => cancelActive(), [cancelActive]);
 
   return { cancelActive, dispatch, identity, mountedRef, state };

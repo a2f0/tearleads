@@ -4,6 +4,7 @@ import {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { type MutableRefObject, useCallback, useMemo } from "react";
+import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthActions";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import {
   logIdentityTransitionPhase,
@@ -137,6 +138,7 @@ function useIdentitySwitchDependencies(
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     localPersistence,
     onIdentitiesChanged,
     persistSessionBeforeIdentityTransition,
@@ -150,6 +152,7 @@ function useIdentitySwitchDependencies(
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      getEngineClient,
       localPersistence,
       onIdentitiesChanged,
       persistSessionBeforeIdentityTransition,
@@ -162,6 +165,7 @@ function useIdentitySwitchDependencies(
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      getEngineClient,
       localPersistence,
       onIdentitiesChanged,
       persistSessionBeforeIdentityTransition,
@@ -292,6 +296,14 @@ export function useImportLocalIdentity(
               ? localPersistence.upsert(target)
               : Promise.resolve([]),
           async () => {
+            const activeEngineClient = dependencies.getEngineClient?.() ?? null;
+            if (activeEngineClient) {
+              await bootstrapEngineLocalRootContainer(
+                activeEngineClient,
+                tearleads,
+              );
+              return;
+            }
             await tearleads.session.bootstrapLocalRootContainer();
           },
         );

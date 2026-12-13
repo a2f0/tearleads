@@ -1,5 +1,4 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
-import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import {
@@ -11,8 +10,6 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
-import { useIdentity } from "../../../providers/identity/IdentityProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useBillingActions } from "../hooks/useBillingActions";
 import { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRecovery";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -32,6 +29,7 @@ import {
 } from "./useBillingManagementUrl";
 import { useCancelSubscription } from "./useCancelSubscription";
 import { useDirectCheckoutFlow } from "./useDirectCheckout";
+import { useRestoreOrganizationWiring } from "./useRestoreOrganizationWiring";
 
 function allowsPurchaseForBillingStatus(
   status: OrganizationBillingView["status"],
@@ -275,77 +273,6 @@ function BillingPanelSubscriptionControls(input: BillingPanelControlsInput) {
       ) : null}
     </>
   );
-}
-
-function useRestoreOrganizationWiring(
-  organizationId: string,
-  recovery: ReturnType<typeof usePurgedOrganizationRecovery>,
-) {
-  const tearleads = useTearleads();
-  const { persistSession } = useIdentity();
-  const createRestoreOrganization = useCallback(() => {
-    if (recovery.replacement) {
-      return Promise.resolve(recovery.replacement);
-    }
-    return tearleads.session.prepareNativeSubscriptionRestoreOrganization({
-      organizationProfileName:
-        ORG_MANAGER_LABELS.restoredSubscriptionOrganizationName,
-    });
-  }, [recovery.replacement, tearleads]);
-  const claimNativeSubscription = useCallback(
-    async (organizationId: string, store: NativeSubscriptionStore) =>
-      (
-        await tearleads.organizations.claimNativeSubscription(
-          organizationId,
-          store,
-        )
-      )?.organizationId === organizationId,
-    [tearleads],
-  );
-  const checkNativePurchaseEligibility = useCallback(
-    (store: NativeSubscriptionStore) =>
-      tearleads.organizations.checkNativePurchaseEligibility(
-        organizationId,
-        store,
-      ),
-    [organizationId, tearleads],
-  );
-  const completeRestoreOrganization = useCallback(
-    (organizationId: string) =>
-      recovery.replacement
-        ? Promise.resolve(
-            recovery.replacement.organizationId === organizationId,
-          )
-        : tearleads.session.completeNativeSubscriptionRestoreOrganization(
-            organizationId,
-          ),
-    [recovery.replacement, tearleads],
-  );
-  const activateRestoredOrganization = useCallback(
-    async (organization: { containerId: string; organizationId: string }) => {
-      if (recovery.replacement) {
-        if (
-          recovery.replacement.organizationId !== organization.organizationId ||
-          !(await recovery.finalize())
-        ) {
-          throw new Error("Purged organization recovery did not finish");
-        }
-        return;
-      }
-      tearleads.session.setContext(organization);
-      if (!(await persistSession())) {
-        throw new Error("Restored organization session was not persisted");
-      }
-    },
-    [persistSession, recovery, tearleads],
-  );
-  return {
-    activateRestoredOrganization,
-    checkNativePurchaseEligibility,
-    claimNativeSubscription,
-    completeRestoreOrganization,
-    createRestoreOrganization,
-  };
 }
 
 interface BillingPanelProps {

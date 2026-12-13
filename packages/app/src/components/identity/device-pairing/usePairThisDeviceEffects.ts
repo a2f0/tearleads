@@ -1,4 +1,5 @@
 import type {
+  EngineClient,
   FinishDevicePairingOutcome,
   SessionTwoFactorCode,
 } from "@tearleads/client-sdk";
@@ -7,6 +8,12 @@ import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  cancelEngineDevicePairing,
+  pollEngineDevicePairing,
+  startEngineDevicePairing,
+} from "../../../providers/engine/enginePairingAndDevices";
 import { useDetectDeviceDescriptor } from "../../../providers/host/useDetectDeviceDescriptor";
 import type { CompleteDevicePairingOptions } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -50,30 +57,60 @@ function dispatchStartOutcome(
   });
 }
 
+async function startOrCancelPairing(input: {
+  readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
+  readonly dispatch: Dispatch<PairThisDeviceEvent>;
+  readonly engineClient: EngineClient | null;
+  readonly isCancelled: () => boolean;
+  readonly startRequest: symbol;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  const {
+    detectDeviceDescriptor,
+    dispatch,
+    engineClient,
+    isCancelled,
+    startRequest,
+    tearleads,
+  } = input;
+  // The descriptor is sealed under the pairing nonce, so only the
+  // approving device reads it, as a suggestion it asks its user to confirm.
+  const descriptor = await detectDeviceDescriptor();
+  if (isCancelled()) return;
+  const outcome = engineClient
+    ? await startEngineDevicePairing(engineClient, descriptor)
+    : await tearleads.devices.startPairing({ descriptor });
+  if (!isCancelled()) {
+    dispatchStartOutcome(outcome, startRequest, dispatch);
+    return;
+  }
+  if (outcome.status === "started") {
+    void (engineClient
+      ? cancelEngineDevicePairing(engineClient, outcome.pairing.pairingId)
+      : tearleads.devices.cancelPairing(outcome.pairing.pairingId));
+  }
+}
+
 export function useStartPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
 ) {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const startRequest = state.status === "starting" ? state.request : null;
 
   useEffect(() => {
     if (startRequest === null) return;
     let cancelled = false;
-    const start = async () => {
-      // The descriptor is sealed under the pairing nonce, so only the
-      // approving device reads it, as a suggestion it asks its user to confirm.
-      const descriptor = await detectDeviceDescriptor();
-      if (cancelled) return;
-      const outcome = await tearleads.devices.startPairing({ descriptor });
-      if (!cancelled) {
-        dispatchStartOutcome(outcome, startRequest, dispatch);
-      } else if (outcome.status === "started") {
-        void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
-      }
-    };
-    start().catch((error: unknown) => {
+    startOrCancelPairing({
+      detectDeviceDescriptor,
+      dispatch,
+      engineClient,
+      isCancelled: () => cancelled,
+      startRequest,
+      tearleads,
+    }).catch((error: unknown) => {
       if (cancelled) return;
       dispatch({
         message:
@@ -87,7 +124,7 @@ export function useStartPairingEffect(
     return () => {
       cancelled = true;
     };
-  }, [detectDeviceDescriptor, dispatch, startRequest, tearleads]);
+  }, [detectDeviceDescriptor, dispatch, engineClient, startRequest, tearleads]);
 }
 
 function dispatchPollOutcome(
@@ -117,12 +154,15 @@ function dispatchPollOutcome(
 
 async function runPairingPoll(input: {
   readonly dispatch: Dispatch<PairThisDeviceEvent>;
+  readonly engineClient: EngineClient | null;
   readonly isCancelled: () => boolean;
   readonly pollingId: string;
   readonly tearleads: ReturnType<typeof useTearleads>;
 }) {
   try {
-    const outcome = await input.tearleads.devices.pollPairing(input.pollingId);
+    const outcome = input.engineClient
+      ? await pollEngineDevicePairing(input.engineClient, input.pollingId)
+      : await input.tearleads.devices.pollPairing(input.pollingId);
     if (input.isCancelled()) return;
     dispatchPollOutcome(outcome, input.pollingId, input.dispatch);
   } catch (error: unknown) {
@@ -143,6 +183,7 @@ export function usePollPairingEffect(
   dispatch: Dispatch<PairThisDeviceEvent>,
 ) {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const pollingId =
     state.status === "awaiting-approval" ? state.pairing.pairingId : null;
 
@@ -155,6 +196,7 @@ export function usePollPairingEffect(
       inFlight = true;
       await runPairingPoll({
         dispatch,
+        engineClient,
         isCancelled: () => cancelled,
         pollingId,
         tearleads,
@@ -166,7 +208,7 @@ export function usePollPairingEffect(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [dispatch, pollingId, tearleads]);
+  }, [dispatch, engineClient, pollingId, tearleads]);
 }
 
 function finishErrorMessage(error: unknown): string {

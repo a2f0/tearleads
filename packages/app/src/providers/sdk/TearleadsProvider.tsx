@@ -364,3 +364,49 @@ export function useTearleadsRuntime(): RuntimeSnapshot {
 
   return context;
 }
+
+/**
+ * Overlays Rust-engine database readiness (`dbStatus`, `dbId`) onto
+ * `RuntimeContext` when legacy `DatabaseProvider` is disabled in
+ * `"rust-engine"` mode so every `useTearleadsRuntime()` consumer unlocks on
+ * Rust engine schema readiness without touching legacy SQLite state.
+ */
+export function TearleadsRuntimeInfraOverlay({
+  children,
+  dbId,
+  dbStatus,
+}: PropsWithChildren<{
+  readonly dbId: string | null;
+  readonly dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
+}>) {
+  const baseRuntime = useContext(RuntimeContext);
+  const overriddenRuntime = useMemo<RuntimeSnapshot | null>(() => {
+    if (!baseRuntime) {
+      return null;
+    }
+    if (
+      baseRuntime.infra.dbStatus === dbStatus &&
+      baseRuntime.infra.dbId === dbId
+    ) {
+      return baseRuntime;
+    }
+    return {
+      ...baseRuntime,
+      infra: {
+        ...baseRuntime.infra,
+        dbId,
+        dbStatus,
+      },
+    };
+  }, [baseRuntime, dbId, dbStatus]);
+
+  if (!overriddenRuntime) {
+    return <>{children}</>;
+  }
+
+  return (
+    <RuntimeContext.Provider value={overriddenRuntime}>
+      {children}
+    </RuntimeContext.Provider>
+  );
+}

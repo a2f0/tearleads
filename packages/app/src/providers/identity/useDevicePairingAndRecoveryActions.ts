@@ -1,4 +1,5 @@
 import type {
+  EngineClient,
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
   IdentityKeyPackage,
@@ -12,6 +13,10 @@ import {
   validateIdentitySeedPhrase,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
+import {
+  finishEngineDevicePairing,
+  recoverEngineWithSeedPhrase,
+} from "../engine/enginePairingAndDevices";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
@@ -37,6 +42,7 @@ interface DevicePairingAndRecoveryActionsInput {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly getEngineClient?: (() => EngineClient | null) | undefined;
   readonly localPersistence?: LocalIdentityRepository | null | undefined;
   readonly onIdentitiesChanged?:
     | ((identities: readonly LocalIdentitySummary[]) => void)
@@ -213,10 +219,16 @@ async function runCompleteDevicePairing(input: {
     await deps.ensureIdentityDatabaseReady(input.signingFingerprint);
     const finishOptions: FinishDevicePairingOptions | undefined =
       options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
-    const outcome = await deps.tearleads.devices.finishPairing(
-      pairingId,
-      finishOptions,
-    );
+    const activeEngineClient = deps.getEngineClient?.() ?? null;
+    const outcome = activeEngineClient
+      ? await finishEngineDevicePairing(
+          activeEngineClient,
+          deps.tearleads,
+          pairingId,
+          input.signingFingerprint,
+          finishOptions,
+        )
+      : await deps.tearleads.devices.finishPairing(pairingId, finishOptions);
     if (outcome.status === "paired") {
       await deps.persistLocalIdentity().catch((error: unknown) => {
         deps.tearleads.logError(
@@ -245,6 +257,7 @@ function useCompleteDevicePairingAction(
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     localPersistence,
     onIdentitiesChanged,
     persistLocalIdentity,
@@ -282,6 +295,7 @@ function useCompleteDevicePairingAction(
           ensureIdentityDatabaseReady,
           generationIdRef,
           generationInFlight,
+          getEngineClient,
           localPersistence,
           onIdentitiesChanged,
           persistLocalIdentity,
@@ -301,6 +315,7 @@ function useCompleteDevicePairingAction(
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      getEngineClient,
       localPersistence,
       onIdentitiesChanged,
       persistLocalIdentity,
@@ -312,6 +327,68 @@ function useCompleteDevicePairingAction(
   );
 }
 
+async function deriveSeedPhraseFingerprint(
+  seedPhrase: string,
+): Promise<string> {
+  const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+  try {
+    return await toFingerprint(derived.signingKeyPair.signingPublicKey);
+  } finally {
+    derived.signingKeyPair.signingPrivateKey.fill(0);
+    derived.encapsulationKeyPair.secretKey.fill(0);
+  }
+}
+
+async function runSeedPhraseRecovery(input: {
+  readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
+  readonly ensureIdentityDatabaseReady: DevicePairingAndRecoveryActionsInput["ensureIdentityDatabaseReady"];
+  readonly generationIdRef: DevicePairingAndRecoveryActionsInput["generationIdRef"];
+  readonly getEngineClient: DevicePairingAndRecoveryActionsInput["getEngineClient"];
+  readonly options?: RecoverWithSeedPhraseOptions | undefined;
+  readonly persistLocalIdentity: DevicePairingAndRecoveryActionsInput["persistLocalIdentity"];
+  readonly seedPhrase: string;
+  readonly tearleads: DevicePairingAndRecoveryActionsInput["tearleads"];
+}): Promise<RecoverWithSeedPhraseOutcome> {
+  const { options, seedPhrase, tearleads } = input;
+  const fingerprint = await deriveSeedPhraseFingerprint(seedPhrase);
+  const currentFingerprint = tearleads.identity.signingFingerprint;
+  if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
+    return {
+      reason:
+        "Clear or switch away from the active identity before recovering another account.",
+      status: "unavailable",
+    };
+  }
+  input.generationIdRef.current += 1;
+  await input.ensureIdentityDatabaseReady(fingerprint);
+  const recoveryOptions: RecoverWithSeedPhraseOptions = {
+    ...options,
+    // An explicit null records no descriptor; only an omitted one is detected.
+    descriptor:
+      options?.descriptor !== undefined
+        ? options.descriptor
+        : await input.detectDeviceDescriptor(),
+  };
+  const activeEngineClient = input.getEngineClient?.() ?? null;
+  const outcome = activeEngineClient
+    ? await recoverEngineWithSeedPhrase(
+        activeEngineClient,
+        tearleads,
+        seedPhrase,
+        recoveryOptions,
+      )
+    : await tearleads.devices.recoverWithSeedPhrase(
+        seedPhrase,
+        recoveryOptions,
+      );
+  if (outcome.status === "recovered") {
+    await input.persistLocalIdentity().catch((error: unknown) => {
+      tearleads.logError("Failed to persist recovered local identity", error);
+    });
+  }
+  return outcome;
+}
+
 function useRecoverWithSeedPhraseAction(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
@@ -319,6 +396,7 @@ function useRecoverWithSeedPhraseAction(
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     persistLocalIdentity,
     setTransitionInFlight,
     tearleads,
@@ -342,48 +420,16 @@ function useRecoverWithSeedPhraseAction(
       transitionInFlightRef.current = true;
       setTransitionInFlight(true);
       try {
-        const derived =
-          await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-        let fingerprint: string;
-        try {
-          fingerprint = await toFingerprint(
-            derived.signingKeyPair.signingPublicKey,
-          );
-        } finally {
-          derived.signingKeyPair.signingPrivateKey.fill(0);
-          derived.encapsulationKeyPair.secretKey.fill(0);
-        }
-        const currentFingerprint = tearleads.identity.signingFingerprint;
-        if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
-          return {
-            reason:
-              "Clear or switch away from the active identity before recovering another account.",
-            status: "unavailable",
-          };
-        }
-        generationIdRef.current += 1;
-        await ensureIdentityDatabaseReady(fingerprint);
-        const outcome = await tearleads.devices.recoverWithSeedPhrase(
+        return await runSeedPhraseRecovery({
+          detectDeviceDescriptor,
+          ensureIdentityDatabaseReady,
+          generationIdRef,
+          getEngineClient,
+          options,
+          persistLocalIdentity,
           seedPhrase,
-          {
-            ...options,
-            // An explicit null records no descriptor; only an omitted one
-            // is detected.
-            descriptor:
-              options?.descriptor !== undefined
-                ? options.descriptor
-                : await detectDeviceDescriptor(),
-          },
-        );
-        if (outcome.status === "recovered") {
-          await persistLocalIdentity().catch((error: unknown) => {
-            tearleads.logError(
-              "Failed to persist recovered local identity",
-              error,
-            );
-          });
-        }
-        return outcome;
+          tearleads,
+        });
       } finally {
         transitionInFlightRef.current = false;
         setTransitionInFlight(false);
@@ -394,6 +440,7 @@ function useRecoverWithSeedPhraseAction(
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      getEngineClient,
       persistLocalIdentity,
       setTransitionInFlight,
       tearleads,

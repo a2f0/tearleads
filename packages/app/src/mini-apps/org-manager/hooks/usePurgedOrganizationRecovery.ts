@@ -11,6 +11,11 @@ import {
   useRef,
 } from "react";
 import { useOrganizationBillingState } from "../../../providers/billing/BillingProvider";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  loadEngineBilling,
+  startEngineTrial,
+} from "../../../providers/engine/engineOrgBilling";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -61,23 +66,28 @@ function useReplacementBilling(
   tearleads: ReturnType<typeof useTearleads>,
   logError: LogError,
 ) {
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const client = useMemo(
     () => ({
       network: tearleads.network,
       organizations: {
-        loadBilling: () =>
-          targetOrganizationId
-            ? tearleads.organizations.loadBillingForOrganization(
+        loadBilling: () => {
+          if (!targetOrganizationId) return Promise.resolve(null);
+          return engineClient
+            ? loadEngineBilling(engineClient, targetOrganizationId)
+            : tearleads.organizations.loadBillingForOrganization(
                 targetOrganizationId,
-              )
-            : Promise.resolve(null),
-        startTrial: () =>
-          targetOrganizationId
-            ? tearleads.organizations.startTrial(targetOrganizationId)
-            : Promise.resolve(null),
+              );
+        },
+        startTrial: () => {
+          if (!targetOrganizationId) return Promise.resolve(null);
+          return engineClient
+            ? startEngineTrial(engineClient, targetOrganizationId)
+            : tearleads.organizations.startTrial(targetOrganizationId);
+        },
       },
     }),
-    [tearleads, targetOrganizationId],
+    [engineClient, targetOrganizationId, tearleads],
   );
   const billing = useOrganizationBillingState(
     client,

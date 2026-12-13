@@ -1,0 +1,223 @@
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  type EngineClient,
+  getOrganizationProfileDocumentLocalId,
+  type LocalOrganizationSummary,
+  ORGANIZATION_PROFILE_DOCUMENT_KIND,
+  readOrganizationProfileName,
+} from "@tearleads/client-sdk";
+import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
+
+interface LocalOrgContainerGroup {
+  readonly containers: EngineWasmContainerSummary[];
+  earliestLocalCreatedAt: string;
+  root: { readonly id: string; readonly localCreatedAt: string } | null;
+}
+
+function indexContainersByOrganization(
+  containers: ReadonlyArray<EngineWasmContainerSummary>,
+): Map<string, LocalOrgContainerGroup> {
+  const organizations = new Map<string, LocalOrgContainerGroup>();
+  for (const container of containers) {
+    const localCreatedAt =
+      container.localCreatedAt ?? container.localUpdatedAt ?? "";
+    let group = organizations.get(container.organizationId);
+    if (!group) {
+      group = {
+        containers: [],
+        earliestLocalCreatedAt: localCreatedAt,
+        root: null,
+      };
+      organizations.set(container.organizationId, group);
+    }
+    group.containers.push(container);
+    if (localCreatedAt < group.earliestLocalCreatedAt) {
+      group.earliestLocalCreatedAt = localCreatedAt;
+    }
+    if (
+      group.root === null &&
+      container.parentId === null &&
+      !container.systemSlot
+    ) {
+      group.root = { id: container.id, localCreatedAt };
+    }
+  }
+  return organizations;
+}
+
+function compareLocalOrgEntries(
+  [leftId, left]: [string, LocalOrgContainerGroup],
+  [rightId, right]: [string, LocalOrgContainerGroup],
+): number {
+  if (left.root && right.root) {
+    return (
+      left.root.localCreatedAt.localeCompare(right.root.localCreatedAt) ||
+      leftId.localeCompare(rightId) ||
+      left.root.id.localeCompare(right.root.id)
+    );
+  }
+  if (left.root || right.root) {
+    return left.root ? -1 : 1;
+  }
+  return (
+    left.earliestLocalCreatedAt.localeCompare(right.earliestLocalCreatedAt) ||
+    leftId.localeCompare(rightId)
+  );
+}
+
+function toStringFields(
+  fields: Readonly<Record<string, unknown>>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === "string") {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+async function readEngineOrganizationNameFromDocument(
+  client: EngineClient,
+  localId: string,
+): Promise<string | null> {
+  try {
+    const response = await client.dispatch({ localId, method: "readDocument" });
+    if (response.kind !== "documentRead") return null;
+    return readOrganizationProfileName(
+      toStringFields(response.document.fields),
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function resolveNameByProfileDocumentId(
+  client: EngineClient,
+  organizationId: string,
+  profileDocumentId: string,
+): Promise<string | null> {
+  const directName = await readEngineOrganizationNameFromDocument(
+    client,
+    profileDocumentId,
+  );
+  if (directName !== null) return directName;
+  try {
+    const listed = await client.dispatch({
+      method: "listAllDocuments",
+      options: {
+        documentKind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
+        organizationId,
+      },
+    });
+    if (listed.kind !== "allDocuments") return null;
+    const match = listed.result.documents.find(
+      (doc) => doc.documentId === profileDocumentId,
+    );
+    return match
+      ? readEngineOrganizationNameFromDocument(client, match.localId)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveNameFromMetadataContainer(
+  client: EngineClient,
+  containers: ReadonlyArray<EngineWasmContainerSummary>,
+  organizationId: string,
+): Promise<string | null> {
+  try {
+    const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
+      organizationId,
+    });
+    const metadataContainer = containers.find(
+      (container) => container.systemSlot === metadataSlot,
+    );
+    if (!metadataContainer) return null;
+    const docs = await client.dispatch({
+      containerId: metadataContainer.id,
+      method: "listDocuments",
+    });
+    if (docs.kind !== "documents") return null;
+    for (const doc of docs.documents) {
+      const name = await readEngineOrganizationNameFromDocument(
+        client,
+        doc.localId,
+      );
+      if (name !== null) return name;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function resolveEngineOrganizationName(input: {
+  readonly client: EngineClient;
+  readonly containers: ReadonlyArray<EngineWasmContainerSummary>;
+  readonly organizationId: string;
+  readonly profileDocumentId: string | null;
+}): Promise<string | null> {
+  const { client, containers, organizationId, profileDocumentId } = input;
+  const aliasName = await readEngineOrganizationNameFromDocument(
+    client,
+    getOrganizationProfileDocumentLocalId({ organizationId }),
+  );
+  if (aliasName !== null) return aliasName;
+  if (profileDocumentId) {
+    const byId = await resolveNameByProfileDocumentId(
+      client,
+      organizationId,
+      profileDocumentId,
+    );
+    if (byId !== null) return byId;
+  }
+  return resolveNameFromMetadataContainer(client, containers, organizationId);
+}
+
+export async function listEngineLocalOrganizations(
+  client: EngineClient,
+  requesterUserId?: string,
+): Promise<LocalOrganizationSummary[]> {
+  const [localOrgsRes, containersRes] = await Promise.all([
+    client.dispatch({
+      method: "listLocalOrganizations",
+      ...(requesterUserId ? { requesterUserId } : {}),
+    }),
+    client.dispatch({ method: "listContainers" }),
+  ]);
+  const containers =
+    containersRes.kind === "containers" ? containersRes.containers : [];
+  const profileIds = new Map<string, string | null>();
+  if (localOrgsRes.kind === "localOrganizations") {
+    for (const org of localOrgsRes.organizations) {
+      profileIds.set(org.organizationId, org.profileDocumentId);
+    }
+  }
+  const indexed = indexContainersByOrganization(containers);
+  if (localOrgsRes.kind === "localOrganizations") {
+    for (const org of localOrgsRes.organizations) {
+      if (!indexed.has(org.organizationId)) {
+        indexed.set(org.organizationId, {
+          containers: [],
+          earliestLocalCreatedAt: org.updatedAt ?? "",
+          root: null,
+        });
+      }
+    }
+  }
+  const sorted = [...indexed.entries()].sort(compareLocalOrgEntries);
+  return Promise.all(
+    sorted.map(async ([organizationId, group]) => ({
+      name: await resolveEngineOrganizationName({
+        client,
+        containers: group.containers,
+        organizationId,
+        profileDocumentId: profileIds.get(organizationId) ?? null,
+      }),
+      organizationId,
+      rootContainerId: group.root?.id ?? null,
+    })),
+  );
+}

@@ -20,6 +20,8 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   defineFacadeKeys,
   projectBoundFacade,
@@ -29,6 +31,7 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
+import { createEngineOrgManagerActions } from "./engineOrgManagerActions";
 import { useOrganizationProfileContainers } from "./organizationProfileContainers";
 import {
   captureOrgManagerOperationScope,
@@ -171,6 +174,15 @@ function useOrgManagerOperationScope(): Pick<
     ],
   );
   const committedScopeGenerationRef = useRef(scopeGeneration);
+  const overlaidDbStatusRef = useRef(runtime.infra.dbStatus);
+  overlaidDbStatusRef.current = runtime.infra.dbStatus;
+  const readOverlaidRuntimeInput = useCallback(() => {
+    const raw = tearleads.runtime.input();
+    const dbStatus = overlaidDbStatusRef.current;
+    return raw.infra.dbStatus === dbStatus
+      ? raw
+      : { ...raw, infra: { ...raw.infra, dbStatus } };
+  }, [tearleads]);
   useLayoutEffect(() => {
     committedScopeGenerationRef.current = scopeGeneration;
     return () => {
@@ -182,19 +194,19 @@ function useOrgManagerOperationScope(): Pick<
   const captureOperationScope = useCallback(
     () =>
       captureOrgManagerOperationScope(
-        tearleads.runtime.input(),
+        readOverlaidRuntimeInput(),
         scopeGeneration,
       ),
-    [scopeGeneration, tearleads],
+    [readOverlaidRuntimeInput, scopeGeneration],
   );
   const isOperationScopeActive = useCallback(
     (scope: OrgManagerOperationScope) =>
       isOrgManagerOperationScopeActive(
         scope,
-        tearleads.runtime.input(),
+        readOverlaidRuntimeInput(),
         committedScopeGenerationRef.current,
       ),
-    [tearleads],
+    [readOverlaidRuntimeInput],
   );
   return { captureOperationScope, isOperationScopeActive };
 }
@@ -261,14 +273,17 @@ function useEnsureOrganizationProfileDocument(
     | "captureOperationScope"
     | "ensureOrganizationMetadataContainer"
     | "isOperationScopeActive"
-  >,
+  > & {
+    readonly updateProfile: Organizations["updateProfile"];
+  },
 ): OrgManagerBehavior["ensureOrganizationProfileDocument"] {
   const tearleads = useTearleads();
-  const { documents, organizations } = tearleads;
+  const { documents } = tearleads;
   const {
     captureOperationScope,
     ensureOrganizationMetadataContainer,
     isOperationScopeActive,
+    updateProfile,
   } = input;
   return useCallback(
     async (profileDocumentId: string | null) => {
@@ -301,7 +316,7 @@ function useEnsureOrganizationProfileDocument(
         return null;
       }
 
-      const updated = await organizations.updateProfile(nextProfileDocumentId);
+      const updated = await updateProfile(nextProfileDocumentId);
       return updated?.profileDocumentId ?? null;
     },
     [
@@ -309,8 +324,8 @@ function useEnsureOrganizationProfileDocument(
       documents,
       ensureOrganizationMetadataContainer,
       isOperationScopeActive,
-      organizations,
       tearleads,
+      updateProfile,
     ],
   );
 }
@@ -335,7 +350,21 @@ function OrgManagerEngineSliceProvider({ children }: PropsWithChildren) {
 }
 
 export function OrgManagerProvider({ children }: PropsWithChildren) {
-  const { organizations } = useTearleads();
+  const tearleads = useTearleads();
+  const { organizations } = tearleads;
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl ?? "";
+  const engineActions = useMemo(
+    () =>
+      engineClient
+        ? createEngineOrgManagerActions({
+            apiBaseUrl,
+            client: engineClient,
+            tearleads,
+          })
+        : null,
+    [apiBaseUrl, engineClient, tearleads],
+  );
   const { captureOperationScope, isOperationScopeActive } =
     useOrgManagerOperationScope();
   const { containerStore: containerContentsStore } =
@@ -357,26 +386,23 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
     ensureRosterProfileContainer,
     isOperationScopeActive,
   });
+  const updateProfileAction = useCallback<Organizations["updateProfile"]>(
+    (profileDocumentId) =>
+      engineActions
+        ? engineActions.updateProfile(profileDocumentId)
+        : organizations.updateProfile(profileDocumentId),
+    [engineActions, organizations],
+  );
   const ensureOrganizationProfileDocument =
     useEnsureOrganizationProfileDocument({
       captureOperationScope,
       ensureOrganizationMetadataContainer,
       isOperationScopeActive,
+      updateProfile: updateProfileAction,
     });
 
-  const value = useMemo(
-    () =>
-      createOrgManagerContextValue(organizations, {
-        captureOperationScope,
-        ensureOrganizationMetadataContainer,
-        ensureOrganizationProfileDocument,
-        ensureRosterProfileContainer,
-        ensureRosterProfileDocument,
-        findRosterProfileContainer,
-        isOperationScopeActive,
-        subscribeToContainers,
-      }),
-    [
+  const value = useMemo<OrgManagerContextValue>(() => {
+    const behavior: OrgManagerBehavior = {
       captureOperationScope,
       ensureOrganizationMetadataContainer,
       ensureOrganizationProfileDocument,
@@ -384,10 +410,23 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
       ensureRosterProfileDocument,
       findRosterProfileContainer,
       isOperationScopeActive,
-      organizations,
       subscribeToContainers,
-    ],
-  );
+    };
+    return engineActions
+      ? { ...engineActions, ...behavior }
+      : createOrgManagerContextValue(organizations, behavior);
+  }, [
+    captureOperationScope,
+    engineActions,
+    ensureOrganizationMetadataContainer,
+    ensureOrganizationProfileDocument,
+    ensureRosterProfileContainer,
+    ensureRosterProfileDocument,
+    findRosterProfileContainer,
+    isOperationScopeActive,
+    organizations,
+    subscribeToContainers,
+  ]);
 
   return (
     <OrgManagerContext.Provider value={value}>

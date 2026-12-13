@@ -1,4 +1,10 @@
 import { useEffect, useState } from "react";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
+import {
+  listEngineOrgSyncPauses,
+  subscribeEngineOrgSyncPauses,
+} from "../engine/engineOrgQueries";
+import { useOptionalEngineSlice } from "../engine/useEngineSlice";
 import { useTearleads, useTearleadsRuntime } from "./TearleadsProvider";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -9,13 +15,40 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
  */
 export function usePausedOrganizationIds(): ReadonlySet<string> {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const orgSlice = useOptionalEngineSlice("org-manager");
+  const orgSliceRevision = orgSlice?.revision ?? 0;
   const scopeKey = useTearleadsRuntime().state.domainScope;
   const [pausedOrganizationIds, setPausedOrganizationIds] =
     useState<ReadonlySet<string>>(EMPTY_IDS);
 
   useEffect(() => {
+    void orgSliceRevision;
     let active = true;
     let loadSeq = 0;
+    if (engineClient) {
+      const reloadEngine = () => {
+        const seq = ++loadSeq;
+        void listEngineOrgSyncPauses(engineClient).then(
+          (ids) => {
+            if (active && seq === loadSeq) {
+              setPausedOrganizationIds(ids);
+            }
+          },
+          () => undefined,
+        );
+      };
+      const unsubscribe = subscribeEngineOrgSyncPauses(
+        engineClient,
+        reloadEngine,
+      );
+      reloadEngine();
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }
+
     setPausedOrganizationIds(EMPTY_IDS);
     const membershipConduit = tearleads.organizations.memberships;
     const reload = () => {
@@ -37,7 +70,7 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
       active = false;
       unsubscribe();
     };
-  }, [scopeKey, tearleads]);
+  }, [engineClient, orgSliceRevision, scopeKey, tearleads]);
 
   return pausedOrganizationIds;
 }

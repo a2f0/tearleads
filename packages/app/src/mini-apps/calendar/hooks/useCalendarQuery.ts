@@ -2,10 +2,20 @@ import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/docume
 import {
   type CalendarQueryScope,
   type DocumentCalendarCategory,
+  type EngineClient,
   type EngineSliceParamsMap,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useEffect, useMemo, useReducer, useRef } from "react";
+import {
+  type Dispatch,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { queryEngineCalendarData } from "../../../providers/engine/engineSearchAndCalendar";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -13,6 +23,7 @@ import {
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
   type CalendarQueryEvent,
+  type CalendarQueryState,
   INITIAL_CALENDAR_QUERY_STATE,
   transitionCalendarQueryState,
 } from "../model/calendarQueryMachine";
@@ -197,6 +208,85 @@ function useLegacyCalendarDataQuery(
   return queryState;
 }
 
+function useDetailedEngineCalendarQuery(
+  params: CalendarDataQueryParams,
+  engineClient: EngineClient | null,
+  sliceRevision: number,
+): CalendarQueryState | null {
+  const {
+    categories,
+    currentOrganizationId,
+    rangeEnd,
+    rangeStart,
+    refreshRevision,
+    trashContainerIds,
+    visibleSystemSlotList,
+  } = params;
+  const [detailedState, setDetailedState] = useState<CalendarQueryState | null>(
+    null,
+  );
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    void refreshRevision;
+    void sliceRevision;
+    if (!engineClient) {
+      setDetailedState(null);
+      return;
+    }
+    let cancelled = false;
+    const requestId = ++requestIdRef.current;
+    void queryEngineCalendarData(engineClient, {
+      categories,
+      currentOrganizationId,
+      documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
+      rangeEnd,
+      rangeStart,
+      scope: {
+        includeTrash: false,
+        kind: "global",
+        trashContainerIds,
+      },
+      visibleSystemSlots: visibleSystemSlotList,
+    })
+      .then((result) => {
+        if (cancelled || requestId !== requestIdRef.current) return;
+        if (!result) {
+          setDetailedState(null);
+          return;
+        }
+        setDetailedState({
+          items: result.items,
+          loadedRange: { rangeEnd, rangeStart },
+          requestId: sliceRevision > 0 ? sliceRevision : requestId,
+          sources: result.sources,
+          status: "ready",
+          unhydratedDocumentCount: result.unhydratedDocumentCount,
+        });
+      })
+      .catch(() => {
+        if (!cancelled && requestId === requestIdRef.current) {
+          setDetailedState(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    categories,
+    currentOrganizationId,
+    engineClient,
+    rangeEnd,
+    rangeStart,
+    refreshRevision,
+    sliceRevision,
+    trashContainerIds,
+    visibleSystemSlotList,
+  ]);
+
+  return engineClient ? detailedState : null;
+}
+
 /**
  * Queries visible calendar sources and items for the active range, discarding
  * stale completions via request ids and cancelling cleanly on unmount or
@@ -204,12 +294,20 @@ function useLegacyCalendarDataQuery(
  */
 export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const { categories, rangeEnd, rangeStart } = params;
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const calendarSliceParams = useMemo<EngineSliceParamsMap["calendar"]>(
     () => ({ endDate: rangeEnd, startDate: rangeStart }),
     [rangeEnd, rangeStart],
   );
   const engineSlice = useCalendarEngineSlice(calendarSliceParams);
   const queryState = useLegacyCalendarDataQuery(params, engineSlice !== null);
+  const sliceRevision =
+    engineSlice?.status === "ready" ? engineSlice.revision : 0;
+  const detailedEngineState = useDetailedEngineCalendarQuery(
+    params,
+    engineClient,
+    sliceRevision,
+  );
   const engineQueryState = useMemo(
     () =>
       engineSlice === null
@@ -218,5 +316,5 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     [categories, engineSlice],
   );
 
-  return engineQueryState ?? queryState;
+  return detailedEngineState ?? engineQueryState ?? queryState;
 }

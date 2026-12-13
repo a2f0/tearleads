@@ -1,6 +1,15 @@
+import type { EngineClient } from "@tearleads/client-sdk";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { changeEngineStripePlan } from "../../../providers/engine/engineOrgBilling";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -41,6 +50,7 @@ function errorCode(error: unknown): unknown {
  */
 async function requestPlanChange(input: {
   readonly changing: Extract<StripePlanChangeState, { kind: "changing" }>;
+  readonly engineClient: EngineClient | null;
   readonly logError: (message: string, error: unknown) => void;
   readonly organizationId: string;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -49,11 +59,18 @@ async function requestPlanChange(input: {
   readonly reloadPlans: boolean;
 }> {
   try {
-    const change = await input.tearleads.organizations.changeStripePlan(
-      input.changing.option.priceId,
-      input.changing.fromSeatCount,
-      input.organizationId,
-    );
+    const change = input.engineClient
+      ? await changeEngineStripePlan(
+          input.engineClient,
+          input.organizationId,
+          input.changing.option.priceId,
+          input.changing.fromSeatCount,
+        )
+      : await input.tearleads.organizations.changeStripePlan(
+          input.changing.option.priceId,
+          input.changing.fromSeatCount,
+          input.organizationId,
+        );
     return {
       event: change
         ? { type: "changed", change }
@@ -73,6 +90,30 @@ async function requestPlanChange(input: {
   }
 }
 
+function useSyncPlanChangeWithRoster(input: {
+  readonly machine: MutableRefObject<StripePlanChangeState>;
+  readonly reload: () => void;
+  readonly rosterSeatCount: number | null;
+  readonly send: (event: StripePlanChangeEvent) => StripePlanChangeState;
+}): void {
+  const { machine, reload, rosterSeatCount, send } = input;
+  const shownRoster = useRef(rosterSeatCount);
+  useEffect(() => {
+    if (shownRoster.current !== rosterSeatCount) {
+      shownRoster.current = rosterSeatCount;
+      reload();
+    }
+    const current = machine.current;
+    if (
+      current.kind === "confirming" &&
+      rosterSeatCount !== null &&
+      current.option.seatLimit < rosterSeatCount
+    ) {
+      send({ type: "dismiss" });
+    }
+  }, [machine, reload, rosterSeatCount, send]);
+}
+
 /**
  * Runs `model/stripePlanChangeMachine.ts`: the admin chooses a plan, confirms
  * it, and the server charges an upgrade now or schedules a downgrade for
@@ -89,6 +130,7 @@ export function useStripePlanChange(input: {
   readonly seatCount: number;
 }): StripePlanChangeFlow {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const { logError } = useLog();
   const { offer, reload } = useCheckoutOption(
     true,
@@ -96,11 +138,10 @@ export function useStripePlanChange(input: {
     true,
     input.organizationId,
     tearleads,
+    engineClient,
   );
   const [state, setState] = useState(IDLE_STRIPE_PLAN_CHANGE);
   const machine = useRef(state);
-  // A change's answer applies only to the switcher that asked: one for
-  // another organization, or after it closed, is dropped.
   const generation = useRef(0);
   useEffect(() => {
     const opened = generation.current;
@@ -114,32 +155,20 @@ export function useStripePlanChange(input: {
     setState(next);
     return next;
   }, []);
-  // The plans offered cover the roster; a roster that changed elsewhere
-  // offers a different set, so they are read again and any under-capacity
-  // confirmation is dismissed.
-  const shownRoster = useRef(input.rosterSeatCount);
-  useEffect(() => {
-    if (shownRoster.current !== input.rosterSeatCount) {
-      shownRoster.current = input.rosterSeatCount;
-      reload();
-    }
-    const current = machine.current;
-    if (
-      current.kind === "confirming" &&
-      input.rosterSeatCount !== null &&
-      current.option.seatLimit < input.rosterSeatCount
-    ) {
-      send({ type: "dismiss" });
-    }
-  }, [input.rosterSeatCount, reload, send]);
+  useSyncPlanChangeWithRoster({
+    machine,
+    reload,
+    rosterSeatCount: input.rosterSeatCount,
+    send,
+  });
   const { organizationId, refresh, seatCount } = input;
   const choose = useCallback(
     (option: StripeSyncOptionResponse) => {
       send({
-        type: "choose",
         direction: stripePlanDirection(option, seatCount),
         fromSeatCount: seatCount,
         option,
+        type: "choose",
       });
     },
     [send, seatCount],
@@ -150,29 +179,32 @@ export function useStripePlanChange(input: {
   const confirm = useCallback(() => {
     const before = machine.current;
     const changing = send({ type: "confirm" });
-    // Only the confirmation that entered `changing` starts the change; a
-    // second click before React re-renders finds it already changing.
-    if (before.kind !== "confirming" || changing.kind !== "changing") {
-      return;
-    }
+    if (before.kind !== "confirming" || changing.kind !== "changing") return;
     const request = generation.current;
-    void requestPlanChange({ changing, logError, organizationId, tearleads })
+    void requestPlanChange({
+      changing,
+      engineClient,
+      logError,
+      organizationId,
+      tearleads,
+    })
       .then(async ({ event, reloadPlans }) => {
-        // Dropped once the switcher closed or moved to another organization.
-        if (generation.current !== request) {
-          return;
-        }
-        if (reloadPlans) {
-          reload();
-        }
+        if (generation.current !== request) return;
+        if (reloadPlans) reload();
         send(event);
-        if (event.type === "changed" || reloadPlans) {
-          await refresh();
-        }
+        if (event.type === "changed" || reloadPlans) await refresh();
       })
       .catch((error: unknown) => {
         logError("Failed to refresh billing after a plan change", error);
       });
-  }, [logError, organizationId, refresh, reload, send, tearleads]);
+  }, [
+    engineClient,
+    logError,
+    organizationId,
+    refresh,
+    reload,
+    send,
+    tearleads,
+  ]);
   return { choose, confirm, dismiss, offer, retryOptions: reload, state };
 }

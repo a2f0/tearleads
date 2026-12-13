@@ -1,7 +1,17 @@
-import type { Tearleads, UserDeviceDescriptor } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  Tearleads,
+  UserDeviceDescriptor,
+} from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../providers/db/DatabaseProvider";
+import { useOptionalEngineHost } from "../providers/engine/EngineProvider";
+import {
+  type EngineRegisterOutcome,
+  readEngineBoundUserId,
+  registerViaEngine,
+} from "../providers/engine/engineAuthActions";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useDetectDeviceDescriptor } from "../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../providers/identity/IdentityProvider";
@@ -80,19 +90,45 @@ type RegistrationResponse = Awaited<
  * decline it, to sign back in; any other waits for the agreement.
  */
 async function registerWithAgreement(
-  session: Tearleads["session"],
+  tearleads: Tearleads,
   agreedVersion: string | null,
   names: RegistrationNames,
   deviceDescriptor: UserDeviceDescriptor,
-): Promise<RegistrationResponse | "awaiting-agreement"> {
+  engine: {
+    readonly apiBaseUrl: string;
+    readonly client: EngineClient | null;
+  },
+): Promise<
+  RegistrationResponse | EngineRegisterOutcome | "awaiting-agreement"
+> {
+  if (engine.client) {
+    if (agreedVersion !== null) {
+      return registerViaEngine(engine.client, tearleads, engine.apiBaseUrl, {
+        acceptedLegalTermsVersion: agreedVersion,
+        deviceDescriptor,
+        ...names,
+      });
+    }
+    const fingerprint = tearleads.identity.signingFingerprint;
+    const userId = fingerprint
+      ? await readEngineBoundUserId(
+          engine.client,
+          engine.apiBaseUrl,
+          fingerprint,
+        )
+      : null;
+    return userId === null
+      ? "awaiting-agreement"
+      : { status: "identity-already-bound", userId };
+  }
   if (agreedVersion !== null) {
-    return session.registerIdentity({
+    return tearleads.session.registerIdentity({
       acceptedLegalTermsVersion: agreedVersion,
       deviceDescriptor,
       ...names,
     });
   }
-  const userId = await session.boundUserId();
+  const userId = await tearleads.session.boundUserId();
   return userId === null
     ? "awaiting-agreement"
     : { status: "identity-already-bound", userId };
@@ -118,19 +154,18 @@ async function signBackIn(
 }
 
 export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
-  const { client: dbClient } = useDatabase();
+  const {
+    client: dbClient,
+    rustEngineBacked,
+    status: dbStatus,
+  } = useDatabase();
+  const engineHost = useOptionalEngineHost();
   const { userId, containerId, login, loginWithChallenge } = useCryptoSession();
   const { encapsulationKeyPair, signingKeyPair } = useIdentity();
   const tearleads = useTearleads();
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
-  // Demo-only: name each pane's bootstrapped personal org after its peer label
-  // ("Peer 1's Org") and its own roster entry "Peer 1 (You)", matching the
-  // peer-labeled self contact. usePaneSideOptional stays null in the regular
-  // app (whose runtime mounts outside any PaneSideProvider). There a manual
-  // Register (say, after an offline first launch) keeps the name the user
-  // already gave; the autopilot, which provides that name, passes it
-  // explicitly.
-  const { seedPeerIdentities } = useAppHostConfig().profile.features;
+  const hostConfig = useAppHostConfig();
+  const { seedPeerIdentities } = hostConfig.profile.features;
   const paneSide = usePaneSideOptional();
   const peerLabel =
     seedPeerIdentities && paneSide ? selfPaneLabel(paneSide) : null;
@@ -143,30 +178,32 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
   const legalTerms = useLegalTermsAgreementStore();
   const givenName =
     accountNaming.status === "named" ? accountNaming.name : undefined;
+  const engineClient = engineHost?.client ?? null;
+  const vaultReady =
+    dbClient !== null ||
+    (Boolean(rustEngineBacked) &&
+      dbStatus === "ready" &&
+      engineClient !== null);
 
   const canRegisterCurrentIdentity =
     signingKeyPair !== null &&
     encapsulationKeyPair !== null &&
     userId === null &&
     containerId !== null &&
-    dbClient !== null;
+    vaultReady;
 
   const registerCurrentIdentity = useCallback(
     async (options?: RegisterCurrentIdentityOptions): Promise<boolean> => {
       if (!canRegisterCurrentIdentity) return false;
 
-      // Detection awaits, so the gate above, read at render, may be stale by
-      // the time it resolves. The SDK reads its keys, container, and database
-      // again when called and refuses a key already bound, and the identity
-      // and its agreement below are read with no wait between them and the
-      // registration that carries them.
       const deviceDescriptor = await detectDeviceDescriptor();
       const identitySnapshot = tearleads.identity.snapshot;
       const response = await registerWithAgreement(
-        tearleads.session,
+        tearleads,
         legalTerms.agreedVersionFor(tearleads.identity.signingFingerprint),
         registrationNames(peerLabel, options?.accountName ?? givenName),
         deviceDescriptor,
+        { apiBaseUrl: hostConfig.apiBaseUrl, client: engineClient },
       );
       if (tearleads.identity.snapshot !== identitySnapshot) return false;
       if (response === "awaiting-agreement") return false;
@@ -184,7 +221,9 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     [
       canRegisterCurrentIdentity,
       detectDeviceDescriptor,
+      engineClient,
       givenName,
+      hostConfig.apiBaseUrl,
       legalTerms,
       login,
       loginWithChallenge,

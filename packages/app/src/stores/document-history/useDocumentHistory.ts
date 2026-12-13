@@ -1,6 +1,7 @@
 import type {
   DocumentHistory,
   Documents,
+  EngineClient,
   EngineSliceParamsMap,
   EngineSliceView,
 } from "@tearleads/client-sdk";
@@ -12,6 +13,11 @@ import {
   useReducer,
   useRef,
 } from "react";
+import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import {
+  type AsyncLoadableDocumentHistory,
+  openEngineDocumentHistory,
+} from "../../providers/engine/engineDocumentHistory";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -60,7 +66,24 @@ interface HistorySource {
    */
   readonly database: object | null;
   readonly documents: Documents;
+  readonly engineClient: EngineClient | null;
+  readonly engineSliceRevision: number;
   readonly localId: string;
+}
+
+async function openHistoryForSource(
+  source: Pick<HistorySource, "documents" | "engineClient" | "localId">,
+): Promise<AsyncLoadableDocumentHistory | null> {
+  if (source.engineClient) {
+    const engineResult = await openEngineDocumentHistory(
+      source.engineClient,
+      source.localId,
+    );
+    if (engineResult.supported) {
+      return engineResult.history;
+    }
+  }
+  return source.documents.openHistory(source.localId);
 }
 
 /** The newest operation each writer contributed to a capture. */
@@ -97,7 +120,7 @@ function hasNewerOperations(current: DocumentHistory, later: DocumentHistory) {
  * was closed before React re-renders.
  */
 function useOpenDocumentHistory(
-  { database, documents, localId }: HistorySource,
+  { database, documents, engineClient, localId }: HistorySource,
   send: Send,
 ): {
   readonly isCurrentRun: (run: number) => boolean;
@@ -120,7 +143,7 @@ function useOpenDocumentHistory(
     // Until the database is ready there is nothing to read; opening now would
     // report a document with history as having none. Stay loading instead.
     if (database === null) return;
-    documents.openHistory(localId).then(
+    openHistoryForSource({ documents, engineClient, localId }).then(
       (history) => {
         if (closed) {
           history?.close();
@@ -138,7 +161,7 @@ function useOpenDocumentHistory(
         send({ message: unknownErrorMessage(error), run, type: "open-failed" });
       },
     );
-  }, [database, documents, localId, send]);
+  }, [database, documents, engineClient, localId, send]);
 
   useEffect(() => {
     open();
@@ -158,6 +181,15 @@ function useOpenDocumentHistory(
  * Replay the selected stop in its own task: a distant stop of a large
  * document takes long enough to drop frames if it ran while rendering.
  */
+function isAsyncLoadableDocumentHistory(
+  history: DocumentHistory,
+): history is AsyncLoadableDocumentHistory {
+  return (
+    "ensureStopLoaded" in history &&
+    typeof Reflect.get(history, "ensureStopLoaded") === "function"
+  );
+}
+
 function useReplaySelectedStop(
   state: DocumentHistoryState,
   isCurrentRun: (run: number) => boolean,
@@ -170,27 +202,51 @@ function useReplaySelectedStop(
 
   useEffect(() => {
     if (history === null || shownIndex === selectedIndex) return;
+    let cancelled = false;
     const timer = setTimeout(() => {
-      if (!isCurrentRun(run)) return;
-      try {
-        send({
-          history,
-          stop: {
-            change: history.changeAt(selectedIndex),
-            index: selectedIndex,
-            view: history.viewAt(selectedIndex),
-          },
-          type: "shown",
-        });
-      } catch (error) {
-        send({
-          history,
-          message: unknownErrorMessage(error),
-          type: "replay-failed",
-        });
+      if (cancelled || !isCurrentRun(run)) return;
+      const runReplay = () => {
+        if (cancelled || !isCurrentRun(run)) return;
+        try {
+          send({
+            history,
+            stop: {
+              change: history.changeAt(selectedIndex),
+              index: selectedIndex,
+              view: history.viewAt(selectedIndex),
+            },
+            type: "shown",
+          });
+        } catch (error) {
+          send({
+            history,
+            message: unknownErrorMessage(error),
+            type: "replay-failed",
+          });
+        }
+      };
+      if (
+        isAsyncLoadableDocumentHistory(history) &&
+        typeof history.ensureStopLoaded === "function"
+      ) {
+        void history
+          .ensureStopLoaded(selectedIndex)
+          .then(runReplay, (error: unknown) => {
+            if (cancelled || !isCurrentRun(run)) return;
+            send({
+              history,
+              message: unknownErrorMessage(error),
+              type: "replay-failed",
+            });
+          });
+        return;
       }
+      runReplay();
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [history, isCurrentRun, run, selectedIndex, send, shownIndex]);
 }
 
@@ -212,7 +268,7 @@ function usePlayback(playing: boolean, send: Send): void {
  * compared, whichever history is on screen.
  */
 function useNewerEditsCheck(
-  { documents, localId }: HistorySource,
+  { documents, engineClient, engineSliceRevision, localId }: HistorySource,
   state: DocumentHistoryState,
   send: Send,
 ): void {
@@ -221,6 +277,7 @@ function useNewerEditsCheck(
   const { run } = state;
 
   useEffect(() => {
+    void engineSliceRevision;
     if (history === null || newerAvailable) return;
     let stopped = false;
     let checking = false;
@@ -231,8 +288,7 @@ function useNewerEditsCheck(
         return;
       }
       checking = true;
-      documents
-        .openHistory(localId)
+      openHistoryForSource({ documents, engineClient, localId })
         .then((later) => {
           if (later === null) return;
           const newer = !stopped && hasNewerOperations(history, later);
@@ -259,7 +315,16 @@ function useNewerEditsCheck(
       stopped = true;
       unsubscribe();
     };
-  }, [documents, history, localId, newerAvailable, run, send]);
+  }, [
+    documents,
+    engineClient,
+    engineSliceRevision,
+    history,
+    localId,
+    newerAvailable,
+    run,
+    send,
+  ]);
 }
 
 /**
@@ -267,18 +332,18 @@ function useNewerEditsCheck(
  * one when it hydrates. Reopen when it is next saved.
  */
 function useRetryWhenHistoryArrives(
-  { documents, localId }: HistorySource,
+  { documents, engineClient, engineSliceRevision, localId }: HistorySource,
   unavailable: boolean,
   open: () => void,
 ): void {
   useEffect(() => {
+    void engineSliceRevision;
     if (!unavailable) return;
     let stopped = false;
     // Look before reopening: a save that brings no history would only flash
     // the view back to loading.
     const probe = () => {
-      documents
-        .openHistory(localId)
+      openHistoryForSource({ documents, engineClient, localId })
         .then((history) => {
           const arrived = history !== null && history.stops.length > 0;
           history?.close();
@@ -296,7 +361,14 @@ function useRetryWhenHistoryArrives(
       stopped = true;
       unsubscribe();
     };
-  }, [documents, localId, open, unavailable]);
+  }, [
+    documents,
+    engineClient,
+    engineSliceRevision,
+    localId,
+    open,
+    unavailable,
+  ]);
 }
 
 /**
@@ -308,11 +380,14 @@ function useRetryWhenHistoryArrives(
 export function useDocumentHistory(localId: string): DocumentHistoryControls {
   const { documents } = useTearleads();
   const { infra, state: runtimeState } = useTearleadsRuntime();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const historySliceParams = useMemo<EngineSliceParamsMap["document-history"]>(
     () => ({ localId }),
     [localId],
   );
   const engineSlice = useDocumentHistoryEngineSlice(historySliceParams);
+  const engineSliceRevision =
+    engineSlice?.status === "ready" ? engineSlice.revision : 0;
   const [state, send] = useReducer(
     transitionDocumentHistory,
     INITIAL_DOCUMENT_HISTORY,
@@ -323,10 +398,17 @@ export function useDocumentHistory(localId: string): DocumentHistoryControls {
   const { domainScope } = runtimeState;
   const { dbStatus, execSql } = infra;
   const database = useMemo(
-    () => (dbStatus === "ready" ? { domainScope, execSql } : null),
-    [dbStatus, domainScope, execSql],
+    () =>
+      dbStatus === "ready" ? { domainScope, engineClient, execSql } : null,
+    [dbStatus, domainScope, engineClient, execSql],
   );
-  const source: HistorySource = { database, documents, localId };
+  const source: HistorySource = {
+    database,
+    documents,
+    engineClient,
+    engineSliceRevision,
+    localId,
+  };
   const { isCurrentRun, open } = useOpenDocumentHistory(source, send);
   useReplaySelectedStop(state, isCurrentRun, send);
   usePlayback(state.status === "ready" && state.playing, send);

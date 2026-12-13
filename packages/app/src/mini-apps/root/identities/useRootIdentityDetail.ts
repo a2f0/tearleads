@@ -3,7 +3,7 @@ import type {
   RootIdentityOrganization,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { describeRootFailure, describeThrown } from "./rootDisplay";
 
 interface RootIdentityDetailState {
@@ -22,21 +22,21 @@ const EMPTY_STATE: RootIdentityDetailState = {
 
 /** Loads an identity's detail and organizations together; stale replies are dropped. */
 export function useRootIdentityDetail(userId: string) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [state, setState] = useState<RootIdentityDetailState>(EMPTY_STATE);
   const requestSequence = useRef(0);
 
   const load = useCallback(async () => {
     const sequence = ++requestSequence.current;
     setState({ ...EMPTY_STATE, loading: true });
-    let detail: Awaited<ReturnType<typeof tearleads.root.loadIdentity>>;
+    let detail: Awaited<ReturnType<typeof root.loadIdentity>>;
     let organizations: Awaited<
-      ReturnType<typeof tearleads.root.listIdentityOrganizations>
+      ReturnType<typeof root.listIdentityOrganizations>
     >;
     try {
       [detail, organizations] = await Promise.all([
-        tearleads.root.loadIdentity(userId),
-        tearleads.root.listIdentityOrganizations(userId),
+        root.loadIdentity(userId),
+        root.listIdentityOrganizations(userId),
       ]);
     } catch (error) {
       // A malformed id in the URL fails client-side validation before any
@@ -64,7 +64,7 @@ export function useRootIdentityDetail(userId: string) {
       loading: false,
       organizations: organizations.ok ? organizations.data : null,
     });
-  }, [tearleads, userId]);
+  }, [root, userId]);
 
   useEffect(() => {
     void load();

@@ -5,6 +5,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { parseDevicePairingToken } from "@tearleads/crypto";
 import { type Dispatch, useCallback } from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  approveEngineDevicePairing,
+  inspectEngineDevicePairing,
+} from "../../../providers/engine/enginePairingAndDevices";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   type DeviceDescriptorDraft,
@@ -52,13 +57,16 @@ export function useApproveDevicePairingActions(
   onApproved: ((deviceId: string) => void) | undefined,
 ) {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
 
   const runInspect = useCallback(
     async (token: string) => {
       const request = Symbol("inspect-pairing");
       dispatch({ request, type: "inspect" });
       try {
-        const outcome = await tearleads.devices.inspectPairing(token);
+        const outcome = engineClient
+          ? await inspectEngineDevicePairing(engineClient, token)
+          : await tearleads.devices.inspectPairing(token);
         if (outcome.status === "ready") {
           dispatch({
             candidate: outcome.candidate,
@@ -83,7 +91,7 @@ export function useApproveDevicePairingActions(
         });
       }
     },
-    [dispatch, tearleads],
+    [dispatch, engineClient, tearleads],
   );
 
   const runApprove = useCallback(
@@ -95,10 +103,18 @@ export function useApproveDevicePairingActions(
       const request = Symbol("approve-pairing");
       dispatch({ request, type: "approve" });
       try {
-        const outcome = await tearleads.devices.approvePairing(candidate, {
+        const approveOptions = {
           descriptor: descriptorFromDraft(descriptor),
           label: label.trim() || null,
-        });
+        };
+        const outcome = engineClient
+          ? await approveEngineDevicePairing(
+              engineClient,
+              tearleads,
+              candidate,
+              approveOptions,
+            )
+          : await tearleads.devices.approvePairing(candidate, approveOptions);
         if (outcome.status === "approved") {
           dispatch({ deviceId: outcome.deviceId, request, type: "approved" });
           onApproved?.(outcome.deviceId);
@@ -123,7 +139,7 @@ export function useApproveDevicePairingActions(
         });
       }
     },
-    [dispatch, onApproved, tearleads],
+    [dispatch, engineClient, onApproved, tearleads],
   );
 
   return { runApprove, runInspect };

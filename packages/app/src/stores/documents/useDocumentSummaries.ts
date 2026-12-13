@@ -11,6 +11,9 @@ import {
   useEffect,
   useMemo,
 } from "react";
+import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
+import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -170,8 +173,12 @@ function usePersistedDocumentSummaries({
 }) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const explorerSlice = useOptionalEngineSlice("explorer");
+  const explorerSliceRevision = explorerSlice?.revision ?? 0;
   const { view } = useDeviceFirstContainerContents();
   useEffect(() => {
+    void explorerSliceRevision;
     if (appData.infra.dbStatus !== "ready") {
       setSummaryState({ domainScope, summaries: [], ready: false });
       return;
@@ -181,11 +188,16 @@ function usePersistedDocumentSummaries({
       isCurrent: () =>
         tearleads.runtime.input().state.domainScope === domainScope,
       load: async () =>
-        (
-          await tearleads.documents.list(
-            documentKind === undefined ? {} : { documentKind },
-          )
-        )?.rows ?? [],
+        engineClient
+          ? listEngineAllDocuments(
+              engineClient,
+              documentKind === undefined ? undefined : { documentKind },
+            )
+          : ((
+              await tearleads.documents.list(
+                documentKind === undefined ? {} : { documentKind },
+              )
+            )?.rows ?? []),
       onLoaded: (summaries) =>
         setSummaryState({ domainScope, summaries, ready: true }),
       onPersisted: mergeSummary,
@@ -209,6 +221,8 @@ function usePersistedDocumentSummaries({
     appData.util.logError,
     documentKind,
     domainScope,
+    engineClient,
+    explorerSliceRevision,
     loadErrorMessage,
     mergeSummary,
     setSummaryState,

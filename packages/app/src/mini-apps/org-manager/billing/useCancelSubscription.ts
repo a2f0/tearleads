@@ -1,4 +1,7 @@
+import type { EngineClient } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { cancelEngineStripeSubscription } from "../../../providers/engine/engineOrgBilling";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -60,6 +63,7 @@ function projectCancelPhase(
 }
 
 async function executeStripeCancellation(input: {
+  readonly engineClient: EngineClient | null;
   readonly generationRef: { readonly current: number };
   readonly logError: (message: string, cause?: unknown) => void;
   readonly organizationId: string | undefined;
@@ -71,12 +75,19 @@ async function executeStripeCancellation(input: {
   readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<void> {
   try {
+    const resolvedOrgId =
+      input.organizationId ?? input.tearleads.session?.organizationId ?? null;
     const result =
-      input.organizationId === undefined
-        ? await input.tearleads.organizations.cancelStripeSubscription()
-        : await input.tearleads.organizations.cancelStripeSubscription(
-            input.organizationId,
-          );
+      input.engineClient && resolvedOrgId
+        ? await cancelEngineStripeSubscription(
+            input.engineClient,
+            resolvedOrgId,
+          )
+        : input.organizationId === undefined
+          ? await input.tearleads.organizations.cancelStripeSubscription()
+          : await input.tearleads.organizations.cancelStripeSubscription(
+              input.organizationId,
+            );
     if (input.generationRef.current !== input.requestGeneration) {
       return;
     }
@@ -115,6 +126,7 @@ export function useCancelSubscription(input: {
   readonly userId?: string | null;
 }): CancelSubscriptionState {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const { logError } = useLog();
   const { organizationId, refresh, userId } = input;
   const scopeKey = `${userId ?? ""}:${organizationId ?? ""}`;
@@ -165,6 +177,7 @@ export function useCancelSubscription(input: {
       return;
     }
     void executeStripeCancellation({
+      engineClient,
       generationRef,
       logError,
       organizationId,
@@ -173,7 +186,7 @@ export function useCancelSubscription(input: {
       send,
       tearleads,
     });
-  }, [logError, organizationId, refresh, send, tearleads]);
+  }, [engineClient, logError, organizationId, refresh, send, tearleads]);
 
   const current =
     scopedState.scopeKey === scopeKey

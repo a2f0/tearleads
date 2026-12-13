@@ -3,7 +3,23 @@ import {
   TwoFactorRequestError,
 } from "@tearleads/client-sdk";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  beginEngineTwoFactorSetup,
+  disableEngineTwoFactor,
+  enableEngineTwoFactor,
+  getEngineTwoFactorStatus,
+  regenerateEngineTwoFactorRecoveryCodes,
+} from "../../../providers/engine/engineDevicesAndTwoFactor";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   INITIAL_TWO_FACTOR_PANEL_STATE,
@@ -30,12 +46,84 @@ function describeTwoFactorFailure(error: unknown): string {
   return "Could not reach the server. Try again.";
 }
 
+function buildTwoFactorPanelActions(input: {
+  readonly dispatch: Dispatch<TwoFactorPanelEvent>;
+  readonly engineClient:
+    | NonNullable<ReturnType<typeof useOptionalEngineHost>>["client"]
+    | null;
+  readonly run: (
+    action: TwoFactorAction,
+    work: () => Promise<TwoFactorPanelEvent>,
+  ) => Promise<boolean>;
+  readonly setError: (message: string | null) => void;
+  readonly setupChallengeRef: MutableRefObject<string>;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}) {
+  const {
+    dispatch,
+    engineClient,
+    run,
+    setError,
+    setupChallengeRef,
+    tearleads,
+  } = input;
+  const { twoFactor } = tearleads;
+  return {
+    beginSetup: () =>
+      run("setup", async () => {
+        if (engineClient) {
+          const res = await beginEngineTwoFactorSetup(engineClient, tearleads);
+          setupChallengeRef.current = res.setupChallenge;
+          return { setup: res.setup, type: "setup-started" };
+        }
+        return {
+          setup: await twoFactor.beginSetup(),
+          type: "setup-started",
+        };
+      }),
+    cancelSetup: () => {
+      setupChallengeRef.current = "";
+      setError(null);
+      dispatch({ type: "setup-cancelled" });
+    },
+    disable: (answer: TwoFactorAnswer) =>
+      run("disable", async () => {
+        if (engineClient) {
+          await disableEngineTwoFactor(engineClient, answer);
+        } else {
+          await twoFactor.disable(answer);
+        }
+        return { type: "disabled" };
+      }),
+    enable: (code: string, rememberDevice: boolean) =>
+      run("enable", async () => ({
+        recoveryCodes: engineClient
+          ? await enableEngineTwoFactor(engineClient, tearleads, {
+              code,
+              rememberDevice,
+              setupChallenge: setupChallengeRef.current,
+            })
+          : await twoFactor.enable(code, { rememberDevice }),
+        type: "codes-issued",
+      })),
+    regenerate: (answer: TwoFactorAnswer) =>
+      run("regenerate", async () => ({
+        recoveryCodes: engineClient
+          ? await regenerateEngineTwoFactorRecoveryCodes(engineClient, answer)
+          : await twoFactor.regenerateRecoveryCodes(answer),
+        type: "codes-issued",
+      })),
+  };
+}
+
 /**
  * Drives the Two-Factor panel. Each request is tagged, so a slower answer to
  * an earlier request never overwrites a later one's outcome.
  */
 export function useTwoFactorPanel() {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const setupChallengeRef = useRef<string>("");
   const [state, dispatch] = useReducer(
     transitionTwoFactorPanel,
     INITIAL_TWO_FACTOR_PANEL_STATE,
@@ -51,13 +139,15 @@ export function useTwoFactorPanel() {
     setError(null);
     dispatch({ type: "load" });
     try {
-      const current = await tearleads.twoFactor.status();
+      const current = engineClient
+        ? await getEngineTwoFactorStatus(engineClient)
+        : await tearleads.twoFactor.status();
       if (tag === latest.current) dispatch({ current, type: "loaded" });
     } catch (caught) {
       if (tag !== latest.current) return;
       dispatch({ message: describeTwoFactorFailure(caught), type: "failed" });
     }
-  }, [tearleads]);
+  }, [engineClient, tearleads]);
 
   useEffect(() => {
     void load();
@@ -86,35 +176,18 @@ export function useTwoFactorPanel() {
     [],
   );
 
-  const { twoFactor } = tearleads;
   return {
     acknowledgeCodes: load,
-    beginSetup: () =>
-      run("setup", async () => ({
-        setup: await twoFactor.beginSetup(),
-        type: "setup-started",
-      })),
+    ...buildTwoFactorPanelActions({
+      dispatch,
+      engineClient,
+      run,
+      setError,
+      setupChallengeRef,
+      tearleads,
+    }),
     busy,
-    cancelSetup: () => {
-      setError(null);
-      dispatch({ type: "setup-cancelled" });
-    },
-    disable: (answer: TwoFactorAnswer) =>
-      run("disable", async () => {
-        await twoFactor.disable(answer);
-        return { type: "disabled" };
-      }),
-    enable: (code: string, rememberDevice: boolean) =>
-      run("enable", async () => ({
-        recoveryCodes: await twoFactor.enable(code, { rememberDevice }),
-        type: "codes-issued",
-      })),
     error,
-    regenerate: (answer: TwoFactorAnswer) =>
-      run("regenerate", async () => ({
-        recoveryCodes: await twoFactor.regenerateRecoveryCodes(answer),
-        type: "codes-issued",
-      })),
     retry: load,
     state,
   };

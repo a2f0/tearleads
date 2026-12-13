@@ -3,16 +3,14 @@ import {
   DOCUMENT_CALENDAR_CATEGORIES,
   type DocumentCalendarCategory,
   type EngineSliceParamsMap,
-  type EngineSliceStateMap,
   type EngineSliceView,
 } from "@tearleads/client-sdk";
+import { mapEngineCalendarItemFull } from "../../../providers/engine/engineSearchAndCalendar";
 import { useOptionalEngineSlice } from "../../../providers/engine/useEngineSlice";
 import {
   type CalendarQueryState,
   INITIAL_CALENDAR_QUERY_STATE,
 } from "../model/calendarQueryMachine";
-
-type EngineCalendarItem = EngineSliceStateMap["calendar"]["items"][number];
 
 const CALENDAR_CATEGORY_BY_NAME: ReadonlyMap<string, DocumentCalendarCategory> =
   new Map(DOCUMENT_CALENDAR_CATEGORIES.map((category) => [category, category]));
@@ -23,44 +21,11 @@ function parseCalendarCategory(
   return CALENDAR_CATEGORY_BY_NAME.get(value);
 }
 
-function mapEngineCalendarItem(
-  item: EngineCalendarItem,
-  category: DocumentCalendarCategory,
-): CalendarItemRow {
-  return {
-    allDay: item.allDay,
-    calendarColor: null,
-    canWrite: false,
-    category,
-    containerId: "",
-    documentId: null,
-    documentKind: category === "event" ? "calendar" : "document",
-    documentTitle: item.title,
-    endDate: item.endDate,
-    endTime: item.endTime,
-    exdates: [],
-    itemKey: item.itemKey,
-    localId: item.localId,
-    location: item.location,
-    notes: "",
-    repeat: "",
-    repeatInterval: 1,
-    repeatUntil: null,
-    rowId: null,
-    startDate: item.startDate,
-    startTime: item.startTime,
-    timeZone: null,
-    title: item.title,
-    updatedAt: "",
-  };
-}
-
 /**
  * Projects a live Rust `"calendar"` ViewModel slice view into the
- * {@link CalendarQueryState} consumed by the Calendar mini-app controller.
- *
- * Projected items are intentionally read-only (`canWrite: false`, `sources: []`)
- * until `EngineWasmCalendarItem` carries container/source write metadata.
+ * {@link CalendarQueryState} consumed by the Calendar mini-app controller,
+ * preserving enriched item metadata (`containerId`, `documentId`, `rowId`,
+ * `canWrite`, `notes`, `timeZone`, recurrence fields, `calendarColor`, etc.).
  */
 export function projectCalendarEngineSliceToQueryState(
   slice: EngineSliceView<"calendar">,
@@ -88,7 +53,10 @@ export function projectCalendarEngineSliceToQueryState(
     if (category === undefined || !allowedCategories.has(category)) {
       continue;
     }
-    items.push(mapEngineCalendarItem(item, category));
+    const mapped = mapEngineCalendarItemFull(item, category);
+    if (mapped) {
+      items.push(mapped);
+    }
   }
 
   return {

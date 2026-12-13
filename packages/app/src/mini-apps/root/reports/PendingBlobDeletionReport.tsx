@@ -1,16 +1,16 @@
 import { useCallback } from "react";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { PendingBlobDeletionView } from "../../shared/pending-deletion/PendingBlobDeletionView";
 
 export function PendingBlobDeletionReport() {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const request = useCallback(
     (cursor: string | null) =>
-      tearleads.root.listPendingBlobDeletions({
+      root.listPendingBlobDeletions({
         limit: 50,
         ...(cursor === null ? {} : { cursor }),
       }),
-    [tearleads],
+    [root],
   );
   return <PendingBlobDeletionView request={request} showOrganization />;
 }

@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import { useOptionalAppSyncMode } from "../host/AppCapabilitiesProvider";
@@ -40,10 +41,47 @@ export type { AppEngineRuntimeMode, AppRuntimeLifecycleContextValue };
 const AppRuntimeLifecycleContext =
   createContext<AppRuntimeLifecycleContextValue | null>(null);
 
+async function logRustEnginePreSchemaCharacteristics(
+  client: EngineClient,
+  log: (message: string) => void,
+): Promise<void> {
+  try {
+    const result = await client.dispatch({
+      method: "getDatabaseCharacteristics",
+    });
+    if (result.kind !== "databaseCharacteristics") {
+      return;
+    }
+    const { tableCount, tables, totalRowCount } = result.characteristics;
+    if (tableCount === 0) {
+      log("Database characteristics (pre-schema): no tables");
+      return;
+    }
+    log(
+      `Database characteristics (pre-schema): ${tableCount} table(s), ${totalRowCount} row(s) total`,
+    );
+    for (const table of tables) {
+      log(`  ${table.name}: ${table.rowCount} row(s)`);
+    }
+  } catch (error: unknown) {
+    log(
+      `Failed to read database characteristics: ${unknownErrorMessage(error)}`,
+    );
+  }
+}
+
 async function bootstrapRustEngineSchema(
   client: EngineClient,
   signal: AbortSignal,
+  options: {
+    readonly dbName: string | null;
+    readonly log: (message: string) => void;
+  },
 ): Promise<void> {
+  if (signal.aborted) {
+    return;
+  }
+  await logRustEnginePreSchemaCharacteristics(client, options.log);
   if (signal.aborted) {
     return;
   }
@@ -52,6 +90,9 @@ async function bootstrapRustEngineSchema(
     throw new Error(
       `Unexpected Rust engine migrateSchema response kind: ${result.kind}`,
     );
+  }
+  if (!signal.aborted && options.dbName) {
+    options.log(`Database initialized successfully: ${options.dbName}`);
   }
 }
 
@@ -284,11 +325,17 @@ export function AppRuntimeLifecycleProvider({
     publishLifecycle: engineHost?.publishLifecycle,
   };
   const publisher = useEngineLifecyclePublisher(lifecycleInput);
+  const bootstrapRustEngine = useCallback(
+    (client: EngineClient, signal: AbortSignal) =>
+      bootstrapRustEngineSchema(client, signal, {
+        dbName: activeDbName,
+        log,
+      }),
+    [activeDbName, log],
+  );
   const value = useAppRuntimeEngineBridge({
     bootstrapSystem:
-      engineRuntimeMode === "rust-engine"
-        ? bootstrapRustEngineSchema
-        : undefined,
+      engineRuntimeMode === "rust-engine" ? bootstrapRustEngine : undefined,
     clearNativeCache: hostConfig.clearNativeCache,
     createLocalKeyring: localKeyringLock.createLocalKeyring,
     createSQLiteRuntime: wipeFallbackSQLiteRuntime,

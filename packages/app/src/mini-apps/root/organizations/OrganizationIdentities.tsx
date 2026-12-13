@@ -20,7 +20,7 @@ import {
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
   compactRootIdentifier,
   formatRootTimestamp,
@@ -97,10 +97,10 @@ export function OrganizationIdentities({
   organizationId: string;
   onSelectIdentity: (userId: string) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const request = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listOrganizationIdentities(
+      const result = await root.listOrganizationIdentities(
         organizationId,
         cursor === null ? {} : { cursor },
       );
@@ -114,7 +114,7 @@ export function OrganizationIdentities({
           }
         : result;
     },
-    [organizationId, tearleads],
+    [organizationId, root],
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);

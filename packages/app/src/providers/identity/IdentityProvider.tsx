@@ -1,4 +1,5 @@
 import type {
+  EngineClient,
   FinishDevicePairingOutcome,
   IdentitySnapshot,
   RecoverWithSeedPhraseOptions,
@@ -23,6 +24,7 @@ import {
   useLocalCryptoSessionPersistence,
 } from "../crypto/localCryptoSessionPersistence";
 import { useDatabase } from "../db/DatabaseProvider";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -109,6 +111,7 @@ interface IdentityProviderActionsInput {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly getEngineClient: () => EngineClient | null;
   readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
   readonly onIdentitiesChanged: (
@@ -131,6 +134,7 @@ function useLocalIdentitySwitcherActions(
     ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
     generationIdRef: input.generationIdRef,
     generationInFlight: input.generationInFlight,
+    getEngineClient: input.getEngineClient,
     localPersistence: input.localPersistence,
     onIdentitiesChanged: input.onIdentitiesChanged,
     persistSessionBeforeIdentityTransition:
@@ -167,45 +171,36 @@ function clearPersistedIdentityArtifacts(
 }
 
 function useIdentityProviderActions(input: IdentityProviderActionsInput) {
-  const {
-    purgeIdentityDatabase,
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
-    localPersistence,
-    localIdentityNamespace,
-    onIdentitiesChanged,
-    tearleads,
-  } = input;
+  const { localPersistence, onIdentitiesChanged, tearleads } = input;
   const persistLocalIdentity = usePersistLocalIdentity(
     localPersistence,
     onIdentitiesChanged,
     tearleads,
   );
   const generateKey = useGenerateKey({
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
+    ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
+    generationIdRef: input.generationIdRef,
+    generationInFlight: input.generationInFlight,
+    getEngineClient: input.getEngineClient,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads,
   });
   const { destroyKey, identityDestroyed } = useDestroyKey({
-    setTransitionInFlight: input.setTransitionInFlight,
-    transitionInFlightRef: input.transitionInFlightRef,
-    purgeIdentityDatabase,
-    generationIdRef,
-    generationInFlight,
+    generationIdRef: input.generationIdRef,
+    generationInFlight: input.generationInFlight,
     localPersistence,
     onIdentitiesChanged,
     onIdentityRemoved: (signingFingerprint) =>
       clearPersistedIdentityArtifacts(
-        localIdentityNamespace,
+        input.localIdentityNamespace,
         signingFingerprint,
       ),
+    purgeIdentityDatabase: input.purgeIdentityDatabase,
+    setTransitionInFlight: input.setTransitionInFlight,
     tearleads,
+    transitionInFlightRef: input.transitionInFlightRef,
   });
-
   const { createIdentity, importIdentityPackage, switchIdentity } =
     useLocalIdentitySwitcherActions({ ...input, generateKey });
   const restoreKeyPackage = useRestoreKeyPackage({ importIdentityPackage });
@@ -213,9 +208,10 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
       clearDatabase: input.clearDatabaseForIdentitySwitch,
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
+      ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
+      generationIdRef: input.generationIdRef,
+      generationInFlight: input.generationInFlight,
+      getEngineClient: input.getEngineClient,
       localPersistence,
       onIdentitiesChanged,
       persistLocalIdentity,
@@ -346,6 +342,13 @@ function usePersistCurrentSession(input: {
 
 export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
+  const engineHost = useOptionalEngineHost();
+  const getEngineClient = useCallback((): EngineClient | null => {
+    const engineState = engineHost?.getHostSnapshot().engineState;
+    return engineState?.status === "ready"
+      ? engineState.client
+      : (engineHost?.client ?? null);
+  }, [engineHost]);
   const {
     status: databaseStatus,
     rustEngineBacked,
@@ -399,6 +402,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
