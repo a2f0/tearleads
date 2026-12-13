@@ -4,6 +4,7 @@ import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
 const ABANDONED_SECRET_CLEANUP_TTL_MS = 60_000;
+const MAX_TRACKED_CONSUMED_IDS = 128;
 
 export interface EngineRemoteWorkflowOptions {
   readonly signal?: AbortSignal | undefined;
@@ -119,38 +120,48 @@ export type MatchingWorkflowPredicate<
   expectedWorkflowId: number | null,
 ) => result is TResult;
 
-export interface ObservedWorkflowResult {
-  readonly ref: EngineWasmSyncWorkflowResult;
-  readonly requestId: number | null;
-  readonly serialized: string;
+export function recordConsumedWorkflowRequestId(
+  consumedByClient: WeakMap<EngineClient, Set<number>>,
+  client: EngineClient,
+  requestId: number | null,
+): void {
+  if (requestId === null) return;
+  let set = consumedByClient.get(client);
+  if (!set) {
+    set = new Set<number>();
+    consumedByClient.set(client, set);
+  }
+  set.add(requestId);
+  if (set.size > MAX_TRACKED_CONSUMED_IDS) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
 }
 
-export function observeWorkflowResult(
-  result: EngineWasmSyncWorkflowResult,
-): ObservedWorkflowResult {
-  return {
-    ref: result,
-    requestId: result.requestId,
-    serialized: JSON.stringify(result),
-  };
-}
-
+/**
+ * Matches a candidate `lastWorkflowResult` against the active dispatch.
+ *
+ * In Rust `tearleads-engine-wasm`, `lastWorkflowResult` is strictly one-shot
+ * (`sync_workflow_codec.rs:156` emits `None` on status polls;
+ * `commands_remote.rs:215, 235` emits a synchronous refusal/result only on its
+ * own `dispatch` response; async HTTP completions carry an exact numeric
+ * `requestId`). Accepting `requestId: null` on a matching dispatch/post-dispatch
+ * frame allows repeated identical local refusals (e.g. two `root_access_required`
+ * or `invalid_seed_phrase` checks in a row) to settle immediately instead of
+ * timing out, while numeric `requestId`s are strictly matched and deduplicated.
+ */
 export function isFreshWorkflowResult(
   result: EngineWasmSyncWorkflowResult,
   expectedWorkflowId: number | null,
-  prior: ObservedWorkflowResult | null,
+  consumedRequestIds: ReadonlySet<number> | null,
 ): boolean {
   if (expectedWorkflowId !== null) {
     return result.requestId === expectedWorkflowId;
   }
-  if (!prior) return true;
-  if (result === prior.ref) return false;
-  if (result.requestId !== null && prior.requestId !== null) {
-    return result.requestId !== prior.requestId;
+  if (result.requestId !== null && consumedRequestIds?.has(result.requestId)) {
+    return false;
   }
-  // Real transports deserialize every status frame into a fresh object, so
-  // compare by value when `requestId` is absent.
-  return JSON.stringify(result) !== prior.serialized;
+  return true;
 }
 
 export function findMatchingBufferedResult<
@@ -158,49 +169,22 @@ export function findMatchingBufferedResult<
 >(
   bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>,
   expectedWorkflowId: number | null,
-  prior: ObservedWorkflowResult | null,
+  consumedRequestIds: ReadonlySet<number> | null,
   match: MatchingWorkflowPredicate<TResult>,
 ): TResult | null {
   for (const buffered of bufferedStatuses) {
     const candidate = buffered.lastWorkflowResult;
     if (
       candidate &&
-      isFreshWorkflowResult(candidate, expectedWorkflowId, prior) &&
+      isFreshWorkflowResult(
+        candidate,
+        expectedWorkflowId,
+        consumedRequestIds,
+      ) &&
       match(candidate, expectedWorkflowId)
     ) {
       return candidate;
     }
-  }
-  return null;
-}
-
-/**
- * Seeds the per-client `prior` cursor on first use so a `lastWorkflowResult`
- * left behind by a caller outside this helper cannot resolve a fresh workflow
- * whose `requestId` is `null`.
- */
-export async function capturePreDispatchWorkflowResult(
-  client: EngineClient,
-  lastObservedResultByClient: WeakMap<EngineClient, ObservedWorkflowResult>,
-): Promise<ObservedWorkflowResult | null> {
-  const existing = lastObservedResultByClient.get(client);
-  if (existing !== undefined) {
-    return existing;
-  }
-  try {
-    const statusRes = await client.dispatch({ method: "syncStatus" });
-    if (
-      statusRes.kind === "syncStatus" &&
-      statusRes.status.lastWorkflowResult !== null
-    ) {
-      const observed = observeWorkflowResult(
-        statusRes.status.lastWorkflowResult,
-      );
-      lastObservedResultByClient.set(client, observed);
-      return observed;
-    }
-  } catch {
-    // Minimal mock transports may not implement `getSyncStatus`.
   }
   return null;
 }

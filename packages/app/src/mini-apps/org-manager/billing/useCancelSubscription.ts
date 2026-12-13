@@ -75,19 +75,26 @@ async function executeStripeCancellation(input: {
   readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<void> {
   try {
-    const resolvedOrgId =
-      input.organizationId ?? input.tearleads.session?.organizationId ?? null;
-    const result =
-      input.engineClient && resolvedOrgId
+    let result: Awaited<
+      ReturnType<typeof input.tearleads.organizations.cancelStripeSubscription>
+    >;
+    if (input.engineClient) {
+      const resolvedOrgId =
+        input.organizationId ?? input.tearleads.session.organizationId ?? null;
+      result = resolvedOrgId
         ? await cancelEngineStripeSubscription(
             input.engineClient,
             resolvedOrgId,
           )
-        : input.organizationId === undefined
+        : null;
+    } else {
+      result =
+        input.organizationId === undefined
           ? await input.tearleads.organizations.cancelStripeSubscription()
           : await input.tearleads.organizations.cancelStripeSubscription(
               input.organizationId,
             );
+    }
     if (input.generationRef.current !== input.requestGeneration) {
       return;
     }

@@ -357,7 +357,11 @@ function runEngineCalendarRangeQuery(input: {
       });
     })
     .catch((error: unknown) => {
-      if (isCancelled() || isDatabaseUnavailableError(error)) return;
+      if (isCancelled()) return;
+      if (isDatabaseUnavailableError(error)) {
+        dispatch({ requestId, type: "unsupported" });
+        return;
+      }
       logError("Calendar: failed to query calendar data from engine.", error);
       dispatch({
         event: {

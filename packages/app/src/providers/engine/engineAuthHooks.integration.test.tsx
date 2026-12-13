@@ -42,6 +42,7 @@ import {
 import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
+  runEngineRemoteRootAdmin,
 } from "./engineRemoteWorkflow";
 
 const restorers: Array<() => void> = [];
@@ -198,66 +199,22 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
   view.unmount();
 });
 
-test("runEngineRemoteAuthWorkflow ignores sticky pre-dispatch lastWorkflowResult when requestId is null", async () => {
-  let push: EngineTransportPushHandlers | null = null;
-  let calls = 0;
-  const stickyResult = {
-    data: { run: 1 },
-    kind: "remoteAuthWorkflow" as const,
-    ok: true as const,
-    operation: "twoFactorStatus",
-    requestId: null,
-  };
-  const stickyClient = createEngineClient({
-    async close() {},
-    async execute(command) {
-      if (command.method === "remoteAuthWorkflow") {
-        calls += 1;
-        if (calls === 1) {
-          return {
-            kind: "syncStatus",
-            status: makeBaseSyncStatus({ lastWorkflowResult: stickyResult }),
-          };
-        }
-        queueMicrotask(() => {
-          push?.onSyncStatus?.(
-            makeBaseSyncStatus({
-              lastWorkflowResult: {
-                ...stickyResult,
-                data: { run: 2 },
-              },
-            }),
-          );
-        });
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({
-            // Return a structurally equal clone (distinct object identity)
-            // matching real worker JSON/structuredClone decoding.
-            lastWorkflowResult: structuredClone(stickyResult),
-          }),
-        };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      push = handlers;
-      return () => {
-        push = null;
-      };
-    },
+test("repeated identical synchronous Rust WASM refusals with requestId null settle immediately without timing out", async () => {
+  const client = await openWasmEngineClientForTest({
+    runtimePeerSeed: "wave7b-double-refusal-peer",
   });
   try {
-    const first = await runEngineRemoteAuthWorkflow(stickyClient, {
-      operation: "twoFactorStatus",
-    });
-    const second = await runEngineRemoteAuthWorkflow(stickyClient, {
-      operation: "twoFactorStatus",
-    });
-    expect(first).toEqual({ run: 1 });
-    expect(second).toEqual({ run: 2 });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(
+        runEngineRemoteRootAdmin(
+          client,
+          { isRoot: false, operation: "listJobs" },
+          { timeoutMs: 1_000 },
+        ),
+      ).rejects.toThrow();
+    }
   } finally {
-    await stickyClient.close();
+    await client.close();
   }
 });
 
@@ -325,7 +282,7 @@ test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement un
   view.unmount();
 });
 
-test("fresh client ignores pre-existing syncStatus result and drains secrets on abort", async () => {
+test("workflow ignores mismatched requestId push and drains secrets on abort", async () => {
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
   };
@@ -333,22 +290,9 @@ test("fresh client ignores pre-existing syncStatus result and drains secrets on 
     readonly claimToken: string;
     readonly workflowId: number;
   }> = [];
-  const preExistingResult = {
-    data: { stale: true },
-    kind: "remoteAuthWorkflow" as const,
-    ok: true as const,
-    operation: "twoFactorStatus",
-    requestId: null,
-  };
   const client = createEngineClient({
     async close() {},
     async execute(command) {
-      if (command.method === "syncStatus") {
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({ lastWorkflowResult: preExistingResult }),
-        };
-      }
       if (command.method === "takeRemoteWorkflowResult") {
         claimedTokens.push({
           claimToken: command.claimToken,
@@ -362,20 +306,35 @@ test("fresh client ignores pre-existing syncStatus result and drains secrets on 
       if (command.method === "remoteAuthWorkflow") {
         if (command.input.operation === "twoFactorStatus") {
           queueMicrotask(() => {
+            // Mismatched requestId must be ignored.
             pushRef.current?.onSyncStatus?.(
               makeBaseSyncStatus({
                 lastWorkflowResult: {
-                  ...preExistingResult,
-                  data: { fresh: true },
+                  data: { stale: true },
+                  kind: "remoteAuthWorkflow",
+                  ok: true,
+                  operation: "twoFactorStatus",
+                  requestId: 500,
                 },
+                pendingHttpRequestId: 501,
+              }),
+            );
+            pushRef.current?.onSyncStatus?.(
+              makeBaseSyncStatus({
+                lastWorkflowResult: {
+                  data: { fresh: true },
+                  kind: "remoteAuthWorkflow",
+                  ok: true,
+                  operation: "twoFactorStatus",
+                  requestId: 501,
+                },
+                pendingHttpRequestId: null,
               }),
             );
           });
           return {
             kind: "syncStatus",
-            status: makeBaseSyncStatus({
-              lastWorkflowResult: structuredClone(preExistingResult),
-            }),
+            status: makeBaseSyncStatus({ pendingHttpRequestId: 501 }),
           };
         }
         return {
@@ -394,7 +353,7 @@ test("fresh client ignores pre-existing syncStatus result and drains secrets on 
   });
 
   try {
-    // 1. Fresh client must seed prior from syncStatus and wait for fresh push.
+    // 1. Mismatched requestId is ignored until matching requestId 501 lands.
     const first = await runEngineRemoteAuthWorkflow(client, {
       operation: "twoFactorStatus",
     });

@@ -14,7 +14,6 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import {
   awaitWorkflowCompletion,
-  capturePreDispatchWorkflowResult,
   EngineRemoteWorkflowError,
   type EngineRemoteWorkflowOptions,
   extractStartedWorkflowId,
@@ -24,10 +23,9 @@ import {
   isFreshWorkflowResult,
   isPlainRecord,
   type MatchingWorkflowPredicate,
-  type ObservedWorkflowResult,
-  observeWorkflowResult,
   readNonEmptyString,
   readRecordField,
+  recordConsumedWorkflowRequestId,
   scheduleAbandonedSecretCleanup,
   waitForHttpSlotFree,
 } from "./engineRemoteWorkflowMatch";
@@ -45,10 +43,7 @@ const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
 const MAX_BUSY_RETRIES = 40;
 
 const clientWorkflowQueues = new WeakMap<EngineClient, Promise<void>>();
-const lastObservedResultByClient = new WeakMap<
-  EngineClient,
-  ObservedWorkflowResult
->();
+const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
 
 function raceWithAbort<T>(
   promise: Promise<T>,
@@ -106,20 +101,27 @@ function resolveImmediateOrBufferedResult<
   TResult extends EngineWasmSyncWorkflowResult,
 >(input: {
   readonly bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>;
+  readonly consumedRequestIds: ReadonlySet<number> | null;
   readonly expectedWorkflowId: number | null;
   readonly match: MatchingWorkflowPredicate<TResult>;
-  readonly prior: ObservedWorkflowResult | null;
   readonly status: EngineWasmSyncStatus;
 }): TResult | null {
-  const { bufferedStatuses, expectedWorkflowId, match, prior, status } = input;
-  // Only accept an immediate `lastWorkflowResult` when no HTTP work is pending
-  // and the result is demonstrably newer than the prior workflow on this client
-  // (preventing sticky pre-dispatch results from resolving the new call).
+  const {
+    bufferedStatuses,
+    consumedRequestIds,
+    expectedWorkflowId,
+    match,
+    status,
+  } = input;
   if (
     expectedWorkflowId === null &&
     status.pendingHttpRequestId === null &&
     status.lastWorkflowResult &&
-    isFreshWorkflowResult(status.lastWorkflowResult, null, prior) &&
+    isFreshWorkflowResult(
+      status.lastWorkflowResult,
+      null,
+      consumedRequestIds,
+    ) &&
     match(status.lastWorkflowResult, null)
   ) {
     return status.lastWorkflowResult;
@@ -127,7 +129,7 @@ function resolveImmediateOrBufferedResult<
   return findMatchingBufferedResult(
     bufferedStatuses,
     expectedWorkflowId,
-    prior,
+    consumedRequestIds,
     match,
   );
 }
@@ -152,15 +154,16 @@ async function runSingleWorkflowAttempt<
     signal,
     timeoutMs,
   } = input;
-  const prior = await capturePreDispatchWorkflowResult(
-    client,
-    lastObservedResultByClient,
-  );
+  const consumedRequestIds = consumedRequestIdsByClient.get(client) ?? null;
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   let expectedWorkflowId: number | null = null;
   let resolvePending: ((result: TResult) => void) | null = null;
   const recordAccepted = (result: TResult): TResult => {
-    lastObservedResultByClient.set(client, observeWorkflowResult(result));
+    recordConsumedWorkflowRequestId(
+      consumedRequestIdsByClient,
+      client,
+      result.requestId,
+    );
     return result;
   };
 
@@ -169,7 +172,11 @@ async function runSingleWorkflowAttempt<
     if (
       resolvePending &&
       candidate &&
-      isFreshWorkflowResult(candidate, expectedWorkflowId, prior) &&
+      isFreshWorkflowResult(
+        candidate,
+        expectedWorkflowId,
+        consumedRequestIds,
+      ) &&
       match(candidate, expectedWorkflowId)
     ) {
       const resolve = resolvePending;
@@ -198,9 +205,9 @@ async function runSingleWorkflowAttempt<
   expectedWorkflowId = extractStartedWorkflowId(dispatched.status);
   const immediate = resolveImmediateOrBufferedResult({
     bufferedStatuses,
+    consumedRequestIds,
     expectedWorkflowId,
     match,
-    prior,
     status: dispatched.status,
   });
   if (immediate) {

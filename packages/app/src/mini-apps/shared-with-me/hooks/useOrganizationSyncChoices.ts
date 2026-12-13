@@ -126,6 +126,7 @@ function useEngineMembershipEffect(input: {
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
   useEffect(() => {
+    void scopeKey;
     if (!engineClient) return undefined;
     let active = true;
     const unsubscribeMemberships = subscribeEngineUserOrganizations(
