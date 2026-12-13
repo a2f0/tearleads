@@ -186,4 +186,36 @@ describe("createEngineBrowserSeedAccounts", () => {
     expect(clients[1]?.ops).toContain("auth:logout");
     expect(clients[1]?.isClosed()).toBe(true);
   });
+
+  test("registerAccount logs out and closes newly created client when organizationId is missing", async () => {
+    let registered = false;
+    const { clients, host } = createSeedTestHarness((op) => {
+      if (op === "login") {
+        return registered
+          ? {
+              data: { userId: "user-no-org" },
+              ok: true,
+              sensitiveData: { token: "tok-no-org", userId: "user-no-org" },
+            }
+          : {
+              error: "HTTP 401 invalid credentials",
+              errorCode: "invalid_credentials",
+              ok: false,
+              status: 401,
+            };
+      }
+      if (op === "register") {
+        registered = true;
+        return { data: { userId: "user-no-org" }, ok: true };
+      }
+      return { data: {}, ok: true };
+    });
+
+    await expect(
+      host.registerAccount(createIdentitySeedPhrase()),
+    ).rejects.toThrow(/organization/);
+    expect(clients).toHaveLength(3);
+    expect(clients[2]?.ops).toContain("auth:logout");
+    expect(clients.every((c) => c.isClosed())).toBe(true);
+  });
 });

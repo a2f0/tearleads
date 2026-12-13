@@ -43,7 +43,7 @@ async function loadContainerProjection(
 async function resolveUserEncryptionTarget(
   client: EngineClient,
   userId: string,
-  expectedSigningKeyFingerprint?: string | null | undefined,
+  expectedSigningKeyFingerprint: string,
 ): Promise<{
   readonly keyFingerprint: string;
   readonly publicKeyBase64: string;
@@ -51,16 +51,23 @@ async function resolveUserEncryptionTarget(
   readonly userId: string;
   readonly userKeyEpoch: number;
 } | null> {
-  // Rust's `importVerifiedUser` enforces existing `trusted_user_identity_pins`
-  // rows against key substitution (recording a security incident on conflict),
-  // and verifies `expectedSigningKeyFingerprint` when pinned locally or listed
-  // in the verified organization directory.
+  if (!expectedSigningKeyFingerprint) return null;
+  // Rust's `importVerifiedUser` verifies `expectedSigningKeyFingerprint`
+  // against both the fetched identity and existing `trusted_user_identity_pins`
+  // rows (recording a security incident on conflict). Always require a pinned
+  // expected fingerprint rather than trusting an unpinned directory fetch.
   const imported = await runEngineRemoteOrgWorkflow(client, {
-    ...(expectedSigningKeyFingerprint ? { expectedSigningKeyFingerprint } : {}),
+    expectedSigningKeyFingerprint,
     operation: "importVerifiedUser",
     provenance: "observed",
     userId,
   });
+  const verifiedSigningFp = readNonEmptyString(
+    readRecordField(imported, "signingKeyFingerprint"),
+  );
+  if (verifiedSigningFp !== expectedSigningKeyFingerprint) {
+    return null;
+  }
   const signingPublicKeyBase64 = readNonEmptyString(
     readRecordField(imported, "signingPublicKey"),
   );
@@ -123,10 +130,10 @@ async function collectVerifiedPolicySigners(input: {
   ]);
   for (const user of input.directoryUsers) {
     if (byUserId.has(user.userId)) continue;
+    const expectedFingerprint = readNonEmptyString(user.signingKeyFingerprint);
+    if (!expectedFingerprint) continue;
     const imported = await runEngineRemoteOrgWorkflow(input.client, {
-      ...(user.signingKeyFingerprint
-        ? { expectedSigningKeyFingerprint: user.signingKeyFingerprint }
-        : {}),
+      expectedSigningKeyFingerprint: expectedFingerprint,
       operation: "importVerifiedUser",
       provenance: "observed",
       userId: user.userId,
@@ -138,11 +145,9 @@ async function collectVerifiedPolicySigners(input: {
     const verifiedFingerprint = readNonEmptyString(
       readRecordField(imported, "signingKeyFingerprint"),
     );
-    if (signingPublicKeyBase64) {
+    if (signingPublicKeyBase64 && verifiedFingerprint === expectedFingerprint) {
       byUserId.set(user.userId, {
-        ...(verifiedFingerprint
-          ? { signingKeyFingerprint: verifiedFingerprint }
-          : {}),
+        signingKeyFingerprint: verifiedFingerprint,
         signingPublicKeyBase64,
         userId: user.userId,
       });
@@ -246,25 +251,32 @@ export async function runEngineShareContainerWithUser(input: {
   const projection = await loadContainerProjection(client, containerId);
   if (!projection) return false;
 
-  const orgModelRes = await client
-    .dispatch({
-      method: "getOrgReadModel",
-      organizationId,
-      requesterUserId: ctx.callerUserId,
-    })
-    .catch(() => null);
-  const directoryRecipientFp =
-    orgModelRes?.kind === "orgReadModel"
-      ? (orgModelRes.readModel.directoryUsers.find((u) => u.userId === userId)
-          ?.signingKeyFingerprint ?? null)
-      : null;
+  let expectedRecipientFp: string | null = null;
+  if (userId === ctx.callerUserId) {
+    expectedRecipientFp = ctx.signerKeyFingerprint;
+  } else {
+    let orgModelRes: Awaited<ReturnType<EngineClient["dispatch"]>>;
+    try {
+      orgModelRes = await client.dispatch({
+        method: "getOrgReadModel",
+        organizationId,
+        requesterUserId: ctx.callerUserId,
+      });
+    } catch {
+      return false;
+    }
+    if (orgModelRes.kind !== "orgReadModel") return false;
+    expectedRecipientFp = readNonEmptyString(
+      orgModelRes.readModel.directoryUsers.find((u) => u.userId === userId)
+        ?.signingKeyFingerprint,
+    );
+  }
+  if (!expectedRecipientFp) return false;
 
   const recipientTarget = await resolveUserEncryptionTarget(
     client,
     userId,
-    userId === ctx.callerUserId
-      ? ctx.signerKeyFingerprint
-      : directoryRecipientFp,
+    expectedRecipientFp,
   );
   if (!recipientTarget) return false;
   const callerTarget =

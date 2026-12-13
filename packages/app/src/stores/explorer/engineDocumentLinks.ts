@@ -289,9 +289,14 @@ export function createEngineDocumentLinks(
   infraOverlay?: EngineWorkflowInfraOverlay | undefined,
 ): ContainerDocumentLinks {
   const rawWorkflowRuntime = tearleads.containerContents.workflowRuntime();
-  const workflowRuntime = infraOverlay
-    ? withEngineWorkflowInfraOverlay(rawWorkflowRuntime, infraOverlay)
-    : rawWorkflowRuntime;
+  const effectiveOverlay: EngineWorkflowInfraOverlay = infraOverlay ?? {
+    dbStatus: "ready",
+    execSql: rawWorkflowRuntime.infra.execSql,
+  };
+  const workflowRuntime = withEngineWorkflowInfraOverlay(
+    rawWorkflowRuntime,
+    effectiveOverlay,
+  );
   const legacyLinks = tearleads.containerContents.documentLinks();
   const canMutate = workflowRuntime.infra.dbStatus === "ready";
 
@@ -299,9 +304,7 @@ export function createEngineDocumentLinks(
     containerId: string | null,
   ): DocumentsWorkflowRuntime => {
     const raw = tearleads.documents.workflowRuntime(containerId);
-    return infraOverlay
-      ? withEngineWorkflowInfraOverlay(raw, infraOverlay)
-      : raw;
+    return withEngineWorkflowInfraOverlay(raw, effectiveOverlay);
   };
 
   return {

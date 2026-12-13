@@ -101,7 +101,7 @@ export function useDocumentTrash(): DocumentTrash {
       const targetContainerId = target.trashContainerId;
 
       const documentLinks = engineClient
-        ? createEngineDocumentLinks(engineClient, tearleads)
+        ? createEngineDocumentLinks(engineClient, tearleads, runtime.infra)
         : tearleads.containerContents.documentLinks();
       breadcrumb("move-to-trash");
       const result = await documentLinks.moveDocumentToContainer({
@@ -119,6 +119,7 @@ export function useDocumentTrash(): DocumentTrash {
       breadcrumb,
       currentOrganizationId,
       engineClient,
+      runtime.infra,
       snapshot.ready,
       store,
       tearleads,

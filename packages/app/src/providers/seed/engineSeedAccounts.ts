@@ -191,6 +191,16 @@ async function registerSeedAccountWithEngine(
   }
 }
 
+async function logoutAndCloseSeedClient(client: EngineClient): Promise<void> {
+  try {
+    await runEngineRemoteAuthWorkflow(client, {
+      operation: "logout",
+    }).catch(() => undefined);
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 /**
  * Ephemeral in-memory Rust `EngineClient` host for derived multi-account
  * browser seeding in `"rust-engine"` mode.
@@ -257,13 +267,7 @@ export function createEngineBrowserSeedAccounts(
     async registerAccount(recoveryKey): Promise<RegisteredSeedAccount> {
       const existing = await loginSeedAccountWithEngine(options, recoveryKey);
       if (existing) {
-        try {
-          await runEngineRemoteAuthWorkflow(existing.client, {
-            operation: "logout",
-          }).catch(() => undefined);
-        } finally {
-          await existing.client.close().catch(() => undefined);
-        }
+        await logoutAndCloseSeedClient(existing.client);
         if (!existing.organizationId) {
           throw new Error(
             "The API did not return a seed account's organization.",
@@ -277,15 +281,14 @@ export function createEngineBrowserSeedAccounts(
       }
       await registerSeedAccountWithEngine(options, recoveryKey);
       const created = await loginSeedAccountWithEngine(options, recoveryKey);
-      if (!created?.organizationId) {
+      if (!created) {
         throw new Error("The API did not register a seed account.");
       }
-      try {
-        await runEngineRemoteAuthWorkflow(created.client, {
-          operation: "logout",
-        }).catch(() => undefined);
-      } finally {
-        await created.client.close().catch(() => undefined);
+      await logoutAndCloseSeedClient(created.client);
+      if (!created.organizationId) {
+        throw new Error(
+          "The API did not return a seed account's organization.",
+        );
       }
       return {
         created: true,
