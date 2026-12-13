@@ -259,11 +259,13 @@ function isLocalOnlySystemContainerState(input: {
     return false;
   }
 
-  const sharesRemoteLocation =
-    containerState.container.organizationId ===
-      remoteSystemState.container.organizationId &&
+  const sharesRemoteParent =
     containerState.container.parentId === remoteSystemState.container.parentId;
-  if (sharesRemoteLocation) {
+  if (
+    sharesRemoteParent &&
+    containerState.container.organizationId ===
+      remoteSystemState.container.organizationId
+  ) {
     return true;
   }
 
@@ -274,6 +276,13 @@ function isLocalOnlySystemContainerState(input: {
     containerState.container.organizationId !== ""
   ) {
     return false;
+  }
+
+  // A first launch that registers keeps its root: the root becomes the
+  // account's in place, and a copy made under it before sign-in still has no
+  // organization although it already sits beside the account's container.
+  if (sharesRemoteParent) {
+    return true;
   }
 
   const localParentId = containerState.container.parentId;
