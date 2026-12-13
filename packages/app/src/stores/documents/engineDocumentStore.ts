@@ -177,6 +177,7 @@ export function getOrCreateEngineDocumentStore(
     );
     return run.finally(() => {
       state.queuedWriteCount = Math.max(0, state.queuedWriteCount - 1);
+      lifecycle.scheduleCloseIfUnretainedIdle();
       lifecycle.releaseSubscriptionsIfUnused();
     });
   };

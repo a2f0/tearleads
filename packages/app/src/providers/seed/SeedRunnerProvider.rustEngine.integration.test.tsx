@@ -72,7 +72,9 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
       { timeout: 10_000 },
     );
 
-    // Unwired remote-only seed modes remain explicitly blocked in rust-engine mode.
+    // Unwired remote-only and peer/roster options remain explicitly blocked in rust-engine mode.
+    expect(captured.runner?.peerSharingSupported).toBe(false);
+    expect(captured.runner?.derivedAccounts).toBe("unsupported");
     expect(captured.runner?.canRunDisasterRecovery).toBe(false);
     expect(captured.runner?.disasterRecoveryBlockedReason).toMatch(
       /not yet wired/i,

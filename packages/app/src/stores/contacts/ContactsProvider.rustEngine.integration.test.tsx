@@ -141,6 +141,18 @@ test("ContactsProvider CRUD, addresses, self-contact, and move-to-Trash run thro
       );
     });
 
+    // Unretained store-level contact writes must close their transient Rust
+    // interactive session once idle rather than leaking sessions in memory.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closedRes = await booted.client.dispatch({
+      localId: contactId as string,
+      method: "closeDocumentSession",
+    });
+    expect(closedRes.kind).toBe("documentSessionClosed");
+    if (closedRes.kind === "documentSessionClosed") {
+      expect(closedRes.result.closed).toBe(false);
+    }
+
     // 3. ensureSelfContact (with deferRemoteSync: true) projects into Rust contacts!
     const fp = booted.tearleads.identity.signingFingerprint;
     expect(fp).toBeString();

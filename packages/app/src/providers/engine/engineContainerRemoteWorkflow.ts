@@ -374,7 +374,12 @@ function settleBufferedRootRefresh(
   }
   if (dispatchedStatus.rootRefreshInProgress === true) {
     tracker.sawInProgress = true;
-    const dispatchedIndex = bufferedStatuses.lastIndexOf(dispatchedStatus);
+    const dispatchedIndex = bufferedStatuses.findLastIndex(
+      (s) =>
+        s === dispatchedStatus ||
+        (dispatchedStatus.pendingHttpRequestId !== null &&
+          s.pendingHttpRequestId === dispatchedStatus.pendingHttpRequestId),
+    );
     return dispatchedIndex >= 0
       ? replayStatusesAfterIndex(
           bufferedStatuses,
@@ -398,10 +403,6 @@ export async function runEngineRefreshRootLane(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_CONTAINER_WORKFLOW_TIMEOUT_MS;
   const signal = options?.signal;
   if (signal?.aborted) return false;
-
-  // Capture the pre-dispatch generation so even a synchronous/buffered
-  // completion that advances `rootListingConfirmedGeneration` before
-  // `syncRefreshRootLane` resolves is observed accurately.
   let baselineGeneration = 0;
   try {
     const initial = await client.dispatch({ method: "syncStatus" });

@@ -289,11 +289,31 @@ function createSessionMachineDriver(input: {
     }
   };
 
+  const requestCloseIfUnretained = () => {
+    if (state.retainCount === 0 && state.queuedWriteCount === 0) {
+      dispatchEvent({
+        requestId: ++state.nextRequestId,
+        type: "close-requested",
+      });
+    }
+    releaseSubscriptionsIfUnused();
+  };
+
+  const scheduleCloseIfUnretainedIdle = () => {
+    if (state.retainCount > 0 || state.queuedWriteCount > 0) return;
+    queueMicrotask(() => {
+      if (state.retainCount === 0 && state.queuedWriteCount === 0) {
+        requestCloseIfUnretained();
+      }
+    });
+  };
+
   const dispatchEvent = (event: EngineDocumentSessionEvent) => {
     const next = transitionEngineDocumentSession(state.sessionState, event);
     state.sessionState = next.state;
     if (next.state.status === "open") {
       flushOpenWaiters(state, true);
+      scheduleCloseIfUnretainedIdle();
     } else if (next.state.status === "suspended") {
       flushCloseWaiters(state);
     } else if (next.state.status === "idle") {
@@ -331,7 +351,12 @@ function createSessionMachineDriver(input: {
     }
   };
 
-  return { dispatchEvent, releaseSubscriptionsIfUnused };
+  return {
+    dispatchEvent,
+    releaseSubscriptionsIfUnused,
+    requestCloseIfUnretained,
+    scheduleCloseIfUnretainedIdle,
+  };
 }
 
 export function createDocumentStoreLifecycle(
@@ -345,17 +370,22 @@ export function createDocumentStoreLifecycle(
   };
   const applySessionSnapshot = (session: EngineDocumentSessionSnapshot) =>
     applyEngineSessionSnapshotToState(state, session, emit);
-  const { dispatchEvent, releaseSubscriptionsIfUnused } =
-    createSessionMachineDriver({
-      applySessionSnapshot,
-      client,
-      localId,
-      onIdleUnused,
-      state,
-    });
+  const {
+    dispatchEvent,
+    releaseSubscriptionsIfUnused,
+    requestCloseIfUnretained,
+    scheduleCloseIfUnretainedIdle,
+  } = createSessionMachineDriver({
+    applySessionSnapshot,
+    client,
+    localId,
+    onIdleUnused,
+    state,
+  });
 
   const ensureInitialized = (): Promise<boolean> => {
     if (state.sessionState.status === "open" && state.snapshot.ready) {
+      scheduleCloseIfUnretainedIdle();
       return Promise.resolve(true);
     }
     if (state.runtime.infra.dbStatus !== "ready") {
@@ -415,15 +445,8 @@ export function createDocumentStoreLifecycle(
     isRetained: () => state.retainCount > 0,
     isSessionOpen: () => state.sessionState.status === "open",
     releaseSubscriptionsIfUnused,
-    requestCloseIfUnretained() {
-      if (state.retainCount === 0) {
-        dispatchEvent({
-          requestId: ++state.nextRequestId,
-          type: "close-requested",
-        });
-      }
-      releaseSubscriptionsIfUnused();
-    },
+    requestCloseIfUnretained,
     runExclusiveWhileClosed,
+    scheduleCloseIfUnretainedIdle,
   };
 }

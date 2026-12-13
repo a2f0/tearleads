@@ -63,12 +63,19 @@ async function resolveEngineSeedScope(
         (!defaultOrgId || c.organizationId === defaultOrgId),
     ) ??
     containers.find((c) => c.parentId === null);
-  const rootId = preferredRootId ?? rootNode?.id ?? null;
+  const rootId = rootNode?.id ?? null;
   const organizationId =
     defaultOrgId ?? activeOrgId ?? rootNode?.organizationId ?? null;
   if (!rootId || !organizationId) {
     throw new Error(
       "Could not resolve the active account's personal organization and root folder.",
+    );
+  }
+  const writerUserId =
+    sdk.session.userId ?? sdk.identity.signingFingerprint ?? null;
+  if (!writerUserId) {
+    throw new Error(
+      "Cannot seed Continuity fixtures without an initialized identity.",
     );
   }
   const encSecret = sdk.identity.encapsulationKeyPair?.secretKey ?? null;
@@ -80,8 +87,7 @@ async function resolveEngineSeedScope(
     rootId,
     signingPrivateKey,
     signingPrivateKeyBase64: encodeSecretBytesZeroizingCopy(signingPrivateKey),
-    writerUserId:
-      sdk.session.userId ?? sdk.identity.signingFingerprint ?? "local-user",
+    writerUserId,
   };
 }
 

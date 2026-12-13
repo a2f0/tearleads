@@ -364,7 +364,14 @@ function useSeedActions(
       const { continuityAssetsUrl, canRunContinuity, rustEngineBacked } =
         preconditions;
       if (!continuityAssetsUrl || !canRunContinuity) return;
-      if (rustEngineBacked && !engineClient) return;
+      if (
+        rustEngineBacked &&
+        (!engineClient ||
+          options.includeRoster === true ||
+          Boolean(options.shareFoldersWithUserId))
+      ) {
+        return;
+      }
       startRun(
         "continuity",
         "Downloading Continuity dataset",
@@ -443,7 +450,9 @@ export function SeedRunnerProvider({
       cancel,
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
-      derivedAccounts: accounts.status,
+      derivedAccounts: preconditions.rustEngineBacked
+        ? "unsupported"
+        : accounts.status,
       disasterRecoveryBlockedReason:
         preconditions.disasterRecoveryBlockedReason,
       peerSharingSupported: preconditions.peerSharingSupported,

@@ -135,12 +135,12 @@ async function loginSeedAccountWithEngine(
       userId,
     };
   } catch (error) {
+    if (options.signal.aborted || isSeedAbortError(error)) {
+      await logoutAndCloseSeedClient(opened.client);
+      throw error;
+    }
     await opened.client.close().catch(() => undefined);
-    if (
-      options.signal.aborted ||
-      isSeedAbortError(error) ||
-      !isExpectedUnregisteredLoginRefusal(error)
-    ) {
+    if (!isExpectedUnregisteredLoginRefusal(error)) {
       throw error;
     }
     return null;
@@ -214,9 +214,13 @@ export function createEngineBrowserSeedAccounts(
   ): Promise<T> => {
     throwIfSeedAborted(options.signal);
     const signedIn = await loginSeedAccountWithEngine(options, recoveryKey);
-    throwIfSeedAborted(options.signal);
     if (!signedIn) {
+      throwIfSeedAborted(options.signal);
       throw new Error("The API refused to sign in a seed account.");
+    }
+    if (options.signal.aborted) {
+      await logoutAndCloseSeedClient(signedIn.client);
+      throwIfSeedAborted(options.signal);
     }
     const sdk = new Tearleads({
       apiBaseUrl: options.apiBaseUrl,

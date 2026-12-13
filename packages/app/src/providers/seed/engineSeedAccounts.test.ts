@@ -33,7 +33,10 @@ function makeLoginOk(
   };
 }
 
-function createSeedTestHarness(onAuthOp: (op: string) => AuthStepResult) {
+function createSeedTestHarness(
+  onAuthOp: (op: string) => AuthStepResult,
+  signal?: AbortSignal,
+) {
   const clients: Array<{
     readonly isClosed: () => boolean;
     readonly ops: string[];
@@ -87,7 +90,7 @@ function createSeedTestHarness(onAuthOp: (op: string) => AuthStepResult) {
     },
     detectDeviceDescriptor: async () => ({ os: "macOS", platform: "web" }),
     identityLinkUrl: "https://app.example.test/identity",
-    signal: controller.signal,
+    signal: signal ?? controller.signal,
   });
   return { clients, host };
 }
@@ -217,5 +220,23 @@ describe("createEngineBrowserSeedAccounts", () => {
     expect(clients).toHaveLength(3);
     expect(clients[2]?.ops).toContain("auth:logout");
     expect(clients.every((c) => c.isClosed())).toBe(true);
+  });
+
+  test("withSession logs out and closes the ephemeral engine if signal aborts right after login", async () => {
+    const controller = new AbortController();
+    const { clients, host } = createSeedTestHarness((op) => {
+      if (op === "login") {
+        controller.abort();
+        return makeLoginOk("user-aborted", "org-1", "root-1", "tok-abort");
+      }
+      return { data: {}, ok: true };
+    }, controller.signal);
+
+    await expect(
+      host.withSession(createIdentitySeedPhrase(), async () => "never"),
+    ).rejects.toThrow();
+    expect(clients).toHaveLength(1);
+    expect(clients[0]?.ops).toContain("auth:logout");
+    expect(clients[0]?.isClosed()).toBe(true);
   });
 });

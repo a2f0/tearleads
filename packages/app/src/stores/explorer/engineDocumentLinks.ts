@@ -183,6 +183,15 @@ async function copyEngineDocumentToContainer(
       storageKey,
     });
   }
+  const targetOrgId = await client
+    .dispatch({ method: "listContainers" })
+    .then((res) =>
+      res.kind === "containers"
+        ? (res.containers.find((c) => c.id === input.targetContainerId)
+            ?.organizationId ?? scope.organizationId)
+        : scope.organizationId,
+    )
+    .catch(() => scope.organizationId);
   await client.dispatch({
     method: "saveDocument",
     params: {
@@ -193,7 +202,7 @@ async function copyEngineDocumentToContainer(
       documentKind: source.documentKind,
       fields,
       localId: newLocalId,
-      ...(scope.organizationId ? { organizationId: scope.organizationId } : {}),
+      ...(targetOrgId ? { organizationId: targetOrgId } : {}),
       ...(source.rows.length > 0 ? { rows: source.rows } : {}),
       text: source.text,
       ...(scope.userId ? { userId: scope.userId } : {}),

@@ -125,7 +125,8 @@ export function useSeedPreconditions(state: SeedRunnerState) {
   });
   const isBusy = isSeedRunnerBusy(state);
   const signingFingerprint = runtime.crypto.signingFingerprint;
-  const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
+  const peerSharingSupported =
+    hostConfig.profile.features.panePeerUserIds && !rustEngineBacked;
 
   return useMemo(
     () => ({
