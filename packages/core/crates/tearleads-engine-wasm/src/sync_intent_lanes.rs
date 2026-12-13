@@ -70,6 +70,7 @@ impl WasmSyncRuntime {
         let intent = match selected {
             SelectedIntent::Run(intent) => *intent,
             SelectedIntent::WaitParentListing { parent_id } => {
+                self.intent_replay_waiting_parent_listing = true;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine
                     .scheduler_mut()
@@ -181,6 +182,7 @@ impl WasmSyncRuntime {
                     if let Some(slot_parent) =
                         payload.get("slotTakenParentId").and_then(Value::as_str)
                     {
+                        self.intent_replay_waiting_parent_listing = true;
                         self.engine
                             .request_container_crawl(Some(slot_parent.to_owned()));
                     }

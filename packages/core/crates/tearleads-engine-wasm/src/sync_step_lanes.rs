@@ -170,6 +170,8 @@ impl WasmSyncRuntime {
             self.on_parent_lane_failed(page.parent_id.as_deref());
             return;
         }
+        let crawl_discovered =
+            page.parent_id.is_none() && self.root_listing_refresh.should_crawl_discovered_roots();
         let discovered_root_ids =
             if page.parent_id.is_none() && !page.outcome.hydrated_container_ids.is_empty() {
                 let org_filter = self
@@ -195,10 +197,18 @@ impl WasmSyncRuntime {
             };
         self.transition_root_refresh(RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: page.parent_id.clone(),
-            discovered_root_ids,
+            discovered_root_ids: discovered_root_ids.clone(),
             confirmed_at: format_epoch_ms_iso(now_ms),
         });
-        self.engine.request_local_intents_replay();
+        if crawl_discovered {
+            for root_id in discovered_root_ids {
+                self.engine.request_container_crawl(Some(root_id));
+            }
+        }
+        if self.intent_replay_waiting_parent_listing {
+            self.intent_replay_waiting_parent_listing = false;
+            self.engine.request_local_intents_replay();
+        }
     }
 
     pub(crate) fn on_parent_lane_failed(&mut self, parent_id: Option<&str>) {
@@ -236,6 +246,7 @@ impl WasmSyncRuntime {
         }
         self.transition_root_refresh(RootListingRefreshEvent::BeginRefresh {
             confirm_child_listing: confirm_root_child_listing,
+            include_child_listing: confirm_root_child_listing || include_active_root_child_lane,
             organization_id: organization_id.map(str::to_owned),
             known_root_ids,
         });

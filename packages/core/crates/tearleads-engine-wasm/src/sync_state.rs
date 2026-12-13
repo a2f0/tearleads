@@ -272,6 +272,7 @@ pub(crate) enum RootListingRefreshState {
         awaiting_root_lane: bool,
         pending_child_root_ids: BTreeSet<String>,
         confirm_child_listing: bool,
+        include_child_listing: bool,
         organization_id: Option<String>,
         prior: Option<RootListingConfirmation>,
     },
@@ -321,6 +322,18 @@ impl RootListingRefreshState {
         }
     }
 
+    #[must_use]
+    pub(crate) const fn should_crawl_discovered_roots(&self) -> bool {
+        match self {
+            Self::Refreshing {
+                confirm_child_listing,
+                include_child_listing,
+                ..
+            } => *confirm_child_listing || *include_child_listing,
+            Self::Idle | Self::Confirmed(_) => false,
+        }
+    }
+
     fn into_prior(self) -> Option<RootListingConfirmation> {
         match self {
             Self::Idle => None,
@@ -334,6 +347,7 @@ impl RootListingRefreshState {
 pub(crate) enum RootListingRefreshEvent {
     BeginRefresh {
         confirm_child_listing: bool,
+        include_child_listing: bool,
         organization_id: Option<String>,
         known_root_ids: BTreeSet<String>,
     },
@@ -349,6 +363,12 @@ pub(crate) enum RootListingRefreshEvent {
 }
 
 /// Pure transition function for [`RootListingRefreshState`].
+///
+/// Unrequested top-level root crawls (such as initial boot or WebSocket reconnect
+/// refreshes while `Idle` or `Confirmed`) advance top-level root confirmation
+/// without waiting on child listings. Callers that require confirmed root-child
+/// listings before promoting local system slots (`#3946`) issue
+/// `BeginRefresh { confirm_child_listing: true, .. }` via `syncRefreshRootLane`.
 #[must_use]
 pub(crate) fn transition_root_listing_refresh(
     state: RootListingRefreshState,
@@ -358,6 +378,7 @@ pub(crate) fn transition_root_listing_refresh(
         RootListingRefreshEvent::Reset => RootListingRefreshState::Idle,
         RootListingRefreshEvent::BeginRefresh {
             confirm_child_listing,
+            include_child_listing,
             organization_id,
             known_root_ids,
         } => {
@@ -370,6 +391,7 @@ pub(crate) fn transition_root_listing_refresh(
                     BTreeSet::new()
                 },
                 confirm_child_listing,
+                include_child_listing,
                 organization_id,
                 prior,
             }
@@ -383,6 +405,7 @@ pub(crate) fn transition_root_listing_refresh(
                 mut awaiting_root_lane,
                 mut pending_child_root_ids,
                 confirm_child_listing,
+                include_child_listing,
                 organization_id,
                 prior,
             } => {
@@ -405,6 +428,7 @@ pub(crate) fn transition_root_listing_refresh(
                         awaiting_root_lane,
                         pending_child_root_ids,
                         confirm_child_listing,
+                        include_child_listing,
                         organization_id,
                         prior,
                     }
@@ -427,29 +451,17 @@ pub(crate) fn transition_root_listing_refresh(
         RootListingRefreshEvent::ParentLaneFailed { parent_id } => match state {
             RootListingRefreshState::Refreshing {
                 awaiting_root_lane,
-                pending_child_root_ids,
-                confirm_child_listing,
-                organization_id,
-                prior,
-            } => {
-                let waited_on = match parent_id.as_deref() {
-                    None => awaiting_root_lane,
-                    Some(pid) => pending_child_root_ids.contains(pid),
-                };
-                if waited_on {
-                    prior.map_or(
-                        RootListingRefreshState::Idle,
-                        RootListingRefreshState::Confirmed,
-                    )
-                } else {
-                    RootListingRefreshState::Refreshing {
-                        awaiting_root_lane,
-                        pending_child_root_ids,
-                        confirm_child_listing,
-                        organization_id,
-                        prior,
-                    }
-                }
+                ref pending_child_root_ids,
+                ref prior,
+                ..
+            } if parent_id.as_deref().map_or(awaiting_root_lane, |pid| {
+                pending_child_root_ids.contains(pid)
+            }) =>
+            {
+                prior.clone().map_or(
+                    RootListingRefreshState::Idle,
+                    RootListingRefreshState::Confirmed,
+                )
             }
             other => other,
         },

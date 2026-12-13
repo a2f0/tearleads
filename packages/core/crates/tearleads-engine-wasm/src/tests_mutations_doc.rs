@@ -5,7 +5,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::repos::documents::{get_document, list_document_container_links};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::document_runtime::list_intent_link_targets;
+use tearleads_client::repos::documents::{
+    get_document, list_document_container_links, replace_document_container_links,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 
 use crate::WasmEngineState;
@@ -327,6 +332,18 @@ fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
     );
     assert_eq!(bad_restore["ok"], false);
     assert_eq!(bad_restore["code"], "invalid_params");
+    let bad_row_field = call_cmd(
+        &host,
+        &mut state,
+        "restoreDocumentContent",
+        &json!({
+            "localId": "local-only-doc",
+            "content": { "text": "ok", "rows": [{ "id": "r1", "fields": { "phone": 123 } }] },
+            "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+    assert_eq!(bad_row_field["ok"], false);
+    assert_eq!(bad_row_field["code"], "invalid_params");
     assert_eq!(
         call_cmd(
             &host,
@@ -351,5 +368,109 @@ fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
             .unwrap()
             .len(),
         0
+    );
+}
+
+#[test]
+fn teardown_container_repoints_and_cleans_document_placement_intents() {
+    let (host, mut state) = setup_local_root();
+    let f_keep = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": ROOT_ID, "name": "Keep", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let c1 = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": ROOT_ID, "name": "C1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let c2 = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": ROOT_ID, "name": "C2", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let doc_id = "30000000-0000-4000-8000-000000000099";
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": "doc-td", "documentId": doc_id, "containerId": f_keep, "runtimePeerSeed": RUNTIME_SEED, "text": "TD" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-td", "addContainerIds": [c1, c2], "targetContainerId": c1 }),
+    );
+    {
+        let mut storage = HostStoragePort::new(&host);
+        replace_document_container_links(
+            &mut storage,
+            doc_id,
+            &[&f_keep],
+            "2026-04-07T00:00:00.000Z",
+        )
+        .unwrap();
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "document_projection" SET container_id = ?2 WHERE local_id = ?1"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text("doc-td".to_owned()),
+                    SqlValue::Text(f_keep.clone()),
+                ],
+            })
+            .unwrap();
+    }
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "deleteContainer",
+        &json!({ "containerId": c1 }),
+    );
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let intents: Vec<_> = list_all_local_intents(&mut storage, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.lane == LocalIntentLane::DocumentPlacement && i.subject_id == doc_id)
+            .collect();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].target_container_id, c2);
+        let targets =
+            list_intent_link_targets(&mut storage, std::slice::from_ref(&intents[0].id)).unwrap();
+        let cids: Vec<_> = targets[&intents[0].id]
+            .iter()
+            .map(|t| t.container_id.as_str())
+            .collect();
+        assert_eq!(cids, vec![c2.as_str()]);
+    }
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "deleteContainer",
+        &json!({ "containerId": c2 }),
+    );
+    let mut storage = HostStoragePort::new(&host);
+    let left: Vec<_> = list_all_local_intents(&mut storage, 50)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.lane == LocalIntentLane::DocumentPlacement && i.subject_id == doc_id)
+        .collect();
+    assert!(
+        left.is_empty(),
+        "empty placement intent must be deleted: {left:?}"
     );
 }

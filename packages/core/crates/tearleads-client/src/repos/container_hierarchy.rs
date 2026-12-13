@@ -1,0 +1,202 @@
+//! Container hierarchy invariants (cycle freedom, organization scope, and
+//! maximum path depth) shared by local moves and move-intent rollbacks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ports::{SqlQuery, SqlValue, StoragePort};
+
+use super::RepoError;
+use super::containers::{ContainerRecord, list_all_containers};
+
+/// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH` in `@tearleads/validators`).
+pub const MAX_CONTAINER_PATH_LENGTH: usize = 100;
+
+/// Returns the number of nodes in the ancestor chain starting at `start_id`
+/// (inclusive), rejecting cycles or chains deeper than `MAX_CONTAINER_PATH_LENGTH`.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`] on a detected cycle or depth overrun.
+pub fn ancestor_chain_len(
+    by_id: &BTreeMap<String, ContainerRecord>,
+    start_id: &str,
+) -> Result<usize, RepoError> {
+    let mut visited = BTreeSet::new();
+    let mut cursor = Some(start_id);
+    let mut len = 0_usize;
+    while let Some(cid) = cursor {
+        if !visited.insert(cid) {
+            return Err(RepoError::InvalidInput(format!(
+                "container hierarchy contains a cycle at '{cid}'"
+            )));
+        }
+        len = len.saturating_add(1);
+        if len > MAX_CONTAINER_PATH_LENGTH {
+            return Err(RepoError::InvalidInput(format!(
+                "container path exceeds maximum depth of {MAX_CONTAINER_PATH_LENGTH}"
+            )));
+        }
+        cursor = by_id.get(cid).and_then(|c| c.parent_id.as_deref());
+    }
+    Ok(len)
+}
+
+/// Returns `true` if `potential_ancestor` equals `node_id` or appears in `node_id`'s parent chain.
+#[must_use]
+pub fn is_ancestor_or_self(
+    by_id: &BTreeMap<String, ContainerRecord>,
+    potential_ancestor: &str,
+    node_id: &str,
+) -> bool {
+    let mut visited = BTreeSet::new();
+    let mut cursor = Some(node_id);
+    while let Some(cid) = cursor {
+        if cid == potential_ancestor {
+            return true;
+        }
+        if !visited.insert(cid) {
+            break;
+        }
+        cursor = by_id.get(cid).and_then(|c| c.parent_id.as_deref());
+    }
+    false
+}
+
+/// Returns the maximum subtree height rooted at `root_id` (1 for a leaf).
+#[must_use]
+pub fn subtree_max_height(by_id: &BTreeMap<String, ContainerRecord>, root_id: &str) -> usize {
+    let mut children_by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for rec in by_id.values() {
+        if let Some(ref pid) = rec.parent_id {
+            children_by_parent
+                .entry(pid.as_str())
+                .or_default()
+                .push(rec.id.as_str());
+        }
+    }
+    let mut stack = vec![(root_id, 1_usize)];
+    let mut visited = BTreeSet::new();
+    let mut max_h = 1_usize;
+    while let Some((cid, h)) = stack.pop() {
+        if !visited.insert(cid) {
+            continue;
+        }
+        if h > max_h {
+            max_h = h;
+        }
+        if let Some(kids) = children_by_parent.get(cid) {
+            for &kid in kids {
+                stack.push((kid, h.saturating_add(1)));
+            }
+        }
+    }
+    max_h
+}
+
+/// Validates that reparenting `container_id` under `target_parent_id` preserves
+/// existence, organization scope, cycle freedom, and `MAX_CONTAINER_PATH_LENGTH`.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`] if either container is missing, orgs differ,
+/// reparenting introduces a cycle, or resulting depth exceeds `MAX_CONTAINER_PATH_LENGTH`.
+pub fn validate_container_reparent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    target_parent_id: &str,
+) -> Result<(), RepoError> {
+    let by_id: BTreeMap<String, ContainerRecord> = list_all_containers(storage)?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let Some(container) = by_id.get(container_id) else {
+        return Err(RepoError::InvalidInput(format!(
+            "container '{container_id}' not found"
+        )));
+    };
+    let Some(target_parent) = by_id.get(target_parent_id) else {
+        return Err(RepoError::InvalidInput(format!(
+            "target parent container '{target_parent_id}' not found"
+        )));
+    };
+    if target_parent.organization_id != container.organization_id {
+        return Err(RepoError::InvalidInput(format!(
+            "cannot reparent container '{container_id}' across organizations"
+        )));
+    }
+    if is_ancestor_or_self(&by_id, container_id, target_parent_id) {
+        return Err(RepoError::InvalidInput(format!(
+            "cannot reparent container '{container_id}' under itself or descendant '{target_parent_id}'"
+        )));
+    }
+    let target_depth = ancestor_chain_len(&by_id, target_parent_id)?;
+    let height = subtree_max_height(&by_id, container_id);
+    if target_depth.saturating_add(height) > MAX_CONTAINER_PATH_LENGTH {
+        return Err(RepoError::InvalidInput(format!(
+            "reparenting '{container_id}' under '{target_parent_id}' exceeds maximum depth of {MAX_CONTAINER_PATH_LENGTH}"
+        )));
+    }
+    Ok(())
+}
+
+/// Cleans up local intents referencing `container_id` inside an active
+/// container teardown savepoint: deletes container-lane intents for
+/// `container_id`, removes `container_id` from `document_intent_link_targets`,
+/// repoints surviving multi-target `document.placement` intents away from
+/// `container_id`, and deletes any `document.placement` intent left without
+/// remaining link targets so replay never falls back to a deleted container.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] on SQLite failure.
+pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+) -> Result<(), RepoError> {
+    let bind = vec![SqlValue::Text(container_id.to_owned())];
+    let touched: Vec<String> = tx
+        .exec(&SqlQuery {
+            sql: r#"SELECT DISTINCT intent_id FROM "document_intent_link_targets" WHERE container_id = ?1"#
+                .to_owned(),
+            bindings: bind.clone(),
+        })?
+        .rows
+        .into_iter()
+        .filter_map(|r| match r.columns.get("intent_id") {
+            Some(SqlValue::Text(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    for sql in [
+        r#"DELETE FROM "document_intent_link_targets"
+           WHERE container_id = ?1 OR intent_id IN (
+             SELECT id FROM "local_intents"
+             WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)
+           )"#,
+        r#"DELETE FROM "local_intents"
+           WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)"#,
+        r#"UPDATE "local_intents"
+           SET target_container_id = (
+             SELECT container_id FROM "document_intent_link_targets"
+             WHERE intent_id = "local_intents".id
+             ORDER BY CASE operation WHEN 'link' THEN 0 ELSE 1 END, container_id LIMIT 1
+           )
+           WHERE lane = 'document.placement' AND target_container_id = ?1
+             AND EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)"#,
+        r#"DELETE FROM "local_intents"
+           WHERE lane = 'document.placement' AND target_container_id = ?1
+             AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)"#,
+    ] {
+        let _ = tx.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: bind.clone(),
+        })?;
+    }
+    for intent_id in touched {
+        let _ = tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "local_intents"
+                    WHERE lane = 'document.placement' AND id = ?1
+                      AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = ?1)"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(intent_id)],
+        })?;
+    }
+    Ok(())
+}

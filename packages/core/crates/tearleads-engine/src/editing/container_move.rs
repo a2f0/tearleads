@@ -2,9 +2,12 @@
 //! (`moveContainer`, `cancelContainerMove`, `discardBlockedContainerCreate`)
 //! plus shared hierarchy validation and intent-builder helpers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::container_hierarchy::{
+    ancestor_chain_len as repo_ancestor_chain_len, is_ancestor_or_self, subtree_max_height,
+};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
@@ -50,72 +53,7 @@ pub(super) fn ancestor_chain_len(
     by_id: &BTreeMap<String, ContainerRecord>,
     start_id: &str,
 ) -> Result<usize, EditingError> {
-    let mut visited = BTreeSet::new();
-    let mut cursor = Some(start_id);
-    let mut len = 0_usize;
-    while let Some(cid) = cursor {
-        if !visited.insert(cid) {
-            return Err(EditingError::InvalidInput(format!(
-                "container hierarchy contains a cycle at '{cid}'"
-            )));
-        }
-        len = len.saturating_add(1);
-        if len > MAX_CONTAINER_PATH_LENGTH {
-            return Err(EditingError::InvalidInput(format!(
-                "container path exceeds maximum depth of {MAX_CONTAINER_PATH_LENGTH}"
-            )));
-        }
-        cursor = by_id.get(cid).and_then(|c| c.parent_id.as_deref());
-    }
-    Ok(len)
-}
-
-fn is_ancestor_or_self(
-    by_id: &BTreeMap<String, ContainerRecord>,
-    potential_ancestor: &str,
-    node_id: &str,
-) -> bool {
-    let mut visited = BTreeSet::new();
-    let mut cursor = Some(node_id);
-    while let Some(cid) = cursor {
-        if cid == potential_ancestor {
-            return true;
-        }
-        if !visited.insert(cid) {
-            break;
-        }
-        cursor = by_id.get(cid).and_then(|c| c.parent_id.as_deref());
-    }
-    false
-}
-
-fn subtree_max_height(by_id: &BTreeMap<String, ContainerRecord>, root_id: &str) -> usize {
-    let mut children_by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for rec in by_id.values() {
-        if let Some(ref pid) = rec.parent_id {
-            children_by_parent
-                .entry(pid.as_str())
-                .or_default()
-                .push(rec.id.as_str());
-        }
-    }
-    let mut stack = vec![(root_id, 1_usize)];
-    let mut visited = BTreeSet::new();
-    let mut max_h = 1_usize;
-    while let Some((cid, h)) = stack.pop() {
-        if !visited.insert(cid) {
-            continue;
-        }
-        if h > max_h {
-            max_h = h;
-        }
-        if let Some(kids) = children_by_parent.get(cid) {
-            for &kid in kids {
-                stack.push((kid, h.saturating_add(1)));
-            }
-        }
-    }
-    max_h
+    Ok(repo_ancestor_chain_len(by_id, start_id)?)
 }
 
 pub(super) fn build_create_intent(

@@ -10,10 +10,8 @@ use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent
 use tearleads_client::repos::documents::{
     find_document_by_server_id, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::intent_ops::{
-    RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
-};
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::intent_ops::delete_local_intent_cas;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
@@ -27,6 +25,7 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
+use super::mutations::wire_types::park_or_propagate_intent_http_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -403,36 +402,13 @@ fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let classification = match &err {
-        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
-            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
-        }
-        SyncError::HttpStatus { status: 404, .. } => {
-            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
-        }
-        SyncError::HttpStatus {
-            status: 400 | 409 | 422,
-            ..
-        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
-        _ => None,
-    };
-    if let Some((status, code)) = classification {
-        let msg = err.to_string();
-        let _ = record_local_intent_error_cas(
-            storage,
-            &RecordIntentErrorCas {
-                lane: LocalIntentLane::DocumentPlacement,
-                subject_id: &intent.subject_id,
-                expected_id: &intent.id,
-                expected_updated_at: &intent.updated_at,
-                sync_status: status,
-                failure_code: Some(code),
-                last_error: &msg,
-                hold: None,
-                now_iso,
-            },
-        )?;
-        return Ok(false);
-    }
-    Err(err)
+    let _ = park_or_propagate_intent_http_error(
+        storage,
+        LocalIntentLane::DocumentPlacement,
+        intent,
+        err,
+        "write_access_denied",
+        now_iso,
+    )?;
+    Ok(false)
 }

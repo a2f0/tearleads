@@ -44,6 +44,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_metadata_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_local_intents: bool,
+    pub(crate) intent_replay_waiting_parent_listing: bool,
     pub(crate) root_listing_refresh: RootListingRefreshState,
     pub(crate) primary_doc_cache_dirty: bool,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
@@ -61,6 +62,7 @@ impl WasmSyncRuntime {
             pending_metadata_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
             pending_local_intents: false,
+            intent_replay_waiting_parent_listing: false,
             root_listing_refresh: RootListingRefreshState::Idle,
             primary_doc_cache_dirty: false,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
@@ -296,6 +298,7 @@ impl WasmSyncRuntime {
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
         self.pending_local_intents = false;
+        self.intent_replay_waiting_parent_listing = false;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();

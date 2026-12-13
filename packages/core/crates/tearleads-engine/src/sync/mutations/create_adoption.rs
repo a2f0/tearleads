@@ -18,7 +18,10 @@ use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::fetch_and_verify_container_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
-use super::wire_types::{CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP};
+use super::wire_types::{
+    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP,
+    park_or_propagate_intent_http_error,
+};
 use super::workflows::create_container;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
@@ -439,38 +442,15 @@ fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    let classification = match &err {
-        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
-            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
-        }
-        SyncError::HttpStatus { status: 404, .. } => {
-            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
-        }
-        SyncError::HttpStatus {
-            status: 400 | 409 | 422,
-            ..
-        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
-        _ => None,
-    };
-    if let Some((status, code)) = classification {
-        let msg = err.to_string();
-        let _ = record_local_intent_error_cas(
-            storage,
-            &RecordIntentErrorCas {
-                lane: LocalIntentLane::ContainerCreate,
-                subject_id: &intent.subject_id,
-                expected_id: &intent.id,
-                expected_updated_at: &intent.updated_at,
-                sync_status: status,
-                failure_code: Some(code),
-                last_error: &msg,
-                hold: None,
-                now_iso,
-            },
-        )?;
-        return Ok(ContainerCreateReplayOutcome::Parked);
-    }
-    Err(err)
+    let _ = park_or_propagate_intent_http_error(
+        storage,
+        LocalIntentLane::ContainerCreate,
+        intent,
+        err,
+        "write_access_denied",
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
 }
 
 #[cfg(test)]

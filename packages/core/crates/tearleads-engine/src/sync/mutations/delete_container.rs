@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort,
 };
+use tearleads_client::repos::container_hierarchy::cleanup_intents_for_deleted_container;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
     list_all_containers, record_container_tombstone,
@@ -173,22 +174,7 @@ fn teardown_container_local<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "teardown_container_local", |tx| {
         let _ = delete_container_search_entry(tx, container_id)?;
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_intent_link_targets"
-                    WHERE container_id = ?1
-                       OR intent_id IN (
-                         SELECT id FROM "local_intents"
-                         WHERE subject_id = ?1 OR target_container_id = ?1
-                       )"#
-            .to_owned(),
-            bindings: vec![SqlValue::Text(container_id.to_owned())],
-        })?;
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_intents"
-                    WHERE subject_id = ?1 OR target_container_id = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(container_id.to_owned())],
-        })?;
+        cleanup_intents_for_deleted_container(tx, container_id)?;
         delete_containers_cascade(tx, &[container_id])?;
         if let Some(fence) = tombstone_fence {
             record_container_tombstone(tx, container_id, TombstoneReason::Deleted, fence)?;
@@ -285,16 +271,17 @@ pub fn delete_container_on_server<
     })
 }
 
-/// Returns `true` when purging `root_id` (with `keep_root`) touches at least
-/// one synced container or synced document requiring remote API calls.
-///
-/// # Errors
-/// Returns [`SyncError`] if `root_id` is missing or invalid (`keep_root` on non-Trash).
-pub fn purge_requires_remote_sync<S: StoragePort + ?Sized>(
+struct PurgeScope {
+    to_delete: Vec<ContainerRecord>,
+    doc_scope: BTreeSet<String>,
+    docs: Vec<AffectedDocumentRow>,
+}
+
+fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
     keep_root: bool,
-) -> Result<bool, SyncError> {
+) -> Result<PurgeScope, SyncError> {
     let (root, to_delete) = collect_subtree_containers_leaf_first(storage, root_id, keep_root)?;
     if keep_root && !is_trash_container(&root) {
         return Err(SyncError::Protocol(format!(
@@ -306,13 +293,32 @@ pub fn purge_requires_remote_sync<S: StoragePort + ?Sized>(
             "cannot purge root container '{root_id}'"
         )));
     }
-    if to_delete.iter().any(|c| c.server_created_at.is_some()) {
-        return Ok(true);
-    }
     let mut doc_scope: BTreeSet<String> = to_delete.iter().map(|c| c.id.clone()).collect();
     doc_scope.insert(root_id.to_owned());
     let docs = collect_documents_in_containers(storage, &doc_scope)?;
-    Ok(docs.iter().any(|d| d.document_id.is_some()))
+    Ok(PurgeScope {
+        to_delete,
+        doc_scope,
+        docs,
+    })
+}
+
+/// Returns `true` when purging `root_id` (with `keep_root`) touches at least
+/// one synced container or synced document requiring remote API calls.
+///
+/// # Errors
+/// Returns [`SyncError`] if `root_id` is missing or invalid (`keep_root` on non-Trash).
+pub fn purge_requires_remote_sync<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    root_id: &str,
+    keep_root: bool,
+) -> Result<bool, SyncError> {
+    let scope = collect_validated_purge_scope(storage, root_id, keep_root)?;
+    Ok(scope
+        .to_delete
+        .iter()
+        .any(|c| c.server_created_at.is_some())
+        || scope.docs.iter().any(|d| d.document_id.is_some()))
 }
 
 /// Synchronously purges a strictly local-only container subtree (or local-only Trash contents).
@@ -324,15 +330,16 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
     root_id: &str,
     keep_root: bool,
 ) -> Result<PurgeContainerOutcome, SyncError> {
-    if purge_requires_remote_sync(storage, root_id, keep_root)? {
+    let PurgeScope {
+        to_delete, docs, ..
+    } = collect_validated_purge_scope(storage, root_id, keep_root)?;
+    if to_delete.iter().any(|c| c.server_created_at.is_some())
+        || docs.iter().any(|d| d.document_id.is_some())
+    {
         return Err(SyncError::Protocol(
             "subtree contains synced items and requires remote purge".to_owned(),
         ));
     }
-    let (_, to_delete) = collect_subtree_containers_leaf_first(storage, root_id, keep_root)?;
-    let mut doc_scope: BTreeSet<String> = to_delete.iter().map(|c| c.id.clone()).collect();
-    doc_scope.insert(root_id.to_owned());
-    let docs = collect_documents_in_containers(storage, &doc_scope)?;
     let mut purged_document_count = 0_usize;
     for doc in &docs {
         run_in_savepoint(storage, "purge_local_doc", |tx| {
@@ -381,20 +388,11 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (root, to_delete) = collect_subtree_containers_leaf_first(storage, root_id, keep_root)?;
-    if keep_root && !is_trash_container(&root) {
-        return Err(SyncError::Protocol(format!(
-            "emptyTrash requires a Trash system container; '{root_id}' is not Trash"
-        )));
-    }
-    if !keep_root && root.parent_id.is_none() {
-        return Err(SyncError::Protocol(format!(
-            "cannot purge root container '{root_id}'"
-        )));
-    }
-    let mut doc_scope: BTreeSet<String> = to_delete.iter().map(|c| c.id.clone()).collect();
-    doc_scope.insert(root_id.to_owned());
-    let docs = collect_documents_in_containers(storage, &doc_scope)?;
+    let PurgeScope {
+        to_delete,
+        doc_scope,
+        docs,
+    } = collect_validated_purge_scope(storage, root_id, keep_root)?;
 
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
@@ -413,23 +411,26 @@ where
             .collect();
         let outside: Vec<String> = linked.difference(&doc_scope).cloned().collect();
         let inside: Vec<String> = linked.intersection(&doc_scope).cloned().collect();
+        let to_unlink = if outside.is_empty() {
+            inside.get(1..).unwrap_or_default()
+        } else {
+            inside.as_slice()
+        };
+        for cid in to_unlink {
+            let _ = mutate_document_link_set(
+                exec,
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                server_doc_id,
+                cid,
+                DocumentLinkSetOp::Unlink,
+                now_iso,
+            )?;
+        }
         if outside.is_empty() {
-            if inside.len() > 1 {
-                for cid in inside.iter().skip(1) {
-                    let _ = mutate_document_link_set(
-                        exec,
-                        storage,
-                        client,
-                        crypto,
-                        rng,
-                        held,
-                        server_doc_id,
-                        cid,
-                        DocumentLinkSetOp::Unlink,
-                        now_iso,
-                    )?;
-                }
-            }
             let _ = exec.purge_document(
                 storage,
                 client,
@@ -441,20 +442,6 @@ where
             )?;
             purged_document_count += 1;
         } else {
-            for cid in &inside {
-                let _ = mutate_document_link_set(
-                    exec,
-                    storage,
-                    client,
-                    crypto,
-                    rng,
-                    held,
-                    server_doc_id,
-                    cid,
-                    DocumentLinkSetOp::Unlink,
-                    now_iso,
-                )?;
-            }
             unlinked_document_count += 1;
         }
     }

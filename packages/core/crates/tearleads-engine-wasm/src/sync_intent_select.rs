@@ -2,6 +2,7 @@
 //! [`super::sync_intent_lanes`].
 
 use serde_json::{Value, json};
+use tearleads_client::backup::table::parse_iso_timestamp_ms;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
@@ -68,7 +69,13 @@ fn select_create_intent<S: StoragePort + ?Sized>(
                         Some(SqlValue::Text(s)) => Some(s.clone()),
                         _ => None,
                     });
-                if checked.as_deref().is_none_or(|c| c < since.as_str()) {
+                let checked_before_hold = checked.as_deref().is_none_or(|c| {
+                    match (parse_iso_timestamp_ms(c), parse_iso_timestamp_ms(since)) {
+                        (Some(cm), Some(sm)) => cm < sm,
+                        _ => c < since.as_str(),
+                    }
+                });
+                if checked_before_hold {
                     if waiting_parent.is_none() {
                         *waiting_parent = Some(intent.target_container_id.clone());
                     }

@@ -3,6 +3,7 @@
 //! `local_sync_notices`, and permanent 4xx parking.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
@@ -17,7 +18,10 @@ use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
-use super::wire_types::{CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP};
+use super::wire_types::{
+    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
+    park_or_propagate_intent_http_error,
+};
 use super::workflows_move_recite::{MovedContainerOutcome, replay_move_container};
 
 /// Outcome of replaying one `container.move` local intent.
@@ -172,6 +176,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             "moving this folder exceeds the maximum descendant rekey limit",
         )
     };
+    let mut park_message = reason.to_owned();
     if let Some(ref prev_parent) = intent.source_container_id {
         let notice = LocalSyncNoticeRecord {
             id: random_uuid_v4(rng)?,
@@ -182,7 +187,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             message: format!("Folder move was reverted because {reason}."),
             created_at: now_iso.to_owned(),
         };
-        let _ = abandon_container_move_intent_cas(
+        match abandon_container_move_intent_cas(
             storage,
             &AbandonContainerMoveInput {
                 container_id: &intent.subject_id,
@@ -192,8 +197,13 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
                 notice: Some(&notice),
                 now_iso,
             },
-        )?;
-        return Ok(ContainerMoveReplayOutcome::Reverted);
+        ) {
+            Ok(_) => return Ok(ContainerMoveReplayOutcome::Reverted),
+            Err(RepoError::InvalidInput(why)) => {
+                park_message = format!("{reason}; cannot revert automatically: {why}");
+            }
+            Err(other) => return Err(other.into()),
+        }
     }
     let _ = record_local_intent_error_cas(
         storage,
@@ -204,7 +214,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             expected_updated_at: &intent.updated_at,
             sync_status: LocalIntentSyncStatus::Blocked,
             failure_code: Some(refusal_code),
-            last_error: reason,
+            last_error: &park_message,
             hold: None,
             now_iso,
         },
@@ -218,36 +228,13 @@ fn park_or_propagate_move_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    let classification = match &err {
-        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
-            Some((LocalIntentSyncStatus::Denied, "move_access_denied"))
-        }
-        SyncError::HttpStatus { status: 404, .. } => {
-            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
-        }
-        SyncError::HttpStatus {
-            status: 400 | 409 | 422,
-            ..
-        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
-        _ => None,
-    };
-    if let Some((status, code)) = classification {
-        let msg = err.to_string();
-        let _ = record_local_intent_error_cas(
-            storage,
-            &RecordIntentErrorCas {
-                lane: LocalIntentLane::ContainerMove,
-                subject_id: &intent.subject_id,
-                expected_id: &intent.id,
-                expected_updated_at: &intent.updated_at,
-                sync_status: status,
-                failure_code: Some(code),
-                last_error: &msg,
-                hold: None,
-                now_iso,
-            },
-        )?;
-        return Ok(ContainerMoveReplayOutcome::Parked);
-    }
-    Err(err)
+    let _ = park_or_propagate_intent_http_error(
+        storage,
+        LocalIntentLane::ContainerMove,
+        intent,
+        err,
+        "move_access_denied",
+        now_iso,
+    )?;
+    Ok(ContainerMoveReplayOutcome::Parked)
 }

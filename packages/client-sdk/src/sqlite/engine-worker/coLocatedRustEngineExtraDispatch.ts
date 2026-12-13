@@ -97,9 +97,6 @@ function dispatchSessionBackfillExtra(
   request: SessionBackfillExtraRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
-  if (isMutationEngineCommand(request)) {
-    return dispatchMutationEngineCommand(engine, request, syncRunner);
-  }
   switch (request.method) {
     case "openDocumentSession":
       return {

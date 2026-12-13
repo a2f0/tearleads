@@ -16,6 +16,8 @@ mod checkpoint_decisions;
 /// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 /// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 pub mod checkpoints;
+/// Container hierarchy invariants (cycle freedom, org scope, and depth limits).
+pub mod container_hierarchy;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
 /// Containers, hydration tombstones, verified session roots, superseded

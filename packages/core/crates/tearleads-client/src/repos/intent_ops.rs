@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::container_hierarchy::validate_container_reparent;
 use super::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     LocalSyncNoticeRecord, SELECT_INTENT_COLS, decode_local_intent, record_local_sync_notice,
@@ -346,6 +347,7 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
     input: &AbandonContainerMoveInput<'_>,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "abandon_container_move", |tx| {
+        validate_container_reparent(tx, input.container_id, input.previous_parent_id)?;
         let deleted = if let (Some(eid), Some(eupd)) =
             (input.expected_id, input.expected_updated_at)
         {

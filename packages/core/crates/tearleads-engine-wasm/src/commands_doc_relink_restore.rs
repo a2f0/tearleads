@@ -125,11 +125,23 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
         for entry in arr {
             let id = req_str(entry, "id")?.to_owned();
             let mut rfields = BTreeMap::new();
-            if let Some(fmap) = entry.get("fields").and_then(Value::as_object) {
+            if let Some(fields_val) = entry.get("fields")
+                && !fields_val.is_null()
+            {
+                let Some(fmap) = fields_val.as_object() else {
+                    return Err((
+                        "invalid_params",
+                        format!("row '{id}' fields must be an object"),
+                    ));
+                };
                 for (k, v) in fmap {
-                    if let Some(s) = v.as_str() {
-                        rfields.insert(k.clone(), s.to_owned());
-                    }
+                    let Some(s) = v.as_str() else {
+                        return Err((
+                            "invalid_params",
+                            format!("row '{id}' field '{k}' must be a string"),
+                        ));
+                    };
+                    rfields.insert(k.clone(), s.to_owned());
                 }
             }
             rows.push(RestoreDocumentRow {

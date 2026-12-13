@@ -3,6 +3,9 @@
 //! `document_sync_descendant_rekeys_required`).
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 
 use super::super::SyncError;
 use super::super::document_write::DocumentCreateAck;
@@ -232,4 +235,52 @@ pub fn classify_container_mutation_http_error(err: SyncError) -> SyncError {
         }
         _ => err,
     }
+}
+
+/// Classifies terminal 4xx HTTP / 2FA intent-replay errors into `local_intents`
+/// error state via CAS and returns `Ok(true)` when parked; transient failures
+/// propagate as `Err(err)`.
+///
+/// # Errors
+/// Returns [`SyncError`] on transient transport/5xx errors or SQLite failure.
+pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: LocalIntentLane,
+    intent: &LocalIntentRecord,
+    err: SyncError,
+    denied_code: &str,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    let classification = match &err {
+        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
+            Some((LocalIntentSyncStatus::Denied, denied_code))
+        }
+        SyncError::HttpStatus { status: 404, .. } => {
+            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
+        }
+        SyncError::HttpStatus {
+            status: 400 | 409 | 422,
+            ..
+        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
+        _ => None,
+    };
+    let Some((status, code)) = classification else {
+        return Err(err);
+    };
+    let msg = err.to_string();
+    let _ = record_local_intent_error_cas(
+        storage,
+        &RecordIntentErrorCas {
+            lane,
+            subject_id: &intent.subject_id,
+            expected_id: &intent.id,
+            expected_updated_at: &intent.updated_at,
+            sync_status: status,
+            failure_code: Some(code),
+            last_error: &msg,
+            hold: None,
+            now_iso,
+        },
+    )?;
+    Ok(true)
 }
