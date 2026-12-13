@@ -9,7 +9,17 @@ import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
-test("only a server-acknowledged user ID is persisted with the crypto session", async () => {
+type IdentityContext = ReturnType<typeof IdentityProvider.useIdentity>;
+
+const STORED_IDENTITIES: IdentityContext["localIdentities"] = [
+  { addedAt: "", signingFingerprint: "fingerprint" },
+];
+
+/**
+ * The provider over a signed-in SDK session, with persistence recorded
+ * instead of written. `localIdentities` is what this device has stored.
+ */
+function mockSignedInProvider(localIdentities = STORED_IDENTITIES) {
   const sessionListeners = new Set<() => void>();
   const current = () => true;
   const session = {
@@ -43,7 +53,16 @@ test("only a server-acknowledged user ID is persisted with the crypto session", 
     session,
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
   const persisted: Array<string | null> = [];
+  const identity = spyOn(IdentityProvider, "useIdentity");
+  const useLocalIdentities = (identities: typeof localIdentities) =>
+    identity.mockReturnValue({
+      localIdentities: identities,
+      signingFingerprint: "fingerprint",
+      signingKeyPair: {},
+    } as IdentityContext);
+  useLocalIdentities(localIdentities);
   const spies = [
+    identity,
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
     spyOn(LogProvider, "useLog").mockReturnValue({
       log: () => undefined,
@@ -57,10 +76,6 @@ test("only a server-acknowledged user ID is persisted with the crypto session", 
       ensureIdentityReady: () => Promise.resolve(),
       status: "idle",
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      signingFingerprint: "fingerprint",
-      signingKeyPair: {},
-    } as ReturnType<typeof IdentityProvider.useIdentity>),
     spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
       createLocalKeyring: undefined,
       isLocked: true,
@@ -81,12 +96,32 @@ test("only a server-acknowledged user ID is persisted with the crypto session", 
       return true;
     }),
   ];
+  // A fresh element each time, so a rerender reads the mocks again.
+  const provider = () => (
+    <CryptoSessionProvider>
+      <span>session</span>
+    </CryptoSessionProvider>
+  );
+  return {
+    notifySession: () => {
+      for (const listener of sessionListeners) listener();
+    },
+    persisted,
+    provider,
+    restore: () => {
+      cleanup();
+      for (const spy of spies) spy.mockRestore();
+    },
+    session,
+    useLocalIdentities,
+  };
+}
+
+test("only a server-acknowledged user ID is persisted with the crypto session", async () => {
+  const { notifySession, persisted, provider, restore, session } =
+    mockSignedInProvider();
   try {
-    render(
-      <CryptoSessionProvider>
-        <span>session</span>
-      </CryptoSessionProvider>,
-    );
+    render(provider());
     await act(async () => {});
     // A user ID the server never acknowledged for this identity (setUserId)
     // is persisted as absent, not as this identity's account.
@@ -94,11 +129,35 @@ test("only a server-acknowledged user ID is persisted with the crypto session", 
 
     await act(async () => {
       session.userIdAcknowledged = true;
-      for (const listener of sessionListeners) listener();
+      notifySession();
     });
     expect(persisted).toEqual([null, "locally-chosen-user"]);
   } finally {
-    cleanup();
-    for (const spy of spies) spy.mockRestore();
+    restore();
+  }
+});
+
+test("a session signed in before its identity is stored is persisted once the identity is", async () => {
+  // Pairing and recovery sign in first and store the identity afterwards.
+  const { persisted, provider, restore, session, useLocalIdentities } =
+    mockSignedInProvider([]);
+  session.userIdAcknowledged = true;
+  try {
+    const view = render(provider());
+    await act(async () => {});
+    expect(persisted).toEqual([]);
+
+    // Another identity's record is not this one's.
+    useLocalIdentities([{ addedAt: "", signingFingerprint: "other" }]);
+    view.rerender(provider());
+    await act(async () => {});
+    expect(persisted).toEqual([]);
+
+    useLocalIdentities(STORED_IDENTITIES);
+    view.rerender(provider());
+    await act(async () => {});
+    expect(persisted).toEqual(["locally-chosen-user"]);
+  } finally {
+    restore();
   }
 });

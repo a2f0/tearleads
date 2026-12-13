@@ -10,6 +10,7 @@ import {
   accountBootstrapCopy,
   resolveAccountBootstrapPhase,
 } from "./accountBootstrapPhase";
+import { holdsDeviceKeyOnly } from "./autoAuthentication";
 import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
 
 /**
@@ -33,6 +34,7 @@ export function useAccountBootstrapPhase(): AccountBootstrapPhase {
     autoProvisioningEnabled: autoProvisioning.enabled,
     autoRegisterIdentity: features.autoRegisterIdentity,
     databaseFailed: databaseStatus === "error",
+    deviceKeyOnly: holdsDeviceKeyOnly(identity),
     generation: autoProvisioning.generation.status,
     hasSigningKey: identity.signingFingerprint !== null,
     identityDestroyed: identity.identityDestroyed,

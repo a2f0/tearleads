@@ -30,6 +30,7 @@ import {
   sameHydrationScope,
 } from "./deviceKeySelfRefresh";
 import type { Network } from "./network";
+import { createRestoredDeviceSigner } from "./restoredDeviceSigner";
 import type { InternalRuntime } from "./workflowRuntime";
 
 /**
@@ -78,6 +79,7 @@ export function createTearleadsDeviceSupport(input: {
       });
     },
   });
+  const restoredSigner = createRestoredDeviceSigner(input);
   return {
     bindRuntime(runtime: InternalRuntime, network?: Network) {
       internalRuntime = runtime;
@@ -108,8 +110,17 @@ export function createTearleadsDeviceSupport(input: {
     },
     dispose() {
       hydrator.dispose();
+      restoredSigner.dispose();
     },
-    hydrator,
+    // Each change of session, identity, or database reads the keys the new
+    // scope holds: its user encryption keys, and a restored session's signer.
+    hydrator: {
+      ...hydrator,
+      hydrate(scope: DeviceEncryptionKeyScope) {
+        hydrator.hydrate(scope);
+        restoredSigner.restore();
+      },
+    },
     installHooks: createInstallDeviceHooks({
       api: input.api,
       boundUserId: input.boundUserId,

@@ -343,6 +343,7 @@ export function useIdentityManager() {
     clearSessionError,
     clearSessions,
     destroyKey: identity.destroyKey,
+    hasAccountSession: session.userId !== null && !session.pendingInitialSignIn,
     logError,
     signingFingerprint: identity.signingFingerprint,
     registerCurrentIdentity: registration.registerCurrentIdentity,
