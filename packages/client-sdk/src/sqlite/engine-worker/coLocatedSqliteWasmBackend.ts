@@ -3,6 +3,7 @@ import {
   deleteDatabase,
   initDatabase,
 } from "@tearleads/sqlite-worker/load-sqlite3";
+import { purgeOpfsSqliteDatabase } from "@tearleads/sqlite-worker/purge-opfs-database";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedSqliteDatabase,
@@ -85,8 +86,11 @@ export function createSqliteWasmCoLocatedBackend(): CoLocatedDatabaseBackend {
     close(db) {
       return closeDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
     },
-    delete(db) {
-      return deleteDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
+    async delete(db, options) {
+      await deleteDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
+      if (options?.persistence === "opfs-sahpool") {
+        await purgeOpfsSqliteDatabase(options.dbName);
+      }
     },
   };
 }

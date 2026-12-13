@@ -142,6 +142,19 @@ function parseCallParams(value: unknown): { readonly requestJson: string } {
   return { requestJson };
 }
 
+function parseDeleteDbName(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Engine delete params must be an object.");
+  }
+  const dbName = Reflect.get(value, "dbName");
+  if (dbName === undefined) return undefined;
+  if (typeof dbName !== "string" || dbName.trim().length === 0) {
+    throw new Error("Engine delete dbName must be a non-empty string.");
+  }
+  return dbName;
+}
+
 async function unlinkIfPresent(filePath: string): Promise<void> {
   try {
     await unlink(filePath);
@@ -187,6 +200,14 @@ export class NativeEngineManager {
           blobDirectory,
           openOptions,
         ),
+    };
+  }
+
+  private resolvePersistentTarget(dbName: string): PersistentEngineTarget {
+    const dbHash = sha256Hex(dbName);
+    return {
+      blobDir: join(this.engineDir, `${dbHash}.blobs`),
+      dbFile: join(this.engineDir, `${dbHash}.sqlite3`),
     };
   }
 
@@ -269,7 +290,7 @@ export class NativeEngineManager {
           this.closeConnection(request.connectionId);
           return { ok: true };
         case "delete":
-          return await this.handleDelete(request.connectionId);
+          return await this.handleDelete(request.connectionId, request.params);
         case "wipeStorage":
           return await this.handleWipeStorage();
         default:
@@ -363,9 +384,8 @@ export class NativeEngineManager {
       throw error;
     }
     try {
-      const dbHash = sha256Hex(params.dbName);
-      const dbFile = join(this.engineDir, `${dbHash}.sqlite3`);
-      const blobDir = join(this.engineDir, `${dbHash}.blobs`);
+      const target = this.resolvePersistentTarget(params.dbName);
+      const { blobDir, dbFile } = target;
       // NativeBlobBackend::open_disk requires blobDirectory to exist as a real
       // private non-symlink directory before opening.
       mkdirSync(this.engineDir, { mode: 0o700, recursive: true });
@@ -387,7 +407,6 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {}),
       });
-      const target: PersistentEngineTarget = { blobDir, dbFile };
       this.connections.set(connectionId, { engine, target });
       this.lastPersistentTargetByConnection.set(connectionId, target);
       return { ok: true };
@@ -415,13 +434,28 @@ export class NativeEngineManager {
 
   private async handleDelete(
     connectionId: string,
+    rawParams?: unknown,
   ): Promise<NativeEngineRpcResponse> {
-    const closed = this.closeConnection(connectionId);
-    const target =
-      closed?.target ??
-      this.lastPersistentTargetByConnection.get(connectionId) ??
-      null;
-    this.lastPersistentTargetByConnection.delete(connectionId);
+    const explicitDbName = parseDeleteDbName(rawParams);
+    let target: PersistentEngineTarget | null;
+    if (explicitDbName !== undefined) {
+      target = this.resolvePersistentTarget(explicitDbName);
+      for (const active of this.connections.values()) {
+        if (active.target?.dbFile === target.dbFile) {
+          return {
+            message: `Cannot delete native Rust engine database "${explicitDbName}" while it is currently open.`,
+            ok: false,
+          };
+        }
+      }
+    } else {
+      const closed = this.closeConnection(connectionId);
+      target =
+        closed?.target ??
+        this.lastPersistentTargetByConnection.get(connectionId) ??
+        null;
+      this.lastPersistentTargetByConnection.delete(connectionId);
+    }
     if (target) {
       this.closeConnectionsForFile(target.dbFile);
       for (const [id, remembered] of [

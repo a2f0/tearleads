@@ -6,14 +6,13 @@ import {
   DEFAULT_RUST_ENGINE_WORKER_URL,
 } from "./browserRustEngineCoordinator";
 import {
+  LocalBroadcastHub,
   realSqliteWasmBackend,
   TestLockManager,
   waitUntil,
 } from "./coLocatedEngine.testUtils";
+import { CoLocatedRustCommandQueue } from "./coLocatedRustCoordinatorHelpers";
 import {
-  type CoLocatedRustBroadcastChannel,
-  CoLocatedRustCommandQueue,
-  type CoLocatedRustCrossTabMessage,
   defaultRustChannelName,
   defaultRustLockName,
 } from "./coLocatedRustCrossTab";
@@ -40,95 +39,6 @@ const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
-
-class LocalBroadcastHub {
-  private readonly channels = new Map<string, Set<LocalChannelEndpoint>>();
-
-  create(name: string): LocalChannelEndpoint {
-    const endpoint = new LocalChannelEndpoint(name, this);
-    const group = this.channels.get(name) ?? new Set();
-    group.add(endpoint);
-    this.channels.set(name, group);
-    return endpoint;
-  }
-
-  broadcast(
-    name: string,
-    sender: LocalChannelEndpoint,
-    message: CoLocatedRustCrossTabMessage,
-  ): void {
-    for (const target of this.channels.get(name) ?? []) {
-      if (target !== sender) {
-        target.deliver(message);
-      }
-    }
-  }
-
-  remove(name: string, endpoint: LocalChannelEndpoint): void {
-    this.channels.get(name)?.delete(endpoint);
-  }
-}
-
-class LocalChannelEndpoint implements CoLocatedRustBroadcastChannel {
-  private readonly target = new EventTarget();
-  private readonly listeners = new Map<
-    (event: MessageEvent<unknown>) => void,
-    EventListener
-  >();
-  private closed = false;
-
-  constructor(
-    private readonly name: string,
-    private readonly hub: LocalBroadcastHub,
-  ) {}
-
-  postMessage(message: CoLocatedRustCrossTabMessage): void {
-    if (!this.closed) {
-      this.hub.broadcast(this.name, this, message);
-    }
-  }
-
-  deliver(message: CoLocatedRustCrossTabMessage): void {
-    if (!this.closed) {
-      queueMicrotask(() => {
-        if (!this.closed) {
-          this.target.dispatchEvent(
-            new MessageEvent("message", { data: message }),
-          );
-        }
-      });
-    }
-  }
-
-  addEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void {
-    const wrapped: EventListener = (event) => {
-      if (event instanceof MessageEvent) {
-        listener(event);
-      }
-    };
-    this.listeners.set(listener, wrapped);
-    this.target.addEventListener(type, wrapped);
-  }
-
-  removeEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void {
-    const wrapped = this.listeners.get(listener);
-    if (wrapped) {
-      this.listeners.delete(listener);
-      this.target.removeEventListener(type, wrapped);
-    }
-  }
-
-  close(): void {
-    this.closed = true;
-    this.hub.remove(this.name, this);
-  }
-}
 
 class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
   private readonly workerSide = new EventTarget();

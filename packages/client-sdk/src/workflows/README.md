@@ -342,7 +342,9 @@ finished downloads, newest first, recorded whether or not a view is open
 [`clearDomainDownloadHistory`](../data/sync/downloadHistory.ts)), for host
 diagnostics and UI that must not touch coordinator internals or policy.
 [`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) mirrors
-[`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts).
+[`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts), and
+[`getRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) supplies the device-scoped
+CRDT peer seed shared between document stores and co-located Rust engine hosts.
 
 [`clearRemoteSyncState(execSql, { organizationId })`](sync/remoteReset.ts)
 clears remote-derived rows, child/document cursors, and the global root-list
@@ -643,9 +645,12 @@ moves. Refusal state surfaces through `PendingWriteQueueItem` (`category`,
 
 The root entry point also exports the host-agnostic reactive
 [`EngineClient`](../engine/engineClientTypes.ts) (`createEngineClient`,
-`createWorkerEngineTransport`, `createDirectEngineTransport`,
-`createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`) over the Rust
-engine ViewModel slice protocol, keeping worker, remote native bridge, and
-in-process native hosts behind one command and slice-subscription contract.
+`createBrowserRustEngineClient`, `createWorkerEngineTransport`,
+`createDirectEngineTransport`, `createRemoteEngineTransport`,
+`deriveRemoteEngineBlobKey`) over the Rust engine ViewModel slice protocol,
+keeping worker, remote native bridge, and in-process native hosts behind one
+command and slice-subscription contract; `@tearleads/client-sdk/sqlite`
+exports `deleteBrowserRustEngineDatabase` (and
+`DeleteBrowserRustEngineDatabaseOptions`) for unopened OPFS vault purges.
 
 [file-1]: ../../../../formal/tla/local-trust/ContainerMoveReplay.tla

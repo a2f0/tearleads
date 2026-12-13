@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createWebEngineClient } from "../src/webEngineClient";
+import {
+  createWebEngineClient,
+  deleteWebEngineDatabase,
+} from "../src/webEngineClient";
 
 const originalBroadcastChannel = globalThis.BroadcastChannel;
 const originalNavigator = globalThis.navigator;
@@ -24,9 +27,10 @@ afterEach(() => {
 });
 
 describe("createWebEngineClient", () => {
-  test("creates an EngineClient targeting /engine-worker.js and closes cleanly", async () => {
+  test("creates an EngineClient targeting /engine-worker.js, forwards blobKey/runtimePeerSeed, and deletes cleanly", async () => {
     const workerUrls: Array<string | URL> = [];
-    let terminated = false;
+    const postedRequests: Array<unknown> = [];
+    let terminatedCount = 0;
 
     class StubWorker {
       private readonly listeners = new Set<(event: MessageEvent) => void>();
@@ -44,6 +48,7 @@ describe("createWebEngineClient", () => {
       }
       postMessage(raw: unknown) {
         if (typeof raw !== "object" || raw === null) return;
+        postedRequests.push(raw);
         const id = Reflect.get(raw, "id");
         const method = Reflect.get(raw, "method");
         const payload =
@@ -51,17 +56,19 @@ describe("createWebEngineClient", () => {
             ? { kind: "opened" }
             : method === "close"
               ? { kind: "closed" }
-              : method === "version"
-                ? {
-                    info: {
-                      registeredKinds: ["note"],
-                      schemaVersion: 25,
-                      tableCount: 74,
-                      version: "0.1.0",
-                    },
-                    kind: "version",
-                  }
-                : { kind: "void" };
+              : method === "delete"
+                ? { kind: "deleted" }
+                : method === "version"
+                  ? {
+                      info: {
+                        registeredKinds: ["note"],
+                        schemaVersion: 25,
+                        tableCount: 74,
+                        version: "0.1.0",
+                      },
+                      kind: "version",
+                    }
+                  : { kind: "void" };
         queueMicrotask(() => {
           for (const listener of this.listeners) {
             listener(
@@ -71,7 +78,7 @@ describe("createWebEngineClient", () => {
         });
       }
       terminate() {
-        terminated = true;
+        terminatedCount += 1;
       }
     }
     class StubBroadcastChannel {
@@ -90,7 +97,19 @@ describe("createWebEngineClient", () => {
       configurable: true,
       value: {
         locks: {
-          request: (_name: string, callback: () => Promise<void>) => callback(),
+          request: (
+            name: string,
+            optionsOrCallback:
+              | { readonly ifAvailable?: boolean }
+              | ((lock: unknown) => Promise<void>),
+            maybeCallback?: (lock: unknown) => Promise<void>,
+          ) => {
+            const cb =
+              typeof optionsOrCallback === "function"
+                ? optionsOrCallback
+                : maybeCallback;
+            return cb?.({ name });
+          },
         },
       },
       writable: true,
@@ -101,18 +120,52 @@ describe("createWebEngineClient", () => {
       writable: true,
     });
 
+    const blobKey = new Uint8Array(32).fill(0x42);
     const client = await createWebEngineClient({
+      blobKey,
       dbName: "web-engine-test",
       key: "test-key",
       persistence: "memory",
       runtimePeerSeed: "seed-1",
       scopeKey: "scope-web",
     });
+    // Zeroize caller's buffer right after open returns; worker client copied it.
+    blobKey.fill(0);
+
     const res = await client.dispatch({ method: "version" });
     expect(res.kind).toBe("version");
-    await client.close();
+    const openMsg = postedRequests.find(
+      (msg) =>
+        typeof msg === "object" &&
+        msg !== null &&
+        Reflect.get(msg, "method") === "open",
+    );
+    expect(openMsg).toBeDefined();
+    if (typeof openMsg === "object" && openMsg !== null) {
+      const openOpts = Reflect.get(openMsg, "options");
+      expect(Reflect.get(openOpts, "blobKey")).toEqual(
+        new Uint8Array(32).fill(0x42),
+      );
+      expect(Reflect.get(openOpts, "runtimePeerSeed")).toBe("seed-1");
+    }
 
-    expect(workerUrls).toEqual(["/engine-worker.js"]);
-    expect(terminated).toBe(true);
+    await client.deleteDatabase?.();
+    await deleteWebEngineDatabase({
+      dbName: "/app-identity-other.db",
+      persistence: "opfs-sahpool",
+      scopeKey: "scope-other",
+    });
+
+    expect(workerUrls).toEqual(["/engine-worker.js", "/engine-worker.js"]);
+    expect(terminatedCount).toBe(2);
+    expect(postedRequests.at(-1)).toMatchObject({
+      method: "delete",
+      options: {
+        cipher: "chacha20",
+        dbName: "/app-identity-other.db",
+        persistence: "opfs-sahpool",
+        scopeKey: "scope-other",
+      },
+    });
   });
 });

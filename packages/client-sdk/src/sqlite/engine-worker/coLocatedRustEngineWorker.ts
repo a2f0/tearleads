@@ -1,5 +1,6 @@
 import {
   createEngineWasmHost,
+  type EngineWasmBlobStore,
   type EngineWasmHost,
   EngineWasmTrappedError,
 } from "@tearleads/core/engine-wasm";
@@ -25,87 +26,37 @@ import {
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
   type CoLocatedRustEngineResultPayload,
-  type CoLocatedRustEngineWorkerMessage,
   type CoLocatedRustEngineWorkerState,
   extractMalformedRequestId,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
-import {
-  CoLocatedRustSyncEffectRunner,
-  type CoLocatedSyncNetworkOptions,
-} from "./coLocatedRustSyncRunner";
+import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import type {
-  CoLocatedDatabaseBackend,
-  CoLocatedEngineOpenOptions,
-  CoLocatedSqliteDatabase,
+  CoLocatedRustEngineWorkerHost,
+  CoLocatedRustEngineWorkerScope,
+  CreateCoLocatedRustEngineWorkerHostOptions,
+} from "./coLocatedRustWorkerTypes";
+import {
+  type CoLocatedEngineOpenOptions,
+  type CoLocatedSqliteDatabase,
+  stripBlobKeyFromOpenOptions,
 } from "./protocol";
-
-export type {
-  CoLocatedSyncNetworkOptions,
-  CoLocatedSyncWebSocketLike,
-} from "./coLocatedRustSyncRunner";
-
-export interface CoLocatedRustEngineWorkerScope {
-  addEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  removeEventListener?(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  postMessage(
-    message: CoLocatedRustEngineWorkerMessage,
-    transfer?: Transferable[],
-  ): void;
-}
-
-export interface CreateCoLocatedRustEngineWorkerHostOptions {
-  readonly backend: CoLocatedDatabaseBackend;
-  readonly wasmModule:
-    | WebAssembly.Module
-    | BufferSource
-    | (() => Promise<WebAssembly.Module | BufferSource>);
-  /** Synchronous blob store (or per-open factory); static stores stay pinned to their first `scopeKey` until purged. */
-  readonly blobs?:
-    | ClosableEngineBlobStore
-    | ((
-        options: CoLocatedEngineOpenOptions,
-      ) => Promise<ClosableEngineBlobStore> | ClosableEngineBlobStore);
-  /** Explicit 32-byte AES-256-GCM key (or factory); defaults to HKDF-SHA-256 over `(key, scopeKey)`. */
-  readonly blobKey?:
-    | Uint8Array
-    | ((
-        options: CoLocatedEngineOpenOptions,
-      ) => Promise<Uint8Array> | Uint8Array);
-  /** Hook invoked during `delete` to purge caller-managed blob storage for `scopeKey`. */
-  readonly deleteBlobs?: (
-    scopeKey: string,
-    persistence?: CoLocatedEngineOpenOptions["persistence"],
-  ) => Promise<void> | void;
-  /** Device-local CRDT peer seed (required for non-memory opens so Loro peers stay stable). */
-  readonly runtimePeerSeed?: string;
-  readonly nowMs?: () => number;
-  readonly fillRandomBytes?: (dest: Uint8Array) => void;
-  /** Async `fetch`, `WebSocket`, timer, and invalidation callbacks driving `WasmSyncRuntime`. */
-  readonly syncNetwork?: CoLocatedSyncNetworkOptions;
-}
-
-export interface CoLocatedRustEngineWorkerHost {
-  readonly state: CoLocatedRustEngineWorkerState;
-  dispatch(
-    request: CoLocatedRustEngineRequest,
-  ): Promise<CoLocatedRustEngineResponse>;
-  attach(scope: CoLocatedRustEngineWorkerScope): () => void;
-  dispose(): void;
-}
 
 export {
   adaptCoLocatedSqliteDatabase,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineDispatch";
+export type {
+  CoLocatedSyncNetworkOptions,
+  CoLocatedSyncWebSocketLike,
+} from "./coLocatedRustSyncRunner";
+export type {
+  CoLocatedRustEngineWorkerHost,
+  CoLocatedRustEngineWorkerScope,
+  CreateCoLocatedRustEngineWorkerHostOptions,
+} from "./coLocatedRustWorkerTypes";
 
 class CoLocatedRustEngineWorkerHostImpl
   implements CoLocatedRustEngineWorkerHost
@@ -140,27 +91,24 @@ class CoLocatedRustEngineWorkerHostImpl
   dispatch(
     request: CoLocatedRustEngineRequest,
   ): Promise<CoLocatedRustEngineResponse> {
-    let resolveResponse!: (response: CoLocatedRustEngineResponse) => void;
-    const responsePromise = new Promise<CoLocatedRustEngineResponse>(
-      (resolve) => {
-        resolveResponse = resolve;
-      },
-    );
-
+    const { promise, resolve } =
+      Promise.withResolvers<CoLocatedRustEngineResponse>();
     this.queue = this.queue.then(async () => {
       try {
-        const payload = await this.handleRequest(request);
-        resolveResponse({ id: request.id, ok: true, payload });
+        resolve({
+          id: request.id,
+          ok: true,
+          payload: await this.handleRequest(request),
+        });
       } catch (error: unknown) {
-        resolveResponse({
+        resolve({
           error: describeWorkerError(error),
           id: request.id,
           ok: false,
         });
       }
     });
-
-    return responsePromise;
+    return promise;
   }
 
   attach(scope: CoLocatedRustEngineWorkerScope): () => void {
@@ -177,14 +125,17 @@ class CoLocatedRustEngineWorkerHostImpl
         }
         return;
       }
-      void this.dispatch(event.data).then((response) => {
-        postWorkerResponseSafely(post, response);
-      });
+      const request = event.data;
+      void this.dispatch(request)
+        .then((response) => postWorkerResponseSafely(post, response))
+        .finally(() => {
+          if (request.method === "open" || request.method === "delete") {
+            request.options?.blobKey?.fill(0);
+          }
+        });
     };
     scope.addEventListener("message", listener);
-    return () => {
-      scope.removeEventListener?.("message", listener);
-    };
+    return () => scope.removeEventListener?.("message", listener);
   }
 
   dispose(): void {
@@ -216,9 +167,7 @@ class CoLocatedRustEngineWorkerHostImpl
   }
 
   private async resolveWasmModule(): Promise<WebAssembly.Module> {
-    if (this.compiledModule) {
-      return this.compiledModule;
-    }
+    if (this.compiledModule) return this.compiledModule;
     const raw =
       typeof this.options.wasmModule === "function"
         ? await this.options.wasmModule()
@@ -229,9 +178,7 @@ class CoLocatedRustEngineWorkerHostImpl
   }
 
   private async teardownOpenBeforeReopen(generation: number): Promise<void> {
-    if (this.workerState.status !== "open") {
-      return;
-    }
+    if (this.workerState.status !== "open") return;
     const previous = this.workerState;
     previous.engine.dispose();
     previous.ownedBlobs?.clear();
@@ -244,9 +191,36 @@ class CoLocatedRustEngineWorkerHostImpl
     this.assertNotStale(generation);
   }
 
+  private createWasmEngineHost(
+    wasmModule: WebAssembly.Module,
+    db: CoLocatedSqliteDatabase,
+    blobs: EngineWasmBlobStore,
+    derivedBlobKey: Uint8Array,
+    openOptions: CoLocatedEngineOpenOptions,
+  ): EngineWasmHost {
+    const runtimePeerSeed =
+      openOptions.runtimePeerSeed && openOptions.runtimePeerSeed.length > 0
+        ? openOptions.runtimePeerSeed
+        : this.defaultRuntimePeerSeed;
+    return createEngineWasmHost({
+      blobEncryption: { key: derivedBlobKey, namespace: openOptions.scopeKey },
+      blobs,
+      database: adaptCoLocatedSqliteDatabase(db),
+      ...(this.options.fillRandomBytes !== undefined
+        ? { fillRandomBytes: this.options.fillRandomBytes }
+        : {}),
+      ...(this.options.nowMs !== undefined
+        ? { nowMs: this.options.nowMs }
+        : {}),
+      runtimePeerSeed,
+      wasmModule,
+    });
+  }
+
   private async openDatabase(
     openOptions: CoLocatedEngineOpenOptions,
   ): Promise<CoLocatedRustEngineResultPayload> {
+    const sanitizedOptions = stripBlobKeyFromOpenOptions(openOptions);
     validateWorkerOpenPolicy({
       blobs: this.options.blobs,
       deleteBlobs: this.options.deleteBlobs,
@@ -280,26 +254,13 @@ class CoLocatedRustEngineWorkerHostImpl
         this.options.blobKey,
       );
       this.assertNotStale(generation);
-      const effectivePeerSeed =
-        openOptions.runtimePeerSeed && openOptions.runtimePeerSeed.length > 0
-          ? openOptions.runtimePeerSeed
-          : this.defaultRuntimePeerSeed;
-      engine = createEngineWasmHost({
-        blobEncryption: {
-          key: derivedBlobKey,
-          namespace: openOptions.scopeKey,
-        },
-        blobs: resolvedBlobs.blobs,
-        database: adaptCoLocatedSqliteDatabase(db),
-        ...(this.options.fillRandomBytes !== undefined
-          ? { fillRandomBytes: this.options.fillRandomBytes }
-          : {}),
-        ...(this.options.nowMs !== undefined
-          ? { nowMs: this.options.nowMs }
-          : {}),
-        runtimePeerSeed: effectivePeerSeed,
+      engine = this.createWasmEngineHost(
         wasmModule,
-      });
+        db,
+        resolvedBlobs.blobs,
+        derivedBlobKey,
+        openOptions,
+      );
       const version = engine.version();
       const pinStaticScope =
         this.options.blobs !== undefined &&
@@ -310,7 +271,7 @@ class CoLocatedRustEngineWorkerHostImpl
           blobs: resolvedBlobs.blobs,
           db,
           engine,
-          openOptions,
+          openOptions: sanitizedOptions,
           ownedBlobs,
           pinStaticScope,
           scopeKey: openOptions.scopeKey,
@@ -327,7 +288,7 @@ class CoLocatedRustEngineWorkerHostImpl
       }
       this.workerState = transitionCoLocatedRustEngineWorkerState(
         this.workerState,
-        { attemptedOptions: openOptions, type: "OPEN_FAILED" },
+        { attemptedOptions: sanitizedOptions, type: "OPEN_FAILED" },
       );
       throw error;
     } finally {
@@ -373,7 +334,7 @@ class CoLocatedRustEngineWorkerHostImpl
         { type: "CLOSED" },
       );
       await closeBlobsBestEffort(previous.blobs);
-      await this.options.backend.delete(previous.db);
+      await this.options.backend.delete(previous.db, targetOptions);
     } else {
       await deleteReopenedDatabase(this.options.backend, targetOptions);
     }

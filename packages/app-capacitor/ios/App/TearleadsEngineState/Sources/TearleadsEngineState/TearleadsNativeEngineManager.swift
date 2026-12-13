@@ -129,7 +129,7 @@ final class TearleadsNativeEngineManager {
                 closeConnection(connectionId)
                 return "{\"ok\":true}"
             case "delete":
-                return try handleDelete(connectionId: connectionId)
+                return try handleDelete(connectionId: connectionId, paramsJson: paramsJson)
             case "wipeStorage":
                 return try handleWipeStorage()
             default:
@@ -324,10 +324,44 @@ final class TearleadsNativeEngineManager {
         return encodeEngineJson(["ok": true, "responseJson": responseJson])
     }
 
-    private func handleDelete(connectionId: String) throws -> String {
-        let closed = closeConnection(connectionId)
-        let target = closed?.target ?? lastPersistentTargetByConnection[connectionId]
-        lastPersistentTargetByConnection.removeValue(forKey: connectionId)
+    private func parseDeleteDbName(_ paramsJson: String?) throws -> String? {
+        guard let paramsJson, !paramsJson.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        let obj = try parseEngineJsonObject(paramsJson, label: "Engine delete params")
+        guard let rawDbName = obj["dbName"], !(rawDbName is NSNull) else {
+            return nil
+        }
+        guard let dbName = rawDbName as? String,
+              !dbName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TearleadsEngineStorageError.validation("Engine delete dbName must be a non-empty string.")
+        }
+        return dbName
+    }
+
+    private func resolvePersistentTarget(_ dbName: String) -> PersistentEngineTarget {
+        let hash = tearleadsSha256Hex(dbName)
+        let dbUrl = engineDir.appendingPathComponent("\(hash).sqlite3", isDirectory: false)
+        let blobDirUrl = engineDir.appendingPathComponent("\(hash).blobs", isDirectory: true)
+        return PersistentEngineTarget(dbFile: dbUrl.path, blobDir: blobDirUrl.path)
+    }
+
+    private func handleDelete(connectionId: String, paramsJson: String?) throws -> String {
+        let explicitDbName = try parseDeleteDbName(paramsJson)
+        let target: PersistentEngineTarget?
+        if let explicitDbName {
+            let candidate = resolvePersistentTarget(explicitDbName)
+            if connections.values.contains(where: { $0.target?.dbFile == candidate.dbFile }) {
+                return encodeEngineJsonError(
+                    "Cannot delete native Rust engine database \"\(explicitDbName)\" while it is currently open."
+                )
+            }
+            target = candidate
+        } else {
+            let closed = closeConnection(connectionId)
+            target = closed?.target ?? lastPersistentTargetByConnection[connectionId]
+            lastPersistentTargetByConnection.removeValue(forKey: connectionId)
+        }
         if let target {
             closeConnectionsForFile(target.dbFile)
             let staleIds = lastPersistentTargetByConnection.compactMap { id, remembered in

@@ -38,31 +38,23 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, reject, resolve };
 }
 
-function makeFakeEngineClient(label: string): {
-  readonly client: EngineClient;
-  readonly label: string;
-  closed: () => boolean;
-} {
+function makeFakeEngineClient(label: string) {
   let isClosed = false;
+  const unused = () => {
+    throw new Error("not used in bridge test");
+  };
+  const noop = () => () => undefined;
   const client: EngineClient = {
-    async close() {
+    close: async () => {
       isClosed = true;
     },
-    async dispatch() {
-      throw new Error("not used in bridge test");
-    },
-    async getRevisions() {
-      return [];
-    },
-    getSnapshot() {
-      throw new Error("not used in bridge test");
-    },
-    onSyncError: () => () => undefined,
-    onSyncStatus: () => () => undefined,
-    async refreshSlice() {
-      throw new Error("not used in bridge test");
-    },
-    subscribe: () => () => undefined,
+    dispatch: async () => unused(),
+    getRevisions: async () => [],
+    getSnapshot: () => unused(),
+    onSyncError: noop,
+    onSyncStatus: noop,
+    refreshSlice: async () => unused(),
+    subscribe: noop,
   };
   return { client, closed: () => isClosed, label };
 }
@@ -413,16 +405,35 @@ test("useAppRuntimeEngineBridge handles delayed client commit and logs close() r
     readonly isLocked: boolean;
     readonly open: EngineHostContextValue["open"];
   }) {
+    const hostState: EngineHostContextValue["state"] = client
+      ? { client, requestId: 1, status: "ready" }
+      : { requestId: 1, status: "opening" };
+    const noopAsync = async () => undefined;
+    const noop = () => undefined;
+    const lifecycle = {
+      activeDbName: null,
+      activeSigningFingerprint: null,
+      hasLifecycleOwner: false,
+      runtimeState: null,
+    };
     const engineHost: EngineHostContextValue = {
       available: true,
       client,
       close: async () => {
         throw new Error("close boom");
       },
+      deleteDatabase: noopAsync,
+      getHostSnapshot: () => ({ engineState: hostState, lifecycle }),
+      lifecycleSnapshot: lifecycle,
       open,
-      state: client
-        ? { client, requestId: 1, status: "ready" }
-        : { requestId: 1, status: "opening" },
+      publishLifecycle: noop,
+      purgeIdentityDatabase: noopAsync,
+      reopenLifecycle: noop,
+      retryLifecycle: noop,
+      state: hostState,
+      subscribeHostState: () => noop,
+      terminateNow: noop,
+      waitingForAnotherTab: false,
     };
     captured.lifecycle = useAppRuntimeEngineBridge({
       bootstrapSystem: async () => undefined,

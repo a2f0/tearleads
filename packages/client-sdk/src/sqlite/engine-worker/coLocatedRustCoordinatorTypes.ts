@@ -80,4 +80,5 @@ export interface CoLocatedRustEngineCoordinator {
   subscribePushEvents(handlers: CoLocatedRustWorkerPushHandlers): () => void;
   deleteDatabase(): Promise<void>;
   close(): Promise<void>;
+  terminateNow?(): void;
 }

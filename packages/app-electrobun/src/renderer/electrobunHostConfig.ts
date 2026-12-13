@@ -6,11 +6,15 @@ import {
   type CreateEngineClientOptions,
   createAppBuildInfo,
   createAppHostConfig,
+  type DeleteEngineDatabaseOptions,
 } from "app/host/AppHostConfig";
 import type { TelemetryConsent } from "app/host/telemetryConsent";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
-import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
+import {
+  createElectrobunNativeEngineClient,
+  deleteElectrobunNativeEngineDatabase,
+} from "./electrobunNativeEngineClient";
 import { resolveElectrobunKeyringHostOptions } from "./electrobunNativeKeystore";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
@@ -61,6 +65,8 @@ export function createElectrobunHostConfig(
       createElectrobunNativeBlobStore(input.nativeBridgeClient, namespace),
     createEngineClient: (options: CreateEngineClientOptions) =>
       createElectrobunNativeEngineClient(input.nativeBridgeClient, options),
+    deleteEngineDatabase: (options: DeleteEngineDatabaseOptions) =>
+      deleteElectrobunNativeEngineDatabase(input.nativeBridgeClient, options),
     createSQLiteRuntime: () =>
       createElectrobunNativeSQLiteRuntime(input.nativeBridgeClient),
     // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret

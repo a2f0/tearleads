@@ -104,13 +104,19 @@ export async function deleteReopenedDatabase(
   backend: CoLocatedDatabaseBackend,
   openOptions: CoLocatedEngineOpenOptions,
 ): Promise<void> {
+  if (openOptions.persistence === "opfs-sahpool") {
+    // Persistent OPFS SQLite deletion removes files directly by `dbName`
+    // without reopening SQLite with a cipher key.
+    await backend.delete(null, openOptions);
+    return;
+  }
   let db: CoLocatedSqliteDatabase | null = null;
   try {
     db = await backend.open(openOptions);
   } catch {
     // Fall back to deleting without an open handle if reopen fails.
   }
-  await backend.delete(db);
+  await backend.delete(db, openOptions);
 }
 
 /**
@@ -221,19 +227,32 @@ export async function resolveWorkerBlobEncryptionKey(
       ) => Promise<Uint8Array> | Uint8Array)
     | undefined,
 ): Promise<Uint8Array> {
-  if (explicitBlobKey !== undefined) {
-    const resolved =
-      typeof explicitBlobKey === "function"
+  const candidate =
+    explicitBlobKey !== undefined
+      ? typeof explicitBlobKey === "function"
         ? await explicitBlobKey(openOptions)
-        : explicitBlobKey;
-    if (!(resolved instanceof Uint8Array) || resolved.byteLength !== 32) {
+        : explicitBlobKey
+      : openOptions.blobKey;
+  if (candidate !== undefined) {
+    if (!(candidate instanceof Uint8Array) || candidate.byteLength !== 32) {
       throw new Error(
         "Co-located Rust engine worker blobKey must be a 32-byte Uint8Array.",
       );
     }
-    return resolved.slice();
+    return candidate.slice();
   }
   return deriveLocalEngineBlobKey(openOptions.key, openOptions.scopeKey);
+}
+
+function assertOptionalBlobKeyValid(blobKey: Uint8Array | undefined): void {
+  if (
+    blobKey !== undefined &&
+    (!(blobKey instanceof Uint8Array) || blobKey.byteLength !== 32)
+  ) {
+    throw new Error(
+      "Co-located Rust engine worker blobKey must be a 32-byte Uint8Array.",
+    );
+  }
 }
 
 export function validateWorkerOpenPolicy(params: {
@@ -256,6 +275,7 @@ export function validateWorkerOpenPolicy(params: {
       "Co-located Rust engine worker open requires a non-empty encryption key.",
     );
   }
+  assertOptionalBlobKeyValid(params.openOptions.blobKey);
   if (params.openOptions.persistence !== "memory") {
     if (params.blobs === undefined) {
       throw new Error(

@@ -174,6 +174,64 @@ final class TearleadsNativeEngineTests: XCTestCase {
         XCTAssertEqual(overflow["ok"] as? Bool, false)
     }
 
+    func testDeletesUnopenedPersistentDatabaseByDbNameWithoutKeyAndRefusesWhileOpen() throws {
+        let engineDir = tempRoot.appendingPathComponent("engine-unopened-delete", isDirectory: true)
+        let backend = StubEngineBackend()
+        let manager = TearleadsNativeEngineManager(engineDir: engineDir, backend: backend)
+        let keyBase64 = Data([UInt8](repeating: 0x22, count: 32)).base64EncodedString()
+        let blobKeyBase64 = Data([UInt8](repeating: 0x33, count: 32)).base64EncodedString()
+
+        func openVault(_ connId: String, _ name: String) throws {
+            let params = "{\"dbName\":\"\(name)\",\"cipher\":\"chacha20\",\"key\":\"\(keyBase64)\",\"persistence\":\"opfs-sahpool\",\"blobKeyBase64\":\"\(blobKeyBase64)\",\"blobNamespace\":\"ns-\(name)\"}"
+            let res = try parseResponse(manager.handleRequest(connectionId: connId, method: "open", paramsJson: params))
+            XCTAssertEqual(res["ok"] as? Bool, true)
+        }
+
+        try openVault("c-active", "active-ios")
+        try openVault("c-inactive", "inactive-ios")
+        _ = manager.handleRequest(connectionId: "c-inactive", method: "close", paramsJson: nil)
+
+        let inactiveHash = tearleadsSha256Hex("inactive-ios")
+        let inactiveDb = engineDir.appendingPathComponent("\(inactiveHash).sqlite3")
+        let inactiveBlobs = engineDir.appendingPathComponent("\(inactiveHash).blobs", isDirectory: true)
+        try Data("corrupt-db".utf8).write(to: inactiveDb)
+        try Data("blob".utf8).write(to: inactiveBlobs.appendingPathComponent("b1"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inactiveDb.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inactiveBlobs.path))
+
+        // Keyless delete by params.dbName removes closed/corrupt vault without touching active vault.
+        let delInactive = try parseResponse(
+            manager.handleRequest(
+                connectionId: "c-purge",
+                method: "delete",
+                paramsJson: "{\"dbName\":\"inactive-ios\"}"
+            )
+        )
+        XCTAssertEqual(delInactive["ok"] as? Bool, true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inactiveDb.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inactiveBlobs.path))
+
+        // Deleting an actively open database by params.dbName is refused cleanly.
+        let delActive = try parseResponse(
+            manager.handleRequest(
+                connectionId: "c-purge-active",
+                method: "delete",
+                paramsJson: "{\"dbName\":\"active-ios\"}"
+            )
+        )
+        XCTAssertEqual(delActive["ok"] as? Bool, false)
+
+        // Empty dbName is rejected.
+        let delEmpty = try parseResponse(
+            manager.handleRequest(
+                connectionId: "c-purge-empty",
+                method: "delete",
+                paramsJson: "{\"dbName\":\"\"}"
+            )
+        )
+        XCTAssertEqual(delEmpty["ok"] as? Bool, false)
+    }
+
     func testDynamicEngineBackendWorksAgainstRealNativeLibraryWhenPresent() throws {
         let sourceUrl = URL(fileURLWithPath: #filePath)
         let packagesDir = sourceUrl

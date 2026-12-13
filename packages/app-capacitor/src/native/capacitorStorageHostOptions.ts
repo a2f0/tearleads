@@ -2,7 +2,12 @@ import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
 import type { AppHostConfigOptions } from "app/host/AppHostConfig";
 import { createCapacitorSQLiteRuntime } from "../database/capacitorSQLiteRuntime";
 import { createCapacitorNativeBlobStore } from "./capacitorNativeBlobStore";
-import { createCapacitorNativeEngineClient } from "./capacitorNativeEngineClient";
+import {
+  createCapacitorNativeEngineClient,
+  createCapacitorWebEngineClient,
+  deleteCapacitorNativeEngineDatabase,
+  deleteCapacitorWebEngineDatabase,
+} from "./capacitorNativeEngineClient";
 import { resolveCapacitorKeyringHostOptions } from "./capacitorNativeKeystore";
 import { createCapacitorNativeSQLiteRuntime } from "./capacitorNativeSqliteRuntime";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
@@ -34,6 +39,7 @@ export function resolveCapacitorStorageHostOptions(
   | "createEngineClient"
   | "createSQLiteRuntime"
   | "createWrappingKeyKeystore"
+  | "deleteEngineDatabase"
   | "localKeyringKeyMaterialStorage"
   | "releaseDatabaseOnPageHide"
   | "reuseDatabaseWorker"
@@ -59,7 +65,10 @@ export function resolveCapacitorStorageHostOptions(
       : undefined,
     createEngineClient: useNativeEngine
       ? (options) => createCapacitorNativeEngineClient(plugin, options)
-      : undefined,
+      : createCapacitorWebEngineClient,
+    deleteEngineDatabase: useNativeEngine
+      ? (options) => deleteCapacitorNativeEngineDatabase(plugin, options)
+      : deleteCapacitorWebEngineDatabase,
     // Native mobile storage with TearleadsEngine keystore support uses iOS
     // Keychain / Android Keystore (keeping PIN locking enabled and migrating
     // pre-existing raw-bytes manifests). Legacy `"webview"`-pinned installs

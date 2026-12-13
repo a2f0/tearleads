@@ -5,11 +5,16 @@ import {
   useContext,
   useMemo,
 } from "react";
+import {
+  type EngineHostContextValue,
+  useOptionalEngineHost,
+} from "../engine/EngineProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
+import { useRustEngineDatabaseBridge } from "./rustEngineDatabaseBridge";
 import { createSqliteCipherKeyResolver } from "./sqliteCipherKey";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 import {
@@ -37,6 +42,18 @@ const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
   status: "disabled",
   waitingForAnotherTab: false,
 };
+
+function RustEngineDatabaseProvider({
+  children,
+  engineHost,
+}: PropsWithChildren<{ readonly engineHost: EngineHostContextValue }>) {
+  const value = useRustEngineDatabaseBridge(engineHost);
+  return (
+    <DatabaseContext.Provider value={value}>
+      {children}
+    </DatabaseContext.Provider>
+  );
+}
 
 function ManagedDatabaseProvider({ children }: PropsWithChildren) {
   const {
@@ -78,17 +95,28 @@ function ManagedDatabaseProvider({ children }: PropsWithChildren) {
 }
 
 /**
- * Owns the legacy SQLite worker database runtime.
+ * Owns the legacy SQLite worker database runtime, or bridges `useDatabase()`
+ * onto {@link EngineProvider} when mounted with `disabled={true}` (i.e.
+ * `engineRuntimeMode === "rust-engine"`). When `disabled` is true outside an
+ * `EngineProvider`, falls back to a fail-closed stub.
  *
- * `disabled` is fixed for the lifetime of an `AppRuntimeProvider` mount (when
- * `engineRuntimeMode === "rust-engine"`): toggling it after mount intentionally
- * remounts the subtree so legacy and Rust engine handles are never mixed.
+ * `disabled` is fixed for the lifetime of an `AppRuntimeProvider` mount:
+ * toggling it after mount intentionally remounts the subtree so legacy and
+ * Rust engine handles are never mixed.
  */
 export function DatabaseProvider({
   children,
   disabled = false,
 }: PropsWithChildren<{ readonly disabled?: boolean | undefined }>) {
+  const engineHost = useOptionalEngineHost();
   if (disabled) {
+    if (engineHost) {
+      return (
+        <RustEngineDatabaseProvider engineHost={engineHost}>
+          {children}
+        </RustEngineDatabaseProvider>
+      );
+    }
     return (
       <DatabaseContext.Provider value={DISABLED_DATABASE_CONTEXT}>
         {children}

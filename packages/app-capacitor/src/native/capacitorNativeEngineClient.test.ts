@@ -1,10 +1,25 @@
 import { expect, test } from "bun:test";
 import { base64ToBytes } from "@tearleads/encoding";
-import { createCapacitorNativeEngineClient } from "./capacitorNativeEngineClient";
+import {
+  createCapacitorNativeEngineClient,
+  deleteCapacitorNativeEngineDatabase,
+} from "./capacitorNativeEngineClient";
 import {
   resolveCapacitorNativeEngineCapabilities,
   type TearleadsEnginePlugin,
 } from "./tearleadsEnginePlugin";
+
+function assert32ByteBlobKeyBase64(paramsJson: string | undefined): void {
+  const openParams: unknown = JSON.parse(paramsJson ?? "{}");
+  const blobKeyBase64 =
+    typeof openParams === "object" && openParams !== null
+      ? Reflect.get(openParams, "blobKeyBase64")
+      : null;
+  expect(typeof blobKeyBase64).toBe("string");
+  if (typeof blobKeyBase64 === "string") {
+    expect(base64ToBytes(blobKeyBase64).byteLength).toBe(32);
+  }
+}
 
 test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
   const rpcCalls: Array<{
@@ -80,15 +95,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
 
   try {
     expect(rpcCalls[0]?.method).toBe("open");
-    const openParams: unknown = JSON.parse(rpcCalls[0]?.paramsJson ?? "{}");
-    const blobKeyBase64 =
-      typeof openParams === "object" && openParams !== null
-        ? Reflect.get(openParams, "blobKeyBase64")
-        : null;
-    expect(typeof blobKeyBase64).toBe("string");
-    if (typeof blobKeyBase64 === "string") {
-      expect(base64ToBytes(blobKeyBase64).byteLength).toBe(32);
-    }
+    assert32ByteBlobKeyBase64(rpcCalls[0]?.paramsJson);
 
     const versionRes = await client.dispatch({ method: "version" });
     expect(versionRes).toEqual({
@@ -197,4 +204,70 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
     nativeKeystore: false,
     nativeSqlite: true,
   });
+});
+
+test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitorNativeEngineDatabase sends keyless params.dbName", async () => {
+  const rpcCalls: Array<{
+    readonly connectionId: string;
+    readonly method: string;
+    readonly paramsJson?: string;
+  }> = [];
+  let failDelete = false;
+  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
+    async engineRpc({ connectionId, method, paramsJson }) {
+      rpcCalls.push({
+        connectionId,
+        method,
+        ...(paramsJson !== undefined ? { paramsJson } : {}),
+      });
+      if (method === "delete" && failDelete) {
+        return {
+          responseJson: JSON.stringify({ message: "delete failed", ok: false }),
+        };
+      }
+      return { responseJson: JSON.stringify({ ok: true }) };
+    },
+  };
+
+  const client = await createCapacitorNativeEngineClient(plugin, {
+    dbName: "mobile-active",
+    key: "secret-key",
+    persistence: "opfs-sahpool",
+    scopeKey: "mobile-scope",
+  });
+  expect(client.deleteDatabase).toBeFunction();
+  await client.deleteDatabase?.();
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "close", "delete"]);
+  expect(rpcCalls[2]?.connectionId).toBe(rpcCalls[0]?.connectionId);
+
+  // Unopened persistent delete sends method: "delete" with params.dbName directly (no open/key required).
+  rpcCalls.length = 0;
+  await deleteCapacitorNativeEngineDatabase(plugin, {
+    dbName: "mobile-unopened",
+    persistence: "opfs-sahpool",
+    scopeKey: "mobile-scope-2",
+  });
+  expect(rpcCalls.map((c) => c.method)).toEqual(["delete"]);
+  expect(JSON.parse(rpcCalls[0]?.paramsJson ?? "{}")).toEqual({
+    dbName: "mobile-unopened",
+  });
+
+  // Memory persistence is a no-op.
+  rpcCalls.length = 0;
+  await deleteCapacitorNativeEngineDatabase(plugin, {
+    dbName: "mobile-mem",
+    persistence: "memory",
+    scopeKey: "mobile-scope-mem",
+  });
+  expect(rpcCalls).toHaveLength(0);
+
+  // Native delete errors propagate cleanly.
+  failDelete = true;
+  await expect(
+    deleteCapacitorNativeEngineDatabase(plugin, {
+      dbName: "mobile-locked",
+      persistence: "opfs-sahpool",
+      scopeKey: "mobile-scope-3",
+    }),
+  ).rejects.toThrow("delete failed");
 });

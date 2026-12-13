@@ -1,10 +1,12 @@
 # Build output
 dist/
 public/worker.js
+public/engine-worker.js
 public/pdf.worker.js
 public/pdfjs/
 public/sqlite3.wasm
 public/sqlite3-licenses.md
+public/tearleads_engine_wasm.wasm
 
 # Native image assets rendered from assets/brand by the agent-tool
 # capacitor-android and capacitor-ios image targets

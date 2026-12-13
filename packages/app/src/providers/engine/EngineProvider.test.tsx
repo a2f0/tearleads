@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
+import {
+  createFakeEngineClient,
+  type FakeEngineClientHandle,
+} from "../../../test/helpers/fakeEngineClient";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
@@ -15,32 +19,8 @@ import {
 
 afterEach(cleanup);
 
-function makeFakeClient(): {
-  readonly client: EngineClient;
-  closed: () => boolean;
-} {
-  let isClosed = false;
-  const client: EngineClient = {
-    async close() {
-      isClosed = true;
-    },
-    async dispatch() {
-      throw new Error("not used in provider lifecycle test");
-    },
-    async getRevisions() {
-      return [];
-    },
-    getSnapshot() {
-      throw new Error("not used in provider lifecycle test");
-    },
-    onSyncError: () => () => undefined,
-    onSyncStatus: () => () => undefined,
-    async refreshSlice() {
-      throw new Error("not used in provider lifecycle test");
-    },
-    subscribe: () => () => undefined,
-  };
-  return { client, closed: () => isClosed };
+function makeFakeClient(): FakeEngineClientHandle {
+  return createFakeEngineClient();
 }
 
 test("transitionEngineProviderState tags opens and returns superseded clients for teardown", () => {
@@ -86,27 +66,32 @@ test("transitionEngineProviderState tags opens and returns superseded clients fo
   expect(closed.closeClients).toEqual([second.client]);
 });
 
-test("EngineProvider consumes AppHostConfig.createEngineClient and closes on unmount", async () => {
-  const created = makeFakeClient();
+function renderEngineHost(
+  hostConfig: ReturnType<typeof createHostConfigForTest>,
+) {
   const captured: { host: EngineHostContextValue | null } = { host: null };
-
   function Probe() {
     captured.host = useOptionalEngineHost();
     return null;
   }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => created.client,
-    wsUrl: "ws://localhost:3001/events",
-  });
-
   const view = render(
     <AppHostConfigProvider value={hostConfig}>
       <EngineProvider>
         <Probe />
       </EngineProvider>
     </AppHostConfigProvider>,
+  );
+  return { captured, view };
+}
+
+test("EngineProvider consumes AppHostConfig.createEngineClient and closes on unmount", async () => {
+  const created = makeFakeClient();
+  const { captured, view } = renderEngineHost(
+    createHostConfigForTest({
+      apiBaseUrl: "http://localhost:3001",
+      createEngineClient: async () => created.client,
+      wsUrl: "ws://localhost:3001/events",
+    }),
   );
 
   expect(captured.host?.available).toBe(true);
@@ -129,24 +114,11 @@ test("EngineProvider consumes AppHostConfig.createEngineClient and closes on unm
 });
 
 test("EngineProvider reports unavailable when hostConfig omits createEngineClient", async () => {
-  const captured: { host: EngineHostContextValue | null } = { host: null };
-
-  function Probe() {
-    captured.host = useOptionalEngineHost();
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    wsUrl: "ws://localhost:3001/events",
-  });
-
-  render(
-    <AppHostConfigProvider value={hostConfig}>
-      <EngineProvider>
-        <Probe />
-      </EngineProvider>
-    </AppHostConfigProvider>,
+  const { captured } = renderEngineHost(
+    createHostConfigForTest({
+      apiBaseUrl: "http://localhost:3001",
+      wsUrl: "ws://localhost:3001/events",
+    }),
   );
 
   expect(captured.host?.available).toBe(false);
@@ -158,4 +130,179 @@ test("EngineProvider reports unavailable when hostConfig omits createEngineClien
       scopeKey: "scope-1",
     }),
   ).rejects.toThrow("unavailable");
+});
+
+test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and unopened), terminateNow, and waitingForAnotherTab", async () => {
+  const created = makeFakeClient();
+  const unopenedDeletes: Array<{
+    readonly dbName: string;
+    readonly persistence: string;
+    readonly scopeKey: string;
+  }> = [];
+  let emitWaiting: ((waiting: boolean) => void) | undefined;
+  let resolveOpen!: (client: EngineClient) => void;
+  const { captured, view } = renderEngineHost(
+    createHostConfigForTest({
+      apiBaseUrl: "http://localhost:3001",
+      createEngineClient: (options) => {
+        emitWaiting = options.onWaitingForAnotherTab;
+        return new Promise<EngineClient>((resolve) => {
+          resolveOpen = resolve;
+        });
+      },
+      deleteEngineDatabase: async (options) => {
+        unopenedDeletes.push(options);
+      },
+      localIdentityNamespace: "pane-a",
+      storagePersistence: {
+        databasePersistence: "opfs-sahpool",
+        requestPersistentStorage: false,
+      },
+      wsUrl: "ws://localhost:3001/events",
+    }),
+  );
+
+  let openPromise: Promise<EngineClient> | undefined;
+  await act(async () => {
+    openPromise = captured.host?.open({
+      dbName: "/app-identity-fp-active.db",
+      key: "k-active",
+      persistence: "opfs-sahpool",
+      scopeKey: "pane-a:fp-active",
+    });
+  });
+
+  act(() => {
+    emitWaiting?.(true);
+  });
+  expect(captured.host?.waitingForAnotherTab).toBe(true);
+
+  await act(async () => {
+    resolveOpen(created.client);
+    await openPromise;
+  });
+  expect(captured.host?.state.status).toBe("ready");
+  expect(captured.host?.waitingForAnotherTab).toBe(false);
+
+  // Purging a different identity delegates to hostConfig.deleteEngineDatabase without closing active engine.
+  await act(async () => {
+    await captured.host?.purgeIdentityDatabase("fp-other");
+  });
+  expect(unopenedDeletes).toEqual([
+    {
+      dbName: "/app-identity-fp-other.db",
+      persistence: "opfs-sahpool",
+      scopeKey: "pane-a:fp-other",
+    },
+  ]);
+  expect(created.closed()).toBe(false);
+  expect(captured.host?.state.status).toBe("ready");
+
+  // Purging the active identity delegates to active client.deleteDatabase().
+  await act(async () => {
+    await captured.host?.purgeIdentityDatabase("fp-active");
+  });
+  expect(created.deleted()).toBe(true);
+  expect(captured.host?.state.status).toBe("idle");
+
+  // Reopen and verify terminateNow releases synchronously.
+  const second = makeFakeClient();
+  let reopenPromise: Promise<EngineClient> | undefined;
+  await act(async () => {
+    reopenPromise = captured.host?.open({
+      dbName: "/app-identity-fp-active.db",
+      key: "k-active",
+      persistence: "opfs-sahpool",
+      scopeKey: "pane-a:fp-active",
+    });
+  });
+  await act(async () => {
+    resolveOpen(second.client);
+    await reopenPromise;
+  });
+  act(() => {
+    captured.host?.terminateNow();
+  });
+  expect(second.terminated()).toBe(true);
+  expect(captured.host?.state.status).toBe("idle");
+
+  view.unmount();
+});
+
+test("EngineProvider tracks opening-state deleteDatabase as deleting and blocks concurrent open until host delete finishes", async () => {
+  const events: string[] = [];
+  let resolveFirstOpen!: (client: EngineClient) => void;
+  let resolveHostDelete!: () => void;
+  let openCalls = 0;
+  const firstClient = makeFakeClient();
+  const secondClient = makeFakeClient();
+
+  const { captured, view } = renderEngineHost(
+    createHostConfigForTest({
+      apiBaseUrl: "http://localhost:3001",
+      createEngineClient: () => {
+        openCalls += 1;
+        events.push(`open:${openCalls}`);
+        if (openCalls === 1) {
+          return new Promise<EngineClient>((resolve) => {
+            resolveFirstOpen = resolve;
+          });
+        }
+        return Promise.resolve(secondClient.client);
+      },
+      deleteEngineDatabase: () => {
+        events.push("delete-start");
+        return new Promise<void>((resolve) => {
+          resolveHostDelete = () => {
+            events.push("delete-done");
+            resolve();
+          };
+        });
+      },
+      wsUrl: "ws://localhost:3001/events",
+    }),
+  );
+
+  let firstOpenPromise: Promise<EngineClient> | undefined;
+  const raceOptions = {
+    dbName: "/app-identity-fp-race.db",
+    key: "k-race",
+    persistence: "opfs-sahpool" as const,
+    scopeKey: "fp-race",
+  };
+  await act(async () => {
+    firstOpenPromise = captured.host?.open(raceOptions);
+  });
+  expect(captured.host?.state.status).toBe("opening");
+
+  let deletePromise: Promise<void> | undefined;
+  act(() => {
+    deletePromise = captured.host?.deleteDatabase();
+  });
+  expect(captured.host?.state.status).toBe("deleting");
+
+  // Late first open resolves and closes cleanly before host delete runs.
+  await act(async () => {
+    resolveFirstOpen(firstClient.client);
+    await expect(firstOpenPromise).rejects.toThrow("superseded");
+  });
+  expect(firstClient.closed()).toBe(true);
+  expect(events).toEqual(["open:1", "delete-start"]);
+
+  // A concurrent open waits behind the in-flight host delete.
+  let secondOpenPromise: Promise<EngineClient> | undefined;
+  act(() => {
+    secondOpenPromise = captured.host?.open(raceOptions);
+  });
+  expect(openCalls).toBe(1);
+
+  await act(async () => {
+    resolveHostDelete();
+    await deletePromise;
+    await secondOpenPromise;
+  });
+  expect(events).toEqual(["open:1", "delete-start", "delete-done", "open:2"]);
+  expect(captured.host?.client).toBe(secondClient.client);
+
+  view.unmount();
 });

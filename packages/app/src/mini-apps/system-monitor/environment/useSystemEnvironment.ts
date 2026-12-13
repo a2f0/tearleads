@@ -151,6 +151,8 @@ function formatRustEngineLabel(
       );
     case "opening":
       return "Opening";
+    case "deleting":
+      return "Deleting";
     case "error":
       return "Error";
     case "idle":

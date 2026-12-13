@@ -7,7 +7,10 @@ import {
   isCoLocatedRustEnginePushEvent,
 } from "./coLocatedRustEngineProtocol";
 import { isPlainRecord, prop } from "./coLocatedRustEngineValidators";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import {
+  type CoLocatedEngineOpenOptions,
+  stripBlobKeyFromOpenOptions,
+} from "./protocol";
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
 
@@ -47,6 +50,7 @@ export type CoLocatedRustWorkerClientStatus =
   | "idle"
   | "opening"
   | "ready"
+  | "deleting"
   | "stopping";
 
 interface ActiveWorkerBinding {
@@ -60,6 +64,7 @@ type WorkerClientState =
   | { readonly status: "idle" }
   | ({ readonly status: "opening" } & ActiveWorkerBinding)
   | ({ readonly status: "ready" } & ActiveWorkerBinding)
+  | ({ readonly status: "deleting" } & ActiveWorkerBinding)
   | ({
       readonly status: "stopping";
       readonly stopPromise: Promise<void>;
@@ -101,18 +106,28 @@ function describeError(error: unknown): string {
  * inside the leader tab.
  */
 export class CoLocatedRustWorkerClient {
+  private readonly sanitizedOpenOptions: CoLocatedEngineOpenOptions;
+  private blobKeyCopy: Uint8Array | null;
   private state: WorkerClientState = { status: "idle" };
   private nextGeneration = 1;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingWorkerRequest>();
 
   constructor(
-    private readonly openOptions: CoLocatedEngineOpenOptions,
+    openOptions: CoLocatedEngineOpenOptions,
     private readonly createWorker: () => CoLocatedRustDedicatedWorker,
     private readonly commandTimeoutMs: number,
     private readonly onFailure: (reason: string) => void,
     private readonly pushHandlers: CoLocatedRustWorkerPushHandlers,
-  ) {}
+  ) {
+    this.sanitizedOpenOptions = stripBlobKeyFromOpenOptions(openOptions);
+    this.blobKeyCopy = openOptions.blobKey ? openOptions.blobKey.slice() : null;
+  }
+
+  clearSecrets(): void {
+    this.blobKeyCopy?.fill(0);
+    this.blobKeyCopy = null;
+  }
 
   getStatus(): CoLocatedRustWorkerClientStatus {
     return this.state.status;
@@ -166,7 +181,9 @@ export class CoLocatedRustWorkerClient {
 
     const errorListener = (event: Event) => {
       if (
-        (this.state.status !== "opening" && this.state.status !== "ready") ||
+        (this.state.status !== "opening" &&
+          this.state.status !== "ready" &&
+          this.state.status !== "deleting") ||
         this.state.generation !== generation
       ) {
         return;
@@ -208,9 +225,29 @@ export class CoLocatedRustWorkerClient {
     if (this.state.status !== "opening" && this.state.status !== "ready") {
       throw new Error("Co-located Rust engine worker is not active.");
     }
+    // Transition out of `opening` before sending `delete` so an in-flight
+    // `openAndMigrate` skips `migrateSchema` once `open` settles.
+    const binding: ActiveWorkerBinding = {
+      errorListener: this.state.errorListener,
+      generation: this.state.generation,
+      messageListener: this.state.messageListener,
+      worker: this.state.worker,
+    };
+    this.state = { ...binding, status: "deleting" };
     const id = this.nextRequestId;
     this.nextRequestId += 1;
-    await this.sendRequest(this.state.worker, { id, method: "delete" });
+    try {
+      await this.sendRequest(binding.worker, { id, method: "delete" });
+    } catch (error: unknown) {
+      if (
+        this.state.status === "deleting" &&
+        this.state.generation === binding.generation
+      ) {
+        this.teardownBinding(binding, describeError(error));
+        this.onFailure(describeError(error));
+      }
+      throw error;
+    }
   }
 
   stop(immediate: boolean): Promise<void> {
@@ -289,10 +326,13 @@ export class CoLocatedRustWorkerClient {
     try {
       const openId = this.nextRequestId;
       this.nextRequestId += 1;
+      const openPayloadOptions: CoLocatedEngineOpenOptions = this.blobKeyCopy
+        ? { ...this.sanitizedOpenOptions, blobKey: this.blobKeyCopy.slice() }
+        : this.sanitizedOpenOptions;
       await this.sendRequest(worker, {
         id: openId,
         method: "open",
-        options: this.openOptions,
+        options: openPayloadOptions,
       });
       if (!this.isOpeningGeneration(generation)) {
         return;
@@ -341,7 +381,18 @@ export class CoLocatedRustWorkerClient {
 
       this.pending.set(request.id, { reject, resolve, timeoutId });
       try {
-        worker.postMessage(request);
+        const blobKey =
+          request.method === "open" ? request.options.blobKey : undefined;
+        if (
+          blobKey !== undefined &&
+          blobKey.buffer instanceof ArrayBuffer &&
+          blobKey.byteOffset === 0 &&
+          blobKey.byteLength === blobKey.buffer.byteLength
+        ) {
+          worker.postMessage(request, [blobKey.buffer]);
+        } else {
+          worker.postMessage(request);
+        }
       } catch (error: unknown) {
         clearTimeout(timeoutId);
         this.pending.delete(request.id);

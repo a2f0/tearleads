@@ -53,8 +53,10 @@ export function AppRuntimeProvider({
         <LocalKeyringLockProvider>
           <LogProvider diagnostics={hostConfig.diagnostics}>
             <TearleadsProvider>
-              <DatabaseProvider disabled={engineRuntimeMode === "rust-engine"}>
-                <EngineProvider>
+              <EngineProvider>
+                <DatabaseProvider
+                  disabled={engineRuntimeMode === "rust-engine"}
+                >
                   <IdentityProvider>
                     <DiagnosticsIdentityReset />
                     <CryptoSessionProvider>
@@ -98,8 +100,8 @@ export function AppRuntimeProvider({
                       </UserSystemContainersProvider>
                     </CryptoSessionProvider>
                   </IdentityProvider>
-                </EngineProvider>
-              </DatabaseProvider>
+                </DatabaseProvider>
+              </EngineProvider>
             </TearleadsProvider>
           </LogProvider>
         </LocalKeyringLockProvider>

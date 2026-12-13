@@ -28,13 +28,13 @@ import {
  * check always covers every open document in the current domain scope.
  */
 export function useWarnBeforeUnloadWithPendingDocumentWrites(
-  sdk: { readonly domainScope: DomainScope },
+  sdk: { readonly domainScope: DomainScope } | null,
   hasPendingWrites: (
     domainScope: DomainScope,
   ) => boolean = hasPendingLocalDocumentWrites,
 ): void {
   useEffect(() => {
-    if (typeof window === "undefined") {
+    if (typeof window === "undefined" || !sdk) {
       return;
     }
 

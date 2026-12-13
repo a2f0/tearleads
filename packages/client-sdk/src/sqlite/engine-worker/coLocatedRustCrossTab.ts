@@ -27,6 +27,13 @@ export type CoLocatedRustCrossTabMessage =
       readonly epoch: number;
     }
   | {
+      readonly type: "delete-database";
+      readonly requestId: string;
+      readonly senderId: string;
+      readonly scopeKey: string;
+      readonly epoch: number;
+    }
+  | {
       readonly type: "command";
       readonly requestId: string;
       readonly senderId: string;
@@ -79,7 +86,7 @@ export function defaultRustChannelName(
 }
 
 export function defaultRustLockName(
-  openOptions: CoLocatedEngineOpenOptions,
+  openOptions: Pick<CoLocatedEngineOpenOptions, "dbName">,
 ): string {
   // Key the exclusive leader lock by dbName to match SAHPool's per-dbName OPFS
   // directory so two tabs can never contend on the same SQLite handles.
@@ -104,6 +111,15 @@ export function validateRustCoordinatorOpenOptions(
   ) {
     throw new Error(
       'Persistent Rust engine coordinator requires openOptions.runtimePeerSeed when persistence is "opfs-sahpool".',
+    );
+  }
+  if (
+    openOptions.blobKey !== undefined &&
+    (!(openOptions.blobKey instanceof Uint8Array) ||
+      openOptions.blobKey.byteLength !== 32)
+  ) {
+    throw new Error(
+      "Co-located Rust engine coordinator blobKey must be a 32-byte Uint8Array.",
     );
   }
 }
@@ -132,6 +148,15 @@ function isStringArray(value: unknown): value is ReadonlyArray<string> {
   );
 }
 
+function isDeleteDatabaseMessage(data: Record<string, unknown>): boolean {
+  return (
+    typeof prop(data, "requestId") === "string" &&
+    typeof prop(data, "senderId") === "string" &&
+    typeof prop(data, "scopeKey") === "string" &&
+    typeof prop(data, "epoch") === "number"
+  );
+}
+
 function isRustCrossTabMessage(
   data: unknown,
 ): data is CoLocatedRustCrossTabMessage {
@@ -154,6 +179,8 @@ function isRustCrossTabMessage(
         typeof prop(data, "leaderId") === "string" &&
         typeof prop(data, "epoch") === "number"
       );
+    case "delete-database":
+      return isDeleteDatabaseMessage(data);
     case "command": {
       const command = prop(data, "command");
       if (
@@ -209,6 +236,12 @@ export interface CoLocatedRustCrossTabHandlers {
   ) => void;
   readonly onLeaderClosing: (leaderId: string, epoch: number) => void;
   readonly onDatabaseDeleted: (leaderId: string, epoch: number) => void;
+  readonly onDeleteDatabaseRequest: (
+    requestId: string,
+    senderId: string,
+    scopeKey: string,
+    epoch: number,
+  ) => void;
   readonly onForwardedCommand: (
     requestId: string,
     senderId: string,
@@ -230,63 +263,6 @@ interface PendingForwardedCommand {
   readonly resolve: (payload: CoLocatedRustEngineResultPayload) => void;
   readonly reject: (error: Error) => void;
   readonly timeoutId: ReturnType<typeof setTimeout>;
-}
-
-interface QueuedCommand {
-  readonly command: CoLocatedRustEngineCommand;
-  readonly resolve: (payload: CoLocatedRustEngineResultPayload) => void;
-  readonly reject: (error: Error) => void;
-  readonly timeoutId: ReturnType<typeof setTimeout>;
-}
-
-export class CoLocatedRustCommandQueue {
-  private readonly queued: QueuedCommand[] = [];
-
-  constructor(private readonly timeoutMs: number) {}
-
-  enqueue(
-    command: CoLocatedRustEngineCommand,
-  ): Promise<CoLocatedRustEngineResultPayload> {
-    return new Promise<CoLocatedRustEngineResultPayload>((resolve, reject) => {
-      const entry: QueuedCommand = {
-        command,
-        reject,
-        resolve,
-        timeoutId: setTimeout(() => {
-          const idx = this.queued.indexOf(entry);
-          if (idx >= 0) {
-            this.queued.splice(idx, 1);
-          }
-          reject(
-            new Error(
-              `Timed out waiting for Rust engine leader while queuing "${command.method}".`,
-            ),
-          );
-        }, this.timeoutMs),
-      };
-      this.queued.push(entry);
-    });
-  }
-
-  flush(
-    dispatch: (
-      command: CoLocatedRustEngineCommand,
-    ) => Promise<CoLocatedRustEngineResultPayload>,
-  ): void {
-    const items = this.queued.splice(0, this.queued.length);
-    for (const item of items) {
-      clearTimeout(item.timeoutId);
-      void dispatch(item.command).then(item.resolve, item.reject);
-    }
-  }
-
-  failAll(reason: string): void {
-    const items = this.queued.splice(0, this.queued.length);
-    for (const item of items) {
-      clearTimeout(item.timeoutId);
-      item.reject(new Error(reason));
-    }
-  }
 }
 
 export class CoLocatedRustCrossTabChannel {
@@ -354,21 +330,73 @@ export class CoLocatedRustCrossTabChannel {
     });
   }
 
+  forwardDeleteDatabase(
+    scopeKey: string,
+    epoch: number,
+  ): Promise<CoLocatedRustEngineResultPayload> {
+    this.ensureOpen();
+    const requestId = `${this.tabId}:${this.nextForwardId}`;
+    this.nextForwardId += 1;
+    return new Promise<CoLocatedRustEngineResultPayload>((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        this.forwarded.delete(requestId);
+        reject(
+          new Error(
+            `Forwarded Rust engine deleteDatabase timed out after ${this.commandTimeoutMs}ms.`,
+          ),
+        );
+      }, this.commandTimeoutMs);
+      this.forwarded.set(requestId, { reject, resolve, timeoutId });
+      this.post({
+        epoch,
+        requestId,
+        scopeKey,
+        senderId: this.tabId,
+        type: "delete-database",
+      });
+    });
+  }
+
+  postReply(
+    requestId: string,
+    targetId: string,
+    result:
+      | {
+          readonly ok: true;
+          readonly payload: CoLocatedRustEngineResultPayload;
+        }
+      | { readonly ok: false; readonly error: string },
+  ): void {
+    if (result.ok) {
+      this.post({
+        ok: true,
+        payload: result.payload,
+        requestId,
+        targetId,
+        type: "reply",
+      });
+    } else {
+      this.post({
+        error: result.error,
+        ok: false,
+        requestId,
+        targetId,
+        type: "reply",
+      });
+    }
+  }
+
   reply(
     requestId: string,
     targetId: string,
     execution: Promise<CoLocatedRustEngineResultPayload>,
   ): void {
     void execution.then(
-      (payload) =>
-        this.post({ ok: true, payload, requestId, targetId, type: "reply" }),
+      (payload) => this.postReply(requestId, targetId, { ok: true, payload }),
       (error: unknown) =>
-        this.post({
+        this.postReply(requestId, targetId, {
           error: describeRustCoordinatorError(error),
           ok: false,
-          requestId,
-          targetId,
-          type: "reply",
         }),
     );
   }
@@ -412,6 +440,14 @@ export class CoLocatedRustCrossTabChannel {
         return;
       case "database-deleted":
         this.handlers.onDatabaseDeleted(message.leaderId, message.epoch);
+        return;
+      case "delete-database":
+        this.handlers.onDeleteDatabaseRequest(
+          message.requestId,
+          message.senderId,
+          message.scopeKey,
+          message.epoch,
+        );
         return;
       case "command":
         this.handlers.onForwardedCommand(

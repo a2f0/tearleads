@@ -1,10 +1,12 @@
 import {
-  createEngineClient,
-  createWorkerEngineTransport,
+  createBrowserRustEngineClient,
   type EngineClient,
 } from "@tearleads/client-sdk";
-import { createBrowserRustEngineCoordinator } from "@tearleads/client-sdk/sqlite";
-import type { CreateEngineClientOptions } from "app/host/AppHostConfig";
+import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
+import type {
+  CreateEngineClientOptions,
+  DeleteEngineDatabaseOptions,
+} from "app/host/AppHostConfig";
 
 /**
  * Opens the browser `/engine-worker.js` Rust engine client. Kept in a relative
@@ -15,21 +17,15 @@ import type { CreateEngineClientOptions } from "app/host/AppHostConfig";
 export async function createWebEngineClient(
   options: CreateEngineClientOptions,
 ): Promise<EngineClient> {
-  const coordinator = createBrowserRustEngineCoordinator({
-    openOptions: {
-      cipher: "chacha20",
-      dbName: options.dbName,
-      key: options.key,
-      persistence: options.persistence,
-      ...(options.runtimePeerSeed !== undefined
-        ? { runtimePeerSeed: options.runtimePeerSeed }
-        : {}),
-      scopeKey: options.scopeKey,
-    },
-  });
-  return createEngineClient(
-    createWorkerEngineTransport(coordinator, {
-      closeCoordinatorOnClose: true,
-    }),
-  );
+  return createBrowserRustEngineClient(options);
+}
+
+/**
+ * Deletes an unopened browser Rust engine database and its OPFS dual-pack blob
+ * directory via a short-lived `/engine-worker.js` worker.
+ */
+export function deleteWebEngineDatabase(
+  options: DeleteEngineDatabaseOptions,
+): Promise<void> {
+  return deleteBrowserRustEngineDatabase(options);
 }

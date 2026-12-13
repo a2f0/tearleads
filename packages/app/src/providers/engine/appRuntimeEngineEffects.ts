@@ -1,11 +1,27 @@
-import type { EngineClient } from "@tearleads/client-sdk";
-import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
+import {
+  DOCUMENTS_APP_KIND,
+  type EngineClient,
+  getRuntimePeerSeed,
+} from "@tearleads/client-sdk";
+import {
+  type DatabasePersistenceMode,
+  type SQLiteRuntime,
+  type WipeOpfsStorageResult,
+  wipeOpfsStorage,
+} from "@tearleads/client-sdk/sqlite";
 import type { MutableRefObject } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
+import {
+  clearWorkerStorageWipePending,
+  isWorkerStorageWipePending,
+} from "../device-reset/deviceReset";
 import type { AppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
 import type { AppRuntimeEvent } from "./appRuntimeMachine";
 import type { EngineHostContextValue } from "./EngineProvider";
+import { scopeKeyForIdentity } from "./engineProviderTeardown";
+
+const STORAGE_WIPE_ROUNDTRIP_TIMEOUT_MS = 15_000;
 
 export type AsyncRuntimeStep = (
   client: EngineClient,
@@ -14,22 +30,100 @@ export type AsyncRuntimeStep = (
 
 export interface BridgeDynamicRefs {
   readonly bootstrapSystem: MutableRefObject<AsyncRuntimeStep | undefined>;
+  readonly clearNativeCache: MutableRefObject<
+    (() => Promise<void>) | undefined
+  >;
+  readonly createSQLiteRuntime: MutableRefObject<
+    (() => SQLiteRuntime) | undefined
+  >;
   readonly engineHost: MutableRefObject<EngineHostContextValue | null>;
   readonly keyResolver: MutableRefObject<AppRuntimeEngineKeyResolver>;
   readonly localIdentityNamespace: MutableRefObject<string | null>;
+  readonly log: MutableRefObject<((message: string) => void) | undefined>;
   readonly logError: MutableRefObject<
     (message: string | Error, cause?: unknown) => void
   >;
+  readonly peerSeedOwner: object;
   readonly persistence: MutableRefObject<DatabasePersistenceMode>;
   readonly restoreSession: MutableRefObject<AsyncRuntimeStep | undefined>;
   readonly signingFingerprint: MutableRefObject<string | null>;
+  readonly wipeOpfs: MutableRefObject<
+    (() => Promise<WipeOpfsStorageResult>) | undefined
+  >;
 }
 
-function scopeKeyForIdentity(
-  namespace: string | null,
-  signingFingerprint: string,
-): string {
-  return namespace ? `${namespace}:${signingFingerprint}` : signingFingerprint;
+function peerSeedScopeForNamespace(namespace: string | null): string {
+  return namespace ? `${DOCUMENTS_APP_KIND}:${namespace}` : DOCUMENTS_APP_KIND;
+}
+
+async function runWorkerStorageWipeWithTimeout(
+  runtime: SQLiteRuntime,
+): Promise<void> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      runtime.client.wipeStorage(),
+      new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(
+            new Error(
+              `Rust engine device reset storage wipe timed out after ${STORAGE_WIPE_ROUNDTRIP_TIMEOUT_MS}ms.`,
+            ),
+          );
+        }, STORAGE_WIPE_ROUNDTRIP_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function finishRustEngineDeviceResetStorageWipe(
+  refs: BridgeDynamicRefs,
+  persistence: DatabasePersistenceMode,
+): Promise<void> {
+  const wipeOpfs = refs.wipeOpfs.current ?? wipeOpfsStorage;
+  const clearNativeCache = refs.clearNativeCache.current;
+  if (clearNativeCache) {
+    // Native desktop (Electrobun) and mobile (Capacitor) hosts store SQLite,
+    // blobs, and Rust engine vaults outside WebView OPFS. Always wipe the
+    // native storage backend first and only clear the pending flag after both
+    // native storage and any stray WebView OPFS state have been wiped.
+    await clearNativeCache();
+    try {
+      await wipeOpfs();
+    } catch {
+      // Best-effort cleanup of any stray WebView OPFS files on native hosts.
+    }
+    clearWorkerStorageWipePending();
+    refs.log.current?.("Wiped storage for the device reset");
+    return;
+  }
+  const opfsResult = await wipeOpfs();
+  if (opfsResult === "wiped") {
+    clearWorkerStorageWipePending();
+    refs.log.current?.("Wiped storage for the device reset");
+    return;
+  }
+  if (persistence === "memory") {
+    clearWorkerStorageWipePending();
+    return;
+  }
+  const runtimeFactory = refs.createSQLiteRuntime.current;
+  if (runtimeFactory) {
+    const runtime = runtimeFactory();
+    try {
+      await runWorkerStorageWipeWithTimeout(runtime);
+    } finally {
+      runtime.terminateNow();
+    }
+    clearWorkerStorageWipePending();
+    refs.log.current?.("Wiped storage for the device reset");
+    return;
+  }
+  throw new Error(
+    "Unable to wipe worker storage for the pending device reset.",
+  );
 }
 
 async function openEngineForGeneration(params: {
@@ -42,13 +136,24 @@ async function openEngineForGeneration(params: {
 }): Promise<void> {
   const { dispatch, fingerprint, generation, host, isCurrent, refs } = params;
   const dbName = sqliteDbNameForSigningFingerprint(fingerprint);
-  const scopeKey = scopeKeyForIdentity(
-    refs.localIdentityNamespace.current,
-    fingerprint,
-  );
+  const namespace = refs.localIdentityNamespace.current;
+  const scopeKey = scopeKeyForIdentity(namespace, fingerprint);
   const activePersistence = refs.persistence.current;
   let blobKey: Uint8Array | null = null;
   try {
+    if (isWorkerStorageWipePending()) {
+      await finishRustEngineDeviceResetStorageWipe(refs, activePersistence);
+      if (!isCurrent()) {
+        return;
+      }
+    }
+    const runtimePeerSeed = await getRuntimePeerSeed(
+      peerSeedScopeForNamespace(namespace),
+      refs.peerSeedOwner,
+    );
+    if (!isCurrent()) {
+      return;
+    }
     const keys = await refs.keyResolver.current.resolve({
       persistence: activePersistence,
       scopeKey,
@@ -62,6 +167,7 @@ async function openEngineForGeneration(params: {
       dbName,
       key: keys.key,
       persistence: activePersistence,
+      runtimePeerSeed,
       scopeKey,
     });
     if (isCurrent()) {

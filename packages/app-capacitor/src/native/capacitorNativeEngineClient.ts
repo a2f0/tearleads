@@ -1,12 +1,21 @@
 import {
+  createBrowserRustEngineClient,
   createEngineClient,
   createRemoteEngineTransport,
   deriveRemoteEngineBlobKey,
   type EngineClient,
 } from "@tearleads/client-sdk";
+import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { CreateEngineClientOptions } from "app/host/AppHostConfig";
+import type {
+  CreateEngineClientOptions,
+  DeleteEngineDatabaseOptions,
+} from "app/host/AppHostConfig";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
+
+// Root-absolute worker URL matching CAPACITOR_SQLITE_WORKER_URL so nested
+// routes inside Capacitor WebViews resolve `/engine-worker.js` cleanly.
+const CAPACITOR_ENGINE_WORKER_URL = "/engine-worker.js";
 
 function parseEngineRpcResponse(rawJson: string): {
   readonly message?: string;
@@ -35,16 +44,20 @@ function parseEngineRpcResponse(rawJson: string): {
   };
 }
 
-/**
- * Opens a reactive {@link EngineClient} backed by Capacitor's native
- * `TearleadsEngine.engineRpc` bridge (Android JNI + iOS Swift C-ABI over
- * `libtearleads_native` ABI v4).
- */
-export async function createCapacitorNativeEngineClient(
+async function openCapacitorNativeConnection(
   plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
-  options: CreateEngineClientOptions,
-): Promise<EngineClient> {
-  const connectionId = crypto.randomUUID();
+  connectionId: string,
+  options: Pick<
+    CreateEngineClientOptions,
+    | "blobKey"
+    | "blobNamespace"
+    | "dbName"
+    | "key"
+    | "persistence"
+    | "runtimePeerSeed"
+    | "scopeKey"
+  >,
+): Promise<void> {
   let blobKeyBytes: Uint8Array | null = null;
   try {
     let blobKeyBase64: string | undefined;
@@ -86,6 +99,38 @@ export async function createCapacitorNativeEngineClient(
   } finally {
     blobKeyBytes?.fill(0);
   }
+}
+
+async function runCapacitorEngineDelete(
+  plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
+  connectionId: string,
+  dbName?: string,
+): Promise<void> {
+  const result = await plugin.engineRpc({
+    connectionId,
+    method: "delete",
+    ...(dbName !== undefined ? { paramsJson: JSON.stringify({ dbName }) } : {}),
+  });
+  const parsed = parseEngineRpcResponse(result.responseJson);
+  if (!parsed.ok) {
+    throw new Error(
+      parsed.message ??
+        "Failed to delete Capacitor native Rust engine database.",
+    );
+  }
+}
+
+/**
+ * Opens a reactive {@link EngineClient} backed by Capacitor's native
+ * `TearleadsEngine.engineRpc` bridge (Android JNI + iOS Swift C-ABI over
+ * `libtearleads_native` ABI v4).
+ */
+export async function createCapacitorNativeEngineClient(
+  plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
+  options: CreateEngineClientOptions,
+): Promise<EngineClient> {
+  const connectionId = crypto.randomUUID();
+  await openCapacitorNativeConnection(plugin, connectionId, options);
 
   const transport = createRemoteEngineTransport(
     {
@@ -109,9 +154,47 @@ export async function createCapacitorNativeEngineClient(
     },
     {
       closeChannelOnClose: true,
+      deleteDatabase: () => runCapacitorEngineDelete(plugin, connectionId),
       runtimePeerSeed: options.runtimePeerSeed,
       syncNetwork: {},
     },
   );
   return createEngineClient(transport);
+}
+
+/**
+ * Deletes an unopened persistent Capacitor native Rust engine database and its
+ * encrypted blob directory by `dbName` without requiring the SQLite cipher key
+ * (handled by iOS/Android `TearleadsNativeEngineManager.handleDelete`, which
+ * refuses while any active connection holds the vault open).
+ */
+export async function deleteCapacitorNativeEngineDatabase(
+  plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
+  options: DeleteEngineDatabaseOptions,
+): Promise<void> {
+  if (options.persistence === "memory") return;
+  await runCapacitorEngineDelete(plugin, crypto.randomUUID(), options.dbName);
+}
+
+/**
+ * Browser / non-native WebView fallback opening `/engine-worker.js` when
+ * Capacitor runs in the dev shell or legacy WebView storage mode.
+ */
+export async function createCapacitorWebEngineClient(
+  options: CreateEngineClientOptions,
+): Promise<EngineClient> {
+  return createBrowserRustEngineClient({
+    ...options,
+    workerUrl: CAPACITOR_ENGINE_WORKER_URL,
+  });
+}
+
+/** Browser / non-native WebView unopened database delete fallback. */
+export function deleteCapacitorWebEngineDatabase(
+  options: DeleteEngineDatabaseOptions,
+): Promise<void> {
+  return deleteBrowserRustEngineDatabase({
+    ...options,
+    workerUrl: CAPACITOR_ENGINE_WORKER_URL,
+  });
 }

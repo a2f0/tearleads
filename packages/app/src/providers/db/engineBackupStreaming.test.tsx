@@ -1,0 +1,291 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  type BackupProgress,
+  createBlobByteSource,
+  createMemoryBlobStore,
+  type EngineClient,
+  type EngineClientCommand,
+  type EngineClientCommandResult,
+} from "@tearleads/client-sdk";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import { AppRuntimeProvider } from "../AppRuntimeProvider";
+import { useIdentity } from "../identity/IdentityProvider";
+import { ENGINE_BACKUP_STREAM_CHUNK_BYTES } from "./engineBackupStreaming";
+import { useLocalBackupOperations } from "./useLocalBackupOperations";
+
+afterEach(cleanup);
+
+function makeStreamingBackupClient(options?: {
+  readonly failOnAppendChunkIndex?: number;
+  readonly failOnReadChunkIndex?: number;
+}): {
+  readonly client: EngineClient;
+  readonly commands: EngineClientCommand[];
+  readonly restoredChunks: Uint8Array[];
+} {
+  const commands: EngineClientCommand[] = [];
+  const restoredChunks: Uint8Array[] = [];
+  const exportChunks = [
+    new Uint8Array([0x54, 0x42, 0x55, 0x31]),
+    new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]),
+  ];
+  const totalExportBytes = exportChunks.reduce(
+    (sum, chunk) => sum + chunk.byteLength,
+    0,
+  );
+
+  const { client } = createFakeEngineClient({
+    async dispatch(command): Promise<EngineClientCommandResult> {
+      commands.push(command);
+      switch (command.method) {
+        case "migrateSchema":
+          return {
+            kind: "migrated",
+            result: { schemaVersion: 25, tableCount: 74 },
+          };
+        case "beginBackupExport":
+          return {
+            kind: "backupExportStarted",
+            result: {
+              blobBytes: 42,
+              blobCount: 2,
+              chunkCount: exportChunks.length,
+              chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+              fileName: "tearleads-backup.tbu",
+              rowCount: 11,
+              sessionId: "exp-1",
+              tableCount: 4,
+              totalBytes: totalExportBytes,
+            },
+          };
+        case "readBackupExportChunk": {
+          const idx = command.chunkIndex ?? 0;
+          if (options?.failOnReadChunkIndex === idx) {
+            throw new Error("export chunk read boom");
+          }
+          const bytes = exportChunks[idx] ?? new Uint8Array();
+          const bytesRead = exportChunks
+            .slice(0, idx + 1)
+            .reduce((sum, c) => sum + c.byteLength, 0);
+          return {
+            kind: "backupExportChunk",
+            result: {
+              byteLength: bytes.byteLength,
+              bytes,
+              bytesRead,
+              chunkIndex: idx,
+              done: idx >= exportChunks.length - 1,
+              sessionId: command.sessionId,
+              totalBytes: totalExportBytes,
+            },
+          };
+        }
+        case "finishBackupExport":
+          return {
+            kind: "backupExportFinished",
+            result: {
+              bytesRead: totalExportBytes,
+              completed: true,
+              fileName: "tearleads-backup.tbu",
+              sessionId: command.sessionId,
+              totalBytes: totalExportBytes,
+            },
+          };
+        case "beginBackupRestore":
+          return {
+            kind: "backupRestoreStarted",
+            result: { sessionId: "res-1" },
+          };
+        case "appendBackupRestoreChunk": {
+          const idx = command.chunkIndex ?? 0;
+          if (options?.failOnAppendChunkIndex === idx) {
+            throw new Error("restore chunk append boom");
+          }
+          restoredChunks.push(command.bytes.slice());
+          const totalBytesReceived = restoredChunks.reduce(
+            (sum, c) => sum + c.byteLength,
+            0,
+          );
+          return {
+            kind: "backupRestoreChunkAppended",
+            result: {
+              byteLength: command.bytes.byteLength,
+              chunkIndex: idx,
+              sessionId: command.sessionId,
+              totalBytesReceived,
+            },
+          };
+        }
+        case "finishBackupRestore":
+          return {
+            kind: "backupRestored",
+            result: {
+              rebuiltFtsTables: 2,
+              restoredBlobCount: 3,
+              rowCount: 15,
+              signingFingerprint: "fp-restored",
+              tableCount: 5,
+            },
+          };
+        case "abortBackupSession":
+          return {
+            kind: "backupSessionAborted",
+            result: { aborted: true, sessionId: command.sessionId },
+          };
+        default:
+          throw new Error(`unexpected command: ${command.method}`);
+      }
+    },
+  });
+
+  return { client, commands, restoredChunks };
+}
+
+async function renderBackupHarness(
+  fake: ReturnType<typeof makeStreamingBackupClient>,
+  apiBaseUrl: string,
+) {
+  const captured: {
+    backup: ReturnType<typeof useLocalBackupOperations> | null;
+    generateKey: (() => Promise<boolean>) | null;
+  } = { backup: null, generateKey: null };
+
+  function Probe() {
+    captured.backup = useLocalBackupOperations();
+    captured.generateKey = useIdentity().generateKey;
+    return null;
+  }
+
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl,
+    createBlobStore: () => createMemoryBlobStore(),
+    createEngineClient: async () => fake.client,
+    disableLocalIdentityPersistence: true,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
+    wsUrl: apiBaseUrl.replace(/^http/, "ws"),
+  });
+
+  const view = render(
+    <AppRuntimeProvider
+      autoProvisionEnabled={false}
+      engineRuntimeMode="rust-engine"
+      hostConfig={hostConfig}
+    >
+      <Probe />
+    </AppRuntimeProvider>,
+  );
+
+  await act(async () => {
+    await captured.generateKey?.();
+  });
+  await waitFor(() => {
+    expect(fake.commands.some((c) => c.method === "migrateSchema")).toBe(true);
+  });
+  const backup = captured.backup;
+  expect(backup).not.toBeNull();
+  return { backup, view };
+}
+
+test("useLocalBackupOperations streams export and multi-chunk restore through EngineClient in rust-engine mode", async () => {
+  const fake = makeStreamingBackupClient();
+  const { backup, view } = await renderBackupHarness(
+    fake,
+    "https://api.tearleads.com/v1",
+  );
+  if (!backup) return;
+
+  // Unencrypted streaming export passes allowUnencrypted: true and reassembles chunks.
+  const exportProgress: BackupProgress[] = [];
+  const exported = await backup.exportLocalBackup({
+    onProgress: (p) => exportProgress.push(p),
+  });
+  expect(exported.fileName).toBe("tearleads-backup.tbu");
+  expect(exported.bytes).toEqual(
+    new Uint8Array([0x54, 0x42, 0x55, 0x31, 0x10, 0x20, 0x30, 0x40, 0x50]),
+  );
+  expect(exported.summary).toEqual({
+    blobBytes: 42,
+    blobCount: 2,
+    missingBlobCount: 0,
+    rowCount: 11,
+    tableCount: 4,
+  });
+  const beginExport = fake.commands.find(
+    (c) => c.method === "beginBackupExport",
+  );
+  expect(beginExport?.method).toBe("beginBackupExport");
+  if (beginExport?.method === "beginBackupExport") {
+    expect(beginExport.options.allowUnencrypted).toBe(true);
+    expect(beginExport.options.password).toBeUndefined();
+  }
+  expect(exportProgress.length).toBeGreaterThanOrEqual(2);
+
+  // Encrypted multi-chunk streaming restore splits source > 256 KiB and passes canonical trustDomain.
+  const payload = new Uint8Array(ENGINE_BACKUP_STREAM_CHUNK_BYTES + 128);
+  payload.fill(0x7c);
+  const summary = await backup.restoreLocalBackup({
+    password: "passphrase-123",
+    source: createBlobByteSource(payload),
+  });
+  expect(summary).toEqual({
+    blobBytes: 0,
+    blobCount: 3,
+    missingBlobCount: 0,
+    rowCount: 15,
+    tableCount: 5,
+  });
+  expect(fake.restoredChunks).toHaveLength(2);
+  expect(fake.restoredChunks[0]?.byteLength).toBe(
+    ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+  );
+  expect(fake.restoredChunks[1]?.byteLength).toBe(128);
+  const beginRestore = fake.commands.find(
+    (c) => c.method === "beginBackupRestore",
+  );
+  if (beginRestore?.method === "beginBackupRestore") {
+    expect(beginRestore.options).toEqual({
+      password: "passphrase-123",
+      totalBytes: payload.byteLength,
+      trustDomain: "https://api.tearleads.com",
+    });
+  }
+
+  view.unmount();
+});
+
+test("useLocalBackupOperations calls abortBackupSession when streaming export or restore fails mid-stream", async () => {
+  const fake = makeStreamingBackupClient({
+    failOnAppendChunkIndex: 0,
+    failOnReadChunkIndex: 1,
+  });
+  const { backup, view } = await renderBackupHarness(
+    fake,
+    "http://localhost:3001",
+  );
+  if (!backup) return;
+
+  await expect(
+    backup.exportLocalBackup({ password: "secret" }),
+  ).rejects.toThrow("export chunk read boom");
+  expect(fake.commands.at(-1)).toEqual({
+    method: "abortBackupSession",
+    sessionId: "exp-1",
+  });
+
+  await expect(
+    backup.restoreLocalBackup({
+      source: createBlobByteSource(new Uint8Array([1, 2, 3, 4])),
+    }),
+  ).rejects.toThrow("restore chunk append boom");
+  expect(fake.commands.at(-1)).toEqual({
+    method: "abortBackupSession",
+    sessionId: "res-1",
+  });
+
+  view.unmount();
+});

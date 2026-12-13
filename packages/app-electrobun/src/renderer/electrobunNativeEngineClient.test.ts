@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { ELECTROBUN_NATIVE_ENGINE_PATH } from "../nativeBridgeProtocol";
-import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
+import {
+  createElectrobunNativeEngineClient,
+  deleteElectrobunNativeEngineDatabase,
+} from "./electrobunNativeEngineClient";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 function makeStubBridge(
@@ -112,5 +115,48 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(res.kind).toBe("version");
     await client.close();
     expect(seenMethods).toEqual(["open", "call", "close"]);
+  });
+
+  test("routes client.deleteDatabase() and deleteElectrobunNativeEngineDatabase() through /__electrobun/native/engine", async () => {
+    const calls: Array<{
+      readonly connectionId: unknown;
+      readonly method: unknown;
+      readonly params: unknown;
+    }> = [];
+    const bridge = makeStubBridge(async (path, payload) => {
+      expect(path).toBe(ELECTROBUN_NATIVE_ENGINE_PATH);
+      if (typeof payload === "object" && payload !== null) {
+        calls.push({
+          connectionId: Reflect.get(payload, "connectionId"),
+          method: Reflect.get(payload, "method"),
+          params: Reflect.get(payload, "params"),
+        });
+      }
+      return { ok: true };
+    });
+
+    const client = await createElectrobunNativeEngineClient(bridge, {
+      dbName: "active-db",
+      key: "active-key",
+      persistence: "memory",
+      scopeKey: "scope-active",
+    });
+    expect(client.deleteDatabase).toBeFunction();
+    await client.deleteDatabase?.();
+
+    await deleteElectrobunNativeEngineDatabase(bridge, {
+      dbName: "/app-identity-other.db",
+      persistence: "opfs-sahpool",
+      scopeKey: "scope-other",
+    });
+
+    expect(calls.map((c) => c.method)).toEqual([
+      "open",
+      "close",
+      "delete",
+      "delete",
+    ]);
+    expect(calls[2]?.connectionId).toBe(calls[0]?.connectionId);
+    expect(calls[3]?.params).toEqual({ dbName: "/app-identity-other.db" });
   });
 });

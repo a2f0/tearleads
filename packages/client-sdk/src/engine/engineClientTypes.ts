@@ -62,6 +62,7 @@ export interface EngineTransport {
   deleteDatabase?(): Promise<void>;
   isClosed?(): boolean;
   close?(): Promise<void> | void;
+  terminateNow?(): void;
 }
 
 /**
@@ -88,4 +89,5 @@ export interface EngineClient {
   onSyncError(listener: (message: string) => void): () => void;
   deleteDatabase?(): Promise<void>;
   close(): Promise<void>;
+  terminateNow?(): void;
 }
