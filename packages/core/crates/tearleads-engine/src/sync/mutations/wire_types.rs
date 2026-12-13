@@ -298,7 +298,7 @@ pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
             ..
         } => matches!(
             c.as_str(),
-            "document_not_found" | "not_found" | "document_purged" | "document_already_purged"
+            "document_not_found" | "document_purged" | "document_already_purged"
         ),
         SyncError::HttpStatus {
             status: 409 | 410,
@@ -310,9 +310,9 @@ pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
 }
 
 /// Returns `true` when `err` explicitly reports that a container targeted by
-/// unlink or delete is already absent on the server. Bare `404` responses
-/// without a server error `code` are NOT matched so an ambiguous 404 never
-/// writes a permanent maximal delete tombstone.
+/// unlink or delete is already absent on the server. Bare `404` or generic
+/// `"not_found"` responses are NOT matched so an ambiguous or ancestor 404
+/// never tears down local state.
 #[must_use]
 pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
     matches!(
@@ -321,6 +321,6 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
             status: 404,
             code: Some(c),
             ..
-        } if matches!(c.as_str(), "container_not_found" | "not_found")
+        } if c == "container_not_found"
     )
 }

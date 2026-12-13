@@ -27,7 +27,7 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
-const MAX_INTENT_SCAN: usize = 64;
+const MAX_INTENT_SCAN: usize = 4_096;
 
 pub(crate) enum SelectedIntent {
     Run(Box<LocalIntentRecord>),

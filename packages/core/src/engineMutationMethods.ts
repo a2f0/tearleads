@@ -47,7 +47,7 @@ function buildMutationMethods<Async extends boolean>(
     params: P,
   ): Record<string, unknown> => ({
     ...params,
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
   });
 
   return {

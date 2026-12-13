@@ -188,6 +188,26 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
     let mut storage = HostStoragePort::new(host);
+    let placement_subject: Option<String> = match document_id {
+        Some(did) => Some(did.to_owned()),
+        None => match local_id {
+            Some(lid) => {
+                tearleads_client::repos::documents::get_document(&mut storage, "documents", lid)
+                    .map_err(|e| ("repo_error", e.to_string()))?
+                    .and_then(|d| d.document_id)
+            }
+            None => None,
+        },
+    };
+    if let Some(ref did) = placement_subject {
+        crate::commands_container_mutations::ensure_intent_not_in_flight(
+            state,
+            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
+            did,
+            "document_relink_in_flight",
+            "relink",
+        )?;
+    }
     let mut rng = HostRng::new(host);
     let res = relink_document(
         &mut storage,

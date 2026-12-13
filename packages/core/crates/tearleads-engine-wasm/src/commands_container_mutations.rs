@@ -304,6 +304,13 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
         "container_create_in_flight",
         "move",
     )?;
+    ensure_intent_not_in_flight(
+        state,
+        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        container_id,
+        "container_move_in_flight",
+        "move",
+    )?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);

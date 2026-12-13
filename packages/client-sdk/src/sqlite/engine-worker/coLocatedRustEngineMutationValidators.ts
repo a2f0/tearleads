@@ -121,11 +121,12 @@ function isValidRestoreContent(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
   if (typeof prop(value, "text") !== "string") return false;
   const fields = prop(value, "structuredFields");
+  const icon = prop(value, "icon");
   return (
     (fields === undefined || isStringMap(fields)) &&
     isValidRestoreRows(prop(value, "rows")) &&
     isValidRestoreAttachments(prop(value, "attachments")) &&
-    isOptNullableStr(prop(value, "icon"))
+    (icon === undefined || icon === null || typeof icon === "string")
   );
 }
 

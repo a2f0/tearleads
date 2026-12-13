@@ -320,6 +320,63 @@ fn cancel_container_move_refuses_while_move_intent_replay_is_in_flight() {
     );
     assert_eq!(cancel_busy["ok"], false);
     assert_eq!(cancel_busy["code"], "container_move_in_flight");
+
+    let move_back_busy = call_state(
+        &host,
+        &mut state,
+        "moveContainer",
+        &json!({ "containerId": folder, "targetParentId": src }),
+    );
+    assert_eq!(move_back_busy["ok"], false);
+    assert_eq!(move_back_busy["code"], "container_move_in_flight");
+}
+
+#[test]
+fn relink_document_refuses_while_placement_intent_replay_is_in_flight() {
+    use crate::tests_intent_replay_extra::upsert_synced_ctr;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+    use crate::tests_live_sync_fixtures::find_http_effect;
+    use crate::tests_mutations::ROOT_ID;
+
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    let src = "20000000-0000-4000-8000-000000000094";
+    let dst = "20000000-0000-4000-8000-000000000095";
+    let doc_id = "30000000-0000-4000-8000-000000000096";
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, src, Some(ROOT_ID), "Src", None);
+    upsert_synced_ctr(&host, &mut state, dst, Some(ROOT_ID), "Dst", None);
+    let saved_sync = state.sync.take();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "doc-relink-busy", "documentId": doc_id,
+            "containerId": src, "organizationId": ORG_ID,
+            "runtimePeerSeed": RUNTIME_SEED, "text": "hello",
+        }),
+    );
+    state.sync = saved_sync;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-relink-busy", "addContainerIds": [dst] }),
+    );
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone();
+    assert!(
+        find_http_effect(&step).is_some(),
+        "expected in-flight document.placement replay"
+    );
+
+    let relink_busy = call_state(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-relink-busy", "removeContainerIds": [dst] }),
+    );
+    assert_eq!(relink_busy["ok"], false);
+    assert_eq!(relink_busy["code"], "document_relink_in_flight");
 }
 
 #[test]
