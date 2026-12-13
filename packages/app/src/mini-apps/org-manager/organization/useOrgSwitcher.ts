@@ -4,8 +4,8 @@ import type {
   SessionContext,
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type {
@@ -46,7 +46,7 @@ export function useOrgSwitcher({
   scopeKey: DomainScope;
 }): OrgSwitcherState {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const organizationIndexRefreshKey = useOrganizationIndexRefreshKey({
     scopeKey,

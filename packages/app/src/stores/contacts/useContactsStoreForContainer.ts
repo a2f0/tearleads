@@ -7,7 +7,7 @@ import type {
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo, useRef } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
@@ -158,7 +158,7 @@ function useContactsStore(
   runtimeRef: { readonly current: ContactsRuntime },
 ): ContactsStore {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const engineClientRef = useRef<EngineClient | null>(engineClient);
   engineClientRef.current = engineClient;
   return useMemo(

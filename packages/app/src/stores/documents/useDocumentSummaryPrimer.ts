@@ -1,6 +1,6 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -13,7 +13,7 @@ export function useDocumentSummaryPrimer(): (
 ) => void {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { execSql } = runtime.infra;
   const { domainScope } = runtime.state;
   const { organizationId, userId } = runtime.auth;

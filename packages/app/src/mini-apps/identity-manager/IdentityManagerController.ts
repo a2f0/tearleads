@@ -17,12 +17,12 @@ import {
   useCryptoSession,
 } from "../../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import {
   listEngineSessions,
   logoutRemoteViaEngine,
   revokeEngineSession,
 } from "../../providers/engine/engineAuthActions";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type IdentityContextValue,
   useIdentity,
@@ -411,7 +411,7 @@ function useSessionRefreshMenuItem(
 
 export function useIdentityManager() {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const session = useCryptoSession();
   const identity = useIdentity();
   const localKeyringLock = useLocalKeyringLock();

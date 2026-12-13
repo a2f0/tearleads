@@ -2,8 +2,8 @@ import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectCheckout as useDirectCheckoutCapability } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { loadEngineStripeCheckoutOptions } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -340,7 +340,7 @@ export function useDirectCheckoutFlow(input: {
 }): DirectCheckoutState {
   const capability = useDirectCheckoutCapability();
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { machine, state } = useCheckoutMachine();
   const available = capability.isAvailable;

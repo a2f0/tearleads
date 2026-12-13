@@ -1,6 +1,6 @@
 import { useCallback } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { listEnginePendingBlobDeletions } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { PendingBlobDeletionView } from "../../shared/pending-deletion/PendingBlobDeletionView";
 
@@ -10,7 +10,7 @@ export function OrganizationPendingBlobDeletion({
   organizationId: string;
 }) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const request = useCallback(
     (cursor: string | null) => {
       const query = {

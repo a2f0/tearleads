@@ -215,8 +215,8 @@ export function applyAuthenticatedEngineSession(
     isAuthenticated: true,
     isRoot,
     organizationId:
-      previous.organizationId ??
       organizationId ??
+      previous.organizationId ??
       previous.defaultOrganizationId,
     pendingInitialSignIn: false,
     ...(twoFactorDeviceToken !== null ? { twoFactorDeviceToken } : {}),

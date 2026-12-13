@@ -1,7 +1,7 @@
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
 import { useMemo } from "react";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { createEngineDocumentQueries } from "../engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads } from "./TearleadsProvider";
 
 interface DomainDocumentQueriesRuntimeState {
@@ -18,7 +18,7 @@ export function useDomainDocumentQueries(
   appData: DomainDocumentQueriesRuntimeState,
 ): ContainerDocumentQueries {
   const { containerContents } = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
 
   return useMemo(() => {
     const legacyQueries = containerContents.documentQueries();

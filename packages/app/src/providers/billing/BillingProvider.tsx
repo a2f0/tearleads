@@ -19,11 +19,11 @@ import {
   useState,
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import {
   loadEngineBilling,
   startEngineTrial,
 } from "../engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { BILLING_LABELS } from "./billingLabels";
@@ -395,7 +395,7 @@ export function syncBillingBlockAppliesToOrganization(
  */
 export function BillingProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { isAuthenticated, organizationId } = useCryptoSession();
   const activeOrganizationId = isAuthenticated ? organizationId : null;

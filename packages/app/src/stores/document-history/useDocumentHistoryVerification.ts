@@ -3,8 +3,8 @@ import type {
   DocumentHistoryVerification,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
@@ -82,7 +82,7 @@ export function useDocumentHistoryVerification(
 ): DocumentHistoryVerificationControls {
   const tearleads = useTearleads();
   const { documents } = tearleads;
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { beginRun, send, state } = useVerificationMachine();
 
   useEffect(

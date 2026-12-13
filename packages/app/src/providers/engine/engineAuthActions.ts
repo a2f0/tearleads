@@ -232,32 +232,43 @@ export async function logoutRemoteViaEngine(
   onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
   timeoutMs = 5_000,
 ): Promise<boolean> {
-  const signingFingerprint = tearleads.identity.signingFingerprint;
-  let stillActive = true;
-  const current = () =>
-    stillActive && tearleads.identity.signingFingerprint === signingFingerprint;
-  let remoteSucceeded = false;
-  // Bound wall-clock logout wait *before* entering the per-client workflow
-  // queue so a slow or hung head-of-line request (30s default timeout) never
-  // traps the user signed in locally.
-  const controller = new AbortController();
-  const wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
+  const hadAuthToken = Boolean(tearleads.session.authToken);
+  let remoteSucceeded = !hadAuthToken;
+  let wallClockTimer: ReturnType<typeof setTimeout> | null = null;
   try {
-    await runEngineRemoteAuthWorkflow(
-      client,
-      { operation: "logout" },
-      { signal: controller.signal, timeoutMs },
-    );
-    remoteSucceeded = true;
+    if (hadAuthToken) {
+      // Bound wall-clock logout wait *before* entering the per-client workflow
+      // queue so a slow or hung head-of-line request (30s default timeout)
+      // never traps the user signed in locally.
+      const controller = new AbortController();
+      wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
+      await runEngineRemoteAuthWorkflow(
+        client,
+        { operation: "logout" },
+        { signal: controller.signal, timeoutMs },
+      );
+      remoteSucceeded = true;
+    }
   } catch {
     remoteSucceeded = false;
   } finally {
-    clearTimeout(wallClockTimer);
-    tearleads.session.logout();
-    if (onAfterLocalLogout && current()) {
+    if (wallClockTimer !== null) clearTimeout(wallClockTimer);
+    const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
+    const clearedHere = sameIdentity() && sameSignIn();
+    if (clearedHere) {
+      tearleads.session.logout();
+    }
+    // Capture post-logout sign-in generation so a later sign-in or logout
+    // supersedes this cleanup, while staying true after return for
+    // `runConfirmedLogout`'s post-logout status reporting.
+    const samePostLogout = tearleads.session.captureSignIn();
+    const current = () =>
+      sameIdentity() && !tearleads.session.isAuthenticated && samePostLogout();
+    if (clearedHere && current() && onAfterLocalLogout) {
       await onAfterLocalLogout(current);
     }
-    stillActive = false;
   }
   return remoteSucceeded;
 }

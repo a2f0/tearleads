@@ -14,8 +14,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { searchEngineDocuments } from "../../../providers/engine/engineSearchAndCalendar";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -323,7 +323,7 @@ export function useDocumentSearchQuery(
   const { limit, offset } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
     params.createInitialState,

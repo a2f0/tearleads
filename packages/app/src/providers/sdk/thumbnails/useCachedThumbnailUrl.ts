@@ -1,7 +1,7 @@
 import type { BlobThumbnailSize, Thumbnails } from "@tearleads/client-sdk";
 import { useEffect, useState } from "react";
-import { useOptionalEngineHost } from "../../engine/EngineProvider";
 import { getOrCreateEngineThumbnails } from "../../engine/engineThumbnails";
+import { useIdentityEngineClient } from "../../engine/useIdentityEngineClient";
 import { useOptionalTearleads } from "../TearleadsProvider";
 
 /**
@@ -90,7 +90,7 @@ export function useCachedThumbnailUrl(
   storageKey: string | null,
   size: BlobThumbnailSize,
 ): CachedThumbnailUrl {
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const tearleads = useOptionalTearleads();
   const thumbnails = engineClient
     ? getOrCreateEngineThumbnails(engineClient)

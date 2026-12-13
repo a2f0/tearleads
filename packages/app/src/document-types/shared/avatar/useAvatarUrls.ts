@@ -4,8 +4,8 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore, Thumbnails } from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { getOrCreateEngineThumbnails } from "../../../providers/engine/engineThumbnails";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   type AvatarLoadRequest,
@@ -189,7 +189,7 @@ export function useAvatarUrls(
   entries: ReadonlyArray<AvatarEntry>,
   blobStore: BlobStore | null,
 ): AvatarUrlById {
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const legacyThumbnails = useOptionalTearleads()?.thumbnails ?? null;
   const thumbnails = engineClient
     ? getOrCreateEngineThumbnails(engineClient)

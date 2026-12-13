@@ -11,9 +11,9 @@ import {
   useEffect,
   useMemo,
 } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -173,7 +173,7 @@ function usePersistedDocumentSummaries({
 }) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const explorerSlice = useOptionalEngineSlice("explorer");
   const explorerSliceRevision = explorerSlice?.revision ?? 0;
   const { view } = useDeviceFirstContainerContents();

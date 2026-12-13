@@ -5,8 +5,7 @@ import type {
 import type { EngineSecurityIncidentSummary } from "@tearleads/core/engine-wasm";
 import { isKeyingVerificationCode } from "@tearleads/crypto";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
-import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -82,9 +81,7 @@ export function mapEngineSecurityIncident(
  */
 export function useSecurityIncidentsLedger(): SecurityIncidentsState {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
-  const monitorSlice = useOptionalEngineSlice("system-monitor");
-  const monitorSliceRevision = monitorSlice?.revision ?? 0;
+  const engineClient = useIdentityEngineClient();
   const scopeKey = useTearleadsRuntime().state.domainScope;
   const [state, dispatch] = useReducer(
     transitionSecurityIncidents,
@@ -96,27 +93,33 @@ export function useSecurityIncidentsLedger(): SecurityIncidentsState {
   const [readScope, setReadScope] = useState<unknown>(undefined);
 
   useEffect(() => {
-    void monitorSliceRevision;
     let active = true;
     if (engineClient) {
-      const requestId = ++nextRequestIdRef.current;
-      setReadScope(() => scopeKey);
-      dispatch({ requestId, type: "scope-changed" });
-      void engineClient.dispatch({ method: "listSecurityIncidents" }).then(
-        (response) => {
-          if (!active) return;
-          const incidents =
-            response.kind === "securityIncidents"
-              ? response.incidents.map(mapEngineSecurityIncident)
-              : [];
-          dispatch({ incidents, requestId, type: "read-finished" });
-        },
-        () => {
-          if (active) dispatch({ requestId, type: "read-failed" });
-        },
+      const read = (type: "scope-changed" | "read-requested") => {
+        const requestId = ++nextRequestIdRef.current;
+        dispatch({ requestId, type });
+        void engineClient.dispatch({ method: "listSecurityIncidents" }).then(
+          (response) => {
+            if (!active) return;
+            const incidents =
+              response.kind === "securityIncidents"
+                ? response.incidents.map(mapEngineSecurityIncident)
+                : [];
+            dispatch({ incidents, requestId, type: "read-finished" });
+          },
+          () => {
+            if (active) dispatch({ requestId, type: "read-failed" });
+          },
+        );
+      };
+      const unsubscribe = engineClient.subscribe("system-monitor", () =>
+        read("read-requested"),
       );
+      setReadScope(() => scopeKey);
+      read("scope-changed");
       return () => {
         active = false;
+        unsubscribe();
       };
     }
 
@@ -140,7 +143,7 @@ export function useSecurityIncidentsLedger(): SecurityIncidentsState {
       active = false;
       unsubscribe();
     };
-  }, [engineClient, monitorSliceRevision, scopeKey, tearleads]);
+  }, [engineClient, scopeKey, tearleads]);
 
   return readScope === scopeKey ? state : SCOPE_PENDING_STATE;
 }

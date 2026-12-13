@@ -1,7 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { cancelEngineStripeSubscription } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -133,7 +133,7 @@ export function useCancelSubscription(input: {
   readonly userId?: string | null;
 }): CancelSubscriptionState {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { organizationId, refresh, userId } = input;
   const scopeKey = `${userId ?? ""}:${organizationId ?? ""}`;

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import {
   listEngineOrgSyncPauses,
   subscribeEngineOrgSyncPauses,
 } from "../engine/engineOrgQueries";
 import { useOptionalEngineSlice } from "../engine/useEngineSlice";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads, useTearleadsRuntime } from "./TearleadsProvider";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -15,7 +15,7 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
  */
 export function usePausedOrganizationIds(): ReadonlySet<string> {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const orgSlice = useOptionalEngineSlice("org-manager");
   const orgSliceRevision = orgSlice?.revision ?? 0;
   const scopeKey = useTearleadsRuntime().state.domainScope;

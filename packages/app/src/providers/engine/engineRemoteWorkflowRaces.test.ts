@@ -4,10 +4,17 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
+import {
   createTestTearleads,
+  createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { registerViaEngine } from "./engineAuthActions";
+import { runConfirmedLogout } from "../../components/shared/useLogoutConfirmation";
+import { logoutRemoteViaEngine, registerViaEngine } from "./engineAuthActions";
 import { runEngineRemoteAuthWorkflow } from "./engineRemoteWorkflow";
 
 test("registerViaEngine refuses locally bound key before network dispatch and aborted workflow IDs stay consumed", async () => {
@@ -105,6 +112,159 @@ test("registerViaEngine refuses locally bound key before network dispatch and ab
     expect(second).toEqual({ sessions: [] });
   } finally {
     await client.close();
+    tearleads.dispose();
+  }
+});
+
+test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips remote call without authToken, and never wipes a switched identity", async () => {
+  const tearleads = await createTestTearleads({
+    authenticated: true,
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  let logoutShouldFail = false;
+  let remoteLogoutCalls = 0;
+  const harness = createWorkflowTransportHarness({
+    onWorkflow: (_kind, operation) => {
+      if (operation === "logout") {
+        remoteLogoutCalls += 1;
+        return logoutShouldFail
+          ? { error: "server down", ok: false, status: 503 }
+          : { data: { revoked: true }, ok: true };
+      }
+      return { data: {}, ok: true };
+    },
+  });
+
+  try {
+    // 1. Successful logout: current() remains true after return so "Logged out" logs.
+    const logs: string[] = [];
+    let remoteFailures = 0;
+    const fp = tearleads.identity.signingFingerprint;
+    const ok = await runConfirmedLogout({
+      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
+      keepLocalData: true,
+      log: (msg) => logs.push(msg),
+      logError: () => undefined,
+      onRemoteLogoutFailure: () => {
+        remoteFailures += 1;
+      },
+      purgeWorker: async () => undefined,
+      session: {
+        logoutRemote: (cb) =>
+          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
+            await cb?.(cur);
+          }),
+      },
+      signingFingerprint: fp,
+    });
+    expect(ok).toBe(true);
+    expect(logs).toContain("Logged out");
+    expect(remoteFailures).toBe(0);
+    expect(remoteLogoutCalls).toBe(1);
+
+    // 2. Without authToken: skips network logout and still reports success.
+    const noTokenLogs: string[] = [];
+    const noTokenOk = await runConfirmedLogout({
+      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
+      keepLocalData: true,
+      log: (msg) => noTokenLogs.push(msg),
+      logError: () => undefined,
+      purgeWorker: async () => undefined,
+      session: {
+        logoutRemote: (cb) =>
+          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
+            await cb?.(cur);
+          }),
+      },
+      signingFingerprint: fp,
+    });
+    expect(noTokenOk).toBe(true);
+    expect(noTokenLogs).toContain("Logged out");
+    expect(remoteLogoutCalls).toBe(1);
+
+    // 3. Remote failure: current() stays true so onRemoteLogoutFailure runs.
+    tearleads.session.setContext({
+      authToken: "tok-fail",
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    logoutShouldFail = true;
+    const failOk = await runConfirmedLogout({
+      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
+      keepLocalData: true,
+      log: () => undefined,
+      logError: () => undefined,
+      onRemoteLogoutFailure: () => {
+        remoteFailures += 1;
+      },
+      purgeWorker: async () => undefined,
+      session: {
+        logoutRemote: (cb) =>
+          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
+            await cb?.(cur);
+          }),
+      },
+      signingFingerprint: fp,
+    });
+    expect(failOk).toBe(false);
+    expect(remoteFailures).toBe(1);
+
+    // 4. Identity switch mid-logout: must NOT wipe the new identity's session.
+    tearleads.session.setContext({
+      authToken: "tok-a",
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    const releaseLogoutRef: { current: (() => void) | null } = {
+      current: null,
+    };
+    const slowClient = createEngineClient({
+      async close() {},
+      async execute() {
+        await new Promise<void>((resolve) => {
+          releaseLogoutRef.current = resolve;
+        });
+        return { kind: "closed" };
+      },
+      subscribePushEvents() {
+        return () => undefined;
+      },
+    });
+    let cleanupCalled = false;
+    const pendingLogout = logoutRemoteViaEngine(
+      slowClient,
+      tearleads,
+      async () => {
+        cleanupCalled = true;
+      },
+      5_000,
+    );
+    await Promise.resolve();
+    const keysB = generateIdentityKeyPairsFromSeedPhrase(
+      createIdentitySeedPhrase(),
+    );
+    await tearleads.identity.setKeyPairs({
+      encapsulationKeyPair: keysB.encapsulationKeyPair,
+      signingFingerprint: await toFingerprint(
+        keysB.signingKeyPair.signingPublicKey,
+      ),
+      signingKeyPair: keysB.signingKeyPair,
+    });
+    tearleads.session.setContext({
+      authToken: "tok-b",
+      isAuthenticated: true,
+      userId: "user-b",
+    });
+    releaseLogoutRef.current?.();
+    await pendingLogout;
+    expect(cleanupCalled).toBe(false);
+    expect(tearleads.session.isAuthenticated).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-b");
+    expect(tearleads.session.userId).toBe("user-b");
+    await slowClient.close();
+  } finally {
+    await harness.client.close();
     tearleads.dispose();
   }
 });

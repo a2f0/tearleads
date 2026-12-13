@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   listEngineLocalOrganizations,
   refreshEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -60,7 +60,7 @@ export interface SharedWithMeModel {
 export function useSharedWithMe(): SharedWithMeModel {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const scopeKey = appData.state.domainScope;
   const { containerStore: tree, reconciler } = useMemo(
     () => tearleads.deviceFirst.open(),

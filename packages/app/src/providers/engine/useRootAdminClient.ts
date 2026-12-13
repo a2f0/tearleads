@@ -1,8 +1,8 @@
 import type { Tearleads } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
-import { useOptionalEngineHost } from "./EngineProvider";
 import { createEngineRootAdmin } from "./engineRootAdmin";
+import { useIdentityEngineClient } from "./useIdentityEngineClient";
 
 /**
  * Returns the platform-operator `Root` API client backed by the Rust engine's
@@ -11,7 +11,7 @@ import { createEngineRootAdmin } from "./engineRootAdmin";
  */
 export function useRootAdminClient(): Tearleads["root"] {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   return useMemo(
     () =>
       engineClient

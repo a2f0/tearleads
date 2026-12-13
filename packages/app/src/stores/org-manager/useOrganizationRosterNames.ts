@@ -1,7 +1,8 @@
+import type { EngineClient } from "@tearleads/client-sdk";
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
 import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -31,13 +32,7 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
  * roster on screen until the reload lands.
  */
 async function loadLocalDirectoryForRosterNames(input: {
-  readonly engineClient: ReturnType<
-    typeof useOptionalEngineHost
-  > extends infer H
-    ? H extends { readonly client: infer C }
-      ? C | null
-      : null
-    : null;
+  readonly engineClient: EngineClient | null;
   readonly organizationId: string;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly userId: string | null;
@@ -57,9 +52,7 @@ async function loadLocalDirectoryForRosterNames(input: {
 }
 
 async function loadContactDocumentsForRosterNames(
-  engineClient:
-    | NonNullable<ReturnType<typeof useOptionalEngineHost>>["client"]
-    | null,
+  engineClient: EngineClient | null,
   tearleads: ReturnType<typeof useTearleads>,
 ) {
   if (!engineClient) {
@@ -72,9 +65,7 @@ async function loadContactDocumentsForRosterNames(
 }
 
 function subscribeRosterProfileDocuments(input: {
-  readonly engineClient:
-    | NonNullable<ReturnType<typeof useOptionalEngineHost>>["client"]
-    | null;
+  readonly engineClient: EngineClient | null;
   readonly onChange: () => void;
   readonly profileDocumentIds: ReadonlySet<string>;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -96,9 +87,7 @@ function startRosterNamesEffect(input: {
   readonly dispatch: Dispatch<
     Parameters<typeof transitionOrganizationRosterNames>[1]
   >;
-  readonly engineClient:
-    | NonNullable<ReturnType<typeof useOptionalEngineHost>>["client"]
-    | null;
+  readonly engineClient: EngineClient | null;
   readonly failureMessage: string;
   readonly organizationId: string;
   readonly projection: ReturnType<
@@ -196,7 +185,7 @@ export function useOrganizationRosterNames(input: {
 }): OrganizationRosterNamesState {
   const { enabled, failureMessage } = input;
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const appData = useTearleadsRuntime();
   const demand = useOrganizationReadModelDemand({ appData, enabled });
   const { isAuthenticated, organizationId, userId } = appData.auth;

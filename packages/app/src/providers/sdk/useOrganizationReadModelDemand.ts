@@ -4,8 +4,8 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
@@ -31,6 +31,7 @@ function isSameScope(
 
 function subscribeEngineOrgReadModelDemand(
   engineClient: EngineClient,
+  tearleads: ReturnType<typeof useTearleads>,
   activeScope: OrganizationReadModelDemandScope,
   onProjection: (projection: OrganizationDirectoryAndGroups | null) => void,
 ): () => void {
@@ -57,7 +58,15 @@ function subscribeEngineOrgReadModelDemand(
             : null,
         );
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (!active || seq !== requestSeq) return;
+        tearleads.runtime
+          ?.input?.()
+          ?.util?.logError?.(
+            "Failed to read organization model from engine.",
+            error,
+          );
+      });
   };
   const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
   loadFromEngine();
@@ -77,7 +86,7 @@ export function useOrganizationReadModelDemand(input: {
   readonly scope: OrganizationReadModelDemandScope | null;
 } {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const organizationId = input.appData.auth.organizationId;
   const userId = input.appData.auth.userId;
   const domainScope = input.appData.state.domainScope;
@@ -135,6 +144,7 @@ export function useOrganizationReadModelDemand(input: {
     if (engineClient) {
       return subscribeEngineOrgReadModelDemand(
         engineClient,
+        tearleads,
         activeScope,
         applyProjection,
       );

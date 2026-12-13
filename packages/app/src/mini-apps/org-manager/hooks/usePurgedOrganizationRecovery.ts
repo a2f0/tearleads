@@ -11,11 +11,11 @@ import {
   useRef,
 } from "react";
 import { useOrganizationBillingState } from "../../../providers/billing/BillingProvider";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   loadEngineBilling,
   startEngineTrial,
 } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -66,7 +66,7 @@ function useReplacementBilling(
   tearleads: ReturnType<typeof useTearleads>,
   logError: LogError,
 ) {
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const client = useMemo(
     () => ({
       network: tearleads.network,

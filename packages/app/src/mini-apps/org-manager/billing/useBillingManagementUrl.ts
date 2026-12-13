@@ -1,7 +1,7 @@
 import type { OrganizationBillingManagementUrl } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { loadEngineBillingManagementUrl } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -35,7 +35,7 @@ export function useBillingManagementUrl(
   reloadToken?: unknown,
 ): ManagementUrlSnapshot {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const snapshot = useScopedOrganizationLoad<ManagementUrlSnapshot>({
     enabled,

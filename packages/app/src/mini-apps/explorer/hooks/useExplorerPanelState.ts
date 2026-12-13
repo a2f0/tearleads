@@ -4,8 +4,8 @@ import type {
 } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   type RuntimeSnapshot,
   useTearleads,
@@ -174,7 +174,7 @@ export function useExplorerPanelState(params: {
     [loadDocumentSummary, loadRouteDocumentSummary, routeState.route],
   );
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   // Bind + memoize the loader so the resolver hook can depend on a stable
   // reference (a fresh inline closure each render would re-fire its effect).
   const listLocalOrganizations = useCallback(

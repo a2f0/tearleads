@@ -8,8 +8,8 @@ import {
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { loadEngineRecoverySummary } from "../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type EngineRecoveryScope,
   INITIAL_ENGINE_RECOVERY_STATE,
@@ -320,7 +320,7 @@ export function useRecoverySummary(params: {
     domainScope,
     revision = 0,
   } = params;
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );

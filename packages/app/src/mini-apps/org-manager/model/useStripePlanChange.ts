@@ -8,8 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { changeEngineStripePlan } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -130,7 +130,7 @@ export function useStripePlanChange(input: {
   readonly seatCount: number;
 }): StripePlanChangeFlow {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { offer, reload } = useCheckoutOption(
     true,

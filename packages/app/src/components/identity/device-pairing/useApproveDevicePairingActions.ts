@@ -5,12 +5,12 @@ import type {
 } from "@tearleads/client-sdk";
 import { parseDevicePairingToken } from "@tearleads/crypto";
 import { type Dispatch, useCallback } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
   isEnginePairingCandidate,
 } from "../../../providers/engine/enginePairingAndDevices";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   type DeviceDescriptorDraft,
@@ -58,7 +58,7 @@ export function useApproveDevicePairingActions(
   onApproved: ((deviceId: string) => void) | undefined,
 ) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
 
   const runInspect = useCallback(
     async (token: string) => {

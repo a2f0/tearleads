@@ -1,7 +1,7 @@
-import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
+import type { EngineClient, SessionTwoFactorCode } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { cancelEngineDevicePairing } from "../../../providers/engine/enginePairingAndDevices";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
@@ -62,7 +62,12 @@ function usePairThisDeviceLifecycle(input: {
   readonly onPaired: (result: PairedDeviceResult) => void;
 }) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
+  const tearleadsRef = useRef(tearleads);
+  tearleadsRef.current = tearleads;
+  const engineClientRef = useRef(engineClient);
+  engineClientRef.current = engineClient;
+  const pairingClientByIdRef = useRef(new Map<string, EngineClient | null>());
   const identity = useIdentity();
   const initialRequestRef = useRef<symbol | null>(null);
   if (initialRequestRef.current === null) {
@@ -95,8 +100,8 @@ function usePairThisDeviceLifecycle(input: {
     cancellablePairingIdRef.current = null;
   }, []);
 
-  useStartPairingEffect(state, dispatch);
-  usePollPairingEffect(state, dispatch);
+  useStartPairingEffect(state, dispatch, pairingClientByIdRef);
+  usePollPairingEffect(state, dispatch, pairingClientByIdRef);
   useCompletePairingEffect({
     allowIdentitySwitch: input.allowIdentitySwitch,
     clearCancellablePairingId,
@@ -107,13 +112,21 @@ function usePairThisDeviceLifecycle(input: {
     state,
   });
 
+  // Read client/tearleads through refs and pin cancel to the backend that
+  // started the pairing so engine lifecycle changes never trigger the unmount
+  // cleanup effect or cancel against a different backend.
   const cancelActive = useCallback(() => {
     const pairingId = cancellablePairingIdRef.current;
     if (!pairingId) return;
-    void (engineClient
-      ? cancelEngineDevicePairing(engineClient, pairingId)
-      : tearleads.devices.cancelPairing(pairingId));
-  }, [engineClient, tearleads]);
+    cancellablePairingIdRef.current = null;
+    const startedClient = pairingClientByIdRef.current.has(pairingId)
+      ? (pairingClientByIdRef.current.get(pairingId) ?? null)
+      : engineClientRef.current;
+    pairingClientByIdRef.current.delete(pairingId);
+    void (startedClient
+      ? cancelEngineDevicePairing(startedClient, pairingId)
+      : tearleadsRef.current.devices.cancelPairing(pairingId));
+  }, []);
   useEffect(() => () => cancelActive(), [cancelActive]);
 
   return { cancelActive, dispatch, identity, mountedRef, state };

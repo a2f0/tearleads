@@ -9,9 +9,8 @@ import {
   buildAccessibleOrganizationIds,
   useStableOrganizationIds,
 } from "../../stores/sync-queues/useRecoverySummary";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { listEngineLocalOrganizations } from "../engine/engineOrgQueries";
-import { useOptionalEngineSlice } from "../engine/useEngineSlice";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import {
   getScopeOrganizationMembershipIds,
   recordScopeOrganizationMemberships,
@@ -64,24 +63,15 @@ function useOfflineRootOrganizationIds(params: {
   readonly domainScope: DomainScope;
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
-  readonly engineSliceRevision: number;
   readonly tearleads: Tearleads;
   readonly userId: string | null;
 }): ReadonlyArray<string> | null {
-  const {
-    domainScope,
-    enabled,
-    engineClient,
-    engineSliceRevision,
-    tearleads,
-    userId,
-  } = params;
+  const { domainScope, enabled, engineClient, tearleads, userId } = params;
   const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
     null,
   );
 
   useEffect(() => {
-    void engineSliceRevision;
     const listLocalOrganizations =
       tearleads.organizations?.listLocalOrganizations;
     if (
@@ -132,19 +122,16 @@ function useOfflineRootOrganizationIds(params: {
       domainScope,
       scheduleReload,
     );
+    const unsubEngine = engineClient
+      ? engineClient.subscribe("org-manager", scheduleReload)
+      : null;
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
       unsubSync();
+      unsubEngine?.();
     };
-  }, [
-    domainScope,
-    enabled,
-    engineClient,
-    engineSliceRevision,
-    tearleads,
-    userId,
-  ]);
+  }, [domainScope, enabled, engineClient, tearleads, userId]);
 
   return rootOrgIds;
 }
@@ -164,8 +151,7 @@ export function useAccessibleOrganizationIds(input?: {
 }): ReadonlyArray<string> | undefined {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
-  const orgSlice = useOptionalEngineSlice("org-manager");
+  const engineClient = useIdentityEngineClient();
   const ready = input?.ready ?? true;
   const dbReady = runtime.infra.dbStatus === "ready";
   const domainScope = runtime.state.domainScope;
@@ -174,7 +160,6 @@ export function useAccessibleOrganizationIds(input?: {
     domainScope,
     enabled: ready && dbReady && serverIds === null,
     engineClient,
-    engineSliceRevision: orgSlice?.revision ?? 0,
     tearleads,
     userId: runtime.auth.userId ?? null,
   });

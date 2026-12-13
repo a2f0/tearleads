@@ -7,8 +7,8 @@ import {
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
 import { type Dispatch, useEffect, useMemo, useReducer, useRef } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { queryEngineCalendarData } from "../../../providers/engine/engineSearchAndCalendar";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -459,7 +459,7 @@ function useDetailedEngineCalendarQuery(
  */
 export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const { categories, rangeEnd, rangeStart } = params;
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const calendarSliceParams = useMemo<EngineSliceParamsMap["calendar"]>(
     () => ({ endDate: rangeEnd, startDate: rangeStart }),
     [rangeEnd, rangeStart],

@@ -13,11 +13,11 @@ import {
   useReducer,
   useRef,
 } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import {
   type AsyncLoadableDocumentHistory,
   openEngineDocumentHistory,
 } from "../../providers/engine/engineDocumentHistory";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -380,7 +380,7 @@ function useRetryWhenHistoryArrives(
 export function useDocumentHistory(localId: string): DocumentHistoryControls {
   const { documents } = useTearleads();
   const { infra, state: runtimeState } = useTearleadsRuntime();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const historySliceParams = useMemo<EngineSliceParamsMap["document-history"]>(
     () => ({ localId }),
     [localId],

@@ -12,8 +12,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { searchEngineCalendarItems } from "../../../providers/engine/engineCalendarSearch";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -129,7 +129,7 @@ function useCalendarSearchQueryEffect(
   } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const [searchState, dispatchSearch] = useReducer(
     transitionCalendarSearchState,
     INITIAL_CALENDAR_SEARCH_STATE,

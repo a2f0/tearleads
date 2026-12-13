@@ -5,8 +5,8 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { getEngineTwoFactorStatus } from "../../../providers/engine/engineDevicesAndTwoFactor";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
@@ -88,7 +88,7 @@ function useOrganizationTwoFactorRequired(
   signedIn: boolean,
 ): boolean {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const status = useTearleadsStoreSnapshot(tearleads.twoFactor);
   const { authToken } = useTearleadsStoreSnapshot(tearleads.session);

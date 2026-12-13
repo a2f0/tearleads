@@ -1,10 +1,10 @@
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useCallback } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   checkEngineNativePurchaseEligibility,
   claimEngineNativeSubscription,
 } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRecovery";
@@ -15,7 +15,7 @@ export function useRestoreOrganizationWiring(
   recovery: ReturnType<typeof usePurgedOrganizationRecovery>,
 ) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const { persistSession } = useIdentity();
   const createRestoreOrganization = useCallback(() => {
     if (recovery.replacement) return Promise.resolve(recovery.replacement);
