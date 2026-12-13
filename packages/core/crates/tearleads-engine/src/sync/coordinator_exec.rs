@@ -222,6 +222,31 @@ impl SyncEngine {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
             }
+            SyncLaneKind::LocalIntents => Err(SyncError::Protocol(
+                "local-intents lane replay requires the step-driven intent replay runtime"
+                    .to_owned(),
+            )),
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } => {
+                if self.is_container_org_blocked(deps.storage, container_id)? {
+                    return Ok(false);
+                }
+                let mut client = self.http_client(deps.http, deps.clock)?;
+                executor.sync_document(
+                    deps.storage,
+                    &mut client,
+                    deps.crypto,
+                    deps.rng,
+                    self.held_citations_mut(),
+                    crate::editing::CONTAINER_METADATA_APP_KIND,
+                    container_id,
+                    document_id,
+                    now_iso,
+                )?;
+                Ok(true)
+            }
             SyncLaneKind::DocumentSync {
                 local_id,
                 document_id,

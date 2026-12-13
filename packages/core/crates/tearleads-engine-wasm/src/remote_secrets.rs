@@ -86,7 +86,7 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
                 ..
             }
         ),
-        RemoteTapeSpec::RootAdmin(_) => false,
+        RemoteTapeSpec::RootAdmin(_) | RemoteTapeSpec::ContainerDeletePurge(_) => false,
     }
 }
 

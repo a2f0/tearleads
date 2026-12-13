@@ -141,7 +141,7 @@ pub struct LocalIntentRecord {
     pub updated_at: String,
 }
 
-fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
+pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
     let raw_lane = req_text(row, "local_intents", "lane")?;
     let lane = LocalIntentLane::parse(&raw_lane).ok_or_else(|| RepoError::CorruptRow {
         table: "local_intents",
@@ -199,7 +199,7 @@ fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
     })
 }
 
-const SELECT_INTENT_COLS: &str = "id, lane, intent_type, subject_id, local_id, \
+pub(super) const SELECT_INTENT_COLS: &str = "id, lane, intent_type, subject_id, local_id, \
     target_container_id, source_container_id, replace_linked_containers, \
     remote_container_id, remote_metadata_document_id, remote_metadata_access_state_hash, \
     sync_status, hold_kind, hold_since, failure_code, last_error, last_attempted_at, \

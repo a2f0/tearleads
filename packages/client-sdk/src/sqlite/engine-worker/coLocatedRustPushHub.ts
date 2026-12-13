@@ -34,6 +34,39 @@ function extractSessionDirtyHints(
   };
 }
 
+function extractPayloadDirtyHints(
+  payload?: CoLocatedRustEngineResultPayload,
+): DirtySliceSaveHints | undefined {
+  switch (payload?.kind) {
+    case "indexBackfillBatch":
+      return {
+        processedContainers: payload.result.processedContainers,
+        processedDocuments: payload.result.processedDocuments,
+        prunedContainerOrphans: payload.result.prunedContainerOrphans,
+        prunedDocumentOrphans: payload.result.prunedDocumentOrphans,
+      };
+    case "recoveryFolderDiscarded":
+    case "blockedContainerCreateDiscarded":
+      return { discarded: payload.result.discarded };
+    case "policyJournalAbandoned":
+      return { abandoned: payload.abandoned };
+    case "policyJournalDiscarded":
+      return { discarded: payload.discarded };
+    case "localRootBootstrapped":
+      return { created: payload.result.created };
+    case "localSyncNoticeDismissed":
+      return { dismissed: payload.result.dismissed };
+    case "documentContentRestored":
+      return {
+        calendarChanged: payload.result.calendarChanged,
+        changed: payload.result.changed,
+        contactChanged: payload.result.contactChanged,
+      };
+    default:
+      return undefined;
+  }
+}
+
 function extractDirtySliceHints(
   command: CoLocatedRustEngineCommand,
   payload?: CoLocatedRustEngineResultPayload,
@@ -52,53 +85,8 @@ function extractDirtySliceHints(
     case "openDocumentSession":
     case "applyDocumentSessionEdit":
       return extractSessionDirtyHints(command, payload);
-    case "runIndexBackfillBatch": {
-      const res =
-        payload?.kind === "indexBackfillBatch" ? payload.result : null;
-      return {
-        processedContainers: res?.processedContainers,
-        processedDocuments: res?.processedDocuments,
-        prunedContainerOrphans: res?.prunedContainerOrphans,
-        prunedDocumentOrphans: res?.prunedDocumentOrphans,
-      };
-    }
-    case "discardRecoveryFolder":
-      return {
-        discarded:
-          payload?.kind === "recoveryFolderDiscarded"
-            ? payload.result.discarded
-            : undefined,
-      };
-    case "abandonPolicyJournal":
-      return {
-        abandoned:
-          payload?.kind === "policyJournalAbandoned"
-            ? payload.abandoned
-            : undefined,
-      };
-    case "discardUnreadablePolicyJournal":
-      return {
-        discarded:
-          payload?.kind === "policyJournalDiscarded"
-            ? payload.discarded
-            : undefined,
-      };
-    case "bootstrapLocalRootContainer":
-      return {
-        created:
-          payload?.kind === "localRootBootstrapped"
-            ? payload.result.created
-            : undefined,
-      };
-    case "dismissLocalSyncNotice":
-      return {
-        dismissed:
-          payload?.kind === "localSyncNoticeDismissed"
-            ? payload.result.dismissed
-            : undefined,
-      };
     default:
-      return undefined;
+      return extractPayloadDirtyHints(payload);
   }
 }
 

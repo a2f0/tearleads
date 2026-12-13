@@ -98,6 +98,61 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
     slices
 }
 
+fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
+    match method {
+        "createChildContainer"
+        | "ensureSystemContainer"
+        | "renameContainer"
+        | "setContainerIcon"
+        | "moveContainer"
+        | "cancelContainerMove" => Some(vec![
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::OrgManager,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ]),
+        "discardBlockedContainerCreate"
+            if result.get("discarded").and_then(Value::as_bool) != Some(false) =>
+        {
+            Some(vec![
+                SliceId::Explorer,
+                SliceId::Favorites,
+                SliceId::OrgManager,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ])
+        }
+        "deleteContainer" | "purgeContainer" | "emptyTrash" => {
+            let mut slices = vec![
+                SliceId::Explorer,
+                SliceId::DocumentSession,
+                SliceId::DocumentHistory,
+                SliceId::Calendar,
+                SliceId::Favorites,
+                SliceId::Contacts,
+                SliceId::OrgManager,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ];
+            if let Some(status) = result.get("syncStatus") {
+                push_effect_slices(status, &mut slices);
+            }
+            Some(slices)
+        }
+        "relinkDocument" => Some(vec![
+            SliceId::Explorer,
+            SliceId::DocumentSession,
+            SliceId::Calendar,
+            SliceId::Favorites,
+            SliceId::Contacts,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ]),
+        _ => None,
+    }
+}
+
 /// Computes the exact set of [`SliceId`] values affected by a succeeded command.
 #[must_use]
 pub(crate) fn dirty_slices_for_command(
@@ -106,10 +161,16 @@ pub(crate) fn dirty_slices_for_command(
     result: &Value,
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
+    if let Some(slices) = dirty_slices_for_mutation_command(method, result) {
+        return slices;
+    }
     match method {
-        "migrateSchema" | "restoreBackup" | "finishBackupRestore" | "clearSession" => {
-            SliceId::ALL.to_vec()
-        }
+        "migrateSchema"
+        | "restoreBackup"
+        | "finishBackupRestore"
+        | "clearSession"
+        | "seedLocalContinuity"
+        | "seedLocalSyncRefusals" => SliceId::ALL.to_vec(),
         "bootstrapLocalRootContainer"
             if result.get("created").and_then(Value::as_bool) == Some(true) =>
         {
@@ -129,6 +190,14 @@ pub(crate) fn dirty_slices_for_command(
         "recordBlobThumbnail" | "deleteBlobThumbnail" => {
             vec![SliceId::Explorer, SliceId::DocumentSession]
         }
+        "restoreDocumentContent" => {
+            if result.get("changed").and_then(Value::as_bool) == Some(false) {
+                Vec::new()
+            } else {
+                dirty_slices_for_save_document(params, result)
+            }
+        }
+        "saveDocument" => dirty_slices_for_save_document(params, result),
         "upsertContainer" | "recordContainerTombstone" => vec![
             SliceId::Explorer,
             SliceId::Favorites,
@@ -144,7 +213,6 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
-        "saveDocument" => dirty_slices_for_save_document(params, result),
         "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
             dirty_slices_for_session_command(method, result)
         }
@@ -194,6 +262,7 @@ fn dirty_slices_for_sync_command(
             ]
         }
         "syncRequestCrawl"
+        | "syncRefreshRootLane"
         | "syncRequestDocumentSync"
         | "syncRequestAttachmentSync"
         | "syncPullDocumentPage"

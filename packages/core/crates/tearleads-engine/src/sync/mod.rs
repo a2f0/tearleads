@@ -40,6 +40,10 @@ pub mod crypto_records;
 /// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
 pub mod device_chain;
 mod device_keys;
+/// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
+pub mod document_link_set;
+mod document_link_set_bundle;
+mod document_link_set_helpers;
 /// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
 pub mod document_pull;
 mod document_pull_judge;

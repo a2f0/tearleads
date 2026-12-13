@@ -5,6 +5,9 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::WebSocketState;
 
 use crate::sync_effects::PendingHttpOp;
+pub(crate) use crate::sync_root_refresh::{
+    RootListingRefreshEvent, RootListingRefreshState, transition_root_listing_refresh,
+};
 
 /// Closed state of the single in-flight HTTP request slot.
 #[derive(Debug)]
@@ -48,6 +51,15 @@ pub(crate) enum DriverEvent {
     ResetForLogout,
 }
 
+/// Closed wait state governing when local-intent replay wakes up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum IntentReplayWaitState {
+    #[default]
+    Idle,
+    WaitingCredentials,
+    WaitingParentListing,
+}
+
 /// Explicit driver state for `WasmSyncRuntime` I/O effects.
 #[derive(Debug)]
 pub(crate) struct WasmSyncDriverState {
@@ -75,6 +87,19 @@ impl WasmSyncDriverState {
     #[must_use]
     pub(crate) const fn is_http_in_flight(&self) -> bool {
         self.http.is_in_flight()
+    }
+
+    #[must_use]
+    pub(crate) fn is_intent_in_flight(
+        &self,
+        lane: tearleads_client::repos::intents::LocalIntentLane,
+        subject_id: &str,
+    ) -> bool {
+        matches!(
+            &self.http,
+            PendingHttpState::InFlight(PendingHttpOp::IntentReplay(op))
+                if op.intent.lane == lane && op.intent.subject_id == subject_id
+        )
     }
 
     #[must_use]

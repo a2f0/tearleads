@@ -101,21 +101,74 @@ impl WasmSyncRuntime {
         for (local_id, document_id) in std::mem::take(&mut self.pending_document_syncs) {
             self.engine.request_document_sync(local_id, document_id);
         }
+        for (container_id, document_id) in std::mem::take(&mut self.pending_metadata_syncs) {
+            self.engine
+                .request_metadata_document_sync(container_id, document_id);
+        }
         for (local_id, document_id) in std::mem::take(&mut self.pending_attachment_syncs) {
             self.engine.request_attachment_sync(local_id, document_id);
         }
+        if self.intent_replay_wait == crate::sync_state::IntentReplayWaitState::WaitingCredentials {
+            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
+            self.engine.request_local_intents_replay();
+        }
     }
 
+    pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        admitted: &AdmittedLane,
+        container_id: &str,
+        document_id: &str,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<LaneStartOutcome, (&'static str, String)> {
+        let mut storage = HostStoragePort::new(host);
+        if self
+            .engine
+            .is_container_org_blocked(&mut storage, container_id)
+            .map_err(|e| ("sync_error", e.to_string()))?
+        {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
+            self.engine
+                .scheduler_mut()
+                .settle_success(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if self.executor.is_some() {
+            return Ok(self.start_live_document_sync(
+                host,
+                now_ms,
+                admitted,
+                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
+                container_id,
+                document_id,
+                effects,
+            ));
+        }
+        self.pending_metadata_syncs
+            .insert((container_id.to_owned(), document_id.to_owned()));
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["sync-queues".to_owned()],
+        });
+        self.engine
+            .scheduler_mut()
+            .settle_success(&admitted.key, admitted.token);
+        Ok(LaneStartOutcome::Settled)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         now_ms: u64,
         admitted: &AdmittedLane,
+        app_kind: String,
         local_id: &str,
         document_id: &str,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let app_kind = self.engine.config().app_kind.clone();
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),

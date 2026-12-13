@@ -232,12 +232,22 @@ export type EngineWasmSyncWorkflowResult =
       readonly serverMayHaveCommitted?: boolean;
     };
 
+export interface EngineWasmRefreshRootLaneOptions {
+  readonly confirmRootChildListing?: boolean;
+  readonly includeActiveRootChildLane?: boolean;
+  readonly organizationId?: string;
+}
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
   readonly credentialsInstalled: boolean;
   readonly realtimeState: EngineWasmRealtimeState;
   readonly treeReady: boolean;
+  readonly rootListingConfirmed?: boolean;
+  readonly rootListingConfirmedGeneration?: number;
+  readonly rootListingConfirmedAt?: string | null;
+  readonly rootRefreshInProgress?: boolean;
   readonly pendingHttpRequestId: number | null;
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
@@ -256,6 +266,14 @@ export interface EngineWasmSyncMethods {
     readonly parentId?: string;
     readonly containerId?: string;
   }): EngineWasmSyncStatus;
+  /**
+   * Requests a root parent-lane refresh and tracks settlement via
+   * `rootListingConfirmed` / `rootListingConfirmedGeneration` so system
+   * container bootstrap (`#3946`) can deterministically observe remote slots.
+   */
+  syncRefreshRootLane(
+    options?: EngineWasmRefreshRootLaneOptions,
+  ): EngineWasmSyncStatus;
   syncRequestDocumentSync(
     localId: string,
     documentId: string,

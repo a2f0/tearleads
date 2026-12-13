@@ -173,8 +173,11 @@ impl WasmSyncRuntime {
         let operation = spec.operation_name();
         let mut rng_tape = Zeroizing::new(Vec::new());
         let mut completed = Vec::new();
-        let initial_held_citations = matches!(&spec, RemoteTapeSpec::ContainerMutation(_))
-            .then(|| Box::new(self.engine.held_citations_mut().clone()));
+        let initial_held_citations = matches!(
+            &spec,
+            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_)
+        )
+        .then(|| Box::new(self.engine.held_citations_mut().clone()));
         let step_input = TapeStepInput {
             spec: &spec,
             now_ms,
@@ -402,6 +405,7 @@ impl WasmSyncRuntime {
                 .map(|r| Zeroizing::new(r.body.clone()))
         });
 
+        let executor_ref = self.executor.as_mut();
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
@@ -413,6 +417,7 @@ impl WasmSyncRuntime {
                 clock,
                 &mut rng,
                 &mut held_scratch,
+                executor_ref,
                 auth_scratch.as_mut(),
                 input,
                 last_ok_body.as_deref().map(Vec::as_slice),
@@ -462,6 +467,11 @@ impl WasmSyncRuntime {
                         self.engine.held_citations_mut(),
                         initial,
                         held_scratch,
+                    );
+                }
+                if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
+                    crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
+                        self, payload,
                     );
                 }
             }

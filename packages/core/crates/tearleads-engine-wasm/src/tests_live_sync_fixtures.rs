@@ -108,15 +108,15 @@ pub(crate) struct DocProjectionFixture {
     pub(crate) target_hash: String,
 }
 
-struct ContainerFixture {
-    manifest_hash: String,
-    key_epoch_id: String,
-    key_pk_b64: String,
-    bundle: Value,
-    proj_wire: Value,
+pub(crate) struct ContainerFixture {
+    pub(crate) manifest_hash: String,
+    pub(crate) key_epoch_id: String,
+    pub(crate) key_pk_b64: String,
+    pub(crate) bundle: Value,
+    pub(crate) proj_wire: Value,
 }
 
-fn build_container_fixture(
+pub(crate) fn build_container_fixture(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
     container_id: &str,

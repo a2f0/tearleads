@@ -316,6 +316,21 @@ impl SyncEngine {
         self.scheduler.request_immediate(kind, None);
     }
 
+    /// Requests immediate sync for one `container-metadata` document lane.
+    pub fn request_metadata_document_sync(&mut self, container_id: String, document_id: String) {
+        let kind = SyncLaneKind::MetadataDocumentSync {
+            container_id,
+            document_id,
+        };
+        self.scheduler.request_immediate(kind, None);
+    }
+
+    /// Requests replay of queued `local_intents` (`container.create`, `container.move`, `document.placement`).
+    pub fn request_local_intents_replay(&mut self) {
+        self.scheduler
+            .request_immediate(SyncLaneKind::LocalIntents, None);
+    }
+
     /// Requests immediate sync for one attachment lane.
     pub fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
         let kind = SyncLaneKind::AttachmentSync {

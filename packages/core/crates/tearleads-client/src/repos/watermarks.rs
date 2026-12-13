@@ -148,6 +148,51 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+/// Records `checked_at` for `lane` when a completed listing pass returns no
+/// `nextWatermark` (e.g. an empty or unchanged parent listing), preserving any
+/// existing watermark cursor columns so `#3946` `awaiting_parent_listing` holds
+/// release cleanly instead of re-crawling forever.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn touch_container_sync_watermark_checked_at<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: &ContainerSyncLane,
+    checked_at: &str,
+) -> Result<bool, RepoError> {
+    let (lane_kind, lane_id) = lane.to_key_parts();
+    let sql = match lane {
+        ContainerSyncLane::Documents(_) => {
+            r#"INSERT INTO "container_sync_watermarks"
+                 (lane_kind, lane_id, cursor_format, checked_at)
+               SELECT ?1, containers.id, 2, ?3
+               FROM "containers"
+               WHERE containers.id = ?2
+               ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
+                 checked_at = excluded.checked_at"#
+        }
+        ContainerSyncLane::Parent(_)
+        | ContainerSyncLane::Restoration(_)
+        | ContainerSyncLane::QuarantineParent(_) => {
+            r#"INSERT INTO "container_sync_watermarks"
+                 (lane_kind, lane_id, cursor_format, checked_at)
+               VALUES (?1, ?2, 2, ?3)
+               ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
+                 checked_at = excluded.checked_at"#
+        }
+    };
+    let res = exec_sql(
+        storage,
+        sql,
+        vec![
+            SqlValue::Text(lane_kind.to_owned()),
+            SqlValue::Text(lane_id),
+            SqlValue::Text(checked_at.to_owned()),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
 /// Deletes the saved `container_sync_watermarks` row for `lane`, if present.
 ///
 /// # Errors

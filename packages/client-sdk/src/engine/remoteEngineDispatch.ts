@@ -2,6 +2,7 @@ import {
   type AsyncEngineHost,
   dispatchAsyncEngineSliceSnapshot,
 } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineMutationCommand } from "../sqlite/engine-worker/coLocatedRustEngineMutationProtocol";
 import type { CoLocatedRustEngineQueryCommand } from "../sqlite/engine-worker/coLocatedRustEngineQueryProtocol";
 import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
@@ -223,6 +224,7 @@ type OrgSliceExtraCommand = Exclude<
   ExtraRemoteCommand,
   | ContainerDocExtraCommand
   | AsyncSessionBackfillCommand
+  | CoLocatedRustEngineMutationCommand
   | CoLocatedRustEngineQueryCommand
   | CoLocatedRustEngineWorkflowCommand
 >;

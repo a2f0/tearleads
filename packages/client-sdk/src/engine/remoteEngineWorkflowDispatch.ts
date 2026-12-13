@@ -2,6 +2,7 @@ import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type { EngineClientCommandResult } from "./engineClientTypes";
+import { kickActiveAsyncSyncAfterWrite } from "./remoteEngineSessionDispatch";
 
 type AsyncBackupStreamCommand = Extract<
   CoLocatedRustEngineWorkflowCommand,
@@ -144,6 +145,8 @@ async function dispatchAsyncProjectionAndRemoteCommand(
   applyIfOpen: (
     status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
   ) => void,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "remoteContainerMutation":
@@ -152,13 +155,16 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchAsyncRemoteWorkflowCommand(engine, command, applyIfOpen);
-    case "setContainerPrimaryDocument":
+    case "setContainerPrimaryDocument": {
+      const result = await engine.setContainerPrimaryDocument(
+        pickPrimaryDocParams(command.params),
+      );
+      await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
       return {
         kind: "containerPrimaryDocumentUpdated",
-        result: await engine.setContainerPrimaryDocument(
-          pickPrimaryDocParams(command.params),
-        ),
+        result,
       };
+    }
     case "listRecoveryFolders":
       return {
         kind: "recoveryFolders",
@@ -245,6 +251,8 @@ export async function dispatchAsyncWorkflowCommand(
         engine,
         command,
         applyIfOpen,
+        syncRunner,
+        isClosed,
       );
   }
 }

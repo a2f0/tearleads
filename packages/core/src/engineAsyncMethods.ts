@@ -16,6 +16,7 @@ import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
 } from "./engineCommandTypes";
+import { createAsyncMutationMethods } from "./engineMutationMethods";
 import { createAsyncQueryMethods } from "./engineQueryMethods";
 import { createAsyncSessionMethods } from "./engineSessionMethods";
 import {
@@ -429,6 +430,7 @@ export function createAsyncEngineHost(
     ...createAsyncBlobAndBackupMethods(callJson),
     ...createAsyncContainerMethods(callJson),
     ...createAsyncDocumentMethods(callJson, peerSeed),
+    ...createAsyncMutationMethods(callJson, peerSeed),
     ...createAsyncQueryMethods(callJson),
     ...createAsyncSessionMethods(callJson, peerSeed),
     ...createAsyncWorkflowMethods(callJson, peerSeed),

@@ -1,3 +1,4 @@
+import type { EngineMutationMethods } from "./engineMutationTypes";
 import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
@@ -189,6 +190,7 @@ export interface EngineDeviceEnrollmentSummary {
 export interface EngineDomainMethods
   extends EngineSessionMethods,
     EngineWorkflowMethods,
+    EngineMutationMethods,
     EngineQueryMethods {
   version(): EngineWasmVersionInfo;
   migrateSchema(): EngineWasmMigrateResult;

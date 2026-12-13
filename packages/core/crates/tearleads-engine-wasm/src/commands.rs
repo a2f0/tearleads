@@ -1,7 +1,4 @@
-//! Coarse domain command dispatcher executing SQLite migrations, containers,
-//! Loro CRDT document mutations + 26-projector materialization, FTS5 search,
-//! calendar queries, and `.tbu` v19 backup/restore synchronously inside the
-//! browser Dedicated Worker.
+//! Coarse domain command dispatcher executing SQLite, CRDT, sync, and backup commands.
 
 use serde_json::{Value, json};
 use tearleads_client::schema::{
@@ -23,6 +20,7 @@ use crate::commands_bootstrap::{
     cmd_list_local_organizations, cmd_set_identity_account_binding,
 };
 use crate::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar};
+use crate::commands_container_mutations::dispatch_mutation_or_seed_method;
 use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
@@ -64,9 +62,10 @@ use crate::commands_slices::{
 use crate::commands_sync::{
     cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
     cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
-    cmd_sync_pull_document_page, cmd_sync_query_container_projections, cmd_sync_request_attachment,
-    cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_session, cmd_sync_status,
-    cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
+    cmd_sync_pull_document_page, cmd_sync_query_container_projections, cmd_sync_refresh_root_lane,
+    cmd_sync_request_attachment, cmd_sync_request_crawl, cmd_sync_request_document,
+    cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close,
+    cmd_sync_ws_frame, cmd_sync_ws_open,
 };
 use crate::commands_sync_creds::cmd_sync_install_credentials;
 use crate::commands_thumbnails::{
@@ -162,7 +161,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
-        "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, params),
+        "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
         "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
         "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
         "listPendingDownloads" => cmd_list_pending_downloads(host),
@@ -233,6 +232,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncSetSession" => cmd_sync_set_session(state, params),
         "syncInstallCredentials" => cmd_sync_install_credentials(state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
+        "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
         "syncPullDocumentPage" => cmd_sync_pull_document_page(host, state, params),
@@ -255,10 +255,14 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncOnTimer" => cmd_sync_timer(host, state, params),
         "syncLogout" => cmd_sync_logout(host, state),
         "syncStatus" => cmd_sync_status(state),
-        other => Err((
-            "unknown_method",
-            format!("unknown tearleads-engine-wasm method '{other}'"),
-        )),
+        other => {
+            dispatch_mutation_or_seed_method(host, state, other, params).unwrap_or_else(|| {
+                Err((
+                    "unknown_method",
+                    format!("unknown tearleads-engine-wasm method '{other}'"),
+                ))
+            })
+        }
     }
 }
 
@@ -310,16 +314,22 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
 ) -> bool {
     match method {
-        "saveDocument" | "deleteDocument" => params
+        "saveDocument" | "deleteDocument" | "restoreDocumentContent" => params
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "restoreBackup" | "finishBackupRestore" => {
+        "restoreBackup"
+        | "finishBackupRestore"
+        | "seedLocalContinuity"
+        | "seedLocalSyncRefusals" => {
             let had_open = !state.editing_sessions.is_empty();
             state.editing_sessions.clear();
             had_open
         }
         "setDocumentContainerLinks"
+        | "relinkDocument"
+        | "purgeContainer"
+        | "emptyTrash"
         | "discardRecoveryFolder"
         | "syncStep"
         | "syncDeliverHttpResponse"

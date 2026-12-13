@@ -649,7 +649,16 @@ The root entry point also exports the host-agnostic reactive
 `createDirectEngineTransport`, `createRemoteEngineTransport`,
 `deriveRemoteEngineBlobKey`) over the Rust engine ViewModel slice protocol,
 keeping worker, remote native bridge, and in-process native hosts behind one
-command and slice-subscription contract; `@tearleads/client-sdk/sqlite`
+command and slice-subscription contract — including device-first container and
+document mutations (`createChildContainer`, `ensureSystemContainer`,
+`renameContainer`, `setContainerIcon`, `moveContainer`, `cancelContainerMove`,
+`discardBlockedContainerCreate`, `deleteContainer`, `purgeContainer`,
+`emptyTrash`, `relinkDocument`, `restoreDocumentContent`), confirmed root
+listing refresh (`syncRefreshRootLane`), and opt-in local seeding/verification
+(`seedVerifyLocal`, plus `seedLocalContinuity` and `seedLocalSyncRefusals`,
+disabled by default in direct/remote transports and Rust's non-escalatable
+policy across hosts unless opened with `allowLocalSeeding: true`);
+`@tearleads/client-sdk/sqlite`
 exports `deleteBrowserRustEngineDatabase` (and
 `DeleteBrowserRustEngineDatabaseOptions`) for unopened OPFS vault purges.
 

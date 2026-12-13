@@ -23,6 +23,8 @@ export interface DirtySliceSaveHints {
   readonly processedContainers?: number | undefined;
   readonly prunedDocumentOrphans?: number | undefined;
   readonly prunedContainerOrphans?: number | undefined;
+  /** For `restoreDocumentContent`: `false` when restored content already matched the live doc. */
+  readonly changed?: boolean | undefined;
   /** For `discardRecoveryFolder` / `discardUnreadablePolicyJournal`: whether a row was discarded. */
   readonly discarded?: boolean | undefined;
   /** For `abandonPolicyJournal`: whether a row was abandoned. */
@@ -67,12 +69,38 @@ const SYNC_RUNTIME_SLICES: ReadonlyArray<string> = [
   "system-monitor",
 ];
 
+const CONTAINER_MUTATION_SLICES: ReadonlyArray<string> = [
+  "explorer",
+  "favorites",
+  "org-manager",
+  "sync-queues",
+  "system-monitor",
+  "containers",
+];
+
+const CONTAINER_PURGE_SLICES: ReadonlyArray<string> = [
+  "explorer",
+  "document-session",
+  "document-history",
+  "calendar",
+  "favorites",
+  "contacts",
+  "org-manager",
+  "sync-queues",
+  "system-monitor",
+  "containers",
+  "documents",
+];
+
 const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   Record<string, ReadonlyArray<string>>
 > = {
+  cancelContainerMove: CONTAINER_MUTATION_SLICES,
   clearSession: ALL_SLICE_AND_LEGACY_KEYS,
+  createChildContainer: CONTAINER_MUTATION_SLICES,
   deleteBlob: ["blobs"],
   deleteBlobThumbnail: ["explorer", "document-session"],
+  deleteContainer: CONTAINER_PURGE_SLICES,
   deleteContainers: [
     "explorer",
     "document-session",
@@ -94,8 +122,12 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "system-monitor",
     "documents",
   ],
+  emptyTrash: CONTAINER_PURGE_SLICES,
+  ensureSystemContainer: CONTAINER_MUTATION_SLICES,
   finishBackupRestore: ALL_SLICE_AND_LEGACY_KEYS,
   migrateSchema: ALL_SLICE_AND_LEGACY_KEYS,
+  moveContainer: CONTAINER_MUTATION_SLICES,
+  purgeContainer: CONTAINER_PURGE_SLICES,
   recordBlobThumbnail: ["explorer", "document-session"],
   recordContainerTombstone: [
     "explorer",
@@ -104,11 +136,25 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "system-monitor",
     "containers",
   ],
+  relinkDocument: [
+    "explorer",
+    "document-session",
+    "calendar",
+    "favorites",
+    "contacts",
+    "sync-queues",
+    "system-monitor",
+    "documents",
+  ],
   remoteAuthWorkflow: SYNC_RUNTIME_SLICES,
   remoteContainerMutation: SYNC_RUNTIME_SLICES,
   remoteOrgWorkflow: SYNC_RUNTIME_SLICES,
   remoteRootAdmin: SYNC_RUNTIME_SLICES,
+  renameContainer: CONTAINER_MUTATION_SLICES,
   restoreBackup: ALL_SLICE_AND_LEGACY_KEYS,
+  seedLocalContinuity: ALL_SLICE_AND_LEGACY_KEYS,
+  seedLocalSyncRefusals: ALL_SLICE_AND_LEGACY_KEYS,
+  setContainerIcon: CONTAINER_MUTATION_SLICES,
   setContainerPrimaryDocument: [
     "explorer",
     "favorites",
@@ -131,6 +177,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   syncNow: SYNC_RUNTIME_SLICES,
   syncPullDocumentPage: SYNC_RUNTIME_SLICES,
   syncQueryContainerProjections: SYNC_RUNTIME_SLICES,
+  syncRefreshRootLane: SYNC_RUNTIME_SLICES,
   syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
   syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
   syncSetSession: SYNC_RUNTIME_SLICES,
@@ -180,6 +227,10 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
       "containers",
     ],
   },
+  discardBlockedContainerCreate: {
+    flag: "discarded",
+    slices: CONTAINER_MUTATION_SLICES,
+  },
   discardRecoveryFolder: {
     flag: "discarded",
     slices: [
@@ -221,6 +272,10 @@ export function dirtyEngineSlicesForMethod(
   switch (method) {
     case "saveDocument":
       return dirtySlicesForSaveDocument(saveHints);
+    case "restoreDocumentContent":
+      return saveHints?.changed === false
+        ? []
+        : dirtySlicesForSaveDocument(saveHints);
     case "openDocumentSession":
       return saveHints?.created === true
         ? dirtySlicesForSaveDocument(saveHints)

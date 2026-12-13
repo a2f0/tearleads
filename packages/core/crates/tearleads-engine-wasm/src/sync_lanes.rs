@@ -92,6 +92,20 @@ impl WasmSyncRuntime {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.start_document_lane(host, now_ms, admitted, container_id, effects)
             }
+            SyncLaneKind::LocalIntents => {
+                self.start_local_intents_lane(host, now_ms, admitted, effects)
+            }
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } => self.admit_metadata_document_sync(
+                host,
+                now_ms,
+                admitted,
+                container_id,
+                document_id,
+                effects,
+            ),
             SyncLaneKind::DocumentSync {
                 local_id,
                 document_id,
@@ -166,10 +180,12 @@ impl WasmSyncRuntime {
                     effects,
                 )
             } else {
+                let app_kind = self.engine.config().app_kind.clone();
                 self.start_live_document_sync(
                     host,
                     now_ms,
                     admitted,
+                    app_kind,
                     local_id,
                     document_id,
                     effects,
@@ -220,6 +236,7 @@ impl WasmSyncRuntime {
             {
                 self.engine
                     .park_lane(admitted.key.clone(), admitted.kind.clone());
+                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);
@@ -229,6 +246,7 @@ impl WasmSyncRuntime {
                 .map_err(|e| ("repo_error", e.to_string()))?
                 .is_some_and(|t| !t.cleared)
             {
+                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);
@@ -270,6 +288,7 @@ impl WasmSyncRuntime {
                     watermark,
                     revalidation_revision,
                     root_crawl_id,
+                    started_refresh_epoch: self.root_refresh_epoch,
                     outcome: ParentLaneCrawlOutcome::default(),
                 },
             ))),
@@ -459,28 +478,15 @@ impl WasmSyncRuntime {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });
+        self.on_parent_lane_completed(host, page, now_ms);
         self.engine
             .scheduler_mut()
             .settle_success(&page.admitted_key, page.admitted_token);
         self.engine.record_lane_refusal(&page.admitted_key, None);
-    }
-
-    fn fail_parent_lane(&mut self, page: &ParentLanePageState, now_ms: u64, err: &SyncError) {
-        if let Some(crawl_id) = page.root_crawl_id {
-            self.engine.realtime_mut().record_reconnect_crawl_finished(
-                crawl_id,
-                ReconnectRefreshOutcome::Retry,
-                false,
-                now_ms,
-            );
+        if page.started_refresh_epoch < self.root_refresh_epoch
+            && self.root_listing_refresh.is_refresh_in_progress()
+        {
+            self.engine.request_container_crawl(page.parent_id.clone());
         }
-        self.engine
-            .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(err)));
-        self.engine.scheduler_mut().settle_failure(
-            &page.admitted_key,
-            page.admitted_token,
-            now_ms,
-            true,
-        );
     }
 }

@@ -17,7 +17,7 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     delete_container_sync_watermark, get_container_sync_watermark,
     request_document_lane_revalidations, save_container_sync_watermark,
-    settle_document_lane_revalidation,
+    settle_document_lane_revalidation, touch_container_sync_watermark_checked_at,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
@@ -120,6 +120,8 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 },
                 Some(now_iso),
             )?;
+        } else {
+            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
         }
         Ok(true)
     })?;
@@ -474,6 +476,8 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                 },
                 Some(now_iso),
             )?;
+        } else {
+            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
         }
         if let Some(rev) = settle_revision {
             settled = settle_document_lane_revalidation(tx, container_id, rev)?;

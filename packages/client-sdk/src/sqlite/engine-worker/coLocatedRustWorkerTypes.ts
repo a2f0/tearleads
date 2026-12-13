@@ -55,6 +55,8 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
   /** Async `fetch`, `WebSocket`, timer, and invalidation callbacks driving `WasmSyncRuntime`. */
   readonly syncNetwork?: CoLocatedSyncNetworkOptions;
+  /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
+  readonly allowLocalSeeding?: boolean;
 }
 
 export interface CoLocatedRustEngineWorkerHost {
