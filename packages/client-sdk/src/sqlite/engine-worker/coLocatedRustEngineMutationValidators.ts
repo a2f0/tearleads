@@ -1,3 +1,5 @@
+import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+
 const MAX_RELINK_CONTAINER_IDS = 1_000;
 const MAX_RESTORE_ROWS = 10_000;
 const MAX_RESTORE_ATTACHMENTS = 512;
@@ -21,6 +23,12 @@ export const MUTATION_ENGINE_METHODS = new Set<string>([
   "seedLocalSyncRefusals",
   "seedVerifyLocal",
 ]);
+
+export function isMutationEngineCommand<T extends { readonly method: string }>(
+  command: T,
+): command is Extract<T, CoLocatedRustEngineMutationCommand> {
+  return MUTATION_ENGINE_METHODS.has(command.method);
+}
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
   return obj[key];

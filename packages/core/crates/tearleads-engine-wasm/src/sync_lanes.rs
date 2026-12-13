@@ -475,7 +475,7 @@ impl WasmSyncRuntime {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });
-        self.on_parent_lane_completed(page, now_ms);
+        self.on_parent_lane_completed(host, page, now_ms);
         self.engine
             .scheduler_mut()
             .settle_success(&page.admitted_key, page.admitted_token);
@@ -491,6 +491,7 @@ impl WasmSyncRuntime {
                 now_ms,
             );
         }
+        self.on_parent_lane_failed(page.parent_id.as_deref());
         self.fail_live_lane(&page.admitted_key, page.admitted_token, now_ms, err);
     }
 }

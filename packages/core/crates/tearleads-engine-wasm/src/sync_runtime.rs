@@ -18,7 +18,7 @@ use tearleads_engine::sync::coordinator::{
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::realtime::{RealtimeConnectionState, RealtimeOutcomeKind};
+use tearleads_engine::sync::realtime::RealtimeOutcomeKind;
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
@@ -28,16 +28,11 @@ use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
-use crate::sync_state::{DriverEvent, WasmSyncDriverState};
+use crate::sync_state::{
+    DriverEvent, RootListingRefreshEvent, RootListingRefreshState, WasmSyncDriverState,
+    transition_root_listing_refresh,
+};
 use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
-
-const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(if x < y { x } else { y }),
-        (Some(x), None) | (None, Some(x)) => Some(x),
-        (None, None) => None,
-    }
-}
 
 /// Persistent per-instance step-driven sync runtime stored in `WasmEngineState`.
 #[derive(Debug)]
@@ -49,9 +44,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_metadata_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_local_intents: bool,
-    pub(crate) root_listing_confirmed_generation: u64,
-    pub(crate) root_listing_confirmed_at: Option<String>,
-    pub(crate) pending_root_refresh_target_gen: Option<u64>,
+    pub(crate) root_listing_refresh: RootListingRefreshState,
+    pub(crate) primary_doc_cache_dirty: bool,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
     pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
     pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
@@ -67,9 +61,8 @@ impl WasmSyncRuntime {
             pending_metadata_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
             pending_local_intents: false,
-            root_listing_confirmed_generation: 0,
-            root_listing_confirmed_at: None,
-            pending_root_refresh_target_gen: None,
+            root_listing_refresh: RootListingRefreshState::Idle,
+            primary_doc_cache_dirty: false,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
             initiator_pairings: BTreeMap::new(),
             inspected_pairings: BTreeMap::new(),
@@ -100,6 +93,9 @@ impl WasmSyncRuntime {
             // Preserve credentials pre-installed for the same user before the
             // initial syncSetSession, but wipe on any user switch or mismatch.
             self.executor = None;
+        }
+        if switched_authenticated_user {
+            self.transition_root_refresh(RootListingRefreshEvent::Reset);
         }
         let mut ignored = Vec::new();
         self.driver
@@ -285,13 +281,23 @@ impl WasmSyncRuntime {
         self.status_json(&effects)
     }
 
+    pub(crate) fn transition_root_refresh(&mut self, event: RootListingRefreshEvent) {
+        let prev = std::mem::take(&mut self.root_listing_refresh);
+        self.root_listing_refresh = transition_root_listing_refresh(prev, event);
+    }
+
+    pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.primary_doc_cache_dirty)
+    }
+
     fn clear_ephemeral_state(&mut self) {
         self.executor = None;
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
         self.pending_local_intents = false;
-        self.pending_root_refresh_target_gen = None;
+        self.transition_root_refresh(RootListingRefreshEvent::Reset);
+        self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
         self.initiator_pairings.clear();
@@ -416,48 +422,6 @@ impl WasmSyncRuntime {
             self.pump_effects(host, blob_encryption, &mut effects);
         }
         self.status_json_with_workflow(&effects, workflow_result.as_ref())
-    }
-
-    fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
-        if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
-        {
-            return None;
-        }
-        let in_flight = self.driver.is_http_in_flight();
-        let keep = |deadline: u64| !in_flight || deadline > now_ms;
-        let ws_reconnect = if self.driver.ws_reauth_required() {
-            None
-        } else if let RealtimeConnectionState::Disconnected {
-            next_reconnect_at_ms,
-            ..
-        } = *self.engine.realtime().connection_state()
-        {
-            keep(next_reconnect_at_ms).then_some(next_reconnect_at_ms)
-        } else {
-            None
-        };
-        let refresh = self
-            .engine
-            .realtime()
-            .next_reconnect_refresh_at_ms()
-            .filter(|&t| keep(t));
-        let lanes = self
-            .engine
-            .scheduler()
-            .next_wakeup_ms()
-            .filter(|&t| keep(t));
-        min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes)
-    }
-
-    fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
-        let desired_at_ms = self.compute_next_wakeup_ms(now_ms);
-        self.driver.transition(
-            DriverEvent::ReconcileTimer {
-                now_ms,
-                desired_at_ms,
-            },
-            effects,
-        );
     }
 
     fn pump_effects<H: EngineHostCallbacks>(

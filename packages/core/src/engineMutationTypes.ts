@@ -195,27 +195,29 @@ export interface EngineSeedLocalSyncRefusalsInput {
   readonly includeLocalSyncNotice?: boolean;
 }
 
+export type EngineSyncRefusalDocumentKey =
+  | "activeOrphan"
+  | "detachedOrphan"
+  | "incomingQuarantined"
+  | "moveAccessDenied"
+  | "moveDestinationDeleted"
+  | "movePartiallyApplied"
+  | "rekeyExhausted"
+  | "remotelyPurged"
+  | "requestTooLarge"
+  | "twoFactorRequired"
+  | "writeAccessDenied";
+
 export interface EngineSeedLocalSyncRefusalsResult {
-  readonly blockedContainerCreateIds: {
-    readonly foreignParent: string;
-    readonly pathTooDeep: string;
-  };
+  readonly blockedContainerCreateIds: Readonly<
+    Record<"foreignParent" | "pathTooDeep", string>
+  >;
   readonly detachedOrganizationId: string;
   readonly detachedPendingFolderMoveId: string;
   readonly detachedRetainedFolderId: string;
-  readonly documentLocalIds: {
-    readonly activeOrphan: string;
-    readonly detachedOrphan: string;
-    readonly incomingQuarantined: string;
-    readonly moveAccessDenied: string;
-    readonly moveDestinationDeleted: string;
-    readonly movePartiallyApplied: string;
-    readonly rekeyExhausted: string;
-    readonly remotelyPurged: string;
-    readonly requestTooLarge: string;
-    readonly twoFactorRequired: string;
-    readonly writeAccessDenied: string;
-  };
+  readonly documentLocalIds: Readonly<
+    Record<EngineSyncRefusalDocumentKey, string>
+  >;
   readonly fixtureCount: number;
   readonly noticeId: string | null;
 }

@@ -11,6 +11,7 @@ import type {
 } from "./coLocatedRustEngineExtraProtocol";
 import { dispatchMutationEngineCommand } from "./coLocatedRustEngineMutationDispatch";
 import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+import { isMutationEngineCommand } from "./coLocatedRustEngineMutationValidators";
 import { dispatchQueryOrSyncExtraCommand } from "./coLocatedRustEngineQueryDispatch";
 import type { CoLocatedRustEngineQueryCommand } from "./coLocatedRustEngineQueryProtocol";
 import { dispatchWorkflowEngineCommand } from "./coLocatedRustEngineWorkflowDispatch";
@@ -96,6 +97,9 @@ function dispatchSessionBackfillExtra(
   request: SessionBackfillExtraRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
+  if (isMutationEngineCommand(request)) {
+    return dispatchMutationEngineCommand(engine, request, syncRunner);
+  }
   switch (request.method) {
     case "openDocumentSession":
       return {
@@ -289,6 +293,9 @@ export function dispatchExtraEngineCommand(
   request: CoLocatedRustEngineExtraCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
+  if (isMutationEngineCommand(request)) {
+    return dispatchMutationEngineCommand(engine, request, syncRunner);
+  }
   switch (request.method) {
     case "getContainer":
     case "listChildContainers":
@@ -329,23 +336,6 @@ export function dispatchExtraEngineCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
-    case "createChildContainer":
-    case "ensureSystemContainer":
-    case "renameContainer":
-    case "setContainerIcon":
-    case "moveContainer":
-    case "cancelContainerMove":
-    case "discardBlockedContainerCreate":
-    case "deleteContainer":
-    case "purgeContainer":
-    case "emptyTrash":
-    case "relinkDocument":
-    case "restoreDocumentContent":
-    case "syncRefreshRootLane":
-    case "seedLocalContinuity":
-    case "seedLocalSyncRefusals":
-    case "seedVerifyLocal":
-      return dispatchMutationEngineCommand(engine, request, syncRunner);
     case "getOrgReadModel":
     case "listOrgSyncPauses":
     case "setOrgSyncPause":

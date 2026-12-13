@@ -1,8 +1,10 @@
 //! End-to-end tests for Wave 7A step-driven local-intent replay lanes
-//! (`container.create` adoption/foreign-refusal/slot_taken, `container.move`
-//! structural-refusal reversion + notice, `document.placement` permanent-4xx
-//! parking), remote tape-driven `deleteContainer`, `syncRefreshRootLane`, and
-//! browser-safe local Continuity seeding + verification + tamper rejection.
+//! (`container.create` foreign-signer refusal, `container.move` structural-refusal
+//! reversion + notice), remote tape-driven `deleteContainer`, `syncRefreshRootLane`,
+//! and browser-safe local Continuity seeding + verification + tamper rejection.
+//! Companion destructive/replay tests (`slot_taken`, `path_too_deep`,
+//! `document.placement`, remote `purgeContainer`/`emptyTrash`, and root-refresh
+//! logout/error resets) live in `tests_intent_replay_extra.rs`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -187,7 +189,7 @@ fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
     assert!(tomb.is_some());
 }
 
-fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Value {
+pub(crate) fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Value {
     let ctr_wire = &fixture["results"][0]["projection"]["authorizingContainerPaths"][0];
     let ctr_mh = ctr_wire["path"][0].as_str().unwrap().to_owned();
     let mut bundles = serde_json::Map::new();
@@ -205,7 +207,7 @@ fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Value {
 }
 
 #[test]
-fn container_create_adoption_refuses_foreign_signer_and_slot_taken_holds() {
+fn container_create_adoption_refuses_foreign_signer() {
     let (host, mut state, actor) = setup_authed_engine(false);
     let foreign = LiveActor::new(99, ORG_ID, "foreign-user-1", "foreign-dev-1");
     let mut creds = actor.credentials_json(RUNTIME_SEED);

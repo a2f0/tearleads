@@ -86,11 +86,12 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
             "'content' must be a JSON object".to_owned(),
         ));
     };
-    let text = obj
-        .get("text")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let Some(text) = obj.get("text").and_then(Value::as_str).map(str::to_owned) else {
+        return Err((
+            "invalid_params",
+            "'content.text' must be a string".to_owned(),
+        ));
+    };
     let mut structured_fields = BTreeMap::new();
     if let Some(fields_raw) = obj.get("structuredFields").or_else(|| obj.get("fields"))
         && !fields_raw.is_null()

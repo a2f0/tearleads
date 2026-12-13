@@ -25,210 +25,116 @@ type AsyncCallJson = (
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 
-type AsyncMutationMethods = {
+type ModeMutationMethods<Async extends boolean> = {
   readonly [K in keyof EngineMutationMethods]: (
     ...args: Parameters<EngineMutationMethods[K]>
-  ) => Promise<ReturnType<EngineMutationMethods[K]>>;
+  ) => Async extends true
+    ? Promise<ReturnType<EngineMutationMethods[K]>>
+    : ReturnType<EngineMutationMethods[K]>;
 };
+
+type MethodAdapter<Async extends boolean> = <T>(
+  method: string,
+  params: Record<string, unknown>,
+  decode: (raw: Record<string, unknown>) => T,
+) => Async extends true ? Promise<T> : T;
+
+function buildMutationMethods<Async extends boolean>(
+  invoke: MethodAdapter<Async>,
+  runtimePeerSeed: string,
+): ModeMutationMethods<Async> {
+  const withSeed = <P extends { readonly runtimePeerSeed?: string }>(
+    params: P,
+  ): Record<string, unknown> => ({
+    ...params,
+    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+  });
+
+  return {
+    cancelContainerMove: (containerId) =>
+      invoke("cancelContainerMove", { containerId }, decodeCancelContainerMove),
+    createChildContainer: (params) =>
+      invoke(
+        "createChildContainer",
+        withSeed(params),
+        decodeCreateChildContainer,
+      ),
+    deleteContainer: (containerId, requiredAncestorId) =>
+      invoke(
+        "deleteContainer",
+        {
+          containerId,
+          ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
+        },
+        decodeDeleteContainer,
+      ),
+    discardBlockedContainerCreate: (containerId) =>
+      invoke(
+        "discardBlockedContainerCreate",
+        { containerId },
+        decodeDiscardBlockedContainerCreate,
+      ),
+    emptyTrash: (trashContainerId) =>
+      invoke("emptyTrash", { trashContainerId }, (raw) =>
+        decodePurgeContainer(raw, "emptyTrash"),
+      ),
+    ensureSystemContainer: (params) =>
+      invoke(
+        "ensureSystemContainer",
+        withSeed(params),
+        decodeEnsureSystemContainer,
+      ),
+    moveContainer: (containerId, targetParentId) =>
+      invoke(
+        "moveContainer",
+        { containerId, targetParentId },
+        decodeMoveContainer,
+      ),
+    purgeContainer: (containerId) =>
+      invoke("purgeContainer", { containerId }, (raw) =>
+        decodePurgeContainer(raw, "purgeContainer"),
+      ),
+    relinkDocument: (params) =>
+      invoke("relinkDocument", { ...params }, decodeRelinkDocument),
+    renameContainer: (params) =>
+      invoke("renameContainer", withSeed(params), decodeContainerNodeResult),
+    restoreDocumentContent: (params) =>
+      invoke(
+        "restoreDocumentContent",
+        withSeed(params),
+        decodeRestoreDocumentContent,
+      ),
+    seedLocalContinuity: (params) =>
+      invoke("seedLocalContinuity", { ...params }, decodeSeedLocalContinuity),
+    seedLocalSyncRefusals: (params) =>
+      invoke(
+        "seedLocalSyncRefusals",
+        { ...params },
+        decodeSeedLocalSyncRefusals,
+      ),
+    seedVerifyLocal: (params) =>
+      invoke("seedVerifyLocal", { ...params }, decodeSeedVerifyLocal),
+    setContainerIcon: (params) =>
+      invoke("setContainerIcon", withSeed(params), decodeContainerNodeResult),
+  };
+}
 
 export function createEngineMutationMethods(
   callJson: SyncCallJson,
   runtimePeerSeed: string,
 ): EngineMutationMethods {
-  return {
-    cancelContainerMove(containerId) {
-      return decodeCancelContainerMove(
-        callJson("cancelContainerMove", { containerId }),
-      );
-    },
-    createChildContainer(params) {
-      return decodeCreateChildContainer(
-        callJson("createChildContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    deleteContainer(containerId, requiredAncestorId) {
-      return decodeDeleteContainer(
-        callJson("deleteContainer", {
-          containerId,
-          ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
-        }),
-      );
-    },
-    discardBlockedContainerCreate(containerId) {
-      return decodeDiscardBlockedContainerCreate(
-        callJson("discardBlockedContainerCreate", { containerId }),
-      );
-    },
-    emptyTrash(trashContainerId) {
-      return decodePurgeContainer(
-        callJson("emptyTrash", { trashContainerId }),
-        "emptyTrash",
-      );
-    },
-    ensureSystemContainer(params) {
-      return decodeEnsureSystemContainer(
-        callJson("ensureSystemContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    moveContainer(containerId, targetParentId) {
-      return decodeMoveContainer(
-        callJson("moveContainer", { containerId, targetParentId }),
-      );
-    },
-    purgeContainer(containerId) {
-      return decodePurgeContainer(
-        callJson("purgeContainer", { containerId }),
-        "purgeContainer",
-      );
-    },
-    relinkDocument(params) {
-      return decodeRelinkDocument(callJson("relinkDocument", { ...params }));
-    },
-    renameContainer(params) {
-      return decodeContainerNodeResult(
-        callJson("renameContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    restoreDocumentContent(params) {
-      return decodeRestoreDocumentContent(
-        callJson("restoreDocumentContent", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    seedLocalContinuity(params) {
-      return decodeSeedLocalContinuity(
-        callJson("seedLocalContinuity", { ...params }),
-      );
-    },
-    seedLocalSyncRefusals(params) {
-      return decodeSeedLocalSyncRefusals(
-        callJson("seedLocalSyncRefusals", { ...params }),
-      );
-    },
-    seedVerifyLocal(params) {
-      return decodeSeedVerifyLocal(callJson("seedVerifyLocal", { ...params }));
-    },
-    setContainerIcon(params) {
-      return decodeContainerNodeResult(
-        callJson("setContainerIcon", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-  };
+  return buildMutationMethods<false>(
+    (method, params, decode) => decode(callJson(method, params)),
+    runtimePeerSeed,
+  );
 }
 
 export function createAsyncMutationMethods(
   callJson: AsyncCallJson,
   runtimePeerSeed: string,
-): AsyncMutationMethods {
-  return {
-    async cancelContainerMove(containerId) {
-      return decodeCancelContainerMove(
-        await callJson("cancelContainerMove", { containerId }),
-      );
-    },
-    async createChildContainer(params) {
-      return decodeCreateChildContainer(
-        await callJson("createChildContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    async deleteContainer(containerId, requiredAncestorId) {
-      return decodeDeleteContainer(
-        await callJson("deleteContainer", {
-          containerId,
-          ...(requiredAncestorId !== undefined ? { requiredAncestorId } : {}),
-        }),
-      );
-    },
-    async discardBlockedContainerCreate(containerId) {
-      return decodeDiscardBlockedContainerCreate(
-        await callJson("discardBlockedContainerCreate", { containerId }),
-      );
-    },
-    async emptyTrash(trashContainerId) {
-      return decodePurgeContainer(
-        await callJson("emptyTrash", { trashContainerId }),
-        "emptyTrash",
-      );
-    },
-    async ensureSystemContainer(params) {
-      return decodeEnsureSystemContainer(
-        await callJson("ensureSystemContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    async moveContainer(containerId, targetParentId) {
-      return decodeMoveContainer(
-        await callJson("moveContainer", { containerId, targetParentId }),
-      );
-    },
-    async purgeContainer(containerId) {
-      return decodePurgeContainer(
-        await callJson("purgeContainer", { containerId }),
-        "purgeContainer",
-      );
-    },
-    async relinkDocument(params) {
-      return decodeRelinkDocument(
-        await callJson("relinkDocument", { ...params }),
-      );
-    },
-    async renameContainer(params) {
-      return decodeContainerNodeResult(
-        await callJson("renameContainer", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    async restoreDocumentContent(params) {
-      return decodeRestoreDocumentContent(
-        await callJson("restoreDocumentContent", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    async seedLocalContinuity(params) {
-      return decodeSeedLocalContinuity(
-        await callJson("seedLocalContinuity", { ...params }),
-      );
-    },
-    async seedLocalSyncRefusals(params) {
-      return decodeSeedLocalSyncRefusals(
-        await callJson("seedLocalSyncRefusals", { ...params }),
-      );
-    },
-    async seedVerifyLocal(params) {
-      return decodeSeedVerifyLocal(
-        await callJson("seedVerifyLocal", { ...params }),
-      );
-    },
-    async setContainerIcon(params) {
-      return decodeContainerNodeResult(
-        await callJson("setContainerIcon", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-  };
+): ModeMutationMethods<true> {
+  return buildMutationMethods<true>(
+    async (method, params, decode) => decode(await callJson(method, params)),
+    runtimePeerSeed,
+  );
 }

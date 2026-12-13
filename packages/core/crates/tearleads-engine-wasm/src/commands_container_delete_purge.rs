@@ -153,6 +153,33 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     }
 }
 
+/// Drops queued sync lanes for containers removed by a remote delete/purge/emptyTrash
+/// workflow and marks the primary-document summary cache dirty for `WasmEngineState`.
+pub(crate) fn on_remote_container_delete_purge_committed(
+    rt: &mut crate::sync_runtime::WasmSyncRuntime,
+    payload: &Value,
+) {
+    let mut ids = BTreeSet::new();
+    if let Some(cid) = payload.get("containerId").and_then(Value::as_str)
+        && !cid.is_empty()
+    {
+        ids.insert(cid.to_owned());
+    }
+    if let Some(arr) = payload.get("deletedContainerIds").and_then(Value::as_array) {
+        for entry in arr {
+            if let Some(cid) = entry.as_str()
+                && !cid.is_empty()
+            {
+                ids.insert(cid.to_owned());
+            }
+        }
+    }
+    if !ids.is_empty() {
+        rt.engine.drop_container_lanes(&ids);
+    }
+    rt.primary_doc_cache_dirty = true;
+}
+
 #[inline(never)]
 pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
     host: &H,
@@ -203,6 +230,9 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
         now_iso,
         None,
     )?;
+    if rt.take_primary_doc_cache_dirty() {
+        state.primary_doc_cache.clear();
+    }
     Ok(json!({ "mode": "remote", "syncStatus": status }))
 }
 
@@ -286,5 +316,8 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
         now_iso,
         None,
     )?;
+    if rt.take_primary_doc_cache_dirty() {
+        state.primary_doc_cache.clear();
+    }
     Ok(json!({ "mode": "remote", "syncStatus": status }))
 }

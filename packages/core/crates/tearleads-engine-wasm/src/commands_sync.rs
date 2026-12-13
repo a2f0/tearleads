@@ -181,12 +181,16 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     } else {
         MAX_SYNC_HTTP_BODY_BYTES
     };
-    match decode_http_response(params, max_body_bytes) {
-        Ok(response) => Ok(runtime.deliver_http(host, blob_enc, request_id, Ok(response))),
+    let status = match decode_http_response(params, max_body_bytes) {
+        Ok(response) => runtime.deliver_http(host, blob_enc, request_id, Ok(response)),
         Err((_code, message)) => {
-            Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
+            runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)))
         }
+    };
+    if runtime.take_primary_doc_cache_dirty() {
+        state.primary_doc_cache.clear();
     }
+    Ok(status)
 }
 
 pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(

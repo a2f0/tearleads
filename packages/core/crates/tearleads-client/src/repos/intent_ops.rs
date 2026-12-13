@@ -27,6 +27,8 @@ pub struct RecordIntentErrorCas<'a> {
     pub failure_code: Option<&'a str>,
     /// Diagnostic error message.
     pub last_error: &'a str,
+    /// Optional hold transition applied atomically in the same CAS UPDATE.
+    pub hold: Option<&'a LocalIntentHold>,
     /// ISO-8601 attempt / update timestamp.
     pub now_iso: &'a str,
 }
@@ -169,12 +171,21 @@ pub fn record_local_intent_error_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &RecordIntentErrorCas<'_>,
 ) -> Result<bool, RepoError> {
+    let (apply_hold, hold_kind, hold_since) = match input.hold {
+        None => (0_i64, None, None),
+        Some(LocalIntentHold::None) => (1_i64, None, None),
+        Some(LocalIntentHold::Held { kind, since }) => {
+            (1_i64, Some(kind.as_str()), Some(since.as_str()))
+        }
+    };
     let res = exec_sql(
         storage,
         r#"UPDATE "local_intents"
            SET sync_status = ?5,
                failure_code = ?6,
                last_error = ?7,
+               hold_kind = CASE WHEN ?9 = 1 THEN ?10 ELSE hold_kind END,
+               hold_since = CASE WHEN ?9 = 1 THEN ?11 ELSE hold_since END,
                last_attempted_at = ?8,
                updated_at = ?8
            WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
@@ -187,6 +198,9 @@ pub fn record_local_intent_error_cas<S: StoragePort + ?Sized>(
             opt_text_bind(input.failure_code),
             SqlValue::Text(input.last_error.to_owned()),
             SqlValue::Text(input.now_iso.to_owned()),
+            SqlValue::Integer(apply_hold),
+            opt_text_bind(hold_kind),
+            opt_text_bind(hold_since),
         ],
     )?;
     Ok(res.rows_affected > 0)

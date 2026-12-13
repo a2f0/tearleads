@@ -428,6 +428,7 @@ fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 sync_status: status,
                 failure_code: Some(code),
                 last_error: &msg,
+                hold: None,
                 now_iso,
             },
         )?;

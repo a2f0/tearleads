@@ -103,15 +103,44 @@ fn verify_adoptable_self_authored_create(
         .and_then(|m| m.get("documentManifest"))
         .and_then(|m| m.get("manifestHash"))
         .and_then(Value::as_str)
-        .or_else(|| leaf.get("manifestHash").and_then(Value::as_str))
-        .unwrap_or_default()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "remote projection missing metadataDocument.documentManifest.manifestHash".to_owned()
+        })?
         .to_owned();
-    let created_at = signed_event
-        .get("signedAt")
+    let created_at = projection
+        .get("createdAt")
         .and_then(Value::as_str)
+        .or_else(|| {
+            meta.and_then(|m| m.get("createdAt"))
+                .and_then(Value::as_str)
+        })
+        .filter(|s| !s.is_empty())
         .unwrap_or_default()
         .to_owned();
     Ok((meta_doc_id, meta_hash, created_at))
+}
+
+fn park_missing_parent_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let _ = record_local_intent_error_cas(
+        storage,
+        &RecordIntentErrorCas {
+            lane: LocalIntentLane::ContainerCreate,
+            subject_id: &intent.subject_id,
+            expected_id: &intent.id,
+            expected_updated_at: &intent.updated_at,
+            sync_status: LocalIntentSyncStatus::Unavailable,
+            failure_code: Some("container_not_found"),
+            last_error: "Parent container is missing locally",
+            hold: None,
+            now_iso,
+        },
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
 }
 
 /// Replays one pending `container.create` local intent against the API.
@@ -146,8 +175,10 @@ where
         )?;
         return Ok(ContainerCreateReplayOutcome::Deferred);
     };
-    if container.server_created_at.is_some()
-        && let Some(meta_id) = container.metadata_document_id.clone()
+    if let Some(meta_id) = container
+        .server_created_at
+        .as_ref()
+        .and(container.metadata_document_id.clone())
     {
         let _ = delete_local_intent_cas(
             storage,
@@ -162,20 +193,7 @@ where
         });
     }
     let Some(parent) = get_container(storage, &intent.target_container_id)? else {
-        let _ = record_local_intent_error_cas(
-            storage,
-            &RecordIntentErrorCas {
-                lane: LocalIntentLane::ContainerCreate,
-                subject_id: &intent.subject_id,
-                expected_id: &intent.id,
-                expected_updated_at: &intent.updated_at,
-                sync_status: LocalIntentSyncStatus::Unavailable,
-                failure_code: Some("container_not_found"),
-                last_error: "Parent container is missing locally",
-                now_iso,
-            },
-        )?;
-        return Ok(ContainerCreateReplayOutcome::Parked);
+        return park_missing_parent_create(storage, intent, now_iso);
     };
     if parent.server_created_at.is_none() {
         return Ok(ContainerCreateReplayOutcome::Deferred);
@@ -259,9 +277,17 @@ where
     match err {
         SyncError::HttpStatus {
             status: 409,
-            code: Some(ref code),
+            ref code,
+            ref body,
             ..
-        } if code == CODE_SYSTEM_SLOT_EXISTS || code == CODE_SYSTEM_SLOT_TAKEN => {
+        } if body
+            .as_ref()
+            .and_then(|b| b.get("systemSlotTaken"))
+            .and_then(Value::as_bool)
+            == Some(true)
+            || code.as_deref() == Some(CODE_SYSTEM_SLOT_EXISTS)
+            || code.as_deref() == Some(CODE_SYSTEM_SLOT_TAKEN) =>
+        {
             let _ = record_local_intent_hold_cas(
                 storage,
                 LocalIntentLane::ContainerCreate,
@@ -278,37 +304,13 @@ where
                 parent_container_id: intent.target_container_id.clone(),
             })
         }
+        SyncError::ContainerPathTooDeep => park_path_too_deep_create(storage, intent, now_iso),
         SyncError::HttpStatus {
             status: 409,
             code: Some(ref code),
             ..
         } if code == CODE_CONTAINER_PATH_TOO_DEEP => {
-            let _ = record_local_intent_hold_cas(
-                storage,
-                LocalIntentLane::ContainerCreate,
-                &intent.subject_id,
-                &intent.id,
-                &intent.updated_at,
-                &LocalIntentHold::Held {
-                    kind: "path_too_deep".to_owned(),
-                    since: now_iso.to_owned(),
-                },
-                now_iso,
-            )?;
-            let _ = record_local_intent_error_cas(
-                storage,
-                &RecordIntentErrorCas {
-                    lane: LocalIntentLane::ContainerCreate,
-                    subject_id: &intent.subject_id,
-                    expected_id: &intent.id,
-                    expected_updated_at: now_iso,
-                    sync_status: LocalIntentSyncStatus::Blocked,
-                    failure_code: Some("path_too_deep"),
-                    last_error: "Folder depth exceeds maximum server path length",
-                    now_iso,
-                },
-            )?;
-            Ok(ContainerCreateReplayOutcome::Parked)
+            park_path_too_deep_create(storage, intent, now_iso)
         }
         SyncError::HttpStatus {
             status: 409,
@@ -323,6 +325,32 @@ where
         }
         other => park_or_propagate_create_error(storage, intent, other, now_iso),
     }
+}
+
+fn park_path_too_deep_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let depth_hold = LocalIntentHold::Held {
+        kind: "path_too_deep".to_owned(),
+        since: now_iso.to_owned(),
+    };
+    let _ = record_local_intent_error_cas(
+        storage,
+        &RecordIntentErrorCas {
+            lane: LocalIntentLane::ContainerCreate,
+            subject_id: &intent.subject_id,
+            expected_id: &intent.id,
+            expected_updated_at: &intent.updated_at,
+            sync_status: LocalIntentSyncStatus::Blocked,
+            failure_code: Some("path_too_deep"),
+            last_error: "Folder depth exceeds maximum server path length",
+            hold: Some(&depth_hold),
+            now_iso,
+        },
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
 }
 
 fn try_adopt_existing_container_create<S, H, K>(
@@ -396,6 +424,7 @@ where
                     sync_status: LocalIntentSyncStatus::Blocked,
                     failure_code: Some("foreign_container_create"),
                     last_error: &reason,
+                    hold: None,
                     now_iso,
                 },
             )?;
@@ -435,6 +464,7 @@ fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
                 sync_status: status,
                 failure_code: Some(code),
                 last_error: &msg,
+                hold: None,
                 now_iso,
             },
         )?;

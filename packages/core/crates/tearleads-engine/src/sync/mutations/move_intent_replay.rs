@@ -76,6 +76,7 @@ where
                 sync_status: LocalIntentSyncStatus::Unavailable,
                 failure_code: Some("container_not_found"),
                 last_error: "Destination folder is missing locally",
+                hold: None,
                 now_iso,
             },
         )?;
@@ -110,6 +111,22 @@ where
             )?;
             Ok(ContainerMoveReplayOutcome::Settled)
         }
+        Err(SyncError::ContainerPathTooDeep) => revert_structural_move_refusal(
+            storage,
+            rng,
+            &container.organization_id,
+            intent,
+            CODE_CONTAINER_PATH_TOO_DEEP,
+            now_iso,
+        ),
+        Err(SyncError::ContainerCarriedRekeyLimit) => revert_structural_move_refusal(
+            storage,
+            rng,
+            &container.organization_id,
+            intent,
+            CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
+            now_iso,
+        ),
         Err(SyncError::HttpStatus {
             status: 409,
             code: Some(ref code),
@@ -188,6 +205,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             sync_status: LocalIntentSyncStatus::Blocked,
             failure_code: Some(refusal_code),
             last_error: reason,
+            hold: None,
             now_iso,
         },
     )?;
@@ -225,6 +243,7 @@ fn park_or_propagate_move_error<S: StoragePort + ?Sized>(
                 sync_status: status,
                 failure_code: Some(code),
                 last_error: &msg,
+                hold: None,
                 now_iso,
             },
         )?;

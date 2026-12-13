@@ -3,6 +3,8 @@
 //! [`DocumentSyncStepMachine`] and [`AttachmentSyncStepMachine`] directly across
 //! worker `fetch()` turns with zero HTTP replay.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
@@ -25,7 +27,7 @@ use crate::sync_effects::{
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
-use crate::sync_state::DriverEvent;
+use crate::sync_state::{DriverEvent, RootListingRefreshEvent};
 
 const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
     "explorer",
@@ -158,25 +160,51 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::Settled)
     }
 
-    pub(crate) fn on_parent_lane_completed(
+    pub(crate) fn on_parent_lane_completed<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         page: &crate::sync_effects::ParentLanePageState,
         now_ms: u64,
     ) {
-        if page.parent_id.is_none() && page.outcome.lane_failure.is_none() {
-            self.root_listing_confirmed_generation =
-                self.root_listing_confirmed_generation.saturating_add(1);
-            self.root_listing_confirmed_at = Some(format_epoch_ms_iso(now_ms));
-            if self
-                .pending_root_refresh_target_gen
-                .is_some_and(|target| self.root_listing_confirmed_generation >= target)
-            {
-                self.pending_root_refresh_target_gen = None;
-            }
+        if page.outcome.lane_failure.is_some() {
+            self.on_parent_lane_failed(page.parent_id.as_deref());
+            return;
         }
-        if page.outcome.lane_failure.is_none() {
-            self.engine.request_local_intents_replay();
-        }
+        let discovered_root_ids =
+            if page.parent_id.is_none() && !page.outcome.hydrated_container_ids.is_empty() {
+                let org_filter = self
+                    .root_listing_refresh
+                    .organization_filter()
+                    .map(str::to_owned);
+                let mut storage = HostStoragePort::new(host);
+                let mut roots = BTreeSet::new();
+                for cid in &page.outcome.hydrated_container_ids {
+                    if let Ok(Some(ctr)) =
+                        tearleads_client::repos::containers::get_container(&mut storage, cid)
+                        && ctr.parent_id.is_none()
+                        && org_filter
+                            .as_deref()
+                            .is_none_or(|o| ctr.organization_id == o)
+                    {
+                        roots.insert(ctr.id);
+                    }
+                }
+                roots
+            } else {
+                BTreeSet::new()
+            };
+        self.transition_root_refresh(RootListingRefreshEvent::ParentLaneSucceeded {
+            parent_id: page.parent_id.clone(),
+            discovered_root_ids,
+            confirmed_at: format_epoch_ms_iso(now_ms),
+        });
+        self.engine.request_local_intents_replay();
+    }
+
+    pub(crate) fn on_parent_lane_failed(&mut self, parent_id: Option<&str>) {
+        self.transition_root_refresh(RootListingRefreshEvent::ParentLaneFailed {
+            parent_id: parent_id.map(str::to_owned),
+        });
     }
 
     pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
@@ -191,20 +219,26 @@ impl WasmSyncRuntime {
             .ensure_active()
             .map_err(|e| ("sync_error", e.to_string()))?;
         self.engine.request_container_crawl(None);
+        let mut known_root_ids = BTreeSet::new();
         if confirm_root_child_listing || include_active_root_child_lane {
             let mut storage = HostStoragePort::new(host);
             let containers = tearleads_client::repos::containers::list_all_containers(&mut storage)
                 .map_err(|e| ("repo_error", e.to_string()))?;
             for ctr in containers {
                 if ctr.parent_id.is_none()
+                    && ctr.server_created_at.is_some()
                     && organization_id.is_none_or(|org| ctr.organization_id == org)
                 {
+                    known_root_ids.insert(ctr.id.clone());
                     self.engine.request_container_crawl(Some(ctr.id));
                 }
             }
         }
-        self.pending_root_refresh_target_gen =
-            Some(self.root_listing_confirmed_generation.saturating_add(1));
+        self.transition_root_refresh(RootListingRefreshEvent::BeginRefresh {
+            confirm_child_listing: confirm_root_child_listing,
+            organization_id: organization_id.map(str::to_owned),
+            known_root_ids,
+        });
         Ok(self.step(host, blob_encryption))
     }
 

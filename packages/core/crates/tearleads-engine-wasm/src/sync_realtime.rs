@@ -3,7 +3,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_engine::sync::coordinator::classify_sync_error;
+use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, classify_sync_error};
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
@@ -111,5 +111,55 @@ impl WasmSyncRuntime {
                     .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
             }
         }
+    }
+
+    fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
+        if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
+        {
+            return None;
+        }
+        let in_flight = self.driver.is_http_in_flight();
+        let keep = |deadline: u64| !in_flight || deadline > now_ms;
+        let ws_reconnect = if self.driver.ws_reauth_required() {
+            None
+        } else if let RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms,
+            ..
+        } = *self.engine.realtime().connection_state()
+        {
+            keep(next_reconnect_at_ms).then_some(next_reconnect_at_ms)
+        } else {
+            None
+        };
+        let refresh = self
+            .engine
+            .realtime()
+            .next_reconnect_refresh_at_ms()
+            .filter(|&t| keep(t));
+        let lanes = self
+            .engine
+            .scheduler()
+            .next_wakeup_ms()
+            .filter(|&t| keep(t));
+        min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes)
+    }
+
+    pub(crate) fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
+        let desired_at_ms = self.compute_next_wakeup_ms(now_ms);
+        self.driver.transition(
+            DriverEvent::ReconcileTimer {
+                now_ms,
+                desired_at_ms,
+            },
+            effects,
+        );
+    }
+}
+
+const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x < y { x } else { y }),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
     }
 }

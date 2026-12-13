@@ -17,31 +17,58 @@ export type MutationDispatchResult =
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
 type MutationAndSyncMethods = EngineMutationMethods & EngineWasmSyncMethods;
-type DispatchMode = "sync" | "async";
-type ModeValue<M extends DispatchMode, T> = M extends "async" ? Promise<T> : T;
-type EngineForMode<M extends DispatchMode> = {
+type ModeVal<M extends "sync" | "async", T> = M extends "async"
+  ? Promise<T>
+  : T;
+type ModeEngine<M extends "sync" | "async"> = {
   readonly [K in keyof MutationAndSyncMethods]: (
     ...args: Parameters<MutationAndSyncMethods[K]>
-  ) => ModeValue<M, ReturnType<MutationAndSyncMethods[K]>>;
+  ) => ModeVal<M, ReturnType<MutationAndSyncMethods[K]>>;
 };
-type ModeChain<M extends DispatchMode> = <A, B>(
-  val: ModeValue<M, A>,
-  next: (resolved: A) => ModeValue<M, B>,
-) => ModeValue<M, B>;
-type MutationFinisher<M extends DispatchMode> = <T>(
-  val: ModeValue<M, T>,
-  wrap: (resolved: T) => MutationDispatchResult,
-) => ModeValue<M, MutationDispatchResult>;
+interface MutationOps<M extends "sync" | "async"> {
+  readonly chain: <A, B>(
+    val: ModeVal<M, A>,
+    next: (resolved: A) => ModeVal<M, B>,
+  ) => ModeVal<M, B>;
+  readonly map: <T>(
+    val: ModeVal<M, T>,
+    wrap: (resolved: T) => MutationDispatchResult,
+  ) => ModeVal<M, MutationDispatchResult>;
+  readonly kick: () => ModeVal<M, void>;
+  readonly noop: ModeVal<M, void>;
+  readonly applyStatus: (status: EngineWasmSyncStatus) => void;
+}
 
-const finishSync: MutationFinisher<"sync"> = (value, wrap) => wrap(value);
-const finishAsync: MutationFinisher<"async"> = async (value, wrap) =>
-  wrap(await value);
-const chainSync: ModeChain<"sync"> = (value, next) => next(value);
-const chainAsync: ModeChain<"async"> = async (value, next) => next(await value);
+function kickAndWrap<M extends "sync" | "async", T>(
+  ops: MutationOps<M>,
+  call: ModeVal<M, T>,
+  shouldKick: (result: T) => boolean,
+  wrap: (result: T) => MutationDispatchResult,
+): ModeVal<M, MutationDispatchResult> {
+  return ops.chain(call, (result) =>
+    ops.map(shouldKick(result) ? ops.kick() : ops.noop, () => wrap(result)),
+  );
+}
 
-type SyncKickFn<M extends DispatchMode> = () => ModeValue<M, void>;
+function mapWithRemoteStatus<
+  M extends "sync" | "async",
+  T extends
+    | { readonly mode: "local" }
+    | { readonly mode: "remote"; readonly syncStatus: EngineWasmSyncStatus },
+>(
+  ops: MutationOps<M>,
+  call: ModeVal<M, T>,
+  wrap: (result: T) => MutationDispatchResult,
+): ModeVal<M, MutationDispatchResult> {
+  return ops.map(call, (result) => {
+    if (result.mode === "remote") {
+      ops.applyStatus(result.syncStatus);
+    }
+    return wrap(result);
+  });
+}
 
-type ContainerMutationSubCommand = Extract<
+type ContainerMutationCommand = Extract<
   CoLocatedRustEngineMutationCommand,
   {
     readonly method:
@@ -58,180 +85,126 @@ type ContainerMutationSubCommand = Extract<
   }
 >;
 
-type DocSeedSyncSubCommand = Exclude<
-  CoLocatedRustEngineMutationCommand,
-  ContainerMutationSubCommand
->;
-
-function dispatchContainerMutationShared<M extends DispatchMode>(
-  engine: EngineForMode<M>,
-  request: ContainerMutationSubCommand,
-  chain: ModeChain<M>,
-  finish: MutationFinisher<M>,
-  kickSync: SyncKickFn<M>,
-  noop: ModeValue<M, void>,
-  applyStatus: (status: EngineWasmSyncStatus) => void,
-): ModeValue<M, MutationDispatchResult> {
+function dispatchContainerMutation<M extends "sync" | "async">(
+  engine: ModeEngine<M>,
+  request: ContainerMutationCommand,
+  ops: MutationOps<M>,
+): ModeVal<M, MutationDispatchResult> {
   switch (request.method) {
     case "createChildContainer":
-      return chain(engine.createChildContainer(request.params), (result) =>
-        finish(result.intentEnqueued ? kickSync() : noop, () => ({
-          kind: "childContainerCreated",
-          result,
-        })),
+      return kickAndWrap(
+        ops,
+        engine.createChildContainer(request.params),
+        (r) => r.intentEnqueued,
+        (result) => ({ kind: "childContainerCreated", result }),
       );
     case "ensureSystemContainer":
-      return chain(engine.ensureSystemContainer(request.params), (result) =>
-        finish(
-          result.intentEnqueued || !result.created ? kickSync() : noop,
-          () => ({
-            kind: "systemContainerEnsured",
-            result,
-          }),
-        ),
+      return kickAndWrap(
+        ops,
+        engine.ensureSystemContainer(request.params),
+        (r) => r.intentEnqueued || !r.created,
+        (result) => ({ kind: "systemContainerEnsured", result }),
       );
     case "renameContainer":
-      return chain(engine.renameContainer(request.params), (result) =>
-        finish(kickSync(), () => ({
-          kind: "containerMetadataUpdated",
-          result,
-        })),
+      return kickAndWrap(
+        ops,
+        engine.renameContainer(request.params),
+        () => true,
+        (result) => ({ kind: "containerMetadataUpdated", result }),
       );
     case "setContainerIcon":
-      return chain(engine.setContainerIcon(request.params), (result) =>
-        finish(kickSync(), () => ({
-          kind: "containerMetadataUpdated",
-          result,
-        })),
+      return kickAndWrap(
+        ops,
+        engine.setContainerIcon(request.params),
+        () => true,
+        (result) => ({ kind: "containerMetadataUpdated", result }),
       );
     case "moveContainer":
-      return chain(
+      return kickAndWrap(
+        ops,
         engine.moveContainer(request.containerId, request.targetParentId),
-        (result) =>
-          finish(result.intentEnqueued ? kickSync() : noop, () => ({
-            kind: "containerMoved",
-            result,
-          })),
+        (r) => r.intentEnqueued,
+        (result) => ({ kind: "containerMoved", result }),
       );
     case "cancelContainerMove":
-      return finish(engine.cancelContainerMove(request.containerId), (res) => ({
-        kind: "containerMoveCancelled",
-        result: res,
-      }));
+      return ops.map(
+        engine.cancelContainerMove(request.containerId),
+        (res) => ({
+          kind: "containerMoveCancelled",
+          result: res,
+        }),
+      );
     case "discardBlockedContainerCreate":
-      return finish(
+      return ops.map(
         engine.discardBlockedContainerCreate(request.containerId),
         (result) => ({ kind: "blockedContainerCreateDiscarded", result }),
       );
     case "deleteContainer":
-      return finish(
+      return mapWithRemoteStatus(
+        ops,
         engine.deleteContainer(request.containerId, request.requiredAncestorId),
-        (result) => {
-          if (result.mode === "remote") {
-            applyStatus(result.syncStatus);
-          }
-          return { kind: "containerDeleted", result };
-        },
+        (result) => ({ kind: "containerDeleted", result }),
       );
     case "purgeContainer":
-      return finish(engine.purgeContainer(request.containerId), (result) => {
-        if (result.mode === "remote") {
-          applyStatus(result.syncStatus);
-        }
-        return { kind: "containerPurged", result };
-      });
+      return mapWithRemoteStatus(
+        ops,
+        engine.purgeContainer(request.containerId),
+        (result) => ({ kind: "containerPurged", result }),
+      );
     case "emptyTrash":
-      return finish(engine.emptyTrash(request.trashContainerId), (result) => {
-        if (result.mode === "remote") {
-          applyStatus(result.syncStatus);
-        }
-        return { kind: "containerPurged", result };
-      });
+      return mapWithRemoteStatus(
+        ops,
+        engine.emptyTrash(request.trashContainerId),
+        (result) => ({ kind: "containerPurged", result }),
+      );
   }
 }
 
-function dispatchDocSeedSyncShared<M extends DispatchMode>(
-  engine: EngineForMode<M>,
-  request: DocSeedSyncSubCommand,
-  chain: ModeChain<M>,
-  finish: MutationFinisher<M>,
-  kickSync: SyncKickFn<M>,
-  noop: ModeValue<M, void>,
-  applyStatus: (status: EngineWasmSyncStatus) => void,
-): ModeValue<M, MutationDispatchResult> {
+function dispatchMutationShared<M extends "sync" | "async">(
+  engine: ModeEngine<M>,
+  request: CoLocatedRustEngineMutationCommand,
+  ops: MutationOps<M>,
+): ModeVal<M, MutationDispatchResult> {
   switch (request.method) {
     case "relinkDocument":
-      return chain(engine.relinkDocument(request.params), (result) =>
-        finish(result.intentEnqueued ? kickSync() : noop, () => ({
-          kind: "documentRelinked",
-          result,
-        })),
+      return kickAndWrap(
+        ops,
+        engine.relinkDocument(request.params),
+        (r) => r.intentEnqueued,
+        (result) => ({ kind: "documentRelinked", result }),
       );
     case "restoreDocumentContent":
-      return chain(engine.restoreDocumentContent(request.params), (result) =>
-        finish(result.changed ? kickSync() : noop, () => ({
-          kind: "documentContentRestored",
-          result,
-        })),
+      return kickAndWrap(
+        ops,
+        engine.restoreDocumentContent(request.params),
+        (r) => r.changed,
+        (result) => ({ kind: "documentContentRestored", result }),
       );
     case "syncRefreshRootLane":
-      return finish(engine.syncRefreshRootLane(request.options), (status) => {
-        applyStatus(status);
+      return ops.map(engine.syncRefreshRootLane(request.options), (status) => {
+        ops.applyStatus(status);
         return { kind: "syncStatus", status };
       });
     case "seedLocalContinuity":
-      return finish(engine.seedLocalContinuity(request.params), (result) => ({
+      return ops.map(engine.seedLocalContinuity(request.params), (result) => ({
         kind: "localContinuitySeeded",
         result,
       }));
     case "seedLocalSyncRefusals":
-      return finish(engine.seedLocalSyncRefusals(request.params), (result) => ({
-        kind: "localSyncRefusalsSeeded",
-        result,
-      }));
+      return ops.map(
+        engine.seedLocalSyncRefusals(request.params),
+        (result) => ({
+          kind: "localSyncRefusalsSeeded",
+          result,
+        }),
+      );
     case "seedVerifyLocal":
-      return finish(engine.seedVerifyLocal(request.params), (result) => ({
+      return ops.map(engine.seedVerifyLocal(request.params), (result) => ({
         kind: "localSeedVerified",
         result,
       }));
-  }
-}
-
-function dispatchMutationShared<M extends DispatchMode>(
-  engine: EngineForMode<M>,
-  request: CoLocatedRustEngineMutationCommand,
-  chain: ModeChain<M>,
-  finish: MutationFinisher<M>,
-  kickSync: SyncKickFn<M>,
-  noop: ModeValue<M, void>,
-  applyStatus: (status: EngineWasmSyncStatus) => void,
-): ModeValue<M, MutationDispatchResult> {
-  switch (request.method) {
-    case "relinkDocument":
-    case "restoreDocumentContent":
-    case "syncRefreshRootLane":
-    case "seedLocalContinuity":
-    case "seedLocalSyncRefusals":
-    case "seedVerifyLocal":
-      return dispatchDocSeedSyncShared(
-        engine,
-        request,
-        chain,
-        finish,
-        kickSync,
-        noop,
-        applyStatus,
-      );
     default:
-      return dispatchContainerMutationShared(
-        engine,
-        request,
-        chain,
-        finish,
-        kickSync,
-        noop,
-        applyStatus,
-      );
+      return dispatchContainerMutation(engine, request, ops);
   }
 }
 
@@ -240,19 +213,17 @@ export function dispatchMutationEngineCommand(
   request: CoLocatedRustEngineMutationCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): MutationDispatchResult {
-  return dispatchMutationShared<"sync">(
-    engine,
-    request,
-    chainSync,
-    finishSync,
-    () => {
+  return dispatchMutationShared<"sync">(engine, request, {
+    chain: (val, next) => next(val),
+    map: (val, wrap) => wrap(val),
+    kick: () => {
       kickActiveSyncAfterWrite(engine, syncRunner);
     },
-    undefined,
-    (status) => {
+    noop: undefined,
+    applyStatus: (status) => {
       syncRunner?.applyStatus(status);
     },
-  );
+  });
 }
 
 export function dispatchAsyncMutationEngineShared(
@@ -262,17 +233,15 @@ export function dispatchAsyncMutationEngineShared(
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,
 ): Promise<MutationDispatchResult> {
-  return dispatchMutationShared<"async">(
-    engine,
-    request,
-    chainAsync,
-    finishAsync,
-    kickAsyncSync,
-    Promise.resolve(),
-    (status) => {
+  return dispatchMutationShared<"async">(engine, request, {
+    chain: async (val, next) => next(await val),
+    map: async (val, wrap) => wrap(await val),
+    kick: kickAsyncSync,
+    noop: Promise.resolve(),
+    applyStatus: (status) => {
       if (!isClosed?.()) {
         syncRunner?.applyStatus(status);
       }
     },
-  );
+  });
 }

@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 
 use crate::WasmEngineState;
@@ -289,5 +289,67 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
         get_document(&mut storage, "documents", "doc-rr")
             .unwrap()
             .is_some()
+    );
+}
+
+#[test]
+fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
+    let (host, mut state) = setup_local_root();
+    let f1 = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": ROOT_ID, "name": "L1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let f2 = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": ROOT_ID, "name": "L2", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": "local-only-doc", "containerId": f1, "runtimePeerSeed": RUNTIME_SEED, "text": "Keep body" }),
+    );
+    let bad_restore = call_cmd(
+        &host,
+        &mut state,
+        "restoreDocumentContent",
+        &json!({ "localId": "local-only-doc", "content": { "structuredFields": {} }, "runtimePeerSeed": RUNTIME_SEED }),
+    );
+    assert_eq!(bad_restore["ok"], false);
+    assert_eq!(bad_restore["code"], "invalid_params");
+    assert_eq!(
+        call_cmd(
+            &host,
+            &mut state,
+            "relinkDocument",
+            &json!({ "localId": "local-only-doc", "addContainerIds": [f2] })
+        )["ok"],
+        false
+    );
+    let moved = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "local-only-doc", "sourceContainerId": f1, "targetContainerId": f2 }),
+    );
+    assert_eq!(moved["changed"], true);
+    assert_eq!(moved["intentEnqueued"], false);
+    assert_eq!(moved["primaryContainerId"], f2);
+    let mut storage = HostStoragePort::new(&host);
+    assert_eq!(
+        list_document_container_links(&mut storage, "local-only-doc")
+            .unwrap()
+            .len(),
+        0
     );
 }

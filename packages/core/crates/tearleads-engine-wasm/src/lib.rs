@@ -88,6 +88,8 @@ mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_intent_replay_and_seed;
 #[cfg(test)]
+mod tests_intent_replay_extra;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;
@@ -125,6 +127,8 @@ mod tests_remote_org_mutations;
 mod tests_remote_org_ops;
 #[cfg(test)]
 mod tests_remote_pairing_recovery;
+#[cfg(test)]
+mod tests_remote_purge;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

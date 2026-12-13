@@ -329,7 +329,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
 fn write_relink_projections<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
-    link_key: &str,
+    server_doc_id: Option<&str>,
     primary_container_id: &str,
     expected_org: Option<&str>,
     next_link_refs: &[&str],
@@ -358,7 +358,25 @@ fn write_relink_projections<S: StoragePort + ?Sized>(
             SqlValue::Text(now_iso.to_owned()),
         ],
     })?;
-    replace_document_container_links(tx, link_key, next_link_refs, now_iso)
+    if let Some(doc_id) = server_doc_id {
+        replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
+    } else {
+        replace_document_container_links(tx, local_id, &[], now_iso)?;
+    }
+    Ok(())
+}
+
+fn resolve_relink_primary(
+    target: Option<&str>,
+    existing_primary: Option<&str>,
+    next_links: &BTreeSet<String>,
+) -> Result<String, EditingError> {
+    target
+        .filter(|cid| next_links.contains(*cid))
+        .or_else(|| existing_primary.filter(|cid| next_links.contains(*cid)))
+        .or_else(|| next_links.iter().next().map(String::as_str))
+        .map(str::to_owned)
+        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
 }
 
 /// Applies a durable device-first document relink locally and queues/coalesces
@@ -374,24 +392,27 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 ) -> Result<RelinkDocumentResult, EditingError> {
     let doc_row = load_writable_relink_doc(storage, input)?;
     let proj = get_document_projection(storage, &doc_row.local_id)?;
-    let link_key = doc_row
-        .document_id
-        .as_deref()
-        .unwrap_or(&doc_row.local_id)
-        .to_owned();
-    let mut current_links: BTreeSet<String> = list_document_container_links(storage, &link_key)?
-        .into_iter()
-        .collect();
-    if let Some(ref primary) = proj.as_ref().and_then(|p| p.container_id.clone())
-        && !primary.is_empty()
-    {
-        current_links.insert(primary.clone());
+    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
+    let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
+        Some(doc_id) => list_document_container_links(storage, doc_id)?
+            .into_iter()
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
+        current_links.insert(primary.to_owned());
     }
 
     let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
     if next_links.is_empty() {
         return Err(EditingError::InvalidInput(
             "document must remain linked to at least one container".to_owned(),
+        ));
+    }
+    if doc_row.document_id.is_none() && next_links.len() > 1 {
+        return Err(EditingError::InvalidInput(
+            "cannot link an unsynced local-only document to multiple containers; sync the document first"
+                .to_owned(),
         ));
     }
 
@@ -402,22 +423,11 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &to_link,
         proj.as_ref().and_then(|p| p.organization_id.clone()),
     )?;
-    let primary_container_id = input
-        .target_container_id
-        .filter(|cid| next_links.contains(*cid))
-        .map(str::to_owned)
-        .or_else(|| {
-            proj.as_ref()
-                .and_then(|p| p.container_id.as_deref())
-                .filter(|cid| next_links.contains(*cid))
-                .map(str::to_owned)
-        })
-        .or_else(|| next_links.iter().next().cloned())
-        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))?;
+    let primary_container_id =
+        resolve_relink_primary(input.target_container_id, existing_primary, &next_links)?;
 
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
-    let primary_changed = proj.as_ref().and_then(|p| p.container_id.as_deref())
-        != Some(primary_container_id.as_str());
+    let primary_changed = existing_primary != Some(primary_container_id.as_str());
     if !links_changed && !primary_changed && !input.replace_linked_containers {
         return Ok(RelinkDocumentResult {
             local_id: doc_row.local_id,
@@ -436,7 +446,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         write_relink_projections(
             tx,
             &doc_row.local_id,
-            &link_key,
+            doc_row.document_id.as_deref(),
             &primary_container_id,
             expected_org.as_deref(),
             &next_link_refs,
