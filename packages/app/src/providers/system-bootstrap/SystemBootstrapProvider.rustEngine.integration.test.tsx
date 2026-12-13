@@ -185,6 +185,14 @@ test("runEngineRefreshRootLane confirms root listing only when rootListingConfir
         };
       }
       if (command.method === "syncRefreshRootLane") {
+        const startedStatus = makeBaseSyncStatus({
+          rootListingConfirmed: true,
+          rootListingConfirmedGeneration: currentGeneration,
+          rootRefreshInProgress: true,
+        });
+        // Real `CoLocatedRustSyncEffectRunner.applyStatus` pushes the
+        // `rootRefreshInProgress: true` status before any async completion.
+        harness.emitSyncStatus(startedStatus);
         queueMicrotask(() => {
           if (advanceOnRefresh) currentGeneration += 1;
           harness.emitSyncStatus(
@@ -197,11 +205,7 @@ test("runEngineRefreshRootLane confirms root listing only when rootListingConfir
         });
         return {
           kind: "syncStatus",
-          status: makeBaseSyncStatus({
-            rootListingConfirmed: true,
-            rootListingConfirmedGeneration: currentGeneration,
-            rootRefreshInProgress: true,
-          }),
+          status: startedStatus,
         };
       }
       throw new Error(`Unexpected command: ${command.method}`);

@@ -11,14 +11,12 @@ import type {
 import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
-  EngineOpenDocumentSessionInput,
 } from "@tearleads/core/engine-wasm";
 import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
 import {
   buildEngineRestorePayload,
-  localAttachmentStorageKey,
   prepareAttachmentUploadPayload,
-  SEED_ATTACHMENT_BLOB_PREFIX,
+  probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
 
 export interface EngineDocumentOpsContext {
@@ -32,11 +30,7 @@ export interface EngineDocumentOpsContext {
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
-  readonly buildOpenParams: (
-    overrideCreateIfMissing?: boolean,
-  ) => EngineOpenDocumentSessionInput;
   readonly client: EngineClient;
-  readonly closeSessionNow: () => Promise<void>;
   readonly ensureInitialized: () => Promise<boolean>;
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
@@ -46,8 +40,8 @@ export interface EngineDocumentOpsContext {
     Record<string, DocumentAttachmentStatus>
   >;
   readonly getUserId: () => string | null;
-  readonly isRetained: () => boolean;
   readonly localId: string;
+  readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
@@ -117,31 +111,6 @@ export async function runEngineReplaceAttachment(
   });
 }
 
-async function probeRestoredAttachmentBlob(
-  client: EngineClient,
-  contentSha256: string,
-): Promise<"failed" | "found" | "missing"> {
-  const candidates = [
-    localAttachmentStorageKey(contentSha256),
-    `${SEED_ATTACHMENT_BLOB_PREFIX}${contentSha256}`,
-  ];
-  let errored = false;
-  for (const candidate of candidates) {
-    try {
-      const blobRes = await client.dispatch({
-        method: "readBlob",
-        storageKey: candidate,
-      });
-      if (blobRes.kind === "blobRead" && blobRes.bytes !== null) {
-        return "found";
-      }
-    } catch {
-      errored = true;
-    }
-  }
-  return errored ? "failed" : "missing";
-}
-
 async function countRestoredAttachmentBlobs(
   client: EngineClient,
   attachments: NonNullable<DocumentRestoreContent["attachments"]>,
@@ -154,9 +123,9 @@ async function countRestoredAttachmentBlobs(
   let missingCount = 0;
   let failedCount = 0;
   for (const att of attachments) {
-    const status = await probeRestoredAttachmentBlob(client, att.contentSha256);
-    if (status === "found") recoveredCount += 1;
-    else if (status === "failed") failedCount += 1;
+    const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
+    if (probe.status === "found") recoveredCount += 1;
+    else if (probe.status === "failed") failedCount += 1;
     else missingCount += 1;
   }
   return { failedCount, missingCount, recoveredCount };
@@ -172,19 +141,17 @@ export async function runEngineRestoreDocumentContent(
   if (!ready || !ctx.getSnapshot().canWrite) return false;
   if (options?.stillCurrent && !options.stillCurrent()) return false;
   try {
-    await ctx.closeSessionNow();
-    const userId = ctx.getUserId();
-    const restoreRes = await ctx.client.dispatch({
-      method: "restoreDocumentContent",
-      params: {
-        content: buildEngineRestorePayload(content),
-        localId: ctx.localId,
-        ...(userId ? { userId } : {}),
-      },
+    const restoreRes = await ctx.runExclusiveWhileClosed(() => {
+      const userId = ctx.getUserId();
+      return ctx.client.dispatch({
+        method: "restoreDocumentContent",
+        params: {
+          content: buildEngineRestorePayload(content),
+          localId: ctx.localId,
+          ...(userId ? { userId } : {}),
+        },
+      });
     });
-    if (ctx.isRetained()) {
-      await ctx.ensureInitialized();
-    }
     if (restoreRes.kind !== "documentContentRestored") return false;
     if (content.attachments && options?.onAttachmentsRestored) {
       options.onAttachmentsRestored(
@@ -193,9 +160,6 @@ export async function runEngineRestoreDocumentContent(
     }
     return true;
   } catch {
-    if (ctx.isRetained()) {
-      await ctx.ensureInitialized();
-    }
     return false;
   }
 }
@@ -237,25 +201,13 @@ export async function runEngineCheckHeldAttachments(
   const nextKeys = { ...ctx.getStorageKeysBySlot() };
   const nextStatuses = { ...ctx.getStatusBySlot() };
   for (const att of attachments) {
-    const knownKey = nextKeys[att.slotId];
-    const candidates = knownKey
-      ? [knownKey]
-      : [
-          localAttachmentStorageKey(att.contentSha256),
-          `${SEED_ATTACHMENT_BLOB_PREFIX}${att.contentSha256}`,
-        ];
-    let matchedKey: string | null = null;
-    for (const candidate of candidates) {
-      const readRes = await ctx.client
-        .dispatch({ method: "readBlob", storageKey: candidate })
-        .catch(() => null);
-      if (readRes?.kind === "blobRead" && readRes.bytes !== null) {
-        matchedKey = candidate;
-        break;
-      }
-    }
-    if (matchedKey && nextKeys[att.slotId] !== matchedKey) {
-      nextKeys[att.slotId] = matchedKey;
+    const probe = await probeEngineAttachmentBlobKey(
+      ctx.client,
+      att.contentSha256,
+      nextKeys[att.slotId],
+    );
+    if (probe.status === "found" && nextKeys[att.slotId] !== probe.storageKey) {
+      nextKeys[att.slotId] = probe.storageKey;
       delete nextStatuses[att.slotId];
       changed = true;
     }

@@ -5,6 +5,7 @@ import {
   type DocumentFieldValidationIssue,
   type DocumentRestoreContent,
   type DocumentSnapshot,
+  type EngineClient,
   readBlobByteSource,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
@@ -17,7 +18,7 @@ import { sha256Hex } from "@tearleads/crypto";
 import { parseEngineAccessLevel } from "../../providers/engine/engineDocumentQueryMappers";
 
 const LOCAL_ATTACHMENT_BLOB_PREFIX = "blob-local-";
-export const SEED_ATTACHMENT_BLOB_PREFIX = "blob-seed-";
+const SEED_ATTACHMENT_BLOB_PREFIX = "blob-seed-";
 
 export function localAttachmentStorageKey(contentSha256: string): string {
   return `${LOCAL_ATTACHMENT_BLOB_PREFIX}${contentSha256}`;
@@ -178,6 +179,39 @@ export function buildEngineRestorePayload(
       : {}),
     text: content.text,
   };
+}
+
+export type EngineAttachmentBlobProbeResult =
+  | { readonly status: "found"; readonly storageKey: string }
+  | { readonly status: "missing" }
+  | { readonly status: "failed" };
+
+export async function probeEngineAttachmentBlobKey(
+  client: EngineClient,
+  contentSha256: string,
+  preferredKey?: string | undefined,
+): Promise<EngineAttachmentBlobProbeResult> {
+  const candidates = preferredKey
+    ? [preferredKey]
+    : [
+        localAttachmentStorageKey(contentSha256),
+        `${SEED_ATTACHMENT_BLOB_PREFIX}${contentSha256}`,
+      ];
+  let errored = false;
+  for (const candidate of candidates) {
+    try {
+      const blobRes = await client.dispatch({
+        method: "readBlob",
+        storageKey: candidate,
+      });
+      if (blobRes.kind === "blobRead" && blobRes.bytes !== null) {
+        return { status: "found", storageKey: candidate };
+      }
+    } catch {
+      errored = true;
+    }
+  }
+  return errored ? { status: "failed" } : { status: "missing" };
 }
 
 export function normalizeInitialFields(

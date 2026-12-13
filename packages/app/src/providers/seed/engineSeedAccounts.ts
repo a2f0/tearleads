@@ -19,14 +19,15 @@ import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { resolveCanonicalApiOrigin } from "../engine/engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   generateEngineClaimToken,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engine/engineRemoteWorkflow";
+import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 import { createLiveSeedSession } from "./liveSeedSession";
 
 export interface EngineBrowserSeedAccountsOptions {
@@ -39,13 +40,14 @@ export interface EngineBrowserSeedAccountsOptions {
   readonly signal: AbortSignal;
 }
 
-function encodeZeroizedCopy(bytes: Uint8Array): string {
-  const copy = bytes.slice();
-  try {
-    return bytesToBase64(copy);
-  } finally {
-    copy.fill(0);
-  }
+function isExpectedUnregisteredLoginRefusal(error: unknown): boolean {
+  if (!(error instanceof EngineRemoteWorkflowError)) return false;
+  return (
+    error.status === 401 ||
+    error.status === 404 ||
+    error.errorCode === "user_not_found" ||
+    error.errorCode === "invalid_credentials"
+  );
 }
 
 async function openEphemeralSeedEngine(
@@ -78,18 +80,6 @@ async function openEphemeralSeedEngine(
   }
 }
 
-function isExpectedUnregisteredLoginRefusal(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const msg = error.message;
-  return (
-    /\bHTTP\s+(?:401|404)\b/i.test(msg) ||
-    /\b(?:401|404)\b/.test(msg) ||
-    /not\s+found|unregistered|unknown\s+user|invalid\s+credentials|authentication\s+failed|user_not_found/i.test(
-      msg,
-    )
-  );
-}
-
 async function loginSeedAccountWithEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
@@ -115,10 +105,10 @@ async function loginSeedAccountWithEngine(
         claimToken,
         installSession: true,
         operation: "login",
-        signingPublicKeyBase64: encodeZeroizedCopy(
+        signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
           opened.signingKeyPair.signingPublicKey,
         ),
-        signingSecretKeyBase64: encodeZeroizedCopy(
+        signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
           opened.signingKeyPair.signingPrivateKey,
         ),
         useEnrolledDeviceKey: false,
@@ -175,16 +165,16 @@ async function registerSeedAccountWithEngine(
         },
         operation: "register",
         rootKeys: {
-          recoveryPublicKeyBase64: encodeZeroizedCopy(
+          recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
             opened.encapsulationKeyPair.publicKey,
           ),
-          recoverySecretKeyBase64: encodeZeroizedCopy(
+          recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
             opened.encapsulationKeyPair.secretKey,
           ),
-          signingPublicKeyBase64: encodeZeroizedCopy(
+          signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
             opened.signingKeyPair.signingPublicKey,
           ),
-          signingSecretKeyBase64: encodeZeroizedCopy(
+          signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
             opened.signingKeyPair.signingPrivateKey,
           ),
         },
@@ -249,7 +239,7 @@ export function createEngineBrowserSeedAccounts(
       loggedOut = true;
       await runEngineRemoteAuthWorkflow(signedIn.client, {
         operation: "logout",
-      });
+      }).catch(() => undefined);
       return result;
     } finally {
       if (!loggedOut) {

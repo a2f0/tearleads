@@ -31,7 +31,7 @@ export async function loadEngineProjectedContacts(
   );
   return contactsRes.contacts.map((contact) => {
     const summary = summaryById.get(contact.localId);
-    const canWrite = summary ? summary.effectiveAccessLevel !== "read" : true;
+    const canWrite = summary ? summary.effectiveAccessLevel !== "read" : false;
     return {
       ...(contact.birthday ? { birthday: contact.birthday } : {}),
       canWrite,

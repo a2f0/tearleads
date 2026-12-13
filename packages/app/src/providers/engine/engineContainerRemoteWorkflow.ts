@@ -308,20 +308,61 @@ export function runEngineContainerDeletePurge(
   );
 }
 
-function evaluateRootRefreshSettlement(
+interface RootRefreshTracker {
+  sawInProgress: boolean;
+}
+
+function advanceRootRefreshTracker(
+  tracker: RootRefreshTracker,
   status: EngineWasmSyncStatus,
   baselineGeneration: number,
 ): boolean | null {
   if (status.lifecycle === "logged_out") {
     return false;
   }
-  if (status.rootRefreshInProgress === false) {
-    return (
-      status.rootListingConfirmed === true &&
-      (status.rootListingConfirmedGeneration ?? 0) > baselineGeneration
-    );
+  if (
+    status.rootListingConfirmed === true &&
+    (status.rootListingConfirmedGeneration ?? 0) > baselineGeneration
+  ) {
+    return true;
+  }
+  if (status.rootRefreshInProgress === true) {
+    tracker.sawInProgress = true;
+    return null;
+  }
+  if (tracker.sawInProgress && status.rootRefreshInProgress === false) {
+    return false;
   }
   return null;
+}
+
+function settleBufferedRootRefresh(
+  bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>,
+  dispatchedStatus: EngineWasmSyncStatus,
+  baselineGeneration: number,
+  tracker: RootRefreshTracker,
+): boolean | null {
+  for (const buffered of bufferedStatuses) {
+    const settled = advanceRootRefreshTracker(
+      tracker,
+      buffered,
+      baselineGeneration,
+    );
+    if (settled !== null) return settled;
+  }
+  const fromDispatch = advanceRootRefreshTracker(
+    tracker,
+    dispatchedStatus,
+    baselineGeneration,
+  );
+  if (fromDispatch !== null) return fromDispatch;
+  // If `syncRefreshRootLane` itself returned `rootRefreshInProgress === false`
+  // without ever entering `inProgress` or advancing generation, no refresh was
+  // started (e.g. unauthenticated or offline); settle immediately as `false`.
+  return !tracker.sawInProgress &&
+    dispatchedStatus.rootRefreshInProgress === false
+    ? false
+    : null;
 }
 
 /**
@@ -350,12 +391,17 @@ export async function runEngineRefreshRootLane(
   }
 
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
+  const tracker: RootRefreshTracker = { sawInProgress: false };
   let dispatchReturned = false;
   let resolvePending: ((confirmed: boolean) => void) | null = null;
 
   const unsubscribe = client.onSyncStatus((status) => {
     if (dispatchReturned && resolvePending) {
-      const settled = evaluateRootRefreshSettlement(status, baselineGeneration);
+      const settled = advanceRootRefreshTracker(
+        tracker,
+        status,
+        baselineGeneration,
+      );
       if (settled !== null) {
         const resolve = resolvePending;
         resolvePending = null;
@@ -393,16 +439,11 @@ export async function runEngineRefreshRootLane(
   }
 
   dispatchReturned = true;
-  for (const buffered of bufferedStatuses) {
-    const settled = evaluateRootRefreshSettlement(buffered, baselineGeneration);
-    if (settled !== null) {
-      unsubscribe();
-      return settled;
-    }
-  }
-  const immediate = evaluateRootRefreshSettlement(
+  const immediate = settleBufferedRootRefresh(
+    bufferedStatuses,
     dispatched.status,
     baselineGeneration,
+    tracker,
   );
   if (immediate !== null) {
     unsubscribe();

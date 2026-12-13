@@ -121,21 +121,14 @@ async function assertTransportSeedingGate(
     }) => Promise<{ readonly kind: string }>;
   },
   called: string[],
-  syncThrow = false,
 ): Promise<void> {
   const blocked = createTransport(false);
-  const callBlocked = () =>
+  await expect(
     blocked.execute({
       method: "seedLocalSyncRefusals",
       params: SAMPLE_REFUSALS_PARAMS,
-    });
-  if (syncThrow) {
-    expect(callBlocked).toThrow(/disabled on this engine transport/);
-  } else {
-    await expect(callBlocked()).rejects.toThrow(
-      /disabled on this engine transport/,
-    );
-  }
+    }),
+  ).rejects.toThrow(/disabled on this engine transport/);
   expect(called).toEqual([]);
 
   const optedIn = createTransport(true);
@@ -224,7 +217,6 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
           allowLocalSeeding ? { allowLocalSeeding: true } : undefined,
         ),
       called,
-      true,
     );
   });
 

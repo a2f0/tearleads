@@ -15,10 +15,7 @@ import {
   withEngineWorkflowInfraOverlay,
 } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { getOrCreateEngineDocumentStore } from "../documents/engineDocumentStore";
-import {
-  localAttachmentStorageKey,
-  SEED_ATTACHMENT_BLOB_PREFIX,
-} from "../documents/engineDocumentStoreHelpers";
+import { probeEngineAttachmentBlobKey } from "../documents/engineDocumentStoreHelpers";
 
 interface RelinkAndNotifyInput {
   readonly addContainerIds?: ReadonlyArray<string> | undefined;
@@ -133,25 +130,6 @@ async function cancelEngineDocumentMove(
   };
 }
 
-async function resolveBlobKeyForAttachment(
-  client: EngineClient,
-  contentSha256: string,
-): Promise<string | undefined> {
-  const candidates = [
-    localAttachmentStorageKey(contentSha256),
-    `${SEED_ATTACHMENT_BLOB_PREFIX}${contentSha256}`,
-  ];
-  for (const candidate of candidates) {
-    const blobRes = await client
-      .dispatch({ method: "readBlob", storageKey: candidate })
-      .catch(() => null);
-    if (blobRes?.kind === "blobRead" && blobRes.bytes !== null) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
 async function copyEngineDocumentToContainer(
   client: EngineClient,
   input: CopyDocumentToContainerInput,
@@ -171,11 +149,8 @@ async function copyEngineDocumentToContainer(
   const copiedAttachments = [];
   const skippedAttachmentNames: string[] = [];
   for (const att of source.attachments) {
-    const matchedKey = await resolveBlobKeyForAttachment(
-      client,
-      att.contentSha256,
-    );
-    if (!matchedKey) {
+    const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
+    if (probe.status !== "found") {
       skippedAttachmentNames.push(att.name);
       continue;
     }
@@ -185,7 +160,7 @@ async function copyEngineDocumentToContainer(
       ...(att.mimeType ? { mimeType: att.mimeType } : {}),
       name: att.name,
       slotId: crypto.randomUUID(),
-      storageKey: matchedKey,
+      storageKey: probe.storageKey,
     });
   }
   await client.dispatch({

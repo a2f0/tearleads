@@ -45,6 +45,7 @@ export interface EngineDocumentStoreState {
   retainCount: number;
   runtime: DocumentsRuntime;
   sessionState: EngineDocumentSessionState;
+  sliceRefreshSeq: number;
   snapshot: DocumentSnapshot;
   statusBySlot: Readonly<Record<string, DocumentAttachmentStatus>>;
   storageKeysBySlot: Readonly<Record<string, string>>;
@@ -82,6 +83,7 @@ export function createInitialStoreState(
     retainCount: 0,
     runtime: initialRuntime,
     sessionState: INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
+    sliceRefreshSeq: 0,
     snapshot: createInitialEngineDocumentSnapshot({
       documentId,
       documentKind: initialDocumentKind,
@@ -97,7 +99,7 @@ export function createInitialStoreState(
   };
 }
 
-export function buildOpenSessionParams(
+function buildOpenSessionParams(
   localId: string,
   state: EngineDocumentStoreState,
   overrideCreateIfMissing?: boolean,
@@ -162,6 +164,7 @@ function attachEngineDocumentSubscriptions(
         if (state.sessionState.status !== "open") return;
         if (sliceState.document === null) return;
         const activeSessionId = state.sessionState.sessionId;
+        const refreshSeq = ++state.sliceRefreshSeq;
         void client
           .dispatch({
             method: "openDocumentSession",
@@ -170,6 +173,7 @@ function attachEngineDocumentSubscriptions(
           .then((res) => {
             if (
               res.kind === "documentSessionSnapshot" &&
+              refreshSeq === state.sliceRefreshSeq &&
               state.sessionState.status === "open" &&
               state.sessionState.sessionId === activeSessionId
             ) {
@@ -232,7 +236,7 @@ async function runEngineOpenSessionEffect(input: {
     const stillWantsOpen =
       state.sessionState.status === "opening" &&
       state.sessionState.requestId === requestId &&
-      !state.sessionState.closeWhenDone;
+      state.sessionState.closeWhenDone === "none";
     if (stillWantsOpen) {
       applySessionSnapshot(response.snapshot);
       if (response.snapshot.created === true) {
@@ -290,11 +294,17 @@ function createSessionMachineDriver(input: {
     state.sessionState = next.state;
     if (next.state.status === "open") {
       flushOpenWaiters(state, true);
+    } else if (next.state.status === "suspended") {
+      flushCloseWaiters(state);
     } else if (next.state.status === "idle") {
       flushOpenWaiters(state, false);
       flushCloseWaiters(state);
       releaseSubscriptionsIfUnused();
-    } else if (next.state.status === "closing" && !next.state.reopenWhenDone) {
+    } else if (
+      next.state.status === "closing" &&
+      next.state.mode === "release" &&
+      !next.state.reopenWhenDone
+    ) {
       flushOpenWaiters(state, false);
     }
     if (next.effect.kind === "dispatch-open") {
@@ -360,22 +370,38 @@ export function createDocumentStoreLifecycle(
     });
   };
 
-  const closeSessionNow = (): Promise<void> => {
-    if (state.sessionState.status === "idle") {
-      return Promise.resolve();
+  const runExclusiveWhileClosed = async <T>(
+    work: () => Promise<T>,
+  ): Promise<T> => {
+    if (state.sessionState.status !== "suspended") {
+      await new Promise<void>((resolve) => {
+        state.closeWaiters.push(resolve);
+        dispatchEvent({
+          requestId: ++state.nextRequestId,
+          type: "exclusive-close-requested",
+        });
+      });
     }
-    return new Promise<void>((resolve) => {
-      state.closeWaiters.push(resolve);
+    try {
+      return await work();
+    } finally {
+      const shouldReopen =
+        state.retainCount > 0 ||
+        (state.sessionState.status === "suspended" &&
+          state.sessionState.resumeWhenReleased);
       dispatchEvent({
         requestId: ++state.nextRequestId,
-        type: "close-requested",
+        retainHeld: state.retainCount > 0,
+        type: "exclusive-released",
       });
-    });
+      if (shouldReopen) {
+        await ensureInitialized();
+      }
+    }
   };
 
   return {
     applySessionSnapshot,
-    closeSessionNow,
     emit,
     ensureInitialized,
     ensureSubscriptions: () =>
@@ -398,5 +424,6 @@ export function createDocumentStoreLifecycle(
       }
       releaseSubscriptionsIfUnused();
     },
+    runExclusiveWhileClosed,
   };
 }

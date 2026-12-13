@@ -9,8 +9,10 @@ import { createEngineBrowserSeedAccounts } from "./engineSeedAccounts";
 interface AuthStepResult {
   readonly data?: Record<string, unknown>;
   readonly error?: string;
+  readonly errorCode?: string;
   readonly ok: boolean;
   readonly sensitiveData?: Record<string, unknown>;
+  readonly status?: number;
 }
 
 function makeLoginOk(
@@ -72,7 +74,12 @@ function createSeedTestHarness(onAuthOp: (op: string) => AuthStepResult) {
                   ? { sensitiveData: res.sensitiveData }
                   : {}),
               }
-            : { error: res.error ?? "failed", ok: false };
+            : {
+                error: res.error ?? "failed",
+                ...(res.errorCode ? { errorCode: res.errorCode } : {}),
+                ok: false,
+                ...(res.status !== undefined ? { status: res.status } : {}),
+              };
         },
       });
       clients.push({ isClosed: () => closed, ops });
@@ -114,7 +121,12 @@ describe("createEngineBrowserSeedAccounts", () => {
       if (op === "login") {
         return registered
           ? makeLoginOk("user-new", "org-new", "root-new", "tok-2")
-          : { error: "HTTP 401 invalid credentials", ok: false };
+          : {
+              error: "HTTP 401 invalid credentials",
+              errorCode: "invalid_credentials",
+              ok: false,
+              status: 401,
+            };
       }
       if (op === "register") {
         registered = true;
@@ -138,6 +150,7 @@ describe("createEngineBrowserSeedAccounts", () => {
     const { clients, host } = createSeedTestHarness(() => ({
       error: "HTTP 503 service unavailable",
       ok: false,
+      status: 503,
     }));
 
     await expect(

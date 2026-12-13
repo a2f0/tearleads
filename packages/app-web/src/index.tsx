@@ -82,7 +82,9 @@ const hostConfig = createAppHostConfig({
       ...options,
       ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     }),
-  createSeedAccountEngineClient: createWebSeedAccountEngineClient,
+  ...(allowLocalSeeding
+    ? { createSeedAccountEngineClient: createWebSeedAccountEngineClient }
+    : {}),
   deleteEngineDatabase: deleteWebEngineDatabase,
   // A browser runs a dedicated worker beside the page's own for each account
   // a manual seed signs in as, holding its database in memory.

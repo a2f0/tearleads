@@ -112,6 +112,7 @@ describe("transitionEngineDocumentSession", () => {
     ]);
     expect(closingWithReopen.effect).toEqual({ kind: "none" });
     expect(closingWithReopen.state).toEqual({
+      mode: "release",
       reopenWhenDone: true,
       requestId: 3,
       status: "closing",
@@ -124,7 +125,8 @@ describe("transitionEngineDocumentSession", () => {
     });
     expect(reopened.effect).toEqual({ kind: "dispatch-open", requestId: 5 });
     expect(reopened.state).toEqual({
-      closeWhenDone: false,
+      closeWhenDone: "none",
+      reopenAfterExclusive: false,
       requestId: 5,
       status: "opening",
     });
@@ -138,6 +140,7 @@ describe("transitionEngineDocumentSession", () => {
     ]);
     expect(settled.effect).toEqual({ kind: "dispatch-close", requestId: 3 });
     expect(settled.state).toEqual({
+      mode: "release",
       reopenWhenDone: false,
       requestId: 3,
       status: "closing",
@@ -161,6 +164,34 @@ describe("transitionEngineDocumentSession", () => {
     ]);
     expect(keptOpen.effect).toEqual({ kind: "none" });
     expect(keptOpen.state).toEqual({ sessionId: 1, status: "open" });
+  });
+
+  test("exclusive close suspends concurrent open requests until exclusive-released", () => {
+    const suspended = runEvents([
+      { requestId: 1, type: "open-requested" },
+      { nextRequestId: 2, requestId: 1, type: "open-succeeded" },
+      { requestId: 3, type: "exclusive-close-requested" },
+      { requestId: 4, type: "open-requested" },
+      { nextRequestId: 5, requestId: 3, type: "close-settled" },
+    ]);
+    expect(suspended.effect).toEqual({ kind: "none" });
+    expect(suspended.state).toEqual({
+      resumeWhenReleased: true,
+      status: "suspended",
+    });
+
+    const resumed = transitionEngineDocumentSession(suspended.state, {
+      requestId: 6,
+      retainHeld: true,
+      type: "exclusive-released",
+    });
+    expect(resumed.effect).toEqual({ kind: "dispatch-open", requestId: 6 });
+    expect(resumed.state).toEqual({
+      closeWhenDone: "none",
+      reopenAfterExclusive: false,
+      requestId: 6,
+      status: "opening",
+    });
   });
 });
 
@@ -239,6 +270,74 @@ describe("EngineDocumentStore session lifecycle races and cache eviction", () =>
 
     release2();
     pending.resolveClose?.(closedResult("doc-remount"));
+    await new Promise((r) => setTimeout(r, 10));
+  });
+
+  test("restoreContent while a concurrent remount arrives during closing resolves without hanging or reopening before restore", async () => {
+    const pending: {
+      resolveClose: ((res: EngineClientCommandResult) => void) | null;
+    } = { resolveClose: null };
+    const { client, dispatched } = createStubSessionClient((command) => {
+      if (command.method === "openDocumentSession") {
+        return Promise.resolve({
+          kind: "documentSessionSnapshot",
+          snapshot: makeSessionSnapshot("doc-restore-race"),
+        });
+      }
+      if (command.method === "closeDocumentSession") {
+        return new Promise((resolve) => {
+          pending.resolveClose = resolve;
+        });
+      }
+      if (command.method === "restoreDocumentContent") {
+        return Promise.resolve({
+          kind: "documentContentRestored",
+          result: {
+            calendarChanged: false,
+            changed: true,
+            contactChanged: false,
+            documentId: null,
+            localId: "doc-restore-race",
+            queuedUpdateId: null,
+            versionVector: "{}",
+          },
+        });
+      }
+      throw new Error(`Unexpected ${command.method}`);
+    });
+
+    const store = getOrCreateEngineDocumentStore(
+      client,
+      "doc-restore-race",
+      makeReadyRuntime(),
+    );
+    const release1 = store.retainSession();
+    expect(await store.ensureInitialized()).toBe(true);
+
+    const restorePromise = store.restoreContent({
+      rows: [],
+      structuredFields: {},
+      text: "Restored cleanly",
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(dispatched).toEqual(["openDocumentSession", "closeDocumentSession"]);
+
+    // Concurrent remount arrives while exclusive close is in flight!
+    const release2 = store.retainSession();
+    pending.resolveClose?.(closedResult("doc-restore-race"));
+
+    expect(await restorePromise).toBe(true);
+    // restoreDocumentContent MUST execute BEFORE the session reopens!
+    expect(dispatched).toEqual([
+      "openDocumentSession",
+      "closeDocumentSession",
+      "restoreDocumentContent",
+      "openDocumentSession",
+    ]);
+
+    release1();
+    release2();
+    pending.resolveClose?.(closedResult("doc-restore-race"));
     await new Promise((r) => setTimeout(r, 10));
   });
 });

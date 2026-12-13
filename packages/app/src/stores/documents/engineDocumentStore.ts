@@ -5,7 +5,6 @@ import type {
 } from "@tearleads/client-sdk";
 import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
 import {
-  buildOpenSessionParams,
   createDocumentStoreLifecycle,
   createInitialStoreState,
   type EngineDocumentStoreOptions,
@@ -79,10 +78,7 @@ function createOpsContext(
   return {
     applyEdit,
     applySessionSnapshot: lifecycle.applySessionSnapshot,
-    buildOpenParams: (override) =>
-      buildOpenSessionParams(localId, state, override),
     client,
-    closeSessionNow: lifecycle.closeSessionNow,
     ensureInitialized: lifecycle.ensureInitialized,
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
@@ -90,8 +86,8 @@ function createOpsContext(
     getStatusBySlot: () => state.statusBySlot,
     getStorageKeysBySlot: () => state.storageKeysBySlot,
     getUserId: () => state.runtime.auth.userId,
-    isRetained: lifecycle.isRetained,
     localId,
+    runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
       state.storageKeysBySlot = nextKeys;
       state.statusBySlot = nextStatuses;
@@ -188,8 +184,6 @@ export function getOrCreateEngineDocumentStore(
   const store: EngineDocumentStore = {
     [ENGINE_DOCUMENT_STORE_CLIENT]: client,
     ...createEngineDocumentStoreMethods({
-      buildOpenParams: (override) =>
-        buildOpenSessionParams(localId, state, override),
       ctx: opsCtx,
       enqueue,
       getRuntime: () => state.runtime,

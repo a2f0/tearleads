@@ -43,6 +43,7 @@ async function loadContainerProjection(
 async function resolveUserEncryptionTarget(
   client: EngineClient,
   userId: string,
+  expectedSigningKeyFingerprint?: string | null | undefined,
 ): Promise<{
   readonly keyFingerprint: string;
   readonly publicKeyBase64: string;
@@ -50,7 +51,12 @@ async function resolveUserEncryptionTarget(
   readonly userId: string;
   readonly userKeyEpoch: number;
 } | null> {
+  // Rust's `importVerifiedUser` enforces existing `trusted_user_identity_pins`
+  // rows against key substitution (recording a security incident on conflict),
+  // and verifies `expectedSigningKeyFingerprint` when pinned locally or listed
+  // in the verified organization directory.
   const imported = await runEngineRemoteOrgWorkflow(client, {
+    ...(expectedSigningKeyFingerprint ? { expectedSigningKeyFingerprint } : {}),
     operation: "importVerifiedUser",
     provenance: "observed",
     userId,
@@ -240,16 +246,38 @@ export async function runEngineShareContainerWithUser(input: {
   const projection = await loadContainerProjection(client, containerId);
   if (!projection) return false;
 
-  const recipientTarget = await resolveUserEncryptionTarget(client, userId);
+  const orgModelRes = await client
+    .dispatch({
+      method: "getOrgReadModel",
+      organizationId,
+      requesterUserId: ctx.callerUserId,
+    })
+    .catch(() => null);
+  const directoryRecipientFp =
+    orgModelRes?.kind === "orgReadModel"
+      ? (orgModelRes.readModel.directoryUsers.find((u) => u.userId === userId)
+          ?.signingKeyFingerprint ?? null)
+      : null;
+
+  const recipientTarget = await resolveUserEncryptionTarget(
+    client,
+    userId,
+    userId === ctx.callerUserId
+      ? ctx.signerKeyFingerprint
+      : directoryRecipientFp,
+  );
   if (!recipientTarget) return false;
   const callerTarget =
     ctx.callerUserId === userId
       ? recipientTarget
-      : await resolveUserEncryptionTarget(client, ctx.callerUserId).catch(
-          () => null,
+      : await resolveUserEncryptionTarget(
+          client,
+          ctx.callerUserId,
+          ctx.signerKeyFingerprint,
         );
+  if (!callerTarget) return false;
   const userTargets =
-    callerTarget && callerTarget.userId !== recipientTarget.userId
+    callerTarget.userId !== recipientTarget.userId
       ? [callerTarget, recipientTarget]
       : [recipientTarget];
 

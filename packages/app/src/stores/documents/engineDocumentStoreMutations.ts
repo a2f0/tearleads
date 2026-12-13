@@ -9,7 +9,6 @@ import type {
 import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
-  EngineOpenDocumentSessionInput,
 } from "@tearleads/core/engine-wasm";
 import {
   type EngineDocumentOpsContext,
@@ -106,57 +105,38 @@ function normalizeStructuredFieldPatch(
 }
 
 async function upgradeEngineDocumentKindAndReopen(input: {
-  readonly buildOpenParams: (
-    overrideCreateIfMissing?: boolean,
-  ) => EngineOpenDocumentSessionInput;
   readonly ctx: EngineDocumentOpsContext;
   readonly kind: Exclude<StoredDocumentKind, "note">;
   readonly normalizedPatch: Record<string, string | null>;
   readonly runtime: DocumentsRuntime;
   readonly setInitialDocumentKind: (kind: StoredDocumentKind) => void;
 }): Promise<void> {
-  const {
-    buildOpenParams,
-    ctx,
-    kind,
-    normalizedPatch,
-    runtime,
-    setInitialDocumentKind,
-  } = input;
+  const { ctx, kind, normalizedPatch, runtime, setInitialDocumentKind } = input;
   const snap = ctx.getSnapshot();
-  await ctx.closeSessionNow();
-  const containerId = ctx.getContainerId();
-  const documentId = ctx.getDocumentId();
-  await ctx.client.dispatch({
-    method: "saveDocument",
-    params: {
-      ...(containerId ? { containerId } : {}),
-      ...(documentId ? { documentId } : {}),
-      documentKind: kind,
-      fields: { ...snap.structuredFields, ...normalizedPatch },
-      ...(snap.icon ? { icon: snap.icon } : {}),
-      localId: ctx.localId,
-      ...(runtime.auth.organizationId
-        ? { organizationId: runtime.auth.organizationId }
-        : {}),
-      text: snap.text,
-      ...(runtime.auth.userId ? { userId: runtime.auth.userId } : {}),
-    },
+  await ctx.runExclusiveWhileClosed(async () => {
+    const containerId = ctx.getContainerId();
+    const documentId = ctx.getDocumentId();
+    await ctx.client.dispatch({
+      method: "saveDocument",
+      params: {
+        ...(containerId ? { containerId } : {}),
+        ...(documentId ? { documentId } : {}),
+        documentKind: kind,
+        fields: { ...snap.structuredFields, ...normalizedPatch },
+        ...(snap.icon ? { icon: snap.icon } : {}),
+        localId: ctx.localId,
+        ...(runtime.auth.organizationId
+          ? { organizationId: runtime.auth.organizationId }
+          : {}),
+        text: snap.text,
+        ...(runtime.auth.userId ? { userId: runtime.auth.userId } : {}),
+      },
+    });
+    setInitialDocumentKind(kind);
   });
-  setInitialDocumentKind(kind);
-  const reopened = await ctx.client.dispatch({
-    method: "openDocumentSession",
-    params: buildOpenParams(false),
-  });
-  if (reopened.kind === "documentSessionSnapshot") {
-    ctx.applySessionSnapshot(reopened.snapshot);
-  }
 }
 
 async function runEngineSetStructuredFields(input: {
-  readonly buildOpenParams: (
-    overrideCreateIfMissing?: boolean,
-  ) => EngineOpenDocumentSessionInput;
   readonly ctx: EngineDocumentOpsContext;
   readonly editOptions?: DocumentMutationOptions | undefined;
   readonly getRuntime: () => DocumentsRuntime;
@@ -166,7 +146,6 @@ async function runEngineSetStructuredFields(input: {
   readonly setInitialDocumentKind: (kind: StoredDocumentKind) => void;
 }): Promise<void> {
   const {
-    buildOpenParams,
     ctx,
     editOptions,
     getRuntime,
@@ -183,7 +162,6 @@ async function runEngineSetStructuredFields(input: {
   if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return;
   if (ctx.getSnapshot().documentKind !== kind) {
     await upgradeEngineDocumentKindAndReopen({
-      buildOpenParams,
       ctx,
       kind,
       normalizedPatch: normalized,
@@ -204,9 +182,6 @@ async function runEngineSetStructuredFields(input: {
 }
 
 export function createEngineDocumentStoreMethods(input: {
-  readonly buildOpenParams: (
-    overrideCreateIfMissing?: boolean,
-  ) => EngineOpenDocumentSessionInput;
   readonly ctx: EngineDocumentOpsContext;
   readonly enqueue: <T>(work: () => Promise<T>) => Promise<T>;
   readonly getRuntime: () => DocumentsRuntime;
@@ -293,7 +268,6 @@ export function createEngineDocumentStoreMethods(input: {
     setStructuredFields: (kind, patch, editOptions) =>
       enqueue(() =>
         runEngineSetStructuredFields({
-          buildOpenParams: input.buildOpenParams,
           ctx,
           editOptions,
           getRuntime,

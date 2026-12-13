@@ -20,7 +20,10 @@ export function subscribeEngineSliceUpdates<K extends EngineSliceId>(
   onUpdate: (state: EngineSliceStateMap[K]) => void,
   params?: EngineSliceParamsMap[K],
 ): () => void {
-  let initialized = false;
+  // EngineClient.subscribe only hydrates entries that are currently idle or
+  // errored. If another consumer already hydrated this slice, the very next
+  // emission is a real update and must not be discarded.
+  let initialized = client.getSnapshot(slice, params).status === "ready";
   return client.subscribe(
     slice,
     () => {

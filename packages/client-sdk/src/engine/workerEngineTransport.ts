@@ -35,7 +35,7 @@ export function createWorkerEngineTransport(
     deleteDatabase() {
       return coordinator.deleteDatabase();
     },
-    execute(command) {
+    async execute(command) {
       assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
       return coordinator.execute(command);
     },

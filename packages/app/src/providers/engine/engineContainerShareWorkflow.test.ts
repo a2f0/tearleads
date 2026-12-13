@@ -84,6 +84,16 @@ function createShareWorkflowHarness(input: {
         };
       }
       if (input.onExtraCommand) return input.onExtraCommand(cmd);
+      if (cmd.method === "getOrgReadModel") {
+        return {
+          kind: "orgReadModel",
+          readModel: {
+            appliedCursor: null,
+            directoryUsers: [],
+            groups: [],
+          },
+        } as unknown as EngineClientCommandResult;
+      }
       throw new Error(`Unexpected command: ${cmd.method}`);
     },
     onWorkflow: input.onWorkflow,
@@ -223,6 +233,61 @@ describe("engineContainerShareWorkflow", () => {
         userId: "user-bob",
       }),
     ).toBe(false);
+    expect(
+      harness.commands.some((c) => c.method === "remoteContainerMutation"),
+    ).toBe(false);
+  });
+
+  test("shareWithUser fails closed when caller encryption target cannot be resolved", async () => {
+    const alice = await createAuthorRuntime("user-alice");
+    const bobRootSigning = generateSigningSeedAndKeyPair();
+    const bobRootKem = generateKemSeedAndKeyPair();
+    const bobEpoch2Kem = generateKemSeedAndKeyPair();
+    const bobEpoch2PkB64 = bytesToBase64(bobEpoch2Kem.publicKey);
+    const bobEpoch2Fp = await toFingerprint(bobEpoch2Kem.publicKey);
+    const bobRootKemFp = await toFingerprint(bobRootKem.publicKey);
+
+    const harness = createShareWorkflowHarness({
+      containerId: "folder-1",
+      onWorkflow(kind, op, wfInput) {
+        const isBob = Reflect.get(wfInput, "userId") === "user-bob";
+        if (kind === "remoteOrgWorkflow" && op === "importVerifiedUser") {
+          return isBob
+            ? {
+                data: {
+                  encapsulationKeyFingerprint: bobRootKemFp,
+                  encapsulationPublicKey: bytesToBase64(bobRootKem.publicKey),
+                  signingPublicKey: bytesToBase64(
+                    bobRootSigning.signingPublicKey,
+                  ),
+                },
+                ok: true,
+              }
+            : { error: "caller device chain unavailable", ok: false };
+        }
+        return {
+          data: {
+            headKeyEpoch: 2,
+            headStateHash: "b".repeat(64),
+            headUserEncryptionKeyFingerprint: bobEpoch2Fp,
+            headUserEncryptionPublicKey: bobEpoch2PkB64,
+            present: true,
+          },
+          ok: true,
+        };
+      },
+    });
+
+    await expect(
+      runEngineShareContainerWithUser({
+        accessLevel: "read",
+        client: harness.client,
+        containerId: "folder-1",
+        organizationId: "org-1",
+        runtime: alice.runtime,
+        userId: "user-bob",
+      }),
+    ).rejects.toThrow(/caller device chain unavailable/);
     expect(
       harness.commands.some((c) => c.method === "remoteContainerMutation"),
     ).toBe(false);
