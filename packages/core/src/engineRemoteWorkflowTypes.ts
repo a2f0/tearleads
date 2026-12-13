@@ -1,4 +1,11 @@
-import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
+export type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
+
+export interface EngineRemoteTwoFactorInput {
+  readonly code: string;
+  readonly method: "totp" | "recovery_code";
+  readonly rememberDevice?: boolean;
+  readonly singleUseDeviceToken?: boolean;
+}
 
 export interface EngineRemoteRootKeysInput {
   readonly signingPublicKeyBase64: string;
@@ -140,6 +147,87 @@ export type EngineRemoteAuthWorkflowInput = {
   readonly claimToken?: string;
 } & (
   | {
+      readonly operation: "login";
+      readonly claimToken: string;
+      readonly useEnrolledDeviceKey: true;
+      readonly userId?: string;
+      readonly rootSigningKeyFingerprint?: string;
+      readonly challengeHex?: string;
+      readonly twoFactor?: EngineRemoteTwoFactorInput;
+      readonly twoFactorDeviceToken?: string;
+      readonly installSession?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "login";
+      readonly claimToken: string;
+      readonly useEnrolledDeviceKey?: false;
+      readonly userId?: string;
+      readonly signingPublicKeyBase64: string;
+      readonly signingSecretKeyBase64: string;
+      readonly challengeHex?: string;
+      readonly twoFactor?: EngineRemoteTwoFactorInput;
+      readonly twoFactorDeviceToken?: string;
+      readonly installSession?: boolean;
+      readonly nowIso?: string;
+    }
+  | { readonly operation: "logout"; readonly nowIso?: string }
+  | {
+      readonly operation: "startDevicePairing";
+      readonly claimToken: string;
+      readonly descriptor?: EngineRemoteDeviceDescriptorInput;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "pollDevicePairingStatus";
+      readonly pairingId: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "cancelDevicePairing";
+      readonly pairingId: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "finishDevicePairing";
+      readonly claimToken: string;
+      readonly pairingId: string;
+      readonly twoFactor?: EngineRemoteTwoFactorInput;
+      readonly twoFactorDeviceToken?: string;
+      readonly installSession?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "inspectDevicePairing";
+      readonly pairingToken: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "approveDevicePairing";
+      readonly pairingId: string;
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor:
+        | EngineRemoteDeviceActorInput
+        | { readonly kind: "enrolledDevice" };
+      readonly label?: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "recoverWithSeedPhrase";
+      readonly claimToken: string;
+      readonly seedPhrase: string;
+      readonly label?: string;
+      readonly descriptor?: EngineRemoteDeviceDescriptorInput;
+      readonly removeOtherDevices?: boolean;
+      readonly twoFactor?: EngineRemoteTwoFactorInput;
+      readonly twoFactorDeviceToken?: string;
+      readonly expectedRootFingerprint?: string;
+      readonly installSession?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "register";
       readonly rootKeys: EngineRemoteRootKeysInput;
       readonly acceptedLegalTermsVersion: string;
@@ -254,59 +342,6 @@ export type EngineRemoteAuthWorkflowInput = {
   | {
       readonly operation: "revokeSession";
       readonly sessionId: string;
-      readonly nowIso?: string;
-    }
-);
-
-export type EngineRemoteOrgWorkflowInput = {
-  readonly claimToken?: string;
-} & (
-  | {
-      readonly operation: "syncReadModel" | "syncDataUsage";
-      readonly organizationId: string;
-      readonly requesterUserId: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "listPendingBlobDeletions";
-      readonly organizationId: string;
-      readonly cursor?: string;
-      readonly limit?: number;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "billing";
-      readonly organizationId: string;
-      readonly action: "createStripeCheckout";
-      readonly claimToken: string;
-      readonly priceId: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "billing";
-      readonly organizationId: string;
-      readonly action:
-        | "getStatus"
-        | "getHistory"
-        | "getManagementUrl"
-        | "checkNativeEligibility"
-        | "startTrial"
-        | "claimNativeSubscription"
-        | "getStripeOptions"
-        | "createStripeCheckoutSession"
-        | "cancelStripeSubscription"
-        | "changeStripePlan";
-      readonly store?: "app_store" | "play_store" | "test_store";
-      readonly priceId?: string;
-      readonly returnUrl?: string;
-      readonly currentSeatCount?: number;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "policyJournalRecover";
-      readonly scope: EnginePolicyJournalScope;
-      readonly signingPublicKeyBase64: string;
-      readonly readModelCursor?: string;
       readonly nowIso?: string;
     }
 );

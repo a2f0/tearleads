@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 use tearleads_client::repos::attachments::{
     list_pending_attachments, upsert_attachment_blob_projection,
 };
-use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
@@ -14,7 +13,6 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::append_history_updates;
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, initialize_document_kind, list_document_attachments, list_document_rows,
     read_document_kind, read_document_text, read_raw_structured_fields,
@@ -365,18 +363,6 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     }))
 }
 
-pub(crate) fn encode_document_summary(
-    d: &tearleads_client::repos::documents::DocumentProjectionRecord,
-) -> Value {
-    json!({
-        "localId": d.local_id,
-        "documentId": d.document_id,
-        "documentKind": d.document_kind,
-        "title": d.title,
-        "updatedAt": d.updated_at,
-    })
-}
-
 pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -385,49 +371,6 @@ pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let docs = list_document_projections_in_container(&mut storage, container_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = docs.iter().map(encode_document_summary).collect();
+    let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
     Ok(json!({ "documents": items }))
-}
-
-pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(50))
-        .unwrap_or(50)
-        .min(500);
-    let mut storage = HostStoragePort::new(host);
-    let ids = search_documents_hybrid(&mut storage, query, limit)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    Ok(json!({ "localIds": ids }))
-}
-
-pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let start_date = req_str(params, "startDate")?;
-    let end_date = req_str(params, "endDate")?;
-    let mut storage = HostStoragePort::new(host);
-    let items = query_calendar_items_overlapping(&mut storage, start_date, end_date)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    let out: Vec<Value> = items
-        .into_iter()
-        .map(|item| {
-            json!({
-                "localId": item.local_id,
-                "itemKey": item.item_key,
-                "category": item.category,
-                "title": item.title,
-                "allDay": item.all_day,
-                "startDate": item.start_date,
-                "startTime": item.start_time,
-                "endDate": item.end_date,
-                "endTime": item.end_time,
-                "location": item.location,
-            })
-        })
-        .collect();
-    Ok(json!({ "items": out }))
 }

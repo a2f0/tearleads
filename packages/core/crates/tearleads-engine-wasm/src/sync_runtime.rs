@@ -3,12 +3,13 @@
 //! execute `fetch()`, `WebSocket`, and `setTimeout()` asynchronously without
 //! blocking local SQLite UI queries or using synchronous XHR / `SharedArrayBuffer`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, WebSocketFrame, WebSocketState};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::coordinator::{
@@ -47,6 +48,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
+    pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
+    pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
 }
 
 impl WasmSyncRuntime {
@@ -58,6 +61,8 @@ impl WasmSyncRuntime {
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
+            initiator_pairings: BTreeMap::new(),
+            inspected_pairings: BTreeMap::new(),
         }
     }
 
@@ -299,8 +304,29 @@ impl WasmSyncRuntime {
         self.pending_attachment_syncs.clear();
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
+        self.initiator_pairings.clear();
+        self.inspected_pairings.clear();
         self.engine.enter_logged_out();
         self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
+    }
+
+    /// Clears local runtime session state after `remoteAuthWorkflow` (`logout`)
+    /// already completed `POST /auth/logout` over the tape.
+    pub(crate) fn finalize_remote_logout(&mut self) {
+        let mut ignored = Vec::new();
+        self.driver
+            .transition(DriverEvent::ResetForLogout, &mut ignored);
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
+        self.engine.realtime_mut().stop(&mut ws);
+        self.engine.scheduler_mut().dispose();
+        self.executor = None;
+        self.pending_document_syncs.clear();
+        self.pending_attachment_syncs.clear();
+        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
+        self.sensitive_workflow_results.clear();
+        self.initiator_pairings.clear();
+        self.inspected_pairings.clear();
+        self.engine.enter_logged_out();
     }
 
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(

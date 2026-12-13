@@ -5,6 +5,8 @@ import type {
   EngineWasmBackupRestoreResult,
   EngineWasmCalendarItem,
   EngineWasmContainerSummary,
+  EngineWasmContainerSyncState,
+  EngineWasmDocumentAvatar,
   EngineWasmDocumentSummary,
   EngineWasmMigrateResult,
   EngineWasmReadDocumentResult,
@@ -141,11 +143,32 @@ export function decodeMigrateResult(
   };
 }
 
+function optContainerSyncState(
+  c: Record<string, unknown>,
+): EngineWasmContainerSyncState | undefined {
+  const raw = prop(c, "syncState");
+  if (raw === undefined || raw === null) return undefined;
+  if (
+    raw === "local-only" ||
+    raw === "pending" ||
+    raw === "synced" ||
+    raw === "blocked"
+  ) {
+    return raw;
+  }
+  throw new Error(`Invalid engine-wasm container syncState: ${String(raw)}`);
+}
+
 export function decodeContainerSummary(
   raw: unknown,
 ): EngineWasmContainerSummary {
   const c = asRecord(raw, "container");
   const localCreatedAt = optStringOrNull(c, "localCreatedAt", "container");
+  const primaryDocumentId =
+    "primaryDocumentId" in c
+      ? optStringOrNull(c, "primaryDocumentId", "container")
+      : undefined;
+  const syncState = optContainerSyncState(c);
   return {
     displayName: optStringOrNull(c, "displayName", "container"),
     effectiveAccessLevel: reqString(c, "effectiveAccessLevel", "container"),
@@ -156,9 +179,11 @@ export function decodeContainerSummary(
     metadataDocumentId: optStringOrNull(c, "metadataDocumentId", "container"),
     organizationId: reqString(c, "organizationId", "container"),
     parentId: optStringOrNull(c, "parentId", "container"),
+    ...(primaryDocumentId !== undefined ? { primaryDocumentId } : {}),
     rootLaneMember: reqBoolean(c, "rootLaneMember", "container"),
     serverCreatedAt: optStringOrNull(c, "serverCreatedAt", "container"),
     serverUpdatedAt: optStringOrNull(c, "serverUpdatedAt", "container"),
+    ...(syncState !== undefined ? { syncState } : {}),
     systemSlot: optStringOrNull(c, "systemSlot", "container"),
   };
 }
@@ -222,19 +247,56 @@ export function decodeReadDocumentResult(
   };
 }
 
+function decodeOptionalAvatar(raw: unknown): EngineWasmDocumentAvatar | null {
+  if (raw === null || raw === undefined) return null;
+  const a = asRecord(raw, "document.avatar");
+  return {
+    blobId: optStringOrNull(a, "blobId", "document.avatar"),
+    byteLength: reqNumber(a, "byteLength", "document.avatar"),
+    mimeType: optStringOrNull(a, "mimeType", "document.avatar"),
+    storageKey: reqString(a, "storageKey", "document.avatar"),
+  };
+}
+
+export function decodeDocumentSummary(raw: unknown): EngineWasmDocumentSummary {
+  const d = asRecord(raw, "document");
+  return {
+    ...("accessStateHash" in d
+      ? { accessStateHash: optStringOrNull(d, "accessStateHash", "document") }
+      : {}),
+    ...("avatar" in d
+      ? { avatar: decodeOptionalAvatar(prop(d, "avatar")) }
+      : {}),
+    ...("containerId" in d
+      ? { containerId: optStringOrNull(d, "containerId", "document") }
+      : {}),
+    ...("createdAt" in d
+      ? { createdAt: optStringOrNull(d, "createdAt", "document") }
+      : {}),
+    documentId: optStringOrNull(d, "documentId", "document"),
+    documentKind: reqString(d, "documentKind", "document"),
+    ...("effectiveAccessLevel" in d
+      ? {
+          effectiveAccessLevel: optStringOrNull(
+            d,
+            "effectiveAccessLevel",
+            "document",
+          ),
+        }
+      : {}),
+    ...("icon" in d ? { icon: optStringOrNull(d, "icon", "document") } : {}),
+    localId: reqString(d, "localId", "document"),
+    title: reqString(d, "title", "document"),
+    updatedAt: reqString(d, "updatedAt", "document"),
+  };
+}
+
 export function decodeDocuments(
   obj: Record<string, unknown>,
 ): ReadonlyArray<EngineWasmDocumentSummary> {
-  return asArray(prop(obj, "documents"), "listDocuments").map((raw) => {
-    const d = asRecord(raw, "document");
-    return {
-      documentId: optStringOrNull(d, "documentId", "document"),
-      documentKind: reqString(d, "documentKind", "document"),
-      localId: reqString(d, "localId", "document"),
-      title: reqString(d, "title", "document"),
-      updatedAt: reqString(d, "updatedAt", "document"),
-    };
-  });
+  return asArray(prop(obj, "documents"), "listDocuments").map(
+    decodeDocumentSummary,
+  );
 }
 
 export function decodeStringArray(
@@ -250,24 +312,91 @@ export function decodeStringArray(
   });
 }
 
+function decodeCalendarItemMeta(
+  item: Record<string, unknown>,
+): Partial<EngineWasmCalendarItem> {
+  const out: {
+    calendarColor?: string | null;
+    canWrite?: boolean;
+    containerId?: string | null;
+    documentId?: string | null;
+    documentKind?: string | null;
+    documentTitle?: string | null;
+    notes?: string;
+    rowId?: string | null;
+    timeZone?: string | null;
+    updatedAt?: string | null;
+  } = {};
+  const rawCanWrite = prop(item, "canWrite");
+  if (typeof rawCanWrite === "boolean") out.canWrite = rawCanWrite;
+  const rawNotes = prop(item, "notes");
+  if (typeof rawNotes === "string") out.notes = rawNotes;
+  if ("calendarColor" in item)
+    out.calendarColor = optStringOrNull(item, "calendarColor", "calendarItem");
+  if ("containerId" in item)
+    out.containerId = optStringOrNull(item, "containerId", "calendarItem");
+  if ("documentId" in item)
+    out.documentId = optStringOrNull(item, "documentId", "calendarItem");
+  if ("documentKind" in item)
+    out.documentKind = optStringOrNull(item, "documentKind", "calendarItem");
+  if ("documentTitle" in item)
+    out.documentTitle = optStringOrNull(item, "documentTitle", "calendarItem");
+  if ("rowId" in item)
+    out.rowId = optStringOrNull(item, "rowId", "calendarItem");
+  if ("timeZone" in item)
+    out.timeZone = optStringOrNull(item, "timeZone", "calendarItem");
+  if ("updatedAt" in item)
+    out.updatedAt = optStringOrNull(item, "updatedAt", "calendarItem");
+  return out;
+}
+
+function decodeCalendarItemRecurrence(
+  item: Record<string, unknown>,
+): Partial<EngineWasmCalendarItem> {
+  const out: {
+    exdates?: ReadonlyArray<string>;
+    repeat?: string;
+    repeatInterval?: number;
+    repeatRule?: string | null;
+    repeatUntil?: string | null;
+  } = {};
+  const rawRepeat = prop(item, "repeat");
+  if (typeof rawRepeat === "string") out.repeat = rawRepeat;
+  const rawRepeatInterval = prop(item, "repeatInterval");
+  if (typeof rawRepeatInterval === "number")
+    out.repeatInterval = rawRepeatInterval;
+  if (Array.isArray(prop(item, "exdates"))) {
+    out.exdates = decodeStringArray(item, "exdates", "calendarItem.exdates");
+  }
+  if ("repeatRule" in item)
+    out.repeatRule = optStringOrNull(item, "repeatRule", "calendarItem");
+  if ("repeatUntil" in item)
+    out.repeatUntil = optStringOrNull(item, "repeatUntil", "calendarItem");
+  return out;
+}
+
+function decodeCalendarItem(raw: unknown): EngineWasmCalendarItem {
+  const item = asRecord(raw, "calendarItem");
+  return {
+    allDay: reqBoolean(item, "allDay", "calendarItem"),
+    category: reqString(item, "category", "calendarItem"),
+    endDate: reqString(item, "endDate", "calendarItem"),
+    endTime: optStringOrNull(item, "endTime", "calendarItem"),
+    itemKey: reqString(item, "itemKey", "calendarItem"),
+    localId: reqString(item, "localId", "calendarItem"),
+    location: reqString(item, "location", "calendarItem"),
+    startDate: reqString(item, "startDate", "calendarItem"),
+    startTime: optStringOrNull(item, "startTime", "calendarItem"),
+    title: reqString(item, "title", "calendarItem"),
+    ...decodeCalendarItemMeta(item),
+    ...decodeCalendarItemRecurrence(item),
+  };
+}
+
 export function decodeCalendarItems(
   obj: Record<string, unknown>,
 ): ReadonlyArray<EngineWasmCalendarItem> {
-  return asArray(prop(obj, "items"), "queryCalendar").map((raw) => {
-    const item = asRecord(raw, "calendarItem");
-    return {
-      allDay: reqBoolean(item, "allDay", "calendarItem"),
-      category: reqString(item, "category", "calendarItem"),
-      endDate: reqString(item, "endDate", "calendarItem"),
-      endTime: optStringOrNull(item, "endTime", "calendarItem"),
-      itemKey: reqString(item, "itemKey", "calendarItem"),
-      localId: reqString(item, "localId", "calendarItem"),
-      location: reqString(item, "location", "calendarItem"),
-      startDate: reqString(item, "startDate", "calendarItem"),
-      startTime: optStringOrNull(item, "startTime", "calendarItem"),
-      title: reqString(item, "title", "calendarItem"),
-    };
-  });
+  return asArray(prop(obj, "items"), "queryCalendar").map(decodeCalendarItem);
 }
 
 export function decodeBackupExportResult(

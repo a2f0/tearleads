@@ -213,6 +213,7 @@ fn sync_secret_and_credential_types_redact_debug_output() {
         user_id: Some("user-1"),
         two_factor: Some(totp.clone()),
         two_factor_device_token: Some("SECRET_DEV_TOK_777"),
+        ..AuthenticateOptions::default()
     };
     let authed = AuthenticatedSession {
         session: session.clone(),

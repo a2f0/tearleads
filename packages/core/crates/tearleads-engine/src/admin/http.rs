@@ -59,6 +59,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
         &self.inner
     }
 
+    /// Mutable access to the wrapped [`SyncHttpClient`].
+    pub const fn as_sync_client_mut(&mut self) -> &mut SyncHttpClient<'a, H, K> {
+        &mut self.inner
+    }
+
     /// Canonical `scheme://host[:port]` origin this client is bound to.
     #[must_use]
     pub fn api_origin(&self) -> &str {

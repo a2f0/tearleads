@@ -110,6 +110,25 @@ pub(crate) fn dirty_slices_for_command(
         "migrateSchema" | "restoreBackup" | "finishBackupRestore" | "clearSession" => {
             SliceId::ALL.to_vec()
         }
+        "bootstrapLocalRootContainer"
+            if result.get("created").and_then(Value::as_bool) == Some(true) =>
+        {
+            vec![
+                SliceId::Explorer,
+                SliceId::Favorites,
+                SliceId::OrgManager,
+                SliceId::SystemMonitor,
+            ]
+        }
+        "setIdentityAccountBinding" => vec![SliceId::Runtime, SliceId::SystemMonitor],
+        "dismissLocalSyncNotice"
+            if result.get("dismissed").and_then(Value::as_bool) == Some(true) =>
+        {
+            vec![SliceId::SyncQueues, SliceId::SystemMonitor]
+        }
+        "recordBlobThumbnail" | "deleteBlobThumbnail" => {
+            vec![SliceId::Explorer, SliceId::DocumentSession]
+        }
         "upsertContainer" | "recordContainerTombstone" => vec![
             SliceId::Explorer,
             SliceId::Favorites,
@@ -157,6 +176,16 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
+        _ => dirty_slices_for_sync_command(method, result, sync_status_changed),
+    }
+}
+
+fn dirty_slices_for_sync_command(
+    method: &str,
+    result: &Value,
+    sync_status_changed: bool,
+) -> Vec<SliceId> {
+    match method {
         "syncInit" | "syncSetSession" | "syncInstallCredentials" | "syncLogout" => {
             vec![
                 SliceId::Runtime,

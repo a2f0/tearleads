@@ -1,7 +1,9 @@
+import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type {
+  EngineLocalIntentSummary,
   EngineWasmBackupExportOptions,
   EngineWasmBackupExportResult,
   EngineWasmBackupInspectResult,
@@ -146,22 +148,7 @@ export interface EngineOrgReadModelResult {
   readonly dataUsage: EngineOrgDataUsageSummary | null;
 }
 
-export interface EngineLocalIntentSummary {
-  readonly id: string;
-  readonly lane: string;
-  readonly intentType: string;
-  readonly subjectId: string;
-  readonly localId: string | null;
-  readonly targetContainerId: string;
-  readonly sourceContainerId: string | null;
-  readonly syncStatus: string;
-  readonly holdKind: string | null;
-  readonly holdSince: string | null;
-  readonly failureCode: string | null;
-  readonly lastError: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
+export type { EngineLocalIntentSummary };
 
 export interface EngineLocalSyncNoticeSummary {
   readonly id: string;
@@ -201,7 +188,8 @@ export interface EngineDeviceEnrollmentSummary {
 
 export interface EngineDomainMethods
   extends EngineSessionMethods,
-    EngineWorkflowMethods {
+    EngineWorkflowMethods,
+    EngineQueryMethods {
   version(): EngineWasmVersionInfo;
   migrateSchema(): EngineWasmMigrateResult;
   upsertContainer(params: EngineWasmContainerInput): { readonly id: string };

@@ -13,11 +13,12 @@ pub use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, commit_device_state_bundle, fetch_optional_verified_device_chain,
     self_pin_root_identity,
 };
+pub(crate) use super::device_enrollment_helpers::build_enrollment_row;
+pub use super::device_enrollment_helpers::decode_enrollment_keys;
 use super::device_enrollment_helpers::{
     author_enrollment_transition, finalize_committed_enrollment, prepare_pending_enrollment,
     resolve_enrollment_secrets, resolve_if_device_already_in_chain, sync_existing_enrolled_device,
 };
-pub(crate) use super::device_enrollment_helpers::{build_enrollment_row, decode_enrollment_keys};
 use super::device_keys::UserDeviceDescriptor;
 pub use super::device_keys::{decode_key_epoch_secrets, encode_key_epoch_secrets};
 use crate::sync::SyncError;

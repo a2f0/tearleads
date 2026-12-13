@@ -1,0 +1,244 @@
+//! Enriched container summary encoding (`primaryDocumentId`, `syncState`) with
+//! ID-scoped chunked SQL queries, strict error propagation, and fingerprint-keyed
+//! caching of container-metadata Loro reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+
+use crate::commands_query_scope::{sql_placeholders, sql_str, sql_u64};
+use crate::session_state::{ContainerPrimaryDocCache, PrimaryDocCacheLookup};
+
+fn encode_container_summary_with(
+    c: &ContainerRecord,
+    primary_document_id: Option<&str>,
+    sync_state: &str,
+) -> Value {
+    json!({
+        "id": c.id,
+        "organizationId": c.organization_id,
+        "parentId": c.parent_id,
+        "metadataDocumentId": c.metadata_document_id,
+        "displayName": c.display_name,
+        "icon": c.icon,
+        "systemSlot": c.system_slot,
+        "effectiveAccessLevel": c.effective_access_level,
+        "rootLaneMember": c.root_lane_member,
+        "localCreatedAt": c.local_created_at,
+        "localUpdatedAt": c.local_updated_at,
+        "serverCreatedAt": c.server_created_at,
+        "serverUpdatedAt": c.server_updated_at,
+        "primaryDocumentId": primary_document_id,
+        "syncState": sync_state,
+    })
+}
+
+fn read_container_primary_document_id<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<String>, (&'static str, String)> {
+    let rec = match reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        1,
+    ) {
+        Ok(rec) => rec,
+        Err(SyncError::Repo(RepoError::Storage(err))) => {
+            return Err(("repo_error", err.to_string()));
+        }
+        Err(_) => return Ok(None),
+    };
+    if rec.checkpoint.is_none() && rec.tail_rows.is_empty() {
+        return Ok(None);
+    }
+    let map = rec.doc.get_map("container");
+    match map.get("primaryDocumentId") {
+        Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) if !s.trim().is_empty() => {
+            Ok(Some((*s).clone()))
+        }
+        _ => Ok(None),
+    }
+}
+
+struct ContainerMetaRow {
+    sync_failure: bool,
+    snapshot_end_version: String,
+    checkpoint_revision: Option<String>,
+}
+
+struct ContainerBatchMeta {
+    blocked_ids: BTreeSet<String>,
+    pending_ids: BTreeSet<String>,
+    tail_stats: BTreeMap<String, (u64, String)>,
+    meta_rows: BTreeMap<String, ContainerMetaRow>,
+}
+
+#[inline(never)]
+fn load_container_batch_meta<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ids: &[String],
+) -> Result<ContainerBatchMeta, (&'static str, String)> {
+    let mut blocked_ids = BTreeSet::new();
+    let mut pending_ids = BTreeSet::new();
+    let mut tail_stats: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    let mut meta_rows: BTreeMap<String, ContainerMetaRow> = BTreeMap::new();
+
+    for chunk in ids.chunks(200) {
+        let ph = sql_placeholders(chunk.len());
+        let bindings: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
+
+        let intents_res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    r#"SELECT subject_id, sync_status FROM "local_intents"
+                       WHERE lane IN ('container.create', 'container.move')
+                         AND subject_id IN ({ph})"#
+                ),
+                bindings: bindings.clone(),
+            })
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        for row in &intents_res.rows {
+            if let (Some(sid), Some(st)) = (sql_str(row, "subject_id"), sql_str(row, "sync_status"))
+            {
+                match st.as_str() {
+                    "blocked" | "denied" | "unavailable" => {
+                        blocked_ids.insert(sid);
+                    }
+                    "pending" => {
+                        pending_ids.insert(sid);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let updates_res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    r#"SELECT local_id,
+                              SUM(CASE WHEN update_id IS NOT NULL THEN 1 ELSE 0 END) AS queued_cnt,
+                              COUNT(*) AS tail_cnt,
+                              MAX(id) AS max_id
+                       FROM "document_history_updates"
+                       WHERE app_kind = 'container-metadata'
+                         AND local_id IN ({ph})
+                       GROUP BY local_id"#
+                ),
+                bindings: bindings.clone(),
+            })
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        for row in &updates_res.rows {
+            if let Some(lid) = sql_str(row, "local_id") {
+                if sql_u64(row, "queued_cnt") > 0 {
+                    pending_ids.insert(lid.clone());
+                }
+                let tail_cnt = sql_u64(row, "tail_cnt");
+                let max_id = sql_str(row, "max_id").unwrap_or_default();
+                tail_stats.insert(lid, (tail_cnt, max_id));
+            }
+        }
+
+        let docs_res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    r#"SELECT d.local_id, d.sync_failure_code, d.snapshot_end_version,
+                              cp.revision AS cp_rev
+                       FROM "documents" d
+                       LEFT JOIN "document_history_checkpoints" cp
+                         ON cp.app_kind = d.app_kind AND cp.local_id = d.local_id
+                       WHERE d.app_kind = 'container-metadata'
+                         AND d.local_id IN ({ph})"#
+                ),
+                bindings,
+            })
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        for row in &docs_res.rows {
+            if let Some(lid) = sql_str(row, "local_id") {
+                meta_rows.insert(
+                    lid,
+                    ContainerMetaRow {
+                        sync_failure: sql_str(row, "sync_failure_code").is_some(),
+                        snapshot_end_version: sql_str(row, "snapshot_end_version")
+                            .unwrap_or_default(),
+                        checkpoint_revision: sql_str(row, "cp_rev"),
+                    },
+                );
+            }
+        }
+    }
+
+    Ok(ContainerBatchMeta {
+        blocked_ids,
+        pending_ids,
+        tail_stats,
+        meta_rows,
+    })
+}
+
+/// Computes `primaryDocumentId` and `syncState` (`"local-only" | "pending" | "synced" | "blocked"`)
+/// for a batch of containers using ID-scoped chunked SQL queries (no full-table
+/// scans), strict SQL error propagation, and a fingerprint-keyed primary-doc
+/// cache to avoid redundant Loro CRDT reconstructions.
+#[inline(never)]
+pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    containers: &[ContainerRecord],
+    cache: &mut ContainerPrimaryDocCache,
+) -> Result<Vec<Value>, (&'static str, String)> {
+    if containers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<String> = containers.iter().map(|c| c.id.clone()).collect();
+    let batch = load_container_batch_meta(storage, &ids)?;
+
+    let mut out = Vec::with_capacity(containers.len());
+    for c in containers {
+        let meta = batch.meta_rows.get(&c.id);
+        let tail = batch.tail_stats.get(&c.id);
+        let has_history = meta.is_some_and(|m| m.checkpoint_revision.is_some())
+            || tail.is_some_and(|(cnt, _)| *cnt > 0);
+        let primary_doc_id = if has_history {
+            let fp = format!(
+                "{}|{}|{}|{}",
+                meta.map_or("", |m| m.snapshot_end_version.as_str()),
+                meta.and_then(|m| m.checkpoint_revision.as_deref())
+                    .unwrap_or(""),
+                tail.map_or(0, |(cnt, _)| *cnt),
+                tail.map_or("", |(_, max_id)| max_id.as_str()),
+            );
+            match cache.get(&c.id, &fp) {
+                PrimaryDocCacheLookup::Hit(cached) => cached.map(str::to_owned),
+                PrimaryDocCacheLookup::Miss => {
+                    let decoded = read_container_primary_document_id(storage, &c.id)?;
+                    cache.insert(c.id.clone(), fp, decoded.clone());
+                    decoded
+                }
+            }
+        } else {
+            None
+        };
+        let has_meta_failure = meta.is_some_and(|m| m.sync_failure);
+        let sync_state = if batch.blocked_ids.contains(&c.id) || has_meta_failure {
+            "blocked"
+        } else if batch.pending_ids.contains(&c.id) {
+            "pending"
+        } else if c.server_created_at.is_none() && c.metadata_document_id.is_none() {
+            "local-only"
+        } else {
+            "synced"
+        };
+        out.push(encode_container_summary_with(
+            c,
+            primary_doc_id.as_deref(),
+            sync_state,
+        ));
+    }
+    Ok(out)
+}

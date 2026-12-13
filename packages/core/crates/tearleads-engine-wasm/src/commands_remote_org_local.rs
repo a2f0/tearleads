@@ -4,6 +4,7 @@
 //! `remoteOrgWorkflow`.
 
 use serde_json::{Value, json};
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::org_usage::{
     PendingBlobDeletionsQuery, measure_organization_device_data_usage,
@@ -13,9 +14,17 @@ use tearleads_engine::admin::policy_journal::{
     UnreadableJournalReason, abandon_journaled_principal_mutation,
     discard_unreadable_journaled_principal_mutation, read_journaled_principal_mutation,
 };
+use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_remote_org_groups_parse::{
+    AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
+};
+use crate::commands_remote_org_parse::{
+    LeaveOrgPayload, OwnedRetirementPin, parse_extended_org_workflow_spec,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
@@ -48,7 +57,6 @@ pub(crate) enum OrgBillingOp {
 }
 
 /// Parsed tape-driven organization remote workflow specification.
-#[derive(Debug)]
 pub(crate) enum OrgWorkflowSpec {
     SyncDataUsage {
         organization_id: String,
@@ -67,6 +75,79 @@ pub(crate) enum OrgWorkflowSpec {
         signing_public_key: Vec<u8>,
         read_model_cursor: Option<String>,
     },
+    CreateOrganization {
+        user_id: String,
+        organization_id: String,
+        root_container_id: String,
+        request_body: Value,
+        creation_intent: Option<String>,
+        replaces_organization_id: Option<String>,
+        native_subscription_restore: bool,
+        replacement_signer_public_key: Option<Vec<u8>>,
+    },
+    FinalizeOrganizationReplacement {
+        replaces_organization_id: String,
+        user_id: String,
+        signer_public_key: Vec<u8>,
+    },
+    LeaveOrganization {
+        organization_id: String,
+        payload: LeaveOrgPayload,
+    },
+    ListUserOrganizations,
+    CreateGroup {
+        journal: JournalSubmissionSpec,
+        payload: Box<GroupCreatePayload>,
+    },
+    DeleteGroup {
+        journal: JournalSubmissionSpec,
+        request: Value,
+    },
+    AddUserToGroup {
+        journal: JournalSubmissionSpec,
+        payload: Box<AddGroupMemberPayload>,
+    },
+    RemoveUserFromGroup {
+        journal: JournalSubmissionSpec,
+        payload: Box<RemoveGroupMemberPayload>,
+    },
+    RevokeGrant {
+        container_id: String,
+        request: Value,
+        retirement_pin: Option<OwnedRetirementPin>,
+    },
+    UpdateOrgProfile {
+        organization_id: String,
+        profile_document_id: Option<String>,
+    },
+    UpdateRosterEntry {
+        organization_id: String,
+        user_id: String,
+        profile_document_id: Option<String>,
+    },
+    SetRosterTwoFactorRequired {
+        organization_id: String,
+        user_id: String,
+        required: bool,
+    },
+    LoadPolicyHistory {
+        organization_id: String,
+        principal_type: String,
+        principal_id: String,
+        pinned_state_hash: Option<String>,
+        grant: Option<String>,
+        known_current_state: Option<Value>,
+        signers: Vec<PrincipalPolicySignerKey>,
+        external_authority: Option<Value>,
+        expected_references: Vec<PrincipalHeadRef>,
+        stage_id: Option<String>,
+    },
+    ImportVerifiedUser {
+        user_id: String,
+        provenance: IdentityPinProvenance,
+        expected_signing_key_fingerprint: Option<String>,
+        expected_encapsulation_key_fingerprint: Option<String>,
+    },
 }
 
 impl OrgWorkflowSpec {
@@ -76,6 +157,21 @@ impl OrgWorkflowSpec {
             Self::ListPendingBlobDeletions { .. } => "listPendingBlobDeletions",
             Self::Billing { .. } => "billing",
             Self::PolicyJournalRecover { .. } => "policyJournalRecover",
+            Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
+                "createOrganization"
+            }
+            Self::LeaveOrganization { .. } => "leaveOrganization",
+            Self::ListUserOrganizations => "listUserOrganizations",
+            Self::CreateGroup { .. } => "createGroup",
+            Self::DeleteGroup { .. } => "deleteGroup",
+            Self::AddUserToGroup { .. } => "addUserToGroup",
+            Self::RemoveUserFromGroup { .. } => "removeUserFromGroup",
+            Self::RevokeGrant { .. } => "revokeGrant",
+            Self::UpdateOrgProfile { .. } => "updateOrgProfile",
+            Self::UpdateRosterEntry { .. } => "updateRosterEntry",
+            Self::SetRosterTwoFactorRequired { .. } => "setRosterTwoFactorRequired",
+            Self::LoadPolicyHistory { .. } => "loadPolicyHistory",
+            Self::ImportVerifiedUser { .. } => "importVerifiedUser",
         }
     }
 }
@@ -92,7 +188,7 @@ fn parse_native_store(params: &Value) -> Result<NativeSubscriptionStore, (&'stat
     }
 }
 
-fn parse_journal_scope(
+pub(crate) fn parse_journal_scope(
     params: &Value,
 ) -> Result<PrincipalMutationJournalScope, (&'static str, String)> {
     let scope = params.get("scope").unwrap_or(params);
@@ -211,10 +307,7 @@ pub(crate) fn parse_org_workflow_spec(
             signing_public_key: req_b64_bytes(params, "signingPublicKeyBase64")?,
             read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
         }),
-        other => Err((
-            "invalid_params",
-            format!("unknown remoteOrgWorkflow operation '{other}'"),
-        )),
+        other => parse_extended_org_workflow_spec(other, params),
     }
 }
 

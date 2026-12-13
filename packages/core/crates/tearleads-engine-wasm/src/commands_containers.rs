@@ -17,26 +17,9 @@ use tearleads_client::repos::search::{
 };
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+pub(crate) use crate::commands_containers_summary::encode_container_summaries;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
-
-pub(crate) fn encode_container_summary(c: &ContainerRecord) -> Value {
-    json!({
-        "id": c.id,
-        "organizationId": c.organization_id,
-        "parentId": c.parent_id,
-        "metadataDocumentId": c.metadata_document_id,
-        "displayName": c.display_name,
-        "icon": c.icon,
-        "systemSlot": c.system_slot,
-        "effectiveAccessLevel": c.effective_access_level,
-        "rootLaneMember": c.root_lane_member,
-        "localCreatedAt": c.local_created_at,
-        "localUpdatedAt": c.local_updated_at,
-        "serverCreatedAt": c.server_created_at,
-        "serverUpdatedAt": c.server_updated_at,
-    })
-}
 
 pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     host: &H,
@@ -86,40 +69,56 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let id = req_str(params, "id")?;
     let mut storage = HostStoragePort::new(host);
     let found = get_container(&mut storage, id).map_err(|e| ("repo_error", e.to_string()))?;
+    let encoded = match found {
+        Some(c) => Some(
+            encode_container_summaries(
+                &mut storage,
+                std::slice::from_ref(&c),
+                &mut state.primary_doc_cache,
+            )?
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null),
+        ),
+        None => None,
+    };
     Ok(json!({
-        "container": found.as_ref().map(encode_container_summary),
+        "container": encoded,
     }))
 }
 
 pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let org_filter = opt_str(params, "organizationId")?;
     let mut storage = HostStoragePort::new(host);
     let all = list_all_containers(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = all
-        .iter()
+    let filtered: Vec<ContainerRecord> = all
+        .into_iter()
         .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
-        .map(encode_container_summary)
         .collect();
+    let items = encode_container_summaries(&mut storage, &filtered, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
 
 pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = req_str(params, "parentId")?;
     let mut storage = HostStoragePort::new(host);
     let children = list_child_containers(&mut storage, parent_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = children.iter().map(encode_container_summary).collect();
+    let items = encode_container_summaries(&mut storage, &children, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
 

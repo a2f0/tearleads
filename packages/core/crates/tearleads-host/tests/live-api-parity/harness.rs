@@ -135,8 +135,7 @@ impl LiveClient {
                     &device.signing_sk,
                     &AuthenticateOptions {
                         user_id: Some(&user.user_id),
-                        two_factor: None,
-                        two_factor_device_token: None,
+                        ..AuthenticateOptions::default()
                     },
                 )
                 .expect("authenticate via POST /auth/challenge + /auth/verify");

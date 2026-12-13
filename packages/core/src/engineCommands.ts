@@ -12,6 +12,7 @@ import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
 } from "./engineCommandTypes";
+import { createEngineQueryMethods } from "./engineQueryMethods";
 import { createEngineSessionMethods } from "./engineSessionMethods";
 import {
   decodeSliceRevisions,
@@ -373,6 +374,7 @@ export function createEngineDomainMethods(
     ...createBlobAndBackupMethods(callJson),
     ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
+    ...createEngineQueryMethods(callJson),
     ...createEngineSessionMethods(callJson, runtimePeerSeed),
     ...createEngineWorkflowMethods(callJson, runtimePeerSeed),
     ...createOrgAndRuntimeMethods(callJson),
