@@ -78,6 +78,11 @@ async function readAllBackupExportChunks(input: {
       );
     }
     const chunk = readPayload.result;
+    if (chunk.sessionId !== sessionId || chunk.chunkIndex !== chunkIndex) {
+      throw new Error(
+        `Unexpected Rust engine backup export chunk metadata (expected session ${sessionId} chunk ${chunkIndex}, received session ${chunk.sessionId} chunk ${chunk.chunkIndex}).`,
+      );
+    }
     if (offset + chunk.bytes.byteLength > bytes.byteLength) {
       throw new Error(
         "Rust engine backup export chunk exceeded declared totalBytes.",

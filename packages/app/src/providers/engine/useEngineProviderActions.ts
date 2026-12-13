@@ -191,6 +191,10 @@ export function useEngineOpenAction(input: {
         scopeKey: options.scopeKey,
       };
       const tracker = refs.teardownRef.current;
+      // Even if a delete is currently in flight (`status: "deleting"`),
+      // `OPEN_STARTED` tags this new attempt with `requestId` and blocks below
+      // on `tracker.getPendingTeardown()` before calling `createEngineClient`
+      // (covered by `EngineProvider.test.tsx`).
       const superseded = applyEvent({
         requestId,
         target,

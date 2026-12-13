@@ -282,16 +282,18 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
   ).rejects.toThrow("delete failed");
   expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete", "close"]);
 
-  // If open fails (e.g. corrupt header), delete is still attempted on the same connectionId.
+  // If open fails (e.g. corrupt header), fail closed rather than issuing a
+  // no-op delete that native managers would answer with `{ ok: true }`.
   rpcCalls.length = 0;
   failDelete = false;
   failOpen = true;
-  await deleteCapacitorNativeEngineDatabase(plugin, {
-    dbName: "mobile-corrupt",
-    key: "secret-key",
-    persistence: "opfs-sahpool",
-    scopeKey: "mobile-scope-3",
-  });
-  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete"]);
-  expect(rpcCalls[1]?.connectionId).toBe(rpcCalls[0]?.connectionId);
+  await expect(
+    deleteCapacitorNativeEngineDatabase(plugin, {
+      dbName: "mobile-corrupt",
+      key: "secret-key",
+      persistence: "opfs-sahpool",
+      scopeKey: "mobile-scope-3",
+    }),
+  ).rejects.toThrow("corrupt sqlite header");
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open"]);
 });

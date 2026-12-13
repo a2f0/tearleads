@@ -176,29 +176,22 @@ export async function deleteCapacitorNativeEngineDatabase(
     );
   }
   const connectionId = crypto.randomUUID();
-  let openError: unknown;
-  try {
-    await openCapacitorNativeConnection(plugin, connectionId, {
-      dbName: options.dbName,
-      key: options.key,
-      persistence: "opfs-sahpool",
-      scopeKey: options.scopeKey,
-    });
-  } catch (error) {
-    // Native iOS/Android managers remember the persistent target before opening
-    // SQLite so `method: "delete"` can still remove a corrupt or mismatched-key
-    // vault on the same `connectionId` even when `open` failed.
-    openError = error;
-  }
+  // Both iOS (`TearleadsNativeEngineManager.swift`) and Android
+  // (`TearleadsNativeEngineManager.kt`) record `lastPersistentTargetByConnection`
+  // only after `openPersistent` succeeds; if `open` fails, a subsequent `delete`
+  // on this `connectionId` would be a no-op returning `{ ok: true }`. Fail closed
+  // by letting any open error propagate so callers never mistake an unwiped
+  // vault for a successful purge.
+  await openCapacitorNativeConnection(plugin, connectionId, {
+    dbName: options.dbName,
+    key: options.key,
+    persistence: "opfs-sahpool",
+    scopeKey: options.scopeKey,
+  });
   let deleted = false;
   try {
     await runCapacitorEngineDelete(plugin, connectionId);
     deleted = true;
-  } catch (deleteError) {
-    if (openError !== undefined) {
-      throw openError;
-    }
-    throw deleteError;
   } finally {
     if (!deleted) {
       await plugin
