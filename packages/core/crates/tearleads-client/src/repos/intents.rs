@@ -451,11 +451,7 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
     })
 }
 
-/// Lists all raw `local_sync_notices` rows newest-first.
-///
-/// Returns stored rows verbatim without filtering unknown `kind` values or
-/// remapping unrecognized `refusal_code` strings (higher-level notice views
-/// apply organization scoping, kind filtering, and refusal-code normalization).
+/// Lists all raw `local_sync_notices` rows newest-first verbatim.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -483,4 +479,20 @@ pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
             })
         })
         .collect()
+}
+
+/// Deletes a `local_sync_notices` row by id; returns `true` if removed.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_local_sync_notice<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#,
+        vec![SqlValue::Text(id.to_owned())],
+    )?;
+    Ok(res.rows_affected > 0)
 }

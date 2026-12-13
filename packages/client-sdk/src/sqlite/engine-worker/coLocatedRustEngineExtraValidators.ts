@@ -1,5 +1,9 @@
 import { isEngineSliceId } from "@tearleads/core/engine-wasm";
 import {
+  hasValidQueryOrSyncExtraPayload,
+  QUERY_AND_SYNC_EXTRA_METHODS,
+} from "./coLocatedRustEngineQueryValidators";
+import {
   hasValidWorkflowMethodPayload,
   WORKFLOW_ENGINE_METHODS,
 } from "./coLocatedRustEngineWorkflowValidators";
@@ -31,6 +35,7 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "getDeviceEnrollment",
   "listSliceRevisions",
   "getSliceSnapshot",
+  ...QUERY_AND_SYNC_EXTRA_METHODS,
   ...WORKFLOW_ENGINE_METHODS,
 ]);
 
@@ -306,6 +311,9 @@ export function hasValidExtraMethodPayload(
 ): boolean {
   if (WORKFLOW_ENGINE_METHODS.has(method)) {
     return hasValidWorkflowMethodPayload(obj, method);
+  }
+  if (QUERY_AND_SYNC_EXTRA_METHODS.has(method)) {
+    return hasValidQueryOrSyncExtraPayload(obj, method);
   }
   const validator = EXTRA_METHOD_VALIDATORS.get(method);
   return validator ? validator(obj) === true : false;

@@ -95,6 +95,12 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.http
     }
 
+    /// Mutable access to the underlying [`HttpPort`] for unauthenticated
+    /// endpoints that share the same transport (such as device pairing).
+    pub fn http_mut(&mut self) -> &mut H {
+        self.http
+    }
+
     /// Active session context, if authenticated.
     #[must_use]
     pub fn session(&self) -> Option<&SessionContext> {
@@ -280,7 +286,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         }
     }
 
-    pub(super) fn revoke_token_best_effort(&mut self, token: &str) {
+    pub(crate) fn revoke_token_best_effort(&mut self, token: &str) {
         let _ = self.http.send(&HttpRequest {
             method: HttpMethod::Post,
             url: self.build_url("/auth/logout"),

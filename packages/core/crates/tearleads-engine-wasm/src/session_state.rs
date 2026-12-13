@@ -54,20 +54,69 @@ impl std::fmt::Debug for InstalledBlobEncryption {
 }
 
 const MAX_CACHED_BADGE_ORGS: usize = 16;
+const MAX_CACHED_PRIMARY_DOCS: usize = 512;
 
-/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` so
-/// hot `explorer` and `sync-queues` snapshots skip repeated `COUNT(*)` scans
-/// while their revisions remain unchanged.
+/// Bounded per-container cache of `(metadata_fingerprint, primaryDocumentId)`
+/// so repeated `listContainers` / `listChildContainers` / `getContainer` /
+/// `favorites` calls skip Loro reconstruction whenever a container's metadata
+/// document state (`snapshot_end_version`, checkpoint revision, tail count,
+/// latest tail id) has not changed.
+#[derive(Debug, Default)]
+pub(crate) struct ContainerPrimaryDocCache {
+    by_container: BTreeMap<String, (String, Option<String>)>,
+}
+
+/// Cache lookup result for [`ContainerPrimaryDocCache`].
+pub(crate) enum PrimaryDocCacheLookup<'a> {
+    Hit(Option<&'a str>),
+    Miss,
+}
+
+impl ContainerPrimaryDocCache {
+    pub(crate) fn clear(&mut self) {
+        self.by_container.clear();
+    }
+
+    pub(crate) fn get(&self, container_id: &str, fingerprint: &str) -> PrimaryDocCacheLookup<'_> {
+        match self.by_container.get(container_id) {
+            Some((fp, doc_id)) if fp == fingerprint => {
+                PrimaryDocCacheLookup::Hit(doc_id.as_deref())
+            }
+            _ => PrimaryDocCacheLookup::Miss,
+        }
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        container_id: String,
+        fingerprint: String,
+        primary_document_id: Option<String>,
+    ) {
+        if !self.by_container.contains_key(&container_id)
+            && self.by_container.len() >= MAX_CACHED_PRIMARY_DOCS
+        {
+            self.by_container.clear();
+        }
+        self.by_container
+            .insert(container_id, (fingerprint, primary_document_id));
+    }
+}
+
+/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` and
+/// `orphanedDocumentCount` so hot `explorer` and `sync-queues` snapshots skip
+/// repeated `COUNT(*)` scans while their revisions remain unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct SliceBadgeCountCache {
     revision_key: Option<(u64, u64, u64)>,
     by_org: BTreeMap<Option<String>, (usize, usize)>,
+    orphaned_document_count: Option<usize>,
 }
 
 impl SliceBadgeCountCache {
     pub(crate) fn clear(&mut self) {
         self.revision_key = None;
         self.by_org.clear();
+        self.orphaned_document_count = None;
     }
 
     pub(crate) fn get(
@@ -90,10 +139,25 @@ impl SliceBadgeCountCache {
         if self.revision_key != Some(rev_key) {
             self.revision_key = Some(rev_key);
             self.by_org.clear();
+            self.orphaned_document_count = None;
         } else if self.by_org.len() >= MAX_CACHED_BADGE_ORGS {
             self.by_org.clear();
         }
         self.by_org.insert(org.map(str::to_owned), counts);
+    }
+
+    pub(crate) fn get_orphaned(&self, rev_key: (u64, u64, u64)) -> Option<usize> {
+        (self.revision_key == Some(rev_key))
+            .then_some(self.orphaned_document_count)
+            .flatten()
+    }
+
+    pub(crate) fn set_orphaned(&mut self, rev_key: (u64, u64, u64), count: usize) {
+        if self.revision_key != Some(rev_key) {
+            self.revision_key = Some(rev_key);
+            self.by_org.clear();
+        }
+        self.orphaned_document_count = Some(count);
     }
 }
 
@@ -107,6 +171,7 @@ pub struct WasmEngineState {
     pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
+    pub(crate) primary_doc_cache: ContainerPrimaryDocCache,
 }
 
 impl WasmEngineState {
@@ -130,6 +195,7 @@ impl WasmEngineState {
         self.editing_sessions.clear();
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
+        self.primary_doc_cache.clear();
     }
 
     /// Returns the monotonic revision counter for `slice`.

@@ -83,6 +83,20 @@ function extractDirtySliceHints(
             ? payload.discarded
             : undefined,
       };
+    case "bootstrapLocalRootContainer":
+      return {
+        created:
+          payload?.kind === "localRootBootstrapped"
+            ? payload.result.created
+            : undefined,
+      };
+    case "dismissLocalSyncNotice":
+      return {
+        dismissed:
+          payload?.kind === "localSyncNoticeDismissed"
+            ? payload.result.dismissed
+            : undefined,
+      };
     default:
       return undefined;
   }

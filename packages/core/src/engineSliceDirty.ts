@@ -1,0 +1,237 @@
+import { ENGINE_SLICE_IDS } from "./engineSliceTypes";
+
+const ALL_SLICE_AND_LEGACY_KEYS: ReadonlyArray<string> = [
+  ...ENGINE_SLICE_IDS,
+  "containers",
+  "documents",
+  "blobs",
+];
+
+export interface DirtySliceSaveHints {
+  readonly documentKind?: string | undefined;
+  readonly contactProjected?: boolean | undefined;
+  readonly contactChanged?: boolean | undefined;
+  readonly calendarItemCount?: number | undefined;
+  readonly calendarChanged?: boolean | undefined;
+  /** For `openDocumentSession` / `bootstrapLocalRootContainer`: `true` iff a new row was persisted. */
+  readonly created?: boolean | undefined;
+  /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
+  readonly persisted?: boolean | undefined;
+  /** For `runIndexBackfillBatch`: explicit override, or derived from processed/pruned counts. */
+  readonly backfillChanged?: boolean | undefined;
+  readonly processedDocuments?: number | undefined;
+  readonly processedContainers?: number | undefined;
+  readonly prunedDocumentOrphans?: number | undefined;
+  readonly prunedContainerOrphans?: number | undefined;
+  /** For `discardRecoveryFolder` / `discardUnreadablePolicyJournal`: whether a row was discarded. */
+  readonly discarded?: boolean | undefined;
+  /** For `abandonPolicyJournal`: whether a row was abandoned. */
+  readonly abandoned?: boolean | undefined;
+  /** For `dismissLocalSyncNotice`: whether a notice row was dismissed. */
+  readonly dismissed?: boolean | undefined;
+}
+
+function dirtySlicesForSaveDocument(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  const slices: string[] = [
+    "explorer",
+    "document-session",
+    "document-history",
+    "favorites",
+    "sync-queues",
+    "system-monitor",
+    "documents",
+  ];
+  if (
+    saveHints?.contactChanged ||
+    saveHints?.contactProjected ||
+    saveHints?.documentKind === "contact"
+  ) {
+    slices.push("contacts");
+  }
+  if (
+    saveHints?.calendarChanged ||
+    (saveHints?.calendarItemCount ?? 0) > 0 ||
+    saveHints?.documentKind === "calendar" ||
+    saveHints?.documentKind === "event"
+  ) {
+    slices.push("calendar");
+  }
+  return slices;
+}
+
+const SYNC_RUNTIME_SLICES: ReadonlyArray<string> = [
+  "runtime",
+  "sync-queues",
+  "system-monitor",
+];
+
+const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
+  Record<string, ReadonlyArray<string>>
+> = {
+  clearSession: ALL_SLICE_AND_LEGACY_KEYS,
+  deleteBlob: ["blobs"],
+  deleteBlobThumbnail: ["explorer", "document-session"],
+  deleteContainers: [
+    "explorer",
+    "document-session",
+    "favorites",
+    "contacts",
+    "org-manager",
+    "sync-queues",
+    "system-monitor",
+    "containers",
+  ],
+  deleteDocument: [
+    "explorer",
+    "document-session",
+    "document-history",
+    "calendar",
+    "favorites",
+    "contacts",
+    "sync-queues",
+    "system-monitor",
+    "documents",
+  ],
+  finishBackupRestore: ALL_SLICE_AND_LEGACY_KEYS,
+  migrateSchema: ALL_SLICE_AND_LEGACY_KEYS,
+  recordBlobThumbnail: ["explorer", "document-session"],
+  recordContainerTombstone: [
+    "explorer",
+    "favorites",
+    "org-manager",
+    "system-monitor",
+    "containers",
+  ],
+  remoteAuthWorkflow: SYNC_RUNTIME_SLICES,
+  remoteContainerMutation: SYNC_RUNTIME_SLICES,
+  remoteOrgWorkflow: SYNC_RUNTIME_SLICES,
+  remoteRootAdmin: SYNC_RUNTIME_SLICES,
+  restoreBackup: ALL_SLICE_AND_LEGACY_KEYS,
+  setContainerPrimaryDocument: [
+    "explorer",
+    "favorites",
+    "sync-queues",
+    "system-monitor",
+  ],
+  setDocumentContainerLinks: [
+    "explorer",
+    "document-session",
+    "favorites",
+    "contacts",
+    "documents",
+  ],
+  setIdentityAccountBinding: ["runtime", "system-monitor"],
+  setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
+  syncFetchPurgeProof: SYNC_RUNTIME_SLICES,
+  syncInstallCredentials: SYNC_RUNTIME_SLICES,
+  syncListDocumentAttachments: SYNC_RUNTIME_SLICES,
+  syncLogout: SYNC_RUNTIME_SLICES,
+  syncNow: SYNC_RUNTIME_SLICES,
+  syncPullDocumentPage: SYNC_RUNTIME_SLICES,
+  syncQueryContainerProjections: SYNC_RUNTIME_SLICES,
+  syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
+  syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
+  syncSetSession: SYNC_RUNTIME_SLICES,
+  syncStart: SYNC_RUNTIME_SLICES,
+  upsertContainer: [
+    "explorer",
+    "favorites",
+    "org-manager",
+    "system-monitor",
+    "containers",
+  ],
+  writeBlob: ["blobs"],
+};
+
+function dirtySlicesForBackfill(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  const changed =
+    saveHints?.backfillChanged === true ||
+    (saveHints?.processedDocuments ?? 0) > 0 ||
+    (saveHints?.processedContainers ?? 0) > 0 ||
+    (saveHints?.prunedDocumentOrphans ?? 0) > 0 ||
+    (saveHints?.prunedContainerOrphans ?? 0) > 0;
+  return changed ? ["explorer", "calendar", "system-monitor"] : [];
+}
+
+const CONDITIONAL_DIRTY_SLICES: Readonly<
+  Record<
+    string,
+    {
+      readonly flag: keyof DirtySliceSaveHints;
+      readonly slices: ReadonlyArray<string>;
+    }
+  >
+> = {
+  abandonPolicyJournal: {
+    flag: "abandoned",
+    slices: ["org-manager", "system-monitor"],
+  },
+  bootstrapLocalRootContainer: {
+    flag: "created",
+    slices: [
+      "explorer",
+      "favorites",
+      "org-manager",
+      "system-monitor",
+      "containers",
+    ],
+  },
+  discardRecoveryFolder: {
+    flag: "discarded",
+    slices: [
+      "explorer",
+      "document-session",
+      "favorites",
+      "org-manager",
+      "sync-queues",
+      "system-monitor",
+    ],
+  },
+  discardUnreadablePolicyJournal: {
+    flag: "discarded",
+    slices: ["org-manager", "system-monitor"],
+  },
+  dismissLocalSyncNotice: {
+    flag: "dismissed",
+    slices: ["sync-queues", "system-monitor"],
+  },
+};
+
+/**
+ * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
+ * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
+ * succeeded Rust engine command. Mirrors `dirty_slices_for_command` in Rust.
+ */
+export function dirtyEngineSlicesForMethod(
+  method: string,
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  if (Object.hasOwn(STATIC_DIRTY_SLICES_BY_METHOD, method)) {
+    return STATIC_DIRTY_SLICES_BY_METHOD[method] ?? [];
+  }
+  if (Object.hasOwn(CONDITIONAL_DIRTY_SLICES, method)) {
+    const entry = CONDITIONAL_DIRTY_SLICES[method];
+    if (!entry) return [];
+    return saveHints?.[entry.flag] === false ? [] : entry.slices;
+  }
+  switch (method) {
+    case "saveDocument":
+      return dirtySlicesForSaveDocument(saveHints);
+    case "openDocumentSession":
+      return saveHints?.created === true
+        ? dirtySlicesForSaveDocument(saveHints)
+        : [];
+    case "applyDocumentSessionEdit":
+      return saveHints?.persisted === false
+        ? ["document-session"]
+        : dirtySlicesForSaveDocument(saveHints);
+    case "runIndexBackfillBatch":
+      return dirtySlicesForBackfill(saveHints);
+    default:
+      return [];
+  }
+}

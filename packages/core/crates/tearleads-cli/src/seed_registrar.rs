@@ -79,8 +79,7 @@ where
             &derived.keys.signing_secret_key,
             &AuthenticateOptions {
                 user_id: expected_user_id,
-                two_factor: None,
-                two_factor_device_token: None,
+                ..AuthenticateOptions::default()
             },
         )
         .map_err(CliError::from)

@@ -71,7 +71,11 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
         ),
         RemoteTapeSpec::AuthWorkflow(s) => matches!(
             **s,
-            AuthWorkflowSpec::TwoFactorSetup { .. }
+            AuthWorkflowSpec::Login { .. }
+                | AuthWorkflowSpec::StartDevicePairing { .. }
+                | AuthWorkflowSpec::FinishDevicePairing { .. }
+                | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                | AuthWorkflowSpec::TwoFactorSetup { .. }
                 | AuthWorkflowSpec::TwoFactorEnable { .. }
                 | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
         ),
@@ -116,6 +120,10 @@ const SENSITIVE_RESULT_KEYS: &[&str] = &[
     "otpauthUri",
     "recoveryCodes",
     "deviceToken",
+    "twoFactorDeviceToken",
+    "token",
+    "wsTicket",
+    "pairingToken",
     "containerKekBase64",
     "metadataDocumentDekBase64",
     "clientSecret",

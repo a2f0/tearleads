@@ -416,7 +416,13 @@ pub(crate) fn build_enrollment_row(
     })
 }
 
-pub(crate) fn decode_enrollment_keys(
+/// Decodes the base64 ML-DSA-87 and ML-KEM-1024 keypairs stored on a
+/// [`UserDeviceEnrollment`] row into [`GeneratedDeviceKeys`] (with secret keys
+/// wrapped in [`Zeroizing`]).
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] if any key field is not valid canonical base64.
+pub fn decode_enrollment_keys(
     row: &UserDeviceEnrollment,
 ) -> Result<GeneratedDeviceKeys, SyncError> {
     let dec = |val: &str, label: &str| {

@@ -48,8 +48,16 @@ pub struct AuthenticateOptions<'a> {
     /// when `/auth/verify` returns a different `userId`, the new token is
     /// revoked and authentication fails.
     pub user_id: Option<&'a str>,
+    /// Pre-fetched 64-hex challenge string from `POST /auth/challenge`. When
+    /// `Some`, skips issuing a second `POST /auth/challenge` request.
+    pub challenge_hex: Option<&'a str>,
     /// Two-factor verification code when prompted (`401 two_factor_required`).
     pub two_factor: Option<TwoFactorCredential<'a>>,
+    /// Whether the server should remember this device for 2FA (`rememberDevice`).
+    pub remember_device: bool,
+    /// Request a short-lived single-use device handoff token (`singleUseDeviceToken`)
+    /// when `two_factor` is supplied and `remember_device` is `false`.
+    pub single_use_device_token: bool,
     /// Trusted-device token returned by a previous 2FA login.
     pub two_factor_device_token: Option<&'a str>,
 }
@@ -58,7 +66,10 @@ impl std::fmt::Debug for AuthenticateOptions<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AuthenticateOptions")
             .field("user_id", &self.user_id)
+            .field("challenge_hex", &self.challenge_hex.map(|_| "[PRESENT]"))
             .field("two_factor", &self.two_factor)
+            .field("remember_device", &self.remember_device)
+            .field("single_use_device_token", &self.single_use_device_token)
             .field(
                 "two_factor_device_token",
                 &self.two_factor_device_token.map(|_| "[REDACTED]"),
@@ -131,46 +142,19 @@ where
         });
     }
     let fingerprint = hex_lower(&sha256_bytes(signing_public_key));
-    let challenge_resp = client.post_json(
-        "/auth/challenge",
-        Some(&json!({ "fingerprint": fingerprint })),
-        false,
-    )?;
-    let challenge = challenge_resp
-        .get("challenge")
-        .and_then(Value::as_str)
-        .filter(|c| is_sha256_hex(c))
-        .ok_or_else(|| {
-            SyncError::Protocol("POST /auth/challenge returned invalid challenge hex".to_owned())
-        })?;
+    let challenge = resolve_auth_challenge(client, &fingerprint, options.challenge_hex)?;
 
     let api_origin = client.api_origin().to_owned();
     let signature = sign_auth_challenge(
         &api_origin,
-        challenge,
+        &challenge,
         &fingerprint,
         signing_secret_key,
         rng,
     )?;
 
-    let mut verify_body = serde_json::Map::new();
-    verify_body.insert("fingerprint".to_owned(), Value::String(fingerprint));
-    verify_body.insert("signature".to_owned(), Value::String(signature));
-    if let Some(tf) = &options.two_factor {
-        let tf_obj = match tf {
-            TwoFactorCredential::TotpCode(code) => json!({ "code": code }),
-            TwoFactorCredential::RecoveryCode(code) => json!({ "recoveryCode": code }),
-        };
-        verify_body.insert("twoFactor".to_owned(), tf_obj);
-    }
-    if let Some(device_token) = options.two_factor_device_token {
-        verify_body.insert(
-            "twoFactorDeviceToken".to_owned(),
-            Value::String(device_token.to_owned()),
-        );
-    }
-
-    let resp = client.post_json("/auth/verify", Some(&Value::Object(verify_body)), false)?;
+    let verify_body = build_auth_verify_body(fingerprint, signature, options);
+    let resp = client.post_json("/auth/verify", Some(&verify_body), false)?;
     let authenticated = resp.get("authenticated").and_then(Value::as_bool);
     if authenticated != Some(true) {
         return Err(SyncError::Protocol(
@@ -217,6 +201,68 @@ where
         is_root: resp.get("isRoot").and_then(Value::as_bool).unwrap_or(false),
         two_factor_device_token: opt_non_empty_str(&resp, "twoFactorDeviceToken"),
     })
+}
+
+fn resolve_auth_challenge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    fingerprint: &str,
+    supplied_challenge: Option<&str>,
+) -> Result<String, SyncError> {
+    if let Some(supplied) = supplied_challenge {
+        if !is_sha256_hex(supplied) {
+            return Err(SyncError::Protocol(
+                "supplied auth challenge must be 64-char lowercase hex".to_owned(),
+            ));
+        }
+        return Ok(supplied.to_owned());
+    }
+    let challenge_resp = client.post_json(
+        "/auth/challenge",
+        Some(&json!({ "fingerprint": fingerprint })),
+        false,
+    )?;
+    challenge_resp
+        .get("challenge")
+        .and_then(Value::as_str)
+        .filter(|c| is_sha256_hex(c))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            SyncError::Protocol("POST /auth/challenge returned invalid challenge hex".to_owned())
+        })
+}
+
+fn build_auth_verify_body(
+    fingerprint: String,
+    signature: String,
+    options: &AuthenticateOptions<'_>,
+) -> Value {
+    let mut verify_body = serde_json::Map::new();
+    verify_body.insert("fingerprint".to_owned(), Value::String(fingerprint));
+    verify_body.insert("signature".to_owned(), Value::String(signature));
+    if let Some(tf) = &options.two_factor {
+        let (code, method) = match tf {
+            TwoFactorCredential::TotpCode(code) => (*code, "totp"),
+            TwoFactorCredential::RecoveryCode(code) => (*code, "recovery_code"),
+        };
+        let mut tf_map = serde_json::Map::new();
+        tf_map.insert("code".to_owned(), Value::String(code.to_owned()));
+        tf_map.insert("method".to_owned(), Value::String(method.to_owned()));
+        tf_map.insert(
+            "rememberDevice".to_owned(),
+            Value::Bool(options.remember_device),
+        );
+        if options.single_use_device_token {
+            tf_map.insert("singleUseDeviceToken".to_owned(), Value::Bool(true));
+        }
+        verify_body.insert("twoFactor".to_owned(), Value::Object(tf_map));
+    }
+    if let Some(device_token) = options.two_factor_device_token {
+        verify_body.insert(
+            "twoFactorDeviceToken".to_owned(),
+            Value::String(device_token.to_owned()),
+        );
+    }
+    Value::Object(verify_body)
 }
 
 /// Logs out the current session via `POST /auth/logout`, always clearing local

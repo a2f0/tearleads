@@ -18,6 +18,11 @@ use crate::commands_backup_stream::{
     cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
     cmd_read_backup_export_chunk,
 };
+use crate::commands_bootstrap::{
+    cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_get_database_characteristics,
+    cmd_list_local_organizations, cmd_set_identity_account_binding,
+};
+use crate::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar};
 use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
@@ -26,18 +31,19 @@ use crate::commands_doc_lifecycle::{
     cmd_delete_document, cmd_list_contacts, cmd_list_document_container_links,
     cmd_list_document_history, cmd_set_document_container_links,
 };
-use crate::commands_documents::{
-    cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_save_document,
-    cmd_search_documents,
-};
+use crate::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document};
 use crate::commands_org::{
     cmd_get_device_enrollment, cmd_get_org_read_model, cmd_list_local_intents,
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
 use crate::commands_projection::{
     cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
     cmd_list_recovery_folders, cmd_set_container_primary_document,
+};
+use crate::commands_queries::{
+    cmd_list_all_documents, cmd_list_contact_identity_candidates, cmd_load_document_summary,
 };
 use crate::commands_remote::{
     cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
@@ -47,6 +53,7 @@ use crate::commands_remote_org_local::{
     cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
     cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
 };
+use crate::commands_search::cmd_search_documents;
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
     cmd_open_document_session, cmd_run_index_backfill_batch,
@@ -62,6 +69,10 @@ use crate::commands_sync::{
     cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
 use crate::commands_sync_creds::cmd_sync_install_credentials;
+use crate::commands_thumbnails::{
+    cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
+    cmd_record_blob_thumbnail,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
@@ -108,7 +119,26 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         .then(|| state.sync_status_fingerprint())
         .flatten();
 
-    let outcome = match method {
+    let outcome = dispatch_method(host, state, method, params);
+
+    match outcome {
+        Ok(result) => {
+            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+            finalize_command_slices(host, method, params, &result, sync_changed, state);
+            serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+        }
+        Err((code, message)) => err_json(code, &message),
+    }
+}
+
+fn dispatch_method<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    match method {
         "version" => Ok(json!({
             "version": tearleads_core::CORE_VERSION,
             "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
@@ -120,10 +150,15 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "migrateSchema" => {
             cmd_migrate_schema(host).inspect(|_| state.backup_sessions.sweep_orphaned_chunks(host))
         }
+        "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container(host, params),
+        "getBoundUserId" => cmd_get_bound_user_id(host, params),
+        "setIdentityAccountBinding" => cmd_set_identity_account_binding(host, params),
+        "getDatabaseCharacteristics" => cmd_get_database_characteristics(host),
+        "listLocalOrganizations" => cmd_list_local_organizations(host, params),
         "upsertContainer" => cmd_upsert_container(host, params),
-        "getContainer" => cmd_get_container(host, params),
-        "listContainers" => cmd_list_containers(host, params),
-        "listChildContainers" => cmd_list_child_containers(host, params),
+        "getContainer" => cmd_get_container(host, state, params),
+        "listContainers" => cmd_list_containers(host, state, params),
+        "listChildContainers" => cmd_list_child_containers(host, state, params),
         "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
@@ -144,9 +179,19 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
         "listDocumentHistory" => cmd_list_document_history(host, params),
         "listDocuments" => cmd_list_documents(host, params),
+        "listAllDocuments" => cmd_list_all_documents(host, params),
+        "loadDocumentSummary" => cmd_load_document_summary(host, params),
         "searchDocuments" => cmd_search_documents(host, params),
         "queryCalendar" => cmd_query_calendar(host, params),
+        "listCalendarSources" => cmd_list_calendar_sources(host, params),
         "listContacts" => cmd_list_contacts(host, params),
+        "listContactIdentityCandidates" => cmd_list_contact_identity_candidates(host, params),
+        "listPendingWrites" => cmd_list_pending_writes(host, params),
+        "dismissLocalSyncNotice" => cmd_dismiss_local_sync_notice(host, params),
+        "getBlobThumbnail" => cmd_get_blob_thumbnail(host, params),
+        "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
+        "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
+        "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
         "getOrgReadModel" => cmd_get_org_read_model(host, params),
         "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage(host, params),
         "getPolicyJournalStatus" => cmd_get_policy_journal_status(host, params),
@@ -174,16 +219,6 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "finishBackupRestore" => cmd_finish_backup_restore(host, state, params),
         "abortBackupSession" => cmd_abort_backup_session(host, state, params),
         other => dispatch_sync_or_remote_method(host, state, other, params),
-    };
-
-    match outcome {
-        Ok(result) => {
-            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            finalize_command_slices(host, method, params, &result, sync_changed, state);
-            serde_json::to_vec(&json!({ "ok": true, "result": result }))
-                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
-        }
-        Err((code, message)) => err_json(code, &message),
     }
 }
 
