@@ -1,0 +1,437 @@
+//! Helper routines for document link-set mutations: path reference builders,
+//! attachment blob rewraps, local ack persistence, and `document.placement`
+//! local-intent replay.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, replace_document_container_links, upsert_document,
+};
+use tearleads_client::repos::intent_ops::{
+    RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
+use zeroize::Zeroizing;
+
+use super::SyncError;
+use super::attachments::{
+    BlobAttachmentSummaryWire, BlobContentKeyTargetRef, list_document_attachments,
+    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+};
+use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
+use super::executor::DefaultSyncLaneExecutor;
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
+
+pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
+    let path = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| SyncError::Protocol("container projection missing path".to_owned()))?;
+    let mut refs = Vec::with_capacity(path.len());
+    for bundle in path {
+        let cid = bundle
+            .get("state")
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::Protocol("path bundle missing containerId".to_owned()))?;
+        let mh = req_field(bundle, "manifestHash", "path bundle")?;
+        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+    }
+    Ok(refs)
+}
+
+pub(super) fn authorizing_path_refs_for_link_set(
+    doc_projection: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    let mut all_refs = Vec::new();
+    let mut flat_hashes = BTreeSet::new();
+    for auth in paths {
+        let refs = container_path_refs(auth)?;
+        let leaf_cid = refs
+            .last()
+            .and_then(|r| r.get("containerId"))
+            .and_then(Value::as_str);
+        if op == DocumentLinkSetOp::Unlink && leaf_cid == Some(target_container_id) {
+            continue;
+        }
+        for r in &refs {
+            if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
+                flat_hashes.insert(mh.to_owned());
+            }
+        }
+        all_refs.push(Value::Array(refs));
+    }
+    if all_refs.is_empty() {
+        return Err(SyncError::Protocol(
+            "document link-set authorizing paths are missing".to_owned(),
+        ));
+    }
+    Ok((all_refs, flat_hashes.into_iter().collect()))
+}
+
+pub(super) fn target_wrap_from_container_projection(
+    container_projection: &Value,
+) -> Result<VerifiedDocWrapTarget, SyncError> {
+    let leaf_bundle = container_projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .ok_or_else(|| {
+            SyncError::Protocol("container projection missing leaf bundle".to_owned())
+        })?;
+    let leaf_kek = container_projection
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .ok_or_else(|| {
+            SyncError::Protocol("container projection missing leaf containerKek".to_owned())
+        })?;
+    let state = leaf_bundle
+        .get("state")
+        .ok_or_else(|| SyncError::Protocol("container leaf bundle missing state".to_owned()))?;
+    let id = req_field(state, "containerId", "container leaf state")?.to_owned();
+    let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
+    let key_public_key =
+        req_field(state, "containerKeyPublicKey", "container leaf state")?.to_owned();
+    let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
+    let key_epoch_u64 = leaf_kek
+        .get("containerKeyEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| {
+            SyncError::Protocol("container leaf kek missing positive containerKeyEpoch".to_owned())
+        })?;
+    let key_epoch = u32::try_from(key_epoch_u64)
+        .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+    Ok(VerifiedDocWrapTarget {
+        id,
+        manifest_hash,
+        key_epoch_id,
+        key_epoch,
+        key_public_key,
+    })
+}
+
+pub(super) fn prepare_blob_rewraps<H, K, R>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    document_id: &str,
+    next_targets: &[VerifiedDocWrapTarget],
+    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<Vec<Value>, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let bindings = list_document_attachments(client, document_id)?;
+    if bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_blob: BTreeMap<String, (u32, Vec<Value>)> = BTreeMap::new();
+    for binding in &bindings {
+        let mut target_envelopes = Vec::with_capacity(next_targets.len());
+        let mut missing_targets = Vec::new();
+        for t in next_targets {
+            if let Some(retained) = find_retained_blob_target(binding, document_id, t) {
+                target_envelopes.push(retained);
+            } else {
+                missing_targets.push(t);
+            }
+        }
+        if !missing_targets.is_empty() {
+            let raw_targets = binding
+                .content_key_bundle
+                .get("targets")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let blob_dek = unwrap_blob_content_key_from_targets(
+                &binding.blob_id,
+                binding.content_key_epoch,
+                &binding.binding_id,
+                document_id,
+                raw_targets,
+                collected_keks,
+            )?;
+            let mut target_refs = Vec::with_capacity(missing_targets.len());
+            let mut pk_map = BTreeMap::new();
+            for t in missing_targets {
+                let pk_bytes = decode_canonical_base64(&t.key_public_key)
+                    .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES)
+                    .ok_or_else(|| {
+                        SyncError::Crypto(format!(
+                            "invalid containerKeyPublicKey for blob rewrap target {}",
+                            t.id
+                        ))
+                    })?;
+                pk_map.insert(t.id.clone(), pk_bytes);
+                target_refs.push(BlobContentKeyTargetRef {
+                    binding_id: binding.binding_id.clone(),
+                    document_id: document_id.to_owned(),
+                    container_id: t.id.clone(),
+                    container_manifest_hash: t.manifest_hash.clone(),
+                    container_key_epoch_id: t.key_epoch_id.clone(),
+                    container_key_epoch: t.key_epoch,
+                });
+            }
+            let wrapped = wrap_blob_content_key_targets(
+                rng,
+                &binding.blob_id,
+                binding.content_key_epoch,
+                &blob_dek,
+                &target_refs,
+                &pk_map,
+            )?;
+            target_envelopes.extend(wrapped);
+        }
+        let entry = by_blob
+            .entry(binding.blob_id.clone())
+            .or_insert_with(|| (binding.content_key_epoch, Vec::new()));
+        if entry.0 != binding.content_key_epoch {
+            return Err(SyncError::Protocol(format!(
+                "attachment blob {} contentKeyEpoch changed during relink",
+                binding.blob_id
+            )));
+        }
+        entry.1.extend(target_envelopes);
+    }
+    Ok(by_blob
+        .into_iter()
+        .map(|(blob_id, (epoch, targets))| {
+            json!({
+                "blobId": blob_id,
+                "contentKeyEpoch": epoch,
+                "targets": targets,
+            })
+        })
+        .collect())
+}
+
+fn find_retained_blob_target(
+    binding: &BlobAttachmentSummaryWire,
+    document_id: &str,
+    target: &VerifiedDocWrapTarget,
+) -> Option<Value> {
+    let arr = binding
+        .content_key_bundle
+        .get("targets")
+        .and_then(Value::as_array)?;
+    for cand in arr {
+        if cand.get("bindingId").and_then(Value::as_str) == Some(binding.binding_id.as_str())
+            && cand.get("documentId").and_then(Value::as_str) == Some(document_id)
+            && cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
+            && cand.get("containerKeyEpochId").and_then(Value::as_str)
+                == Some(target.key_epoch_id.as_str())
+        {
+            let mut cloned = cand.clone();
+            if let Some(obj) = cloned.as_object_mut() {
+                obj.insert(
+                    "containerManifestHash".to_owned(),
+                    Value::String(target.manifest_hash.clone()),
+                );
+                obj.insert(
+                    "containerKeyEpoch".to_owned(),
+                    Value::from(target.key_epoch),
+                );
+            }
+            return Some(cloned);
+        }
+    }
+    None
+}
+
+pub(super) fn carry_existing_doc_target_envelope(
+    existing_bundle_targets: &[Value],
+    target: &VerifiedDocWrapTarget,
+) -> Option<Value> {
+    for cand in existing_bundle_targets {
+        if cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
+            && cand.get("containerKeyEpochId").and_then(Value::as_str)
+                == Some(target.key_epoch_id.as_str())
+            && cand.get("containerManifestHash").and_then(Value::as_str)
+                == Some(target.manifest_hash.as_str())
+        {
+            return Some(cand.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    document_id: &str,
+    linked_ids: &[String],
+    manifest_hash: &str,
+    content_key_epoch: u32,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let refs: Vec<&str> = linked_ids.iter().map(String::as_str).collect();
+    replace_document_container_links(storage, document_id, &refs, now_iso)?;
+    if let Some(mut row) = find_document_by_server_id(storage, app_kind, document_id)? {
+        row.access_epoch = i64::from(content_key_epoch);
+        row.access_state_hash = Some(manifest_hash.to_owned());
+        now_iso.clone_into(&mut row.updated_at);
+        let _ = upsert_document(storage, &row)?;
+    }
+    Ok(())
+}
+
+/// Replays one queued `document.placement` local intent against the server,
+/// executing all `Link` targets first, then `Unlink` targets (and any unmentioned
+/// containers when `replace_linked_containers` is set), settling via CAS on
+/// success or parking on permanent 4xx refusal.
+///
+/// # Errors
+/// Returns [`SyncError`] only on transient network/5xx/storage failures.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_document_placement_intent<S, H, K, C, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
+        .remove(&intent.id)
+        .unwrap_or_default();
+    let mut links: BTreeSet<String> = targets
+        .iter()
+        .filter(|t| t.operation == IntentLinkOperation::Link)
+        .map(|t| t.container_id.clone())
+        .collect();
+    let mut unlinks: BTreeSet<String> = targets
+        .iter()
+        .filter(|t| t.operation == IntentLinkOperation::Unlink)
+        .map(|t| t.container_id.clone())
+        .collect();
+    if links.is_empty() && unlinks.is_empty() {
+        links.insert(intent.target_container_id.clone());
+        if let Some(ref src) = intent.source_container_id
+            && src != &intent.target_container_id
+        {
+            unlinks.insert(src.clone());
+        }
+    }
+
+    let mut latest_linked: Option<Vec<String>> = None;
+    for cid in &links {
+        match mutate_document_link_set(
+            exec,
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &intent.subject_id,
+            cid,
+            DocumentLinkSetOp::Link,
+            now_iso,
+        ) {
+            Ok(out) => latest_linked = Some(out.linked_container_ids),
+            Err(err) => return settle_or_propagate_placement_error(storage, intent, err, now_iso),
+        }
+    }
+    if intent.replace_linked_containers
+        && let Some(ref current) = latest_linked
+    {
+        for cid in current {
+            if !links.contains(cid) {
+                unlinks.insert(cid.clone());
+            }
+        }
+    }
+    for cid in &unlinks {
+        if links.contains(cid) {
+            continue;
+        }
+        if let Err(err) = mutate_document_link_set(
+            exec,
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &intent.subject_id,
+            cid,
+            DocumentLinkSetOp::Unlink,
+            now_iso,
+        ) {
+            return settle_or_propagate_placement_error(storage, intent, err, now_iso);
+        }
+    }
+
+    let settled = delete_local_intent_cas(
+        storage,
+        LocalIntentLane::DocumentPlacement,
+        &intent.subject_id,
+        &intent.id,
+        &intent.updated_at,
+    )?;
+    Ok(settled)
+}
+
+fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    err: SyncError,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    let classification = match &err {
+        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
+            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
+        }
+        SyncError::HttpStatus { status: 404, .. } => {
+            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
+        }
+        SyncError::HttpStatus {
+            status: 400 | 409 | 422,
+            ..
+        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
+        _ => None,
+    };
+    if let Some((status, code)) = classification {
+        let msg = err.to_string();
+        let _ = record_local_intent_error_cas(
+            storage,
+            &RecordIntentErrorCas {
+                lane: LocalIntentLane::DocumentPlacement,
+                subject_id: &intent.subject_id,
+                expected_id: &intent.id,
+                expected_updated_at: &intent.updated_at,
+                sync_status: status,
+                failure_code: Some(code),
+                last_error: &msg,
+                now_iso,
+            },
+        )?;
+        return Ok(false);
+    }
+    Err(err)
+}

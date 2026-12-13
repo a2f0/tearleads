@@ -15,10 +15,13 @@ mod commands_backup;
 mod commands_backup_stream;
 mod commands_bootstrap;
 mod commands_calendar_queries;
+mod commands_container_delete_purge;
+mod commands_container_mutations;
 mod commands_containers;
 mod commands_containers_summary;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
+mod commands_doc_relink_restore;
 mod commands_documents;
 mod commands_org;
 mod commands_pending_writes;
@@ -42,6 +45,7 @@ mod commands_remote_org_mutations;
 mod commands_remote_org_parse;
 mod commands_remote_root;
 mod commands_search;
+mod commands_seed;
 mod commands_sessions;
 mod commands_sessions_encode;
 mod commands_sessions_parse;
@@ -59,6 +63,8 @@ mod slice_dirty;
 mod sql_codec;
 mod sync_doc_lane;
 mod sync_effects;
+mod sync_intent_lanes;
+mod sync_intent_select;
 mod sync_lanes;
 mod sync_realtime;
 mod sync_runtime;
@@ -80,11 +86,17 @@ mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
+mod tests_intent_replay_and_seed;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;
 #[cfg(test)]
 mod tests_live_sync_fixtures;
+#[cfg(test)]
+mod tests_mutations;
+#[cfg(test)]
+mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_projection;
 #[cfg(test)]

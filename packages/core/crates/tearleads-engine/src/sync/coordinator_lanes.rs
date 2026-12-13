@@ -29,11 +29,20 @@ pub enum SyncLaneKind {
         /// Container ID whose documents are listed.
         container_id: String,
     },
-    /// Document pull/push/tail-settlement lane.
+    /// Structural local-intent replay lane (`container.create`, `container.move`, `document.placement`).
+    LocalIntents,
+    /// Document pull/push/tail-settlement lane (`app_kind = "documents"`).
     DocumentSync {
         /// Local document ID.
         local_id: String,
         /// Server document ID.
+        document_id: String,
+    },
+    /// Container metadata document sync lane (`app_kind = "container-metadata"`).
+    MetadataDocumentSync {
+        /// Container ID (`local_id` of the metadata document).
+        container_id: String,
+        /// Server metadata document ID.
         document_id: String,
     },
     /// Attachment upload/hydration/detach lane.
@@ -55,7 +64,9 @@ impl SyncLaneKind {
                 parent_id: Some(pid),
             } => format!("struct:parent:{pid}"),
             Self::ContainerDocuments { container_id } => format!("struct:docs:{container_id}"),
+            Self::LocalIntents => "struct:intents".to_owned(),
             Self::DocumentSync { document_id, .. } => format!("doc:{document_id}"),
+            Self::MetadataDocumentSync { document_id, .. } => format!("meta:{document_id}"),
             Self::AttachmentSync { document_id, .. } => format!("blob:{document_id}"),
         }
     }
@@ -64,10 +75,12 @@ impl SyncLaneKind {
     #[must_use]
     pub const fn phase(&self) -> SyncLanePhase {
         match self {
-            Self::ContainerParent { .. } | Self::ContainerDocuments { .. } => {
+            Self::ContainerParent { .. } | Self::ContainerDocuments { .. } | Self::LocalIntents => {
                 SyncLanePhase::Structural
             }
-            Self::DocumentSync { .. } => SyncLanePhase::Document,
+            Self::DocumentSync { .. } | Self::MetadataDocumentSync { .. } => {
+                SyncLanePhase::Document
+            }
             Self::AttachmentSync { .. } => SyncLanePhase::Blob,
         }
     }
@@ -78,8 +91,10 @@ impl SyncLaneKind {
         match self {
             Self::ContainerParent { parent_id: Some(_) } => 1.0,
             Self::ContainerDocuments { .. } => 2.0,
+            Self::LocalIntents => 2.5,
             Self::ContainerParent { parent_id: None }
             | Self::DocumentSync { .. }
+            | Self::MetadataDocumentSync { .. }
             | Self::AttachmentSync { .. } => 0.0,
         }
     }
@@ -154,9 +169,10 @@ impl SyncLaneScheduler {
                     local_id: lid,
                     document_id: did,
                 } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
-                SyncLaneKind::ContainerParent { .. } | SyncLaneKind::ContainerDocuments { .. } => {
-                    true
-                }
+                SyncLaneKind::ContainerParent { .. }
+                | SyncLaneKind::ContainerDocuments { .. }
+                | SyncLaneKind::LocalIntents
+                | SyncLaneKind::MetadataDocumentSync { .. } => true,
             }
         });
     }
@@ -172,10 +188,12 @@ impl SyncLaneScheduler {
                 SyncLaneKind::ContainerParent {
                     parent_id: Some(id),
                 }
-                | SyncLaneKind::ContainerDocuments { container_id: id } => {
-                    !deleted_ids.contains(id)
-                }
+                | SyncLaneKind::ContainerDocuments { container_id: id }
+                | SyncLaneKind::MetadataDocumentSync {
+                    container_id: id, ..
+                } => !deleted_ids.contains(id),
                 SyncLaneKind::ContainerParent { parent_id: None }
+                | SyncLaneKind::LocalIntents
                 | SyncLaneKind::DocumentSync { .. }
                 | SyncLaneKind::AttachmentSync { .. } => true,
             }

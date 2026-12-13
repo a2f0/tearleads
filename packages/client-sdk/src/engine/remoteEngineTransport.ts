@@ -2,14 +2,14 @@ import {
   type AsyncEngineHost,
   createAsyncEngineHost,
   diffEngineSliceRevisions,
-  type EngineWasmSyncStatus,
+  type EngineSliceId,
   indexEngineSliceRevisions,
   unwrapEngineResponseEnvelope,
 } from "@tearleads/core/engine-wasm";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import {
+import type {
   CoLocatedRustSyncEffectRunner,
-  type CoLocatedSyncNetworkOptions,
+  CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { deriveLocalEngineBlobKey } from "../sqlite/engine-worker/localEngineBlobKey";
 import type {
@@ -18,6 +18,12 @@ import type {
   EngineTransport,
 } from "./engineClientTypes";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
+import {
+  createSerializedSyncQueueRunner,
+  createTransportSyncRunner,
+  type EngineInvalidationBatcher,
+  extractCommandSyncStatus,
+} from "./engineTransportSyncHelpers";
 import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 
 export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
@@ -74,50 +80,32 @@ async function drainQueueWithTimeout(
   }
 }
 
-interface RemoteInvalidationBatcher {
-  pendingSlices: Set<string> | null;
-}
-
-function createRemoteSyncRunner(
+async function collectRemoteInvalidations(
   engine: AsyncEngineHost,
-  syncNetwork: CoLocatedSyncNetworkOptions,
-  pushHub: CoLocatedRustPushEventHub,
-  batcher: RemoteInvalidationBatcher,
-  runSerializedSync: (fn: () => Promise<unknown> | unknown) => Promise<void>,
-): CoLocatedRustSyncEffectRunner {
-  return new CoLocatedRustSyncEffectRunner(
-    {
-      runSerializedSyncCallback: (fn) => runSerializedSync(() => fn(engine)),
-    },
-    {
-      ...syncNetwork,
-      onInvalidateSlices: (sliceKeys) => {
-        syncNetwork.onInvalidateSlices?.(sliceKeys);
-        if (batcher.pendingSlices !== null) {
-          for (const key of sliceKeys) {
-            batcher.pendingSlices.add(key);
-          }
-          return;
-        }
-        pushHub.emitInvalidation(sliceKeys);
-      },
-      onSyncError: (error) => {
-        syncNetwork.onSyncError?.(error);
-        pushHub.emitSyncError(error.message);
-      },
-      onSyncStatus: (status: EngineWasmSyncStatus) => {
-        syncNetwork.onSyncStatus?.(status);
-        pushHub.emitSyncStatus(status);
-      },
-    },
-  );
+  method: EngineClientCommand["method"],
+  before: ReadonlyMap<EngineSliceId, number> | null,
+  collected: Set<string>,
+): Promise<void> {
+  if (before === null) return;
+  for (const slice of diffEngineSliceRevisions(
+    before,
+    await engine.listSliceRevisions(),
+  )) {
+    collected.add(slice);
+  }
+  if (
+    collected.size === 0 &&
+    (method === "writeBlob" || method === "deleteBlob")
+  ) {
+    collected.add("blobs");
+  }
 }
 
 async function executeRemoteCommand(
   engine: AsyncEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
-  batcher: RemoteInvalidationBatcher,
+  batcher: EngineInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
   isClosed: () => boolean,
 ): Promise<EngineClientCommandResult> {
@@ -140,25 +128,14 @@ async function executeRemoteCommand(
   if (isClosed()) {
     return result;
   }
-  if (before !== null) {
-    for (const slice of diffEngineSliceRevisions(
-      before,
-      await engine.listSliceRevisions(),
-    )) {
-      collected.add(slice);
-    }
-    if (
-      collected.size === 0 &&
-      (command.method === "writeBlob" || command.method === "deleteBlob")
-    ) {
-      collected.add("blobs");
-    }
-  }
+  await collectRemoteInvalidations(engine, command.method, before, collected);
   if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
-  if (!isClosed() && result.kind === "syncStatus" && !syncRunner) {
-    pushHub.emitSyncStatus(result.status);
+  const syncStatus =
+    isClosed() || syncRunner ? null : extractCommandSyncStatus(result);
+  if (syncStatus) {
+    pushHub.emitSyncStatus(syncStatus);
   }
   return result;
 }
@@ -167,39 +144,6 @@ function resolveCloseTimeoutMs(raw: number | undefined): number {
   return typeof raw === "number" && Number.isFinite(raw) && raw >= 0
     ? raw
     : DEFAULT_CLOSE_TIMEOUT_MS;
-}
-
-function createRemoteSyncQueueRunner(
-  getQueue: () => Promise<void>,
-  setQueue: (next: Promise<void>) => void,
-  isClosed: () => boolean,
-  pushHub: CoLocatedRustPushEventHub,
-  onSyncError: ((error: Error) => void) | undefined,
-): (fn: () => Promise<unknown> | unknown) => Promise<void> {
-  return (fn) => {
-    const next = getQueue()
-      .then(async () => {
-        if (isClosed()) {
-          return;
-        }
-        try {
-          await fn();
-        } catch (error: unknown) {
-          const err = error instanceof Error ? error : new Error(String(error));
-          try {
-            onSyncError?.(err);
-          } catch {
-            // Host sync error callbacks must never poison the serialized queue.
-          }
-          pushHub.emitSyncError(err.message);
-        }
-      })
-      .catch(() => {
-        // Never leak unhandled rejections from fire-and-forget sync callbacks.
-      });
-    setQueue(next);
-    return next;
-  };
 }
 
 /**
@@ -212,7 +156,7 @@ export function createRemoteEngineTransport(
   options: CreateRemoteEngineTransportOptions = {},
 ): EngineTransport {
   const pushHub = new CoLocatedRustPushEventHub({});
-  const batcher: RemoteInvalidationBatcher = { pendingSlices: null };
+  const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeChannelOnClose = options.closeChannelOnClose ?? true;
   const closeTimeoutMs = resolveCloseTimeoutMs(options.closeTimeoutMs);
   let closed = false;
@@ -238,7 +182,7 @@ export function createRemoteEngineTransport(
     return run;
   };
 
-  const runSerializedSync = createRemoteSyncQueueRunner(
+  const runSerializedSync = createSerializedSyncQueueRunner(
     () => queue,
     (next) => {
       queue = next;
@@ -249,7 +193,7 @@ export function createRemoteEngineTransport(
   );
 
   const syncRunner = options.syncNetwork
-    ? createRemoteSyncRunner(
+    ? createTransportSyncRunner(
         engine,
         options.syncNetwork,
         pushHub,

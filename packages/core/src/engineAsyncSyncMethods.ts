@@ -144,6 +144,11 @@ export function createAsyncSyncMethods(
     async syncOnWsOpen() {
       return decodeSyncStatus(await callJson("syncOnWsOpen", {}));
     },
+    async syncRefreshRootLane(options) {
+      return decodeSyncStatus(
+        await callJson("syncRefreshRootLane", options ? { ...options } : {}),
+      );
+    },
     async syncRequestAttachmentSync(localId, documentId) {
       return decodeSyncStatus(
         await callJson("syncRequestAttachmentSync", { documentId, localId }),

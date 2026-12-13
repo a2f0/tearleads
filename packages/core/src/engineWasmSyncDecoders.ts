@@ -364,6 +364,23 @@ export function decodeSyncStatus(
     realtimeState: decodeRealtimeState(
       reqString(obj, "realtimeState", "syncStatus"),
     ),
+    rootListingConfirmed:
+      prop(obj, "rootListingConfirmed") === undefined
+        ? false
+        : reqBoolean(obj, "rootListingConfirmed", "syncStatus"),
+    rootListingConfirmedAt: optStringOrNull(
+      obj,
+      "rootListingConfirmedAt",
+      "syncStatus",
+    ),
+    rootListingConfirmedGeneration:
+      prop(obj, "rootListingConfirmedGeneration") === undefined
+        ? 0
+        : reqNumber(obj, "rootListingConfirmedGeneration", "syncStatus"),
+    rootRefreshInProgress:
+      prop(obj, "rootRefreshInProgress") === undefined
+        ? false
+        : reqBoolean(obj, "rootRefreshInProgress", "syncStatus"),
     treeReady: reqBoolean(obj, "treeReady", "syncStatus"),
   };
 }

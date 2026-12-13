@@ -1,0 +1,331 @@
+//! Device-first container mutation command handlers (`createChildContainer`,
+//! `ensureSystemContainer`, `renameContainer`, `setContainerIcon`,
+//! `moveContainer`, `cancelContainerMove`, `discardBlockedContainerCreate`)
+//! for `tearleads-engine-wasm`.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+use tearleads_client::repos::documents::get_document;
+use tearleads_engine::editing::{
+    CONTAINER_METADATA_APP_KIND, CreateChildContainerInput, EnsureSystemContainerAction,
+    EnsureSystemContainerInput, cancel_container_move, create_child_container,
+    discard_blocked_container_create, ensure_system_container, move_container, rename_container,
+    set_container_icon,
+};
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+
+use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_container_delete_purge::{
+    cmd_delete_container, cmd_empty_trash, cmd_purge_container,
+};
+use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
+use crate::commands_documents::derive_record_peer_id;
+use crate::commands_projection::encode_projection_container_node;
+use crate::commands_seed::{
+    cmd_seed_local_continuity, cmd_seed_local_sync_refusals, cmd_seed_verify_local,
+};
+use crate::commands_sessions_parse::map_editing_error;
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::session_state::WasmEngineState;
+
+/// Dispatches Wave 7A device-first container/document mutation and local seed
+/// commands, returning `None` for methods owned by other dispatchers.
+pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value, (&'static str, String)>> {
+    match method {
+        "createChildContainer" => Some(cmd_create_child_container(host, state, params)),
+        "ensureSystemContainer" => Some(cmd_ensure_system_container(host, state, params)),
+        "renameContainer" => Some(cmd_rename_container(host, state, params)),
+        "setContainerIcon" => Some(cmd_set_container_icon(host, state, params)),
+        "moveContainer" => Some(cmd_move_container(host, state, params)),
+        "cancelContainerMove" => Some(cmd_cancel_container_move(host, params)),
+        "discardBlockedContainerCreate" => {
+            Some(cmd_discard_blocked_container_create(host, state, params))
+        }
+        "deleteContainer" => Some(cmd_delete_container(host, state, params)),
+        "purgeContainer" => Some(cmd_purge_container(host, state, params)),
+        "emptyTrash" => Some(cmd_empty_trash(host, state, params)),
+        "relinkDocument" => Some(cmd_relink_document(host, state, params)),
+        "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
+        "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
+        "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, params)),
+        "seedVerifyLocal" => Some(cmd_seed_verify_local(host, state, params)),
+        _ => None,
+    }
+}
+
+/// Auto-enqueues a `container-metadata` document sync lane whenever the sync
+/// runtime is active and the container already has a server `metadata_document_id`.
+#[inline(never)]
+pub(crate) fn auto_enqueue_metadata_sync(
+    state: &mut WasmEngineState,
+    container_id: &str,
+    metadata_document_id: Option<&str>,
+) {
+    let Some(doc_id) = metadata_document_id.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    if let Some(ref mut rt) = state.sync
+        && rt.engine.lifecycle() == SyncEngineLifecycle::Active
+    {
+        rt.request_metadata_document_sync(container_id.to_owned(), doc_id.to_owned());
+    }
+}
+
+/// Auto-enqueues `SyncLaneKind::LocalIntents` when the sync runtime is active.
+#[inline(never)]
+pub(crate) fn auto_enqueue_local_intents(state: &mut WasmEngineState) {
+    if let Some(ref mut rt) = state.sync
+        && rt.engine.lifecycle() == SyncEngineLifecycle::Active
+    {
+        rt.request_local_intents_replay();
+    }
+}
+
+fn resolve_metadata_peer_id<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+    container_id: &str,
+) -> Result<u64, (&'static str, String)> {
+    let existing = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
+    derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)
+}
+
+#[inline(never)]
+pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let parent_id = req_str(params, "parentId")?;
+    let organization_id = opt_str(params, "organizationId")?;
+    let name = req_str(params, "name")?;
+    let icon = opt_str(params, "icon")?;
+    let system_slot = opt_str(params, "systemSlot")?;
+    let container_id = opt_str(params, "containerId")?;
+    let defer_remote_sync = opt_bool(params, "deferRemoteSync", false)?;
+    let await_parent_listing = opt_bool(params, "awaitParentListing", false)?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let peer_key = container_id.or(system_slot).unwrap_or(parent_id);
+    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)?;
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let res = create_child_container(
+        &mut storage,
+        &mut rng,
+        &CreateChildContainerInput {
+            parent_id,
+            organization_id,
+            name,
+            icon,
+            system_slot,
+            container_id,
+            defer_remote_sync,
+            await_parent_listing,
+            peer_id,
+            now_iso: &now_iso,
+        },
+    )
+    .map_err(|e| map_editing_error(&e))?;
+    if res.intent_enqueued {
+        auto_enqueue_local_intents(state);
+    }
+    Ok(json!({
+        "container": encode_projection_container_node(&res.container),
+        "intentEnqueued": res.intent_enqueued,
+    }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let parent_id = req_str(params, "parentId")?;
+    let organization_id = req_str(params, "organizationId")?;
+    let system_slot = req_str(params, "systemSlot")?;
+    let name = req_str(params, "name")?;
+    let icon = opt_str(params, "icon")?;
+    let defer_remote_sync = opt_bool(params, "deferRemoteSync", false)?;
+    let promote_local_only = opt_bool(params, "promoteLocalOnly", false)?;
+    let await_parent_listing = opt_bool(params, "awaitParentListing", false)?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let peer_id = derive_record_peer_id(runtime_seed, user_id, system_slot, None)?;
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let res = ensure_system_container(
+        &mut storage,
+        &mut rng,
+        &EnsureSystemContainerInput {
+            parent_id,
+            organization_id,
+            system_slot,
+            name,
+            icon,
+            defer_remote_sync,
+            promote_local_only,
+            await_parent_listing,
+            peer_id,
+            now_iso: &now_iso,
+        },
+    )
+    .map_err(|e| map_editing_error(&e))?;
+    if res.intent_enqueued {
+        auto_enqueue_local_intents(state);
+    }
+    if res.metadata_updated {
+        auto_enqueue_metadata_sync(
+            state,
+            &res.container.id,
+            res.container.metadata_document_id.as_deref(),
+        );
+    }
+    Ok(json!({
+        "container": encode_projection_container_node(&res.container),
+        "created": res.action == EnsureSystemContainerAction::Created,
+        "promoted": res.action == EnsureSystemContainerAction::Promoted,
+        "intentEnqueued": res.intent_enqueued,
+    }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_rename_container<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let name = req_str(params, "name")?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let node = rename_container(
+        &mut storage,
+        &mut rng,
+        container_id,
+        name,
+        peer_id,
+        &now_iso,
+    )
+    .map_err(|e| map_editing_error(&e))?;
+    auto_enqueue_metadata_sync(state, &node.id, node.metadata_document_id.as_deref());
+    Ok(json!({ "container": encode_projection_container_node(&node) }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_set_container_icon<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let icon = opt_str(params, "icon")?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let node = set_container_icon(
+        &mut storage,
+        &mut rng,
+        container_id,
+        icon,
+        peer_id,
+        &now_iso,
+    )
+    .map_err(|e| map_editing_error(&e))?;
+    auto_enqueue_metadata_sync(state, &node.id, node.metadata_document_id.as_deref());
+    Ok(json!({ "container": encode_projection_container_node(&node) }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let target_parent_id = req_str(params, "targetParentId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let res = move_container(
+        &mut storage,
+        &mut rng,
+        container_id,
+        target_parent_id,
+        &now_iso,
+    )
+    .map_err(|e| map_editing_error(&e))?;
+    if res.intent_enqueued {
+        auto_enqueue_local_intents(state);
+    }
+    Ok(json!({
+        "container": encode_projection_container_node(&res.container),
+        "previousParentId": res.previous_parent_id,
+        "moved": res.moved,
+        "intentEnqueued": res.intent_enqueued,
+    }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let mut storage = HostStoragePort::new(host);
+    let res = cancel_container_move(&mut storage, container_id, &now_iso)
+        .map_err(|e| map_editing_error(&e))?;
+    Ok(json!({
+        "container": encode_projection_container_node(&res.container),
+        "cancelled": res.cancelled,
+        "restoredParentId": res.restored_parent_id,
+    }))
+}
+
+#[inline(never)]
+pub(crate) fn cmd_discard_blocked_container_create<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let mut storage = HostStoragePort::new(host);
+    let discarded = discard_blocked_container_create(&mut storage, container_id)
+        .map_err(|e| map_editing_error(&e))?;
+    if discarded {
+        state.primary_doc_cache.clear();
+        if let Some(ref mut rt) = state.sync {
+            let mut ids = BTreeSet::new();
+            ids.insert(container_id.to_owned());
+            rt.engine.drop_container_lanes(&ids);
+        }
+    }
+    Ok(json!({
+        "containerId": container_id,
+        "discarded": discarded,
+    }))
+}

@@ -66,11 +66,16 @@ export interface EngineWasmContainerInput {
   readonly id: string;
   readonly organizationId: string;
   readonly parentId?: string;
+  readonly metadataDocumentId?: string;
   readonly displayName?: string;
   readonly systemSlot?: string;
   readonly icon?: string;
   readonly effectiveAccessLevel?: string;
   readonly rootLaneMember?: boolean;
+  readonly localCreatedAt?: string;
+  readonly localUpdatedAt?: string;
+  readonly serverCreatedAt?: string;
+  readonly serverUpdatedAt?: string;
 }
 
 export type EngineWasmContainerSyncState =

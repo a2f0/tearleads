@@ -12,6 +12,12 @@ pub mod ancestor_repair;
 pub mod author;
 /// Carried descendant rekey planning and `409` resubmission (`carriedDescendantRekeys.ts` parity).
 pub mod carried_rekeys;
+/// `container.create` local-intent replay with `#3950` adoption and `#3946` slot holds.
+pub mod create_adoption;
+/// Remote and local container deletion, subtree purge, and Trash emptying.
+pub mod delete_container;
+/// `container.move` local-intent replay with structural refusal reversion.
+pub mod move_intent_replay;
 mod plan_create;
 mod plan_helpers;
 mod plan_kek_rotate;
@@ -60,6 +66,13 @@ pub use self::carried_rekeys::{
     SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
     rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
 };
+pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
+pub use self::delete_container::{
+    DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
+    delete_container_on_server, delete_local_only_container, is_trash_container,
+    purge_container_tree_local, purge_container_tree_remote, purge_requires_remote_sync,
+};
+pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 #[cfg(test)]
 pub(crate) use self::plan_create::{

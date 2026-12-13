@@ -9,7 +9,16 @@ mod backfill_queries;
 /// Structured field-level, row-level, and text-span writer attribution/blame.
 pub mod blame;
 mod blame_types;
+mod container_metadata_ops;
+/// Container move, cancel-move, and blocked-create discard mutations.
+pub mod container_move;
+/// Device-first container create, system-container ensure, rename, and icon mutations.
+pub mod container_mutations;
 mod container_primary_doc;
+/// Device-first durable document relinking (`relinkDocument`).
+pub mod document_relink;
+/// Forward-only CRDT document content restore (`restoreDocumentContent`).
+pub mod document_restore;
 /// Unified typed error model for interactive editing, history, backfill, and projections.
 pub mod error;
 /// Document history timeline replay (`DocumentHistoryViewer`).
@@ -55,7 +64,24 @@ pub use blame::{
     summarize_document_blame, summarize_document_contributors, summarize_field_blame,
     writer_by_peer_id,
 };
+pub use container_metadata_ops::{
+    refresh_container_projection_from_metadata, rename_container, set_container_icon,
+};
+pub use container_move::{
+    CancelContainerMoveResult, MoveContainerResult, cancel_container_move,
+    discard_blocked_container_create, move_container,
+};
+pub use container_mutations::{
+    CreateChildContainerInput, CreateChildContainerResult, EnsureSystemContainerAction,
+    EnsureSystemContainerInput, EnsureSystemContainerResult, create_child_container,
+    ensure_system_container,
+};
 pub use container_primary_doc::set_container_primary_document;
+pub use document_relink::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
+pub use document_restore::{
+    RestoreDocumentInput, RestoreDocumentPayload, RestoreDocumentResult, RestoreDocumentRow,
+    RestoreDocumentSource, restore_document_content,
+};
 pub use error::EditingError;
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,

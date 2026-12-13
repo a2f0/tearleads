@@ -1,13 +1,12 @@
 import {
   diffEngineSliceRevisions,
-  type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
 import { dispatchRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import {
+import type {
   CoLocatedRustSyncEffectRunner,
-  type CoLocatedSyncNetworkOptions,
+  CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type {
   DirectEngineHost,
@@ -16,6 +15,12 @@ import type {
   EngineTransport,
 } from "./engineClientTypes";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
+import {
+  createSerializedSyncQueueRunner,
+  createTransportSyncRunner,
+  type EngineInvalidationBatcher,
+  extractCommandSyncStatus,
+} from "./engineTransportSyncHelpers";
 
 export interface CreateDirectEngineTransportOptions {
   /**
@@ -36,50 +41,11 @@ export interface CreateDirectEngineTransportOptions {
   readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
 }
 
-interface DirectInvalidationBatcher {
-  pendingSlices: Set<string> | null;
-}
-
-function createDirectSyncRunner(
-  host: DirectEngineHost,
-  syncNetwork: CoLocatedSyncNetworkOptions,
-  pushHub: CoLocatedRustPushEventHub,
-  batcher: DirectInvalidationBatcher,
-  runSerializedSync: (fn: () => Promise<unknown> | unknown) => Promise<void>,
-): CoLocatedRustSyncEffectRunner {
-  return new CoLocatedRustSyncEffectRunner(
-    {
-      runSerializedSyncCallback: (fn) => runSerializedSync(() => fn(host)),
-    },
-    {
-      ...syncNetwork,
-      onInvalidateSlices: (sliceKeys) => {
-        syncNetwork.onInvalidateSlices?.(sliceKeys);
-        if (batcher.pendingSlices !== null) {
-          for (const key of sliceKeys) {
-            batcher.pendingSlices.add(key);
-          }
-          return;
-        }
-        pushHub.emitInvalidation(sliceKeys);
-      },
-      onSyncError: (error) => {
-        syncNetwork.onSyncError?.(error);
-        pushHub.emitSyncError(error.message);
-      },
-      onSyncStatus: (status: EngineWasmSyncStatus) => {
-        syncNetwork.onSyncStatus?.(status);
-        pushHub.emitSyncStatus(status);
-      },
-    },
-  );
-}
-
 function executeDirectCommand(
   host: DirectEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
-  batcher: DirectInvalidationBatcher,
+  batcher: EngineInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
 ): EngineClientCommandResult {
   const before = ENGINE_READ_ONLY_METHODS.has(command.method)
@@ -110,8 +76,9 @@ function executeDirectCommand(
   if (collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
-  if (result.kind === "syncStatus" && !syncRunner) {
-    pushHub.emitSyncStatus(result.status);
+  const syncStatus = syncRunner ? null : extractCommandSyncStatus(result);
+  if (syncStatus) {
+    pushHub.emitSyncStatus(syncStatus);
   }
   return result;
 }
@@ -129,7 +96,7 @@ export function createDirectEngineTransport(
   options: CreateDirectEngineTransportOptions = {},
 ): EngineTransport {
   const pushHub = new CoLocatedRustPushEventHub({});
-  const batcher: DirectInvalidationBatcher = { pendingSlices: null };
+  const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeHostOnClose = options.closeHostOnClose ?? false;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
@@ -148,35 +115,18 @@ export function createDirectEngineTransport(
     return run;
   };
 
-  const runSerializedSync = (
-    fn: () => Promise<unknown> | unknown,
-  ): Promise<void> => {
-    const next = queue
-      .then(async () => {
-        if (closed) {
-          return;
-        }
-        try {
-          await fn();
-        } catch (error: unknown) {
-          const err = error instanceof Error ? error : new Error(String(error));
-          try {
-            options.syncNetwork?.onSyncError?.(err);
-          } catch {
-            // Host sync error callbacks must never poison the serialized queue.
-          }
-          pushHub.emitSyncError(err.message);
-        }
-      })
-      .catch(() => {
-        // Never leak unhandled rejections from fire-and-forget sync callbacks.
-      });
-    queue = next;
-    return next;
-  };
+  const runSerializedSync = createSerializedSyncQueueRunner(
+    () => queue,
+    (next) => {
+      queue = next;
+    },
+    () => closed,
+    pushHub,
+    options.syncNetwork?.onSyncError,
+  );
 
   const syncRunner = options.syncNetwork
-    ? createDirectSyncRunner(
+    ? createTransportSyncRunner(
         host,
         options.syncNetwork,
         pushHub,

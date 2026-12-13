@@ -119,6 +119,11 @@ export function createEngineWasmSyncMethods(
     syncOnWsOpen() {
       return decodeSyncStatus(callJson("syncOnWsOpen", {}));
     },
+    syncRefreshRootLane(options) {
+      return decodeSyncStatus(
+        callJson("syncRefreshRootLane", options ? { ...options } : {}),
+      );
+    },
     syncRequestAttachmentSync(localId, documentId) {
       return decodeSyncStatus(
         callJson("syncRequestAttachmentSync", { documentId, localId }),

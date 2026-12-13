@@ -54,7 +54,7 @@ fn find_row_index_and_map(list: &LoroList, row_id: &str) -> Option<(usize, LoroM
     None
 }
 
-fn apply_field_patch_no_commit(
+pub(super) fn apply_field_patch_no_commit(
     doc: &LoroDoc,
     patch: &BTreeMap<String, Option<String>>,
 ) -> Result<bool, EditingError> {
@@ -86,7 +86,7 @@ fn apply_field_patch_no_commit(
     Ok(changed)
 }
 
-fn upsert_row_no_commit(
+pub(super) fn upsert_row_no_commit(
     doc: &LoroDoc,
     row_id: &str,
     fields: &BTreeMap<String, String>,
@@ -153,7 +153,7 @@ fn upsert_row_no_commit(
     Ok(changed)
 }
 
-fn delete_row_no_commit(doc: &LoroDoc, row_id: &str) -> Result<bool, EditingError> {
+pub(super) fn delete_row_no_commit(doc: &LoroDoc, row_id: &str) -> Result<bool, EditingError> {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
     let Some((idx, _)) = find_row_index_and_map(&list, row_id) else {
         return Ok(false);
@@ -219,7 +219,7 @@ fn write_attachment_map_fields(
     Ok(())
 }
 
-fn add_attachments_no_commit(
+pub(super) fn add_attachments_no_commit(
     doc: &LoroDoc,
     attachments: &[DocumentAttachment],
 ) -> Result<bool, EditingError> {

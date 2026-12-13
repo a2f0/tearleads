@@ -20,6 +20,7 @@ use super::http::SyncHttpClient;
 use super::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use super::projections::{fetch_document_dek_log, recover_document_dek_epochs};
 
+#[derive(Debug, Clone)]
 pub(super) struct VerifiedDocWrapTarget {
     pub(super) id: String,
     pub(super) manifest_hash: String,

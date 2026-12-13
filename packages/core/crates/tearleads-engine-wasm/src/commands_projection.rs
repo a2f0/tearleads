@@ -15,12 +15,15 @@ use tearleads_engine::editing::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_limit, opt_str, req_str};
+use crate::commands_container_mutations::auto_enqueue_metadata_sync;
 use crate::commands_documents::derive_record_peer_id;
 use crate::commands_sessions_encode::encode_blame_report;
 use crate::commands_sessions_parse::{map_editing_error, parse_attribution_segments};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::session_state::WasmEngineState;
 
-fn encode_projection_container_node(node: &ProjectionContainerNode) -> Value {
+#[inline(never)]
+pub(crate) fn encode_projection_container_node(node: &ProjectionContainerNode) -> Value {
     json!({
         "id": node.id,
         "organizationId": node.organization_id,
@@ -94,6 +97,7 @@ fn encode_pending_download(item: &PendingDownloadQueueItem) -> Value {
 
 pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = req_str(params, "containerId")?;
@@ -118,6 +122,7 @@ pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
         &now_iso,
     )
     .map_err(|err| map_editing_error(&err))?;
+    auto_enqueue_metadata_sync(state, &node.id, node.metadata_document_id.as_deref());
     Ok(json!({ "container": encode_projection_container_node(&node) }))
 }
 

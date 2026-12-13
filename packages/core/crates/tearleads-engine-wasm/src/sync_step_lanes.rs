@@ -101,21 +101,124 @@ impl WasmSyncRuntime {
         for (local_id, document_id) in std::mem::take(&mut self.pending_document_syncs) {
             self.engine.request_document_sync(local_id, document_id);
         }
+        for (container_id, document_id) in std::mem::take(&mut self.pending_metadata_syncs) {
+            self.engine
+                .request_metadata_document_sync(container_id, document_id);
+        }
         for (local_id, document_id) in std::mem::take(&mut self.pending_attachment_syncs) {
             self.engine.request_attachment_sync(local_id, document_id);
         }
+        if self.pending_local_intents {
+            self.pending_local_intents = false;
+            self.engine.request_local_intents_replay();
+        }
     }
 
+    pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        admitted: &AdmittedLane,
+        container_id: &str,
+        document_id: &str,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<LaneStartOutcome, (&'static str, String)> {
+        let mut storage = HostStoragePort::new(host);
+        if self
+            .engine
+            .is_container_org_blocked(&mut storage, container_id)
+            .map_err(|e| ("sync_error", e.to_string()))?
+        {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
+            self.engine
+                .scheduler_mut()
+                .settle_success(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if self.executor.is_some() {
+            return Ok(self.start_live_document_sync(
+                host,
+                now_ms,
+                admitted,
+                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
+                container_id,
+                document_id,
+                effects,
+            ));
+        }
+        self.pending_metadata_syncs
+            .insert((container_id.to_owned(), document_id.to_owned()));
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["sync-queues".to_owned()],
+        });
+        self.engine
+            .scheduler_mut()
+            .settle_success(&admitted.key, admitted.token);
+        Ok(LaneStartOutcome::Settled)
+    }
+
+    pub(crate) fn on_parent_lane_completed(
+        &mut self,
+        page: &crate::sync_effects::ParentLanePageState,
+        now_ms: u64,
+    ) {
+        if page.parent_id.is_none() && page.outcome.lane_failure.is_none() {
+            self.root_listing_confirmed_generation =
+                self.root_listing_confirmed_generation.saturating_add(1);
+            self.root_listing_confirmed_at = Some(format_epoch_ms_iso(now_ms));
+            if self
+                .pending_root_refresh_target_gen
+                .is_some_and(|target| self.root_listing_confirmed_generation >= target)
+            {
+                self.pending_root_refresh_target_gen = None;
+            }
+        }
+        if page.outcome.lane_failure.is_none() {
+            self.engine.request_local_intents_replay();
+        }
+    }
+
+    pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        confirm_root_child_listing: bool,
+        include_active_root_child_lane: bool,
+        organization_id: Option<&str>,
+    ) -> Result<serde_json::Value, (&'static str, String)> {
+        self.engine
+            .ensure_active()
+            .map_err(|e| ("sync_error", e.to_string()))?;
+        self.engine.request_container_crawl(None);
+        if confirm_root_child_listing || include_active_root_child_lane {
+            let mut storage = HostStoragePort::new(host);
+            let containers = tearleads_client::repos::containers::list_all_containers(&mut storage)
+                .map_err(|e| ("repo_error", e.to_string()))?;
+            for ctr in containers {
+                if ctr.parent_id.is_none()
+                    && organization_id.is_none_or(|org| ctr.organization_id == org)
+                {
+                    self.engine.request_container_crawl(Some(ctr.id));
+                }
+            }
+        }
+        self.pending_root_refresh_target_gen =
+            Some(self.root_listing_confirmed_generation.saturating_add(1));
+        Ok(self.step(host, blob_encryption))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         now_ms: u64,
         admitted: &AdmittedLane,
+        app_kind: String,
         local_id: &str,
         document_id: &str,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let app_kind = self.engine.config().app_kind.clone();
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),

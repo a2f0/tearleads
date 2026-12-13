@@ -143,6 +143,24 @@ pub(crate) fn cmd_sync_request_crawl(
     Ok(runtime.status_json(&[]))
 }
 
+pub(crate) fn cmd_sync_refresh_root_lane<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let confirm_root_child_listing = opt_bool(params, "confirmRootChildListing", false)?;
+    let include_active_root_child_lane = opt_bool(params, "includeActiveRootChildLane", false)?;
+    let organization_id = opt_str(params, "organizationId")?;
+    let (runtime, blob_enc) = split_sync(state)?;
+    runtime.refresh_root_lane(
+        host,
+        blob_enc,
+        confirm_root_child_listing,
+        include_active_root_child_lane,
+        organization_id,
+    )
+}
+
 pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

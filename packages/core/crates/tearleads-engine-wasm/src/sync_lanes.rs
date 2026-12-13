@@ -92,6 +92,20 @@ impl WasmSyncRuntime {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.start_document_lane(host, now_ms, admitted, container_id, effects)
             }
+            SyncLaneKind::LocalIntents => {
+                self.start_local_intents_lane(host, now_ms, admitted, effects)
+            }
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } => self.admit_metadata_document_sync(
+                host,
+                now_ms,
+                admitted,
+                container_id,
+                document_id,
+                effects,
+            ),
             SyncLaneKind::DocumentSync {
                 local_id,
                 document_id,
@@ -166,10 +180,12 @@ impl WasmSyncRuntime {
                     effects,
                 )
             } else {
+                let app_kind = self.engine.config().app_kind.clone();
                 self.start_live_document_sync(
                     host,
                     now_ms,
                     admitted,
+                    app_kind,
                     local_id,
                     document_id,
                     effects,
@@ -459,6 +475,7 @@ impl WasmSyncRuntime {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });
+        self.on_parent_lane_completed(page, now_ms);
         self.engine
             .scheduler_mut()
             .settle_success(&page.admitted_key, page.admitted_token);
@@ -474,13 +491,6 @@ impl WasmSyncRuntime {
                 now_ms,
             );
         }
-        self.engine
-            .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(err)));
-        self.engine.scheduler_mut().settle_failure(
-            &page.admitted_key,
-            page.admitted_token,
-            now_ms,
-            true,
-        );
+        self.fail_live_lane(&page.admitted_key, page.admitted_token, now_ms, err);
     }
 }

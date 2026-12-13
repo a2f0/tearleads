@@ -46,7 +46,12 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) executor: Option<DefaultSyncLaneExecutor>,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
+    pub(crate) pending_metadata_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
+    pub(crate) pending_local_intents: bool,
+    pub(crate) root_listing_confirmed_generation: u64,
+    pub(crate) root_listing_confirmed_at: Option<String>,
+    pub(crate) pending_root_refresh_target_gen: Option<u64>,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
     pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
     pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
@@ -59,7 +64,12 @@ impl WasmSyncRuntime {
             driver: WasmSyncDriverState::new(),
             executor: None,
             pending_document_syncs: BTreeSet::new(),
+            pending_metadata_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
+            pending_local_intents: false,
+            root_listing_confirmed_generation: 0,
+            root_listing_confirmed_at: None,
+            pending_root_refresh_target_gen: None,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
             initiator_pairings: BTreeMap::new(),
             inspected_pairings: BTreeMap::new(),
@@ -107,6 +117,19 @@ impl WasmSyncRuntime {
 
     pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
         self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_metadata_document_sync(
+        &mut self,
+        container_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .request_metadata_document_sync(container_id, document_id);
+    }
+
+    pub(crate) fn request_local_intents_replay(&mut self) {
+        self.engine.request_local_intents_replay();
     }
 
     pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
@@ -262,6 +285,19 @@ impl WasmSyncRuntime {
         self.status_json(&effects)
     }
 
+    fn clear_ephemeral_state(&mut self) {
+        self.executor = None;
+        self.pending_document_syncs.clear();
+        self.pending_metadata_syncs.clear();
+        self.pending_attachment_syncs.clear();
+        self.pending_local_intents = false;
+        self.pending_root_refresh_target_gen = None;
+        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
+        self.sensitive_workflow_results.clear();
+        self.initiator_pairings.clear();
+        self.inspected_pairings.clear();
+    }
+
     pub(crate) fn logout<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return self.status_json(&[]);
@@ -299,13 +335,7 @@ impl WasmSyncRuntime {
                 });
             }
         }
-        self.executor = None;
-        self.pending_document_syncs.clear();
-        self.pending_attachment_syncs.clear();
-        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
-        self.sensitive_workflow_results.clear();
-        self.initiator_pairings.clear();
-        self.inspected_pairings.clear();
+        self.clear_ephemeral_state();
         self.engine.enter_logged_out();
         self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
     }
@@ -319,13 +349,7 @@ impl WasmSyncRuntime {
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         self.engine.realtime_mut().stop(&mut ws);
         self.engine.scheduler_mut().dispose();
-        self.executor = None;
-        self.pending_document_syncs.clear();
-        self.pending_attachment_syncs.clear();
-        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
-        self.sensitive_workflow_results.clear();
-        self.initiator_pairings.clear();
-        self.inspected_pairings.clear();
+        self.clear_ephemeral_state();
         self.engine.enter_logged_out();
     }
 
@@ -351,6 +375,10 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::DocumentLanePage(page) => {
                 self.finish_document_lane_page(host, *page, response, &mut effects);
+                None
+            }
+            PendingHttpOp::IntentReplay(op) => {
+                self.finish_intent_replay(host, *op, response, &mut effects);
                 None
             }
             PendingHttpOp::DocumentSync(doc_op) => {
