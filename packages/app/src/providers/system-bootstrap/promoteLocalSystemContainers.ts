@@ -4,7 +4,11 @@ import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+  INITIAL_LISTING_RETRY_STATE,
+  transitionListingRetry,
+} from "./listingRetryMachine";
 import {
   ACCOUNT_LISTING_RETRY_MS,
   accountListingRetryDelayMs,
@@ -74,7 +78,9 @@ async function moveLocalCopyToUploadSlot(input: {
     localCopy.id,
     uploadSlot,
   );
-  if (moved) return true;
+  // A move that folded the copy into a folder a listing brought meanwhile
+  // leaves nothing to upload.
+  if (moved) return moved.syncState.status === "local-only";
   return store
     .getSnapshot()
     .nodes.some(
@@ -125,7 +131,10 @@ async function promoteLocalSystemContainer(input: {
     store: scope.store,
     uploadSlot,
   });
-  if (!hasCopyToUpload || !input.isScopeCurrent()) return "settled";
+  // The scope moved on during the move: its own run found this folder in
+  // flight and skipped it, so ask again for it.
+  if (!input.isScopeCurrent()) return "unknown";
+  if (!hasCopyToUpload) return "settled";
   await scope.store.ensureSystemContainer(uploadSlot, systemContainer.name, {
     icon: systemContainer.icon,
   });
@@ -222,48 +231,41 @@ function startPendingSystemContainerPromotions(input: {
 }
 
 /**
- * A counter that `askAgain` bumps once, after a pause, however often it is
- * called meanwhile. The tree does not change when a listing cannot answer,
- * so the pause is what brings the next attempt. Each unanswered ask doubles
- * the pause from `baseMs` up to its ceiling; `answered` starts it over.
+ * Runs the listing retry machine: entering its pause starts a timer, and the
+ * pause ending takes a turn, which `listingRetry` publishes for the upload
+ * check to run again. While `active` is false (signed out, offline or
+ * disabled) asking cannot succeed, so a pending pause is dropped and the
+ * pauses start over.
  */
-function useListingRetry(baseMs: number): {
+function useListingRetry(
+  baseMs: number,
+  active: boolean,
+): {
   readonly answered: () => void;
   readonly askAgain: () => void;
   readonly listingRetry: number;
 } {
-  const [listingRetry, setListingRetry] = useState(0);
-  const unansweredAsksRef = useRef(0);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = null;
-    },
-    [],
+  const [state, dispatch] = useReducer(
+    transitionListingRetry,
+    INITIAL_LISTING_RETRY_STATE,
   );
-  const mountedRef = useRef(true);
+  // Keyed on the state itself: a transition that changes nothing returns the
+  // same state, and the pause it is in keeps its timer.
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const askAgain = useCallback(() => {
-    if (timerRef.current || !mountedRef.current) return;
-    unansweredAsksRef.current += 1;
-    timerRef.current = setTimeout(
-      () => {
-        timerRef.current = null;
-        setListingRetry((count) => count + 1);
-      },
-      accountListingRetryDelayMs(unansweredAsksRef.current, baseMs),
+    if (state.status !== "pausing") return;
+    const { turn } = state;
+    const timer = setTimeout(
+      () => dispatch({ turn, type: "pause-ended" }),
+      accountListingRetryDelayMs(state.unansweredAsks, baseMs),
     );
-  }, [baseMs]);
-  const answered = useCallback(() => {
-    unansweredAsksRef.current = 0;
-  }, []);
-  return { answered, askAgain, listingRetry };
+    return () => clearTimeout(timer);
+  }, [baseMs, state]);
+  useEffect(() => {
+    if (!active) dispatch({ type: "reset" });
+  }, [active]);
+  const askAgain = useCallback(() => dispatch({ type: "unanswered" }), []);
+  const answered = useCallback(() => dispatch({ type: "answered" }), []);
+  return { answered, askAgain, listingRetry: state.turn };
 }
 
 export function usePromoteLocalSystemContainers(
@@ -288,6 +290,7 @@ export function usePromoteLocalSystemContainers(
   const mountedRef = useRef(true);
   const { answered, askAgain, listingRetry } = useListingRetry(
     accountListingRetryMs,
+    enabled && isAuthenticated && online,
   );
   const scopeRef = useRef<PromotionScope>({
     currentOrganizationId,

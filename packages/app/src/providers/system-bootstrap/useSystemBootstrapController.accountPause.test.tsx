@@ -96,7 +96,8 @@ test("the pause grows with each unanswered run and starts over once the account 
     }),
   );
   await controller.settle(4, "account-unknown");
-  expect(unanswered.at(-1)).toBe(1);
+  // A pause is sized only for a run the account could not answer.
+  expect(unanswered).toEqual([1, 2, 3, 1]);
 });
 
 test("an account that cannot be reached is not asked again until it can be", async () => {

@@ -93,6 +93,8 @@ export function useSystemBootstrapController(
       return;
     }
     if (!input.bootstrapInput) {
+      // A sign-out or another account starts its pauses over.
+      unansweredRunsRef.current = 0;
       if (!inFlightRef.current) {
         dispatch({ type: "input-missing" });
       }
@@ -332,8 +334,11 @@ function useBootstrapRunner(
         dispatch,
         (outcome) => {
           if (outcome === "complete") completedInputRef.current = owner.input;
-          unansweredRunsRef.current =
-            outcome === "account-unknown" ? unansweredRunsRef.current + 1 : 0;
+          if (outcome !== "account-unknown") {
+            unansweredRunsRef.current = 0;
+            return 0;
+          }
+          unansweredRunsRef.current += 1;
           return accountPauseMs(unansweredRunsRef.current);
         },
       ).finally(() => {

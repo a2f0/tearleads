@@ -3,6 +3,7 @@ import { hasRemoteContainerMetadataState } from "../../../workflows/container-co
 import { reconcileLocalOnlySystemContainers } from "../../../workflows/container-contents/remoteHydration/reconciliation";
 import { persistContainerState } from "../containerState/containerStatePersistence";
 import { getContainerContentsStoreLogLabel } from "../logLabel";
+import { invalidateRemoteSystemContainerWrite } from "../remoteWrites/remoteWriteGuards";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import { updateContainerContentsSnapshot } from "../state";
 import type {
@@ -86,11 +87,42 @@ async function foldIntoAccountContainer(input: {
       containerState.container = local;
     }
   }
-  if (folded === 0 || !isCurrent()) return null;
+  // The fold takes every local copy on the slot; this one must be among them.
+  if (folded === 0 || state.containersById.has(local.id) || !isCurrent()) {
+    return null;
+  }
   state.documentStoresNeedPriming = true;
   updateContainerContentsSnapshot(state);
   syncAgent.scheduleSync();
   return toContainerNode(accountState);
+}
+
+/**
+ * The never-uploaded system child to move, read after the check that it was
+ * never uploaded: a listing may change the tree during that check. Nothing
+ * awaits between this read and the write that follows it.
+ */
+async function readMovableCopy(
+  state: ContainerContentsStoreState,
+  containerId: string,
+  isCurrent: ContainerWriteGuard,
+): Promise<{
+  readonly containerState: ContainerState;
+  readonly parentId: string;
+  readonly previousSlot: ContainerSystemSlot;
+} | null> {
+  const candidate = state.containersById.get(containerId);
+  if (!candidate?.container.systemSlot || !candidate.container.parentId) {
+    return null;
+  }
+  const neverUploaded = await hasNeverBeenUploaded(state, candidate);
+  if (!neverUploaded || !isCurrent()) return null;
+  const containerState = state.containersById.get(containerId);
+  const previousSlot = containerState?.container.systemSlot;
+  const parentId = containerState?.container.parentId;
+  return containerState === candidate && previousSlot && parentId
+    ? { containerState, parentId, previousSlot }
+    : null;
 }
 
 /**
@@ -116,20 +148,16 @@ export async function reslotLocalSystemContainer(
   if (state.runtime.infra.dbStatus !== "ready" || !state.snapshot.ready) {
     return null;
   }
-  const containerState = state.containersById.get(containerId);
-  const previousSlot = containerState?.container.systemSlot ?? null;
-  if (
-    !containerState ||
-    previousSlot === null ||
-    containerState.container.parentId === null
-  ) {
-    return null;
-  }
-  if (previousSlot === systemSlot) return toContainerNode(containerState);
+  const held = state.containersById.get(containerId);
+  if (held?.container.systemSlot === systemSlot) return toContainerNode(held);
+  const movable = await readMovableCopy(state, containerId, isCurrent);
+  if (!movable) return null;
+  const { containerState, parentId, previousSlot } = movable;
   const sibling = findSiblingOnSlot(state, containerState, systemSlot);
   if (sibling && !hasRemoteContainerMetadataState(sibling)) return null;
-  const neverUploaded = await hasNeverBeenUploaded(state, containerState);
-  if (!neverUploaded || !isCurrent()) return null;
+  // An online ensure of the slot in flight would add a second container on
+  // it; its result no longer describes the tree.
+  invalidateRemoteSystemContainerWrite(state, parentId, systemSlot);
 
   const logLabel = getContainerContentsStoreLogLabel(state);
   if (sibling) {

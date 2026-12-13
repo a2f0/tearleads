@@ -256,13 +256,20 @@ export async function foldOrDrainSupersededContacts(input: {
   readonly tearleads: Tearleads;
 }): Promise<boolean> {
   const { activeNode, currentSlot, legacyNode } = input;
-  if (activeNode.systemSlot === currentSlot) {
-    const folded = await input.store.reslotLocalSystemContainer(
+  // The move folds only into a sibling: under another parent it would leave
+  // a second copy on the current slot.
+  if (
+    activeNode.systemSlot === currentSlot &&
+    legacyNode.parentId === activeNode.parentId
+  ) {
+    const moved = await input.store.reslotLocalSystemContainer(
       legacyNode.id,
       currentSlot,
     );
-    if (folded) return true;
-    if (!input.isCurrent()) return false;
+    if (moved?.id === activeNode.id) return true;
+    // Moved without folding: the folder left the tree meanwhile. The copy now
+    // shares its slot, and the next listing folds it. Nothing is drained.
+    if (moved || !input.isCurrent()) return false;
   }
   return migrateLocalLegacyContactsContainer({
     isCurrent: input.isCurrent,

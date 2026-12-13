@@ -102,8 +102,9 @@ export async function openReadyContainerTree(
  * current one first. Ensuring it queues its upload, and an install uploads
  * Contacts only on the current slot: the API keeps one folder per slot, so a
  * folder uploaded on the earlier one sits beside the folder another install
- * uploads. The copy keeps its id and documents. One whose create is already
- * queued cannot move, and keeps its slot.
+ * uploads. The copy keeps its id and documents. One that cannot move because
+ * the device also holds a copy on the current slot leaves that copy to be
+ * ensured; one whose create is already queued keeps its slot.
  */
 export async function resolveContinuityContactsSlot(input: {
   readonly allowLegacyPersonalContacts: boolean;
@@ -129,7 +130,15 @@ export async function resolveContinuityContactsSlot(input: {
     return heldSlot;
   }
   const moved = await tree.reslotLocalSystemContainer(held.id, current);
-  return moved ? current : heldSlot;
+  if (moved) return current;
+  // It could not move. Beside another copy on the current slot, that copy
+  // is the one to ensure; otherwise its own create is already queued.
+  const holdsCurrent = tree
+    .getSnapshot()
+    .nodes.some(
+      (node) => node.systemSlot === current && node.parentId === held.parentId,
+    );
+  return holdsCurrent ? current : heldSlot;
 }
 
 // Use the same identity-scoped Contacts folder as the Contacts mini-app.

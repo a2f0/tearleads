@@ -137,7 +137,10 @@ async function continuitySlot(
     reslotLocalSystemContainer: async (id, slot) => {
       moves.push([id, slot]);
       const copy = nodes.find((node) => node.id === id);
-      return copy && !options.createQueued
+      const taken = nodes.some(
+        (node) => node.id !== id && node.systemSlot === slot,
+      );
+      return copy && !taken && !options.createQueued
         ? { ...copy, systemSlot: slot }
         : null;
     },
@@ -177,4 +180,15 @@ test("Continuity uses the folder the tree holds, and the current slot when it ho
       createQueued: true,
     }),
   ).toEqual({ moves: [["contacts-local-only", CURRENT]], slot: EARLIER });
+});
+
+test("Continuity ensures the current-slot copy when the device holds one on each slot", async () => {
+  // The earlier-slot copy cannot move beside it, and must not be the one
+  // ensured: that would queue its upload on the earlier slot.
+  const earlier = contactsNode(EARLIER, "local-only");
+  const current = { ...contactsNode(CURRENT, "local-only"), id: "on-current" };
+  expect(await continuitySlot([earlier, current])).toEqual({
+    moves: [["contacts-local-only", CURRENT]],
+    slot: CURRENT,
+  });
 });

@@ -31,6 +31,10 @@ function renderPromotion(input: {
   readonly listedNodes: ContainerNode[] | "unavailable";
   readonly localNodes: ContainerNode[];
   readonly online?: boolean;
+  /** A folder a listing brings during the move, which the copy folds into. */
+  readonly foldsInto?: ContainerNode;
+  /** Held open by a test: the move finishes once this resolves. */
+  readonly moveGate?: Promise<void>;
   /** The copies the store will not move: their create is already queued. */
   readonly queuedCreates?: readonly string[];
   readonly spec: UserSystemContainer;
@@ -42,7 +46,12 @@ function renderPromotion(input: {
         ContainerContentsStore["reslotLocalSystemContainer"]
       >
     ) => {
+      await input.moveGate;
       const copy = nodes.find((node) => node.id === id);
+      if (copy && input.foldsInto) {
+        nodes = [input.foldsInto];
+        return input.foldsInto;
+      }
       if (
         !copy ||
         input.queuedCreates?.includes(id) ||
@@ -75,6 +84,10 @@ function renderPromotion(input: {
     refreshRootLane,
     reslotLocalSystemContainer,
   } as unknown as ContainerContentsStore;
+  // The same values on every render, as the provider passes them: a new
+  // array or function each time would rerun the check on any re-render.
+  const systemContainers = [input.spec];
+  const logError = () => {};
   const { rerender } = renderHook(
     ({ online, rootId = "root-1" }: { online: boolean; rootId?: string }) =>
       usePromoteLocalSystemContainers({
@@ -85,12 +98,12 @@ function renderPromotion(input: {
         currentRootContainerId: rootId,
         enabled: true,
         isAuthenticated: true,
-        logError: () => {},
+        logError,
         online,
         snapshotNodes: input.localNodes,
         snapshotReady: true,
         store,
-        systemContainers: [input.spec],
+        systemContainers,
       }),
     {
       initialProps: { online: input.online ?? true } as {
@@ -226,6 +239,50 @@ test("an earlier-slot Contacts that cannot move is not uploaded", async () => {
   );
   await flush();
   expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+});
+
+test("a copy that folded into the account's folder during the move is not uploaded", async () => {
+  // Another install's folder arrived between the listing and the move.
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const promotion = renderPromotion({
+    foldsInto: accountNode("account-v2", V2_SLOT),
+    listedNodes: [localV1],
+    localNodes: [localV1],
+    spec: contactsSpec(),
+  });
+
+  await waitFor(() =>
+    expect(promotion.reslotLocalSystemContainer).toHaveBeenCalledTimes(1),
+  );
+  await flush();
+  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+});
+
+test("asks again when the session's root changed while the copy was being moved", async () => {
+  // The run for the new scope found this folder in flight and skipped it.
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const moveGate = Promise.withResolvers<void>();
+  const promotion = renderPromotion({
+    listedNodes: [localV1],
+    localNodes: [localV1],
+    moveGate: moveGate.promise,
+    spec: contactsSpec(),
+  });
+  await waitFor(() =>
+    expect(promotion.reslotLocalSystemContainer).toHaveBeenCalledTimes(1),
+  );
+
+  promotion.rerender({ online: true, rootId: "adopted-root" });
+  moveGate.resolve();
+
+  // Not uploaded for the scope that is gone; asked again for the new one.
+  await waitFor(() =>
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2),
+  );
+  await waitFor(() =>
+    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
+  );
+  expect(promotion.ensureSystemContainer.mock.calls[0]?.[0]).toBe(V2_SLOT);
 });
 
 test("with a local copy on each slot, the current-slot copy is the one uploaded", async () => {

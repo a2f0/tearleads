@@ -13,19 +13,25 @@ import {
 import { foldOrDrainSupersededContacts } from "./migrateLocalLegacyContacts";
 
 /**
- * A superseded local copy beside the account's folder. `folds` says whether
- * the store can fold the copy into the folder; the copy holds no documents,
- * so a drain of it finds nothing left and reports it drained.
+ * A superseded local copy beside the account's folder. `move` is what the
+ * store answers a move with: the folder it folded the copy into, the copy
+ * itself when it moved without folding, or null. The copy holds no
+ * documents, so a drain of it finds nothing left and reports it drained.
  */
 function supersede(input: {
   readonly activeNode: ContainerNode;
-  readonly folds: boolean;
   readonly legacyNode: ContainerNode;
+  readonly move: "folds" | "moves" | "refused";
 }) {
+  const answers = {
+    folds: input.activeNode,
+    moves: { ...input.legacyNode, systemSlot: V2_SLOT },
+    refused: null,
+  };
   const reslotLocalSystemContainer = mock(
     async (
       ..._args: Parameters<ContainerContentsStore["reslotLocalSystemContainer"]>
-    ) => (input.folds ? input.activeNode : null),
+    ) => answers[input.move],
   );
   const drainedContainers: string[] = [];
   const tearleads = {
@@ -55,8 +61,8 @@ function supersede(input: {
 test("a first launch's copy beside the account's current-slot folder moves to that slot, where it folds", async () => {
   const merge = supersede({
     activeNode: accountNode("account-v2", V2_SLOT),
-    folds: true,
     legacyNode: localNode("local-v1", V1_SLOT),
+    move: "folds",
   });
 
   expect(await merge.settled).toBe(true);
@@ -70,8 +76,8 @@ test("a first launch's copy beside the account's current-slot folder moves to th
 test("a copy that cannot fold is drained instead", async () => {
   const merge = supersede({
     activeNode: accountNode("account-v2", V2_SLOT),
-    folds: false,
     legacyNode: localNode("local-v1", V1_SLOT),
+    move: "refused",
   });
 
   expect(await merge.settled).toBe(true);
@@ -82,11 +88,38 @@ test("a copy that cannot fold is drained instead", async () => {
 test("a copy beside an account folder on the earlier slot is drained, never moved to that slot", async () => {
   const merge = supersede({
     activeNode: accountNode("account-v1", V1_SLOT),
-    folds: true,
     legacyNode: localNode("local-v2", V2_SLOT),
+    move: "folds",
   });
 
   expect(await merge.settled).toBe(true);
   expect(merge.reslotLocalSystemContainer).not.toHaveBeenCalled();
   expect(new Set(merge.drainedContainers)).toEqual(new Set(["local-v2"]));
+});
+
+test("a copy under another parent than the folder is drained, not moved", async () => {
+  // The move folds into a sibling only: here it would leave a second copy
+  // on the current slot, with the contacts still in it.
+  const merge = supersede({
+    activeNode: accountNode("account-v2", V2_SLOT),
+    legacyNode: { ...localNode("local-v1", V1_SLOT), parentId: "stale-root" },
+    move: "moves",
+  });
+
+  expect(await merge.settled).toBe(true);
+  expect(merge.reslotLocalSystemContainer).not.toHaveBeenCalled();
+  expect(new Set(merge.drainedContainers)).toEqual(new Set(["local-v1"]));
+});
+
+test("a copy that moved without folding is not counted as merged", async () => {
+  // The folder left the tree during the move. The copy now shares its slot
+  // and the next listing folds it; it still holds its contacts.
+  const merge = supersede({
+    activeNode: accountNode("account-v2", V2_SLOT),
+    legacyNode: localNode("local-v1", V1_SLOT),
+    move: "moves",
+  });
+
+  expect(await merge.settled).toBe(false);
+  expect(merge.drainedContainers).toEqual([]);
 });
