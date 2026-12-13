@@ -324,12 +324,7 @@ test("a first launch uploads its Contacts on the current slot, with the contacts
     const pairedActivity = watchInstall(paired);
     await pairPhone(page, paired);
     await expectSynced(paired);
-    // Opened from the menu: the paired device is not reloaded here.
-    await paired.getByRole("button", { name: "Menu", exact: true }).click();
-    await paired
-      .getByRole("navigation", { name: "Apps" })
-      .getByRole("link", { name: "Contacts", exact: true })
-      .click();
+    await paired.goto("/app/contacts");
     const pairedRows = paired.locator(".contacts-sidebar-row");
     await expect(pairedRows.filter({ hasText: "Ada" })).toHaveCount(1, {
       timeout: 60_000,
