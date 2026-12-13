@@ -30,11 +30,11 @@ export const SYSTEM_SLOT_VERSIONS_NEGATIVE_CONTROLS: readonly NegativeControl[] 
       why: "A listing call that returns after a failed request, or after joining a crawl of other lanes, has not listed the account root's children; an install that reads it as a listing sees no folder and makes a second one.",
     },
     {
-      id: "installs-race-the-first-system-folder",
+      id: "system-folder-uploaded-on-the-slot-it-was-made-on",
       module: MODULE,
       config: CONFIG,
-      constants: { RaceFirstFolder: "TRUE" },
+      constants: { UploadCurrentSlot: "FALSE" },
       expect: { kind: "invariant", name: "OneFolder" },
-      why: "The model's assumption is load-bearing: two installs that both list an account with no folder and then upload different slot versions still give it two, because the API cannot arbitrate between slots.",
+      why: "Every install must upload the current slot: a first launch that uploads the earlier slot it made its copy on, while another install that also listed an account with no folder uploads the current one, gives the account two, because the API arbitrates within a slot and not between slots.",
     },
   ];

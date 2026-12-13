@@ -240,6 +240,7 @@ export async function reconcileLocalOnlyRootContainers(input: {
 
 function isLocalOnlySystemContainerState(input: {
   containerState: ContainerState;
+  movingOntoSlot?: ContainerState | undefined;
   remoteSystemState: ContainerState;
   state: RemoteContainerHydrationState;
 }): boolean {
@@ -249,7 +250,9 @@ function isLocalOnlySystemContainerState(input: {
 
   if (
     remoteSystemSlot === null ||
-    localSystemSlot !== remoteSystemSlot ||
+    localSystemSlot === null ||
+    (localSystemSlot !== remoteSystemSlot &&
+      containerState !== input.movingOntoSlot) ||
     containerState.container.id === remoteSystemState.container.id ||
     hasRemoteContainerMetadataState(containerState)
   ) {
@@ -282,6 +285,7 @@ function isLocalOnlySystemContainerState(input: {
 }
 
 function findLocalOnlySystemContainerStates(input: {
+  movingOntoSlot?: ContainerState | undefined;
   remoteSystemState: ContainerState;
   state: RemoteContainerHydrationState;
 }): ContainerState[] {
@@ -293,6 +297,7 @@ function findLocalOnlySystemContainerStates(input: {
   return Array.from(state.containersById.values()).filter((containerState) =>
     isLocalOnlySystemContainerState({
       containerState,
+      movingOntoSlot: input.movingOntoSlot,
       remoteSystemState,
       state,
     }),
@@ -388,6 +393,12 @@ async function reconcileLocalOnlySystemContainer(input: {
 export async function reconcileLocalOnlySystemContainers(input: {
   childIdsByParentId?: ContainerChildIndex | undefined;
   isCurrent?: (() => boolean) | undefined;
+  /**
+   * A local system container on another slot that its owner is moving onto
+   * the remote container's slot: it folds as a copy already on that slot
+   * does, under the same location and creator checks.
+   */
+  movingOntoSlot?: ContainerState | undefined;
   requestDocumentPriming?: (() => void) | undefined;
   remoteSystemState: ContainerState;
   state: RemoteContainerHydrationState;
@@ -397,6 +408,7 @@ export async function reconcileLocalOnlySystemContainers(input: {
     return 0;
   }
   const candidates = findLocalOnlySystemContainerStates({
+    movingOntoSlot: input.movingOntoSlot,
     remoteSystemState,
     state,
   });

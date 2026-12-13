@@ -15,10 +15,10 @@ import type {
 import {
   createContext,
   type PropsWithChildren,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
-  useState,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
@@ -34,9 +34,12 @@ import {
   runSystemBootstrap,
   type SystemBootstrapRunInput,
 } from "./systemBootstrapRun";
+import {
+  ACCOUNT_LISTING_RETRY_MS,
+  accountListingRetryDelayMs,
+} from "./systemContainerBootstrap";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
-import { useRetryAccountContacts } from "./useRetryAccountContacts";
 import { isAwaitingUserEncryptionKeys } from "./userEncryptionKeyReadiness";
 import {
   type SystemBootstrapContextValue,
@@ -66,8 +69,6 @@ function useLogFolderNameHold(
 
 function useSystemBootstrapInput(input: {
   readonly bootstrapContacts: boolean | null;
-  /** Changes to run again after the account could not say what it holds. */
-  readonly contactsRetry: number;
   readonly enabled: boolean;
   readonly store: ContainerContentsStore;
   readonly storeReady: boolean;
@@ -115,8 +116,6 @@ function useSystemBootstrapInput(input: {
     rootContainerId: appData.state.containerId,
   });
 
-  // contactsRetry is a dependency so that a new value makes a new input,
-  // which starts a run.
   const bootstrapInput = useMemo(() => {
     if (
       !input.enabled ||
@@ -154,7 +153,6 @@ function useSystemBootstrapInput(input: {
     hasContactsSystemContainer,
     hasIdentity,
     input.bootstrapContacts,
-    input.contactsRetry,
     input.enabled,
     input.store,
     input.storeReady,
@@ -165,9 +163,14 @@ function useSystemBootstrapInput(input: {
 }
 
 export function SystemBootstrapProvider({
+  accountListingRetryMs = ACCOUNT_LISTING_RETRY_MS,
   children,
   enabled = true,
-}: PropsWithChildren<{ readonly enabled?: boolean | undefined }>) {
+}: PropsWithChildren<{
+  /** The first pause before asking the account again; tests shorten it. */
+  readonly accountListingRetryMs?: number | undefined;
+  readonly enabled?: boolean | undefined;
+}>) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const { containerStore: store } = useDeviceFirstContainerContents();
@@ -185,10 +188,8 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     primaryLocalOrganization,
   });
-  const [contactsRetry, setContactsRetry] = useState(0);
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     bootstrapContacts,
-    contactsRetry,
     enabled,
     store,
     storeNodes: snapshot.nodes,
@@ -196,23 +197,23 @@ export function SystemBootstrapProvider({
     systemContainers,
     tearleads,
   });
+  // A run the account could not answer leaves the machine awaiting it; the
+  // machine's pause brings the next run. Offline or signed out, the pause
+  // waits, and the account is asked at once when it can be reached again.
+  const accountPauseMs = useCallback(
+    (unansweredRuns: number) =>
+      accountListingRetryDelayMs(unansweredRuns, accountListingRetryMs),
+    [accountListingRetryMs],
+  );
   const contextValue = useSystemBootstrapController({
+    accountPauseMs,
+    accountReachable: appData.auth.isAuthenticated && appData.state.online,
     bootstrapInput,
     contactsContainerId,
     enabled,
     logError: tearleads.logError,
     runBootstrap: runSystemBootstrap,
   });
-
-  useRetryAccountContacts(
-    bootstrapInput?.bootstrapContacts === true &&
-      appData.auth.isAuthenticated &&
-      appData.state.online &&
-      contactsContainerId === null &&
-      contextValue.status === "waiting",
-    contactsRetry,
-    setContactsRetry,
-  );
 
   const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   const online = appData.state.online && appData.infra.dbStatus === "ready";
@@ -231,6 +232,7 @@ export function SystemBootstrapProvider({
   const allowLegacyPersonalContacts = bootstrapContacts === true;
   usePromoteLocalSystemContainers({
     ...scope,
+    accountListingRetryMs,
     allowLegacyPersonalContacts,
     awaitingUserEncryptionKeys,
     online,

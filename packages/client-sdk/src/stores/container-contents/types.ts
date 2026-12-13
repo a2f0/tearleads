@@ -143,6 +143,19 @@ export interface ContainerContentsStore {
     containerId: string,
     parentId: string,
   ) => Promise<ContainerNode | null>;
+  /**
+   * Moves a system container this device has never uploaded onto another
+   * system slot. It keeps its id, its parent and its documents, unless the
+   * account's container already holds that slot: the copy then folds into it
+   * and the account's node is returned. Null when the container is not a
+   * system child, may already be known to the server (it has a remote
+   * identity or a queued create), has a local sibling on that slot, or cannot
+   * fold into the account's container yet.
+   */
+  reslotLocalSystemContainer: (
+    containerId: string,
+    systemSlot: ContainerSystemSlot,
+  ) => Promise<ContainerNode | null>;
   purgeContainer: (
     containerId: string,
     options?: PurgeOptions,

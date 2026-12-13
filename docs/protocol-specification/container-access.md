@@ -31,23 +31,31 @@ Part of the [protocol specification](../protocol-specification.md)
   keyed derivation, and an account's installs do not all hold the same key: a
   first launch keys the Contacts slot with the root signing key, and every
   enrolled install keys it with the epoch-1 user encryption key, which a paired
-  install holds without the root key. The API indexes folders by slot and
-  **MUST NOT** be relied on to refuse a second folder on the other slot. A
-  signed-in client **MUST** therefore list the session root's children before it
-  creates a system folder locally and again before it uploads one, and **MUST**
-  use a listed folder on any slot it derives for that role instead. Only a
-  listing of that root's child lane that the client recorded as drained after
-  the decision began counts: a request that failed, or a crawl of other lanes
-  that was already running, says nothing about what the root holds. A client
-  that cannot derive an earlier slot recognises that folder by its name, and
-  **MUST NOT** create or upload while a listed system folder's metadata, and so
-  its name, has not downloaded. A local-only copy on another slot than the
+  install holds without the root key. The API indexes folders by slot: it
+  refuses a second folder on a slot (`409` with `systemSlotTaken`), and
+  **MUST NOT** be relied on to refuse one on the other slot. A client
+  **MUST** therefore upload a system folder only on the current slot. A copy
+  it made on the earlier slot, before the account had its keys, is moved to
+  the current slot first with its id and documents; it can move only while it
+  has never been uploaded and no create of it is queued. Two clients that
+  upload the folder at the same moment then name one slot: the API accepts
+  one, and the other folds its copy into the listed folder. An account whose
+  folder is already on the earlier slot keeps it. A signed-in client **MUST**
+  list the session root's children before it creates a system folder locally
+  and again before it uploads one, and **MUST** use a listed folder on any
+  slot it derives for that role instead. Only a listing of that root's child
+  lane that the client recorded as drained after the decision began counts: a
+  request that failed, or a crawl of other lanes that was already running,
+  says nothing about what the root holds. A client that cannot derive an
+  earlier slot recognises a Contacts folder on it by its name, and **MUST
+  NOT** create or upload Contacts while a listed system folder's metadata, and
+  so its name, has not downloaded. A local-only copy on another slot than the
   account's folder **MUST NOT** be uploaded; its documents move into the
-  account's folder. A listing that did not complete leaves the answer unknown:
-  the client creates nothing and asks again after a pause, and no other
-  device's write is needed for the listing to succeed. Two installs that list
-  an account with no such folder at the same moment can still upload different
-  slots ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
+  account's folder. A listing that did not complete, or that was refused,
+  leaves the answer unknown: the client creates nothing and asks again after
+  a pause that doubles up to one minute, and no other device's write is
+  needed for the listing to succeed
+  ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
 
 ### Signed Container Mutation Routes (`TLP-03-R03` – `TLP-03-R04`)
 

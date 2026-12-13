@@ -277,14 +277,20 @@ test(
         const selfButtons = within(currentItemsTable).queryAllByRole("button", {
           name: "You",
         });
-        // Both devices derive the same deterministic self-contact local id from
-        // the shared signing fingerprint, and discovery adopts the recovered
-        // pane's pending row onto the primary's remote document instead of
-        // materializing a second row under the remote document id.
+        // One row for the one self-contact document. Both devices derive the
+        // same deterministic local id from the shared signing fingerprint, and
+        // discovery adopts a pending row with it onto the primary's remote
+        // document. A restored device derives the Contacts folder's slot only
+        // once its keys arrive, so discovery can read the document before the
+        // device has a row for it: the one row is then the document's own.
+        // Never a second row.
+        const selfLocalId = selfButtons[0]?.getAttribute(
+          "data-document-local-id",
+        );
         return (
           selfButtons.length === 1 &&
-          selfButtons[0]?.getAttribute("data-document-local-id") ===
-            primarySelfIdentity.localId
+          (selfLocalId === primarySelfIdentity.localId ||
+            selfLocalId === primarySelfDocumentId)
         );
       },
       "Recovered self contact did not converge on the primary document identity.",
@@ -322,7 +328,9 @@ test(
     expect(secondarySelfIdentity.containerId).toBe(
       primarySelfIdentity.containerId,
     );
-    expect(secondarySelfIdentity.localId).toBe(primarySelfIdentity.localId);
+    expect([primarySelfIdentity.localId, primarySelfDocumentId]).toContain(
+      secondarySelfIdentity.localId,
+    );
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );

@@ -6,11 +6,13 @@
 (* an earlier-slot folder by its name, which a listing does not carry. The  *)
 (* API keeps one folder per slot, so it accepts one on each. An install     *)
 (* that made or uploaded the folder from what it could derive alone gave    *)
-(* the account a second one.                                                 *)
+(* the account a second one, and so did two installs that each uploaded     *)
+(* the slot they made their copy on. Every install therefore uploads the    *)
+(* current slot only, and the API arbitrates between them.                   *)
 EXTENDS FiniteSets, Naturals
 
-CONSTANTS ListBeforeUpload, WaitForNames, ConfirmListing, RaceFirstFolder
-ASSUME {ListBeforeUpload, WaitForNames, ConfirmListing, RaceFirstFolder}
+CONSTANTS ListBeforeUpload, WaitForNames, ConfirmListing, UploadCurrentSlot
+ASSUME {ListBeforeUpload, WaitForNames, ConfirmListing, UploadCurrentSlot}
          \subseteq BOOLEAN
 
 Slots == {"earlier", "current"}
@@ -92,23 +94,28 @@ Create(i) ==
   /\ local' = [local EXCEPT ![i] = "current"]
   /\ UNCHANGED <<account, initial, listed, known, named, cleared, uses>>
 
-(* The listing an upload starts with. Unless installs race the account's   *)
-(* first folder, no other install is between its own listing and upload.   *)
+(* The listing an upload starts with. Another install may be between its   *)
+(* own listing and its upload at the same moment: installs race the         *)
+(* account's first folder.                                                  *)
 Clear(i) ==
   /\ local[i] # None /\ uses[i] = None /\ ~cleared[i]
-  /\ RaceFirstFolder \/ \A j \in Installs \ {i} : ~cleared[j]
   /\ listed' = [listed EXCEPT ![i] = TRUE]
   /\ \E seen \in {account} \cup Unconfirmed(i) :
        /\ known' = [known EXCEPT ![i] = seen]
        /\ cleared' = [cleared EXCEPT ![i] = ShowsNone(i, seen, named[i])]
   /\ UNCHANGED <<account, initial, named, local, uses>>
 
+(* The slot an install uploads its copy on: the current one, whichever     *)
+(* slot the copy was made on. A copy on the earlier slot is the same       *)
+(* folder moved, with what it holds.                                        *)
+UploadSlot(i) == IF UploadCurrentSlot THEN "current" ELSE local[i]
+
 (* The API refuses a slot it already holds, and the copy folds into it.    *)
 Upload(i) ==
   /\ local[i] # None /\ uses[i] = None
   /\ ListBeforeUpload => cleared[i]
-  /\ account' = account \cup {local[i]}
-  /\ uses' = [uses EXCEPT ![i] = local[i]]
+  /\ account' = account \cup {UploadSlot(i)}
+  /\ uses' = [uses EXCEPT ![i] = UploadSlot(i)]
   /\ local' = [local EXCEPT ![i] = None]
   /\ cleared' = [cleared EXCEPT ![i] = FALSE]
   /\ UNCHANGED <<initial, listed, known, named>>

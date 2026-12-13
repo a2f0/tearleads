@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { createDomainScope, type Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import type { SystemBootstrapRunInput } from "./systemBootstrapRun";
+import type {
+  SystemBootstrapRunInput,
+  SystemBootstrapRunOutcome,
+} from "./systemBootstrapRun";
 import { useSystemBootstrapController } from "./useSystemBootstrapController";
 
 afterEach(() => cleanup());
@@ -14,7 +17,9 @@ function controllerFixture(options: { readonly strict?: boolean } = {}) {
   const subscriptions: Array<{ readonly listener: Listener; active: boolean }> =
     [];
   const listeners = new Set<Listener>();
-  const runs: Array<ReturnType<typeof Promise.withResolvers<boolean>>> = [];
+  const runs: Array<
+    ReturnType<typeof Promise.withResolvers<SystemBootstrapRunOutcome>>
+  > = [];
   let closing = false;
   const tearleads = {
     documents: {
@@ -48,9 +53,9 @@ function controllerFixture(options: { readonly strict?: boolean } = {}) {
     enabled: true,
     logError: () => undefined,
     runBootstrap: () => {
-      const run = Promise.withResolvers<boolean>();
+      const run = Promise.withResolvers<SystemBootstrapRunOutcome>();
       runs.push(run);
-      if (closing) run.resolve(true);
+      if (closing) run.resolve("complete");
       return run.promise;
     },
   };
@@ -80,7 +85,7 @@ function controllerFixture(options: { readonly strict?: boolean } = {}) {
       closing = true;
       view.unmount();
       await act(async () => {
-        for (const run of runs) run.resolve(true);
+        for (const run of runs) run.resolve("complete");
         await Promise.all(runs.map((run) => run.promise));
       });
     },
@@ -91,7 +96,7 @@ test("Contacts persistence wakes waiting bootstrap without replacing its input",
   const f = controllerFixture();
   try {
     await waitFor(() => expect(f.runs).toHaveLength(1));
-    await act(async () => f.runs[0]?.resolve(false));
+    await act(async () => f.runs[0]?.resolve("incomplete"));
     expect(f.result.current.status).toBe("waiting");
     act(() => {
       f.emit({ documentKind: "note" });
@@ -100,7 +105,7 @@ test("Contacts persistence wakes waiting bootstrap without replacing its input",
     expect(f.runs).toHaveLength(1);
     act(() => f.emit());
     await waitFor(() => expect(f.runs).toHaveLength(2));
-    await act(async () => f.runs[1]?.resolve(true));
+    await act(async () => f.runs[1]?.resolve("complete"));
     expect(f.result.current.status).toBe("ready");
   } finally {
     await f.close();
@@ -117,9 +122,9 @@ test("Contacts persistence during a run coalesces into one incomplete retry", as
       f.emit();
     });
     expect(f.runs).toHaveLength(1);
-    await act(async () => f.runs[0]?.resolve(false));
+    await act(async () => f.runs[0]?.resolve("incomplete"));
     await waitFor(() => expect(f.runs).toHaveLength(2));
-    await act(async () => f.runs[1]?.resolve(false));
+    await act(async () => f.runs[1]?.resolve("incomplete"));
     expect(f.result.current.status).toBe("waiting");
     expect(f.runs).toHaveLength(2);
   } finally {
@@ -132,7 +137,7 @@ test("successful bootstrap discards its own persistence notifications", async ()
   try {
     await waitFor(() => expect(f.runs).toHaveLength(1));
     act(() => f.emit());
-    await act(async () => f.runs[0]?.resolve(true));
+    await act(async () => f.runs[0]?.resolve("complete"));
     expect(f.result.current.status).toBe("ready");
     expect(f.runs).toHaveLength(1);
   } finally {
@@ -149,14 +154,14 @@ test("an unsubscribed Strict Mode listener cannot wake its still-current owner",
     if (!first) throw new Error("Missing Strict Mode replay subscription");
     expect(first.active).toBe(false);
     expect(f.subscriptions[1]?.active).toBe(true);
-    await act(async () => f.runs[0]?.resolve(false));
+    await act(async () => f.runs[0]?.resolve("incomplete"));
     expect(f.result.current.status).toBe("waiting");
     await act(async () => f.emit({}, first.listener));
     expect(f.runs).toHaveLength(1);
     expect(f.result.current.status).toBe("waiting");
     await act(async () => f.emit());
     expect(f.runs).toHaveLength(2);
-    await act(async () => f.runs[1]?.resolve(true));
+    await act(async () => f.runs[1]?.resolve("complete"));
     expect(f.result.current.status).toBe("ready");
   } finally {
     await f.close();

@@ -67,7 +67,8 @@ async function expectAppRuntimeSettled() {
 }
 
 async function expectSingleYouContact(input: {
-  expectedLocalId?: string | undefined;
+  /** The local ids the one self row may carry. Any, when omitted. */
+  expectedLocalIds?: ReadonlyArray<string | null> | undefined;
   pane: HTMLElement;
   userId: string;
 }) {
@@ -109,9 +110,10 @@ async function expectSingleYouContact(input: {
       });
       return (
         selfButtons.length === 1 &&
-        (input.expectedLocalId === undefined ||
-          selfButtons[0]?.getAttribute("data-document-local-id") ===
-            input.expectedLocalId)
+        (input.expectedLocalIds === undefined ||
+          input.expectedLocalIds.includes(
+            selfButtons[0]?.getAttribute("data-document-local-id") ?? null,
+          ))
       );
     },
     "Explorer did not preserve the current identity's You contact.",
@@ -164,12 +166,14 @@ test.each([0, 40])(
       20_000,
     );
     await expectAppRuntimeSettled();
-    // Both panes derive the same deterministic self-contact local id from the
-    // shared signing fingerprint; the recovered pane adopts the primary's
-    // remote self-contact document onto that row instead of materializing a
-    // second row under the remote document id.
+    // One row for the one self-contact document. Both panes derive the same
+    // deterministic local id from the shared signing fingerprint, and the
+    // recovered pane adopts the primary's remote document onto a pending row
+    // with it. A restored device derives the Contacts folder's slot only once
+    // its keys arrive, so discovery can read the document first: the one row
+    // is then the document's own. Never a second row.
     await expectSingleYouContact({
-      expectedLocalId: primarySelfIdentity.localId,
+      expectedLocalIds: [primarySelfIdentity.localId, primarySelfDocumentId],
       pane: secondaryPane,
       userId: primaryUserId,
     });
@@ -271,7 +275,7 @@ test.each([0, 40])(
     await expectAppRuntimeSettled();
     await expectSingleYouContact({ pane: primaryPane, userId: primaryUserId });
     await expectSingleYouContact({
-      expectedLocalId: primarySelfIdentity.localId,
+      expectedLocalIds: [primarySelfIdentity.localId, primarySelfDocumentId],
       pane: secondaryPane,
       userId: primaryUserId,
     });
