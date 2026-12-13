@@ -243,25 +243,29 @@ test("bootstrapEngineLocalRootContainer and account binding persist round-trip i
   }
 });
 
-test("EngineDocumentIndexes stays indexing with remaining totalCount when batch cap is hit", async () => {
-  let batchCalls = 0;
+test("EngineDocumentIndexes yields in indexing at batch cap then resumes from cursor to ready", async () => {
+  const seenCursors: Array<string | undefined> = [];
+  const observedStates: Array<string> = [];
   const client = createEngineClient({
     async close() {},
     async execute(command) {
       if (command.method === "runIndexBackfillBatch") {
-        batchCalls += 1;
+        seenCursors.push(command.afterDocumentLocalId);
+        const batchNumber = seenCursors.length;
+        const remaining = Math.max(0, 10 - batchNumber * 2);
         return {
           kind: "indexBackfillBatch",
           result: {
-            done: false,
+            done: remaining === 0,
             failedDocuments: 0,
-            nextDocumentCursor: `cursor-${batchCalls}`,
+            nextDocumentCursor:
+              remaining === 0 ? null : `cursor-${batchNumber}`,
             processedContainers: 0,
             processedDocuments: 2,
             prunedContainerOrphans: 0,
             prunedDocumentOrphans: 0,
             remainingContainers: 0,
-            remainingDocuments: 10 - batchCalls * 2,
+            remainingDocuments: remaining,
           },
         };
       }
@@ -273,17 +277,32 @@ test("EngineDocumentIndexes stays indexing with remaining totalCount when batch 
   });
 
   const indexes = getOrCreateEngineDocumentIndexes(client, () => undefined, 2);
+  const unsubscribe = indexes.subscribe(() => {
+    const s = indexes.getSnapshot().search.state;
+    if (s.status === "indexing" || s.status === "ready") {
+      observedStates.push(`${s.status}:${s.indexedCount}/${s.totalCount}`);
+    }
+  });
   const release = indexes.retain();
   try {
     await waitFor(() => {
-      expect(batchCalls).toBe(2);
       expect(indexes.getSnapshot().search.state).toEqual({
-        indexedCount: 4,
-        status: "indexing",
+        indexedCount: 10,
+        status: "ready",
         totalCount: 10,
       });
     });
+    expect(seenCursors).toEqual([
+      undefined,
+      "cursor-1",
+      "cursor-2",
+      "cursor-3",
+      "cursor-4",
+    ]);
+    expect(observedStates).toContain("indexing:4/10");
+    expect(observedStates[observedStates.length - 1]).toBe("ready:10/10");
   } finally {
+    unsubscribe();
     release();
     await client.close();
   }

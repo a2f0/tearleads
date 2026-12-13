@@ -49,12 +49,46 @@ const lastObservedResultByClient = new WeakMap<
   ObservedWorkflowResult
 >();
 
+function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new Error("Remote engine workflow aborted."));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Remote engine workflow aborted."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 function enqueueClientWorkflow<T>(
   client: EngineClient,
   work: () => Promise<T>,
+  signal?: AbortSignal | undefined,
 ): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error("Remote engine workflow aborted."));
+  }
   const previous = clientWorkflowQueues.get(client) ?? Promise.resolve();
-  const next = previous.then(work, work);
+  const guardedWork = () => {
+    if (signal?.aborted) {
+      return Promise.reject(new Error("Remote engine workflow aborted."));
+    }
+    return work();
+  };
+  const next = previous.then(guardedWork, guardedWork);
   clientWorkflowQueues.set(
     client,
     next.then(
@@ -62,7 +96,9 @@ function enqueueClientWorkflow<T>(
       () => undefined,
     ),
   );
-  return next;
+  // If `signal` aborts while queued behind a slow head-of-line request, reject
+  // the caller promptly instead of blocking until the earlier request settles.
+  return raceWithAbort(next, signal);
 }
 
 function resolveImmediateOrBufferedResult<
@@ -244,47 +280,51 @@ async function runTypedRemoteWorkflow(
   claimToken: string | undefined,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<Readonly<Record<string, unknown>>> {
-  return enqueueClientWorkflow(client, async () => {
-    const result =
-      await dispatchAndAwaitWorkflowResult<EngineRemoteWorkflowResult>({
-        claimToken,
-        client,
-        command,
-        match: (wf, expectedId): wf is EngineRemoteWorkflowResult =>
-          wf.kind === kind &&
-          wf.operation === operation &&
-          (expectedId === null || wf.requestId === expectedId),
-        operationLabel: `${kind}:${operation}`,
-        signal: options?.signal,
-        timeoutMs: options?.timeoutMs,
-      });
+  return enqueueClientWorkflow(
+    client,
+    async () => {
+      const result =
+        await dispatchAndAwaitWorkflowResult<EngineRemoteWorkflowResult>({
+          claimToken,
+          client,
+          command,
+          match: (wf, expectedId): wf is EngineRemoteWorkflowResult =>
+            wf.kind === kind &&
+            wf.operation === operation &&
+            (expectedId === null || wf.requestId === expectedId),
+          operationLabel: `${kind}:${operation}`,
+          signal: options?.signal,
+          timeoutMs: options?.timeoutMs,
+        });
 
-    if (!result.ok) {
-      throw new EngineRemoteWorkflowError(result.error, {
-        errorCode: result.errorCode ?? null,
-        operation,
-        serverMayHaveCommitted: result.serverMayHaveCommitted ?? false,
-        status: result.status ?? null,
-      });
-    }
-
-    if (
-      result.sensitiveResultAvailable &&
-      result.requestId !== null &&
-      claimToken
-    ) {
-      const claimed = await client.dispatch({
-        claimToken,
-        method: "takeRemoteWorkflowResult",
-        workflowId: result.requestId,
-      });
-      if (claimed.kind === "remoteWorkflowResult" && claimed.result.found) {
-        return { ...result.data, ...claimed.result.data };
+      if (!result.ok) {
+        throw new EngineRemoteWorkflowError(result.error, {
+          errorCode: result.errorCode ?? null,
+          operation,
+          serverMayHaveCommitted: result.serverMayHaveCommitted ?? false,
+          status: result.status ?? null,
+        });
       }
-    }
 
-    return result.data;
-  });
+      if (
+        result.sensitiveResultAvailable &&
+        result.requestId !== null &&
+        claimToken
+      ) {
+        const claimed = await client.dispatch({
+          claimToken,
+          method: "takeRemoteWorkflowResult",
+          workflowId: result.requestId,
+        });
+        if (claimed.kind === "remoteWorkflowResult" && claimed.result.found) {
+          return { ...result.data, ...claimed.result.data };
+        }
+      }
+
+      return result.data;
+    },
+    options?.signal,
+  );
 }
 
 export function runEngineRemoteAuthWorkflow(
@@ -342,23 +382,27 @@ export function runEngineSyncPullDocumentPage(
   frontier: EngineWasmPullDocumentPageInput,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<EngineWasmDocumentPullResponse> {
-  return enqueueClientWorkflow(client, async () => {
-    const result =
-      await dispatchAndAwaitWorkflowResult<DocumentPullPageWorkflowResult>({
-        client,
-        command: { frontier, method: "syncPullDocumentPage" },
-        match: (wf, expectedId): wf is DocumentPullPageWorkflowResult =>
-          wf.kind === "documentPullPage" &&
-          (expectedId === null || wf.requestId === expectedId),
-        operationLabel: "syncPullDocumentPage",
-        signal: options?.signal,
-        timeoutMs: options?.timeoutMs,
-      });
-    if (!result.ok) {
-      throw new EngineRemoteWorkflowError(result.error, {
-        operation: "syncPullDocumentPage",
-      });
-    }
-    return result.response;
-  });
+  return enqueueClientWorkflow(
+    client,
+    async () => {
+      const result =
+        await dispatchAndAwaitWorkflowResult<DocumentPullPageWorkflowResult>({
+          client,
+          command: { frontier, method: "syncPullDocumentPage" },
+          match: (wf, expectedId): wf is DocumentPullPageWorkflowResult =>
+            wf.kind === "documentPullPage" &&
+            (expectedId === null || wf.requestId === expectedId),
+          operationLabel: "syncPullDocumentPage",
+          signal: options?.signal,
+          timeoutMs: options?.timeoutMs,
+        });
+      if (!result.ok) {
+        throw new EngineRemoteWorkflowError(result.error, {
+          operation: "syncPullDocumentPage",
+        });
+      }
+      return result.response;
+    },
+    options?.signal,
+  );
 }

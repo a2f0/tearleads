@@ -174,24 +174,29 @@ export async function logoutRemoteViaEngine(
   client: EngineClient,
   tearleads: Tearleads,
   onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
+  timeoutMs = 5_000,
 ): Promise<boolean> {
   const signingFingerprint = tearleads.identity.signingFingerprint;
   let stillActive = true;
   const current = () =>
     stillActive && tearleads.identity.signingFingerprint === signingFingerprint;
   let remoteSucceeded = false;
+  // Bound wall-clock logout wait *before* entering the per-client workflow
+  // queue so a slow or hung head-of-line request (30s default timeout) never
+  // traps the user signed in locally.
+  const controller = new AbortController();
+  const wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Bound remote logout revoke so a slow or hung network never traps the
-    // user signed in locally for the default 30s workflow timeout.
     await runEngineRemoteAuthWorkflow(
       client,
       { operation: "logout" },
-      { timeoutMs: 5_000 },
+      { signal: controller.signal, timeoutMs },
     );
     remoteSucceeded = true;
   } catch {
     remoteSucceeded = false;
   } finally {
+    clearTimeout(wallClockTimer);
     tearleads.session.logout();
     if (onAfterLocalLogout && current()) {
       await onAfterLocalLogout(current);
@@ -218,6 +223,8 @@ export async function registerViaEngine(
     readonly rosterProfileNickname?: string | undefined;
   },
 ): Promise<EngineRegisterOutcome> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
   if (!rootKeys) {
     return null;
@@ -242,6 +249,10 @@ export async function registerViaEngine(
       slotNamespace: spec.slotNamespace,
     })),
   });
+
+  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+    return null;
+  }
 
   const outcome = readNonEmptyString(readRecordField(data, "outcome"));
   if (outcome === "legal_terms_outdated") {
@@ -276,12 +287,14 @@ export async function registerViaEngine(
     pendingInitialSignIn: true,
     userId,
   });
-  await recordEngineIdentityAccountBinding(
-    client,
-    apiBaseUrl,
-    tearleads,
-    userId,
-  ).catch(() => undefined);
+  if (tearleads.identity.snapshot === identitySnapshot) {
+    await recordEngineIdentityAccountBinding(
+      client,
+      apiBaseUrl,
+      tearleads,
+      userId,
+    ).catch(() => undefined);
+  }
   return { challenge: loginChallenge };
 }
 

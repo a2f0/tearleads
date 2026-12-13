@@ -82,13 +82,28 @@ export async function setEngineOrgSyncPause(
       };
     }
     notifyEngineOrgSyncPauses(client);
+    const cachedList = cachedMembershipsByClient.get(client);
+    const cached = cachedList?.find(
+      (entry) => entry.organizationId === response.organizationId,
+    );
+    const membership: OrganizationMembership = cached
+      ? { ...cached, syncPaused: response.paused }
+      : {
+          isPersonalOrganizationOwner: false,
+          leaveRequestedAt: null,
+          organizationId: response.organizationId,
+          syncPaused: response.paused,
+        };
+    if (cachedList && cached) {
+      cachedMembershipsByClient.set(
+        client,
+        cachedList.map((entry) =>
+          entry.organizationId === response.organizationId ? membership : entry,
+        ),
+      );
+    }
     return {
-      membership: {
-        isPersonalOrganizationOwner: false,
-        leaveRequestedAt: null,
-        organizationId: response.organizationId,
-        syncPaused: response.paused,
-      },
+      membership,
       status: "updated",
     };
   } catch (error: unknown) {

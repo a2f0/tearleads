@@ -6,9 +6,9 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   type Dispatch,
-  type SetStateAction,
   useCallback,
   useEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -60,24 +60,69 @@ function leaveErrorMessage(
     : result.message || SHARED_WITH_ME_LABELS.leaveRequestFailed;
 }
 
+interface MembershipViewState {
+  readonly loadError: string | null;
+  readonly memberships: ReadonlyMap<string, OrganizationMembership> | null;
+}
+
+type MembershipViewEvent =
+  | {
+      readonly cached: ReadonlyArray<OrganizationMembership> | null;
+      readonly type: "scope-reset";
+    }
+  | {
+      readonly list: ReadonlyArray<OrganizationMembership>;
+      readonly type: "loaded";
+    }
+  | { readonly message: string; readonly type: "failed" }
+  | { readonly type: "offline" }
+  | { readonly membership: OrganizationMembership; readonly type: "updated" };
+
+const INITIAL_MEMBERSHIP_VIEW: MembershipViewState = {
+  loadError: null,
+  memberships: null,
+};
+
+function transitionMembershipView(
+  state: MembershipViewState,
+  event: MembershipViewEvent,
+): MembershipViewState {
+  switch (event.type) {
+    case "scope-reset":
+      return {
+        loadError: null,
+        memberships: event.cached ? byOrganizationId(event.cached) : null,
+      };
+    case "loaded":
+      return {
+        loadError: null,
+        memberships: byOrganizationId(event.list),
+      };
+    case "failed":
+      return { ...state, loadError: event.message };
+    case "offline":
+      return state.memberships !== null
+        ? state
+        : { ...state, memberships: new Map() };
+    case "updated":
+      return {
+        ...state,
+        memberships: new Map(state.memberships).set(
+          event.membership.organizationId,
+          event.membership,
+        ),
+      };
+  }
+}
+
 function useEngineMembershipEffect(input: {
   readonly canReachServer: boolean;
+  readonly dispatch: Dispatch<MembershipViewEvent>;
   readonly engineClient: EngineClient | null;
   readonly logError: (message: string, error: unknown) => void;
   readonly scopeKey: unknown;
-  readonly setLoadError: (error: string | null) => void;
-  readonly setMemberships: Dispatch<
-    SetStateAction<ReadonlyMap<string, OrganizationMembership> | null>
-  >;
 }): void {
-  const {
-    canReachServer,
-    engineClient,
-    logError,
-    scopeKey,
-    setLoadError,
-    setMemberships,
-  } = input;
+  const { canReachServer, dispatch, engineClient, logError, scopeKey } = input;
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
   useEffect(() => {
@@ -86,36 +131,34 @@ function useEngineMembershipEffect(input: {
     const unsubscribeMemberships = subscribeEngineUserOrganizations(
       engineClient,
       (list) => {
-        if (active) {
-          setMemberships(byOrganizationId(list));
-          setLoadError(null);
-        }
+        if (active) dispatch({ list, type: "loaded" });
       },
     );
     if (!canReachServer) {
       // Offline with no prior memberships fetched yet: publish an empty map
       // rather than leaving offline UI waiting on `null`, while preserving any
       // memberships already loaded for this scope.
-      setMemberships((current) => current ?? new Map());
+      dispatch({ type: "offline" });
       return () => {
         active = false;
         unsubscribeMemberships();
       };
     }
     const runRefresh = () => {
-      void refreshEngineUserOrganizations(engineClient)
-        .then(() => {
-          if (active) setLoadError(null);
-        })
-        .catch((error: unknown) => {
+      void refreshEngineUserOrganizations(engineClient).catch(
+        (error: unknown) => {
           logErrorRef.current(
             "SharedWithMe: failed to load organization memberships from engine.",
             error,
           );
           if (active) {
-            setLoadError(SHARED_WITH_ME_LABELS.loadMembershipsFailed);
+            dispatch({
+              message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
+              type: "failed",
+            });
           }
-        });
+        },
+      );
     };
     // Coalesce `org-manager` slice invalidations (including remote membership
     // hints) before fetching `listUserOrganizations` so bursts of local
@@ -135,7 +178,7 @@ function useEngineMembershipEffect(input: {
       unsubscribeMemberships();
       unsubscribeSlice();
     };
-  }, [canReachServer, engineClient, scopeKey, setLoadError, setMemberships]);
+  }, [canReachServer, dispatch, engineClient, scopeKey]);
 }
 
 /** The paused set on this device and the memberships the server reports. */
@@ -149,31 +192,28 @@ function useMembershipState() {
     runtime.auth.isAuthenticated &&
     runtime.state.online;
   const pausedOrganizationIds = usePausedOrganizationIds();
-  const [memberships, setMemberships] = useState<ReadonlyMap<
-    string,
-    OrganizationMembership
-  > | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [view, dispatch] = useReducer(
+    transitionMembershipView,
+    INITIAL_MEMBERSHIP_VIEW,
+  );
 
   // Reset memberships only when the identity scope or active engine client
   // changes; transient offline transitions preserve cached memberships.
   useEffect(() => {
-    setLoadError(null);
-    if (engineClient) {
-      const cached = getCachedEngineUserOrganizations(engineClient);
-      setMemberships(cached ? byOrganizationId(cached) : null);
-      return;
-    }
-    setMemberships(null);
+    dispatch({
+      cached: engineClient
+        ? getCachedEngineUserOrganizations(engineClient)
+        : null,
+      type: "scope-reset",
+    });
   }, [engineClient, scopeKey]);
 
   useEngineMembershipEffect({
     canReachServer,
+    dispatch,
     engineClient,
     logError: runtime.util.logError,
     scopeKey,
-    setLoadError,
-    setMemberships,
   });
 
   useEffect(() => {
@@ -184,7 +224,7 @@ function useMembershipState() {
     // on another device, replaces the list shown here.
     const unsubscribeMemberships = membershipConduit.subscribeToMemberships(
       (list) => {
-        if (active) setMemberships(byOrganizationId(list));
+        if (active) dispatch({ list, type: "loaded" });
       },
     );
     void membershipConduit.refresh();
@@ -195,12 +235,12 @@ function useMembershipState() {
   }, [engineClient, scopeKey, tearleads]);
 
   return {
+    dispatch,
     engineClient,
-    loadError,
-    memberships,
+    loadError: view.loadError,
+    memberships: view.memberships,
     pausedOrganizationIds,
     scopeKey,
-    setMemberships,
     tearleads,
   };
 }
@@ -263,12 +303,12 @@ function useScopedChange(scopeKey: unknown) {
  */
 export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const {
+    dispatch,
     engineClient,
     loadError,
     memberships,
     pausedOrganizationIds,
     scopeKey,
-    setMemberships,
     tearleads,
   } = useMembershipState();
   const { changingOrganizationId, error, runChange } =
@@ -304,13 +344,11 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
               requested,
             );
         if (result.status === "updated" && isCurrent()) {
-          setMemberships((current) =>
-            new Map(current).set(organizationId, result.membership),
-          );
+          dispatch({ membership: result.membership, type: "updated" });
         }
         return leaveErrorMessage(result);
       }),
-    [engineClient, runChange, setMemberships, tearleads],
+    [dispatch, engineClient, runChange, tearleads],
   );
 
   return {

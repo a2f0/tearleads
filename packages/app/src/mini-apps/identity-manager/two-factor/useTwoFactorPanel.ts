@@ -71,6 +71,7 @@ function buildTwoFactorPanelActions(input: {
   return {
     beginSetup: () =>
       run("setup", async () => {
+        setupChallengeRef.current = "";
         if (engineClient) {
           const res = await beginEngineTwoFactorSetup(engineClient, tearleads);
           setupChallengeRef.current = res.setupChallenge;
@@ -150,6 +151,7 @@ export function useTwoFactorPanel() {
   }, [engineClient, tearleads]);
 
   useEffect(() => {
+    setupChallengeRef.current = "";
     void load();
   }, [load]);
 

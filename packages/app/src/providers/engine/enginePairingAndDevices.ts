@@ -144,6 +144,8 @@ export async function finishEngineDevicePairing(
   signingFingerprint: string,
   options?: FinishDevicePairingOptions | undefined,
 ): Promise<FinishDevicePairingOutcome> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   const claimToken = generateEngineClaimToken();
   const twoFactor = mapSessionTwoFactorInput(options?.twoFactor);
   let data: Readonly<Record<string, unknown>>;
@@ -157,6 +159,12 @@ export async function finishEngineDevicePairing(
     });
   } catch (error: unknown) {
     translateEngineAuthError(error);
+  }
+  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+    return {
+      reason: "Identity changed before device pairing completed.",
+      status: "unavailable",
+    };
   }
   const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
   const userId = readNonEmptyString(readRecordField(data, "userId"));
@@ -293,6 +301,8 @@ export async function recoverEngineWithSeedPhrase(
   seedPhrase: string,
   options?: RecoverWithSeedPhraseOptions | undefined,
 ): Promise<RecoverWithSeedPhraseOutcome> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   const claimToken = generateEngineClaimToken();
   const twoFactor = mapSessionTwoFactorInput(options?.twoFactor);
   const mappedDescriptor = mapDeviceDescriptorInput(options?.descriptor);
@@ -312,6 +322,12 @@ export async function recoverEngineWithSeedPhrase(
     });
   } catch (error: unknown) {
     translateEngineAuthError(error);
+  }
+  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+    return {
+      reason: "Identity changed before seed-phrase recovery completed.",
+      status: "unavailable",
+    };
   }
   if (readRecordField(data, "status") === "invalid_seed_phrase") {
     return { status: "invalid_seed_phrase" };

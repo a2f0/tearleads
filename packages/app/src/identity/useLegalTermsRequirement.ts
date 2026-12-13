@@ -56,6 +56,8 @@ export function useLegalTermsRequirement(
     recovered,
     signingFingerprint,
   });
+  const apiBaseUrl = hostConfig?.apiBaseUrl ?? "";
+  const canLookupBinding = engineClient === null || apiBaseUrl.length > 0;
   const lookupFingerprint =
     requirement === "checking" &&
     !(
@@ -64,7 +66,8 @@ export function useLegalTermsRequirement(
     ) &&
     userId === null &&
     containerId !== null &&
-    vaultReady
+    vaultReady &&
+    canLookupBinding
       ? signingFingerprint
       : null;
 
@@ -79,11 +82,7 @@ export function useLegalTermsRequirement(
     const request = Symbol(lookupFingerprint);
     send({ fingerprint: lookupFingerprint, request, type: "check-started" });
     const lookup = engineClient
-      ? readEngineBoundUserId(
-          engineClient,
-          hostConfig?.apiBaseUrl ?? "",
-          lookupFingerprint,
-        )
+      ? readEngineBoundUserId(engineClient, apiBaseUrl, lookupFingerprint)
       : tearleads.session.boundUserId();
     void lookup
       .then(
@@ -91,7 +90,7 @@ export function useLegalTermsRequirement(
         () => false,
       )
       .then((bound) => send({ bound, request, type: "check-settled" }));
-  }, [engineClient, hostConfig?.apiBaseUrl, lookupFingerprint, tearleads]);
+  }, [apiBaseUrl, engineClient, lookupFingerprint, tearleads]);
 
   return requirement;
 }

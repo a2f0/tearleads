@@ -8,6 +8,7 @@ import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
 const BACKFILL_BATCH_LIMIT = 32;
 const MAX_BACKFILL_BATCHES = 512;
+const BACKFILL_CONTINUATION_DELAY_MS = 20;
 
 const INITIAL_INDEX_SNAPSHOT: DocumentIndexSnapshot = {
   revision: 0,
@@ -26,6 +27,9 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
   private passState: BackfillPassState = { status: "idle" };
+  private continuationTimer: ReturnType<typeof setTimeout> | null = null;
+  private resumeCursor: string | undefined;
+  private resumeProcessedTotal = 0;
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
     search: INITIAL_INDEX_SNAPSHOT,
@@ -57,6 +61,9 @@ class EngineDocumentIndexes implements DocumentIndexes {
       released = true;
       this.retainCount = Math.max(0, this.retainCount - 1);
       if (this.retainCount === 0) {
+        this.clearContinuationTimer();
+        this.resumeCursor = undefined;
+        this.resumeProcessedTotal = 0;
         this.passState = { status: "idle" };
       }
     };
@@ -64,8 +71,18 @@ class EngineDocumentIndexes implements DocumentIndexes {
 
   readonly requestRefresh = (): void => {
     if (this.retainCount === 0) return;
+    this.clearContinuationTimer();
+    this.resumeCursor = undefined;
+    this.resumeProcessedTotal = 0;
     this.scheduleRun();
   };
+
+  private clearContinuationTimer(): void {
+    if (this.continuationTimer !== null) {
+      clearTimeout(this.continuationTimer);
+      this.continuationTimer = null;
+    }
+  }
 
   private publish(next: DocumentIndexSnapshot): void {
     this.snapshot = { calendar: next, search: next };
@@ -144,22 +161,36 @@ class EngineDocumentIndexes implements DocumentIndexes {
   }
 
   private async runBackfillBatches(token: symbol): Promise<void> {
-    let processedTotal = 0;
-    let cursor: string | undefined;
+    let processedTotal = this.resumeProcessedTotal;
+    let cursor = this.resumeCursor;
     for (let batch = 0; batch < this.maxBatches; batch += 1) {
       const step = await this.runOneBackfillBatch(
         token,
         cursor,
         processedTotal,
       );
-      if (step.done) return;
+      if (step.done) {
+        this.resumeCursor = undefined;
+        this.resumeProcessedTotal = 0;
+        return;
+      }
       processedTotal = step.processedTotal;
       cursor = step.nextCursor;
     }
-    // Batch cap exhausted while work remains: keep the `"indexing"` snapshot
-    // (with its accurate remaining `totalCount`) instead of falsely reporting
-    // `"ready"`, so callers see the true backlog and subsequent refreshes
-    // continue from remaining unindexed records.
+    // Batch slice cap reached while work remains: keep `"indexing"`, preserve
+    // the cursor/count, and yield before scheduling the next continuation slice
+    // so large backlogs finish without starving the event loop or sticking.
+    if (!this.isPassCancelled(token)) {
+      this.resumeCursor = cursor;
+      this.resumeProcessedTotal = processedTotal;
+      this.clearContinuationTimer();
+      this.continuationTimer = setTimeout(() => {
+        this.continuationTimer = null;
+        if (this.retainCount > 0) {
+          this.scheduleRun();
+        }
+      }, BACKFILL_CONTINUATION_DELAY_MS);
+    }
   }
 
   private async runBackfillPass(token: symbol): Promise<void> {
