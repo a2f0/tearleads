@@ -400,7 +400,8 @@ export class Tearleads {
     this.database.subscribe(syncScopeAndKeys);
     this.identity.subscribe(syncScopeAndKeys);
     // The device key signs only in the session it opened: sign-out, a
-    // session the host restored, and another identity each drop it.
+    // session the host restored, and another identity each drop it. (An
+    // install with no root signing key gets it back for a restored session.)
     session.subscribe(() => this.keepDeviceKeyForSession(session));
     sessionLifetime(session).onBoundary = () => this.rotateDomainScope();
     this.thumbnails.databaseChanged(this.thumbnailDatabaseKey());

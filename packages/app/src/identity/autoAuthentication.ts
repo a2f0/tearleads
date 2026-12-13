@@ -1,0 +1,206 @@
+import {
+  AUTO_PROVISIONING_IDLE,
+  type AutoProvisioningStep,
+} from "./autoProvisioningStatus";
+import { autoRegisterFailureMessage } from "./registrationRecoveryError";
+
+/**
+ * What the autopilot runs for the current identity, when it can run anything:
+ *
+ * - `register`: registers the identity, or signs a key this device already
+ *   binds to an account back in. It needs the root signing key, system
+ *   bootstrap, and whatever a new account's registration asks the person for.
+ * - `initial-sign-in`: finishes the first sign-in of an account a registration
+ *   committed before a reload.
+ * - `device-sign-in`: signs in an install that holds no root signing key, as
+ *   a paired device does not (see {@link holdsDeviceKeyOnly}).
+ */
+export type AutoAuthentication =
+  | "register"
+  | "initial-sign-in"
+  | "device-sign-in";
+
+/** The identity an install holds: its fingerprint, and its root key if any. */
+interface InstallIdentity {
+  readonly signingFingerprint: string | null;
+  readonly signingKeyPair: object | null;
+}
+
+/**
+ * Whether this install holds an identity without its root signing key. A
+ * device that was paired, or recovered with the recovery phrase, keeps its
+ * account's public root keys, its own device key and the user encryption
+ * keys, so it can never register and signs in with its device key or not at
+ * all: the SDK refuses rather than fall back to a root key.
+ */
+export function holdsDeviceKeyOnly(identity: InstallIdentity): boolean {
+  return (
+    identity.signingFingerprint !== null && identity.signingKeyPair === null
+  );
+}
+
+export interface AutoAuthenticationInput extends InstallIdentity {
+  /** The identity, root container and database a registration needs are in. */
+  readonly canRegisterCurrentIdentity: boolean;
+  /**
+   * Pairing and recovery adopt the identity before they commit the session
+   * they signed in with, so a sign-in started in between would race theirs.
+   */
+  readonly identityTransitionInFlight: boolean;
+  readonly isAuthenticated: boolean;
+  /** The root container and the local database are both in place. */
+  readonly localStoreReady: boolean;
+  readonly pendingInitialSignIn: boolean;
+  readonly userId: string | null;
+}
+
+/**
+ * A session that names a user and is signed out was signed out on purpose (or
+ * awaits its first sign-in), so only a session naming no user, the state a
+ * reload leaves when no stored session survived it, signs a paired install
+ * back in.
+ */
+export function resolveAutoAuthentication(
+  input: AutoAuthenticationInput,
+): AutoAuthentication | null {
+  if (input.canRegisterCurrentIdentity) return "register";
+  if (input.isAuthenticated || !input.localStoreReady) return null;
+  if (input.signingKeyPair !== null) {
+    return input.pendingInitialSignIn && input.userId !== null
+      ? "initial-sign-in"
+      : null;
+  }
+  return holdsDeviceKeyOnly(input) &&
+    !input.identityTransitionInFlight &&
+    input.userId === null
+    ? "device-sign-in"
+    : null;
+}
+
+export const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =
+  "Automatic sign-in did not finish. Log in to continue.";
+
+export const DEVICE_REMOVED_MESSAGE =
+  "This device was removed from the account. Pair it again from a signed-in device, or restore your recovery key in Identity Manager.";
+
+/** What a paired install that cannot sign in with its device key can do. */
+export const DEVICE_KEY_RECOVERY_HINT =
+  "If it keeps failing, pair this device again from a signed-in device, or restore your recovery key in Identity Manager.";
+
+const DEVICE_SIGN_IN_OFFLINE_MESSAGE =
+  "Automatic sign-in did not finish: no network connection. Log in once this device is back online.";
+
+const DEVICE_SIGN_IN_FAILED_MESSAGE = `${AUTO_SIGN_IN_INCOMPLETE_MESSAGE} ${DEVICE_KEY_RECOVERY_HINT}`;
+
+/**
+ * Why a paired install's sign-in failed, with what the person can do about
+ * it. Read once the attempt has settled, so a connection lost during it shows.
+ */
+export function deviceSignInFailureMessage(state: {
+  readonly deviceRemoved: boolean;
+  readonly online: boolean;
+}): string {
+  if (state.deviceRemoved) return DEVICE_REMOVED_MESSAGE;
+  return state.online
+    ? DEVICE_SIGN_IN_FAILED_MESSAGE
+    : DEVICE_SIGN_IN_OFFLINE_MESSAGE;
+}
+
+export interface AutoAuthenticationState {
+  readonly accountName: string | undefined;
+  /** What the autopilot can run now; null once nothing is left to run. */
+  readonly authentication: AutoAuthentication | null;
+  /** Why a device sign-in that just failed did. */
+  readonly describeDeviceSignInFailure: () => string;
+  readonly login: () => Promise<boolean>;
+  readonly registerCurrentIdentity: (options?: {
+    readonly accountName?: string | undefined;
+  }) => Promise<boolean>;
+  /** A key recovered from its passphrase only signs in. */
+  readonly recovered: boolean;
+}
+
+/** Whether what the autopilot can run now, if anything, is a login alone. */
+function signsInOnly(state: AutoAuthenticationState): boolean {
+  return (
+    state.recovered ||
+    state.authentication === "initial-sign-in" ||
+    state.authentication === "device-sign-in"
+  );
+}
+
+/** Why a login that was refused, rather than one that threw, was. */
+function refusedSignInMessage(
+  state: AutoAuthenticationState,
+  started: AutoAuthentication | null,
+): string {
+  return started === "device-sign-in" ||
+    state.authentication === "device-sign-in"
+    ? state.describeDeviceSignInFailure()
+    : AUTO_SIGN_IN_INCOMPLETE_MESSAGE;
+}
+
+/**
+ * One autopilot run. System bootstrap is a hard precondition of registering:
+ * only register once the system containers and self contact are in place. A
+ * paired install's system containers derive from the user encryption keys its
+ * sign-in yields, so its sign-in cannot wait for them.
+ */
+export function runAutoAuthentication(input: {
+  readonly currentRef: { readonly current: AutoAuthenticationState };
+  readonly ensureBootstrapped: () => Promise<{ readonly completed: boolean }>;
+  readonly logError: (message: string, error: unknown) => void;
+}): Promise<AutoProvisioningStep> {
+  const { currentRef, ensureBootstrapped, logError } = input;
+  const started = currentRef.current.authentication;
+  const startedSignInOnly = signsInOnly(currentRef.current);
+  const bootstrapped =
+    started === "device-sign-in"
+      ? Promise.resolve({ completed: true })
+      : ensureBootstrapped();
+  return bootstrapped
+    .then((result) => {
+      // ensureBootstrapped never rejects, so a failed/incomplete run resolves
+      // with completed: false — skip registration and let a later
+      // status/input change re-arm the autopilot to retry bootstrap (and then
+      // register).
+      if (!result.completed || currentRef.current.authentication === null) {
+        return null;
+      }
+      // A run that skipped bootstrap only ever signs in.
+      if (started === "device-sign-in") {
+        return currentRef.current.authentication === started
+          ? currentRef.current.login()
+          : null;
+      }
+
+      return signsInOnly(currentRef.current)
+        ? currentRef.current.login()
+        : currentRef.current.registerCurrentIdentity({
+            accountName: currentRef.current.accountName,
+          });
+    })
+    .then(
+      // null: bootstrap did not complete and a later change re-arms the
+      // autopilot, so the run is not a failure. false: the login refused or
+      // the identity changed underneath; signed-out surfaces offer manual
+      // login.
+      (registered): AutoProvisioningStep =>
+        registered === false
+          ? {
+              message: refusedSignInMessage(currentRef.current, started),
+              status: "failed",
+            }
+          : AUTO_PROVISIONING_IDLE,
+      (error: unknown): AutoProvisioningStep => {
+        // Logged and kept, so signed-out surfaces show the reason beside
+        // the manual Login fallback.
+        const message =
+          startedSignInOnly || signsInOnly(currentRef.current)
+            ? AUTO_SIGN_IN_INCOMPLETE_MESSAGE
+            : autoRegisterFailureMessage(error);
+        logError(message, error);
+        return { message, status: "failed" };
+      },
+    );
+}

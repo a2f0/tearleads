@@ -3,6 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as IdentityProvider from "../identity/IdentityProvider";
+import type { LocalIdentitySummary } from "../identity/localIdentityRegistry";
 import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
 import * as LogProvider from "../logging/LogProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -76,6 +77,7 @@ test("a persisted session cannot bind to an identity switched before React clean
       status: "idle",
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
+      localIdentities: [] as readonly LocalIdentitySummary[],
       signingFingerprint: "old-fingerprint",
       signingKeyPair: {},
     } as ReturnType<typeof IdentityProvider.useIdentity>),
