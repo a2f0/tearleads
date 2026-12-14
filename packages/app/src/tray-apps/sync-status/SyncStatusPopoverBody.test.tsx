@@ -31,6 +31,7 @@ function renderBody(
     <SyncStatusPopoverBody
       canSync
       downloads={{ failed: 0, firstError: null, pending: 0, status: "read" }}
+      online
       sync={SYNCED}
       uploadingFileCount={0}
       {...handlers}
@@ -148,6 +149,7 @@ test("View downloads stays mounted and header avoids All changes synced while do
       onClose={() => {}}
       onOpenView={() => {}}
       onSyncNow={() => {}}
+      online
       sync={SYNCED}
       uploadingFileCount={0}
     />,
@@ -161,4 +163,27 @@ test("View downloads stays mounted and header avoids All changes synced while do
     "View sync lanes",
   ]);
   expect(detailCount()).toBe(3);
+});
+
+test("pending downloads distinguish online-unavailable from offline in the popover header", () => {
+  const pendingDownloads = {
+    failed: 0,
+    firstError: null,
+    pending: 3,
+    status: "read",
+  } as const;
+  const signedOutOnline = renderBody({
+    canSync: false,
+    downloads: pendingDownloads,
+    online: true,
+  });
+  expect(signedOutOnline.view.getByText("Downloads waiting")).toBeTruthy();
+  cleanup();
+
+  const offline = renderBody({
+    canSync: false,
+    downloads: pendingDownloads,
+    online: false,
+  });
+  expect(offline.view.getByText("Downloads waiting (offline)")).toBeTruthy();
 });

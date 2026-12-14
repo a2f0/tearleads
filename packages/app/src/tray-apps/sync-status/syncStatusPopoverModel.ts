@@ -2,10 +2,11 @@ import type {
   DownloadQueueSummary,
   SyncLaneSummary,
 } from "./syncActivityModel";
-import type {
-  BillingBlockScope,
-  SyncStatus,
-  SyncUnavailableReason,
+import {
+  type BillingBlockScope,
+  describeSyncHold,
+  type SyncStatus,
+  type SyncUnavailableReason,
 } from "./syncStatusModel";
 
 const DETAIL_LABELS = {
@@ -38,8 +39,6 @@ const POPOVER_TITLE_LABELS = {
   unableToCheckDownloads: "Unable to check downloads",
   uploadingFiles: "Uploading files…",
   uploadsWaiting: "Uploads waiting",
-  offlineSuffix: " (offline)",
-  syncPausedSuffix: " (sync is paused for an organization)",
 } as const;
 
 // What the user can do when this device's data cannot be read at all; until
@@ -68,22 +67,6 @@ interface SyncStatusPopoverTitleInput {
   readonly uploadingFileCount: number;
 }
 
-function describePopoverHold(
-  online: boolean,
-  pausedOrganizationCount: number,
-): string {
-  if (!online) return POPOVER_TITLE_LABELS.offlineSuffix;
-  return pausedOrganizationCount > 0
-    ? POPOVER_TITLE_LABELS.syncPausedSuffix
-    : "";
-}
-
-function describePopoverPause(pausedOrganizationCount: number): string {
-  return pausedOrganizationCount > 0
-    ? POPOVER_TITLE_LABELS.syncPausedSuffix
-    : "";
-}
-
 function describePendingDownloadsTitle(
   input: SyncStatusPopoverTitleInput,
   downloads: Extract<DownloadQueueSummary, { readonly status: "read" }>,
@@ -92,6 +75,9 @@ function describePendingDownloadsTitle(
   if (downloads.failed > 0 && input.lanes.running === 0) {
     return `${counted(downloads.failed, DETAIL_LABELS.downloadFailed)}${holdSuffix}`;
   }
+  // Newly discovered stubs land in SQLite briefly before the next pull lane
+  // starts; while online with no paused orgs, read as actively downloading
+  // rather than flickering between "Downloads waiting" and "Downloading updates…".
   const activelyDownloading =
     input.online &&
     input.canSync &&
@@ -99,7 +85,11 @@ function describePendingDownloadsTitle(
       input.status === "syncing" ||
       input.pausedOrganizationCount === 0);
   if (activelyDownloading) {
-    return `${POPOVER_TITLE_LABELS.downloadingUpdates}${describePopoverPause(input.pausedOrganizationCount)}`;
+    const pauseSuffix = describeSyncHold({
+      online: true,
+      syncPaused: input.pausedOrganizationCount > 0,
+    });
+    return `${POPOVER_TITLE_LABELS.downloadingUpdates}${pauseSuffix}`;
   }
   return `${POPOVER_TITLE_LABELS.downloadsWaiting}${holdSuffix}`;
 }
@@ -109,7 +99,11 @@ function describeUploadsTitle(
   holdSuffix: string,
 ): string {
   if (input.online && input.canSync) {
-    return `${POPOVER_TITLE_LABELS.uploadingFiles}${describePopoverPause(input.pausedOrganizationCount)}`;
+    const pauseSuffix = describeSyncHold({
+      online: true,
+      syncPaused: input.pausedOrganizationCount > 0,
+    });
+    return `${POPOVER_TITLE_LABELS.uploadingFiles}${pauseSuffix}`;
   }
   return `${POPOVER_TITLE_LABELS.uploadsWaiting}${holdSuffix}`;
 }
@@ -132,10 +126,10 @@ export function describeSyncStatusPopoverTitle(
   if (input.downloads.status === "unreadable") {
     return POPOVER_TITLE_LABELS.unableToCheckDownloads;
   }
-  const holdSuffix = describePopoverHold(
-    input.online,
-    input.pausedOrganizationCount,
-  );
+  const holdSuffix = describeSyncHold({
+    online: input.online,
+    syncPaused: input.pausedOrganizationCount > 0,
+  });
   if (input.downloads.status === "read" && input.downloads.pending > 0) {
     return describePendingDownloadsTitle(input, input.downloads, holdSuffix);
   }

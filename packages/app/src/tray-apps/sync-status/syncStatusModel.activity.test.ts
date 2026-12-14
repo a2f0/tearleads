@@ -160,7 +160,7 @@ test("a failed upload is left to the write queue, not counted as a failed lane",
   ).toEqual({ failed: 0, firstError: null, running: 0 });
 });
 
-test("offline hides lane failures and activity from the status and the popover", () => {
+test("offline hides lane failures and activity while keeping Explorer links steady", () => {
   const lanes = { failed: 2, firstError: "Sync failed (500)", running: 1 };
   const holds = {
     dbReady: true,
@@ -176,13 +176,18 @@ test("offline hides lane failures and activity from the status and the popover",
     writesPaused: false,
   });
   // Offline, sync tasks fail or wait as a matter of course, so the popover
-  // gets the same empty summary the status line reads.
-  expect(selectSyncHolds({ ...holds, online: false })).toEqual({
+  // gets the same empty summary the status line reads while local Explorer
+  // views remain reachable.
+  const offlineHolds = selectSyncHolds({ ...holds, online: false });
+  expect(offlineHolds).toEqual({
     lanes: NO_LANES,
     laneActive: false,
     pausedOrganizationCount: 0,
     writesPaused: false,
   });
+  expect(detailsOf({ lanes: offlineHolds.lanes })).toContain(
+    "Sync tasks: idle",
+  );
   expect(
     listSyncStatusActions({
       unavailableReason: null,

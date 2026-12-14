@@ -62,7 +62,7 @@ export function SyncStatusPopoverBody({
   onClose,
   onOpenView,
   onSyncNow,
-  online = canSync,
+  online,
   sync,
   uploadingFileCount,
 }: {
@@ -73,7 +73,7 @@ export function SyncStatusPopoverBody({
   onOpenView: (request: SyncStatusViewRequest) => void;
   onSyncNow: () => void;
   /** Whether the runtime currently reports network connectivity. */
-  online?: boolean | undefined;
+  online: boolean;
   sync: SyncStatusResult;
   uploadingFileCount: number;
 }) {
