@@ -1,3 +1,4 @@
+import { evictCachedDatabasePages } from "@tearleads/sqlite-worker/runtime";
 import type { DatabasePersistenceMode } from "@tearleads/sqlite-worker/types";
 import { DEFAULT_RUST_COMMAND_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
 import { defaultRustLockName } from "./coLocatedRustCrossTab";
@@ -145,6 +146,9 @@ export function createBrowserRustEngineCoordinator(
     ...rest
   } = options;
   const ResolvedWorker = resolveWorkerConstructor(workerConstructor);
+  if (rest.openOptions.persistence !== "memory") {
+    evictCachedDatabasePages();
+  }
   const composedOnStateChange = composeWaitingForAnotherTabStateHandler(
     onStateChange,
     onWaitingForAnotherTab,

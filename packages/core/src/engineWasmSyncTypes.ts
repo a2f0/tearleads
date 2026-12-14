@@ -1,8 +1,9 @@
+import type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
 import type {
   EngineRemoteAuthWorkflowInput,
+  EngineRemoteContainerMutationAuthorInput,
   EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
-  EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
 } from "./engineRemoteWorkflowTypes";
 import type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
@@ -28,11 +29,21 @@ export interface EngineWasmSyncSessionInput {
   readonly loginWsTicket?: EngineWasmSyncLoginWsTicket;
 }
 
+export type EngineWasmSyncAuthorInput =
+  | EngineRemoteContainerMutationAuthorInput
+  | {
+      readonly organizationId: string;
+      readonly signerUserId: string;
+      readonly signerDeviceId?: string;
+      readonly useEnrolledDeviceSigner: true;
+    };
+
 export interface EngineWasmSyncCredentialsInput
   extends Omit<
     EngineRemoteContainerMutationBaseInput,
-    "claimToken" | "nowIso"
+    "author" | "claimToken" | "nowIso"
   > {
+  readonly author: EngineWasmSyncAuthorInput;
   readonly runtimePeerSeed?: string;
 }
 
@@ -256,6 +267,10 @@ export interface EngineWasmSyncStatus {
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
 }
 
+export interface EngineWasmSyncLogoutOptions {
+  readonly revokeSession?: boolean;
+}
+
 export interface EngineWasmSyncMethods {
   syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
   syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
@@ -277,6 +292,7 @@ export interface EngineWasmSyncMethods {
   syncRequestDocumentSync(
     localId: string,
     documentId: string,
+    ifNeeded?: boolean,
   ): EngineWasmSyncStatus;
   syncRequestAttachmentSync(
     localId: string,
@@ -352,6 +368,7 @@ export interface EngineWasmSyncMethods {
   syncOnWsFrame(text: string): EngineWasmSyncStatus;
   syncOnWsClose(code?: number): EngineWasmSyncStatus;
   syncOnTimer(timerId: number): EngineWasmSyncStatus;
-  syncLogout(): EngineWasmSyncStatus;
+  syncLogout(options?: EngineWasmSyncLogoutOptions): EngineWasmSyncStatus;
+  syncSetOnline(online: boolean): EngineWasmSyncStatus;
   syncStatus(): EngineWasmSyncStatus;
 }

@@ -52,12 +52,13 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         AuthWorkflowSpec::StartDevicePairing { .. }
         | AuthWorkflowSpec::PollDevicePairingStatus { .. }
         | AuthWorkflowSpec::CancelDevicePairing { .. }
+        | AuthWorkflowSpec::ExportPairingSession { .. }
         | AuthWorkflowSpec::FinishDevicePairing { .. }
         | AuthWorkflowSpec::InspectDevicePairing { .. }
         | AuthWorkflowSpec::ApproveDevicePairing { .. } => {
             execute_device_pairing(&mut ctx, auth_scratch, spec)
         }
-        AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, spec),
+        AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, auth_scratch, spec),
         AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::EnrollDevice { .. } => {
             execute_device_enrollment(&mut ctx, spec)
         }
@@ -73,6 +74,7 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
 
 fn execute_register<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let AuthWorkflowSpec::Register {
@@ -108,25 +110,28 @@ fn execute_register<H: EngineHostCallbacks>(
         },
     )?;
     let (data, slices) = match outcome {
-        RegisterUserOutcome::Registered(id) => (
-            json!({
-                "outcome": "registered",
-                "userId": id.user_id,
-                "organizationId": id.organization_id,
-                "rootContainerId": id.root_container_id,
-                "rootBundleDigest": id.root_bundle_digest,
-                "rootMetadataDocumentId": id.root_metadata_document_id,
-                "organizationMetadataContainerId": id.organization_metadata_container_id,
-                "rosterProfileContainerId": id.roster_profile_container_id,
-                "deviceId": id.device_keys.device_id,
-                "deviceChainStateHash": id.device_chain_state_hash,
-                "loginChallenge": id.login_challenge,
-                "commitLsn": id.commit_lsn,
-                "commitLsnMode": id.commit_lsn_mode,
-                "committedUpdateIds": id.committed_update_ids,
-            }),
-            vec!["runtime", "explorer", "org-manager", "system-monitor"],
-        ),
+        RegisterUserOutcome::Registered(id) => {
+            scratch.primed_bootstrap = Some((id.user_id.clone(), id.primed));
+            (
+                json!({
+                    "outcome": "registered",
+                    "userId": id.user_id,
+                    "organizationId": id.organization_id,
+                    "rootContainerId": id.root_container_id,
+                    "rootBundleDigest": id.root_bundle_digest,
+                    "rootMetadataDocumentId": id.root_metadata_document_id,
+                    "organizationMetadataContainerId": id.organization_metadata_container_id,
+                    "rosterProfileContainerId": id.roster_profile_container_id,
+                    "deviceId": id.device_keys.device_id,
+                    "deviceChainStateHash": id.device_chain_state_hash,
+                    "loginChallenge": id.login_challenge,
+                    "commitLsn": id.commit_lsn,
+                    "commitLsnMode": id.commit_lsn_mode,
+                    "committedUpdateIds": id.committed_update_ids,
+                }),
+                vec!["runtime", "explorer", "org-manager", "system-monitor"],
+            )
+        }
         RegisterUserOutcome::LegalTermsOutdated {
             accepted_version,
             message,

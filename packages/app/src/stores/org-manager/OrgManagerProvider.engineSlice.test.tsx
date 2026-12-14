@@ -56,9 +56,12 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
               appliedCursor: "cur-1",
               dataUsage: null,
               directoryUsers: Array.from({ length: memberCount }, (_, i) => ({
+                disabledAt: null,
+                disabledByUserId: null,
                 encapsulationKeyFingerprint: null,
                 isPersonalOrganizationOwner: i === 0,
                 joinedAt: "2026-01-01T00:00:00Z",
+                leaveRequest: null,
                 profileDocumentId: null,
                 signingKeyFingerprint: `fp-${i}`,
                 sortOrder: i,

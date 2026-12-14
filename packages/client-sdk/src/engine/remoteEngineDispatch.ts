@@ -16,6 +16,10 @@ import {
   dispatchAsyncSessionCommand,
   kickActiveAsyncSyncAfterWrite,
 } from "./remoteEngineSessionDispatch";
+import {
+  dispatchAsyncSyncCommand,
+  type SyncRemoteCommand,
+} from "./remoteEngineSyncDispatch";
 import { dispatchAsyncWorkflowCommand } from "./remoteEngineWorkflowDispatch";
 
 type CoreRemoteCommand = Extract<
@@ -37,19 +41,6 @@ type CoreRemoteCommand = Extract<
       | "exportBackup"
       | "inspectBackup"
       | "restoreBackup";
-  }
->;
-
-type SyncRemoteCommand = Extract<
-  EngineClientCommand,
-  {
-    readonly method:
-      | "syncStart"
-      | "syncSetSession"
-      | "syncInstallCredentials"
-      | "syncNow"
-      | "syncStatus"
-      | "syncLogout";
   }
 >;
 
@@ -139,69 +130,6 @@ async function dispatchCoreCommand(
           command.options,
         ),
       };
-  }
-}
-
-async function dispatchSyncCommand(
-  engine: AsyncEngineHost,
-  command: SyncRemoteCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
-): Promise<EngineClientCommandResult> {
-  const applyIfOpen = (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => {
-    if (!isClosed?.()) {
-      syncRunner?.applyStatus(status);
-    }
-  };
-  switch (command.method) {
-    case "syncStart": {
-      syncRunner?.stop();
-      await engine.syncInit(command.config);
-      if (command.session !== undefined) {
-        await engine.syncSetSession(command.session);
-        if (command.initialCrawl !== false) {
-          await engine.syncRequestCrawl();
-        }
-      }
-      const status = await engine.syncStep();
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncSetSession": {
-      await engine.syncSetSession(command.session);
-      const status = await engine.syncStep();
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncInstallCredentials": {
-      await engine.syncInstallCredentials(command.credentials);
-      const status = await engine.syncStep();
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncNow": {
-      await engine.syncRequestCrawl({
-        ...(command.parentId !== undefined
-          ? { parentId: command.parentId }
-          : {}),
-        ...(command.containerId !== undefined
-          ? { containerId: command.containerId }
-          : {}),
-      });
-      const status = await engine.syncStep();
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncStatus":
-      return { kind: "syncStatus", status: await engine.syncStatus() };
-    case "syncLogout": {
-      syncRunner?.abortInFlightFetches();
-      const status = await engine.syncLogout();
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
   }
 }
 
@@ -364,6 +292,11 @@ async function dispatchOrgSliceExtra(
         incidents: await engine.listSecurityIncidents(command.limit),
         kind: "securityIncidents",
       };
+    case "recordSecurityIncident":
+      return {
+        incident: await engine.recordSecurityIncident(command.input),
+        kind: "securityIncidentRecorded",
+      };
     case "getDeviceEnrollment":
       return {
         enrollment: await engine.getDeviceEnrollment(
@@ -426,6 +359,7 @@ function dispatchExtraCommand(
     case "listRecoveryFolders":
     case "discardRecoveryFolder":
     case "listPendingDownloads":
+    case "listBlobInfo":
     case "inspectDocumentBlame":
     case "measureOrgDeviceDataUsage":
     case "getPolicyJournalStatus":
@@ -436,6 +370,7 @@ function dispatchExtraCommand(
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
+    case "unwrapContainerKeks":
       return dispatchAsyncWorkflowCommand(
         engine,
         command,
@@ -448,6 +383,7 @@ function dispatchExtraCommand(
     case "listLocalIntents":
     case "listLocalSyncNotices":
     case "listSecurityIncidents":
+    case "recordSecurityIncident":
     case "getDeviceEnrollment":
     case "listSliceRevisions":
     case "getSliceSnapshot":
@@ -491,7 +427,8 @@ export function dispatchAsyncRustEngineCommand(
     case "syncNow":
     case "syncStatus":
     case "syncLogout":
-      return dispatchSyncCommand(engine, command, syncRunner, isClosed);
+    case "syncSetOnline":
+      return dispatchAsyncSyncCommand(engine, command, syncRunner, isClosed);
     default:
       return dispatchExtraCommand(engine, command, syncRunner, isClosed);
   }

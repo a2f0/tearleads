@@ -32,7 +32,7 @@ impl WasmSyncRuntime {
     ) -> Result<(), (&'static str, String)> {
         self.engine
             .ensure_active()
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         if self.engine.session().is_none() {
             return Err((
                 "sync_unauthenticated",
@@ -64,12 +64,12 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let app_kind = self.engine.config().app_kind.clone();
         let link_key = find_document_by_server_id(&mut storage, &app_kind, document_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
             .map_or_else(|| document_id.to_owned(), |d| d.local_id);
         if self
             .engine
             .is_document_keys_org_blocked(&mut storage, &link_key, document_id)
-            .map_err(|e| ("sync_error", e.to_string()))?
+            .map_err(crate::cmd_errors::sync_err)?
         {
             return Err((
                 "org_sync_paused",
@@ -78,7 +78,7 @@ impl WasmSyncRuntime {
         }
         if reject_purged
             && get_document_purge_checkpoint(&mut storage, document_id)
-                .map_err(|e| ("repo_error", e.to_string()))?
+                .map_err(crate::cmd_errors::repo_err)?
                 .is_some()
         {
             return Err((
@@ -113,7 +113,7 @@ impl WasmSyncRuntime {
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         let res = pull_document_page(&mut client, &frontier);
         drop(client);
         let Some(request) = http.take_captured() else {
@@ -193,7 +193,7 @@ impl WasmSyncRuntime {
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         let res = fetch_document_purge_proof(
             &mut client,
             &document_id,
@@ -276,7 +276,7 @@ impl WasmSyncRuntime {
                 if self
                     .engine
                     .is_container_org_blocked(&mut storage, cid)
-                    .map_err(|e| ("sync_error", e.to_string()))?
+                    .map_err(crate::cmd_errors::sync_err)?
                 {
                     return Err((
                         "org_sync_paused",
@@ -285,12 +285,41 @@ impl WasmSyncRuntime {
                 }
             }
         }
+        if !include_metadata_document
+            && let Some(exec) = self.executor.as_ref()
+            && container_ids
+                .iter()
+                .all(|cid| exec.cached_verified_container_projection(cid).is_some())
+        {
+            let results: Vec<Value> = container_ids
+                .iter()
+                .filter_map(|cid| {
+                    exec.cached_verified_container_projection(cid).map(|proj| {
+                        json!({
+                            "kind": "projection",
+                            "containerId": cid,
+                            "projection": proj,
+                            "metadataDocument": Value::Null,
+                            "metadataDocumentFailure": Value::Null,
+                        })
+                    })
+                })
+                .collect();
+            let request_id = self.driver.alloc_request_id();
+            let wf_result = json!({
+                "kind": "containerProjectionsQuery",
+                "requestId": request_id,
+                "ok": true,
+                "results": results,
+            });
+            return Ok(self.status_json_with_workflow(&[], Some(&wf_result)));
+        }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         let mut held_scratch = self.engine.held_citations_mut().clone();
         let res = query_container_writer_projections(
             &mut client,
@@ -395,7 +424,7 @@ impl WasmSyncRuntime {
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         let res = list_document_attachments(&mut client, &document_id);
         drop(client);
         let Some(request) = http.take_captured() else {

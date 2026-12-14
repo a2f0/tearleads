@@ -102,8 +102,18 @@ export function createEngineWasmSyncMethods(
         }),
       );
     },
-    syncLogout() {
-      return decodeSyncStatus(callJson("syncLogout", {}));
+    syncLogout(options) {
+      return decodeSyncStatus(
+        callJson(
+          "syncLogout",
+          options?.revokeSession !== undefined
+            ? { revokeSession: options.revokeSession }
+            : {},
+        ),
+      );
+    },
+    syncSetOnline(online) {
+      return decodeSyncStatus(callJson("syncSetOnline", { online }));
     },
     syncOnTimer(timerId) {
       return decodeSyncStatus(callJson("syncOnTimer", { timerId }));
@@ -134,9 +144,13 @@ export function createEngineWasmSyncMethods(
         callJson("syncRequestCrawl", options ? { ...options } : {}),
       );
     },
-    syncRequestDocumentSync(localId, documentId) {
+    syncRequestDocumentSync(localId, documentId, ifNeeded) {
       return decodeSyncStatus(
-        callJson("syncRequestDocumentSync", { documentId, localId }),
+        callJson("syncRequestDocumentSync", {
+          documentId,
+          ...(ifNeeded !== undefined ? { ifNeeded } : {}),
+          localId,
+        }),
       );
     },
     syncSetSession(session) {

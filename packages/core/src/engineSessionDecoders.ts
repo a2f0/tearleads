@@ -77,12 +77,14 @@ function decodeAttachments(
 ): ReadonlyArray<EngineDocumentSessionAttachment> {
   return asArray(value, label).map((entry) => {
     const a = asRecord(entry, `${label}[]`);
+    const storageKey = optStringOrNull(a, "storageKey", label);
     return {
       byteLength: reqNumber(a, "byteLength", label),
       contentSha256: reqString(a, "contentSha256", label),
       mimeType: optStringOrNull(a, "mimeType", label),
       name: reqString(a, "name", label),
       slotId: reqString(a, "slotId", label),
+      ...(storageKey !== null ? { storageKey } : {}),
     };
   });
 }

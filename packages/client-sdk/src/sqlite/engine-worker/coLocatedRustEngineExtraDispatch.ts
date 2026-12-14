@@ -71,8 +71,21 @@ export function shouldKickSyncAfterSessionEdit(
 ): boolean {
   const isDeferred =
     "edit" in params && params.commitMode === "deferRemoteSync";
+  const isFlushAction =
+    "action" in params &&
+    (params.action === "flush" ||
+      params.action === "settleDeferredInitialUpdate");
+  return (snapshot.persisted === true || isFlushAction) && !isDeferred;
+}
+
+export function shouldKickSyncAfterSessionOpen(
+  params: Parameters<EngineDomainMethods["openDocumentSession"]>[0],
+  snapshot: ReturnType<EngineDomainMethods["openDocumentSession"]>,
+): boolean {
   return (
-    snapshot.persisted === true && snapshot.documentId !== null && !isDeferred
+    params.deferInitialUpdate !== true &&
+    snapshot.queuedUpdateId !== null &&
+    snapshot.queuedUpdateId !== undefined
   );
 }
 
@@ -98,11 +111,16 @@ function dispatchSessionBackfillExtra(
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
   switch (request.method) {
-    case "openDocumentSession":
+    case "openDocumentSession": {
+      const snapshot = engine.openDocumentSession(request.params);
+      if (shouldKickSyncAfterSessionOpen(request.params, snapshot)) {
+        kickActiveSyncAfterWrite(engine, syncRunner);
+      }
       return {
         kind: "documentSessionSnapshot",
-        snapshot: engine.openDocumentSession(request.params),
+        snapshot,
       };
+    }
     case "applyDocumentSessionEdit": {
       const snapshot = engine.applyDocumentSessionEdit(request.params);
       if (shouldKickSyncAfterSessionEdit(request.params, snapshot)) {
@@ -258,6 +276,11 @@ function dispatchOrgSliceExtra(
         incidents: engine.listSecurityIncidents(request.limit),
         kind: "securityIncidents",
       };
+    case "recordSecurityIncident":
+      return {
+        incident: engine.recordSecurityIncident(request.input),
+        kind: "securityIncidentRecorded",
+      };
     case "getDeviceEnrollment":
       return {
         enrollment: engine.getDeviceEnrollment(
@@ -322,6 +345,7 @@ export function dispatchExtraEngineCommand(
     case "listRecoveryFolders":
     case "discardRecoveryFolder":
     case "listPendingDownloads":
+    case "listBlobInfo":
     case "inspectDocumentBlame":
     case "measureOrgDeviceDataUsage":
     case "getPolicyJournalStatus":
@@ -332,6 +356,7 @@ export function dispatchExtraEngineCommand(
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
+    case "unwrapContainerKeks":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
     case "getOrgReadModel":
     case "listOrgSyncPauses":
@@ -339,6 +364,7 @@ export function dispatchExtraEngineCommand(
     case "listLocalIntents":
     case "listLocalSyncNotices":
     case "listSecurityIncidents":
+    case "recordSecurityIncident":
     case "getDeviceEnrollment":
     case "listSliceRevisions":
     case "getSliceSnapshot":

@@ -11,12 +11,14 @@ import type {
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
 } from "../sqlite/engine-worker/coLocatedRustWorkerClient";
 
 export type {
+  EngineHttpMetricEvent,
   EngineSliceId,
   EngineSliceParamsMap,
   EngineSliceRevisionEntry,
@@ -85,6 +87,7 @@ export interface EngineClient {
   ): Promise<EngineSliceSnapshot<K>>;
   dispatch(command: EngineClientCommand): Promise<EngineClientCommandResult>;
   getRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>>;
+  onHttpMetric?(listener: (event: EngineHttpMetricEvent) => void): () => void;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;
   deleteDatabase?(): Promise<void>;

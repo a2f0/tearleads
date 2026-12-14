@@ -101,7 +101,6 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
     match method {
         "createChildContainer"
-        | "ensureSystemContainer"
         | "renameContainer"
         | "setContainerIcon"
         | "moveContainer"
@@ -112,6 +111,20 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ]),
+        "ensureSystemContainer"
+            if result.get("created").and_then(Value::as_bool) == Some(true)
+                || result.get("promoted").and_then(Value::as_bool) == Some(true)
+                || result.get("intentEnqueued").and_then(Value::as_bool) == Some(true)
+                || result.get("metadataUpdated").and_then(Value::as_bool) == Some(true) =>
+        {
+            Some(vec![
+                SliceId::Explorer,
+                SliceId::Favorites,
+                SliceId::OrgManager,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ])
+        }
         "discardBlockedContainerCreate"
             if result.get("discarded").and_then(Value::as_bool) != Some(false) =>
         {
@@ -123,7 +136,7 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
                 SliceId::SystemMonitor,
             ])
         }
-        "deleteContainer" | "purgeContainer" | "emptyTrash" => {
+        "deleteContainer" | "purgeContainer" | "emptyTrash" | "purgeDocument" => {
             let mut slices = vec![
                 SliceId::Explorer,
                 SliceId::DocumentSession,
@@ -182,6 +195,7 @@ pub(crate) fn dirty_slices_for_command(
             ]
         }
         "setIdentityAccountBinding" => vec![SliceId::Runtime, SliceId::SystemMonitor],
+        "recordSecurityIncident" => vec![SliceId::SystemMonitor],
         "dismissLocalSyncNotice"
             if result.get("dismissed").and_then(Value::as_bool) == Some(true) =>
         {
@@ -254,7 +268,11 @@ fn dirty_slices_for_sync_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "syncInit" | "syncSetSession" | "syncInstallCredentials" | "syncLogout" => {
+        "syncInit"
+        | "syncSetSession"
+        | "syncInstallCredentials"
+        | "syncLogout"
+        | "syncSetOnline" => {
             vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,

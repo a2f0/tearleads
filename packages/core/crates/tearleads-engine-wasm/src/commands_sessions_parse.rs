@@ -14,6 +14,7 @@ use tearleads_engine::editing::{
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_doc_mutations::parse_byte_length;
 
+#[inline(never)]
 pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
     let code = match err {
         EditingError::DocumentNotFound(_) | EditingError::ContainerNotFound(_) => "not_found",
@@ -32,6 +33,7 @@ pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
     (code, err.to_string())
 }
 
+#[inline(never)]
 pub(crate) fn parse_string_map(
     raw: Option<&Value>,
     field: &str,
@@ -74,7 +76,7 @@ fn parse_nullable_string_map(
                 ));
             }
         };
-        out.insert(k.clone(), opt);
+        let _ = out.insert(k.clone(), opt);
     }
     Ok(out)
 }
@@ -259,9 +261,9 @@ fn parse_text_or_field_edit(
                 None | Some(Value::Null) => None,
                 Some(Value::String(s)) => Some(s.clone()),
                 _ => {
-                    return Err((
+                    return Err(crate::cmd_errors::err_msg(
                         "invalid_params",
-                        "setField 'value' must be a string or null".to_owned(),
+                        "setField 'value' must be a string or null",
                     ));
                 }
             };
@@ -309,10 +311,9 @@ fn parse_session_edit_inner(
             parse_attachment_edit(local_id, kind, val, now_iso, projections)
         }
         "batch" => {
-            let arr = val
-                .get("edits")
-                .and_then(Value::as_array)
-                .ok_or_else(|| ("invalid_params", "batch requires 'edits' array".to_owned()))?;
+            let arr = val.get("edits").and_then(Value::as_array).ok_or_else(|| {
+                crate::cmd_errors::err_msg("invalid_params", "batch requires 'edits' array")
+            })?;
             let mut edits = Vec::with_capacity(arr.len());
             for item in arr {
                 edits.push(parse_session_edit_inner(
@@ -350,9 +351,9 @@ pub(crate) fn parse_attribution_segments(
         return Ok(None);
     }
     let Some(arr) = raw.as_array() else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'attributionSegments' must be an array".to_owned(),
+            "'attributionSegments' must be an array",
         ));
     };
     let mut out = Vec::with_capacity(arr.len());

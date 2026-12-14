@@ -31,6 +31,7 @@ export {
   type OrganizationSyncPauseSubject,
   type OrganizationSyncPauses,
   requestAllDomainSyncLanes,
+  rotateRuntimePeerSeed,
   type SyncIdleOptions,
   type SyncLane,
   type SyncLaneConfig,

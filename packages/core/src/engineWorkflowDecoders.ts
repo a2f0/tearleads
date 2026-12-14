@@ -21,6 +21,9 @@ import type {
   EngineBackupStreamBeginRestoreResult,
   EngineBackupStreamFinishExportResult,
   EngineBackupStreamReadChunkResult,
+  EngineBlobInfoDocumentReference,
+  EngineBlobInfoItem,
+  EngineBlobInfoListResult,
   EngineDiscardRecoveryFolderResult,
   EngineInspectDocumentBlameResult,
   EngineOrgDeviceDataUsageResult,
@@ -212,6 +215,59 @@ export function decodePendingDownloads(
   });
 }
 
+export function decodeBlobInfoList(
+  res: Record<string, unknown>,
+): EngineBlobInfoListResult {
+  const ctx = "listBlobInfo";
+  const rows: EngineBlobInfoItem[] = asArray(prop(res, "rows"), ctx).map(
+    (entry) => {
+      const obj = asRecord(entry, `${ctx}.row`);
+      const references: EngineBlobInfoDocumentReference[] = asArray(
+        prop(obj, "references"),
+        `${ctx}.references`,
+      ).map((refEntry) => {
+        const ref = asRecord(refEntry, `${ctx}.ref`);
+        const kind = reqString(ref, "attachmentKind", `${ctx}.ref`);
+        return {
+          attachmentKind: kind === "pending" ? "pending" : "local",
+          blobId: optStringOrNull(ref, "blobId", `${ctx}.ref`),
+          byteLength: reqNumber(ref, "byteLength", `${ctx}.ref`),
+          containerId: optStringOrNull(ref, "containerId", `${ctx}.ref`),
+          createdAt: optStringOrNull(ref, "createdAt", `${ctx}.ref`),
+          documentIcon: optStringOrNull(ref, "documentIcon", `${ctx}.ref`),
+          documentId: optStringOrNull(ref, "documentId", `${ctx}.ref`),
+          documentKind: optStringOrNull(ref, "documentKind", `${ctx}.ref`),
+          documentTitle: optStringOrNull(ref, "documentTitle", `${ctx}.ref`),
+          localId: reqString(ref, "localId", `${ctx}.ref`),
+          mimeType: optStringOrNull(ref, "mimeType", `${ctx}.ref`),
+          name: optStringOrNull(ref, "name", `${ctx}.ref`),
+          slotId: reqString(ref, "slotId", `${ctx}.ref`),
+          storageKey: reqString(ref, "storageKey", `${ctx}.ref`),
+          updatedAt: optStringOrNull(ref, "updatedAt", `${ctx}.ref`),
+        };
+      });
+      return {
+        blobId: optStringOrNull(obj, "blobId", `${ctx}.row`),
+        byteLength: reqNumber(obj, "byteLength", `${ctx}.row`),
+        createdAt: optStringOrNull(obj, "createdAt", `${ctx}.row`),
+        documentCount: reqNumber(obj, "documentCount", `${ctx}.row`),
+        key: reqString(obj, "key", `${ctx}.row`),
+        mimeType: optStringOrNull(obj, "mimeType", `${ctx}.row`),
+        name: optStringOrNull(obj, "name", `${ctx}.row`),
+        organizationId: optStringOrNull(obj, "organizationId", `${ctx}.row`),
+        referenceCount: reqNumber(obj, "referenceCount", `${ctx}.row`),
+        references,
+        storageKey: reqString(obj, "storageKey", `${ctx}.row`),
+        updatedAt: optStringOrNull(obj, "updatedAt", `${ctx}.row`),
+      };
+    },
+  );
+  return {
+    rows,
+    totalCount: reqNumber(res, "totalCount", ctx),
+  };
+}
+
 export function decodeInspectDocumentBlame(
   res: Record<string, unknown>,
 ): EngineInspectDocumentBlameResult {
@@ -285,6 +341,25 @@ function decodeAuthoredMutation(raw: unknown): EngineAuthoredPrincipalMutation {
     kind,
     request: asRecord(prop(obj, "request"), `${ctx}.request`),
   };
+}
+
+export function decodeUnwrapContainerKeks(res: Record<string, unknown>): {
+  readonly keysByEpochId: Readonly<Record<string, string>>;
+} {
+  const raw = asRecord(
+    prop(res, "keysByEpochId"),
+    "unwrapContainerKeks.keysByEpochId",
+  );
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") {
+      throw new Error(
+        `Invalid unwrapContainerKeks value for epoch '${key}': expected string`,
+      );
+    }
+    out[key] = value;
+  }
+  return { keysByEpochId: out };
 }
 
 export function decodePolicyJournalStatus(

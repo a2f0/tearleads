@@ -16,6 +16,7 @@ export const DEVICE_FIRST_ENGINE_METHODS = new Set<string>([
   "deleteContainer",
   "purgeContainer",
   "emptyTrash",
+  "purgeDocument",
   "relinkDocument",
   "restoreDocumentContent",
   "syncRefreshRootLane",
@@ -149,9 +150,10 @@ function isValidCreateChildParams(params: unknown): boolean {
 function isValidEnsureSystemParams(params: unknown): boolean {
   if (!isPlainRecord(params)) return false;
   if (prop(params, "runtimePeerSeed") !== undefined) return false;
+  const organizationId = prop(params, "organizationId");
   return (
     isNonEmptyString(prop(params, "parentId")) &&
-    isNonEmptyString(prop(params, "organizationId")) &&
+    (organizationId === undefined || typeof organizationId === "string") &&
     isNonEmptyString(prop(params, "systemSlot")) &&
     isNonEmptyString(prop(params, "name")) &&
     isOptNullableStr(prop(params, "icon")) &&
@@ -264,6 +266,12 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
   ],
   ["purgeContainer", (obj) => isNonEmptyString(prop(obj, "containerId"))],
   ["emptyTrash", (obj) => isNonEmptyString(prop(obj, "trashContainerId"))],
+  [
+    "purgeDocument",
+    (obj) =>
+      isNonEmptyString(prop(obj, "localId")) &&
+      isOptStr(prop(obj, "documentId")),
+  ],
   ["relinkDocument", (obj) => isValidRelinkParams(prop(obj, "params"))],
   [
     "restoreDocumentContent",

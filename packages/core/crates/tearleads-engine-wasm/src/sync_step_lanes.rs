@@ -6,9 +6,9 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
@@ -87,77 +87,6 @@ impl LiveSyncOp {
 }
 
 impl WasmSyncRuntime {
-    pub(crate) fn install_credentials(&mut self, executor: DefaultSyncLaneExecutor) {
-        // Cancel any mid-pass live sync op so it restarts cleanly under the new
-        // executor instead of mixing cached KEKs/rejected bindings across swaps.
-        if let Some((is_att, local_id, document_id)) = self.driver.cancel_inflight_live_sync() {
-            if is_att {
-                self.engine.request_attachment_sync(local_id, document_id);
-            } else {
-                self.engine.request_document_sync(local_id, document_id);
-            }
-        }
-        self.executor = Some(executor);
-        for (local_id, document_id) in std::mem::take(&mut self.pending_document_syncs) {
-            self.engine.request_document_sync(local_id, document_id);
-        }
-        for (container_id, document_id) in std::mem::take(&mut self.pending_metadata_syncs) {
-            self.engine
-                .request_metadata_document_sync(container_id, document_id);
-        }
-        for (local_id, document_id) in std::mem::take(&mut self.pending_attachment_syncs) {
-            self.engine.request_attachment_sync(local_id, document_id);
-        }
-        if self.intent_replay_wait == crate::sync_state::IntentReplayWaitState::WaitingCredentials {
-            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
-            self.engine.request_local_intents_replay();
-        }
-    }
-
-    pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        now_ms: u64,
-        admitted: &AdmittedLane,
-        container_id: &str,
-        document_id: &str,
-        effects: &mut Vec<HostEffect>,
-    ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        let mut storage = HostStoragePort::new(host);
-        if self
-            .engine
-            .is_container_org_blocked(&mut storage, container_id)
-            .map_err(|e| ("sync_error", e.to_string()))?
-        {
-            self.engine
-                .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
-        }
-        if self.executor.is_some() {
-            return Ok(self.start_live_document_sync(
-                host,
-                now_ms,
-                admitted,
-                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
-                container_id,
-                document_id,
-                effects,
-            ));
-        }
-        self.pending_metadata_syncs
-            .insert((container_id.to_owned(), document_id.to_owned()));
-        effects.push(HostEffect::InvalidateSlices {
-            slice_keys: vec!["sync-queues".to_owned()],
-        });
-        self.engine
-            .scheduler_mut()
-            .settle_success(&admitted.key, admitted.token);
-        Ok(LaneStartOutcome::Settled)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
@@ -169,13 +98,36 @@ impl WasmSyncRuntime {
         document_id: &str,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
+        let ready_lanes = self
+            .engine
+            .scheduler()
+            .peek_ready_doc_lanes(now_ms, document_id, 31);
+        let default_app_kind = self.engine.config().app_kind.clone();
+        let extra_pull_targets: Vec<(String, String, String)> = ready_lanes
+            .iter()
+            .map(|(is_meta, lid, did)| {
+                let ak = if *is_meta {
+                    CONTAINER_METADATA_APP_KIND.to_owned()
+                } else {
+                    default_app_kind.clone()
+                };
+                (ak, lid.clone(), did.clone())
+            })
+            .collect();
+        let extra_prefetch_meta =
+            self.select_meta_prefetch_targets(host, &app_kind, local_id, document_id, &ready_lanes);
+        let extra_prefetch_ids =
+            self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
             admitted_token: admitted.token,
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
-            machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id),
+            machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id)
+                .with_prefetch_doc_ids(extra_prefetch_ids)
+                .with_prefetch_meta_containers(extra_prefetch_meta)
+                .with_prefetch_pull_targets(extra_pull_targets),
             cancelled: false,
         });
         self.advance_live_sync(host, None, now_ms, op, None, effects)
@@ -243,7 +195,7 @@ impl WasmSyncRuntime {
         );
     }
 
-    fn resolve_step_origin_and_token(
+    pub(crate) fn resolve_step_origin_and_token(
         &self,
         now_ms: u64,
     ) -> Result<(String, Option<String>), SyncError> {
@@ -290,6 +242,18 @@ impl WasmSyncRuntime {
                     .scheduler_mut()
                     .settle_success(op.admitted_key(), op.admitted_token());
                 self.engine.record_lane_refusal(op.admitted_key(), None);
+                if let LiveSyncOp::Document(ref doc_op) = op
+                    && doc_op.machine.app_kind() != CONTAINER_METADATA_APP_KIND
+                {
+                    let mut storage = HostStoragePort::new(host);
+                    let app_kind = doc_op.machine.app_kind().to_owned();
+                    self.enqueue_unhydrated_attachments_for_doc(
+                        &mut storage,
+                        &app_kind,
+                        &doc_op.local_id,
+                        &doc_op.document_id,
+                    );
+                }
                 LaneStartOutcome::Settled
             }
             Err(err) => {

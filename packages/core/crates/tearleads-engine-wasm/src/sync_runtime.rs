@@ -3,36 +3,28 @@
 //! execute `fetch()`, `WebSocket`, and `setTimeout()` asynchronously without
 //! blocking local SQLite UI queries or using synchronous XHR / `SharedArrayBuffer`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, WebSocketFrame, WebSocketState};
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_core::canonical::StringMap;
+use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
-use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::auth::logout_session;
-use tearleads_engine::sync::coordinator::{
-    SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle, classify_sync_error,
-};
+use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::http::SessionContext;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::realtime::RealtimeOutcomeKind;
+use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
-use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
-};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_state::InstalledBlobEncryption;
-use crate::sync_effects::{
-    EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
-};
+use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, load_org_pauses_from_storage};
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
 };
-use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
 
 /// Persistent per-instance step-driven sync runtime stored in `WasmEngineState`.
 #[derive(Debug)]
@@ -40,16 +32,34 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) engine: SyncEngine,
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) executor: Option<DefaultSyncLaneExecutor>,
-    pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
-    pub(crate) pending_metadata_syncs: BTreeSet<(String, String)>,
-    pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
+    pub(crate) pending_document_syncs: StringMap<(String, String)>,
+    pub(crate) pending_metadata_syncs: StringMap<(String, String)>,
+    pub(crate) pending_attachment_syncs: StringMap<(String, String)>,
     pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
     pub(crate) primary_doc_cache_dirty: bool,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
-    pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
-    pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
+    pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
+    pub(crate) inspected_pairings: StringMap<DevicePairingCandidate>,
+    /// Optional `(user_id, organization_id, root_container_id)` hint from login/recovery/pairing
+    /// used only as a candidate selector; local root folding still requires cryptographic
+    /// epoch-1 `container.create` verification.
+    pub(crate) session_root_binding: Option<(String, String, String)>,
+    /// Container IDs rejected by cryptographic creator verification in this session.
+    pub(crate) rejected_reconcile_targets: BTreeSet<String>,
+    /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
+    pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
+    /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
+    pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
+    /// Already-demanded organizations needing background read-model reconciliation after WS hints
+    /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
+    pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
+    /// Whether network connectivity is enabled for background sync & WebSocket connections.
+    pub(crate) online: bool,
+    /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
+    /// (`RestartProbeConvergence.tla`).
+    pub(crate) pending_ack_discovery_recovery: bool,
 }
 
 impl WasmSyncRuntime {
@@ -58,16 +68,23 @@ impl WasmSyncRuntime {
             engine: SyncEngine::new(config),
             driver: WasmSyncDriverState::new(),
             executor: None,
-            pending_document_syncs: BTreeSet::new(),
-            pending_metadata_syncs: BTreeSet::new(),
-            pending_attachment_syncs: BTreeSet::new(),
+            pending_document_syncs: StringMap::new(),
+            pending_metadata_syncs: StringMap::new(),
+            pending_attachment_syncs: StringMap::new(),
             intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,
             primary_doc_cache_dirty: false,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
-            initiator_pairings: BTreeMap::new(),
-            inspected_pairings: BTreeMap::new(),
+            initiator_pairings: StringMap::new(),
+            inspected_pairings: StringMap::new(),
+            session_root_binding: None,
+            rejected_reconcile_targets: BTreeSet::new(),
+            pending_login_ws_ticket: None,
+            primed_bootstrap: None,
+            pending_org_read_model_syncs: StringMap::new(),
+            online: true,
+            pending_ack_discovery_recovery: false,
         }
     }
 
@@ -86,7 +103,7 @@ impl WasmSyncRuntime {
             .is_some_and(|exec| exec.author().signer_user_id != session.user_id);
         self.engine
             .set_session(session)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         if session_actor_changed {
             // Wipe unclaimed sensitive workflow results across any session actor transition.
             self.sensitive_workflow_results.clear();
@@ -98,6 +115,22 @@ impl WasmSyncRuntime {
         }
         if switched_authenticated_user {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
+            self.rejected_reconcile_targets.clear();
+            self.pending_org_read_model_syncs.clear();
+            if self
+                .session_root_binding
+                .as_ref()
+                .is_some_and(|(uid, _, _)| uid != self.engine.config().user_id.as_str())
+            {
+                self.session_root_binding = None;
+            }
+            if self
+                .primed_bootstrap
+                .as_ref()
+                .is_some_and(|(uid, _)| uid != self.engine.config().user_id.as_str())
+            {
+                self.primed_bootstrap = None;
+            }
         }
         let mut ignored = Vec::new();
         self.driver
@@ -130,6 +163,22 @@ impl WasmSyncRuntime {
         self.engine.request_local_intents_replay();
     }
 
+    pub(crate) fn sync_declared_organization(
+        &mut self,
+        organization_id: Option<&str>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
+        let _ = self
+            .engine
+            .realtime_mut()
+            .set_desired_organization(&mut ws, organization_id);
+        let (ws_state, ws_effects) = ws.into_parts();
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), effects);
+        effects.extend(ws_effects);
+    }
+
     pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
         self.engine.request_attachment_sync(local_id, document_id);
     }
@@ -141,131 +190,6 @@ impl WasmSyncRuntime {
     ) -> Value {
         let mut effects = Vec::new();
         self.pump_effects(host, blob_encryption, &mut effects);
-        self.status_json(&effects)
-    }
-
-    pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-    ) -> Result<Value, (&'static str, String)> {
-        self.engine
-            .ensure_active()
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let now_ms = host.now_ms();
-        let mut effects = Vec::new();
-        self.driver.transition(
-            DriverEvent::WsStateChanged(WebSocketState::Open),
-            &mut effects,
-        );
-        let mut storage = HostStoragePort::new(host);
-        let mut http = StepHttpPort::capture();
-        let mut ws = EffectWebSocketPort::new(WebSocketState::Open);
-        let mut blobs = HostBlobStore::new(host);
-        let mut rng = HostRng::new(host);
-        let clock = FixedClock(now_ms);
-        let mut deps = SyncEngineDeps {
-            storage: &mut storage,
-            http: &mut http,
-            ws: &mut ws,
-            blob_store: &mut blobs,
-            crypto: &PureRustBulkCrypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
-        let open_res = self.engine.on_ws_open(&mut deps);
-        let (ws_state, ws_effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-        effects.extend(ws_effects);
-        match open_res {
-            Ok(()) => {
-                self.engine.record_lane_refusal("realtime:open", None);
-                self.pump_effects(host, blob_encryption, &mut effects);
-            }
-            Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:open", Some(classify_sync_error(&err)));
-                self.reconcile_wakeup_timer(now_ms, &mut effects);
-            }
-        }
-        Ok(self.status_json(&effects))
-    }
-
-    pub(crate) fn on_ws_frame<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-        text: &str,
-    ) -> Result<Value, (&'static str, String)> {
-        self.engine
-            .ensure_active()
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let now_ms = host.now_ms();
-        let mut storage = HostStoragePort::new(host);
-        let mut http = StepHttpPort::capture();
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        let mut blobs = HostBlobStore::new(host);
-        let mut rng = HostRng::new(host);
-        let clock = FixedClock(now_ms);
-        let mut deps = SyncEngineDeps {
-            storage: &mut storage,
-            http: &mut http,
-            ws: &mut ws,
-            blob_store: &mut blobs,
-            crypto: &PureRustBulkCrypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
-        let frame_res = self
-            .engine
-            .on_ws_frame(&mut deps, &WebSocketFrame::Text(text.to_owned()));
-        let (ws_state, mut effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-        match frame_res {
-            Ok(rt_effects) => {
-                self.engine.record_lane_refusal("realtime:frame", None);
-                let mut slices = Vec::new();
-                if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
-                    slices.push("containers".to_owned());
-                }
-                if !rt_effects.sync_document_ids.is_empty()
-                    || !rt_effects.purge_hint_document_ids.is_empty()
-                {
-                    slices.push("documents".to_owned());
-                }
-                if !slices.is_empty() {
-                    effects.push(HostEffect::InvalidateSlices { slice_keys: slices });
-                }
-                self.pump_effects(host, blob_encryption, &mut effects);
-            }
-            Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:frame", Some(classify_sync_error(&err)));
-                self.reconcile_wakeup_timer(now_ms, &mut effects);
-            }
-        }
-        Ok(self.status_json(&effects))
-    }
-
-    pub(crate) fn on_ws_close<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        code: Option<u16>,
-    ) -> Value {
-        let now_ms = host.now_ms();
-        let mut effects = Vec::new();
-        self.driver.transition(
-            DriverEvent::WsStateChanged(WebSocketState::Closed),
-            &mut effects,
-        );
-        let rt_effects = self.engine.on_ws_close(code, now_ms);
-        if rt_effects.outcome == RealtimeOutcomeKind::NeedsSessionReauth {
-            self.driver
-                .transition(DriverEvent::WsReauthRequired, &mut effects);
-        }
-        self.reconcile_wakeup_timer(now_ms, &mut effects);
         self.status_json(&effects)
     }
 
@@ -290,75 +214,6 @@ impl WasmSyncRuntime {
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
         std::mem::take(&mut self.primary_doc_cache_dirty)
-    }
-
-    fn clear_ephemeral_state(&mut self) {
-        self.executor = None;
-        self.pending_document_syncs.clear();
-        self.pending_metadata_syncs.clear();
-        self.pending_attachment_syncs.clear();
-        self.intent_replay_wait = IntentReplayWaitState::Idle;
-        self.transition_root_refresh(RootListingRefreshEvent::Reset);
-        self.primary_doc_cache_dirty = false;
-        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
-        self.sensitive_workflow_results.clear();
-        self.initiator_pairings.clear();
-        self.inspected_pairings.clear();
-    }
-
-    pub(crate) fn logout<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
-        if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
-            return self.status_json(&[]);
-        }
-        let cancelled_workflow = self
-            .driver
-            .take_any_http()
-            .and_then(encode_logout_cancelled_workflow);
-        let mut effects = Vec::new();
-        self.driver
-            .transition(DriverEvent::ResetForLogout, &mut effects);
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        self.engine.realtime_mut().stop(&mut ws);
-        let (ws_state, ws_effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-        effects.extend(ws_effects);
-        self.engine.scheduler_mut().dispose();
-
-        if self.engine.session().is_some() {
-            let clock = FixedClock(host.now_ms());
-            let mut http = StepHttpPort::capture();
-            if let Ok(mut client) = self.engine.http_client(&mut http, &clock) {
-                let _ = logout_session(&mut client);
-            }
-            if let Some(request) = http.take_captured() {
-                let request_id = self.driver.alloc_request_id();
-                self.driver.transition(
-                    DriverEvent::StartHttp(PendingHttpOp::Logout { request_id }),
-                    &mut effects,
-                );
-                effects.push(HostEffect::SendHttp {
-                    request_id,
-                    request,
-                });
-            }
-        }
-        self.clear_ephemeral_state();
-        self.engine.enter_logged_out();
-        self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
-    }
-
-    /// Clears local runtime session state after `remoteAuthWorkflow` (`logout`)
-    /// already completed `POST /auth/logout` over the tape.
-    pub(crate) fn finalize_remote_logout(&mut self) {
-        let mut ignored = Vec::new();
-        self.driver
-            .transition(DriverEvent::ResetForLogout, &mut ignored);
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        self.engine.realtime_mut().stop(&mut ws);
-        self.engine.scheduler_mut().dispose();
-        self.clear_ephemeral_state();
-        self.engine.enter_logged_out();
     }
 
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
@@ -426,14 +281,16 @@ impl WasmSyncRuntime {
         self.status_json_with_workflow(&effects, workflow_result.as_ref())
     }
 
-    fn pump_effects<H: EngineHostCallbacks>(
+    pub(crate) fn pump_effects<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
-        if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
+        if !self.online
+            || self.engine.lifecycle() != SyncEngineLifecycle::Active
+            || self.engine.session().is_none()
         {
             self.reconcile_wakeup_timer(now_ms, effects);
             return;
@@ -457,7 +314,31 @@ impl WasmSyncRuntime {
                 {
                     self.engine.request_container_crawl(None);
                 }
-                self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
+                while let Some((org_id, expected_cursor)) =
+                    self.pending_org_read_model_syncs.pop_first()
+                {
+                    if let (Some(cursor), Some(uid)) = (
+                        expected_cursor.as_deref(),
+                        self.engine.session().map(|s| s.user_id.as_str()),
+                    ) {
+                        let mut org_storage = HostStoragePort::new(host);
+                        if load_applied_org_read_model_cursor(&mut org_storage, &org_id, uid)
+                            .ok()
+                            .flatten()
+                            .as_deref()
+                            == Some(cursor)
+                        {
+                            continue;
+                        }
+                    }
+                    self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);
+                    if self.driver.is_http_in_flight() {
+                        break;
+                    }
+                }
+                if !self.driver.is_http_in_flight() {
+                    self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
+                }
             }
         }
         self.reconcile_wakeup_timer(now_ms, effects);

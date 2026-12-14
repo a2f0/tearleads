@@ -1,0 +1,249 @@
+//! Tape-replay HTTP step delivery and transactional savepoint execution for
+//! remote workflows on `WasmSyncRuntime`.
+
+use serde_json::Value;
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use zeroize::Zeroizing;
+
+use crate::commands_remote_auth_login::AuthRuntimeScratch;
+use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_secrets::{
+    RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
+};
+use crate::remote_tape::{
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
+    RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
+    http_request_digest, is_mutating_http_request, push_invalidation_effect,
+    run_in_remote_savepoint,
+};
+use crate::sync_effects::{StepHttpPort, TapePhase};
+use crate::sync_runtime::WasmSyncRuntime;
+
+impl WasmSyncRuntime {
+    pub(crate) fn deliver_tape_workflow<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: TapeWorkflowOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let kind = st.spec.workflow_kind();
+        let operation = st.spec.operation_name();
+        st.completed.push(RecordedHttpStep {
+            request_digest: st.pending_request_digest,
+            mutating: st.pending_request_mutating,
+            response,
+        });
+        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+            let committed = st
+                .completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed);
+            return Some(encode_diverged_result(
+                kind,
+                operation,
+                Some(st.workflow_id),
+                "remote workflow aborted because active session user changed mid-flight",
+                committed,
+            ));
+        }
+        if st.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
+            return Some(encode_step_limit_result(
+                kind,
+                operation,
+                st.workflow_id,
+                &st.completed,
+            ));
+        }
+        let step_input = TapeStepInput {
+            spec: &st.spec,
+            now_ms: st.now_ms,
+            now_iso: &st.now_iso,
+            initial_held: st.initial_held_citations.as_deref(),
+        };
+        match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
+            RemoteStepOutcome::Yield(next_request) => {
+                if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
+                    return Some(encode_step_limit_result(
+                        kind,
+                        operation,
+                        st.workflow_id,
+                        &st.completed,
+                    ));
+                }
+                st.request_id = self.driver.alloc_request_id();
+                st.pending_request_digest = http_request_digest(&next_request);
+                st.pending_request_mutating = is_mutating_http_request(&next_request);
+                self.schedule_remote_http(
+                    RemoteWorkflowOpState::Tape(Box::new(st)),
+                    next_request,
+                    effects,
+                );
+                None
+            }
+            RemoteStepOutcome::Diverged {
+                message,
+                server_may_have_committed,
+            } => Some(encode_diverged_result(
+                kind,
+                operation,
+                Some(st.workflow_id),
+                &message,
+                server_may_have_committed,
+            )),
+            RemoteStepOutcome::Finished {
+                ok,
+                payload,
+                invalidate_slices,
+            } => {
+                push_invalidation_effect(effects, &invalidate_slices);
+                Some(self.sensitive_workflow_results.finalize_result(
+                    || self.driver.alloc_request_id(),
+                    RemoteResultMeta {
+                        kind,
+                        operation,
+                        workflow_id: Some(st.workflow_id),
+                        claim_token_digest: st.claim_token_digest,
+                    },
+                    ok,
+                    payload,
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn run_tape_step<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        input: &TapeStepInput<'_>,
+        completed: &mut Vec<RecordedHttpStep>,
+        rng_tape: &mut Zeroizing<Vec<u8>>,
+    ) -> RemoteStepOutcome {
+        let mut storage = HostStoragePort::new(host);
+        let clock = FixedClock(input.now_ms);
+        let api_origin = self.engine.config().api_origin.clone();
+        let session_snapshot = self.engine.session().cloned();
+        let mut held_scratch = input.initial_held.cloned().unwrap_or_default();
+        let mut auth_scratch = match input.spec {
+            RemoteTapeSpec::AuthWorkflow(spec) => Some(AuthRuntimeScratch::from_runtime(
+                self,
+                spec.uses_pairing_sessions(),
+            )),
+            _ => None,
+        };
+        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
+            step.response
+                .as_ref()
+                .ok()
+                .map(|r| Zeroizing::new(r.body.clone()))
+        });
+
+        let mut executor_scratch = self.executor.clone();
+        let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
+            let mut http = StepHttpPort::tape(std::mem::take(completed));
+            let mut rng = HostRng::with_tape(host, rng_tape);
+            let exec_res = dispatch_tape_spec(
+                tx,
+                &api_origin,
+                session_snapshot.as_ref(),
+                &mut http,
+                clock,
+                &mut rng,
+                &mut held_scratch,
+                executor_scratch.as_mut(),
+                auth_scratch.as_mut(),
+                input,
+                last_ok_body.as_deref().map(Vec::as_slice),
+            );
+            let (returned_completed, phase) = http.into_tape_parts();
+            let may_have_committed = returned_completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed);
+            let completed_len = returned_completed.len();
+            *completed = returned_completed;
+            match phase {
+                TapePhase::Captured(captured) => RemoteStepOutcome::Yield(captured),
+                TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
+                    Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
+                        ok: true,
+                        payload,
+                        invalidate_slices,
+                    },
+                    Err(err) => RemoteStepOutcome::Finished {
+                        ok: false,
+                        payload: encode_sync_error_payload(&err, may_have_committed),
+                        invalidate_slices: Vec::new(),
+                    },
+                },
+                TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
+                    message:
+                        "remote workflow aborted because local state changed between HTTP steps"
+                            .to_owned(),
+                    server_may_have_committed: may_have_committed,
+                },
+            }
+        });
+
+        self.apply_tape_step_outcome(
+            input,
+            &mut step_result,
+            auth_scratch,
+            executor_scratch,
+            held_scratch,
+        );
+        step_result
+    }
+
+    fn apply_tape_step_outcome(
+        &mut self,
+        input: &TapeStepInput<'_>,
+        step_result: &mut RemoteStepOutcome,
+        auth_scratch: Option<AuthRuntimeScratch>,
+        executor_scratch: Option<DefaultSyncLaneExecutor>,
+        held_scratch: HeldProjectionCitations,
+    ) {
+        let is_logout = matches!(
+            input.spec,
+            RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
+        );
+        match step_result {
+            RemoteStepOutcome::Finished {
+                ok: true, payload, ..
+            } => {
+                if let Some(scratch) = auth_scratch {
+                    scratch.commit_to_runtime(self).apply_to_payload(payload);
+                }
+                if !is_logout && executor_scratch.is_some() {
+                    self.executor = executor_scratch;
+                }
+                if let Some(initial) = input.initial_held {
+                    apply_held_citations_delta(
+                        self.engine.held_citations_mut(),
+                        initial,
+                        held_scratch,
+                    );
+                }
+                if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
+                    crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
+                        self, payload,
+                    );
+                }
+            }
+            RemoteStepOutcome::Finished {
+                ok: false,
+                invalidate_slices,
+                ..
+            } if is_logout => {
+                // Always clear local credentials on logout even when POST /auth/logout
+                // fails (network error, 5xx, etc.) so shared devices never remain signed in.
+                self.finalize_remote_logout();
+                *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
+            }
+            _ => {}
+        }
+    }
+}

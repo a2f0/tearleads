@@ -107,7 +107,7 @@ pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     let mut blobs = state.open_encrypted_blob_store(host, params)?;
     let res = blobs.write_blob(storage_key, &bytes);
     bytes.zeroize();
-    res.map_err(|e| ("blob_error", e.to_string()))?;
+    res.map_err(crate::cmd_errors::blob_err)?;
     Ok(json!({
         "storageKey": storage_key,
         "byteLength": byte_length,
@@ -123,7 +123,7 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
     let mut blobs = state.open_encrypted_blob_store(host, params)?;
     let maybe_bytes = blobs
         .read_blob(storage_key)
-        .map_err(|e| ("blob_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::blob_err)?;
     let data_b64 = match maybe_bytes {
         Some(mut plain) => {
             if plain.len() > MAX_BACKUP_ARCHIVE_BYTES {
@@ -157,7 +157,7 @@ pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
     let mut blobs = state.open_encrypted_blob_store(host, params)?;
     blobs
         .delete_blob(storage_key)
-        .map_err(|e| ("blob_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::blob_err)?;
     Ok(json!({
         "storageKey": storage_key,
         "deleted": true,
@@ -174,9 +174,9 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
         Some(raw) => match raw.as_str() {
             Some(s) if !s.is_empty() => Some(s),
             _ => {
-                return Err((
+                return Err(crate::cmd_errors::err_msg(
                     "invalid_params",
-                    "exportBackup 'password' must be a non-empty string".to_owned(),
+                    "exportBackup 'password' must be a non-empty string",
                 ));
             }
         },
@@ -218,7 +218,7 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
             },
         },
     )
-    .map_err(|e| ("backup_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::backup_err)?;
 
     if exported.bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
         let size = exported.bytes.len();
@@ -247,7 +247,7 @@ pub(crate) fn cmd_inspect_backup(params: &Value) -> Result<Value, (&'static str,
     let crypto = PureRustBulkCrypto;
     let inspected = inspect_backup_manifest(&crypto, &archive_bytes, password);
     archive_bytes.zeroize();
-    let (hdr, manifest) = inspected.map_err(|e| ("backup_error", e.to_string()))?;
+    let (hdr, manifest) = inspected.map_err(crate::cmd_errors::backup_err)?;
     Ok(json!({
         "format": manifest.format,
         "version": manifest.version,
@@ -312,7 +312,7 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
         },
     );
     archive_bytes.zeroize();
-    let restored = outcome.map_err(|e| ("backup_error", e.to_string()))?;
+    let restored = outcome.map_err(crate::cmd_errors::backup_err)?;
 
     Ok(json!({
         "tableCount": restored.manifest.summary.table_count,

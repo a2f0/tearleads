@@ -18,16 +18,17 @@ use tearleads_engine::admin::org_grants::{
     withdraw_organization_leave_request,
 };
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
-use tearleads_engine::admin::policy_history::{
-    PrincipalHistoryFetchRequest, ProjectionHistoryFetchRequest,
-    fetch_and_verify_principal_policy_history, fetch_and_verify_projection_policy_history,
-};
+use tearleads_engine::auth::register::{ProvisionOrganizationInput, provision_organization};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands_remote_org_groups::execute_org_group_workflow;
+use crate::commands_remote_org_identity::{exec_import_verified_user, exec_load_policy_history};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
+use crate::commands_remote_org_rewrap::exec_rewrap_principal_member_envelopes;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -77,29 +78,64 @@ fn encode_roster_user(u: &OrganizationRosterUser) -> Value {
 }
 
 #[inline(never)]
-pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
+fn exec_provision_org<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &OrgWorkflowSpec,
-    now_ms: u64,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let OrgWorkflowSpec::ProvisionOrganization {
+        user_id,
+        organization_profile_name,
+        roster_profile_nickname,
+        system_containers,
+    } = spec
+    else {
+        return Err(SyncError::Protocol(
+            "expected ProvisionOrganization spec".to_owned(),
+        ));
+    };
+    let provisioned = provision_organization(
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        rng,
+        &ProvisionOrganizationInput {
+            user_id,
+            organization_profile_name: organization_profile_name.as_deref(),
+            roster_profile_nickname: roster_profile_nickname.as_deref(),
+            system_containers,
+            now_iso,
+        },
+    )?;
+    if let Some(exec) = executor {
+        provisioned.primed.apply_to_executor(exec);
+    }
+    Ok((
+        json!({
+            "outcome": "created",
+            "organizationId": provisioned.organization_id,
+            "userId": provisioned.user_id,
+            "rootContainerId": provisioned.root_container_id,
+            "rootMetadataDocumentId": provisioned.root_metadata_document_id,
+            "organizationMetadataContainerId": provisioned.organization_metadata_container_id,
+            "rosterProfileContainerId": provisioned.roster_profile_container_id,
+            "rootBundleDigest": provisioned.root_bundle_digest,
+            "raw": provisioned.raw,
+        }),
+        vec!["org-manager", "explorer", "system-monitor"],
+    ))
+}
+
+#[inline(never)]
+fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &OrgWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
-        OrgWorkflowSpec::CreateGroup { .. }
-        | OrgWorkflowSpec::DeleteGroup { .. }
-        | OrgWorkflowSpec::AddUserToGroup { .. }
-        | OrgWorkflowSpec::RemoveUserFromGroup { .. } => {
-            execute_org_group_workflow(storage, client, rng, spec, now_iso)
-        }
-        OrgWorkflowSpec::CreateOrganization { .. }
-        | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
-            exec_org_creation(storage, client, spec, now_iso)
-        }
-        OrgWorkflowSpec::LeaveOrganization {
-            organization_id,
-            payload,
-        } => exec_leave_org(client, rng, organization_id, payload, now_iso),
         OrgWorkflowSpec::ListUserOrganizations => {
             let list = list_organization_memberships(client)?;
             let items: Vec<Value> = list.memberships.iter().map(encode_membership).collect();
@@ -175,12 +211,70 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
                 vec!["org-manager", "system-monitor"],
             ))
         }
+        _ => Err(SyncError::Protocol(
+            "expected org grant/roster workflow spec".to_owned(),
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &OrgWorkflowSpec,
+    now_ms: u64,
+    now_iso: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    match spec {
+        OrgWorkflowSpec::CreateGroup { .. }
+        | OrgWorkflowSpec::DeleteGroup { .. }
+        | OrgWorkflowSpec::AddUserToGroup { .. }
+        | OrgWorkflowSpec::RemoveUserFromGroup { .. } => {
+            execute_org_group_workflow(storage, client, rng, held, executor, spec, now_iso)
+        }
+        OrgWorkflowSpec::CreateOrganization { .. }
+        | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
+            exec_org_creation(storage, client, spec, now_iso)
+        }
+        OrgWorkflowSpec::ProvisionOrganization { .. } => {
+            exec_provision_org(storage, client, rng, executor, spec, now_iso)
+        }
+        OrgWorkflowSpec::LeaveOrganization {
+            organization_id,
+            payload,
+        } => exec_leave_org(client, rng, organization_id, payload, now_iso),
+        OrgWorkflowSpec::ListUserOrganizations
+        | OrgWorkflowSpec::RevokeGrant { .. }
+        | OrgWorkflowSpec::UpdateOrgProfile { .. }
+        | OrgWorkflowSpec::UpdateRosterEntry { .. }
+        | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
+            exec_org_grant_or_roster(storage, client, spec)
+        }
         OrgWorkflowSpec::LoadPolicyHistory { .. } => {
-            exec_load_policy_history(storage, client, spec, now_ms, now_iso)
+            exec_load_policy_history(storage, client, executor, spec, now_ms, now_iso)
         }
         OrgWorkflowSpec::ImportVerifiedUser { .. } => {
             exec_import_verified_user(storage, client, spec, now_iso)
         }
+        OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
+            current_member_envelopes,
+            expected_encapsulation_public_key,
+            targets,
+            caller_keys,
+        } => exec_rewrap_principal_member_envelopes(
+            rng,
+            executor
+                .as_deref()
+                .map(DefaultSyncLaneExecutor::caller_keys),
+            current_member_envelopes,
+            expected_encapsulation_public_key,
+            targets,
+            caller_keys,
+        ),
         _ => Err(SyncError::Protocol(
             "unexpected org workflow variant in extended handler".to_owned(),
         )),
@@ -318,132 +412,4 @@ fn exec_leave_org<H: EngineHostCallbacks>(
             ))
         }
     }
-}
-
-#[inline(never)]
-fn exec_load_policy_history<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    spec: &OrgWorkflowSpec,
-    now_ms: u64,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id,
-        principal_type,
-        principal_id,
-        pinned_state_hash,
-        grant,
-        known_current_state,
-        signers,
-        external_authority,
-        expected_references,
-        stage_id,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected LoadPolicyHistory spec".to_owned(),
-        ));
-    };
-    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let summary = if let Some(grant_token) = grant.as_deref() {
-        fetch_and_verify_projection_policy_history(
-            storage,
-            client,
-            &ProjectionHistoryFetchRequest {
-                organization_id,
-                principal_type,
-                principal_id,
-                grant: grant_token,
-                known_current_state: known_current_state.as_ref(),
-                signers,
-                external_authority: external_authority.as_ref(),
-                expected_references,
-                now_iso,
-                now_epoch_ms,
-            },
-        )?
-    } else {
-        fetch_and_verify_principal_policy_history(
-            storage,
-            client,
-            &PrincipalHistoryFetchRequest {
-                organization_id,
-                principal_type,
-                principal_id,
-                pinned_state_hash: pinned_state_hash.as_deref(),
-                signers,
-                external_authority: external_authority.as_ref(),
-                expected_references,
-                now_iso,
-                now_epoch_ms,
-                stage_id: stage_id.as_deref(),
-            },
-        )?
-    };
-    Ok((
-        json!({
-            "scopeId": summary.scope_id,
-            "head": summary.head.to_json(),
-            "indexRootHash": summary.index_root_hash,
-            "treeSize": summary.tree_size,
-            "pagesFetched": summary.pages_fetched,
-        }),
-        vec!["org-manager", "system-monitor"],
-    ))
-}
-
-#[inline(never)]
-fn exec_import_verified_user<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    spec: &OrgWorkflowSpec,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let OrgWorkflowSpec::ImportVerifiedUser {
-        user_id,
-        provenance,
-        expected_signing_key_fingerprint,
-        expected_encapsulation_key_fingerprint,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected ImportVerifiedUser spec".to_owned(),
-        ));
-    };
-    let pin = fetch_and_pin_user_identity(
-        storage,
-        client.as_sync_client_mut(),
-        user_id,
-        *provenance,
-        now_iso,
-    )?;
-    if let Some(expected) = expected_signing_key_fingerprint.as_deref()
-        && pin.signing_key_fingerprint != expected
-    {
-        return Err(SyncError::Crypto(
-            "fetched user signingKeyFingerprint does not match expected fingerprint".to_owned(),
-        ));
-    }
-    if let Some(expected) = expected_encapsulation_key_fingerprint.as_deref()
-        && pin.encapsulation_key_fingerprint != expected
-    {
-        return Err(SyncError::Crypto(
-            "fetched user encapsulationKeyFingerprint does not match expected fingerprint"
-                .to_owned(),
-        ));
-    }
-    Ok((
-        json!({
-            "identityTrustDomain": pin.identity_trust_domain,
-            "userId": pin.user_id,
-            "signingPublicKey": pin.signing_public_key,
-            "signingKeyFingerprint": pin.signing_key_fingerprint,
-            "encapsulationPublicKey": pin.encapsulation_public_key,
-            "encapsulationKeyFingerprint": pin.encapsulation_key_fingerprint,
-            "provenance": pin.provenance.as_str(),
-            "firstSeenAt": pin.first_seen_at,
-        }),
-        vec!["contacts", "org-manager"],
-    ))
 }

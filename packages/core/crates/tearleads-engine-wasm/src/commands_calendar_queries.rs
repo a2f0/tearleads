@@ -2,13 +2,14 @@
 //! (`listCalendarSources`) with scope, org, trash, system-slot, and category
 //! filters for `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::can_write_effective_access_level;
 
 use crate::commands::req_str;
@@ -53,8 +54,8 @@ fn format_repeat_rule(repeat: &str, interval: i64, until: Option<&str>) -> Optio
 fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_ids: &[String],
-) -> Result<BTreeMap<String, CalendarDocJoin>, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+) -> Result<StringMap<CalendarDocJoin>, (&'static str, String)> {
+    let mut map = StringMap::new();
     for chunk in local_ids.chunks(200) {
         let ph = sql_placeholders(chunk.len());
         let binds: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
@@ -75,7 +76,7 @@ fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
                 ),
                 bindings: binds,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
                 let level = sql_raw_str(row, "effective_access_level");
@@ -102,7 +103,7 @@ fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
 fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
     storage: &mut S,
     allowed_containers: Option<&BTreeSet<String>>,
-    all_containers: &BTreeMap<String, ContainerRecord>,
+    all_containers: &StringMap<ContainerRecord>,
     document_kinds: Option<&[String]>,
 ) -> Result<Vec<Value>, (&'static str, String)> {
     let res = storage
@@ -124,7 +125,7 @@ fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
                 .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
 
     let mut out = Vec::new();
     for row in &res.rows {
@@ -220,14 +221,12 @@ pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let scope = resolve_scope_filter(&mut storage, params)?;
     let raw_items = query_calendar_items_overlapping(&mut storage, start_date, end_date)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
 
-    let unique_lids: Vec<String> = raw_items
-        .iter()
-        .map(|i| i.local_id.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let unique_lids: Vec<String> =
+        tearleads_core::canonical::collect_btree_set(raw_items.iter().map(|i| i.local_id.clone()))
+            .into_iter()
+            .collect();
     let joins = load_calendar_doc_joins(&mut storage, &unique_lids)?;
     let out: Vec<Value> = raw_items
         .into_iter()

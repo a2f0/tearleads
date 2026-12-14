@@ -34,9 +34,12 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   },
   directoryUsers: [
     {
+      disabledAt: null,
+      disabledByUserId: null,
       encapsulationKeyFingerprint: "enc-fp-1",
       isPersonalOrganizationOwner: true,
       joinedAt: "2026-01-01T00:00:00Z",
+      leaveRequest: null,
       profileDocumentId: "doc-prof-1",
       signingKeyFingerprint: "sig-fp-1",
       sortOrder: 0,
@@ -73,6 +76,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
       groupId: "grp-admins",
       isBuiltin: true,
       keyEpoch: 1,
+      keyFingerprint: null,
       memberCount: 1,
       membersStateHash: "hash-gm1",
       name: "Admins",
@@ -84,6 +88,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
       groupId: "grp-members",
       isBuiltin: true,
       keyEpoch: 2,
+      keyFingerprint: null,
       memberCount: 1,
       membersStateHash: "hash-mm1",
       name: "Members",
@@ -289,10 +294,10 @@ test("org manager actions and policy journal workflows route through EngineClien
     expect(
       (await actions.loadGroupPresentationDetails("grp-admins")).policyHistory,
     ).toBeNull();
-    // Legacy policy/grant mutations fail closed when legacy SQLite is closed.
-    await expect(actions.createGroup("Blocked")).rejects.toThrow(
-      "rust-engine-only mode",
-    );
+    // Policy/grant mutations route through engine remote workflows rather than
+    // legacy SQLite; an unbacked stub transport fails cleanly without touching
+    // legacy SQLite.
+    await expect(actions.createGroup("Blocked")).rejects.toThrow();
 
     await expect(
       actions.readPendingPolicyMutation("org-1"),
@@ -337,6 +342,7 @@ test("org manager actions and policy journal workflows route through EngineClien
               groupId: "grp-team",
               isBuiltin: false,
               keyEpoch: 1,
+              keyFingerprint: null,
               memberCount: 1,
               membersStateHash: "hash-tm1",
               name: "Team",

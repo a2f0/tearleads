@@ -177,6 +177,8 @@ export function registerCoLocatedRustEngineWorker(
         ? deleteOpfsSahPoolBlobStore(scopeKey)
         : undefined,
     syncNetwork: {
+      onHttpMetric: (metric) =>
+        postPushEvent(resolvedScope, { event: "httpMetric", metric }),
       onInvalidateSlices: (sliceKeys) =>
         postPushEvent(resolvedScope, { event: "invalidateSlices", sliceKeys }),
       onSyncError: (error) =>

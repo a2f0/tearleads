@@ -1,4 +1,8 @@
-import { createReadOnlyDocument, isLoroRuntimeFailure } from "@tearleads/loro";
+import {
+  createReadOnlyDocument,
+  importSnapshot,
+  isLoroRuntimeFailure,
+} from "@tearleads/loro";
 import { DOCUMENTS_APP_KIND } from "../../../data/documents/documentConstants";
 import type { DocumentProjectorRegistryInput } from "../../../data/documents/documentKinds";
 import { processLoroRuntimeFailures } from "../../../data/documents/shared/sync/loroRuntimeFailureLedger";
@@ -15,6 +19,7 @@ import {
 } from "./documentHistory";
 import { compareDocumentHistories } from "./documentHistoryComparison";
 import {
+  type CreditedHistoryUpdate,
   creditDocumentHistoryUpdates,
   type DocumentHistoryVerifiedRange,
 } from "./documentHistoryProvenance";
@@ -106,6 +111,56 @@ function reportHistoryVerification(input: {
     signed: replayDocumentHistory(input.signed, input.documentProjectors),
     status: "mismatch",
   };
+}
+
+/**
+ * Compares a pre-drained signed snapshot against a local durable snapshot
+ * (produced by the Rust engine's read-only `verifyDocumentHistory` workflow)
+ * using the exact same comparison, credit, and replay rules as
+ * {@link verifyDocumentHistory}.
+ */
+export function verifyDocumentHistorySnapshots(input: {
+  readonly credited: ReadonlyArray<CreditedHistoryUpdate>;
+  readonly documentProjectors: DocumentProjectorRegistryInput;
+  readonly localSnapshot: Uint8Array;
+  readonly servedUpdateCount: number;
+  readonly signedSnapshot: Uint8Array;
+  readonly voidUpdateCount: number;
+}): DocumentHistoryVerification {
+  if (input.servedUpdateCount === 0) {
+    return historyVerificationUnavailable("not_synced");
+  }
+  const local = createReadOnlyDocument();
+  const signed = createReadOnlyDocument();
+  let signedHandedOn = false;
+  try {
+    if (input.localSnapshot.byteLength > 0) {
+      importSnapshot(local, input.localSnapshot);
+    }
+    if (input.signedSnapshot.byteLength > 0) {
+      importSnapshot(signed, input.signedSnapshot);
+    }
+    const verification = reportHistoryVerification({
+      documentProjectors: input.documentProjectors,
+      drained: {
+        credited: [...input.credited],
+        servedUpdateCount: input.servedUpdateCount,
+        status: "drained",
+        voidUpdateCount: input.voidUpdateCount,
+      },
+      local,
+      signed,
+    });
+    signedHandedOn = verification.status === "mismatch";
+    return verification;
+  } catch (error) {
+    if (!isLoroRuntimeFailure(error)) throw error;
+    processLoroRuntimeFailures.noteUnattributedFailure();
+    return historyVerificationUnavailable("unsettled");
+  } finally {
+    local.free();
+    if (!signedHandedOn) signed.free();
+  }
 }
 
 /**

@@ -127,8 +127,18 @@ export function createAsyncSyncMethods(
         }),
       );
     },
-    async syncLogout() {
-      return decodeSyncStatus(await callJson("syncLogout", {}));
+    async syncLogout(options) {
+      return decodeSyncStatus(
+        await callJson(
+          "syncLogout",
+          options?.revokeSession !== undefined
+            ? { revokeSession: options.revokeSession }
+            : {},
+        ),
+      );
+    },
+    async syncSetOnline(online) {
+      return decodeSyncStatus(await callJson("syncSetOnline", { online }));
     },
     async syncOnTimer(timerId) {
       return decodeSyncStatus(await callJson("syncOnTimer", { timerId }));
@@ -159,9 +169,13 @@ export function createAsyncSyncMethods(
         await callJson("syncRequestCrawl", options ? { ...options } : {}),
       );
     },
-    async syncRequestDocumentSync(localId, documentId) {
+    async syncRequestDocumentSync(localId, documentId, ifNeeded) {
       return decodeSyncStatus(
-        await callJson("syncRequestDocumentSync", { documentId, localId }),
+        await callJson("syncRequestDocumentSync", {
+          documentId,
+          ...(ifNeeded !== undefined ? { ifNeeded } : {}),
+          localId,
+        }),
       );
     },
     async syncSetSession(session) {

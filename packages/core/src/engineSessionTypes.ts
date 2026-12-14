@@ -15,6 +15,7 @@ export interface EngineDocumentSessionAttachment {
   readonly mimeType: string | null;
   readonly byteLength: number;
   readonly contentSha256: string;
+  readonly storageKey?: string | null | undefined;
 }
 
 export interface EngineDocumentSessionAttachmentInput

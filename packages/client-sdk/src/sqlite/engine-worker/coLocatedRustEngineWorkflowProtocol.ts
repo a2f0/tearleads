@@ -8,6 +8,8 @@ import type {
   EngineBackupStreamBeginRestoreResult,
   EngineBackupStreamFinishExportResult,
   EngineBackupStreamReadChunkResult,
+  EngineBlobInfoInput,
+  EngineBlobInfoListResult,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
@@ -90,6 +92,11 @@ export type CoLocatedRustEngineWorkflowRequest =
   | { readonly id: number; readonly method: "listPendingDownloads" }
   | {
       readonly id: number;
+      readonly method: "listBlobInfo";
+      readonly input?: EngineBlobInfoInput | undefined;
+    }
+  | {
+      readonly id: number;
       readonly method: "inspectDocumentBlame";
       readonly params: EngineInspectDocumentBlameInput;
     }
@@ -139,6 +146,19 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly method: "takeRemoteWorkflowResult";
       readonly workflowId: number;
       readonly claimToken: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "unwrapContainerKeks";
+      readonly params: {
+        readonly projection: Readonly<Record<string, unknown>>;
+        readonly callerKeys?: {
+          readonly userSecretKeysByFingerprint?: Readonly<
+            Record<string, string>
+          >;
+          readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+        };
+      };
     };
 
 type OmitWorkflowRequestId<T> = T extends { readonly id: number }
@@ -194,6 +214,10 @@ export type CoLocatedRustEngineWorkflowResultPayload =
       readonly items: ReadonlyArray<EnginePendingDownloadItem>;
     }
   | {
+      readonly kind: "blobInfoList";
+      readonly result: EngineBlobInfoListResult;
+    }
+  | {
       readonly kind: "documentBlame";
       readonly result: EngineInspectDocumentBlameResult;
     }
@@ -216,4 +240,8 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "remoteWorkflowResult";
       readonly result: EngineRemoteWorkflowClaimResult;
+    }
+  | {
+      readonly kind: "containerKeksUnwrapped";
+      readonly keysByEpochId: Readonly<Record<string, string>>;
     };

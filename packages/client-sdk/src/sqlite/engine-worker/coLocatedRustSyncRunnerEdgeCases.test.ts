@@ -93,8 +93,25 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
       expect(signals).toHaveLength(1);
       expect(signals[0]?.aborted).toBe(false);
 
-      // Second syncStart aborts fetch #1 and starts a new requestId=1 fetch #2.
+      // Same-config syncStart reuses the active runtime without aborting fetch #1.
       expect((await host.dispatch({ ...syncStartReq, id: 4 })).ok).toBe(true);
+      expect(signals).toHaveLength(1);
+      expect(signals[0]?.aborted).toBe(false);
+
+      // Re-starting sync with a different config aborts fetch #1 and starts a
+      // new generation's requestId=1 fetch #2.
+      expect(
+        (
+          await host.dispatch({
+            ...syncStartReq,
+            config: {
+              ...syncStartReq.config,
+              deviceId: "dev-gen-2",
+            },
+            id: 5,
+          })
+        ).ok,
+      ).toBe(true);
       expect(signals).toHaveLength(2);
       expect(signals[0]?.aborted).toBe(true);
       expect(signals[1]?.aborted).toBe(false);
@@ -104,7 +121,7 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
       await flushAsyncTicks();
 
       // Closing the worker MUST still abort fetch #2!
-      expect((await host.dispatch({ id: 5, method: "close" })).ok).toBe(true);
+      expect((await host.dispatch({ id: 6, method: "close" })).ok).toBe(true);
       expect(signals[1]?.aborted).toBe(true);
     } finally {
       host.dispose();

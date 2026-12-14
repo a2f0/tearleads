@@ -122,7 +122,10 @@ export {
   type DocumentHistoryTextChange,
   isEmptyDocumentHistoryChange,
 } from "./history/documentHistoryChange";
-export type { DocumentHistoryVerifiedRange } from "./history/documentHistoryProvenance";
+export type {
+  CreditedHistoryUpdate,
+  DocumentHistoryVerifiedRange,
+} from "./history/documentHistoryProvenance";
 export type {
   DocumentHistoryVerificationProgress,
   DocumentHistoryVerificationUnavailable,
@@ -132,6 +135,7 @@ export {
   type DocumentHistoryVerificationOptions,
   type DocumentHistoryVerificationReport,
   verifyDocumentHistory,
+  verifyDocumentHistorySnapshots,
 } from "./history/documentHistoryVerification";
 export {
   importDocumentHistoryTailUpdates,

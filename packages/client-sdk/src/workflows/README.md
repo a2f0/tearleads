@@ -201,8 +201,9 @@ and recovery IDs take precedence. See
 [`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
 document for inspection.
 [`openDocumentHistory`](documents/history/documentHistory.ts),
-`readFoundingUpdate`, and `verifyHistory` read
-[history](../../../../docs/developer/client-sdk/document-history.md). Views
+`readFoundingUpdate`, `verifyHistory`, and
+[`verifyDocumentHistorySnapshots`](documents/history/documentHistoryVerification.ts)
+read [history](../../../../docs/developer/client-sdk/document-history.md). Views
 displaced by a relink go read-only (`relinkedElsewhere`) until reopened.
 
 The documents facade supports client-local `historyVerification: true` reads
@@ -344,7 +345,10 @@ diagnostics and UI that must not touch coordinator internals or policy.
 [`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) mirrors
 [`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts), and
 [`getRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) supplies the device-scoped
-CRDT peer seed shared between document stores and co-located Rust engine hosts.
+CRDT peer seed shared between document stores and co-located Rust engine hosts,
+and [`rotateRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) rotates it whenever
+a scope's local database is wiped so a recreated database never reuses an old
+CRDT peer ID from counter 0.
 
 [`clearRemoteSyncState(execSql, { organizationId })`](sync/remoteReset.ts)
 clears remote-derived rows, child/document cursors, and the global root-list

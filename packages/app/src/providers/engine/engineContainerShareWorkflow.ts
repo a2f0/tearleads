@@ -251,18 +251,20 @@ async function resolveShareAuthorContext(
     signer,
     userId: callerUserId,
   });
+  if ("useEnrolledDeviceSigner" in credentials.author) return null;
+  const author = credentials.author;
   const authorKeyFingerprint = await toFingerprint(
-    base64ToBytes(credentials.author.signerPublicKeyBase64),
+    base64ToBytes(author.signerPublicKeyBase64),
   );
   const rootSigningPublicKeyBase64 = runtime.crypto.signingKeyPair
     ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
     : null;
   const signerPublicKeys = [
     {
-      deviceId: credentials.author.signerDeviceId,
+      deviceId: author.signerDeviceId,
       keyFingerprint: authorKeyFingerprint,
-      publicKeyBase64: credentials.author.signerPublicKeyBase64,
-      userId: credentials.author.signerUserId,
+      publicKeyBase64: author.signerPublicKeyBase64,
+      userId: author.signerUserId,
     },
     ...(rootSigningPublicKeyBase64 &&
     rootSigningKeyFingerprint !== authorKeyFingerprint
@@ -277,6 +279,7 @@ async function resolveShareAuthorContext(
       : []),
   ];
   return {
+    author,
     callerUserId,
     credentials,
     rootSigningKeyFingerprint,
@@ -343,7 +346,7 @@ export async function runEngineShareContainerWithUser(input: {
       : [recipientTarget];
 
   await runEngineRemoteContainerMutation(client, {
-    author: ctx.credentials.author,
+    author: ctx.author,
     ...(ctx.credentials.callerKeys
       ? { callerKeys: ctx.credentials.callerKeys }
       : {}),
@@ -421,7 +424,7 @@ export async function runEngineShareContainerWithGroup(input: {
   if (!projection) return false;
 
   await runEngineRemoteContainerMutation(client, {
-    author: ctx.credentials.author,
+    author: ctx.author,
     ...(ctx.credentials.callerKeys
       ? { callerKeys: ctx.credentials.callerKeys }
       : {}),

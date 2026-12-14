@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_journal_scope};
+use crate::commands_remote_org_remat::parse_opt_group_remat;
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
 pub(crate) struct OwnedPrincipalSigner {
@@ -87,6 +88,7 @@ pub(crate) enum RemoveGroupMemberPayload {
     Author(Box<RemoveGroupMemberAuthorSpec>),
 }
 
+#[inline(never)]
 pub(crate) fn req_u64_field(val: &Value, field: &str) -> Result<u64, (&'static str, String)> {
     val.get(field).and_then(Value::as_u64).ok_or_else(|| {
         (
@@ -96,6 +98,7 @@ pub(crate) fn req_u64_field(val: &Value, field: &str) -> Result<u64, (&'static s
     })
 }
 
+#[inline(never)]
 pub(crate) fn req_obj_field<'a>(
     val: &'a Value,
     field: &str,
@@ -259,9 +262,9 @@ fn parse_opt_container_mutations(
     match params.get("containerMutations") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(arr)) => Ok(Some(arr.clone())),
-        Some(_) => Err((
+        Some(_) => Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'containerMutations' must be an array".to_owned(),
+            "'containerMutations' must be an array",
         )),
     }
 }
@@ -333,6 +336,7 @@ pub(crate) fn parse_org_group_spec(
             Ok(OrgWorkflowSpec::AddUserToGroup {
                 journal,
                 payload: Box::new(payload),
+                rematerialize: parse_opt_group_remat(params)?.map(Box::new),
             })
         }
         "removeUserFromGroup" => {
@@ -358,6 +362,7 @@ pub(crate) fn parse_org_group_spec(
             Ok(OrgWorkflowSpec::RemoveUserFromGroup {
                 journal,
                 payload: Box::new(payload),
+                rematerialize: parse_opt_group_remat(params)?.map(Box::new),
             })
         }
         other => Err((

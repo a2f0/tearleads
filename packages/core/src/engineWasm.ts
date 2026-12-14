@@ -27,6 +27,7 @@ export type {
   EngineOrgReadModelResult,
   EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
+  EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 export type {
@@ -41,6 +42,7 @@ export type {
   EngineMoveContainerResult,
   EngineMutationMethods,
   EnginePurgeContainerResult,
+  EnginePurgeDocumentResult,
   EngineRelinkDocumentInput,
   EngineRelinkDocumentResult,
   EngineRenameContainerInput,
@@ -90,6 +92,7 @@ export type {
 } from "./engineQueryTypes";
 export type {
   EngineRemoteCurrentPrincipalSnapshotInput,
+  EngineRemoteGroupCommitRematInput,
   EngineRemoteJournalSubmissionInput,
   EngineRemoteMemberEncryptionTargetInput,
   EngineRemoteOrgWorkflowInput,
@@ -216,6 +219,7 @@ export type {
   EngineWasmSyncHttpResponse,
   EngineWasmSyncLifecycle,
   EngineWasmSyncLoginWsTicket,
+  EngineWasmSyncLogoutOptions,
   EngineWasmSyncMethods,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,
@@ -254,6 +258,11 @@ export type {
   EngineBackupStreamBeginRestoreResult,
   EngineBackupStreamFinishExportResult,
   EngineBackupStreamReadChunkResult,
+  EngineBlobInfoDocumentReference,
+  EngineBlobInfoInput,
+  EngineBlobInfoItem,
+  EngineBlobInfoListResult,
+  EngineBlobInfoSortInput,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,

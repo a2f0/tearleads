@@ -6,6 +6,7 @@ import type {
   EngineDiscardBlockedContainerCreateResult,
   EngineMoveContainerResult,
   EnginePurgeContainerResult,
+  EnginePurgeDocumentResult,
   EngineRelinkDocumentResult,
   EngineRestoreDocumentContentResult,
   EngineSeedLocalContinuityResult,
@@ -124,6 +125,35 @@ export function decodePurgeContainer(
       purgedDocumentCount: reqNumber(res, "purgedDocumentCount", ctx),
       rootContainerId: reqString(res, "rootContainerId", ctx),
       unlinkedDocumentCount: reqNumber(res, "unlinkedDocumentCount", ctx),
+    };
+  }
+  if (mode === "remote") {
+    return {
+      mode: "remote",
+      syncStatus: decodeSyncStatus(
+        asRecord(prop(res, "syncStatus"), `${ctx}.syncStatus`),
+      ),
+    };
+  }
+  throw new Error(`Invalid engine ${ctx}: unknown mode '${mode}'`);
+}
+
+export function decodePurgeDocument(
+  res: Record<string, unknown>,
+): EnginePurgeDocumentResult {
+  const ctx = "purgeDocument";
+  const mode = reqString(res, "mode", ctx);
+  if (mode === "local") {
+    return {
+      deleted: reqBoolean(res, "deleted", ctx),
+      documentId: reqString(res, "documentId", ctx),
+      mode: "local",
+      purgedAt: reqString(res, "purgedAt", ctx),
+      reclaimedBlobStorageKeys: decodeStringArray(
+        res,
+        "reclaimedBlobStorageKeys",
+        `${ctx}.reclaimedBlobStorageKeys`,
+      ),
     };
   }
   if (mode === "remote") {

@@ -3,9 +3,7 @@
 
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
-use tearleads_client::repos::attachments::{
-    list_pending_attachments, upsert_attachment_blob_projection,
-};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
@@ -52,7 +50,7 @@ pub(crate) fn derive_record_peer_id(
     peer_salt: Option<&str>,
 ) -> Result<u64, (&'static str, String)> {
     engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
-        .map_err(|e| ("crdt_error", e.to_string()))
+        .map_err(crate::cmd_errors::crdt_err)
 }
 
 fn load_or_init_document<H: EngineHostCallbacks>(
@@ -64,7 +62,7 @@ fn load_or_init_document<H: EngineHostCallbacks>(
 ) -> Result<(LoroDoc, Option<String>), (&'static str, String)> {
     if let Some(prev) = existing {
         let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
-            .map_err(|e| ("crdt_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::crdt_err)?;
         let pending_base = prev
             .pending_base_version
             .as_deref()
@@ -72,19 +70,79 @@ fn load_or_init_document<H: EngineHostCallbacks>(
         let committed = prev.committed_version.as_deref().filter(|s| !s.is_empty());
         let before = match (pending_base, committed) {
             (Some(pb), Some(cv)) => {
-                merge_version_vectors(&[pb, cv]).map_err(|e| ("crdt_error", e.to_string()))?
+                merge_version_vectors(&[pb, cv]).map_err(crate::cmd_errors::crdt_err)?
             }
             (Some(pb), None) => pb.to_owned(),
             (None, _) => encode_encoded_version_vector(&rec.doc.oplog_vv()),
         };
         Ok((rec.doc, Some(before)))
     } else {
-        let fresh =
-            create_document_with_peer_id(peer_id).map_err(|e| ("crdt_error", e.to_string()))?;
-        initialize_document_kind(&fresh, document_kind)
-            .map_err(|e| ("crdt_error", e.to_string()))?;
+        let fresh = create_document_with_peer_id(peer_id).map_err(crate::cmd_errors::crdt_err)?;
+        initialize_document_kind(&fresh, document_kind).map_err(crate::cmd_errors::crdt_err)?;
         Ok((fresh, None))
     }
+}
+
+fn load_existing_editable_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+) -> Result<Option<DocumentRecord>, (&'static str, String)> {
+    let existing =
+        get_document(storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?;
+    if let Some(ref prev) = existing
+        && matches!(
+            prev.sync_failure,
+            DocumentSyncFailure::RemotelyPurged { .. }
+        )
+    {
+        return Err((
+            "document_remotely_purged",
+            format!("cannot modify terminally purged document '{local_id}'"),
+        ));
+    }
+    Ok(existing)
+}
+
+type ContainerLinksAndOrg = (Vec<String>, Option<String>);
+
+fn resolve_container_links_and_org<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    container_id: Option<&str>,
+    fallback_org_id: Option<&str>,
+) -> Result<ContainerLinksAndOrg, (&'static str, String)> {
+    let existing_links =
+        list_document_container_links(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
+    let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
+    let container_org_id = effective_primary
+        .and_then(|cid| {
+            tearleads_client::repos::containers::get_container(storage, cid)
+                .ok()
+                .flatten()
+        })
+        .map(|c| c.organization_id)
+        .filter(|org| !org.is_empty());
+    let effective_org_id = container_org_id.or_else(|| fallback_org_id.map(str::to_owned));
+    Ok((existing_links, effective_org_id))
+}
+
+fn encode_save_document_response(
+    local_id: &str,
+    update_id: &str,
+    summary: &tearleads_engine::materializer::DocumentMaterializationSummary,
+) -> Value {
+    json!({
+        "localId": local_id,
+        "documentKind": summary.document_kind,
+        "title": summary.title,
+        "snapshotEndVersion": summary.snapshot_end_version,
+        "queuedUpdateId": update_id,
+        "searchIndexed": summary.search_indexed,
+        "calendarItemCount": summary.calendar_item_count,
+        "calendarChanged": summary.slice_changes.calendar,
+        "contactProjected": summary.contact_projected,
+        "contactChanged": summary.slice_changes.contact,
+    })
 }
 
 pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
@@ -109,20 +167,7 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
 
-    let existing = get_document(&mut storage, "documents", local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    if let Some(ref prev) = existing
-        && matches!(
-            prev.sync_failure,
-            DocumentSyncFailure::RemotelyPurged { .. }
-        )
-    {
-        return Err((
-            "document_remotely_purged",
-            format!("cannot modify terminally purged document '{local_id}'"),
-        ));
-    }
-
+    let existing = load_existing_editable_document(&mut storage, local_id)?;
     let peer_salt = existing.as_ref().and_then(|rec| rec.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
     let (doc, start_vv_b64) = load_or_init_document(
@@ -134,15 +179,15 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     )?;
 
     apply_document_mutations(&doc, params, &now_iso)?;
-    let mut update_bytes = export_updates_since(&doc, start_vv_b64.as_deref())
-        .map_err(|e| ("crdt_error", e.to_string()))?;
+    let mut update_bytes =
+        export_updates_since(&doc, start_vv_b64.as_deref()).map_err(crate::cmd_errors::crdt_err)?;
     let update_b64 = encode_base64(&update_bytes);
     update_bytes.zeroize();
     let end_vv_b64 = encode_version_vector(&doc);
-    let update_id = random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?;
+    let update_id = random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?;
 
-    let existing_links = list_document_container_links(&mut storage, local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let (existing_links, effective_org_id) =
+        resolve_container_links_and_org(&mut storage, local_id, container_id, organization_id)?;
     let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
 
     let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso)?;
@@ -167,7 +212,7 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
             effective_primary,
             container_id,
             existing_links: &existing_links,
-            organization_id,
+            organization_id: effective_org_id.as_deref(),
             icon,
             now_iso: &now_iso,
         },
@@ -187,18 +232,9 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         !attachments_meta.is_empty(),
     );
 
-    Ok(json!({
-        "localId": local_id,
-        "documentKind": summary.document_kind,
-        "title": summary.title,
-        "snapshotEndVersion": summary.snapshot_end_version,
-        "queuedUpdateId": update_id,
-        "searchIndexed": summary.search_indexed,
-        "calendarItemCount": summary.calendar_item_count,
-        "calendarChanged": summary.slice_changes.calendar,
-        "contactProjected": summary.contact_projected,
-        "contactChanged": summary.slice_changes.contact,
-    }))
+    Ok(encode_save_document_response(
+        local_id, &update_id, &summary,
+    ))
 }
 
 struct PersistSavedDocumentInput<'a> {
@@ -244,12 +280,16 @@ fn persist_saved_document<H: EngineHostCallbacks>(
             let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
             replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
         }
-        for att in input.attachments_meta {
-            upsert_attachment_blob_projection(tx, att)?;
-        }
+        tearleads_engine::editing::persist_attachment_projections_in_tx(
+            tx,
+            input.doc,
+            local_id,
+            input.attachments_meta,
+            input.now_iso,
+        )?;
         Ok(mat)
     })
-    .map_err(|e| ("repo_error", e.to_string()))
+    .map_err(crate::cmd_errors::repo_err)
 }
 
 /// Derives from durable SQLite + current Loro attachment slots whether
@@ -291,6 +331,7 @@ pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
         return;
     }
     let Some(doc_id) = document_id else {
+        sync.request_local_intents_replay();
         return;
     };
     let app_kind = sync.engine.config().app_kind.clone();
@@ -308,8 +349,8 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let mut storage = HostStoragePort::new(host);
-    let Some(existing) = get_document(&mut storage, "documents", local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?
+    let Some(existing) =
+        get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
     else {
         return Err(("not_found", format!("document '{local_id}' not found")));
     };
@@ -323,10 +364,10 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
         ));
     }
     let rec = reconstruct_document_from_storage(&mut storage, "documents", local_id, 1)
-        .map_err(|e| ("crdt_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::crdt_err)?;
     let doc = &rec.doc;
     let mut fields = Map::new();
-    for (k, v) in read_raw_structured_fields(doc) {
+    for (k, v) in read_raw_structured_fields(doc).into_sorted_vec() {
         let jv = match v {
             RawFieldValue::Null | RawFieldValue::Other => Value::Null,
             RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
@@ -370,7 +411,7 @@ pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     let container_id = req_str(params, "containerId")?;
     let mut storage = HostStoragePort::new(host);
     let docs = list_document_projections_in_container(&mut storage, container_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
     Ok(json!({ "documents": items }))
 }

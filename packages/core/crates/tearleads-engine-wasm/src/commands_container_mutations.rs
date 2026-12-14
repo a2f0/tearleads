@@ -18,7 +18,7 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_container_delete_purge::{
-    cmd_delete_container, cmd_empty_trash, cmd_purge_container,
+    cmd_delete_container, cmd_empty_trash, cmd_purge_container, cmd_purge_document,
 };
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
 use crate::commands_documents::derive_record_peer_id;
@@ -51,6 +51,7 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
         "deleteContainer" => Some(cmd_delete_container(host, state, params)),
         "purgeContainer" => Some(cmd_purge_container(host, state, params)),
         "emptyTrash" => Some(cmd_empty_trash(host, state, params)),
+        "purgeDocument" => Some(cmd_purge_document(host, state, params)),
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
@@ -95,7 +96,7 @@ fn resolve_metadata_peer_id<H: EngineHostCallbacks>(
     container_id: &str,
 ) -> Result<u64, (&'static str, String)> {
     let existing = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
     derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)
 }
@@ -121,7 +122,7 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let generated_id = if container_id.is_none() && system_slot.is_none() {
-        Some(random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?)
+        Some(random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?)
     } else {
         None
     };
@@ -161,7 +162,16 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = req_str(params, "parentId")?;
-    let organization_id = req_str(params, "organizationId")?;
+    let organization_id = match params.get("organizationId") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "field 'organizationId' must be a string",
+            ));
+        }
+    };
     let system_slot = req_str(params, "systemSlot")?;
     let name = req_str(params, "name")?;
     let icon = opt_str(params, "icon")?;

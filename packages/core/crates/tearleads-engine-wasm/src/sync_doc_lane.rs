@@ -1,4 +1,4 @@
-//! Step-driven container document-lane crawl handlers for
+//! Step-driven batched container document-lane crawl handlers for
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
@@ -10,16 +10,20 @@ use tearleads_client::repos::watermarks::{
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
-    DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, SyncWatermarkWire,
-    step_container_document_lane_page,
+    DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, SyncWatermarkWire,
+    step_container_document_lanes_batch,
 };
-use tearleads_engine::sync::coordinator::{AdmittedLane, classify_sync_error};
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind, classify_sync_error};
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
-use crate::sync_effects::{DocumentLanePageState, PendingHttpOp, StepHttpPort};
+use crate::sync_effects::{
+    DocumentLaneAdmittedEntry, DocumentLanePageState, PendingHttpOp, StepHttpPort,
+};
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
+
+const MAX_DOCUMENT_LANE_BATCH_SIZE: usize = 32;
 
 impl WasmSyncRuntime {
     pub(crate) fn start_document_lane<H: EngineHostCallbacks>(
@@ -30,59 +34,83 @@ impl WasmSyncRuntime {
         container_id: &str,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        let mut storage = HostStoragePort::new(host);
-        if self
+        let mut batch_admitted = Vec::with_capacity(MAX_DOCUMENT_LANE_BATCH_SIZE);
+        batch_admitted.push((admitted.clone(), container_id.to_owned()));
+        let extras = self
             .engine
-            .is_container_org_blocked(&mut storage, container_id)
-            .map_err(|e| ("sync_error", e.to_string()))?
-        {
-            self.engine
-                .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
+            .scheduler_mut()
+            .admit_ready_container_documents(now_ms, MAX_DOCUMENT_LANE_BATCH_SIZE - 1);
+        for extra in extras {
+            if let SyncLaneKind::ContainerDocuments { container_id: cid } = extra.kind.clone() {
+                batch_admitted.push((extra, cid));
+            }
         }
-        if get_container_tombstone(&mut storage, container_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .is_some_and(|t| !t.cleared)
-        {
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
-        }
-        let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-        let watermark = get_container_sync_watermark(&mut storage, &lane_key)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .map(|wm| SyncWatermarkWire {
-                id: wm.watermark_id,
-                updated_at: wm.watermark_updated_at,
+
+        let mut storage = HostStoragePort::new(host);
+        let mut active_lanes = Vec::with_capacity(batch_admitted.len());
+        for (lane_admitted, cid) in batch_admitted {
+            if self
+                .engine
+                .is_container_org_blocked(&mut storage, &cid)
+                .map_err(crate::cmd_errors::sync_err)?
+            {
+                self.engine
+                    .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                self.engine
+                    .scheduler_mut()
+                    .settle_success(&lane_admitted.key, lane_admitted.token);
+                continue;
+            }
+            if get_container_tombstone(&mut storage, &cid)
+                .map_err(crate::cmd_errors::repo_err)?
+                .is_some_and(|t| !t.cleared)
+            {
+                self.engine
+                    .scheduler_mut()
+                    .settle_success(&lane_admitted.key, lane_admitted.token);
+                continue;
+            }
+            let lane_key = ContainerSyncLane::Documents(cid.clone());
+            let watermark = get_container_sync_watermark(&mut storage, &lane_key)
+                .map_err(crate::cmd_errors::repo_err)?
+                .map(|wm| SyncWatermarkWire {
+                    id: wm.watermark_id,
+                    updated_at: wm.watermark_updated_at,
+                });
+            let revalidation_revision = get_document_lane_revalidation(&mut storage, &cid)
+                .map_err(crate::cmd_errors::repo_err)?
+                .map(|r| r.revision);
+            let lane_id = format!("docs:{cid}");
+            active_lanes.push(DocumentLaneAdmittedEntry {
+                admitted_key: lane_admitted.key,
+                admitted_token: lane_admitted.token,
+                entry: DocumentLaneBatchEntry {
+                    container_id: cid,
+                    lane_id,
+                    watermark,
+                    revalidation_revision,
+                    outcome: DocumentLaneCrawlOutcome::default(),
+                },
             });
-        let revalidation_revision = get_document_lane_revalidation(&mut storage, container_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .map(|r| r.revision);
-        let lane_id = format!("docs:{container_id}");
-        let request = self.capture_document_lane_request(
-            host,
-            now_ms,
-            container_id,
-            &lane_id,
-            watermark.as_ref(),
-            revalidation_revision.as_deref(),
-        )?;
+        }
+
+        if active_lanes.is_empty() {
+            return Ok(LaneStartOutcome::Settled);
+        }
+        let request = match self.capture_document_lanes_request(host, now_ms, &active_lanes) {
+            Ok(req) => req,
+            Err((code, msg)) => {
+                let err = SyncError::Protocol(format!("{code}: {msg}"));
+                self.fail_document_lanes(&active_lanes, now_ms, &err);
+                return Ok(LaneStartOutcome::Settled);
+            }
+        };
         let request_id = self.driver.alloc_request_id();
         self.driver.transition(
             DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(
                 DocumentLanePageState {
                     request_id,
-                    admitted_key: admitted.key.clone(),
-                    admitted_token: admitted.token,
-                    container_id: container_id.to_owned(),
-                    lane_id,
-                    watermark,
-                    revalidation_revision,
-                    outcome: DocumentLaneCrawlOutcome::default(),
+                    lanes: active_lanes,
                 },
             ))),
             effects,
@@ -94,14 +122,11 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::PendingHttp)
     }
 
-    fn capture_document_lane_request<H: EngineHostCallbacks>(
+    fn capture_document_lanes_request<H: EngineHostCallbacks>(
         &self,
         host: &H,
         now_ms: u64,
-        container_id: &str,
-        lane_id: &str,
-        watermark: Option<&SyncWatermarkWire>,
-        revalidation_revision: Option<&str>,
+        lanes: &[DocumentLaneAdmittedEntry],
     ) -> Result<HttpRequest, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
@@ -109,17 +134,14 @@ impl WasmSyncRuntime {
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let mut scratch = DocumentLaneCrawlOutcome::default();
+            .map_err(crate::cmd_errors::sync_err)?;
+        let mut scratch: Vec<DocumentLaneBatchEntry> =
+            lanes.iter().map(|l| l.entry.clone()).collect();
         let now_iso = format_epoch_ms_iso(now_ms);
-        let _ = step_container_document_lane_page(
+        let _ = step_container_document_lanes_batch(
             &mut storage,
             &mut client,
-            container_id,
             &self.engine.config().app_kind,
-            lane_id,
-            watermark,
-            revalidation_revision,
             &now_iso,
             &mut scratch,
         );
@@ -148,90 +170,123 @@ impl WasmSyncRuntime {
         let mut client = match self.engine.http_client(&mut http, &clock) {
             Ok(c) => c,
             Err(err) => {
-                self.fail_document_lane(&page, now_ms, &err);
+                self.fail_document_lanes(&page.lanes, now_ms, &err);
                 return;
             }
         };
-        let step_res = step_container_document_lane_page(
+        let mut entries: Vec<DocumentLaneBatchEntry> =
+            page.lanes.iter().map(|l| l.entry.clone()).collect();
+        let batch_res = step_container_document_lanes_batch(
             &mut storage,
             &mut client,
-            &page.container_id,
             &app_kind,
-            &page.lane_id,
-            page.watermark.as_ref(),
-            page.revalidation_revision.as_deref(),
             &now_iso,
-            &mut page.outcome,
+            &mut entries,
         );
         drop(client);
 
-        match step_res {
-            Ok(step) if step.has_more && page.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES => {
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["documents".to_owned()],
-                });
-                let request = match self.capture_document_lane_request(
-                    host,
-                    now_ms,
-                    &page.container_id,
-                    &page.lane_id,
-                    step.next_watermark.as_ref(),
-                    page.revalidation_revision.as_deref(),
-                ) {
-                    Ok(req) => req,
-                    Err((code, msg)) => {
-                        let err = SyncError::Protocol(format!("{code}: {msg}"));
-                        self.fail_document_lane(&page, now_ms, &err);
-                        return;
-                    }
-                };
-                page.request_id = self.driver.alloc_request_id();
-                page.watermark = step.next_watermark;
-                let request_id = page.request_id;
-                self.driver.transition(
-                    DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(page))),
-                    effects,
-                );
-                effects.push(HostEffect::SendHttp {
-                    request_id,
-                    request,
-                });
+        let steps = match batch_res {
+            Ok(steps) => steps,
+            Err(err) => {
+                self.fail_document_lanes(&page.lanes, now_ms, &err);
+                return;
             }
-            Ok(step) if step.has_more => {
-                let err = SyncError::Protocol(format!(
-                    "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
-                ));
-                self.fail_document_lane(&page, now_ms, &err);
-            }
-            Ok(_) => {
-                for doc_id in &page.outcome.discovered_document_ids {
-                    if let Ok(Some(doc)) =
-                        find_document_by_server_id(&mut storage, &app_kind, doc_id)
-                    {
-                        self.engine
-                            .request_document_sync(doc.local_id, doc_id.clone());
-                    }
+        };
+
+        let mut next_lanes = Vec::new();
+        let mut any_succeeded = false;
+        for (mut lane, (entry, step_res)) in
+            page.lanes.drain(..).zip(entries.into_iter().zip(steps))
+        {
+            lane.entry = entry;
+            match step_res {
+                Ok(step)
+                    if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
+                {
+                    any_succeeded = true;
+                    lane.entry.watermark = step.next_watermark;
+                    next_lanes.push(lane);
                 }
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["documents".to_owned()],
-                });
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&page.admitted_key, page.admitted_token);
-                self.engine.record_lane_refusal(&page.admitted_key, None);
+                Ok(step) if step.has_more => {
+                    let err = SyncError::Protocol(format!(
+                        "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
+                    ));
+                    self.fail_single_document_lane(&lane, now_ms, &err);
+                }
+                Ok(_) => {
+                    any_succeeded = true;
+                    for doc_id in &lane.entry.outcome.discovered_document_ids {
+                        if let Ok(Some(doc)) =
+                            find_document_by_server_id(&mut storage, &app_kind, doc_id)
+                        {
+                            self.engine
+                                .request_document_sync(doc.local_id, doc_id.clone());
+                        }
+                    }
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&lane.admitted_key, lane.admitted_token);
+                    self.engine.record_lane_refusal(&lane.admitted_key, None);
+                }
+                Err(err) => self.fail_single_document_lane(&lane, now_ms, &err),
             }
-            Err(err) => self.fail_document_lane(&page, now_ms, &err),
+        }
+
+        if any_succeeded {
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: vec!["documents".to_owned(), "explorer".to_owned()],
+            });
+        }
+        if !next_lanes.is_empty() {
+            let request = match self.capture_document_lanes_request(host, now_ms, &next_lanes) {
+                Ok(req) => req,
+                Err((code, msg)) => {
+                    let err = SyncError::Protocol(format!("{code}: {msg}"));
+                    self.fail_document_lanes(&next_lanes, now_ms, &err);
+                    return;
+                }
+            };
+            let request_id = self.driver.alloc_request_id();
+            self.driver.transition(
+                DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(
+                    DocumentLanePageState {
+                        request_id,
+                        lanes: next_lanes,
+                    },
+                ))),
+                effects,
+            );
+            effects.push(HostEffect::SendHttp {
+                request_id,
+                request,
+            });
         }
     }
 
-    fn fail_document_lane(&mut self, page: &DocumentLanePageState, now_ms: u64, err: &SyncError) {
+    fn fail_single_document_lane(
+        &mut self,
+        lane: &DocumentLaneAdmittedEntry,
+        now_ms: u64,
+        err: &SyncError,
+    ) {
         self.engine
-            .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(err)));
+            .record_lane_refusal(&lane.admitted_key, Some(classify_sync_error(err)));
         self.engine.scheduler_mut().settle_failure(
-            &page.admitted_key,
-            page.admitted_token,
+            &lane.admitted_key,
+            lane.admitted_token,
             now_ms,
             true,
         );
+    }
+
+    fn fail_document_lanes(
+        &mut self,
+        lanes: &[DocumentLaneAdmittedEntry],
+        now_ms: u64,
+        err: &SyncError,
+    ) {
+        for lane in lanes {
+            self.fail_single_document_lane(lane, now_ms, err);
+        }
     }
 }

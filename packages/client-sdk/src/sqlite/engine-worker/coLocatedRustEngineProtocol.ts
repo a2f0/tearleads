@@ -28,6 +28,10 @@ import {
   KNOWN_ENGINE_METHODS,
   prop,
 } from "./coLocatedRustEngineValidators";
+import {
+  type EngineHttpMetricEvent,
+  isEngineHttpMetricEvent,
+} from "./coLocatedRustSyncHttp";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export {
@@ -144,7 +148,16 @@ export type CoLocatedRustEngineRequest =
       readonly containerId?: string;
     }
   | { readonly id: number; readonly method: "syncStatus" }
-  | { readonly id: number; readonly method: "syncLogout" }
+  | {
+      readonly id: number;
+      readonly method: "syncLogout";
+      readonly revokeSession?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly method: "syncSetOnline";
+      readonly online: boolean;
+    }
   | CoLocatedRustEngineExtraRequest
   | { readonly id: number; readonly method: "close" }
   | {
@@ -220,6 +233,10 @@ export type CoLocatedRustEngineResponse =
 
 export type CoLocatedRustEnginePushEvent =
   | {
+      readonly event: "httpMetric";
+      readonly metric: EngineHttpMetricEvent;
+    }
+  | {
       readonly event: "invalidateSlices";
       readonly sliceKeys: ReadonlyArray<string>;
     }
@@ -243,6 +260,9 @@ export function isCoLocatedRustEnginePushEvent(
     return false;
   }
   const event = prop(data, "event");
+  if (event === "httpMetric") {
+    return isEngineHttpMetricEvent(prop(data, "metric"));
+  }
   if (event === "invalidateSlices") {
     const sliceKeys = prop(data, "sliceKeys");
     return (

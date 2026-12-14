@@ -1,25 +1,31 @@
 //! Step-driven container mutation executor (`remoteContainerMutation`:
 //! `create`, `share`, `move`, `rekey`, `revoke`) over dynamic port trait objects.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerMutationContext, ContainerRotationAck, ContainerShareRecipient,
-    MovedContainerOutcome, create_container, move_container, rekey_container,
-    replay_move_container, revoke_container, share_container,
+    CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    HistoricalGroupPrincipalHead, create_container, recite_held_pinned_descendants,
+    share_container, unwrap_container_kek_path_for_mutation,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 pub(crate) use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient, parse_container_mutation_spec,
 };
+use crate::commands_remote_containers_rotate::{
+    encode_mutation_ack, execute_move, execute_rekey_or_revoke,
+};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
-const MUTATION_SLICES: &[&str] = &[
+pub(crate) const MUTATION_SLICES: &[&str] = &[
     "explorer",
     "favorites",
     "org-manager",
@@ -27,33 +33,167 @@ const MUTATION_SLICES: &[&str] = &[
     "system-monitor",
 ];
 
-struct ContainerExecEnv<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
-    storage: &'a mut HostStoragePort<'s, H>,
-    client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
-    rng: &'a mut HostRng<'r, H>,
-    held: &'a mut HeldProjectionCitations,
-    ctx: &'a ContainerMutationContext<'a>,
-    known_keks: &'a mut tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
+pub(crate) struct ContainerExecEnv<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(crate) storage: &'a mut HostStoragePort<'s, H>,
+    pub(crate) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) ctx: &'a ContainerMutationContext<'a>,
+    pub(crate) known_keks:
+        &'a mut tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
+}
+
+/// Merges fallback caller unwrap keys (from the live-sync executor, including
+/// warmed-up group secret keys and enrolled device user key epochs) into
+/// per-request `caller_keys` without overwriting explicit request keys.
+pub(crate) fn merge_caller_keys(
+    primary: &CallerUnwrapKeys,
+    fallback: Option<&CallerUnwrapKeys>,
+) -> CallerUnwrapKeys {
+    let Some(fb) = fallback else {
+        return primary.clone();
+    };
+    let mut merged = primary.clone();
+    for (k, v) in &fb.user_secret_keys_by_fingerprint {
+        if !merged.user_secret_keys_by_fingerprint.contains_key(k) {
+            let _ = merged
+                .user_secret_keys_by_fingerprint
+                .insert(k.clone(), v.clone());
+        }
+    }
+    for (k, v) in &fb.group_secret_keys_by_epoch_id {
+        if !merged.group_secret_keys_by_epoch_id.contains_key(k) {
+            let _ = merged
+                .group_secret_keys_by_epoch_id
+                .insert(k.clone(), v.clone());
+        }
+    }
+    merged
+}
+
+/// Merges fallback verified group policies (from the live-sync executor) into
+/// per-request `group_policies` without overwriting explicit request heads,
+/// while unioning verified historical heads across both maps.
+pub(crate) fn merge_group_policies(
+    primary: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    fallback: Option<&tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>>,
+) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
+    let Some(fb) = fallback else {
+        return primary.clone();
+    };
+    let mut merged = primary.clone();
+    for (pid, fb_pol) in fb {
+        if let Some(cur) = merged.get_mut(pid) {
+            let mut seen = tearleads_core::canonical::collect_btree_set([cur.state_hash.clone()]);
+            for h in &cur.historical_heads {
+                let _ = seen.insert(h.state_hash.clone());
+            }
+            if seen.insert(fb_pol.state_hash.clone()) {
+                cur.historical_heads.push(HistoricalGroupPrincipalHead {
+                    version: fb_pol.version,
+                    key_epoch: fb_pol.key_epoch,
+                    state_hash: fb_pol.state_hash.clone(),
+                    key_fingerprint: fb_pol.key_fingerprint.clone(),
+                    member_user_ids: fb_pol.member_user_ids.clone(),
+                });
+            }
+            for h in &fb_pol.historical_heads {
+                if seen.insert(h.state_hash.clone()) {
+                    cur.historical_heads.push(h.clone());
+                }
+            }
+        } else {
+            let _ = merged.insert(pid.clone(), fb_pol.clone());
+        }
+    }
+    merged
+}
+
+/// Merges fallback trusted signer public keys without overwriting explicit ones.
+pub(crate) fn merge_signer_public_keys(
+    primary: &tearleads_engine::sync::WriterKeyMap,
+    fallback: Option<&tearleads_engine::sync::WriterKeyMap>,
+) -> tearleads_engine::sync::WriterKeyMap {
+    let Some(fb) = fallback else {
+        return primary.clone();
+    };
+    let mut merged = primary.clone();
+    for (k, v) in fb {
+        if !merged.contains_key(k) {
+            let _ = merged.insert(k.clone(), v.clone());
+        }
+    }
+    merged
+}
+
+pub(crate) struct MutationCacheUpdate {
+    pub(crate) evict_container_ids: BTreeSet<String>,
+    pub(crate) prime_projection: Option<(String, Value)>,
+}
+
+fn path_container_ids(projection: &Value) -> Vec<String> {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|b| {
+                    b.get("state")
+                        .and_then(|s| s.get("containerId"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Executes a tape-driven container mutation against concrete ports.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &ContainerMutationSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let merged_keys = merge_caller_keys(
+        &spec.caller_keys,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::caller_keys),
+    );
+    let merged_policies = merge_group_policies(
+        &spec.group_policies,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::group_policies),
+    );
+    let merged_signers = merge_signer_public_keys(
+        &spec.signer_public_keys,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::signer_public_keys),
+    );
     let ctx = ContainerMutationContext {
         author: &spec.author,
-        caller_keys: &spec.caller_keys,
+        caller_keys: &merged_keys,
         user_targets: &spec.user_targets,
-        group_policies: &spec.group_policies,
-        signer_public_keys: &spec.signer_public_keys,
+        group_policies: &merged_policies,
+        signer_public_keys: &merged_signers,
         now_iso,
     };
     let mut known_keks = spec.known_keks.clone();
+    if let Some(exec) = executor.as_deref() {
+        for (ep, kek) in exec.known_container_keks() {
+            if !known_keks.contains_key(ep) {
+                let _ = known_keks.insert(ep.clone(), kek.clone());
+            }
+        }
+    }
+    let initial_kek_count = known_keks.len();
     let mut env = ContainerExecEnv {
         storage,
         client,
@@ -62,20 +202,35 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         ctx: &ctx,
         known_keks: &mut known_keks,
     };
-    match &spec.op {
-        ContainerMutationOp::Create { .. } => execute_create(&mut env, spec),
-        ContainerMutationOp::Share { .. } => execute_share(&mut env, spec),
-        ContainerMutationOp::Move { .. } => execute_move(&mut env, &spec.op),
+    let (result, slices, cache_update) = match &spec.op {
+        ContainerMutationOp::Create { .. } => execute_create(&mut env, spec, initial_kek_count)?,
+        ContainerMutationOp::Share { .. } => execute_share(&mut env, spec, initial_kek_count)?,
+        ContainerMutationOp::Move { .. } => execute_move(&mut env, &spec.op)?,
         ContainerMutationOp::Rekey { .. } | ContainerMutationOp::Revoke { .. } => {
-            execute_rekey_or_revoke(&mut env, &spec.op)
+            execute_rekey_or_revoke(&mut env, &spec.op)?
+        }
+    };
+    if let Some(exec) = executor {
+        for (ep, kek) in &known_keks {
+            let _ = exec
+                .known_container_keks_mut()
+                .insert(ep.clone(), kek.clone());
+        }
+        if !cache_update.evict_container_ids.is_empty() {
+            exec.evict_container_projections(&cache_update.evict_container_ids);
+        }
+        if let Some((cid, proj)) = cache_update.prime_projection {
+            exec.prime_verified_container_projection(cid, proj);
         }
     }
+    Ok((result, slices))
 }
 
 fn execute_create<H: EngineHostCallbacks>(
     env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
     spec: &ContainerMutationSpec,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
+    initial_kek_count: usize,
+) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
     let ContainerMutationOp::Create {
         parent_projection,
         container_id,
@@ -90,7 +245,7 @@ fn execute_create<H: EngineHostCallbacks>(
     };
     let mut grant_refs = Vec::with_capacity(initial_group_grants.len());
     for (pid, level) in initial_group_grants {
-        let policy = spec.group_policies.get(pid).ok_or_else(|| {
+        let policy = env.ctx.group_policies.get(pid).ok_or_else(|| {
             SyncError::Protocol(format!("missing group policy for initial grant '{pid}'"))
         })?;
         grant_refs.push((policy, level.as_str()));
@@ -109,6 +264,21 @@ fn execute_create<H: EngineHostCallbacks>(
         env.ctx,
         env.known_keks,
     )?;
+    let mut evict_container_ids = BTreeSet::new();
+    // `create_container` adds 1 KEK for the new child; any extra KEKs indicate
+    // ancestor repair ran and mutated ancestor manifest heads.
+    if env.known_keks.len() > initial_kek_count + 1 {
+        for anc_id in path_container_ids(parent_projection) {
+            let _ = evict_container_ids.insert(anc_id);
+        }
+    }
+    let cache_update = MutationCacheUpdate {
+        evict_container_ids,
+        prime_projection: Some((
+            res.ack.container.container_id.clone(),
+            res.writer_projection.clone(),
+        )),
+    };
     Ok((
         json!({
             "containerAck": encode_mutation_ack(&res.ack.container),
@@ -127,13 +297,15 @@ fn execute_create<H: EngineHostCallbacks>(
             "writerProjection": res.writer_projection,
         }),
         MUTATION_SLICES.to_vec(),
+        cache_update,
     ))
 }
 
 fn execute_share<H: EngineHostCallbacks>(
     env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
     spec: &ContainerMutationSpec,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
+    initial_kek_count: usize,
+) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
     let ContainerMutationOp::Share {
         container_id,
         initial_projection,
@@ -162,7 +334,7 @@ fn execute_share<H: EngineHostCallbacks>(
             principal_id,
             access_level,
         } => {
-            let policy = spec.group_policies.get(principal_id).ok_or_else(|| {
+            let policy = env.ctx.group_policies.get(principal_id).ok_or_else(|| {
                 SyncError::Protocol(format!("missing groupPolicy for '{principal_id}'"))
             })?;
             ContainerShareRecipient::Group {
@@ -184,168 +356,62 @@ fn execute_share<H: EngineHostCallbacks>(
         env.ctx,
         env.known_keks,
     )?;
+    let recited_ids = recite_held_pinned_descendants(
+        env.storage,
+        env.client,
+        env.rng,
+        &env.ctx.author.organization_id,
+        std::slice::from_ref(container_id),
+        env.ctx,
+    )?;
+    let mut evict_container_ids =
+        tearleads_core::canonical::collect_btree_set([container_id.clone()]);
+    for cid in recited_ids {
+        let _ = evict_container_ids.insert(cid);
+    }
+    if env.known_keks.len() > initial_kek_count {
+        for anc_id in path_container_ids(initial_projection) {
+            let _ = evict_container_ids.insert(anc_id);
+        }
+    }
     Ok((
         json!({ "ack": encode_mutation_ack(&ack) }),
         MUTATION_SLICES.to_vec(),
-    ))
-}
-
-fn execute_move<H: EngineHostCallbacks>(
-    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
-    op: &ContainerMutationOp,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let ContainerMutationOp::Move {
-        source_projection,
-        dest_projection,
-        container_id,
-        destination_parent_id,
-        adopt_applied_move,
-    } = op
-    else {
-        return Err(SyncError::Protocol("expected move container op".to_owned()));
-    };
-    let outcome = if let (Some(src), Some(dst)) = (source_projection, dest_projection) {
-        move_container(
-            env.storage,
-            env.client,
-            &PureRustBulkCrypto,
-            env.rng,
-            env.held,
-            src,
-            dst,
-            *adopt_applied_move,
-            env.ctx,
-            env.known_keks,
-        )?
-    } else {
-        let cid = container_id.as_deref().unwrap_or_default();
-        let dst_id = destination_parent_id.as_deref().unwrap_or_default();
-        replay_move_container(
-            env.storage,
-            env.client,
-            &PureRustBulkCrypto,
-            env.rng,
-            env.held,
-            cid,
-            dst_id,
-            env.ctx,
-            env.known_keks,
-        )?
-    };
-    match outcome {
-        MovedContainerOutcome::AlreadyApplied(applied) => Ok((
-            json!({
-                "outcome": "already_applied",
-                "containerId": applied.container_id,
-                "destinationParentId": applied.destination_parent_id,
-                "manifestEpoch": applied.manifest_epoch,
-                "manifestHash": applied.manifest_hash,
-            }),
-            Vec::new(),
-        )),
-        MovedContainerOutcome::Moved(rot) => Ok((
-            json!({
-                "outcome": "moved",
-                "rotation": encode_rotation_result(
-                    &rot.ack,
-                    &rot.container_key_epoch_id,
-                    &rot.container_kek,
-                    &rot.writer_projection,
-                ),
-            }),
-            MUTATION_SLICES.to_vec(),
-        )),
-    }
-}
-
-fn execute_rekey_or_revoke<H: EngineHostCallbacks>(
-    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
-    op: &ContainerMutationOp,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let crypto = &PureRustBulkCrypto;
-    let rot = match op {
-        ContainerMutationOp::Rekey {
-            projection,
-            keyring_entries_override,
-        } => rekey_container(
-            env.storage,
-            env.client,
-            crypto,
-            env.rng,
-            env.held,
-            projection,
-            keyring_entries_override.as_deref(),
-            env.ctx,
-            env.known_keks,
-        )?,
-        ContainerMutationOp::Revoke {
-            projection,
-            subject_type,
-            subject_id,
-        } => revoke_container(
-            env.storage,
-            env.client,
-            crypto,
-            env.rng,
-            env.held,
-            projection,
-            subject_type,
-            subject_id,
-            env.ctx,
-            env.known_keks,
-        )?,
-        _ => {
-            return Err(SyncError::Protocol(
-                "expected rekey or revoke container op".to_owned(),
-            ));
-        }
-    };
-    Ok((
-        encode_rotation_result(
-            &rot.ack,
-            &rot.container_key_epoch_id,
-            &rot.container_kek,
-            &rot.writer_projection,
-        ),
-        MUTATION_SLICES.to_vec(),
-    ))
-}
-
-fn encode_rotation_result(
-    ack: &ContainerRotationAck,
-    container_key_epoch_id: &str,
-    container_kek: &[u8; 32],
-    writer_projection: &Value,
-) -> Value {
-    let carried: Vec<Value> = ack.carried_rekeys.iter().map(encode_mutation_ack).collect();
-    json!({
-        "primaryAck": encode_mutation_ack(&ack.primary),
-        "carriedRekeyAcks": carried,
-        "containerKeyEpochId": container_key_epoch_id,
-        "containerKekBase64": encode_canonical_base64(container_kek),
-        "writerProjection": writer_projection,
-    })
-}
-
-fn encode_mutation_ack(ack: &ContainerMutationAck) -> Value {
-    json!({
-        "bundleDigest": ack.bundle_digest,
-        "containerId": ack.container_id,
-        "organizationId": ack.organization_id,
-        "parentId": ack.parent_id,
-        "systemSlot": ack.system_slot,
-        "manifestEpoch": ack.manifest_epoch,
-        "manifestHash": ack.manifest_hash,
-        "eventHash": ack.event_hash,
-        "createdAt": ack.created_at,
-        "updatedAt": ack.updated_at,
-        "containerKek": {
-            "containerKeyEpoch": ack.container_kek.container_key_epoch,
-            "containerKeyEpochId": ack.container_kek.container_key_epoch_id,
-            "keyEpochHash": ack.container_kek.key_epoch_hash,
-            "keyringHash": ack.container_kek.keyring_hash,
-            "keyTargetHash": ack.container_kek.key_target_hash,
-            "parentContainerKeyEpochId": ack.container_kek.parent_container_key_epoch_id,
+        MutationCacheUpdate {
+            evict_container_ids,
+            prime_projection: None,
         },
-    })
+    ))
+}
+
+/// Pure-local command: unwraps all accessible current and historical container
+/// KEKs along a verified `ContainerWriterProjectionResponse`.
+#[inline(never)]
+pub(crate) fn cmd_unwrap_container_keks(
+    params: &Value,
+    fallback_keys: Option<&CallerUnwrapKeys>,
+) -> Result<Value, (&'static str, String)> {
+    let projection = params
+        .get("projection")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("invalid_params", "missing 'projection' object")
+        })?;
+    let parsed_keys = crate::commands_remote_containers_parse::parse_caller_keys(params)?;
+    let caller_keys = merge_caller_keys(&parsed_keys, fallback_keys);
+    let unwrapped = unwrap_container_kek_path_for_mutation(
+        &PureRustBulkCrypto,
+        projection,
+        &caller_keys,
+        &tearleads_core::canonical::StringMap::new(),
+    )
+    .map_err(|e| ("crypto_error", e.to_string()))?;
+    let mut keys_map = serde_json::Map::with_capacity(unwrapped.len());
+    for (epoch_id, kek) in &unwrapped {
+        keys_map.insert(
+            epoch_id.clone(),
+            Value::String(encode_canonical_base64(&**kek)),
+        );
+    }
+    Ok(json!({ "keysByEpochId": Value::Object(keys_map) }))
 }

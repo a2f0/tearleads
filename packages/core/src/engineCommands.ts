@@ -7,10 +7,12 @@ import {
   decodeNotices,
   decodeOrgReadModel,
   decodeOrgSyncPauses,
+  decodeRecordedIncident,
 } from "./engineCommandDecoders";
 import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
+  EngineRecordSecurityIncidentInput,
 } from "./engineCommandTypes";
 import { createEngineMutationMethods } from "./engineMutationMethods";
 import { createEngineQueryMethods } from "./engineQueryMethods";
@@ -290,6 +292,11 @@ function createOrgAndRuntimeMethods(callJson: EngineCallJson) {
     listSecurityIncidents(limit?: number) {
       return decodeIncidents(
         callJson("listSecurityIncidents", limit !== undefined ? { limit } : {}),
+      );
+    },
+    recordSecurityIncident(input: EngineRecordSecurityIncidentInput) {
+      return decodeRecordedIncident(
+        callJson("recordSecurityIncident", { ...input }),
       );
     },
     migrateSchema() {

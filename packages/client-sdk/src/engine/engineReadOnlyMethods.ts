@@ -30,6 +30,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "abortBackupSession",
   "listRecoveryFolders",
   "listPendingDownloads",
+  "listBlobInfo",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
   "getPolicyJournalStatus",
@@ -60,5 +61,6 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "getSliceSnapshot",
   "syncStatus",
   "takeRemoteWorkflowResult",
+  "unwrapContainerKeks",
   "seedVerifyLocal",
 ]);

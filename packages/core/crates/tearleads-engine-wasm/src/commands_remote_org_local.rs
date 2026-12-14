@@ -14,7 +14,11 @@ use tearleads_engine::admin::policy_journal::{
     UnreadableJournalReason, abandon_journaled_principal_mutation,
     discard_unreadable_journaled_principal_mutation, read_journaled_principal_mutation,
 };
-use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
+use tearleads_engine::admin::policy_mutations::{
+    MemberEncryptionTarget, PrincipalHeadRef, PrincipalMemberEnvelope,
+};
+use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
+use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_viewmodels::slice::SliceId;
 
@@ -25,6 +29,7 @@ use crate::commands_remote_org_groups_parse::{
 use crate::commands_remote_org_parse::{
     LeaveOrgPayload, OwnedRetirementPin, parse_extended_org_workflow_spec,
 };
+use crate::commands_remote_org_remat::GroupCommitRematSpec;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
@@ -85,6 +90,12 @@ pub(crate) enum OrgWorkflowSpec {
         native_subscription_restore: bool,
         replacement_signer_public_key: Option<Vec<u8>>,
     },
+    ProvisionOrganization {
+        user_id: String,
+        organization_profile_name: Option<String>,
+        roster_profile_nickname: Option<String>,
+        system_containers: Vec<ProvisionedSystemContainerSpec>,
+    },
     FinalizeOrganizationReplacement {
         replaces_organization_id: String,
         user_id: String,
@@ -106,10 +117,12 @@ pub(crate) enum OrgWorkflowSpec {
     AddUserToGroup {
         journal: JournalSubmissionSpec,
         payload: Box<AddGroupMemberPayload>,
+        rematerialize: Option<Box<GroupCommitRematSpec>>,
     },
     RemoveUserFromGroup {
         journal: JournalSubmissionSpec,
         payload: Box<RemoveGroupMemberPayload>,
+        rematerialize: Option<Box<GroupCommitRematSpec>>,
     },
     RevokeGrant {
         container_id: String,
@@ -147,10 +160,23 @@ pub(crate) enum OrgWorkflowSpec {
         provenance: IdentityPinProvenance,
         expected_signing_key_fingerprint: Option<String>,
         expected_encapsulation_key_fingerprint: Option<String>,
+        expected_bundle_fingerprint: Option<String>,
+        use_cached_pin: bool,
+        pin_only: bool,
+    },
+    RewrapPrincipalMemberEnvelopes {
+        current_member_envelopes: Vec<PrincipalMemberEnvelope>,
+        expected_encapsulation_public_key: String,
+        targets: Vec<MemberEncryptionTarget>,
+        caller_keys: CallerUnwrapKeys,
     },
 }
 
 impl OrgWorkflowSpec {
+    pub(crate) const fn requires_session(&self) -> bool {
+        !matches!(self, Self::RewrapPrincipalMemberEnvelopes { .. })
+    }
+
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
             Self::SyncDataUsage { .. } => "syncDataUsage",
@@ -160,6 +186,7 @@ impl OrgWorkflowSpec {
             Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
                 "createOrganization"
             }
+            Self::ProvisionOrganization { .. } => "provisionOrganization",
             Self::LeaveOrganization { .. } => "leaveOrganization",
             Self::ListUserOrganizations => "listUserOrganizations",
             Self::CreateGroup { .. } => "createGroup",
@@ -172,6 +199,7 @@ impl OrgWorkflowSpec {
             Self::SetRosterTwoFactorRequired { .. } => "setRosterTwoFactorRequired",
             Self::LoadPolicyHistory { .. } => "loadPolicyHistory",
             Self::ImportVerifiedUser { .. } => "importVerifiedUser",
+            Self::RewrapPrincipalMemberEnvelopes { .. } => "rewrapPrincipalMemberEnvelopes",
         }
     }
 }

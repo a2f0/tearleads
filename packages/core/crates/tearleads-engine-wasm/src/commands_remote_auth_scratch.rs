@@ -1,0 +1,142 @@
+//! Transactional in-memory auth pairing/session scratch for `WasmSyncRuntime`.
+
+use serde_json::Value;
+use tearleads_core::canonical::StringMap;
+use tearleads_engine::auth::PrimedBootstrapProjections;
+use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::http::SessionContext;
+
+use crate::sync_runtime::WasmSyncRuntime;
+
+pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
+
+/// Closed state transition for the runtime auth session produced by a
+/// `remoteAuthWorkflow` execution (making simultaneous install + clear
+/// unrepresentable).
+pub(crate) enum AuthSessionTransition {
+    Unchanged,
+    Install(Box<SessionContext>),
+    Clear,
+}
+
+/// Transactional scratch copy of in-memory auth runtime state mutated during
+/// `run_tape_step` and committed to `WasmSyncRuntime` on completion.
+///
+/// Note on crash-safety under WASM tape replay: `remote_tape.rs` rolls back the
+/// SQLite savepoint on every `Yield` so each step replays deterministically.
+/// Consequently, intermediate `Pending` enrollment and
+/// `mark_pending_personal_org_rotation` writes issued by `device_recovery_enroll`
+/// and `finish_device_pairing` before their final commit POST are persisted
+/// atomically when the final HTTP response completes rather than prior to the
+/// POST; if the tab crashes mid-POST, re-running seed-phrase recovery or device
+/// pairing is idempotent.
+pub(crate) struct AuthRuntimeScratch {
+    pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
+    pub(crate) inspected_pairings: StringMap<DevicePairingCandidate>,
+    pub(crate) session_transition: AuthSessionTransition,
+    pub(crate) mutated_pairings: bool,
+    pub(crate) authenticated_root: Option<(String, String, String)>,
+    pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
+}
+
+/// Outcome of committing an [`AuthRuntimeScratch`] session transition.
+pub(crate) enum SessionInstallOutcome {
+    NotRequested,
+    Installed,
+    Skipped { reason: &'static str },
+}
+
+impl SessionInstallOutcome {
+    pub(crate) fn apply_to_payload(self, payload: &mut Value) {
+        let Some(obj) = payload.as_object_mut() else {
+            return;
+        };
+        match self {
+            Self::Installed => {
+                obj.insert("sessionInstalled".to_owned(), Value::Bool(true));
+            }
+            Self::Skipped { reason } => {
+                obj.insert("sessionInstalled".to_owned(), Value::Bool(false));
+                obj.insert(
+                    "sessionInstallSkippedReason".to_owned(),
+                    Value::String(reason.to_owned()),
+                );
+            }
+            Self::NotRequested => {}
+        }
+    }
+}
+
+impl AuthRuntimeScratch {
+    pub(crate) fn from_runtime(rt: &WasmSyncRuntime, copy_pairings: bool) -> Self {
+        Self {
+            initiator_pairings: if copy_pairings {
+                rt.initiator_pairings.clone()
+            } else {
+                StringMap::new()
+            },
+            inspected_pairings: if copy_pairings {
+                rt.inspected_pairings.clone()
+            } else {
+                StringMap::new()
+            },
+            session_transition: AuthSessionTransition::Unchanged,
+            mutated_pairings: false,
+            authenticated_root: None,
+            primed_bootstrap: None,
+        }
+    }
+
+    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {
+        if matches!(self.session_transition, AuthSessionTransition::Clear) {
+            rt.finalize_remote_logout();
+            return SessionInstallOutcome::NotRequested;
+        }
+        if self.mutated_pairings {
+            rt.initiator_pairings = self.initiator_pairings;
+            rt.inspected_pairings = self.inspected_pairings;
+        }
+        if let Some(binding) = self.authenticated_root {
+            rt.session_root_binding = Some(binding);
+            rt.rejected_reconcile_targets.clear();
+        }
+        if let Some(primed) = self.primed_bootstrap {
+            rt.primed_bootstrap = Some(primed);
+        }
+        match self.session_transition {
+            AuthSessionTransition::Install(session) => {
+                if rt.engine.lifecycle() != SyncEngineLifecycle::Active {
+                    return SessionInstallOutcome::Skipped {
+                        reason: "sync_engine_not_active",
+                    };
+                }
+                if rt.engine.config().user_id != session.user_id {
+                    if let Some(ticket) = session.login_ws_ticket {
+                        rt.pending_login_ws_ticket = Some((session.user_id, session.token, ticket));
+                    }
+                    return SessionInstallOutcome::Skipped {
+                        reason: "user_id_mismatch",
+                    };
+                }
+                let _ = rt.set_session(*session);
+                SessionInstallOutcome::Installed
+            }
+            AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {
+                SessionInstallOutcome::NotRequested
+            }
+        }
+    }
+}
+
+pub(crate) fn insert_bounded<V>(map: &mut StringMap<V>, key: String, value: V) {
+    if !map.contains_key(&key) {
+        while map.len() >= MAX_ACTIVE_PAIRINGS {
+            let Some(oldest) = map.keys().next().cloned() else {
+                break;
+            };
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, value);
+}

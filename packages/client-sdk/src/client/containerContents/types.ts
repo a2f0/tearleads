@@ -36,9 +36,12 @@ import type {
 import type {
   ContainerInfo,
   ContainerInfoRemoteMode,
+  LocalContainerInfoRecord,
 } from "../../workflows/container-contents/info/containerInfo";
 import type {
   DocumentInfo,
+  DocumentInfoAttachment,
+  DocumentInfoLocalDetails,
   DocumentInfoRemoteMode,
 } from "../../workflows/container-contents/info/documentInfo";
 import type { ContainerContentsProjectionUserKeyResolver } from "../../workflows/container-contents/projectionKeys";
@@ -54,6 +57,7 @@ import type {
   DocumentSearchBackfillStatus,
   DocumentsWorkflowRuntime,
 } from "../../workflows/documents";
+import type { OrganizationGroupSummary } from "../../workflows/organizations/readModel";
 
 export type EnsureDocumentCalendarIndexOptions = Omit<
   DocumentCalendarBackfillOptions,
@@ -81,6 +85,10 @@ export type EnsureDocumentSearchIndexOptions = Omit<
  */
 export interface ContainerInfoInput {
   containerId: string;
+  loadOrganizationGroups?:
+    | (() => Promise<ReadonlyArray<OrganizationGroupSummary>>)
+    | undefined;
+  localContainerInfo?: LocalContainerInfoRecord | undefined;
   parentId?: string | null | undefined;
   remoteInfoMode?: ContainerInfoRemoteMode | undefined;
 }
@@ -99,6 +107,13 @@ export interface ContainerInfoInput {
  */
 export interface DocumentInfoInput {
   attributionRequestKey?: string | undefined;
+  localDocumentInfo?:
+    | {
+        readonly attachments: DocumentInfoAttachment[];
+        readonly contentSnapshot: string | null;
+        readonly local: DocumentInfoLocalDetails;
+      }
+    | undefined;
   localId: string;
   remoteInfoMode?: DocumentInfoRemoteMode | undefined;
 }

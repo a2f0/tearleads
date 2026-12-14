@@ -44,7 +44,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     }
     match input.spec {
         RemoteTapeSpec::ContainerMutation(s) => {
-            execute_container_mutation(tx, &mut sync_client, rng, held, s, input.now_iso)
+            execute_container_mutation(tx, &mut sync_client, rng, held, executor, s, input.now_iso)
         }
         RemoteTapeSpec::ContainerDeletePurge(s) => execute_container_delete_purge(
             tx,
@@ -66,6 +66,8 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
                 tx,
                 &mut admin,
                 rng,
+                held,
+                executor,
                 s,
                 input.now_ms,
                 input.now_iso,

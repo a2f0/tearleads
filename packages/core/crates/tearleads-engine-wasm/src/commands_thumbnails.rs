@@ -19,7 +19,7 @@ pub(crate) fn cmd_get_blob_thumbnail<H: EngineHostCallbacks>(
     let storage_key = req_str(params, "storageKey")?;
     let mut storage = HostStoragePort::new(host);
     let found =
-        get_blob_thumbnail(&mut storage, storage_key).map_err(|e| ("repo_error", e.to_string()))?;
+        get_blob_thumbnail(&mut storage, storage_key).map_err(crate::cmd_errors::repo_err)?;
     let encoded = found.map(|row| {
         json!({
             "storageKey": row.storage_key,
@@ -49,9 +49,9 @@ pub(crate) fn cmd_record_blob_thumbnail<H: EngineHostCallbacks>(
     };
     let mime_type = opt_str(params, "mimeType")?.map(str::to_owned);
     if status == BlobThumbnailStatus::Ready && mime_type.is_none() {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'mimeType' is required when recording status 'ready'".to_owned(),
+            "'mimeType' is required when recording status 'ready'",
         ));
     }
     let record = BlobThumbnailRecord {
@@ -64,7 +64,7 @@ pub(crate) fn cmd_record_blob_thumbnail<H: EngineHostCallbacks>(
         },
     };
     let mut storage = HostStoragePort::new(host);
-    record_blob_thumbnail(&mut storage, &record).map_err(|e| ("repo_error", e.to_string()))?;
+    record_blob_thumbnail(&mut storage, &record).map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({
         "storageKey": record.storage_key,
         "status": record.status.as_str(),
@@ -79,8 +79,8 @@ pub(crate) fn cmd_delete_blob_thumbnail<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
     let mut storage = HostStoragePort::new(host);
-    let deleted = delete_blob_thumbnail(&mut storage, storage_key)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let deleted =
+        delete_blob_thumbnail(&mut storage, storage_key).map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({
         "storageKey": storage_key,
         "deleted": deleted,
@@ -96,9 +96,9 @@ pub(crate) fn cmd_list_blobs_needing_thumbnails<H: EngineHostCallbacks>(
     let limit = opt_limit(params, "limit", 100, 1000)?;
     let mut storage = HostStoragePort::new(host);
     let total_count =
-        count_blobs_needing_thumbnails(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+        count_blobs_needing_thumbnails(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let candidates = list_blobs_needing_thumbnails(&mut storage, after, limit)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let encoded: Vec<Value> = candidates
         .into_iter()
         .map(|c| {

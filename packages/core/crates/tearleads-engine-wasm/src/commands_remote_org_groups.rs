@@ -13,22 +13,34 @@ use tearleads_engine::admin::policy_mutations::{
     build_add_group_member_policy, build_initial_group_policy, build_remove_group_member_policy,
 };
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands_remote_org_groups_parse::{
     AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
 };
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_remat::{
+    apply_optional_committed_read_model, execute_rematerialized_group_commit,
+};
+use crate::commands_remote_org_rewrap::{
+    persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
+};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn submit_and_encode_journal<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     journal: &JournalSubmissionSpec,
     mutation: &AuthoredPrincipalMutation,
+    warm_request: Option<&Value>,
+    now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let outcome = submit_journaled_principal_mutation(
         storage,
@@ -43,14 +55,31 @@ fn submit_and_encode_journal<H: EngineHostCallbacks>(
         journal.read_model_cursor.as_deref(),
     )?;
     let (data, slices) = match outcome {
-        JournalSubmitOutcome::Committed { response } => (
-            json!({
-                "outcome": "committed",
-                "groupId": journal.group_id,
-                "response": response,
-            }),
-            vec!["org-manager", "explorer", "system-monitor"],
-        ),
+        JournalSubmitOutcome::Committed { response } => {
+            if let Some(req) = warm_request {
+                persist_committed_group_policy_bundles(
+                    storage,
+                    &journal.scope.organization_id,
+                    req,
+                    &response,
+                    now_iso,
+                );
+                if let Some(exec) = executor {
+                    warm_executor_from_committed_group_policies(exec, None, req, &response);
+                }
+            }
+            let read_model_applied =
+                apply_optional_committed_read_model(storage, journal, &response, now_iso)?;
+            (
+                json!({
+                    "outcome": "committed",
+                    "groupId": journal.group_id,
+                    "response": response,
+                    "readModelApplied": read_model_applied,
+                }),
+                vec!["org-manager", "explorer", "system-monitor"],
+            )
+        }
         JournalSubmitOutcome::InitialRefusal { error } => {
             let mut obj = encode_sync_error_payload(&error, false);
             if let Some(m) = obj.as_object_mut() {
@@ -92,11 +121,14 @@ fn wrap_compound_policy(group_policy: Value, organization_policy: Option<&Value>
     Value::Object(map)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn execute_org_group_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &OrgWorkflowSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -105,32 +137,79 @@ pub(crate) fn execute_org_group_workflow<H: EngineHostCallbacks>(
             let request = build_create_group_request(rng, &journal.group_id, payload, now_iso)?;
             let mutation = AuthoredPrincipalMutation::GroupCreate {
                 group_id: journal.group_id.clone(),
-                request,
+                request: request.clone(),
             };
-            submit_and_encode_journal(storage, client, rng, journal, &mutation)
+            submit_and_encode_journal(
+                storage,
+                client,
+                rng,
+                executor,
+                journal,
+                &mutation,
+                Some(&request),
+                now_iso,
+            )
         }
         OrgWorkflowSpec::DeleteGroup { journal, request } => {
             let mutation = AuthoredPrincipalMutation::GroupDelete {
                 group_id: journal.group_id.clone(),
                 request: request.clone(),
             };
-            submit_and_encode_journal(storage, client, rng, journal, &mutation)
+            submit_and_encode_journal(
+                storage, client, rng, executor, journal, &mutation, None, now_iso,
+            )
         }
-        OrgWorkflowSpec::AddUserToGroup { journal, payload } => {
+        OrgWorkflowSpec::AddUserToGroup {
+            journal,
+            payload,
+            rematerialize,
+        } => {
             let request = build_add_member_request(rng, payload, now_iso)?;
+            if let Some(remat) = rematerialize.as_deref() {
+                return execute_rematerialized_group_commit(
+                    storage, client, rng, held, executor, journal, request, remat, now_iso,
+                );
+            }
             let mutation = AuthoredPrincipalMutation::Compound {
                 group_id: journal.group_id.clone(),
-                request,
+                request: request.clone(),
             };
-            submit_and_encode_journal(storage, client, rng, journal, &mutation)
+            submit_and_encode_journal(
+                storage,
+                client,
+                rng,
+                executor,
+                journal,
+                &mutation,
+                Some(&request),
+                now_iso,
+            )
         }
-        OrgWorkflowSpec::RemoveUserFromGroup { journal, payload } => {
+        OrgWorkflowSpec::RemoveUserFromGroup {
+            journal,
+            payload,
+            rematerialize,
+        } => {
             let request = build_remove_member_request(rng, payload, now_iso)?;
+            if let Some(remat) = rematerialize.as_deref() {
+                return execute_rematerialized_group_commit(
+                    storage, client, rng, held, executor, journal, request, remat, now_iso,
+                );
+            }
             let mutation = AuthoredPrincipalMutation::Compound {
                 group_id: journal.group_id.clone(),
-                request,
+                request: request.clone(),
             };
-            submit_and_encode_journal(storage, client, rng, journal, &mutation)
+            submit_and_encode_journal(
+                storage,
+                client,
+                rng,
+                executor,
+                journal,
+                &mutation,
+                Some(&request),
+                now_iso,
+            )
         }
         _ => Err(SyncError::Protocol(
             "unexpected org workflow variant in group handler".to_owned(),

@@ -3,7 +3,7 @@
 //! diagnostics (`getDatabaseCharacteristics`), and local organization listing
 //! (`listLocalOrganizations`) for `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
@@ -24,6 +24,7 @@ use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::upsert_container_search_entry;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{
@@ -142,11 +143,11 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
     let mut rng = HostRng::new(host);
     let runtime_peer_seed = match explicit_peer_seed {
         Some(seed) => seed,
-        None => random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?,
+        None => random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?,
     };
     let candidate_id = match explicit_id.as_ref() {
         Some(id) => id.clone(),
-        None => random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?,
+        None => random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?,
     };
     let (container_id, created) = run_in_savepoint(&mut storage, "bootstrap_local_root", |tx| {
         if let Some(ref req_id) = explicit_id {
@@ -243,7 +244,7 @@ pub(crate) fn cmd_get_bound_user_id<H: EngineHostCallbacks>(
     let signing_fp = req_str(params, "signingKeyFingerprint")?;
     let mut storage = HostStoragePort::new(host);
     let user_id = get_bound_user_id_for_signing_key(&mut storage, trust_domain, signing_fp)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({ "userId": user_id }))
 }
 
@@ -266,9 +267,9 @@ pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
     }
     let enc_pk = req_b64_bytes(params, "encapsulationPublicKeyBase64")?;
     if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "encapsulationPublicKeyBase64 is not a valid ML-KEM-1024 public key".to_owned(),
+            "encapsulationPublicKeyBase64 is not a valid ML-KEM-1024 public key",
         ));
     }
     let provenance_raw = opt_str(params, "provenance")?.unwrap_or("self");
@@ -323,7 +324,7 @@ pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
 
     let mut shadow_names = BTreeSet::new();
     let mut regular_names = Vec::with_capacity(catalog.rows.len());
@@ -354,7 +355,7 @@ pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
                 sql: format!(r#"SELECT COUNT(*) AS cnt FROM "{escaped}""#),
                 bindings: Vec::new(),
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         let row_count = count_res.rows.first().map_or(0, |r| sql_u64(r, "cnt"));
         total_row_count = total_row_count.saturating_add(row_count);
         tables.push(json!({
@@ -390,9 +391,8 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let requester_user_id = opt_str(params, "requesterUserId")?;
     let mut storage = HostStoragePort::new(host);
-    let pauses =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
-    let mut orgs: BTreeMap<String, LocalOrgEntry> = BTreeMap::new();
+    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+    let mut orgs: StringMap<LocalOrgEntry> = StringMap::new();
 
     let rm_rows = storage
         .exec(&SqlQuery {
@@ -403,7 +403,7 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     for row in &rm_rows.rows {
         let Some(org_id) = sql_str(row, "organization_id") else {
             continue;
@@ -412,13 +412,14 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
             Some(SqlValue::Integer(n)) => Some(*n),
             _ => None,
         };
-        let entry = orgs.entry(org_id).or_default();
-        entry.profile_document_id = sql_str(row, "profile_document_id");
-        entry.member_group_id = sql_str(row, "member_group_id");
-        entry.organization_state_version = get_i("organization_state_version");
-        entry.organization_key_epoch = get_i("organization_key_epoch");
-        entry.organization_member_count = get_i("organization_member_count");
-        entry.updated_at = sql_str(row, "updated_at");
+        if let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default) {
+            entry.profile_document_id = sql_str(row, "profile_document_id");
+            entry.member_group_id = sql_str(row, "member_group_id");
+            entry.organization_state_version = get_i("organization_state_version");
+            entry.organization_key_epoch = get_i("organization_key_epoch");
+            entry.organization_member_count = get_i("organization_member_count");
+            entry.updated_at = sql_str(row, "updated_at");
+        }
     }
 
     let ctr_rows = storage
@@ -430,10 +431,12 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     for row in &ctr_rows.rows {
-        if let Some(org_id) = sql_str(row, "organization_id") {
-            orgs.entry(org_id).or_default().container_count = sql_u64(row, "cnt");
+        if let Some(org_id) = sql_str(row, "organization_id")
+            && let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default)
+        {
+            entry.container_count = sql_u64(row, "cnt");
         }
     }
 
@@ -444,23 +447,23 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
                     .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     for row in &founder_rows.rows {
         if let Some(org_id) = sql_str(row, "organization_id") {
-            let _ = orgs.entry(org_id).or_default();
+            let _ = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default);
         }
     }
     for paused_org in &pauses.paused {
         if !paused_org.is_empty() {
-            let _ = orgs.entry(paused_org.clone()).or_default();
+            let _ = orgs.get_or_insert_with(paused_org, LocalOrgEntry::default);
         }
     }
 
     let mut out = Vec::with_capacity(orgs.len());
-    for (org_id, entry) in orgs {
+    for (org_id, entry) in orgs.into_sorted_vec() {
         let applied_cursor = if let Some(uid) = requester_user_id {
             load_applied_org_read_model_cursor(&mut storage, &org_id, uid)
-                .map_err(|e| ("repo_error", e.to_string()))?
+                .map_err(crate::cmd_errors::repo_err)?
         } else {
             None
         };

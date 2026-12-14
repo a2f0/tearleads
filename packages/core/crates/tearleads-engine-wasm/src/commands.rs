@@ -15,6 +15,7 @@ use crate::commands_backup_stream::{
     cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
     cmd_read_backup_export_chunk,
 };
+use crate::commands_blob_info::cmd_list_blob_info;
 use crate::commands_bootstrap::{
     cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_get_database_characteristics,
     cmd_list_local_organizations, cmd_set_identity_account_binding,
@@ -33,8 +34,9 @@ use crate::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_
 use crate::commands_org::{
     cmd_get_device_enrollment, cmd_get_org_read_model, cmd_list_local_intents,
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
-    cmd_set_org_sync_pause,
+    cmd_record_security_incident, cmd_set_org_sync_pause,
 };
+pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
 use crate::commands_projection::{
     cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
@@ -64,8 +66,8 @@ use crate::commands_sync::{
     cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
     cmd_sync_pull_document_page, cmd_sync_query_container_projections, cmd_sync_refresh_root_lane,
     cmd_sync_request_attachment, cmd_sync_request_crawl, cmd_sync_request_document,
-    cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close,
-    cmd_sync_ws_frame, cmd_sync_ws_open,
+    cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer,
+    cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
 use crate::commands_sync_creds::cmd_sync_install_credentials;
 use crate::commands_thumbnails::{
@@ -191,6 +193,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
         "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
         "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
+        "listBlobInfo" => cmd_list_blob_info(host, params),
         "getOrgReadModel" => cmd_get_org_read_model(host, params),
         "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage(host, params),
         "getPolicyJournalStatus" => cmd_get_policy_journal_status(host, params),
@@ -201,6 +204,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "listLocalIntents" => cmd_list_local_intents(host, params),
         "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
         "listSecurityIncidents" => cmd_list_security_incidents(host, params),
+        "recordSecurityIncident" => cmd_record_security_incident(host, params),
         "getDeviceEnrollment" => cmd_get_device_enrollment(host, params),
         "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
         "getSliceSnapshot" => cmd_get_slice_snapshot(host, state, params),
@@ -230,10 +234,10 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     match method {
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(state, params),
-        "syncInstallCredentials" => cmd_sync_install_credentials(state, params),
+        "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
-        "syncRequestDocumentSync" => cmd_sync_request_document(state, params),
+        "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
         "syncPullDocumentPage" => cmd_sync_pull_document_page(host, state, params),
         "syncFetchPurgeProof" => cmd_sync_fetch_purge_proof(host, state, params),
@@ -242,6 +246,14 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         }
         "syncListDocumentAttachments" => cmd_sync_list_document_attachments(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
+        "unwrapContainerKeks" => {
+            let fallback_keys = state
+                .sync
+                .as_ref()
+                .and_then(|s| s.executor.as_ref())
+                .map(tearleads_engine::sync::executor::DefaultSyncLaneExecutor::caller_keys);
+            crate::commands_remote_containers::cmd_unwrap_container_keks(params, fallback_keys)
+        }
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "remoteRootAdmin" => cmd_remote_root_admin(host, state, params),
@@ -253,7 +265,8 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncOnWsFrame" => cmd_sync_ws_frame(host, state, params),
         "syncOnWsClose" => cmd_sync_ws_close(host, state, params),
         "syncOnTimer" => cmd_sync_timer(host, state, params),
-        "syncLogout" => cmd_sync_logout(host, state),
+        "syncLogout" => cmd_sync_logout(host, state, params),
+        "syncSetOnline" => cmd_sync_set_online(host, state, params),
         "syncStatus" => cmd_sync_status(state),
         other => {
             dispatch_mutation_or_seed_method(host, state, other, params).unwrap_or_else(|| {
@@ -330,6 +343,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
         | "relinkDocument"
         | "purgeContainer"
         | "emptyTrash"
+        | "purgeDocument"
         | "discardRecoveryFolder"
         | "syncStep"
         | "syncDeliverHttpResponse"
@@ -344,101 +358,6 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             !failures.is_empty() || state.editing_sessions.len() != before_count
         }
         _ => false,
-    }
-}
-
-#[inline(never)]
-pub(crate) fn err_json(code: &str, message: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({ "ok": false, "code": code, "message": message })).unwrap_or_else(
-        |_| b"{\"ok\":false,\"code\":\"encode_error\",\"message\":\"encode failed\"}".to_vec(),
-    )
-}
-
-#[inline(never)]
-pub(crate) fn req_str<'a>(
-    params: &'a Value,
-    field: &str,
-) -> Result<&'a str, (&'static str, String)> {
-    params
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                format!("missing required non-empty string field '{field}'"),
-            )
-        })
-}
-
-#[inline(never)]
-pub(crate) fn opt_str<'a>(
-    params: &'a Value,
-    field: &str,
-) -> Result<Option<&'a str>, (&'static str, String)> {
-    let Some(raw) = params.get(field) else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let Some(s) = raw.as_str() else {
-        return Err((
-            "invalid_params",
-            format!("optional field '{field}' must be a non-empty string"),
-        ));
-    };
-    if s.is_empty() {
-        return Err((
-            "invalid_params",
-            format!("optional field '{field}' must not be empty"),
-        ));
-    }
-    Ok(Some(s))
-}
-
-#[inline(never)]
-pub(crate) fn opt_bool(
-    params: &Value,
-    field: &str,
-    default: bool,
-) -> Result<bool, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(default),
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                format!("optional field '{field}' must be a boolean"),
-            )
-        }),
-    }
-}
-
-#[inline(never)]
-pub(crate) fn opt_limit(
-    params: &Value,
-    field: &str,
-    default: usize,
-    max: usize,
-) -> Result<usize, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(default),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("optional field '{field}' must be a positive integer"),
-                )
-            })?;
-            let val = usize::try_from(n).unwrap_or(max);
-            if val == 0 {
-                return Err((
-                    "invalid_params",
-                    format!("optional field '{field}' must be at least 1"),
-                ));
-            }
-            Ok(val.min(max))
-        }
     }
 }
 

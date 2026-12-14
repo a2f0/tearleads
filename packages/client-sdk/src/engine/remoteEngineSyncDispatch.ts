@@ -1,0 +1,146 @@
+import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import {
+  needsActiveSyncSessionUpdate,
+  normalizeActiveSyncConfig,
+} from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
+import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import type {
+  EngineClientCommand,
+  EngineClientCommandResult,
+} from "./engineClientTypes";
+
+export type SyncRemoteCommand = Extract<
+  EngineClientCommand,
+  {
+    readonly method:
+      | "syncStart"
+      | "syncSetSession"
+      | "syncInstallCredentials"
+      | "syncNow"
+      | "syncStatus"
+      | "syncLogout"
+      | "syncSetOnline";
+  }
+>;
+
+type SyncStartCommand = Extract<
+  SyncRemoteCommand,
+  { readonly method: "syncStart" }
+>;
+
+async function tryReuseActiveAsyncSync(
+  engine: AsyncEngineHost,
+  command: SyncStartCommand,
+  syncRunner: CoLocatedRustSyncEffectRunner,
+): Promise<boolean> {
+  try {
+    const cur = await engine.syncStatus();
+    if (cur.lifecycle !== "active") {
+      return false;
+    }
+    if (command.session !== undefined) {
+      if (needsActiveSyncSessionUpdate(cur, syncRunner, command.session)) {
+        await engine.syncSetSession(command.session);
+        syncRunner.setActiveSessionToken(command.session.token);
+      }
+      if (command.initialCrawl !== false) {
+        await engine.syncRequestCrawl();
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function handleAsyncSyncStart(
+  engine: AsyncEngineHost,
+  command: SyncStartCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): Promise<Awaited<ReturnType<AsyncEngineHost["syncStep"]>>> {
+  const cfg = normalizeActiveSyncConfig(command.config);
+  const reused = syncRunner?.matchesActiveSyncConfig(cfg)
+    ? await tryReuseActiveAsyncSync(engine, command, syncRunner)
+    : false;
+  if (!reused) {
+    syncRunner?.stop();
+    await engine.syncInit(command.config);
+    syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    if (command.session !== undefined) {
+      await engine.syncSetSession(command.session);
+      if (command.initialCrawl !== false) {
+        await engine.syncRequestCrawl();
+      }
+    }
+  }
+  return engine.syncStep();
+}
+
+export async function dispatchAsyncSyncCommand(
+  engine: AsyncEngineHost,
+  command: SyncRemoteCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
+): Promise<EngineClientCommandResult> {
+  const applyIfOpen = (
+    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
+  ) => {
+    if (!isClosed?.()) {
+      syncRunner?.applyStatus(status);
+    }
+  };
+  switch (command.method) {
+    case "syncStart": {
+      const status = await handleAsyncSyncStart(engine, command, syncRunner);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncSetSession": {
+      await engine.syncSetSession(command.session);
+      syncRunner?.setActiveSessionToken(command.session.token);
+      const status = await engine.syncStep();
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncInstallCredentials": {
+      applyIfOpen(await engine.syncInstallCredentials(command.credentials));
+      const status = await engine.syncStep();
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncNow": {
+      await engine.syncRequestCrawl({
+        ...(command.parentId !== undefined
+          ? { parentId: command.parentId }
+          : {}),
+        ...(command.containerId !== undefined
+          ? { containerId: command.containerId }
+          : {}),
+      });
+      const status = await engine.syncStep();
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncStatus":
+      return { kind: "syncStatus", status: await engine.syncStatus() };
+    case "syncLogout": {
+      syncRunner?.clearActiveSyncConfig();
+      syncRunner?.abortInFlightFetches();
+      const status = await engine.syncLogout(
+        command.revokeSession !== undefined
+          ? { revokeSession: command.revokeSession }
+          : undefined,
+      );
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncSetOnline": {
+      if (!command.online) {
+        syncRunner?.abortInFlightFetches();
+      }
+      const status = await engine.syncSetOnline(command.online);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+  }
+}

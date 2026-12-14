@@ -1,4 +1,7 @@
 import { evictCachedDatabasePages } from "./cachedPageEviction";
+
+export { evictCachedDatabasePages };
+
 import {
   createDatabaseWorkerClient,
   type DatabaseWorkerClient,

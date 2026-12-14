@@ -89,8 +89,7 @@ fn build_runtime_slice<H: EngineHostCallbacks>(
     state: &WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let pauses =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
     Ok(json!({
         "version": tearleads_core::CORE_VERSION,
@@ -280,9 +279,7 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut found_containers = Vec::new();
     for cid in container_ids {
-        if let Some(c) =
-            get_container(&mut storage, cid).map_err(|e| ("repo_error", e.to_string()))?
-        {
+        if let Some(c) = get_container(&mut storage, cid).map_err(crate::cmd_errors::repo_err)? {
             found_containers.push(c);
         }
     }
@@ -294,7 +291,7 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
     let mut found_docs = Vec::new();
     for lid in doc_ids {
         if let Some(d) =
-            get_document_projection(&mut storage, lid).map_err(|e| ("repo_error", e.to_string()))?
+            get_document_projection(&mut storage, lid).map_err(crate::cmd_errors::repo_err)?
         {
             found_docs.push(d);
         }
@@ -343,9 +340,9 @@ pub(crate) fn cmd_get_slice_snapshot<H: EngineHostCallbacks>(
         None | Some(Value::Null) => &Value::Null,
         Some(v) if v.is_object() => v,
         Some(_) => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "optional field 'params' must be a JSON object".to_owned(),
+                "optional field 'params' must be a JSON object",
             ));
         }
     };

@@ -9,9 +9,7 @@ use tearleads_client::ports::{
     HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -20,9 +18,15 @@ use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_root::RootAdminSpec;
+use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
+pub(crate) use crate::remote_tape_codec::{
+    encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
+    encode_sync_error_payload, opt_bool_tri, opt_u32, push_invalidation_effect, req_b64_bytes,
+    req_b64_secret,
+};
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
-pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 32;
+pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 64;
 const REMOTE_SAVEPOINT_NAME: &str = "tearleads_remote_wf_step";
 
 /// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
@@ -172,6 +176,7 @@ pub(crate) struct OrgReadModelSyncOpState {
     pub(crate) now_iso: String,
     pub(crate) path_and_query: String,
     pub(crate) reconciler: OrgReadModelReconciler,
+    pub(crate) background: bool,
 }
 
 /// In-flight tape-replayed remote workflow state.
@@ -194,6 +199,7 @@ pub(crate) struct TapeWorkflowOpState {
 pub(crate) enum RemoteWorkflowOpState {
     Tape(Box<TapeWorkflowOpState>),
     OrgReadModel(Box<OrgReadModelSyncOpState>),
+    VerifyDocumentHistory(Box<VerifyDocumentHistoryOpState>),
 }
 
 impl RemoteWorkflowOpState {
@@ -201,6 +207,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.workflow_id,
             Self::OrgReadModel(st) => st.workflow_id,
+            Self::VerifyDocumentHistory(st) => st.workflow_id,
         }
     }
 
@@ -208,6 +215,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.request_id,
             Self::OrgReadModel(st) => st.request_id,
+            Self::VerifyDocumentHistory(st) => st.request_id,
         }
     }
 
@@ -215,6 +223,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.spec.workflow_kind(),
             Self::OrgReadModel(_) => "remoteOrgWorkflow",
+            Self::VerifyDocumentHistory(_) => "remoteContainerMutation",
         }
     }
 
@@ -227,7 +236,7 @@ impl RemoteWorkflowOpState {
                         .iter()
                         .any(RecordedHttpStep::server_may_have_committed)
             }
-            Self::OrgReadModel(_) => false,
+            Self::OrgReadModel(_) | Self::VerifyDocumentHistory(_) => false,
         }
     }
 
@@ -235,24 +244,32 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
+            Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
         }
+    }
+
+    pub(crate) const fn is_background(&self) -> bool {
+        matches!(self, Self::OrgReadModel(st) if st.background)
     }
 }
 
 impl fmt::Debug for RemoteWorkflowOpState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Tape(st) => f
-                .debug_struct("RemoteWorkflowOpState::Tape")
-                .field("request_id", &st.request_id)
-                .field("completed_steps", &st.completed.len())
-                .field("spec", &st.spec)
-                .finish(),
-            Self::OrgReadModel(st) => f
-                .debug_struct("RemoteWorkflowOpState::OrgReadModel")
-                .field("request_id", &st.request_id)
-                .field("organization_id", &st.organization_id)
-                .finish(),
+            Self::Tape(st) => write!(
+                f,
+                "Tape(req={}, steps={})",
+                st.request_id,
+                st.completed.len()
+            ),
+            Self::OrgReadModel(st) => write!(
+                f,
+                "OrgReadModel(req={}, org={})",
+                st.request_id, st.organization_id
+            ),
+            Self::VerifyDocumentHistory(st) => {
+                write!(f, "VerifyDocumentHistory(req={})", st.request_id)
+            }
         }
     }
 }
@@ -311,189 +328,5 @@ where
             }
             outcome
         }
-    }
-}
-
-/// Encodes a [`SyncError`] into a compact JSON error payload with optional
-/// HTTP `status`, structured `errorCode`, and `serverMayHaveCommitted: true`
-/// when a prior mutating request in the workflow may already have committed.
-#[inline(never)]
-pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committed: bool) -> Value {
-    let mut payload = match err {
-        SyncError::HttpStatus {
-            status,
-            code,
-            message,
-            ..
-        } => json!({
-            "error": message,
-            "status": status,
-            "errorCode": code,
-        }),
-        SyncError::TwoFactorRequired { code, message, .. } => json!({
-            "error": message,
-            "status": 403,
-            "errorCode": code,
-        }),
-        SyncError::PaymentRequired {
-            organization_id,
-            message,
-        } => json!({
-            "error": message,
-            "status": 402,
-            "errorCode": "payment_required",
-            "organizationId": organization_id,
-        }),
-        SyncError::AccountSuspended(message) => json!({
-            "error": message,
-            "status": 403,
-            "errorCode": "account_suspended",
-        }),
-        other => json!({ "error": other.to_string() }),
-    };
-    if server_may_have_committed && let Some(map) = payload.as_object_mut() {
-        map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
-    }
-    payload
-}
-
-/// Formats a finished remote workflow envelope for `lastWorkflowResult`.
-#[inline(never)]
-pub(crate) fn encode_remote_workflow_result(
-    kind: &'static str,
-    operation: &'static str,
-    request_id: Option<u64>,
-    ok: bool,
-    payload: Value,
-) -> Value {
-    encode_remote_workflow_result_flagged(kind, operation, request_id, ok, payload, false)
-}
-
-/// Formats a finished remote workflow envelope for `lastWorkflowResult`,
-/// optionally marking `sensitiveResultAvailable: true` when secret fields were
-/// stripped from broadcast status and stashed for one-shot caller claim.
-#[inline(never)]
-pub(crate) fn encode_remote_workflow_result_flagged(
-    kind: &'static str,
-    operation: &'static str,
-    request_id: Option<u64>,
-    ok: bool,
-    payload: Value,
-    sensitive_result_available: bool,
-) -> Value {
-    let mut map = serde_json::Map::new();
-    map.insert("kind".to_owned(), Value::String(kind.to_owned()));
-    map.insert("operation".to_owned(), Value::String(operation.to_owned()));
-    if let Some(id) = request_id {
-        map.insert("requestId".to_owned(), Value::from(id));
-    }
-    map.insert("ok".to_owned(), Value::Bool(ok));
-    if sensitive_result_available {
-        map.insert("sensitiveResultAvailable".to_owned(), Value::Bool(true));
-    }
-    if ok {
-        map.insert("data".to_owned(), payload);
-    } else if let Value::Object(err_fields) = payload {
-        for (k, v) in err_fields {
-            map.insert(k, v);
-        }
-    } else {
-        map.insert("error".to_owned(), payload);
-    }
-    Value::Object(map)
-}
-
-/// Encodes a terminal replay-divergence error workflow result, distinguishing
-/// pure-read/rejected divergences from those where a mutating server request
-/// may already have committed (`replay_diverged_outcome_unknown`).
-pub(crate) fn encode_diverged_result(
-    kind: &'static str,
-    operation: &'static str,
-    request_id: Option<u64>,
-    msg: &str,
-    server_may_have_committed: bool,
-) -> Value {
-    let code = if server_may_have_committed {
-        "replay_diverged_outcome_unknown"
-    } else {
-        "replay_diverged"
-    };
-    encode_remote_workflow_result(
-        kind,
-        operation,
-        request_id,
-        false,
-        json!({ "error": msg, "errorCode": code, "serverMayHaveCommitted": server_may_have_committed }),
-    )
-}
-
-/// Appends an `InvalidateSlices` host effect when `slice_keys` is non-empty.
-pub(crate) fn push_invalidation_effect(
-    effects: &mut Vec<tearleads_client::execution::HostEffect>,
-    slice_keys: &[&'static str],
-) {
-    if !slice_keys.is_empty() {
-        effects.push(tearleads_client::execution::HostEffect::InvalidateSlices {
-            slice_keys: slice_keys.iter().map(|s| (*s).to_owned()).collect(),
-        });
-    }
-}
-
-/// Decodes a required canonical-base64 byte field.
-#[inline(never)]
-pub(crate) fn req_b64_bytes(
-    params: &Value,
-    field: &str,
-) -> Result<Vec<u8>, (&'static str, String)> {
-    let raw = params
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ("invalid_params", format!("missing non-empty '{field}'")))?;
-    decode_canonical_base64(raw).ok_or_else(|| {
-        (
-            "invalid_params",
-            format!("'{field}' must be canonical base64"),
-        )
-    })
-}
-
-/// Decodes a required canonical-base64 secret into [`Zeroizing<Vec<u8>>`].
-#[inline(never)]
-pub(crate) fn req_b64_secret(
-    params: &Value,
-    field: &str,
-) -> Result<Zeroizing<Vec<u8>>, (&'static str, String)> {
-    req_b64_bytes(params, field).map(Zeroizing::new)
-}
-
-/// Decodes an optional positive `u32` parameter.
-#[inline(never)]
-pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .map(Some)
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("'{field}' must be a non-negative 32-bit integer"),
-                )
-            }),
-    }
-}
-
-/// Decodes an optional `bool` parameter (`Option<bool>`).
-#[inline(never)]
-pub(crate) fn opt_bool_tri(
-    params: &Value,
-    field: &str,
-) -> Result<Option<bool>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(("invalid_params", format!("'{field}' must be a boolean"))),
     }
 }

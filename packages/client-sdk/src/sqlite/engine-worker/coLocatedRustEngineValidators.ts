@@ -33,6 +33,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "syncNow",
   "syncStatus",
   "syncLogout",
+  "syncSetOnline",
   "close",
   "delete",
   ...EXTRA_ENGINE_METHODS,
@@ -143,7 +144,7 @@ function isValidContainerParams(value: unknown): boolean {
   return (
     isPlainRecord(value) &&
     isNonEmptyString(prop(value, "id")) &&
-    isNonEmptyString(prop(value, "organizationId")) &&
+    typeof prop(value, "organizationId") === "string" &&
     isOptionalNonEmptyString(prop(value, "parentId")) &&
     isOptionalNonEmptyString(prop(value, "metadataDocumentId")) &&
     isOptionalNonEmptyString(prop(value, "systemSlot")) &&
@@ -249,11 +250,18 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   if (
     !isPlainRecord(author) ||
     !isNonEmptyString(prop(author, "organizationId")) ||
-    !isNonEmptyString(prop(author, "signerUserId")) ||
-    !isNonEmptyString(prop(author, "signerDeviceId")) ||
-    !isNonEmptyString(prop(author, "signerPublicKeyBase64")) ||
-    !isNonEmptyString(prop(author, "signerSecretKeyBase64"))
+    !isNonEmptyString(prop(author, "signerUserId"))
   ) {
+    return false;
+  }
+  const useEnrolledDeviceSigner = prop(author, "useEnrolledDeviceSigner");
+  const validAuthorKeys =
+    useEnrolledDeviceSigner === true
+      ? isOptionalNonEmptyString(prop(author, "signerDeviceId"))
+      : isNonEmptyString(prop(author, "signerDeviceId")) &&
+        isNonEmptyString(prop(author, "signerPublicKeyBase64")) &&
+        isNonEmptyString(prop(author, "signerSecretKeyBase64"));
+  if (!validAuthorKeys) {
     return false;
   }
   const callerKeys = prop(credentials, "callerKeys");
@@ -349,9 +357,12 @@ export function hasValidMethodPayload(
     case "version":
     case "migrateSchema":
     case "syncStatus":
-    case "syncLogout":
     case "close":
       return true;
+    case "syncLogout":
+      return isOptionalBoolean(prop(obj, "revokeSession"));
+    case "syncSetOnline":
+      return typeof prop(obj, "online") === "boolean";
     case "syncStart":
       return isValidSyncStartPayload(obj);
     case "syncSetSession":

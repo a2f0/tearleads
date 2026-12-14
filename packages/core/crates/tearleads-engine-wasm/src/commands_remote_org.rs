@@ -6,17 +6,9 @@ use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::org_billing::{
-    OrganizationBilling, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
-    OrganizationBillingView, OrganizationNativePurchaseEligibility,
-    OrganizationNativePurchaseIneligibilityReason, StripePlanChange, cancel_stripe_subscription,
-    change_stripe_plan, check_native_purchase_eligibility, claim_native_organization_subscription,
-    create_stripe_checkout, create_stripe_checkout_session, get_organization_billing,
-    get_organization_billing_history, get_organization_billing_management_url,
-    get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
-};
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
+    apply_committed_read_model_delta,
 };
 use tearleads_engine::admin::org_usage::{
     OrgDataUsageSyncOutcome, OrganizationDataUsage, list_organization_pending_blob_deletions,
@@ -26,11 +18,16 @@ use tearleads_engine::admin::policy_journal::{
     JournalRecoveryOutcome, recover_journaled_principal_mutation,
 };
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+use crate::commands_remote_org_billing::execute_org_billing;
 pub(crate) use crate::commands_remote_org_local::{
     OrgBillingOp, OrgWorkflowSpec, parse_org_workflow_spec,
 };
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{
+    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
+};
 use crate::remote_tape::{
     OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,
@@ -54,9 +51,11 @@ impl WasmSyncRuntime {
         let path_and_query = reconciler.next_request_path();
         let request = self
             .capture_admin_get(host.now_ms(), &path_and_query)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
+        let mut effects = Vec::new();
+        self.sync_declared_organization(Some(&organization_id), &mut effects);
         let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
             workflow_id,
             request_id: workflow_id,
@@ -65,8 +64,44 @@ impl WasmSyncRuntime {
             now_iso,
             path_and_query,
             reconciler,
+            background: false,
         }));
-        Ok(self.emit_remote_http(op, request))
+        self.schedule_remote_http(op, request, &mut effects);
+        Ok(self.status_json(&effects))
+    }
+
+    pub(crate) fn try_start_background_org_read_model_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        organization_id: String,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let Some(requester_user_id) = self.engine.session().map(|s| s.user_id.clone()) else {
+            return;
+        };
+        let mut storage = HostStoragePort::new(host);
+        let Ok(reconciler) =
+            OrgReadModelReconciler::start(&mut storage, &organization_id, &requester_user_id)
+        else {
+            return;
+        };
+        let path_and_query = reconciler.next_request_path();
+        let Ok(request) = self.capture_admin_get(now_ms, &path_and_query) else {
+            return;
+        };
+        let workflow_id = self.driver.alloc_request_id();
+        let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
+            workflow_id,
+            request_id: workflow_id,
+            session_user_id: Some(requester_user_id),
+            organization_id,
+            now_iso: format_epoch_ms_iso(now_ms),
+            path_and_query,
+            reconciler,
+            background: true,
+        }));
+        self.schedule_remote_http(op, request, effects);
     }
 
     pub(crate) fn deliver_org_read_model_page<H: EngineHostCallbacks>(
@@ -76,14 +111,19 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
+        let is_bg = st.background;
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
-            return Some(crate::remote_tape::encode_diverged_result(
-                "remoteOrgWorkflow",
-                "syncReadModel",
-                Some(st.workflow_id),
-                "org read-model sync aborted because active session user changed mid-flight",
-                false,
-            ));
+            return if is_bg {
+                None
+            } else {
+                Some(crate::remote_tape::encode_diverged_result(
+                    "remoteOrgWorkflow",
+                    "syncReadModel",
+                    Some(st.workflow_id),
+                    "org read-model sync aborted because active session user changed mid-flight",
+                    false,
+                ))
+            };
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
@@ -105,18 +145,24 @@ impl WasmSyncRuntime {
                         );
                         None
                     }
-                    Err(err) => Some(encode_remote_workflow_result(
-                        "remoteOrgWorkflow",
-                        "syncReadModel",
-                        Some(st.workflow_id),
-                        false,
-                        encode_sync_error_payload(&err, false),
-                    )),
+                    Err(err) => {
+                        if is_bg {
+                            None
+                        } else {
+                            Some(encode_remote_workflow_result(
+                                "remoteOrgWorkflow",
+                                "syncReadModel",
+                                Some(st.workflow_id),
+                                false,
+                                encode_sync_error_payload(&err, false),
+                            ))
+                        }
+                    }
                 }
             }
             OrgReadModelPageOutcome::Finished { result, invalidate } => {
                 push_invalidation_effect(effects, invalidate);
-                Some(result)
+                if is_bg { None } else { Some(result) }
             }
         }
     }
@@ -187,10 +233,13 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
 }
 
 /// Executes a tape-driven org workflow against concrete engine ports.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &OrgWorkflowSpec,
     now_ms: u64,
     now_iso: &str,
@@ -244,14 +293,25 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                 JournalRecoveryOutcome::NothingPending => {
                     (json!({ "outcome": "nothing_pending" }), Vec::new())
                 }
-                JournalRecoveryOutcome::Recovered { mutation, response } => (
-                    json!({
-                        "outcome": "recovered",
-                        "mutation": mutation.to_json(),
-                        "response": response,
-                    }),
-                    vec!["org-manager", "system-monitor"],
-                ),
+                JournalRecoveryOutcome::Recovered { mutation, response } => {
+                    if let (Some(cursor), Some(rm)) = (
+                        read_model_cursor.as_deref(),
+                        response.get("readModel").filter(|v| !v.is_null()),
+                    ) {
+                        let _ = apply_committed_read_model_delta(
+                            storage,
+                            &scope.organization_id,
+                            &scope.user_id,
+                            cursor,
+                            rm,
+                            now_iso,
+                        )?;
+                    }
+                    (
+                        json!({ "outcome": "recovered", "mutation": mutation.to_json(), "response": response }),
+                        vec!["org-manager", "system-monitor"],
+                    )
+                }
                 JournalRecoveryOutcome::OutcomeUnknown { error } => (
                     json!({
                         "outcome": "outcome_unknown",
@@ -263,155 +323,8 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             Ok((data, slices))
         }
         other => crate::commands_remote_org_mutations::execute_extended_org_workflow(
-            storage, client, rng, other, now_ms, now_iso,
+            storage, client, rng, held, executor, other, now_ms, now_iso,
         ),
-    }
-}
-
-fn execute_org_billing(
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    org_id: &str,
-    action: &OrgBillingOp,
-    now_ms: u64,
-    last_ok_body: Option<&[u8]>,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let data = match action {
-        OrgBillingOp::GetStatus => {
-            let b = get_organization_billing(client, org_id)?;
-            encode_billing_with_view(&b, now_i64, last_ok_body)?
-        }
-        OrgBillingOp::GetHistory => {
-            let _ = get_organization_billing_history(client, org_id)?;
-            parse_validated_json_body(last_ok_body)?
-        }
-        OrgBillingOp::GetManagementUrl => {
-            let url = get_organization_billing_management_url(client, org_id)?;
-            json!({ "managementUrl": url })
-        }
-        OrgBillingOp::CheckNativeEligibility { store } => {
-            let res = check_native_purchase_eligibility(client, org_id, *store)?;
-            match res {
-                OrganizationNativePurchaseEligibility::Eligible => json!({ "eligible": true }),
-                OrganizationNativePurchaseEligibility::Ineligible(reason) => json!({
-                    "eligible": false,
-                    "reason": ineligibility_reason_str(reason),
-                }),
-            }
-        }
-        OrgBillingOp::StartTrial => {
-            let b = start_organization_trial(client, org_id)?;
-            encode_billing_with_view(&b, now_i64, last_ok_body)?
-        }
-        OrgBillingOp::ClaimNativeSubscription { store } => {
-            let b = claim_native_organization_subscription(client, org_id, *store)?;
-            encode_billing_with_view(&b, now_i64, last_ok_body)?
-        }
-        OrgBillingOp::GetStripeOptions => {
-            let _ = get_stripe_checkout_options(client, org_id)?;
-            parse_validated_json_body(last_ok_body)?
-        }
-        OrgBillingOp::CreateStripeCheckout { price_id } => {
-            let intent = create_stripe_checkout(client, org_id, price_id)?;
-            json!({
-                "subscriptionId": intent.subscription_id,
-                "clientSecret": intent.client_secret,
-            })
-        }
-        OrgBillingOp::CreateStripeCheckoutSession {
-            price_id,
-            return_url,
-        } => {
-            let url = create_stripe_checkout_session(client, org_id, price_id, return_url)?;
-            json!({ "url": url })
-        }
-        OrgBillingOp::CancelStripeSubscription => {
-            let cancel_at = cancel_stripe_subscription(client, org_id)?;
-            json!({ "cancelAt": cancel_at })
-        }
-        OrgBillingOp::ChangeStripePlan {
-            price_id,
-            current_seat_count,
-        } => {
-            let change = change_stripe_plan(client, org_id, price_id, *current_seat_count)?;
-            json!({
-                "change": change.map(|c| match c {
-                    StripePlanChange::Upgraded => "upgraded",
-                    StripePlanChange::Scheduled => "scheduled",
-                    StripePlanChange::Kept => "kept",
-                }),
-            })
-        }
-    };
-    let slices = match action {
-        OrgBillingOp::StartTrial
-        | OrgBillingOp::ClaimNativeSubscription { .. }
-        | OrgBillingOp::CancelStripeSubscription
-        | OrgBillingOp::ChangeStripePlan { .. } => vec!["org-manager", "system-monitor"],
-        _ => Vec::new(),
-    };
-    Ok((data, slices))
-}
-
-fn encode_billing_with_view(
-    billing: &OrganizationBilling,
-    now_ms: i64,
-    last_ok_body: Option<&[u8]>,
-) -> Result<Value, SyncError> {
-    let view = resolve_organization_billing_view(billing, now_ms);
-    Ok(json!({
-        "billing": parse_validated_json_body(last_ok_body)?,
-        "view": encode_billing_view(&view),
-    }))
-}
-
-fn encode_billing_view(view: &OrganizationBillingView) -> Value {
-    json!({
-        "status": billing_status_str(view.status),
-        "isLocal": view.is_local(),
-        "isTrialing": view.is_trialing(),
-        "isActive": view.is_active(),
-        "canSync": view.can_sync,
-        "syncSeatUnavailable": view.sync_seat_unavailable(),
-        "needsAttention": view.needs_attention(),
-        "trialDaysRemaining": view.trial_days_remaining(),
-        "trialEndsAtMs": view.trial_ends_at_ms,
-        "currentPeriodStartsAtMs": view.current_period_starts_at_ms,
-        "currentPeriodEndsAtMs": view.current_period_ends_at_ms,
-        "seatCount": view.seat_count,
-        "assignedSeatCount": view.assigned_seat_count,
-        "currentUserHasSyncSeat": view.current_user_has_sync_seat,
-        "pendingSeatCount": view.pending_seat_count,
-        "canCancelDirectly": view.can_cancel_directly,
-        "subscriptionSource": view.subscription_source.map(|s| match s {
-            OrganizationBillingSubscriptionSource::Native => "native",
-            OrganizationBillingSubscriptionSource::Stripe => "stripe",
-        }),
-    })
-}
-
-const fn billing_status_str(status: OrganizationBillingStatus) -> &'static str {
-    match status {
-        OrganizationBillingStatus::Local => "local",
-        OrganizationBillingStatus::Trialing => "trialing",
-        OrganizationBillingStatus::Active => "active",
-        OrganizationBillingStatus::Disabled => "disabled",
-        OrganizationBillingStatus::Deleting => "deleting",
-        OrganizationBillingStatus::Purged => "purged",
-    }
-}
-
-const fn ineligibility_reason_str(
-    reason: OrganizationNativePurchaseIneligibilityReason,
-) -> &'static str {
-    use OrganizationNativePurchaseIneligibilityReason as R;
-    match reason {
-        R::OrganizationAdminRequired => "organization_admin_required",
-        R::PersonalOrganizationRequired => "personal_organization_required",
-        R::TerminalOrganization => "terminal_organization",
-        R::StripeSubscriptionConflict => "stripe_subscription_conflict",
-        R::ExistingSubscriptionConflict => "existing_subscription_conflict",
-        R::NativeSubscriptionBuyerMismatch => "native_subscription_buyer_mismatch",
     }
 }
 

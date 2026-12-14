@@ -20,18 +20,32 @@ use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
 use crate::tests_mutations::{ROOT_ID, set_container_access, setup_local_root};
 
-#[test]
-fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
-    let (host, mut state) = setup_local_root();
-    let normal_id = call_ok(
-        &host,
-        &mut state,
+fn create_deferred_child(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    parent_id: &str,
+    name: &str,
+) -> String {
+    call_ok(
+        host,
+        state,
         "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "Regular", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
+        &json!({
+            "parentId": parent_id,
+            "name": name,
+            "deferRemoteSync": true,
+            "runtimePeerSeed": RUNTIME_SEED,
+        }),
     )["container"]["id"]
         .as_str()
         .unwrap()
-        .to_owned();
+        .to_owned()
+}
+
+#[test]
+fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
+    let (host, mut state) = setup_local_root();
+    let normal_id = create_deferred_child(&host, &mut state, ROOT_ID, "Regular");
 
     // SECURITY: emptyTrash MUST refuse a regular non-Trash folder!
     let refused = call_cmd(
@@ -60,15 +74,7 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
         .as_str()
         .unwrap()
         .to_owned();
-    let trashed_child = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": trash_id, "name": "OldStuff", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let trashed_child = create_deferred_child(&host, &mut state, &trash_id, "OldStuff");
     let _ = call_ok(
         &host,
         &mut state,
@@ -152,24 +158,8 @@ fn seed_two_revision_doc(
 #[test]
 fn relink_document_updates_links_and_enforces_guards() {
     let (host, mut state) = setup_local_root();
-    let f1 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "F1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let f2 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "F2", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "F1");
+    let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "F2");
     seed_two_revision_doc(&host, &mut state, &f1);
 
     let relinked = call_ok(
@@ -211,15 +201,7 @@ fn relink_document_updates_links_and_enforces_guards() {
 #[test]
 fn restore_document_content_preserves_history_and_blocks_dirty_session() {
     let (host, mut state) = setup_local_root();
-    let f1 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "F1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "F1");
     seed_two_revision_doc(&host, &mut state, &f1);
 
     let restored = call_ok(
@@ -300,24 +282,8 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
 #[test]
 fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
     let (host, mut state) = setup_local_root();
-    let f1 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "L1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let f2 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "L2", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "L1");
+    let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "L2");
     let _ = call_ok(
         &host,
         &mut state,
@@ -374,33 +340,9 @@ fn restore_rejects_missing_text_and_local_relink_rejects_multi_container() {
 #[test]
 fn teardown_container_repoints_and_cleans_document_placement_intents() {
     let (host, mut state) = setup_local_root();
-    let f_keep = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "Keep", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let c1 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "C1", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let c2 = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({ "parentId": ROOT_ID, "name": "C2", "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let f_keep = create_deferred_child(&host, &mut state, ROOT_ID, "Keep");
+    let c1 = create_deferred_child(&host, &mut state, ROOT_ID, "C1");
+    let c2 = create_deferred_child(&host, &mut state, ROOT_ID, "C2");
     let doc_id = "30000000-0000-4000-8000-000000000099";
     let _ = call_ok(
         &host,
@@ -451,8 +393,12 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
         assert_eq!(intents[0].target_container_id, c2);
         let targets =
             list_intent_link_targets(&mut storage, std::slice::from_ref(&intents[0].id)).unwrap();
-        let list = targets.get(&intents[0].id).unwrap();
-        let cids: Vec<_> = list.iter().map(|t| t.container_id.as_str()).collect();
+        let cids: Vec<_> = targets
+            .get(&intents[0].id)
+            .unwrap()
+            .iter()
+            .map(|t| t.container_id.as_str())
+            .collect();
         assert_eq!(cids, vec![c2.as_str()]);
     }
     let _ = call_ok(

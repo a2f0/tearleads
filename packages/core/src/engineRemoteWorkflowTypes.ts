@@ -1,5 +1,3 @@
-export type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
-
 export interface EngineRemoteTwoFactorInput {
   readonly code: string;
   readonly method: "totp" | "recovery_code";
@@ -26,7 +24,8 @@ export type EngineRemoteDeviceActorInput =
       readonly deviceId: string;
       readonly signingSecretKeyBase64: string;
       readonly encapsulationSecretKeyBase64: string;
-    };
+    }
+  | { readonly kind: "enrolledDevice" };
 
 export interface EngineRemoteContainerMutationAuthorInput {
   readonly organizationId: string;
@@ -81,63 +80,70 @@ export interface EngineRemoteContainerMutationBaseInput {
 }
 
 export type EngineRemoteContainerMutationInput =
-  EngineRemoteContainerMutationBaseInput &
-    (
-      | {
-          readonly operation: "create";
-          readonly claimToken: string;
-          readonly parentProjection: Readonly<Record<string, unknown>>;
-          readonly containerId?: string;
-          readonly metadataDocumentId?: string;
-          readonly systemSlot?: string;
-          readonly initialGroupGrants?: ReadonlyArray<{
-            readonly principalId: string;
-            readonly accessLevel: string;
-          }>;
-        }
-      | {
-          readonly operation: "share";
-          readonly containerId: string;
-          readonly projection: Readonly<Record<string, unknown>>;
-          readonly recipient:
-            | {
-                readonly kind: "user";
-                readonly userId: string;
-                readonly accessLevel: string;
-              }
-            | {
-                readonly kind: "group";
-                readonly principalId: string;
-                readonly accessLevel: string;
-              };
-          readonly readModelCursor?: string;
-        }
-      | {
-          readonly operation: "move";
-          readonly claimToken: string;
-          readonly sourceProjection?: Readonly<Record<string, unknown>>;
-          readonly destProjection?: Readonly<Record<string, unknown>>;
-          readonly containerId?: string;
-          readonly destinationParentId?: string;
-          readonly adoptAppliedMove?: boolean;
-        }
-      | {
-          readonly operation: "rekey";
-          readonly claimToken: string;
-          readonly projection: Readonly<Record<string, unknown>>;
-          readonly keyringEntriesOverride?: ReadonlyArray<{
-            readonly containerKeyEpochId: string;
-            readonly keyMaterialBase64: string;
-          }>;
-        }
-      | {
-          readonly operation: "revoke";
-          readonly claimToken: string;
-          readonly projection: Readonly<Record<string, unknown>>;
-          readonly subjectType: string;
-          readonly subjectId: string;
-        }
-    );
+  | (EngineRemoteContainerMutationBaseInput &
+      (
+        | {
+            readonly operation: "create";
+            readonly claimToken: string;
+            readonly parentProjection: Readonly<Record<string, unknown>>;
+            readonly containerId?: string;
+            readonly metadataDocumentId?: string;
+            readonly systemSlot?: string;
+            readonly initialGroupGrants?: ReadonlyArray<{
+              readonly principalId: string;
+              readonly accessLevel: string;
+            }>;
+          }
+        | {
+            readonly operation: "share";
+            readonly containerId: string;
+            readonly projection: Readonly<Record<string, unknown>>;
+            readonly recipient:
+              | {
+                  readonly kind: "user";
+                  readonly userId: string;
+                  readonly accessLevel: string;
+                }
+              | {
+                  readonly kind: "group";
+                  readonly principalId: string;
+                  readonly accessLevel: string;
+                };
+            readonly readModelCursor?: string;
+          }
+        | {
+            readonly operation: "move";
+            readonly claimToken: string;
+            readonly sourceProjection?: Readonly<Record<string, unknown>>;
+            readonly destProjection?: Readonly<Record<string, unknown>>;
+            readonly containerId?: string;
+            readonly destinationParentId?: string;
+            readonly adoptAppliedMove?: boolean;
+          }
+        | {
+            readonly operation: "rekey";
+            readonly claimToken: string;
+            readonly projection: Readonly<Record<string, unknown>>;
+            readonly keyringEntriesOverride?: ReadonlyArray<{
+              readonly containerKeyEpochId: string;
+              readonly keyMaterialBase64: string;
+            }>;
+          }
+        | {
+            readonly operation: "revoke";
+            readonly claimToken: string;
+            readonly projection: Readonly<Record<string, unknown>>;
+            readonly subjectType: string;
+            readonly subjectId: string;
+          }
+      ))
+  | {
+      readonly claimToken?: string;
+      readonly operation: "verifyDocumentHistory";
+      readonly localId: string;
+      readonly documentId: string;
+      readonly appKind?: string | undefined;
+    };
 
 export type EngineRemoteAuthWorkflowInput = {
   /**
@@ -189,9 +195,16 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      readonly operation: "exportPairingSession";
+      readonly claimToken: string;
+      readonly pairingId: string;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "finishDevicePairing";
       readonly claimToken: string;
       readonly pairingId: string;
+      readonly pairingSessionHandoff?: Readonly<Record<string, unknown>>;
       readonly twoFactor?: EngineRemoteTwoFactorInput;
       readonly twoFactorDeviceToken?: string;
       readonly installSession?: boolean;
@@ -250,6 +263,7 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly rootSigningPublicKeyBase64: string;
       readonly rootRecoveryPublicKeyBase64: string;
       readonly selfPinRoot?: boolean;
+      readonly useCachedEnrollment?: boolean;
       readonly nowIso?: string;
     }
   | {
@@ -265,7 +279,7 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly userId: string;
       readonly rootSigningPublicKeyBase64: string;
       readonly rootRecoveryPublicKeyBase64: string;
-      readonly unwrapSecretKeyBase64: string;
+      readonly unwrapSecretKeyBase64?: string;
       readonly currentDeviceId?: string;
       readonly nowIso?: string;
     }

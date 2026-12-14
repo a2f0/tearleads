@@ -26,6 +26,7 @@ import type {
   EngineClient,
   EngineClientCommand,
   EngineClientCommandResult,
+  EngineHttpMetricEvent,
   EngineSliceView,
   EngineTransport,
 } from "./engineClientTypes";
@@ -70,6 +71,9 @@ function invokeListenerSafely(listener: () => void): void {
 class EngineClientImpl implements EngineClient {
   private readonly bySlice: SliceEntryMaps = createSliceEntryMaps();
   private readonly accessOrder = new Map<string, EngineSliceId>();
+  private readonly httpMetricListeners = new Set<
+    (event: EngineHttpMetricEvent) => void
+  >();
   private readonly syncStatusListeners = new Set<
     (status: EngineWasmSyncStatus) => void
   >();
@@ -122,9 +126,10 @@ class EngineClientImpl implements EngineClient {
     if (typeof transport.subscribePushEvents === "function") {
       this.hasTransportPush = true;
       this.unsubscribeTransportPush = transport.subscribePushEvents({
+        onHttpMetric: (event) => this.emitTo(this.httpMetricListeners, event),
         onInvalidateSlices: (sliceKeys) => this.handleInvalidation(sliceKeys),
-        onSyncError: (message) => this.emitSyncError(message),
-        onSyncStatus: (status) => this.emitSyncStatus(status),
+        onSyncError: (message) => this.emitTo(this.syncErrorListeners, message),
+        onSyncStatus: (status) => this.emitTo(this.syncStatusListeners, status),
       });
     } else {
       this.hasTransportPush = false;
@@ -202,7 +207,7 @@ class EngineClientImpl implements EngineClient {
         this.handleInvalidation(dirty);
       }
       if (result.kind === "syncStatus") {
-        this.emitSyncStatus(result.status);
+        this.emitTo(this.syncStatusListeners, result.status);
       }
     }
     return result;
@@ -221,24 +226,27 @@ class EngineClientImpl implements EngineClient {
     return result.revisions;
   }
 
-  onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void {
-    if (this.isClosed()) {
-      return () => {};
-    }
-    this.syncStatusListeners.add(listener);
+  private subscribeSet<T>(
+    set: Set<(value: T) => void>,
+    listener: (value: T) => void,
+  ): () => void {
+    if (this.isClosed()) return () => {};
+    set.add(listener);
     return () => {
-      this.syncStatusListeners.delete(listener);
+      set.delete(listener);
     };
   }
 
+  onHttpMetric(listener: (event: EngineHttpMetricEvent) => void): () => void {
+    return this.subscribeSet(this.httpMetricListeners, listener);
+  }
+
+  onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void {
+    return this.subscribeSet(this.syncStatusListeners, listener);
+  }
+
   onSyncError(listener: (message: string) => void): () => void {
-    if (this.isClosed()) {
-      return () => {};
-    }
-    this.syncErrorListeners.add(listener);
-    return () => {
-      this.syncErrorListeners.delete(listener);
-    };
+    return this.subscribeSet(this.syncErrorListeners, listener);
   }
 
   close(): Promise<void> {
@@ -280,6 +288,7 @@ class EngineClientImpl implements EngineClient {
       this.bySlice[slice].clear();
     }
     this.accessOrder.clear();
+    this.httpMetricListeners.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();
   }
@@ -463,15 +472,9 @@ class EngineClientImpl implements EngineClient {
     }
   }
 
-  private emitSyncStatus(status: EngineWasmSyncStatus): void {
-    for (const listener of Array.from(this.syncStatusListeners)) {
-      invokeListenerSafely(() => listener(status));
-    }
-  }
-
-  private emitSyncError(message: string): void {
-    for (const listener of Array.from(this.syncErrorListeners)) {
-      invokeListenerSafely(() => listener(message));
+  private emitTo<T>(set: Set<(value: T) => void>, value: T): void {
+    for (const listener of Array.from(set)) {
+      invokeListenerSafely(() => listener(value));
     }
   }
 }

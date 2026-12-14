@@ -2,6 +2,7 @@ import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
 import {
   buildIndexBackfillParams,
   shouldKickSyncAfterSessionEdit,
+  shouldKickSyncAfterSessionOpen,
 } from "../sqlite/engine-worker/coLocatedRustEngineExtraDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type {
@@ -48,11 +49,16 @@ export async function dispatchAsyncSessionCommand(
   isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
-    case "openDocumentSession":
+    case "openDocumentSession": {
+      const snapshot = await engine.openDocumentSession(command.params);
+      if (shouldKickSyncAfterSessionOpen(command.params, snapshot)) {
+        await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+      }
       return {
         kind: "documentSessionSnapshot",
-        snapshot: await engine.openDocumentSession(command.params),
+        snapshot,
       };
+    }
     case "applyDocumentSessionEdit": {
       const snapshot = await engine.applyDocumentSessionEdit(command.params);
       if (shouldKickSyncAfterSessionEdit(command.params, snapshot)) {

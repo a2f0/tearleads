@@ -9,6 +9,7 @@ import type {
   EngineEnsureSystemContainerResult,
   EngineMoveContainerResult,
   EnginePurgeContainerResult,
+  EnginePurgeDocumentResult,
   EngineRelinkDocumentInput,
   EngineRelinkDocumentResult,
   EngineRenameContainerInput,
@@ -79,6 +80,12 @@ export type CoLocatedRustEngineMutationRequest =
       readonly id: number;
       readonly method: "emptyTrash";
       readonly trashContainerId: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "purgeDocument";
+      readonly localId: string;
+      readonly documentId?: string;
     }
   | {
       readonly id: number;
@@ -153,6 +160,10 @@ export type CoLocatedRustEngineMutationResultPayload =
   | {
       readonly kind: "containerPurged";
       readonly result: EnginePurgeContainerResult;
+    }
+  | {
+      readonly kind: "documentPurged";
+      readonly result: EnginePurgeDocumentResult;
     }
   | {
       readonly kind: "documentRelinked";

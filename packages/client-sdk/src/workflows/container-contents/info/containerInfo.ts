@@ -97,7 +97,7 @@ interface ContainerInfoApi {
 
 export type ContainerInfoRemoteMode = "always" | "if-synced" | "never";
 
-interface LocalContainerInfoRecord {
+export interface LocalContainerInfoRecord {
   hasSyncedContainer: boolean;
   localCreatedAt: string | null;
   localUpdatedAt: string | null;
@@ -312,14 +312,17 @@ export async function loadContainerInfo(input: {
   loadOrganizationGroups: () => Promise<
     ReadonlyArray<OrganizationGroupSummary>
   >;
+  localContainerInfo?: LocalContainerInfoRecord | undefined;
   parentId?: string | null;
   remoteInfoMode?: ContainerInfoRemoteMode | undefined;
 }): Promise<ContainerInfo> {
-  const localContainerInfo = await loadLocalContainerInfoRecord({
-    containerId: input.containerId,
-    execSql: input.execSql ?? null,
-    parentId: input.parentId ?? null,
-  });
+  const localContainerInfo =
+    input.localContainerInfo ??
+    (await loadLocalContainerInfoRecord({
+      containerId: input.containerId,
+      execSql: input.execSql ?? null,
+      parentId: input.parentId ?? null,
+    }));
   const local = {
     createdAt: localContainerInfo.localCreatedAt,
     updatedAt: localContainerInfo.localUpdatedAt,

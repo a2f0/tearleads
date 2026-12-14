@@ -2,8 +2,6 @@
 //! signing key), `logout`, and `recoverWithSeedPhrase`, plus transactional
 //! in-memory pairing/session scratch for `WasmSyncRuntime`.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -11,7 +9,6 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
-use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::auth::device_recovery::{
     SeedPhraseRecoveryOptions, SeedPhraseRecoveryOutcome, recover_with_seed_phrase,
 };
@@ -19,135 +16,17 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::{
     AuthenticateOptions, TwoFactorCredential, authenticate_with_signing_key, logout_session,
 };
-use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-use tearleads_engine::sync::http::SessionContext;
 use tearleads_engine::sync::{SyncError, hex_lower};
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput, parse_descriptor};
+pub(crate) use crate::commands_remote_auth_scratch::{
+    AuthRuntimeScratch, AuthSessionTransition, insert_bounded,
+};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes, req_b64_secret};
-use crate::sync_runtime::WasmSyncRuntime;
-
-pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
-
-/// Closed state transition for the runtime auth session produced by a
-/// `remoteAuthWorkflow` execution (making simultaneous install + clear
-/// unrepresentable).
-pub(crate) enum AuthSessionTransition {
-    Unchanged,
-    Install(Box<SessionContext>),
-    Clear,
-}
-
-/// Transactional scratch copy of in-memory auth runtime state mutated during
-/// `run_tape_step` and committed to `WasmSyncRuntime` on completion.
-///
-/// Note on crash-safety under WASM tape replay: `remote_tape.rs` rolls back the
-/// SQLite savepoint on every `Yield` so each step replays deterministically.
-/// Consequently, intermediate `Pending` enrollment and
-/// `mark_pending_personal_org_rotation` writes issued by `device_recovery_enroll`
-/// and `finish_device_pairing` before their final commit POST are persisted
-/// atomically when the final HTTP response completes rather than prior to the
-/// POST; if the tab crashes mid-POST, re-running seed-phrase recovery or device
-/// pairing is idempotent.
-pub(crate) struct AuthRuntimeScratch {
-    pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
-    pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
-    pub(crate) session_transition: AuthSessionTransition,
-    pub(crate) mutated_pairings: bool,
-}
-
-/// Outcome of committing an [`AuthRuntimeScratch`] session transition.
-pub(crate) enum SessionInstallOutcome {
-    NotRequested,
-    Installed,
-    Skipped { reason: &'static str },
-}
-
-impl SessionInstallOutcome {
-    pub(crate) fn apply_to_payload(self, payload: &mut Value) {
-        let Some(obj) = payload.as_object_mut() else {
-            return;
-        };
-        match self {
-            Self::Installed => {
-                obj.insert("sessionInstalled".to_owned(), Value::Bool(true));
-            }
-            Self::Skipped { reason } => {
-                obj.insert("sessionInstalled".to_owned(), Value::Bool(false));
-                obj.insert(
-                    "sessionInstallSkippedReason".to_owned(),
-                    Value::String(reason.to_owned()),
-                );
-            }
-            Self::NotRequested => {}
-        }
-    }
-}
-
-impl AuthRuntimeScratch {
-    pub(crate) fn from_runtime(rt: &WasmSyncRuntime, copy_pairings: bool) -> Self {
-        Self {
-            initiator_pairings: if copy_pairings {
-                rt.initiator_pairings.clone()
-            } else {
-                BTreeMap::new()
-            },
-            inspected_pairings: if copy_pairings {
-                rt.inspected_pairings.clone()
-            } else {
-                BTreeMap::new()
-            },
-            session_transition: AuthSessionTransition::Unchanged,
-            mutated_pairings: false,
-        }
-    }
-
-    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {
-        if matches!(self.session_transition, AuthSessionTransition::Clear) {
-            rt.finalize_remote_logout();
-            return SessionInstallOutcome::NotRequested;
-        }
-        if self.mutated_pairings {
-            rt.initiator_pairings = self.initiator_pairings;
-            rt.inspected_pairings = self.inspected_pairings;
-        }
-        match self.session_transition {
-            AuthSessionTransition::Install(session) => {
-                if rt.engine.lifecycle() != SyncEngineLifecycle::Active {
-                    return SessionInstallOutcome::Skipped {
-                        reason: "sync_engine_not_active",
-                    };
-                }
-                if rt.engine.config().user_id != session.user_id {
-                    return SessionInstallOutcome::Skipped {
-                        reason: "user_id_mismatch",
-                    };
-                }
-                let _ = rt.set_session(*session);
-                SessionInstallOutcome::Installed
-            }
-            AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {
-                SessionInstallOutcome::NotRequested
-            }
-        }
-    }
-}
-
-pub(crate) fn insert_bounded<V>(map: &mut BTreeMap<String, V>, key: String, value: V) {
-    if !map.contains_key(&key) {
-        while map.len() >= MAX_ACTIVE_PAIRINGS {
-            let Some(oldest) = map.keys().next().cloned() else {
-                break;
-            };
-            map.remove(&oldest);
-        }
-    }
-    map.insert(key, value);
-}
 
 #[inline(never)]
 pub(crate) fn parse_optional_two_factor(
@@ -278,6 +157,49 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
     }
 }
 
+struct ResolvedLoginKeys {
+    pk: Vec<u8>,
+    sk: Zeroizing<Vec<u8>>,
+    user_id: Option<String>,
+    device_id: Option<String>,
+}
+
+fn resolve_enrolled_login_keys<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    user_id: Option<&str>,
+    root_signing_key_fingerprint: Option<&str>,
+) -> Result<ResolvedLoginKeys, SyncError> {
+    let api_origin = ctx.client.api_origin().to_owned();
+    let uid = if let Some(u) = user_id {
+        u.to_owned()
+    } else {
+        let root_fp = root_signing_key_fingerprint.ok_or_else(|| {
+            SyncError::Protocol(
+                "login with useEnrolledDeviceKey requires userId or rootSigningKeyFingerprint"
+                    .to_owned(),
+            )
+        })?;
+        get_bound_user_id_for_signing_key(ctx.storage, &api_origin, root_fp)?.ok_or_else(|| {
+            SyncError::Protocol("no bound userId found for rootSigningKeyFingerprint".to_owned())
+        })?
+    };
+    let row = get_user_device_enrollment(ctx.storage, &api_origin, &uid)?
+        .ok_or_else(|| SyncError::Protocol("no enrolled device found for user".to_owned()))?;
+    if row.status != DeviceEnrollmentStatus::Enrolled {
+        return Err(SyncError::Protocol(format!(
+            "stored device enrollment is not active (status={})",
+            row.status.as_str()
+        )));
+    }
+    let keys = decode_enrollment_keys(&row)?;
+    Ok(ResolvedLoginKeys {
+        pk: keys.signing_public_key,
+        sk: keys.signing_secret_key,
+        user_id: Some(uid),
+        device_id: Some(keys.device_id),
+    })
+}
+
 #[inline(never)]
 fn exec_login<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
@@ -298,45 +220,12 @@ fn exec_login<H: EngineHostCallbacks>(
     else {
         return Err(SyncError::Protocol("expected Login spec".to_owned()));
     };
-    let api_origin = ctx.client.api_origin().to_owned();
-    let (pk, sk, resolved_uid, device_id): (
-        Vec<u8>,
-        Zeroizing<Vec<u8>>,
-        Option<String>,
-        Option<String>,
-    ) = if *use_enrolled_device_key {
-        let uid = if let Some(u) = user_id.as_deref() {
-            u.to_owned()
-        } else {
-            let root_fp = root_signing_key_fingerprint.as_deref().ok_or_else(|| {
-                SyncError::Protocol(
-                    "login with useEnrolledDeviceKey requires userId or rootSigningKeyFingerprint"
-                        .to_owned(),
-                )
-            })?;
-            get_bound_user_id_for_signing_key(ctx.storage, &api_origin, root_fp)?.ok_or_else(
-                || {
-                    SyncError::Protocol(
-                        "no bound userId found for rootSigningKeyFingerprint".to_owned(),
-                    )
-                },
-            )?
-        };
-        let row = get_user_device_enrollment(ctx.storage, &api_origin, &uid)?
-            .ok_or_else(|| SyncError::Protocol("no enrolled device found for user".to_owned()))?;
-        if row.status != DeviceEnrollmentStatus::Enrolled {
-            return Err(SyncError::Protocol(format!(
-                "stored device enrollment is not active (status={})",
-                row.status.as_str()
-            )));
-        }
-        let keys = decode_enrollment_keys(&row)?;
-        (
-            keys.signing_public_key,
-            keys.signing_secret_key,
-            Some(uid),
-            Some(keys.device_id),
-        )
+    let resolved = if *use_enrolled_device_key {
+        resolve_enrolled_login_keys(
+            ctx,
+            user_id.as_deref(),
+            root_signing_key_fingerprint.as_deref(),
+        )?
     } else {
         let pk = signing_public_key.clone().ok_or_else(|| {
             SyncError::Protocol("login missing signingPublicKeyBase64".to_owned())
@@ -344,17 +233,33 @@ fn exec_login<H: EngineHostCallbacks>(
         let sk = signing_secret_key.clone().ok_or_else(|| {
             SyncError::Protocol("login missing signingSecretKeyBase64".to_owned())
         })?;
-        (pk, sk, user_id.clone(), None)
+        ResolvedLoginKeys {
+            pk,
+            sk,
+            user_id: user_id.clone(),
+            device_id: None,
+        }
     };
 
-    let signing_fp = hex_lower(&sha256_bytes(&pk));
+    let signing_fp = hex_lower(&sha256_bytes(&resolved.pk));
     let opts = build_auth_options(
-        resolved_uid.as_deref(),
+        resolved.user_id.as_deref(),
         challenge_hex.as_deref(),
         two_factor.as_ref(),
         two_factor_device_token.as_deref().map(String::as_str),
     );
-    let authed = authenticate_with_signing_key(ctx.client, ctx.rng, &pk, &sk, &opts)?;
+    let authed =
+        authenticate_with_signing_key(ctx.client, ctx.rng, &resolved.pk, &resolved.sk, &opts)?;
+    if let (Some(org_id), Some(root_id)) = (
+        authed.organization_id.as_ref(),
+        authed.root_container_id.as_ref(),
+    ) {
+        scratch.authenticated_root = Some((
+            authed.session.user_id.clone(),
+            org_id.clone(),
+            root_id.clone(),
+        ));
+    }
     if install_session.unwrap_or(true) {
         scratch.session_transition =
             AuthSessionTransition::Install(Box::new(authed.session.clone()));
@@ -376,7 +281,7 @@ fn exec_login<H: EngineHostCallbacks>(
             "twoFactorDeviceToken": authed.two_factor_device_token,
             "signingKeyFingerprint": signing_fp,
             "usedEnrolledDeviceKey": *use_enrolled_device_key,
-            "deviceId": device_id,
+            "deviceId": resolved.device_id,
             "sessionInstalled": false,
         }),
         vec!["runtime", "sync-queues", "system-monitor"],
@@ -436,6 +341,16 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
             Vec::new(),
         )),
         SeedPhraseRecoveryOutcome::Recovered(rec) => {
+            if let (Some(org_id), Some(root_id)) = (
+                rec.authenticated.organization_id.as_ref(),
+                rec.authenticated.root_container_id.as_ref(),
+            ) {
+                scratch.authenticated_root = Some((
+                    rec.authenticated.session.user_id.clone(),
+                    org_id.clone(),
+                    root_id.clone(),
+                ));
+            }
             if install_session.unwrap_or(true) {
                 scratch.session_transition =
                     AuthSessionTransition::Install(Box::new(rec.authenticated.session.clone()));

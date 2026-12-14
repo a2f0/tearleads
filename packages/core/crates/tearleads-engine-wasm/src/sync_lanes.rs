@@ -2,30 +2,31 @@
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::containers::get_container_tombstone;
+use tearleads_client::repos::containers::{get_container_tombstone, list_all_containers};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
-use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
-    MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome, SyncWatermarkWire,
-    step_container_parent_lane_page,
+    ParentLaneBatchEntry, ParentLaneCrawlOutcome, SyncWatermarkWire,
+    step_container_parent_lanes_batch,
 };
 use tearleads_engine::sync::coordinator::{
-    AdmittedLane, SyncEngine, SyncEngineDeps, SyncLaneKind, classify_sync_error,
-    load_interest_nodes,
+    AdmittedLane, SyncEngine, SyncLaneKind, classify_sync_error,
 };
 
 use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
+    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
-use crate::sync_effects::{EffectWebSocketPort, ParentLanePageState, PendingHttpOp, StepHttpPort};
+use crate::sync_effects::{
+    ParentLaneAdmittedEntry, ParentLanePageState, PendingHttpOp, StepHttpPort,
+};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
+
+const MAX_PARENT_LANE_BATCH_SIZE: usize = 32;
 
 pub(crate) enum LaneStartOutcome {
     PendingHttp,
@@ -151,7 +152,7 @@ impl WasmSyncRuntime {
         if self
             .engine
             .is_document_keys_org_blocked(&mut storage, local_id, document_id)
-            .map_err(|e| ("sync_error", e.to_string()))?
+            .map_err(crate::cmd_errors::sync_err)?
         {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
@@ -161,7 +162,7 @@ impl WasmSyncRuntime {
             return Ok(LaneStartOutcome::Settled);
         }
         if get_document_purge_checkpoint(&mut storage, document_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
             .is_some()
         {
             self.engine
@@ -192,12 +193,13 @@ impl WasmSyncRuntime {
                 )
             });
         }
+        let pair_key = format!("{local_id}\0{document_id}");
         if is_attachment {
             self.pending_attachment_syncs
-                .insert((local_id.to_owned(), document_id.to_owned()));
+                .insert(pair_key, (local_id.to_owned(), document_id.to_owned()));
         } else {
             self.pending_document_syncs
-                .insert((local_id.to_owned(), document_id.to_owned()));
+                .insert(pair_key, (local_id.to_owned(), document_id.to_owned()));
         }
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["sync-queues".to_owned()],
@@ -208,6 +210,93 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::Settled)
     }
 
+    fn enqueue_existing_container_crawls<H: EngineHostCallbacks>(&mut self, host: &H) {
+        let mut storage = HostStoragePort::new(host);
+        if let Ok(all) = list_all_containers(&mut storage) {
+            for ctr in all {
+                if ctr.server_created_at.is_some()
+                    && !self
+                        .engine
+                        .is_organization_sync_blocked(&ctr.organization_id)
+                    && get_container_tombstone(&mut storage, &ctr.id)
+                        .ok()
+                        .flatten()
+                        .is_none_or(|t| t.cleared)
+                {
+                    self.engine.request_container_crawl(Some(ctr.id));
+                }
+            }
+        }
+    }
+
+    fn build_active_parent_lanes<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        batch_admitted: Vec<(AdmittedLane, Option<String>)>,
+    ) -> Result<Vec<ParentLaneAdmittedEntry>, (&'static str, String)> {
+        let mut rng = HostRng::new(host);
+        let revalidation_revision =
+            SyncEngine::next_revalidation_revision(&mut rng).map_err(crate::cmd_errors::rng_err)?;
+
+        let mut storage = HostStoragePort::new(host);
+        let mut active_lanes = Vec::with_capacity(batch_admitted.len());
+        let refresh_epoch = self.root_refresh_epoch;
+        for (lane_admitted, pid) in batch_admitted {
+            if let Some(p) = pid.as_deref() {
+                if self
+                    .engine
+                    .is_container_org_blocked(&mut storage, p)
+                    .map_err(crate::cmd_errors::sync_err)?
+                {
+                    self.engine
+                        .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
+                    self.on_parent_lane_failed(Some(p), refresh_epoch);
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&lane_admitted.key, lane_admitted.token);
+                    continue;
+                }
+                if get_container_tombstone(&mut storage, p)
+                    .map_err(crate::cmd_errors::repo_err)?
+                    .is_some_and(|t| !t.cleared)
+                {
+                    self.on_parent_lane_failed(Some(p), refresh_epoch);
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&lane_admitted.key, lane_admitted.token);
+                    continue;
+                }
+            }
+            let lane_key = ContainerSyncLane::Parent(pid.clone());
+            let watermark = get_container_sync_watermark(&mut storage, &lane_key)
+                .map_err(crate::cmd_errors::repo_err)?
+                .map(|wm| SyncWatermarkWire {
+                    id: wm.watermark_id,
+                    updated_at: wm.watermark_updated_at,
+                });
+            let lane_id = pid
+                .as_deref()
+                .map_or_else(|| "root".to_owned(), |p| format!("parent:{p}"));
+            let root_crawl_id = pid
+                .is_none()
+                .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
+            active_lanes.push(ParentLaneAdmittedEntry {
+                admitted_key: lane_admitted.key,
+                admitted_token: lane_admitted.token,
+                root_crawl_id,
+                started_refresh_epoch: refresh_epoch,
+                entry: ParentLaneBatchEntry {
+                    parent_id: pid,
+                    lane_id,
+                    watermark,
+                    revalidation_revision: revalidation_revision.clone(),
+                    outcome: ParentLaneCrawlOutcome::default(),
+                },
+            });
+        }
+        Ok(active_lanes)
+    }
+
     fn start_parent_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -216,7 +305,6 @@ impl WasmSyncRuntime {
         parent_id: Option<&str>,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        let mut storage = HostStoragePort::new(host);
         if !matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Read
@@ -228,68 +316,41 @@ impl WasmSyncRuntime {
                 .settle_success(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
-        if let Some(pid) = parent_id {
-            if self
-                .engine
-                .is_container_org_blocked(&mut storage, pid)
-                .map_err(|e| ("sync_error", e.to_string()))?
-            {
-                self.engine
-                    .park_lane(admitted.key.clone(), admitted.kind.clone());
-                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
-                return Ok(LaneStartOutcome::Settled);
-            }
-            if get_container_tombstone(&mut storage, pid)
-                .map_err(|e| ("repo_error", e.to_string()))?
-                .is_some_and(|t| !t.cleared)
-            {
-                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
-                return Ok(LaneStartOutcome::Settled);
+
+        if parent_id.is_none() {
+            self.enqueue_existing_container_crawls(host);
+        }
+
+        let mut batch_admitted = Vec::with_capacity(MAX_PARENT_LANE_BATCH_SIZE);
+        batch_admitted.push((admitted.clone(), parent_id.map(str::to_owned)));
+        let extras = self
+            .engine
+            .scheduler_mut()
+            .admit_ready_container_parents(now_ms, MAX_PARENT_LANE_BATCH_SIZE - 1);
+        for extra in extras {
+            if let SyncLaneKind::ContainerParent { parent_id: pid } = extra.kind.clone() {
+                batch_admitted.push((extra, pid));
             }
         }
-        let lane_key = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
-        let watermark = get_container_sync_watermark(&mut storage, &lane_key)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .map(|wm| SyncWatermarkWire {
-                id: wm.watermark_id,
-                updated_at: wm.watermark_updated_at,
-            });
-        let lane_id = parent_id.map_or_else(|| "root".to_owned(), |p| format!("parent:{p}"));
-        let mut rng = HostRng::new(host);
-        let revalidation_revision = SyncEngine::next_revalidation_revision(&mut rng)
-            .map_err(|e| ("rng_error", e.to_string()))?;
 
-        let request = self.capture_parent_lane_request(
-            host,
-            now_ms,
-            parent_id,
-            &lane_id,
-            watermark.as_ref(),
-            &revalidation_revision,
-        )?;
-        let root_crawl_id = parent_id
-            .is_none()
-            .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
+        let active_lanes = self.build_active_parent_lanes(host, batch_admitted)?;
+        if active_lanes.is_empty() {
+            return Ok(LaneStartOutcome::Settled);
+        }
+        let request = match self.capture_parent_lanes_request(host, now_ms, &active_lanes) {
+            Ok(req) => req,
+            Err((code, msg)) => {
+                let err = SyncError::Protocol(format!("{code}: {msg}"));
+                self.fail_parent_lanes(&active_lanes, now_ms, &err);
+                return Ok(LaneStartOutcome::Settled);
+            }
+        };
         let request_id = self.driver.alloc_request_id();
         self.driver.transition(
             DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(
                 ParentLanePageState {
                     request_id,
-                    admitted_key: admitted.key.clone(),
-                    admitted_token: admitted.token,
-                    parent_id: parent_id.map(str::to_owned),
-                    lane_id,
-                    watermark,
-                    revalidation_revision,
-                    root_crawl_id,
-                    started_refresh_epoch: self.root_refresh_epoch,
-                    outcome: ParentLaneCrawlOutcome::default(),
+                    lanes: active_lanes,
                 },
             ))),
             effects,
@@ -301,14 +362,11 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::PendingHttp)
     }
 
-    fn capture_parent_lane_request<H: EngineHostCallbacks>(
+    pub(crate) fn capture_parent_lanes_request<H: EngineHostCallbacks>(
         &self,
         host: &H,
         now_ms: u64,
-        parent_id: Option<&str>,
-        lane_id: &str,
-        watermark: Option<&SyncWatermarkWire>,
-        revalidation_revision: &str,
+        lanes: &[ParentLaneAdmittedEntry],
     ) -> Result<HttpRequest, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
@@ -316,19 +374,12 @@ impl WasmSyncRuntime {
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let mut scratch = ParentLaneCrawlOutcome::default();
+            .map_err(crate::cmd_errors::sync_err)?;
+        let mut scratch: Vec<ParentLaneBatchEntry> =
+            lanes.iter().map(|l| l.entry.clone()).collect();
         let now_iso = format_epoch_ms_iso(now_ms);
-        let _ = step_container_parent_lane_page(
-            &mut storage,
-            &mut client,
-            parent_id,
-            lane_id,
-            watermark,
-            revalidation_revision,
-            &now_iso,
-            &mut scratch,
-        );
+        let _ =
+            step_container_parent_lanes_batch(&mut storage, &mut client, &now_iso, &mut scratch);
         drop(client);
         http.take_captured().ok_or_else(|| {
             (
@@ -336,157 +387,5 @@ impl WasmSyncRuntime {
                 "failed to capture parent lane HTTP request".to_owned(),
             )
         })
-    }
-
-    pub(crate) fn finish_parent_lane_page<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        mut page: ParentLanePageState,
-        response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let now_ms = host.now_ms();
-        let now_iso = format_epoch_ms_iso(now_ms);
-        let mut storage = HostStoragePort::new(host);
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::replay(response);
-        let mut client = match self.engine.http_client(&mut http, &clock) {
-            Ok(c) => c,
-            Err(err) => {
-                self.fail_parent_lane(&page, now_ms, &err);
-                return;
-            }
-        };
-        let step_res = step_container_parent_lane_page(
-            &mut storage,
-            &mut client,
-            page.parent_id.as_deref(),
-            &page.lane_id,
-            page.watermark.as_ref(),
-            &page.revalidation_revision,
-            &now_iso,
-            &mut page.outcome,
-        );
-        drop(client);
-
-        match step_res {
-            Ok(step) if step.has_more && page.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES => {
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["containers".to_owned()],
-                });
-                let request = match self.capture_parent_lane_request(
-                    host,
-                    now_ms,
-                    page.parent_id.as_deref(),
-                    &page.lane_id,
-                    step.next_watermark.as_ref(),
-                    &page.revalidation_revision,
-                ) {
-                    Ok(req) => req,
-                    Err((code, msg)) => {
-                        let err = SyncError::Protocol(format!("{code}: {msg}"));
-                        self.fail_parent_lane(&page, now_ms, &err);
-                        return;
-                    }
-                };
-                page.request_id = self.driver.alloc_request_id();
-                page.watermark = step.next_watermark;
-                let request_id = page.request_id;
-                self.driver.transition(
-                    DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(page))),
-                    effects,
-                );
-                effects.push(HostEffect::SendHttp {
-                    request_id,
-                    request,
-                });
-            }
-            Ok(step) if step.has_more => {
-                let err = SyncError::Protocol(format!(
-                    "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
-                ));
-                self.fail_parent_lane(&page, now_ms, &err);
-            }
-            Ok(_) => self.complete_parent_lane(host, &page, now_ms, effects),
-            Err(err) => self.fail_parent_lane(&page, now_ms, &err),
-        }
-    }
-
-    fn complete_parent_lane<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        page: &ParentLanePageState,
-        now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        if !page.outcome.hydrated_container_ids.is_empty() {
-            self.engine.replay_parked_lanes();
-        }
-        for cid in &page.outcome.hydrated_container_ids {
-            self.engine.request_document_lane_crawl(cid.clone());
-        }
-        if let Some(crawl_id) = page.root_crawl_id {
-            let complete = page.outcome.lane_failure.is_none();
-            let refresh_out = if complete {
-                ReconnectRefreshOutcome::Complete
-            } else {
-                ReconnectRefreshOutcome::Retry
-            };
-            self.engine.realtime_mut().record_reconnect_crawl_finished(
-                crawl_id,
-                refresh_out,
-                complete,
-                now_ms,
-            );
-        }
-        let mut storage = HostStoragePort::new(host);
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        let interest_res = if page.root_crawl_id.is_some()
-            && page.outcome.lane_failure.is_none()
-            && !self.engine.is_tree_ready()
-        {
-            let mut http = StepHttpPort::capture();
-            let mut blobs = HostBlobStore::new(host);
-            let mut rng = HostRng::new(host);
-            let clock = FixedClock(now_ms);
-            let mut deps = SyncEngineDeps {
-                storage: &mut storage,
-                http: &mut http,
-                ws: &mut ws,
-                blob_store: &mut blobs,
-                crypto: &PureRustBulkCrypto,
-                clock: &clock,
-                rng: &mut rng,
-            };
-            self.engine.on_local_tree_hydrated(&mut deps)
-        } else {
-            load_interest_nodes(&mut storage).and_then(|nodes| {
-                let ready = self.engine.is_tree_ready();
-                self.engine
-                    .realtime_mut()
-                    .sync_interest(&mut ws, &nodes, ready)
-            })
-        };
-        let (ws_state, ws_effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), effects);
-        effects.extend(ws_effects);
-        match interest_res {
-            Ok(()) => self.engine.record_lane_refusal("realtime:interest", None),
-            Err(err) => self.engine.record_interest_sync_error(&err),
-        }
-        effects.push(HostEffect::InvalidateSlices {
-            slice_keys: vec!["containers".to_owned()],
-        });
-        self.on_parent_lane_completed(host, page, now_ms);
-        self.engine
-            .scheduler_mut()
-            .settle_success(&page.admitted_key, page.admitted_token);
-        self.engine.record_lane_refusal(&page.admitted_key, None);
-        if page.started_refresh_epoch < self.root_refresh_epoch
-            && self.root_listing_refresh.is_refresh_in_progress()
-        {
-            self.engine.request_container_crawl(page.parent_id.clone());
-        }
     }
 }

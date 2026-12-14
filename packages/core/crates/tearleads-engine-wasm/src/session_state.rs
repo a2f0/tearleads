@@ -2,9 +2,8 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::editing::DocumentSessionManager;
@@ -40,7 +39,7 @@ impl InstalledBlobEncryption {
             self.namespace.clone(),
             EncryptedBlobKey::RawKey(self.key.clone()),
         )
-        .map_err(|e| ("blob_error", e.to_string()))
+        .map_err(crate::cmd_errors::blob_err)
     }
 }
 
@@ -63,7 +62,7 @@ const MAX_CACHED_PRIMARY_DOCS: usize = 512;
 /// latest tail id) has not changed.
 #[derive(Debug, Default)]
 pub(crate) struct ContainerPrimaryDocCache {
-    by_container: BTreeMap<String, (String, Option<String>)>,
+    by_container: StringMap<(String, Option<String>)>,
 }
 
 /// Cache lookup result for [`ContainerPrimaryDocCache`].
@@ -108,8 +107,15 @@ impl ContainerPrimaryDocCache {
 #[derive(Debug, Default)]
 pub(crate) struct SliceBadgeCountCache {
     revision_key: Option<(u64, u64, u64)>,
-    by_org: BTreeMap<Option<String>, (usize, usize)>,
+    by_org: StringMap<(usize, usize)>,
     orphaned_document_count: Option<usize>,
+}
+
+fn badge_org_cache_key(org: Option<&str>) -> String {
+    match org {
+        Some(id) => format!("o:{id}"),
+        None => String::new(),
+    }
 }
 
 impl SliceBadgeCountCache {
@@ -127,7 +133,8 @@ impl SliceBadgeCountCache {
         if self.revision_key != Some(rev_key) {
             return None;
         }
-        self.by_org.get(&org.map(str::to_owned)).copied()
+        let key = badge_org_cache_key(org);
+        self.by_org.get(&key).copied()
     }
 
     pub(crate) fn insert(
@@ -143,7 +150,7 @@ impl SliceBadgeCountCache {
         } else if self.by_org.len() >= MAX_CACHED_BADGE_ORGS {
             self.by_org.clear();
         }
-        self.by_org.insert(org.map(str::to_owned), counts);
+        self.by_org.insert(badge_org_cache_key(org), counts);
     }
 
     pub(crate) fn get_orphaned(&self, rev_key: (u64, u64, u64)) -> Option<usize> {

@@ -7,7 +7,7 @@ use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, classify_sync_err
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
-use crate::host_bridge::{EngineHostCallbacks, FixedClock};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -68,6 +68,10 @@ impl WasmSyncRuntime {
                 self.engine.realtime_mut().record_connect_failure(now_ms);
                 self.engine
                     .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
+                if std::mem::take(&mut self.pending_ack_discovery_recovery) {
+                    let mut storage = HostStoragePort::new(host);
+                    self.enqueue_durable_discovery_syncs(&mut storage);
+                }
                 return;
             }
         };
@@ -76,7 +80,12 @@ impl WasmSyncRuntime {
         let updated_session = client.session().cloned();
         drop(client);
         self.engine.replace_session_snapshot(updated_session);
+        let ticket_failed = ticket_res.is_err();
         self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
+        if ticket_failed && std::mem::take(&mut self.pending_ack_discovery_recovery) {
+            let mut storage = HostStoragePort::new(host);
+            self.enqueue_durable_discovery_syncs(&mut storage);
+        }
     }
 
     fn apply_resolved_ws_ticket(
@@ -114,7 +123,9 @@ impl WasmSyncRuntime {
     }
 
     fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
-        if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
+        if !self.online
+            || self.engine.lifecycle() != SyncEngineLifecycle::Active
+            || self.engine.session().is_none()
         {
             return None;
         }

@@ -95,7 +95,8 @@ type ContainerMutationCommand = Extract<
       | "discardBlockedContainerCreate"
       | "deleteContainer"
       | "purgeContainer"
-      | "emptyTrash";
+      | "emptyTrash"
+      | "purgeDocument";
   }
 >;
 
@@ -170,6 +171,12 @@ function dispatchContainerMutation<M extends "sync" | "async">(
         ops,
         engine.emptyTrash(request.trashContainerId),
         (result) => ({ kind: "containerPurged", result }),
+      );
+    case "purgeDocument":
+      return mapWithRemoteStatus(
+        ops,
+        engine.purgeDocument(request.localId, request.documentId),
+        (result) => ({ kind: "documentPurged", result }),
       );
   }
 }

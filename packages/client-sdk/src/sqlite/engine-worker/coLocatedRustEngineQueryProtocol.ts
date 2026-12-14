@@ -116,6 +116,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly method: "syncRequestDocumentSync";
       readonly localId: string;
       readonly documentId: string;
+      readonly ifNeeded?: boolean;
     }
   | {
       readonly id: number;
