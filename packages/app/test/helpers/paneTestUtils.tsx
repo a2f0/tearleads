@@ -177,6 +177,14 @@ export async function openExplorer(view: ReturnType<typeof renderPane>) {
   });
 
   await showExplorerSidebar(explorerWindow);
+  await waitFor(
+    () => {
+      expect(
+        getExplorerContainerItem(explorerWindow as HTMLElement, "/"),
+      ).toBeTruthy();
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
   return explorerWindow as HTMLElement;
 }
 

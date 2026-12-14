@@ -18,21 +18,15 @@ export function WindowBody({
   children,
 }: PropsWithChildren<WindowBodyProps>) {
   return (
-    <div className="window-body">
-      {showSidebar ? (
-        <WindowSidebar contentRef={contentRef} sidebar={sidebar}>
-          {children}
-        </WindowSidebar>
-      ) : (
-        <div
-          className="window-body-content"
-          data-keyboard-pane="content"
-          ref={contentRef}
-          tabIndex={-1}
-        >
-          <div className="window-body-content-scroll">{children}</div>
-        </div>
-      )}
-    </div>
+    <WindowSidebar
+      className={
+        showSidebar ? "window-body window-sidebar-layout" : "window-body"
+      }
+      contentRef={contentRef}
+      showSidebar={showSidebar}
+      sidebar={sidebar}
+    >
+      {children}
+    </WindowSidebar>
   );
 }
