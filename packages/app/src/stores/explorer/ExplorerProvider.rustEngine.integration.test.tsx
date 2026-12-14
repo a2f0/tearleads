@@ -100,7 +100,14 @@ test("ExplorerProvider full write lifecycle against real Rust WASM engine", asyn
     expect(typeof cancelled).toBe("boolean");
 
     // 4. ensureSystemContainer + ensureTrashContainer + canResolveTrashContainer
-    expect(captured.explorer?.canResolveTrashContainer).toBe(true);
+    // UserSystemContainersProvider derives system slots asynchronously via
+    // WebCrypto, so wait for the Trash slot to settle before ensuring Trash.
+    await waitFor(
+      () => {
+        expect(captured.explorer?.canResolveTrashContainer).toBe(true);
+      },
+      { timeout: 10_000 },
+    );
     const trashNode = await captured.explorer?.ensureTrashContainer();
     expect(trashNode).not.toBeNull();
     expect(trashNode?.name).toBe("Trash");
