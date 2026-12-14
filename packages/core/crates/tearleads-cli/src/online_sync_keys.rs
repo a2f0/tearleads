@@ -8,25 +8,26 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
+use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use tearleads_engine::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget,
 };
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::device_chain::{
-    SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, fetch_and_open_user_device_keys,
+    sync_user_device_chain,
 };
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::{
+    SyncError, TrustedUserChainHistory, WriterKeyMap, hex_lower, register_synced_chain_signers,
+};
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
@@ -46,11 +47,10 @@ pub(crate) struct SyncKeyContext {
     pub(crate) principal_unwrap_keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
     pub(crate) principal_policy_snapshots:
         BTreeMap<(String, String), CurrentPrincipalPolicySnapshot>,
-    pub(crate) container_keks_by_epoch_id:
-        tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)>,
+    pub(crate) container_keks_by_epoch_id: StringMap<(String, Zeroizing<[u8; 32]>)>,
     pub(crate) principal_policy_entries: BTreeMap<(String, String), Value>,
-    user_root_signers: BTreeMap<String, (String, Vec<u8>)>,
-    pub(crate) writer_public_keys: tearleads_engine::sync::WriterKeyMap,
+    pub(crate) device_chain_histories: StringMap<TrustedUserChainHistory>,
+    pub(crate) writer_public_keys: WriterKeyMap,
     resolved_device_chains: BTreeSet<String>,
     pub(crate) held_citations: HeldProjectionCitations,
     pub(crate) rejected_served_bindings: BTreeSet<String>,
@@ -163,56 +163,35 @@ impl SyncKeyContext {
             user_encryption_targets,
             principal_unwrap_keys: BTreeMap::new(),
             principal_policy_snapshots: BTreeMap::new(),
-            container_keks_by_epoch_id: tearleads_core::canonical::StringMap::new(),
+            container_keks_by_epoch_id: StringMap::new(),
             principal_policy_entries: BTreeMap::new(),
-            user_root_signers: BTreeMap::new(),
-            writer_public_keys: tearleads_engine::sync::WriterKeyMap::new(),
+            device_chain_histories: StringMap::new(),
+            writer_public_keys: WriterKeyMap::new(),
             resolved_device_chains: BTreeSet::new(),
             held_citations: HeldProjectionCitations::default(),
             rejected_served_bindings: BTreeSet::new(),
         };
-        ctx.record_user_chain(
-            own_user_id,
-            &derived.signing_fingerprint,
-            &derived.keys.signing_public_key,
-            &synced.chain.devices,
-        );
+        ctx.record_synced_user_chain(&derived.keys.signing_public_key, &synced)?;
         Ok(ctx)
     }
 
-    fn record_user_chain(
+    /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified
+    /// historical `(version -> stateHash)` head and each device's `[added, removed)`
+    /// activity window) into `device_chain_histories` and `writer_public_keys`.
+    pub(crate) fn record_synced_user_chain(
         &mut self,
-        user_id: &str,
-        root_fp: &str,
-        root_pk: &[u8],
-        devices: &[tearleads_core::keying::device::progress::ChainDevice],
-    ) {
-        let _ = self
-            .user_root_signers
-            .insert(user_id.to_owned(), (root_fp.to_owned(), root_pk.to_vec()));
-        let _ = self.writer_public_keys.insert(
-            WriterKeyIdentity::new(user_id, "root", root_fp),
-            root_pk.to_vec(),
-        );
-        // Recovery-key CLI writers (restore-keepass, restore-matrix-secrets, and
-        // @tearleads/client-sdk author.ts) sign containers and documents using
-        // device ID `signing-key:<root_fp>` with the user's pinned root signing key.
-        // Registering it here ensures ls, backup, export-*, and fs verify those
-        // items through the same pinned root identity without trusting wire keys.
-        let _ = self.writer_public_keys.insert(
-            WriterKeyIdentity::new(user_id, &format!("signing-key:{root_fp}"), root_fp),
-            root_pk.to_vec(),
-        );
-        for dev in devices {
-            let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key else {
-                continue;
-            };
-            let _ = self.writer_public_keys.insert(
-                WriterKeyIdentity::new(user_id, &dev.device_id, &dev.signing_key_fingerprint),
-                pk.clone(),
-            );
-        }
-        let _ = self.resolved_device_chains.insert(user_id.to_owned());
+        root_signing_public_key: &[u8],
+        synced: &SyncedUserDeviceChain,
+    ) -> Result<(), CliError> {
+        let user_id = synced.chain.user_id.clone();
+        register_synced_chain_signers(
+            &mut self.device_chain_histories,
+            &mut self.writer_public_keys,
+            root_signing_public_key,
+            synced,
+        )?;
+        let _ = self.resolved_device_chains.insert(user_id);
+        Ok(())
     }
 
     /// Fetches and pins `user_id`'s root identity, verifies their device chain,
@@ -272,12 +251,7 @@ impl SyncKeyContext {
                 },
             );
         }
-        self.record_user_chain(
-            user_id,
-            &pin.signing_key_fingerprint,
-            &sign_pk,
-            &synced.chain.devices,
-        );
+        self.record_synced_user_chain(&sign_pk, &synced)?;
         Ok(())
     }
 
@@ -319,38 +293,20 @@ impl SyncKeyContext {
         if let Some(pk) = self.writer_public_keys.get(&key_id) {
             return Some(pk.clone());
         }
-        if let Some((root_fp, root_pk)) = self.user_root_signers.get(user_id)
-            && root_fp == key_fp
+        // Only free-form root-designated signer names may fall back to the
+        // user's pinned root key; a canonical `device:<uuid>:<state_hash>`
+        // citation MUST match an active device key at that verified chain state.
+        if parse_artifact_signer(device_id) == ArtifactSigner::Root
+            && let Some(hist) = self.device_chain_histories.get(user_id)
         {
-            let pk = root_pk.clone();
-            let _ = self.writer_public_keys.insert(key_id, pk.clone());
-            return Some(pk);
+            let (root_fp, root_pk) = hist.root_signer();
+            if root_fp == key_fp {
+                let pk = root_pk.to_vec();
+                let _ = self.writer_public_keys.insert(key_id, pk.clone());
+                return Some(pk);
+            }
         }
         None
-    }
-
-    pub(crate) fn collect_policy_signers(&self) -> Vec<PrincipalPolicySignerKey> {
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        for (uid, (fp, pk)) in &self.user_root_signers {
-            if seen.insert((uid.clone(), fp.clone())) {
-                out.push(PrincipalPolicySignerKey {
-                    user_id: uid.clone(),
-                    signing_key_fingerprint: fp.clone(),
-                    signing_public_key: pk.clone(),
-                });
-            }
-        }
-        for (id, pk) in &self.writer_public_keys {
-            if seen.insert((id.writer_user_id.clone(), id.writer_key_fingerprint.clone())) {
-                out.push(PrincipalPolicySignerKey {
-                    user_id: id.writer_user_id.clone(),
-                    signing_key_fingerprint: id.writer_key_fingerprint.clone(),
-                    signing_public_key: pk.clone(),
-                });
-            }
-        }
-        out
     }
 
     pub(crate) fn try_unwrap_principal_envelopes(&mut self, expected_key_fp: &str, envs: &[Value]) {

@@ -20,10 +20,16 @@ use std::fs;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tearleads_client::ports::ClockPort;
+use tearleads_core::canonical::device_signer_name;
+use tearleads_engine::auth::device_enrollment::{
+    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
+};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::seed_folder_id;
 use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::mutations::{ContainerMutationContext, move_container};
+use tearleads_engine::sync::mutations::{
+    ContainerMutationAuthor, ContainerMutationContext, create_container, move_container,
+};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_store::RecoveryKeyStore;
@@ -288,4 +294,126 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
         "expected moved-folder message, got:\n{}",
         roster_after_move.stdout_str()
     );
+
+    // 3. Enroll a real device and create a child container signed with canonical
+    //    `device:<deviceId>:<stateHash>` (matching web/desktop/mobile app writes).
+    //    `tearleads ls` and `tearleads seed --roster` must verify it cleanly.
+    let mut dev_store = NativeAccountStore::open_ephemeral(
+        TargetName::Production,
+        &derived2.signing_fingerprint,
+        now_ms,
+    )
+    .expect("open ephemeral device store");
+    let mut dev_io = MockIo::new();
+    let device_folder_id: String = with_authenticated_session(
+        &mut env,
+        origin.trim_end_matches('/'),
+        &derived2,
+        None,
+        &tracer,
+        &mut dev_io,
+        |client, auth, rng| {
+            let root_keys = RootKeyMaterial {
+                signing_public_key: derived2.keys.signing_public_key.clone(),
+                signing_secret_key: derived2.keys.signing_secret_key.clone(),
+                recovery_public_key: derived2.keys.encapsulation_public_key.clone(),
+                recovery_secret_key: derived2.keys.encapsulation_secret_key.clone(),
+            };
+            let DeviceEnrollmentOutcome::Enrolled {
+                enrollment,
+                chain_state_hash,
+                ..
+            } = enroll_user_device(
+                dev_store.db_mut(),
+                client,
+                &PureRustBulkCrypto,
+                rng,
+                &auth.session.user_id,
+                &root_keys,
+                Some("App Device"),
+                None,
+                &now_iso,
+            )?
+            else {
+                panic!("expected enrolled device");
+            };
+            let dev_keys = decode_enrollment_keys(&enrollment)?;
+            let mut acct = resolve_personal_account(
+                &mut dev_store,
+                client,
+                rng,
+                auth,
+                &derived2,
+                None,
+                "device-folder-test",
+                &now_iso,
+                &tracer,
+            )?;
+            let root_proj = acct
+                .container_projections
+                .get(&acct.root_id)
+                .expect("root proj")
+                .clone();
+            let device_author = ContainerMutationAuthor {
+                organization_id: acct.author.organization_id.clone(),
+                signer_user_id: auth.session.user_id.clone(),
+                signer_device_id: device_signer_name(&dev_keys.device_id, &chain_state_hash)
+                    .expect("canonical device signer name"),
+                signer_public_key: dev_keys.signing_public_key,
+                signer_secret_key: dev_keys.signing_secret_key,
+            };
+            let caller_keys = caller_unwrap_keys_from_sync(&acct.keys);
+            let user_targets = user_encryption_targets_from_sync(&acct.keys);
+            let group_policies = group_policy_refs_from_sync(&acct.keys);
+            let mut known_keks = acct.keys.flat_container_keks();
+            let ctx = ContainerMutationContext {
+                author: &device_author,
+                caller_keys: &caller_keys,
+                user_targets: &user_targets,
+                group_policies: &group_policies,
+                signer_public_keys: &acct.keys.writer_public_keys,
+                now_iso: &now_iso,
+            };
+            let created = create_container(
+                dev_store.db_mut(),
+                client,
+                &PureRustBulkCrypto,
+                rng,
+                &mut acct.keys.held_citations,
+                root_proj,
+                None,
+                None,
+                None,
+                &[],
+                &ctx,
+                &mut known_keks,
+            )?;
+            Ok(created.ack.container.container_id)
+        },
+    )
+    .expect("create enrolled-device-signed container");
+    dev_store.close_now();
+
+    let mut ls_after_dev = MockIo::new();
+    run_cli(&argv(&["ls"]), &mut env, &mut ls_after_dev)
+        .expect("ls must verify enrolled-device-signed container");
+    assert!(
+        ls_after_dev.stdout_str().contains(&device_folder_id),
+        "expected device folder {device_folder_id} in ls output:\n{}",
+        ls_after_dev.stdout_str()
+    );
+
+    let mut seed_after_dev = MockIo::new();
+    run_cli(
+        &argv(&[
+            "seed",
+            "--roster",
+            "--accept-terms",
+            "--dataset-dir",
+            &ds2_s,
+        ]),
+        &mut env,
+        &mut seed_after_dev,
+    )
+    .expect("seed --roster must verify enrolled-device-signed container");
 }

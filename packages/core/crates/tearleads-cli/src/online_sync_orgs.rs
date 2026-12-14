@@ -10,13 +10,13 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_engine::admin::policy_types::parse_organization_authority_descriptor;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::principal_sync::{
-    PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
+use tearleads_engine::sync::principal_sync::PrincipalPolicySyncOutcome;
+use tearleads_engine::sync::{
+    PrincipalPolicyResolveSyncRequest, SyncError, resolve_policy_signers_for_bundle,
+    sync_principal_policy_with_resolver,
 };
-use tearleads_engine::sync::{SyncError, validate_path_segment};
 
 use crate::error::CliError;
 use crate::online_sync_keys::SyncKeyContext;
@@ -363,67 +363,44 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let signers = keys.collect_policy_signers();
-    match sync_principal_policy(
+    let req = PrincipalPolicyResolveSyncRequest {
+        organization_id,
+        principal_type,
+        principal_id,
+        external_authority: None,
+        expected_reference: None,
+        now_iso,
+    };
+    match sync_principal_policy_with_resolver(
         storage,
         client,
-        &PrincipalPolicySyncRequest {
-            organization_id,
-            principal_type,
-            principal_id,
-            signers: &signers,
-            external_authority: None,
-            expected_reference: None,
-            now_iso,
+        &req,
+        |storage, client, bundle| -> Result<_, CliError> {
+            resolve_policy_bundle_signer_chains(keys, storage, client, bundle, now_iso)?;
+            resolve_policy_signers_for_bundle(
+                bundle,
+                &keys.writer_public_keys,
+                &keys.device_chain_histories,
+            )
+            .map_err(CliError::from)
         },
     ) {
         Ok(outcome) => Ok(Some(outcome)),
-        Err(SyncError::HttpStatus { status: 404, .. })
+        Err(CliError::Sync(SyncError::HttpStatus { status: 404, .. }))
             if get_current_principal_policy_bundle(storage, principal_type, principal_id)?
                 .is_none() =>
         {
             Ok(None)
         }
-        Err(SyncError::Keying(refusal))
-            if matches!(
-                refusal.kind,
-                KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency)
-            ) =>
-        {
-            resolve_unknown_policy_signers(
-                keys,
-                storage,
-                client,
-                principal_type,
-                principal_id,
-                now_iso,
-            )?;
-            let refreshed_signers = keys.collect_policy_signers();
-            let outcome = sync_principal_policy(
-                storage,
-                client,
-                &PrincipalPolicySyncRequest {
-                    organization_id,
-                    principal_type,
-                    principal_id,
-                    signers: &refreshed_signers,
-                    external_authority: None,
-                    expected_reference: None,
-                    now_iso,
-                },
-            )?;
-            Ok(Some(outcome))
-        }
-        Err(err) => Err(err.into()),
+        Err(err) => Err(err),
     }
 }
 
-fn resolve_unknown_policy_signers<S, H, K>(
+fn resolve_policy_bundle_signer_chains<S, H, K>(
     keys: &mut SyncKeyContext,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    principal_type: &str,
-    principal_id: &str,
+    bundle: &Value,
     now_iso: &str,
 ) -> Result<(), CliError>
 where
@@ -431,21 +408,15 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(principal_type, "principalType")?;
-    validate_path_segment(principal_id, "principalId")?;
-    let raw = client.get_json(
-        &format!("/principals/{principal_type}/{principal_id}/policy"),
-        true,
-    )?;
     let mut signer_ids = BTreeSet::new();
-    if let Some(uid) = raw
+    if let Some(uid) = bundle
         .pointer("/currentState/signerUserId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
         let _ = signer_ids.insert(uid.to_owned());
     }
-    if let Some(prevs) = raw.get("previousStates").and_then(Value::as_array) {
+    if let Some(prevs) = bundle.get("previousStates").and_then(Value::as_array) {
         for prev in prevs {
             if let Some(uid) = prev
                 .pointer("/state/signerUserId")

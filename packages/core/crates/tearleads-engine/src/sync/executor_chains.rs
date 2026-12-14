@@ -37,7 +37,7 @@ pub(super) struct TrackedChainDevice {
 
 /// Cumulative verified device-chain history for one user.
 #[derive(Debug, Clone)]
-pub(super) struct TrustedUserChainHistory {
+pub struct TrustedUserChainHistory {
     pub(super) user_id: String,
     pub(super) root_signing_key_fingerprint: String,
     pub(super) root_signing_public_key: Vec<u8>,
@@ -62,7 +62,9 @@ pub(super) fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash:
 }
 
 impl TrustedUserChainHistory {
-    pub(super) fn root_signer(&self) -> (&str, &[u8]) {
+    /// Returns this user's pinned root ML-DSA-87 `(fingerprint, public_key)`.
+    #[must_use]
+    pub fn root_signer(&self) -> (&str, &[u8]) {
         (
             &self.root_signing_key_fingerprint,
             &self.root_signing_public_key,
@@ -138,7 +140,12 @@ pub(super) fn register_local_self_enrolled_device_chain(
 /// Applies a verified [`SyncedUserDeviceChain`] (either full from genesis or an
 /// incremental advance from the previously registered head) and atomically
 /// rebuilds `signers` for `synced.chain.user_id`.
-pub(super) fn register_synced_chain_signers(
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
+/// disagrees with its signed chain fingerprint or the chain rolls back,
+/// equivocates, or disagrees with its advance metadata.
+pub fn register_synced_chain_signers(
     histories: &mut StringMap<TrustedUserChainHistory>,
     signers: &mut super::WriterKeyMap,
     root_signing_public_key: &[u8],

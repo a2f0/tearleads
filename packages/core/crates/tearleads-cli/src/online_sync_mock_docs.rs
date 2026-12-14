@@ -28,8 +28,8 @@ use tearleads_host::clock_rng::NativeRng;
 use crate::error::CliError;
 use crate::online_sync_mock_attachments::{BuiltAttachment, build_signed_attachment};
 use crate::online_sync_mock_crypto::{
-    ATTACHMENT_BYTES, BuiltContainer, CTR_CHILD, CTR_ROOT, CTR_TEAM, CryptoFixture, DEVICE_ID,
-    DOC_NOTE, DOC_TEAM, NOW, ORG_PERSONAL, ORG_TEAM, USER_ID, build_container,
+    ATTACHMENT_BYTES, BuiltContainer, CTR_CHILD, CTR_ROOT, CTR_TEAM, CryptoFixture, DOC_NOTE,
+    DOC_TEAM, NOW, ORG_PERSONAL, ORG_TEAM, USER_ID, build_container,
 };
 
 pub(crate) struct BuiltDoc {
@@ -249,6 +249,7 @@ fn build_doc_content_key_bundle(
     let commitment = derive_document_content_key_commitment(spec.doc_id, 1, dek)?;
     let mut sorted_auth: Vec<&str> = spec.authorizing_hashes.to_vec();
     sorted_auth.sort_unstable();
+    let signer_device_id = fx.device_signer_id()?;
     let mut unsigned_ckb = json!({
         "version": 1, "documentId": spec.doc_id, "organizationId": spec.org_id,
         "linkSetManifestHash": manifest_hash,
@@ -256,7 +257,7 @@ fn build_doc_content_key_bundle(
         "authorizingManifestHashes": sorted_auth,
         "contentKeyEpoch": 1, "contentKeyCommitment": commitment,
         "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-        "signerUserId": USER_ID, "signerDeviceId": DEVICE_ID,
+        "signerUserId": USER_ID, "signerDeviceId": signer_device_id,
         "signerKeyFingerprint": fx.dev_sign_fp, "signedAt": NOW,
     });
     let u_art = artifact_from_json(&unsigned_ckb)?;
@@ -342,6 +343,7 @@ fn build_doc_sync_update(
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+    let writer_device_id = fx.device_signer_id()?;
     let wh = sign_write_header(
         &mut rng,
         &WriteHeaderSignInput {
@@ -357,7 +359,7 @@ fn build_doc_sync_update(
             ciphertext_hash: &enc.ciphertext_hash,
             dependency_manifest_hashes: &dep_hashes,
             writer_user_id: USER_ID,
-            writer_device_id: DEVICE_ID,
+            writer_device_id: &writer_device_id,
             writer_public_key: &fx.dev_sign_pk,
             signed_at: NOW,
         },
