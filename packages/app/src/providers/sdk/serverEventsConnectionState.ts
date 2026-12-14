@@ -3,6 +3,10 @@ import {
   ServerEventsConnectionEventKind,
   ServerEventsConnectionStatus,
 } from "@tearleads/core";
+import type {
+  WsConnectFailureReason,
+  WsDisconnectDetails,
+} from "./serverEventsLog";
 
 // The server events connection as an explicit state machine: one closed union
 // of states and one pure transition backed by `tearleads-viewmodels`.
@@ -34,7 +38,11 @@ export type ServerEventsConnectionState =
 export type ServerEventsConnectionEvent =
   | { readonly type: "start" }
   /** The attempt ended before a socket was bound (no ticket, no socket). */
-  | { readonly type: "attempt-failed"; readonly attempt: number }
+  | {
+      readonly type: "attempt-failed";
+      readonly attempt: number;
+      readonly reason?: WsConnectFailureReason | undefined;
+    }
   | {
       readonly type: "socket-bound";
       readonly attempt: number;
@@ -46,7 +54,11 @@ export type ServerEventsConnectionEvent =
       readonly atMs: number;
     }
   /** The socket closed, errored, or its opening handshake timed out. */
-  | { readonly type: "socket-closed"; readonly attempt: number }
+  | {
+      readonly type: "socket-closed";
+      readonly attempt: number;
+      readonly details?: WsDisconnectDetails | undefined;
+    }
   /** The reconnect timer for `attempt` fired. */
   | { readonly type: "retry"; readonly attempt: number }
   | { readonly type: "stop" };

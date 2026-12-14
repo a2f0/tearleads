@@ -46,7 +46,7 @@ function closeRetiredSocket(
   ws.close();
 }
 
-export function startContainerInterestDeclaration(
+export function startScopedContainerInterest(
   tearleads: Tearleads,
   ws: WebSocket,
   options?: StartContainerInterestBindingOptions,

@@ -70,22 +70,28 @@ test("report retains content-free seed and blob-bind trace lines and drops decor
 test("report retains WebSocket lifecycle and resync telemetry while omitting per-document hints and leaks", () => {
   const docId = "71ed8e12-fd1d-41fe-9c75-6c3a45b653e3";
   const containerId = "11111111-2222-4333-8444-555555555555";
-  const accepted = [
-    "WebSocket: connected containers=12 generation=1",
-    `WebSocket: resync_required container=${containerId}`,
-    "WebSocket: disconnected reason=closed code=1006 clean=false",
-  ];
+  const resyncLine = `WebSocket: resync_required container=${containerId}`;
+  const burstLine =
+    "WebSocket: hints received=42 document_update_created=30 container_children_changed=12 documents=18 containers=3";
   const report = reportLogs([
-    ...accepted,
+    "WebSocket: connected containers=12 generation=1",
+    resyncLine,
+    burstLine,
+    "WebSocket: ignored unrecognized frames count=5",
+    "WebSocket: disconnected reason=closed code=1006 clean=false",
     `WebSocket: document_update_created document=${docId} container=${containerId} updates=2`,
     "WebSocket: resync_required container=PRIVATE-CONTAINER",
     "PRIVATE: WebSocket: connected containers=12 generation=1",
   ]);
 
-  for (const line of accepted) {
-    expect(report).toContain(line);
-  }
-  expect(report).not.toContain("document_update_created");
+  expect(report).toContain("WebSocket: connected containers=12 generation=1");
+  expect(report).toContain(resyncLine);
+  expect(report).toContain(burstLine);
+  expect(report).toContain("WebSocket: ignored unrecognized frames count=5");
+  expect(report).toContain(
+    "WebSocket: disconnected reason=closed code=1006 clean=false",
+  );
+  expect(report).not.toContain(docId);
   expect(report).not.toContain("PRIVATE");
   expect(report).toContain(
     "_Omitted 3 free-form log entries to protect decrypted customer data._",

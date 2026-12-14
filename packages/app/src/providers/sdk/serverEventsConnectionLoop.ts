@@ -56,8 +56,6 @@ class ServerEventsConnectionLoop {
   private cancelTicketRequest: (() => void) | null = null; // requesting-ticket
   private socketWatchdog: TimerHandle | null = null; // opening
   private reconnectTimer: TimerHandle | null = null; // backoff
-  private pendingFailureReason: WsConnectFailureReason = "ticket-unavailable";
-  private pendingDisconnectDetails: WsDisconnectDetails | null = null;
 
   constructor(
     private readonly input: ServerEventsConnectionLoopInput,
@@ -90,7 +88,7 @@ class ServerEventsConnectionLoop {
       return;
     }
     this.state = next;
-    this.leave(previous, next);
+    this.leave(previous, next, event);
     // A callback run while leaving (onDisconnect, onAttemptFailed) may have
     // moved the loop on already, e.g. by stopping it; enter only the current
     // state.
@@ -102,6 +100,7 @@ class ServerEventsConnectionLoop {
   private leave(
     previous: ServerEventsConnectionState,
     next: ServerEventsConnectionState,
+    event: ServerEventsConnectionEvent,
   ): void {
     switch (previous.status) {
       case "requesting-ticket": {
@@ -109,8 +108,10 @@ class ServerEventsConnectionLoop {
         this.cancelTicketRequest = null;
         cancel?.();
         if (next.status === "backoff") {
-          const reason = this.pendingFailureReason;
-          this.pendingFailureReason = "ticket-unavailable";
+          const reason =
+            event.type === "attempt-failed" && event.reason !== undefined
+              ? event.reason
+              : "ticket-unavailable";
           this.input.onAttemptFailed?.(reason);
         }
         return;
@@ -118,11 +119,11 @@ class ServerEventsConnectionLoop {
       case "opening":
         this.clearSocketWatchdog();
         if (next.status !== "open") {
-          this.releaseSocket(previous, next);
+          this.releaseSocket(previous, next, event);
         }
         return;
       case "open":
-        this.releaseSocket(previous, next);
+        this.releaseSocket(previous, next, event);
         return;
       case "backoff":
         if (this.reconnectTimer !== null) {
@@ -167,12 +168,14 @@ class ServerEventsConnectionLoop {
       { status: "opening" | "open" }
     >,
     next: ServerEventsConnectionState,
+    event: ServerEventsConnectionEvent,
   ): void {
     const details: WsDisconnectDetails =
       next.status === "stopped"
         ? { reason: "stopped" }
-        : (this.pendingDisconnectDetails ?? { reason: "closed" });
-    this.pendingDisconnectDetails = null;
+        : event.type === "socket-closed" && event.details !== undefined
+          ? event.details
+          : { reason: "closed" };
     if (next.status === "stopped") {
       try {
         previous.socket.close();
@@ -198,8 +201,7 @@ class ServerEventsConnectionLoop {
       return;
     }
     if (result.ticket === null) {
-      this.pendingFailureReason = result.reason;
-      this.send({ attempt, type: "attempt-failed" });
+      this.send({ attempt, reason: result.reason, type: "attempt-failed" });
       return;
     }
 
@@ -207,8 +209,7 @@ class ServerEventsConnectionLoop {
     try {
       socket = this.input.openSocket(result.ticket);
     } catch {
-      this.pendingFailureReason = "open-failed";
-      this.send({ attempt, type: "attempt-failed" });
+      this.send({ attempt, reason: "open-failed", type: "attempt-failed" });
       return;
     }
     this.send({ attempt, socket, type: "socket-bound" });
@@ -258,18 +259,17 @@ class ServerEventsConnectionLoop {
   }
 
   private bindSocket(attempt: number, ws: WebSocket): void {
-    this.pendingDisconnectDetails = null;
-    const recordDisconnect = (details: WsDisconnectDetails): void => {
-      if (connectionSocket(this.state) === ws) {
-        this.pendingDisconnectDetails ??= details;
-      }
-    };
+    let primaryDisconnect: WsDisconnectDetails | null = null;
     const settleClose = (details: WsDisconnectDetails): void => {
-      recordDisconnect(details);
-      this.send({ attempt, type: "socket-closed" });
+      primaryDisconnect ??= details;
+      this.send({
+        attempt,
+        details: primaryDisconnect,
+        type: "socket-closed",
+      });
     };
     const closeAndSettle = (details: WsDisconnectDetails): void => {
-      recordDisconnect(details);
+      primaryDisconnect ??= details;
       try {
         ws.close();
       } finally {

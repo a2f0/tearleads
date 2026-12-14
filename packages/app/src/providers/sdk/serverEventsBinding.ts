@@ -8,7 +8,7 @@ import type {
   ContainerInterestAcknowledgementInfo,
   ContainerInterestDeclaration,
 } from "./containerInterest";
-import { startContainerInterestDeclaration } from "./containerInterestBinding";
+import { startScopedContainerInterest } from "./containerInterestBinding";
 import {
   attachOrganizationReadModelSocket,
   handleOrganizationReadModelAccessRevoked,
@@ -18,19 +18,17 @@ import {
 import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
 import { startServerEventsConnectionLoop } from "./serverEventsConnectionLoop";
 import {
+  createWsEventLogBatcher,
   formatWsConnectedLog,
   formatWsConnectFailedLog,
   formatWsDisconnectedLog,
   formatWsInterestUpdatedLog,
   formatWsReconnectScheduledLog,
-  formatWsServerMessageLog,
   WS_INTEREST_TIMEOUT_LOG,
   WS_MEMBERSHIPS_UNAVAILABLE_LOG,
-  WS_UNRECOGNIZED_FRAME_LOG,
+  type WsEventLogBatcher,
 } from "./serverEventsLog";
 import { routeIncomingWsMessage } from "./serverEventsRouting";
-
-export { startContainerInterestDeclaration };
 
 // Tracks an in-flight root re-list per sign-in so shared-container hints coalesce into a
 // single sweep plus at most one trailing sweep, instead of firing concurrently.
@@ -186,6 +184,7 @@ function routeSocketMessage(
   event: MessageEvent,
   interestHandle: ContainerInterestDeclaration | null,
   log: (message: string) => void,
+  logBatcher: WsEventLogBatcher,
   consumeInitialAck: () => ContainerInterestAcknowledgementInfo | null,
   onInitialAcknowledged?: () => void,
 ) {
@@ -210,10 +209,7 @@ function routeSocketMessage(
       );
       onInitialAcknowledged?.();
     },
-    onMessage: (message) => {
-      const line = formatWsServerMessageLog(message);
-      if (line !== null) log(line);
-    },
+    onMessage: logBatcher.recordMessage,
     onOrganizationInterestAcknowledged: (
       declarationId,
       organizationId,
@@ -246,7 +242,7 @@ function routeSocketMessage(
     onServerEvent: (data) => {
       tearleads.events.push({ ...data, id: String(nextEventId++) });
     },
-    onUnrecognized: () => log(WS_UNRECOGNIZED_FRAME_LOG),
+    onUnrecognized: logBatcher.recordUnrecognized,
   });
 }
 
@@ -274,6 +270,7 @@ function bindServerEventsSession(input: {
   readonly wsUrl: string;
 }): () => void {
   const { log, signInCurrent, tearleads, wsUrl } = input;
+  const logBatcher = createWsEventLogBatcher(log);
   let detachOrganizationSocket: (() => void) | null = null;
   let interestHandle: ContainerInterestDeclaration | null = null;
   let latestInitialAck: ContainerInterestAcknowledgementInfo | null = null;
@@ -302,6 +299,8 @@ function bindServerEventsSession(input: {
       stopDeclarations();
       tearleads.events.setConnected(false);
       attempts.end();
+      if (details?.reason === "stopped") logBatcher.dispose();
+      else logBatcher.flush();
       if (details) log(formatWsDisconnectedLog(details));
     },
     onMessage: (ws, event) => {
@@ -312,6 +311,7 @@ function bindServerEventsSession(input: {
         event,
         interestHandle,
         log,
+        logBatcher,
         consumeInitialAck,
         attempts.end,
       );
@@ -322,7 +322,7 @@ function bindServerEventsSession(input: {
       // ordering barrier: the matching acknowledgement is, after the server
       // has synchronously installed the authoritative current set.
       interestHandle?.stop();
-      interestHandle = startContainerInterestDeclaration(tearleads, ws, {
+      interestHandle = startScopedContainerInterest(tearleads, ws, {
         canRebind: signInCurrent,
         heldMembershipsRevision: () =>
           tearleads.organizations.memberships.appliedRevision(),
@@ -355,7 +355,10 @@ function bindServerEventsSession(input: {
   return stopWithSession(
     tearleads.session,
     signInCurrent,
-    attempts.endingWith(stopLoop),
+    attempts.endingWith(() => {
+      stopLoop();
+      logBatcher.dispose();
+    }),
   );
 }
 
