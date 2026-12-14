@@ -109,6 +109,7 @@ fn run_policy_sync_routes(
     let mut http = ScriptedHttp {
         routes,
         policy_gets: 0,
+        identity_gets: 0,
         device_state_gets: 0,
     };
     let clock = NativeClock;
@@ -228,4 +229,68 @@ fn sync_principal_and_unwrap_surfaces_peer_404_instead_of_treating_policy_as_abs
     let (res, _, pin) = run_policy_sync_routes(&fx.root_fp, routes_policy_404);
     res.expect("policy GET 404 with no cached bundle should return Ok");
     assert_eq!(pin, PrincipalPolicyPin::OwnerOnly);
+}
+
+#[test]
+fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_policy_signer() {
+    let fx = build_three_step_chain(0x3B);
+    let (org_kem_v1, _) = ml_kem1024_keygen(&[0x7B; 64]).unwrap();
+    let d2 = (fx.d2_pk.as_slice(), fx.d2_sk.as_slice());
+    let (bundle, _, state_hash) =
+        sign_policy_bundle(1, None, &fx.signer(D2_ID, 1), d2, &org_kem_v1);
+    let dev_route = format!("/auth/device-states/{PEER_UID}");
+    let mut store =
+        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
+            .unwrap();
+    let mut keys = SyncKeyContext::default();
+    let mut http = ScriptedHttp {
+        routes: BTreeMap::from([
+            (
+                format!("/auth/user-identity/{PEER_UID}"),
+                (200, fx.identity_resp.clone()),
+            ),
+            (dev_route.clone(), (200, fx.device_states_v1_resp.clone())),
+            (
+                format!("/principals/organization/{ORG_ID}/policy"),
+                (200, bundle),
+            ),
+        ]),
+        policy_gets: 0,
+        identity_gets: 0,
+        device_state_gets: 0,
+    };
+    let clock = NativeClock;
+
+    // Pre-warm the peer chain at v1 (`d1@h1` only), then advance the server to v2.
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        keys.ensure_user_chain_resolved(store.db_mut(), &mut client, PEER_UID, NOW_ISO)
+            .unwrap();
+    }
+    let _ = http
+        .routes
+        .insert(dev_route, (200, fx.device_states_v2_resp.clone()));
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        sync_principal_and_unwrap(
+            &mut keys,
+            store.db_mut(),
+            &mut client,
+            ORG_ID,
+            "organization",
+            ORG_ID,
+            NOW_ISO,
+        )
+        .expect("policy sync must refresh cached peer chain for newer d2@h2 signer");
+    }
+    assert_eq!(http.identity_gets, 1, "refresh must reuse pinned identity");
+    assert_eq!(http.device_state_gets, 2);
+    assert_eq!(http.policy_gets, 1);
+    let pin = get_principal_policy_checkpoint(store.db_mut(), "organization", ORG_ID)
+        .unwrap()
+        .unwrap()
+        .pin;
+    assert!(
+        matches!(pin, PrincipalPolicyPin::Pinned { version: 1, state_hash: ref sh, .. } if sh == &state_hash)
+    );
 }

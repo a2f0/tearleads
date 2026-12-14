@@ -41,6 +41,7 @@ pub(crate) const D2_ID: &str = "22222222-2222-4222-8222-222222222222";
 pub(crate) struct ScriptedHttp {
     pub(crate) routes: BTreeMap<String, (u16, Value)>,
     pub(crate) policy_gets: usize,
+    pub(crate) identity_gets: usize,
     pub(crate) device_state_gets: usize,
 }
 
@@ -49,6 +50,7 @@ impl ScriptedHttp {
         Self {
             routes: routes.into_iter().map(|(k, v)| (k, (200, v))).collect(),
             policy_gets: 0,
+            identity_gets: 0,
             device_state_gets: 0,
         }
     }
@@ -63,6 +65,9 @@ impl HttpPort for ScriptedHttp {
         let path_no_q = path.split('?').next().unwrap_or(path);
         if path_no_q.ends_with("/policy") {
             self.policy_gets += 1;
+        }
+        if path_no_q.starts_with("/auth/user-identity/") {
+            self.identity_gets += 1;
         }
         if path_no_q.starts_with("/auth/device-states/") {
             self.device_state_gets += 1;
@@ -401,8 +406,28 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
     }
     assert_eq!(http.device_state_gets, 1);
 
-    // 2. Server advances to v2 (enrolling `d2@h2`). A lookup citing the newer
-    //    state hash refreshes the cached chain once and resolves `d2`.
+    // 2. Transient 503 on refresh must NOT poison the refresh slot; once the
+    //    server recovers at v2, the refresh succeeds using the cached identity pin.
+    let _ = http
+        .routes
+        .insert(dev_route.clone(), (503, json!({ "error": "unavailable" })));
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        let err = keys
+            .resolve_signer_key(
+                store.db_mut(),
+                &mut client,
+                PEER_UID,
+                &fx.signer(D2_ID, 1),
+                &fx.d2_fp,
+                NOW_ISO,
+            )
+            .expect_err("transient 503 must propagate");
+        assert!(matches!(
+            err,
+            CliError::Sync(SyncError::HttpStatus { status: 503, .. })
+        ));
+    }
     let _ = http
         .routes
         .insert(dev_route, (200, fx.device_states_v2_resp.clone()));
@@ -421,12 +446,15 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             fx.d2_pk
         );
     }
-    assert_eq!(http.device_state_gets, 2);
+    assert_eq!(http.identity_gets, 1, "refresh must reuse pinned identity");
+    assert_eq!(http.device_state_gets, 3);
 
-    // 3. A forged unknown state hash refreshes at most once, fails closed, and
-    //    does not re-fetch on repeated sightings of the same state hash.
-    let forged = device_signer_name(D2_ID, &"9".repeat(64)).unwrap();
-    for _ in 0..2 {
+    // 3. After one successful refresh for this user, distinct forged unknown state
+    //    hashes fail closed without triggering additional chain refetches.
+    for forged in [
+        device_signer_name(D2_ID, &"9".repeat(64)).unwrap(),
+        device_signer_name(D2_ID, &"8".repeat(64)).unwrap(),
+    ] {
         let mut client = make_authed_client(&mut http, &clock);
         let err = keys
             .resolve_signer_key(

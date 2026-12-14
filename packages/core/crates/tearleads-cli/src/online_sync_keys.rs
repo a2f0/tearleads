@@ -52,8 +52,7 @@ pub(crate) struct SyncKeyContext {
     pub(crate) principal_policy_entries: BTreeMap<(String, String), Value>,
     pub(crate) device_chain_histories: StringMap<TrustedUserChainHistory>,
     pub(crate) writer_public_keys: WriterKeyMap,
-    resolved_device_chains: BTreeSet<String>,
-    refreshed_missing_states: BTreeSet<(String, String)>,
+    refreshed_user_chains: BTreeSet<String>,
     pub(crate) held_citations: HeldProjectionCitations,
     pub(crate) rejected_served_bindings: BTreeSet<String>,
 }
@@ -169,8 +168,7 @@ impl SyncKeyContext {
             principal_policy_entries: BTreeMap::new(),
             device_chain_histories: StringMap::new(),
             writer_public_keys: WriterKeyMap::new(),
-            resolved_device_chains: BTreeSet::new(),
-            refreshed_missing_states: BTreeSet::new(),
+            refreshed_user_chains: BTreeSet::new(),
             held_citations: HeldProjectionCitations::default(),
             rejected_served_bindings: BTreeSet::new(),
         };
@@ -186,14 +184,12 @@ impl SyncKeyContext {
         root_signing_public_key: &[u8],
         synced: &SyncedUserDeviceChain,
     ) -> Result<(), CliError> {
-        let user_id = synced.chain.user_id.clone();
         register_synced_chain_signers(
             &mut self.device_chain_histories,
             &mut self.writer_public_keys,
             root_signing_public_key,
             synced,
         )?;
-        let _ = self.resolved_device_chains.insert(user_id);
         Ok(())
     }
 
@@ -211,7 +207,7 @@ impl SyncKeyContext {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        if self.resolved_device_chains.contains(user_id) {
+        if self.device_chain_histories.contains_key(user_id) {
             return Ok(());
         }
         self.sync_and_record_user_chain(storage, client, user_id, now_iso)
@@ -219,7 +215,8 @@ impl SyncKeyContext {
 
     /// Ensures `user_id`'s chain is resolved, and if `device_id` is a canonical
     /// `device:<uuid>:<state_hash>` citing a state hash not yet present in the
-    /// cached chain history, refreshes that user's verified device chain once.
+    /// cached chain history, refreshes that user's verified device chain at most
+    /// once per session (marking the refresh only after it succeeds).
     pub(crate) fn ensure_signer_chain_current<S, H, K>(
         &mut self,
         storage: &mut S,
@@ -233,7 +230,7 @@ impl SyncKeyContext {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        if !self.resolved_device_chains.contains(user_id) {
+        if !self.device_chain_histories.contains_key(user_id) {
             return self.sync_and_record_user_chain(storage, client, user_id, now_iso);
         }
         if let ArtifactSigner::Device { state_hash, .. } = parse_artifact_signer(device_id)
@@ -241,11 +238,10 @@ impl SyncKeyContext {
                 .device_chain_histories
                 .get(user_id)
                 .is_some_and(|hist| hist.has_state_hash(state_hash))
-            && self
-                .refreshed_missing_states
-                .insert((user_id.to_owned(), state_hash.to_owned()))
+            && !self.refreshed_user_chains.contains(user_id)
         {
             self.sync_and_record_user_chain(storage, client, user_id, now_iso)?;
+            let _ = self.refreshed_user_chains.insert(user_id.to_owned());
         }
         Ok(())
     }
