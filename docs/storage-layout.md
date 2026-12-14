@@ -184,37 +184,29 @@ Native shells bypass WebView OPFS for SQLite and attachment bytes by delegating
 both to `libtearleads_native` (`SQLite3MultipleCiphers` ChaCha20) and atomic
 on-disk encrypted v2 blob files:
 
-- **Electrobun desktop:** the Bun main process hosts native storage under
-  `Utils.paths.userData` (`<userData>/native-sqlite/<sha256(dbName)>.sqlite3`,
-  `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob`, and
-  `<userData>/native-engine/<sha256(dbName)>.{sqlite3,blobs/}`) unless
-  the optional WebView fallback path is selected on a build without native
-  storage ([`nativeHost.ts`](../packages/app-electrobun/src/bun/nativeHost.ts),
-  [`nativeSqliteManager.ts`](../packages/app-electrobun/src/nativeSqliteManager.ts),
-  [`nativeEngineManager.ts`](../packages/app-electrobun/src/nativeEngineManager.ts),
-  [`nativeBlobManager.ts`](../packages/app-electrobun/src/nativeBlobManager.ts)).
-  When native storage is required or native directories already exist on disk, a
-  load failure aborts startup rather than silently opening an empty OPFS copy.
-- **Capacitor iOS and Android:** when a mobile build compiles and links the
-  Rust native library (`TearleadsNative.xcframework` via `build:mobile:ios` or
-  Android `jniLibs/` via `build:mobile:android`), the `TearleadsEngine` plugin
-  writes encrypted SQLite, blobs, and native engine state under
-  `<Application Support>/tearleads/{sqlite,blobs,engine}/` on iOS (excluded
-  from iCloud backup, with `completeUntilFirstUserAuthentication`) and
-  `<noBackupFilesDir>/tearleads/{sqlite,blobs,engine}/` on Android
+- **Electrobun desktop:** the Bun main process hosts the native Rust engine
+  unconditionally under `Utils.paths.userData`
+  (`<userData>/native-engine/<sha256(dbName)>.{sqlite3,blobs/}`)
+  ([`nativeHost.ts`](../packages/app-electrobun/src/bun/nativeHost.ts),
+  [`nativeEngineManager.ts`](../packages/app-electrobun/src/nativeEngineManager.ts)).
+  Any native library load failure aborts startup rather than falling back to
+  WebView OPFS.
+- **Capacitor iOS and Android:** native mobile builds link
+  `TearleadsNative.xcframework` (`build:mobile:ios`) or Android `jniLibs/`
+  (`build:mobile:android`), and the `TearleadsEngine` plugin stores encrypted
+  SQLite and HMAC-named encrypted disk blobs inside the Rust engine under
+  `<Application Support>/tearleads/engine/` on iOS (excluded from iCloud
+  backup, with `completeUntilFirstUserAuthentication`) and
+  `<noBackupFilesDir>/tearleads/engine/` on Android
   ([`TearleadsEnginePlugin.swift`](../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift),
   [`TearleadsNativeEngineManager.swift`](../packages/app-capacitor/ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift),
   [`TearleadsEnginePlugin.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt),
   [`TearleadsNativeEngineManager.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt)).
-  Fastlane store release builds compile, bundle, and verify those native
-  libraries, so fresh installs on release builds detect `nativeSqlite: true` and
-  pin `"native"` (while local/CI builds without the Rust mobile library probe
-  `nativeSqlite: false` and pin `"webview"`). Boot pins the chosen backend
-  fail-closed in `localStorage["tearleads:capacitor:storage-backend"]`
-  (`"native"` or `"webview"`, keeping pre-existing WebView installs on
-  `"webview"`), and surfaces
+  Native iOS and Android boots require `nativeEngine: true` and
+  `nativeKeystore: true` and surface
   [`StorageBootRecovery`](../packages/app-capacitor/src/native/capacitorStorageBoot.tsx)
-  on boot failure instead of silently switching backends.
+  fail-closed if unavailable, instead of falling back to WebView OPFS or
+  `raw-bytes` keys.
 
 ### CLI storage
 

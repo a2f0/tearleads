@@ -3,40 +3,24 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
 import { CAPACITOR_WORKER_ASSETS } from "../../scripts/buildWorker";
-import { createCapacitorSQLiteRuntime } from "../database/capacitorSQLiteRuntime";
 import { resolveCapacitorStorageHostOptions } from "./capacitorStorageHostOptions";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 function createStubPlugin(): {
+  readonly engineMethods: string[];
   readonly plugin: TearleadsEnginePlugin;
-  readonly sqliteMethods: string[];
 } {
-  const sqliteMethods: string[] = [];
+  const engineMethods: string[] = [];
   const plugin: TearleadsEnginePlugin = {
-    async blobDelete() {},
-    async blobRead() {
-      return { exists: false, totalByteLength: 0 };
-    },
-    async blobStat() {
-      return { byteLength: 0, exists: false };
-    },
-    async blobWrite() {},
-    async blobWriteAbort() {},
-    async blobWriteBegin() {
-      return { uploadId: "u1" };
-    },
-    async blobWriteChunk() {},
-    async blobWriteCommit() {},
-    async engineRpc() {
+    async engineRpc({ method }) {
+      engineMethods.push(method);
       return { responseJson: JSON.stringify({ ok: true }) };
     },
     async getCapabilities() {
       return {
         hasNativeData: false,
-        nativeBlobs: true,
         nativeEngine: true,
         nativeKeystore: true,
-        nativeSqlite: true,
       };
     },
     async keystoreDelete() {},
@@ -58,70 +42,40 @@ function createStubPlugin(): {
         provider: "ios-keychain",
       };
     },
-    async sqliteRpc({ method }) {
-      sqliteMethods.push(method);
-      return {
-        responseJson:
-          method === "ping"
-            ? JSON.stringify({ message: "pong", ok: true })
-            : JSON.stringify({ ok: true }),
-      };
-    },
     async storageWipe() {},
   };
-  return { plugin, sqliteMethods };
+  return { engineMethods, plugin };
 }
 
 describe("resolveCapacitorStorageHostOptions", () => {
-  test("disables reuseDatabaseWorker and OPFS pagehide release for native iOS/Android installs", async () => {
-    const { plugin, sqliteMethods } = createStubPlugin();
+  test("wires native Rust engine and OS keystore with OPFS pagehide release disabled on native iOS/Android", async () => {
+    const { engineMethods, plugin } = createStubPlugin();
     const options = resolveCapacitorStorageHostOptions({
       isNativePlatform: true,
       platform: "ios",
       plugin,
       useNativeEngine: true,
       useNativeKeystore: true,
-      useNativeStorage: true,
     });
 
-    expect(options.reuseDatabaseWorker).toBe(false);
     expect(options.releaseDatabaseOnPageHide).toBe(false);
     expect(options.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
-    expect(options.createBackingBlobStore).toBeDefined();
     expect(options.createEngineClient).toBeDefined();
+    expect(options.deleteEngineDatabase).toBeDefined();
     expect(options.createWrappingKeyKeystore?.().provider).toBe("ios-keychain");
-    expect(options.localKeyringKeyMaterialStorage).toBeUndefined();
-    expect(options.createSQLiteRuntime).not.toBe(createCapacitorSQLiteRuntime);
 
-    const runtime = options.createSQLiteRuntime?.();
-    expect(await runtime?.client.ping()).toEqual({ message: "pong", ok: true });
-    expect(sqliteMethods).toEqual(["ping"]);
-    runtime?.destroy();
-  });
-
-  test("keeps reuseDatabaseWorker and OPFS pagehide release active for legacy webview-pinned mobile installs", () => {
-    const { plugin } = createStubPlugin();
-    const options = resolveCapacitorStorageHostOptions({
-      isNativePlatform: true,
-      platform: "android",
-      plugin,
-      useNativeEngine: false,
-      useNativeKeystore: false,
-      useNativeStorage: false,
+    const client = await options.createEngineClient?.({
+      dbName: "mobile-vault",
+      key: "",
+      persistence: "memory",
+      scopeKey: "mobile-scope",
     });
-
-    expect(options.reuseDatabaseWorker).toBe(true);
-    expect(options.releaseDatabaseOnPageHide).toBe(true);
-    expect(options.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
-    expect(options.createBackingBlobStore).toBeUndefined();
-    expect(options.createEngineClient).toBeFunction();
-    expect(options.deleteEngineDatabase).toBeFunction();
-    expect(options.createSQLiteRuntime).toBe(createCapacitorSQLiteRuntime);
-    expect(options.createWrappingKeyKeystore).toBeUndefined();
-    expect(options.localKeyringKeyMaterialStorage).toBe("raw-bytes");
+    expect(client).toBeDefined();
+    await client?.close();
+    expect(engineMethods).toEqual(["open", "close"]);
   });
 
-  test("keeps reuseDatabaseWorker active and uses standard CryptoKey IndexedDB in the browser dev shell", () => {
+  test("uses browser /engine-worker.js and standard CryptoKey IndexedDB in the browser dev shell", () => {
     const { plugin } = createStubPlugin();
     const options = resolveCapacitorStorageHostOptions({
       isNativePlatform: false,
@@ -129,20 +83,16 @@ describe("resolveCapacitorStorageHostOptions", () => {
       plugin,
       useNativeEngine: false,
       useNativeKeystore: false,
-      useNativeStorage: false,
     });
 
-    expect(options.reuseDatabaseWorker).toBe(true);
     expect(options.releaseDatabaseOnPageHide).toBe(true);
-    expect(options.createBackingBlobStore).toBeUndefined();
     expect(options.createEngineClient).toBeFunction();
     expect(options.deleteEngineDatabase).toBeFunction();
-    expect(options.createSQLiteRuntime).toBe(createCapacitorSQLiteRuntime);
     expect(options.createWrappingKeyKeystore).toBeUndefined();
-    expect(options.localKeyringKeyMaterialStorage).toBeUndefined();
   });
 
-  test("ships /engine-worker.js and tearleads_engine_wasm.wasm via buildWorker and exercises WebView fallback open and unopened delete", async () => {
+  test("retires worker.js while shipping /engine-worker.js for the browser dev shell", async () => {
+    expect(CAPACITOR_WORKER_ASSETS).not.toContain("worker.js");
     expect(CAPACITOR_WORKER_ASSETS).toContain("engine-worker.js");
     expect(CAPACITOR_WORKER_ASSETS).toContain("tearleads_engine_wasm.wasm");
     for (const asset of CAPACITOR_WORKER_ASSETS) {
@@ -228,7 +178,6 @@ describe("resolveCapacitorStorageHostOptions", () => {
         plugin,
         useNativeEngine: false,
         useNativeKeystore: false,
-        useNativeStorage: false,
       });
       const client = await options.createEngineClient?.({
         dbName: "/app-identity-cap-web.db",

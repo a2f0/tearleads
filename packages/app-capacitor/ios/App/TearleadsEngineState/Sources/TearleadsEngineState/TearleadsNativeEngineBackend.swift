@@ -1,5 +1,120 @@
+import CryptoKit
 import Darwin
 import Foundation
+
+/// Errors thrown by the native engine manager and keystore.
+enum TearleadsEngineStorageError: LocalizedError, Equatable {
+    case validation(String)
+    case io(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .validation(let message), .io(let message):
+            return message
+        }
+    }
+}
+
+func tearleadsSha256Hex(_ value: String) -> String {
+    let digest = SHA256.hash(data: Data(value.utf8))
+    return digest.map { String(format: "%02x", $0) }.joined()
+}
+
+func tearleadsExcludeFromBackup(_ url: URL) {
+    var target = url
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? target.setResourceValues(values)
+}
+
+private func applyFileProtectionBestEffort(_ url: URL) {
+    #if os(iOS)
+    try? FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: url.path
+    )
+    #endif
+    tearleadsExcludeFromBackup(url)
+}
+
+func tearleadsEnsurePrivateDirectory(_ url: URL) throws {
+    try FileManager.default.createDirectory(
+        at: url,
+        withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700]
+    )
+    try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o700],
+        ofItemAtPath: url.path
+    )
+    applyFileProtectionBestEffort(url)
+}
+
+func tearleadsDirectoryHasFiles(_ url: URL) -> Bool {
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+        return false
+    }
+    return !entries.isEmpty
+}
+
+private let sqliteKeyByteCount = 32
+
+private func hexNibble(_ byte: UInt8) -> UInt8? {
+    switch byte {
+    case 48...57: return byte - 48
+    case 65...70: return byte - 55
+    case 97...102: return byte - 87
+    default: return nil
+    }
+}
+
+private func decodeHexBytes(_ hex: String) -> [UInt8]? {
+    let utf8 = Array(hex.utf8)
+    guard utf8.count % 2 == 0 else {
+        return nil
+    }
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(utf8.count / 2)
+    var index = 0
+    while index < utf8.count {
+        guard let hi = hexNibble(utf8[index]), let lo = hexNibble(utf8[index + 1]) else {
+            return nil
+        }
+        bytes.append((hi << 4) | lo)
+        index += 2
+    }
+    return bytes
+}
+
+/// Decodes a canonical 32-byte base64 (local keyring `sqliteKey`) or 64-char
+/// hex key for `openPersistent`. Non-canonical passphrases are rejected rather
+/// than silently weakened with an unsalted hash.
+func deriveNativeSqliteKey(_ rawKey: String) throws -> [UInt8] {
+    if let base64Data = Data(base64Encoded: rawKey),
+       base64Data.count == sqliteKeyByteCount,
+       base64Data.base64EncodedString() == rawKey {
+        return Array(base64Data)
+    }
+    if rawKey.count == 64, let hexBytes = decodeHexBytes(rawKey), hexBytes.count == sqliteKeyByteCount {
+        return hexBytes
+    }
+    throw TearleadsEngineStorageError.validation(
+        "Persistent native SQLite key must be a 32-byte base64 or 64-character hex key."
+    )
+}
+
+/// Extracts `"message"` from Rust's `write_error_json` payload if present.
+func extractNativeErrorMessage(_ data: Data, fallback: String) -> String {
+    if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let message = obj["message"] as? String,
+       !message.isEmpty {
+        return message
+    }
+    if let text = String(data: data, encoding: .utf8), !text.isEmpty {
+        return text
+    }
+    return fallback
+}
 
 /// Low-level C ABI engine backend injected into `TearleadsNativeEngineManager`.
 protocol TearleadsEngineBackend: AnyObject {

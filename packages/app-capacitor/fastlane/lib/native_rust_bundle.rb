@@ -17,10 +17,6 @@ IOS_NATIVE_XCFRAMEWORK_SLICE_PATHS = %w[
 IOS_NATIVE_REQUIRED_SYMBOLS = %w[
   tearleads_native_abi_version
   tearleads_native_free
-  tearleads_native_sqlite_open_memory
-  tearleads_native_sqlite_open_persistent
-  tearleads_native_sqlite_exec
-  tearleads_native_sqlite_close
   tearleads_native_engine_open_memory
   tearleads_native_engine_open_persistent
   tearleads_native_engine_call

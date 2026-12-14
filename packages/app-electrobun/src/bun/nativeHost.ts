@@ -4,14 +4,14 @@ import { join, resolve } from "node:path";
 import {
   createNativeKeychainBackend,
   isNativeLibraryAvailable,
+  type NativeEngineHost,
   type NativeKeychainBackend,
   NativeKeychainError,
   nativeLibraryFileName,
-  openNativeMemoryDatabase,
+  openNativeMemoryEngine,
   resolveNativeLibraryPath,
   setNativeLibraryPath,
 } from "@tearleads/core/native";
-import { NativeBlobManager } from "../nativeBlobManager";
 import { createNativeBridgeToken } from "../nativeBridgeAuth";
 import { createNativeBridgeHandler } from "../nativeBridgeHandler";
 import {
@@ -32,7 +32,6 @@ import {
   transitionLinuxKeystoreMode,
   writePinnedKeystoreModeSync,
 } from "../nativeKeystoreStateFile";
-import { NativeSqliteManager } from "../nativeSqliteManager";
 
 export const DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE =
   "com.tearleads.app.dev.local-keyring";
@@ -54,8 +53,8 @@ export interface ElectrobunNativeHostDeps {
   readonly keychainAead?: NativeKeystoreAead | undefined;
   readonly keychainBackend?: NativeKeychainBackend | undefined;
   readonly nativeLibraryFileName?: typeof nativeLibraryFileName | undefined;
-  readonly openNativeMemoryDatabase?:
-    | typeof openNativeMemoryDatabase
+  readonly openNativeMemoryEngine?:
+    | (() => Pick<NativeEngineHost, "close">)
     | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   readonly resolveNativeLibraryPath?:
@@ -68,7 +67,7 @@ interface CoreNativeHostDeps {
   readonly existsSync: typeof existsSync;
   readonly isNativeLibraryAvailable: typeof isNativeLibraryAvailable;
   readonly nativeLibraryFileName: typeof nativeLibraryFileName;
-  readonly openNativeMemoryDatabase: typeof openNativeMemoryDatabase;
+  readonly openNativeMemoryEngine: () => Pick<NativeEngineHost, "close">;
   readonly resolveNativeLibraryPath: typeof resolveNativeLibraryPath;
   readonly setNativeLibraryPath: typeof setNativeLibraryPath;
 }
@@ -93,13 +92,13 @@ function configureNativeLibraryPath(
   }
 }
 
-function verifyNativeSqliteLoads(deps: CoreNativeHostDeps): void {
+function verifyNativeEngineLoads(deps: CoreNativeHostDeps): void {
   if (!deps.isNativeLibraryAvailable()) {
     throw new Error(
       `Native Tearleads Rust library not found at ${deps.resolveNativeLibraryPath()}.`,
     );
   }
-  const probe = deps.openNativeMemoryDatabase();
+  const probe = deps.openNativeMemoryEngine();
   probe.close();
 }
 
@@ -171,11 +170,11 @@ function resolveNativeKeystoreEnabled(input: {
 function createNativeStorageManagers(
   nativeKeystore: boolean,
   paths: {
-    readonly blobsDir: string;
     readonly engineDir: string;
     readonly keystoreModeFile: string;
     readonly keystoreStateFile: string;
-    readonly sqliteDir: string;
+    readonly legacyBlobsDir: string;
+    readonly legacySqliteDir: string;
   },
   keystoreOptions: {
     readonly aead?: NativeKeystoreAead | undefined;
@@ -183,10 +182,9 @@ function createNativeStorageManagers(
     readonly service: string;
   },
 ): {
-  readonly blobManager: NativeBlobManager;
   readonly engineManager: NativeEngineManager;
   readonly keystoreManager: NativeKeystoreManager | null;
-  readonly sqliteManager: NativeSqliteManager;
+  readonly wipeAuxiliaryStorage: () => Promise<void>;
 } {
   const keystoreManager = nativeKeystore
     ? new NativeKeystoreManager({
@@ -196,37 +194,27 @@ function createNativeStorageManagers(
         stateFilePath: paths.keystoreStateFile,
       })
     : null;
-  const blobManager = new NativeBlobManager(paths.blobsDir);
-  let engineManager: NativeEngineManager | null = null;
-  const wipeKeystoreArtifacts = async () => {
-    await keystoreManager?.wipeAll();
-    await rm(paths.keystoreModeFile, { force: true });
+  const wipeAuxiliaryStorage = async () => {
+    await Promise.all([
+      rm(paths.legacySqliteDir, { force: true, recursive: true }),
+      rm(paths.legacyBlobsDir, { force: true, recursive: true }),
+      rm(paths.keystoreModeFile, { force: true }),
+    ]);
   };
-  const sqliteManager = new NativeSqliteManager({
-    hasSiblingOpenPersistent: () =>
-      engineManager?.hasOpenPersistentConnection() ?? false,
-    onWipeBlobs: async () => {
-      await engineManager?.wipeOwnStorage();
-      await blobManager.wipeAll();
-      await wipeKeystoreArtifacts();
-    },
-    sqliteDir: paths.sqliteDir,
-  });
-  engineManager = new NativeEngineManager({
+  const engineManager = new NativeEngineManager({
     engineDir: paths.engineDir,
-    hasSiblingOpenPersistent: () => sqliteManager.hasOpenPersistentConnection(),
     onWipeSiblingStorage: async () => {
-      await sqliteManager.wipeOwnStorage();
-      await blobManager.wipeAll();
-      await wipeKeystoreArtifacts();
+      await keystoreManager?.wipeAll();
+      await wipeAuxiliaryStorage();
     },
   });
-  return { blobManager, engineManager, keystoreManager, sqliteManager };
+  return { engineManager, keystoreManager, wipeAuxiliaryStorage };
 }
 
 /**
- * Greenfield desktop storage host: boots Electrobun unconditionally onto native
- * Rust `SQLite3MultipleCiphers`, atomic disk blobs, and OS Keychain /
+ * Greenfield desktop storage host: boots Electrobun unconditionally onto the
+ * native Rust Tearleads engine (`libtearleads_native` ABI v4: SQLite3MultipleCiphers,
+ * HMAC-named disk blobs, Loro CRDTs, FTS5, and ViewModels) and OS Keychain /
  * Credential Manager wrapping keys under `Utils.paths.userData`. Any native
  * library load failure aborts startup instead of falling back to WebView OPFS.
  */
@@ -239,8 +227,8 @@ function resolveCoreDeps(
       overrides.isNativeLibraryAvailable ?? isNativeLibraryAvailable,
     nativeLibraryFileName:
       overrides.nativeLibraryFileName ?? nativeLibraryFileName,
-    openNativeMemoryDatabase:
-      overrides.openNativeMemoryDatabase ?? openNativeMemoryDatabase,
+    openNativeMemoryEngine:
+      overrides.openNativeMemoryEngine ?? openNativeMemoryEngine,
     resolveNativeLibraryPath:
       overrides.resolveNativeLibraryPath ?? resolveNativeLibraryPath,
     setNativeLibraryPath:
@@ -253,18 +241,18 @@ function resolveNativeHostPaths(
   checkExists: typeof existsSync,
 ) {
   const engineDir = join(userDataDir, "native-engine");
-  const sqliteDir = join(userDataDir, "native-sqlite");
-  const blobsDir = join(userDataDir, "native-blobs");
+  const legacySqliteDir = join(userDataDir, "native-sqlite");
+  const legacyBlobsDir = join(userDataDir, "native-blobs");
   const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
   const keystoreModeFile = join(userDataDir, ELECTROBUN_KEYSTORE_MODE_FILE);
   const hasExistingKeystoreMarker = checkExists(keystoreStateFile);
   return {
-    blobsDir,
     engineDir,
     hasExistingKeystoreMarker,
     keystoreModeFile,
     keystoreStateFile,
-    sqliteDir,
+    legacyBlobsDir,
+    legacySqliteDir,
   };
 }
 
@@ -285,7 +273,7 @@ export function createElectrobunNativeHost(
     options.keychainService ?? DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE;
 
   configureNativeLibraryPath(options.packageDir, coreDeps);
-  verifyNativeSqliteLoads(coreDeps);
+  verifyNativeEngineLoads(coreDeps);
 
   const paths = resolveNativeHostPaths(
     options.userDataDir,
@@ -300,7 +288,7 @@ export function createElectrobunNativeHost(
   });
 
   const token = createNativeBridgeToken();
-  const { blobManager, engineManager, keystoreManager, sqliteManager } =
+  const { engineManager, keystoreManager, wipeAuxiliaryStorage } =
     createNativeStorageManagers(nativeKeystore, paths, {
       aead: overrides.keychainAead,
       keychain,
@@ -322,23 +310,18 @@ export function createElectrobunNativeHost(
       allowedOrigin: options.allowedOrigin,
       token,
     },
-    blobManager,
     engineManager,
     keystoreManager,
-    onStorageWipe: () => rm(paths.keystoreModeFile, { force: true }),
-    sqliteManager,
+    onStorageWipe: wipeAuxiliaryStorage,
   });
 
   return {
     bridgeConfig,
     async close() {
       engineManager.closeAll();
-      sqliteManager.closeAll();
-      await blobManager.closeAll();
     },
     closeSync() {
       engineManager.closeAll();
-      sqliteManager.closeAll();
     },
     handleRequest,
     preloadScript,

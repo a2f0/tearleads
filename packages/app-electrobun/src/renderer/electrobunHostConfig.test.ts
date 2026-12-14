@@ -12,19 +12,12 @@ function createStubBridgeClient(): {
   const postedPaths: string[] = [];
   let wipeCount = 0;
   const bridge: ElectrobunNativeBridgeClient = {
-    async postBinary(path) {
-      postedPaths.push(path);
-    },
     async postEmpty(path) {
       postedPaths.push(path);
     },
     async postJson(path) {
       postedPaths.push(path);
-      return { message: "pong", ok: true };
-    },
-    async postJsonForBytes(path) {
-      postedPaths.push(path);
-      return null;
+      return { ok: true };
     },
     async postJsonNoContent(path) {
       postedPaths.push(path);
@@ -54,9 +47,10 @@ describe("createElectrobunHostConfig", () => {
     expect(config.reuseDatabaseWorker).toBeUndefined();
     expect(config.releaseDatabaseOnPageHide).toBe(false);
     expect(config.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
-    expect(config.createBackingBlobStore).toBeDefined();
+    expect(config.createBackingBlobStore).toBeUndefined();
+    expect(config.createSQLiteRuntime).toBeUndefined();
     expect(config.createEngineClient).toBeDefined();
-    expect(config.createSQLiteRuntime).toBeDefined();
+    expect(config.deleteEngineDatabase).toBeDefined();
     expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
@@ -65,11 +59,15 @@ describe("createElectrobunHostConfig", () => {
     await config.clearNativeCache?.();
     expect(wiped()).toBe(1);
 
-    const runtime = config.createSQLiteRuntime?.();
-    expect(runtime).toBeDefined();
-    expect(await runtime?.client.ping()).toEqual({ message: "pong", ok: true });
-    expect(postedPaths).toContain("/__electrobun/native/sqlite");
-    runtime?.destroy();
+    const client = await config.createEngineClient?.({
+      dbName: "desktop-test",
+      key: "",
+      persistence: "memory",
+      scopeKey: "desktop-scope",
+    });
+    expect(client).toBeDefined();
+    expect(postedPaths).toContain("/__electrobun/native/engine");
+    await client?.close();
   });
 
   test("selects headless CryptoKey keystore when OS keychain is unavailable without falling back to raw-bytes", () => {

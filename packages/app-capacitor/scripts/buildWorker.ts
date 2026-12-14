@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 export const CAPACITOR_WORKER_ASSETS = [
-  "worker.js",
   "engine-worker.js",
   "sqlite3.wasm",
   "sqlite3-licenses.md",
@@ -23,13 +22,14 @@ if (import.meta.main) {
   const pdfAssetDirectories = ["cmaps", "wasm", "standard_fonts"] as const;
 
   await mkdir(publicDir, { recursive: true });
-  // These directories contain only generated PDF.js assets. Drop stale versions
-  // so native packages carry exactly the renderer version bundled by the app.
+  // Drop retired legacy SQLite worker and generated PDF.js assets so native
+  // packages carry only active runtime assets.
+  await rm(new URL("worker.js", publicDir), { force: true });
   await rm(new URL("pdf.worker.js", publicDir), { force: true });
   await rm(new URL("pdfjs/", publicDir), { force: true, recursive: true });
 
-  // The SDK's SQLite and co-located Rust engine worker files, at the root where
-  // createSQLiteRuntime and createCapacitorWebEngineClient look.
+  // The SDK's co-located Rust engine worker files, at the root where
+  // createCapacitorWebEngineClient looks in the browser dev shell.
   for (const asset of CAPACITOR_WORKER_ASSETS) {
     await copyFile(
       fileURLToPath(

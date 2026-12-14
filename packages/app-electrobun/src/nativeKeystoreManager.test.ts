@@ -110,9 +110,8 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
         allowedOrigin: "http://127.0.0.1:3002",
         token,
       },
-      blobManager: null,
+      engineManager: null,
       keystoreManager,
-      sqliteManager: null,
     });
     bridgeClient = createElectrobunNativeBridgeClient(
       token,

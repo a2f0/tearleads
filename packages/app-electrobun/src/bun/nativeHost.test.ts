@@ -3,14 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type NativeEngineHost,
   type NativeKeychainBackend,
   NativeKeychainError,
-  type NativeSqliteDatabase,
 } from "@tearleads/core/native";
 import {
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
-  ELECTROBUN_NATIVE_SQLITE_PATH,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "../nativeBridgeProtocol";
 import {
@@ -18,12 +17,9 @@ import {
   type ElectrobunNativeHostDeps,
 } from "./nativeHost";
 
-function makeMockDb(): NativeSqliteDatabase {
+function makeMockEngine(): Pick<NativeEngineHost, "close"> {
   return {
     close() {},
-    exec() {
-      return { rows: [] };
-    },
   };
 }
 
@@ -53,7 +49,7 @@ function createDeps(
     isNativeLibraryAvailable: () => true,
     keychainBackend: createMemoryKeychain(),
     nativeLibraryFileName: () => "libtearleads_native.dylib",
-    openNativeMemoryDatabase: makeMockDb,
+    openNativeMemoryEngine: makeMockEngine,
     platform: "darwin",
     resolveNativeLibraryPath: () => "/app/pkg/native/libtearleads_native.dylib",
     setNativeLibraryPath: () => {},
@@ -90,7 +86,7 @@ describe("createElectrobunNativeHost boot policy", () => {
       createElectrobunNativeHost(
         BASE_OPTIONS,
         createDeps({
-          openNativeMemoryDatabase: () => {
+          openNativeMemoryEngine: () => {
             throw new Error("dlopen failed");
           },
         }),
@@ -258,7 +254,7 @@ describe("createElectrobunNativeHost boot policy", () => {
     await host.close();
   });
 
-  test("engine, sqlite, and storage wipe RPCs complete without deadlocking across sibling managers", async () => {
+  test("engine and storage wipe RPCs complete cleanly without deadlocking", async () => {
     const tempUserData = await mkdtemp(
       join(tmpdir(), "tearleads-native-host-wipe-"),
     );
@@ -300,16 +296,6 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(engineWipeRes?.status).toBe(200);
       expect(await engineWipeRes?.json()).toEqual({ ok: true });
-
-      const sqliteWipeRes = await withTimeout(
-        post(ELECTROBUN_NATIVE_SQLITE_PATH, {
-          connectionId: "s1",
-          method: "wipeStorage",
-        }),
-        "sqlite wipeStorage",
-      );
-      expect(sqliteWipeRes?.status).toBe(200);
-      expect(await sqliteWipeRes?.json()).toEqual({ ok: true });
 
       const storageWipeRes = await withTimeout(
         post(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH),

@@ -13,9 +13,9 @@ private struct ActiveEngineConnection {
 }
 
 private let maxMemoryEngines = 16
-// Mobile Capacitor bridge cap matching TearleadsNativeBlobStore.maxReadBytes
-// (16 MiB). Intentionally tighter than desktop/web's 360 MiB in-process limit
-// to bound WebView-to-Swift JSON heap copies on constrained mobile devices.
+// Mobile Capacitor bridge cap (16 MiB). Intentionally tighter than desktop/web's
+// 360 MiB in-process limit to bound WebView-to-Swift JSON heap copies on
+// constrained mobile devices.
 private let maxEngineRequestBytes = 16 * 1024 * 1024
 private let engineNotOpenMessage = "Native engine has not been opened."
 
@@ -70,7 +70,6 @@ private func zeroizeBytes(_ bytes: inout [UInt8]) {
 final class TearleadsNativeEngineManager {
     private let engineDir: URL
     private let backend: TearleadsEngineBackend
-    private let hasSiblingOpenPersistent: (() -> Bool)?
     private let onWipeSiblingStorage: (() throws -> Void)?
     private var connections: [String: ActiveEngineConnection] = [:]
     private var connectionOrder: [String] = []
@@ -79,12 +78,10 @@ final class TearleadsNativeEngineManager {
     init(
         engineDir: URL,
         backend: TearleadsEngineBackend,
-        hasSiblingOpenPersistent: (() -> Bool)? = nil,
         onWipeSiblingStorage: (() throws -> Void)? = nil
     ) {
         self.engineDir = engineDir
         self.backend = backend
-        self.hasSiblingOpenPersistent = hasSiblingOpenPersistent
         self.onWipeSiblingStorage = onWipeSiblingStorage
     }
 
@@ -382,7 +379,7 @@ final class TearleadsNativeEngineManager {
     }
 
     private func handleWipeStorage() throws -> String {
-        if hasOpenPersistentConnection() || hasSiblingOpenPersistent?() == true {
+        if hasOpenPersistentConnection() {
             return encodeEngineJsonError(
                 "Cannot wipe storage while any connection holds an open persistent database or engine."
             )

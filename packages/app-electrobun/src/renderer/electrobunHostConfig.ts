@@ -10,13 +10,11 @@ import {
 } from "app/host/AppHostConfig";
 import type { TelemetryConsent } from "app/host/telemetryConsent";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
-import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
 import {
   createElectrobunNativeEngineClient,
   deleteElectrobunNativeEngineDatabase,
 } from "./electrobunNativeEngineClient";
 import { resolveElectrobunKeyringHostOptions } from "./electrobunNativeKeystore";
-import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 export interface ElectrobunHostConfigInput {
@@ -61,14 +59,10 @@ export function createElectrobunHostConfig(
     // download through the Bun main process, which writes to ~/Downloads.
     createFileSaver: createElectrobunFileSaver,
     clearNativeCache: () => input.nativeBridgeClient.wipeStorage(),
-    createBackingBlobStore: (namespace: string) =>
-      createElectrobunNativeBlobStore(input.nativeBridgeClient, namespace),
     createEngineClient: (options: CreateEngineClientOptions) =>
       createElectrobunNativeEngineClient(input.nativeBridgeClient, options),
     deleteEngineDatabase: (options: DeleteEngineDatabaseOptions) =>
       deleteElectrobunNativeEngineDatabase(input.nativeBridgeClient, options),
-    createSQLiteRuntime: () =>
-      createElectrobunNativeSQLiteRuntime(input.nativeBridgeClient),
     // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret
     // Service inside the Bun main process (never crossing into the WebView),
     // while LocalKeyringLockProvider keeps PIN locking enabled. Headless Linux

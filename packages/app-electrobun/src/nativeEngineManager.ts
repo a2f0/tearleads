@@ -9,7 +9,7 @@ import {
   openNativeMemoryEngine,
   openNativePersistentEngine,
 } from "@tearleads/core/native";
-import { deriveNativeSqliteKey } from "./nativeSqliteManager";
+import { deriveNativeSqliteKey } from "./nativeEngineKey";
 
 const ENGINE_NOT_INITIALIZED_MESSAGE = "Native engine has not been opened.";
 const MAX_MEMORY_ENGINES = 16;
@@ -29,7 +29,6 @@ export interface NativeEngineBackend {
 export interface NativeEngineManagerOptions {
   readonly backend?: NativeEngineBackend | undefined;
   readonly engineDir: string;
-  readonly hasSiblingOpenPersistent?: (() => boolean) | undefined;
   readonly onWipeSiblingStorage?: (() => Promise<void>) | undefined;
 }
 
@@ -178,7 +177,6 @@ export class NativeEngineManager {
   private readonly backend: NativeEngineBackend;
   private readonly connections = new Map<string, ActiveEngineConnection>();
   private readonly engineDir: string;
-  private readonly hasSiblingOpenPersistent: (() => boolean) | undefined;
   private readonly lastPersistentTargetByConnection = new Map<
     string,
     PersistentEngineTarget
@@ -189,7 +187,6 @@ export class NativeEngineManager {
 
   constructor(options: NativeEngineManagerOptions) {
     this.engineDir = options.engineDir;
-    this.hasSiblingOpenPersistent = options.hasSiblingOpenPersistent;
     this.onWipeSiblingStorage = options.onWipeSiblingStorage;
     this.backend = options.backend ?? {
       openMemory: (openOptions) => openNativeMemoryEngine(openOptions),
@@ -477,10 +474,7 @@ export class NativeEngineManager {
   }
 
   private async handleWipeStorage(): Promise<NativeEngineRpcResponse> {
-    if (
-      this.hasActivePersistentConnection() ||
-      this.hasSiblingOpenPersistent?.()
-    ) {
+    if (this.hasActivePersistentConnection()) {
       return {
         message:
           "Cannot wipe storage while any connection holds an open persistent database or engine.",

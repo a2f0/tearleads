@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isNativeLibraryAvailable } from "@tearleads/core/native";
+import { deriveNativeSqliteKey } from "./nativeEngineKey";
 import {
   type NativeEngineBackend,
   NativeEngineManager,
@@ -459,3 +460,22 @@ describe.if(hasNativeLibrary)(
     });
   },
 );
+
+describe("deriveNativeSqliteKey", () => {
+  test("accepts canonical 32-byte base64 and 64-character hex keys and rejects passphrases", () => {
+    const raw = randomBytes(32);
+    expect(deriveNativeSqliteKey(raw.toString("base64"))).toEqual(
+      new Uint8Array(raw),
+    );
+    expect(deriveNativeSqliteKey(raw.toString("hex"))).toEqual(
+      new Uint8Array(raw),
+    );
+    expect(() => deriveNativeSqliteKey("weak-passphrase")).toThrow(
+      "32-byte base64 or 64-character hex key",
+    );
+    expect(() =>
+      deriveNativeSqliteKey(` ${raw.toString("base64")} `),
+    ).toThrow();
+    expect(() => deriveNativeSqliteKey("a".repeat(63))).toThrow();
+  });
+});

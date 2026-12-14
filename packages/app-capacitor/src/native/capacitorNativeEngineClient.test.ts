@@ -154,16 +154,8 @@ test("createCapacitorNativeEngineClient surfaces open failure and malformed RPC 
   ).rejects.toThrow("invalid JSON");
 });
 
-test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine and defaults omitted to false", async () => {
+test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capability flags", async () => {
   const basePlugin = {
-    blobDelete: async () => undefined,
-    blobRead: async () => ({ exists: false, totalByteLength: 0 }),
-    blobStat: async () => ({ byteLength: 0, exists: false }),
-    blobWrite: async () => undefined,
-    blobWriteAbort: async () => undefined,
-    blobWriteBegin: async () => ({ uploadId: "u" }),
-    blobWriteChunk: async () => undefined,
-    blobWriteCommit: async () => undefined,
     engineRpc: async () => ({ responseJson: '{"ok":true}' }),
     keystoreDelete: async () => undefined,
     keystoreEnsure: async () => ({ keyId: "k", provider: "ios-keychain" }),
@@ -175,7 +167,6 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
       keyId: "k",
       provider: "ios-keychain",
     }),
-    sqliteRpc: async () => ({ responseJson: '{"ok":true}' }),
     storageWipe: async () => undefined,
   };
 
@@ -184,8 +175,15 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
       ...basePlugin,
       getCapabilities: async () =>
         JSON.parse(
-          '{"hasNativeData":false,"nativeBlobs":true,"nativeEngine":"yes","nativeSqlite":true}',
+          '{"hasNativeData":false,"nativeEngine":"yes","nativeKeystore":true}',
         ),
+    }),
+  ).rejects.toThrow("malformed flags");
+
+  await expect(
+    resolveCapacitorNativeEngineCapabilities({
+      ...basePlugin,
+      getCapabilities: async () => JSON.parse('{"hasNativeData":false}'),
     }),
   ).rejects.toThrow("malformed flags");
 
@@ -194,15 +192,13 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
       ...basePlugin,
       getCapabilities: async () =>
         JSON.parse(
-          '{"hasNativeData":false,"nativeBlobs":true,"nativeSqlite":true}',
+          '{"hasNativeData":true,"nativeEngine":true,"nativeKeystore":true}',
         ),
     }),
   ).toEqual({
-    hasNativeData: false,
-    nativeBlobs: true,
-    nativeEngine: false,
-    nativeKeystore: false,
-    nativeSqlite: true,
+    hasNativeData: true,
+    nativeEngine: true,
+    nativeKeystore: true,
   });
 });
 

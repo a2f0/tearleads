@@ -1,5 +1,4 @@
 import {
-  ELECTROBUN_BLOB_TOTAL_LENGTH_HEADER,
   ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
@@ -7,27 +6,13 @@ import {
   parseNativeBridgeConfig,
 } from "../nativeBridgeProtocol";
 
-export interface ElectrobunNativeBridgeBinaryResponse {
-  readonly bytes: Uint8Array<ArrayBuffer>;
-  readonly totalByteLength: number;
-}
-
 export interface ElectrobunNativeBridgeClient {
-  postBinary(
-    path: string,
-    headers: Readonly<Record<string, string>>,
-    body: Uint8Array<ArrayBuffer>,
-  ): Promise<void>;
   postEmpty(path: string): Promise<void>;
   postJson(
     path: string,
     payload: unknown,
     options?: { readonly keepalive?: boolean | undefined },
   ): Promise<unknown>;
-  postJsonForBytes(
-    path: string,
-    payload: unknown,
-  ): Promise<ElectrobunNativeBridgeBinaryResponse | null>;
   postJsonNoContent(path: string, payload: unknown): Promise<void>;
   wipeStorage(): Promise<void>;
 }
@@ -107,21 +92,6 @@ export function createElectrobunNativeBridgeClient(
   }
 
   return {
-    async postBinary(path, headers, body) {
-      const response = await fetchImpl(path, {
-        body,
-        headers: authHeaders({
-          "content-type": "application/octet-stream",
-          ...headers,
-        }),
-        method: "POST",
-      });
-      if (!response.ok) {
-        throw new Error(
-          `Electrobun native bridge binary request to ${path} failed (${await readErrorDetail(response)}).`,
-        );
-      }
-    },
     postEmpty,
     async postJson(path, payload, options) {
       const response = await fetchImpl(path, {
@@ -136,30 +106,6 @@ export function createElectrobunNativeBridgeClient(
         );
       }
       return response.json();
-    },
-    async postJsonForBytes(path, payload) {
-      const response = await fetchImpl(path, {
-        body: JSON.stringify(payload),
-        headers: authHeaders({ "content-type": "application/json" }),
-        method: "POST",
-      });
-      if (response.status === 204) {
-        return null;
-      }
-      if (!response.ok) {
-        throw new Error(
-          `Electrobun native bridge read request to ${path} failed (${await readErrorDetail(response)}).`,
-        );
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const rawLength = response.headers.get(
-        ELECTROBUN_BLOB_TOTAL_LENGTH_HEADER,
-      );
-      const parsedLength = rawLength ? Number(rawLength) : bytes.byteLength;
-      const totalByteLength = Number.isSafeInteger(parsedLength)
-        ? parsedLength
-        : bytes.byteLength;
-      return { bytes, totalByteLength };
     },
     async postJsonNoContent(path, payload) {
       const response = await fetchImpl(path, {
