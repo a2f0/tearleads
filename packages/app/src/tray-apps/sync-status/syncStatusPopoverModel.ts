@@ -2,9 +2,11 @@ import type {
   DownloadQueueSummary,
   SyncLaneSummary,
 } from "./syncActivityModel";
-import type {
-  BillingBlockScope,
-  SyncUnavailableReason,
+import {
+  type BillingBlockScope,
+  describeSyncHold,
+  type SyncStatus,
+  type SyncUnavailableReason,
 } from "./syncStatusModel";
 
 const DETAIL_LABELS = {
@@ -15,16 +17,28 @@ const DETAIL_LABELS = {
   twoFactorRequired: "Two-factor authentication required to sync",
   recoveryItem: ["item in Recovery", "items in Recovery"],
   recoveryNotice: ["sync notice", "sync notices"],
+  downloads: "Downloads:",
   downloadsLoading: "Downloads: checking…",
   downloadsUnreadable: "Downloads: unable to check",
   downloadsNone: "Downloads: none waiting",
-  item: ["item to download", "items to download"],
+  downloadsWaitingSuffix: "waiting",
   downloadFailed: ["download failed", "downloads failed"],
   uploading: "Uploading",
   file: ["file", "files"],
-  syncTaskRunning: ["sync task running", "sync tasks running"],
+  syncTasks: "Sync tasks:",
+  syncTasksIdle: "Sync tasks: idle",
+  syncTasksRunningSuffix: "running",
   syncPausedFor: "Sync paused for",
   organization: ["organization", "organizations"],
+} as const;
+
+const POPOVER_TITLE_LABELS = {
+  downloadingUpdates: "Downloading updates…",
+  downloadsWaiting: "Downloads waiting",
+  syncingUpdates: "Syncing updates…",
+  unableToCheckDownloads: "Unable to check downloads",
+  uploadingFiles: "Uploading files…",
+  uploadsWaiting: "Uploads waiting",
 } as const;
 
 // What the user can do when this device's data cannot be read at all; until
@@ -39,6 +53,93 @@ function counted(
   [one, other]: readonly [string, string],
 ): string {
   return `${count} ${count === 1 ? one : other}`;
+}
+
+interface SyncStatusPopoverTitleInput {
+  readonly status: SyncStatus;
+  readonly title: string;
+  readonly unavailableReason: SyncUnavailableReason | null;
+  readonly online: boolean;
+  readonly canSync: boolean;
+  readonly pausedOrganizationCount: number;
+  readonly downloads: DownloadQueueSummary;
+  readonly lanes: SyncLaneSummary;
+  readonly uploadingFileCount: number;
+}
+
+function describePendingDownloadsTitle(
+  input: SyncStatusPopoverTitleInput,
+  downloads: Extract<DownloadQueueSummary, { readonly status: "read" }>,
+  holdSuffix: string,
+): string {
+  if (downloads.failed > 0 && input.lanes.running === 0) {
+    return `${counted(downloads.failed, DETAIL_LABELS.downloadFailed)}${holdSuffix}`;
+  }
+  // Newly discovered stubs land in SQLite briefly before the next pull lane
+  // starts; while online with no paused orgs, read as actively downloading
+  // rather than flickering between "Downloads waiting" and "Downloading updates…".
+  const activelyDownloading =
+    input.online &&
+    input.canSync &&
+    (input.lanes.running > 0 ||
+      input.status === "syncing" ||
+      input.pausedOrganizationCount === 0);
+  if (activelyDownloading) {
+    const pauseSuffix = describeSyncHold({
+      online: true,
+      syncPaused: input.pausedOrganizationCount > 0,
+    });
+    return `${POPOVER_TITLE_LABELS.downloadingUpdates}${pauseSuffix}`;
+  }
+  return `${POPOVER_TITLE_LABELS.downloadsWaiting}${holdSuffix}`;
+}
+
+function describeUploadsTitle(
+  input: SyncStatusPopoverTitleInput,
+  holdSuffix: string,
+): string {
+  if (input.online && input.canSync) {
+    const pauseSuffix = describeSyncHold({
+      online: true,
+      syncPaused: input.pausedOrganizationCount > 0,
+    });
+    return `${POPOVER_TITLE_LABELS.uploadingFiles}${pauseSuffix}`;
+  }
+  return `${POPOVER_TITLE_LABELS.uploadsWaiting}${holdSuffix}`;
+}
+
+/**
+ * The popover header line. The always-visible tray glyph does not query the
+ * download queue, so `sync.title` can read "All changes synced" while incoming
+ * items are still queued or a short lane run has not passed the hold delay.
+ * Once the popover opens and reads downloads, keep the heading truthful.
+ */
+export function describeSyncStatusPopoverTitle(
+  input: SyncStatusPopoverTitleInput,
+): string {
+  if (
+    input.unavailableReason !== null ||
+    (input.status !== "synced" && input.status !== "syncing")
+  ) {
+    return input.title;
+  }
+  if (input.downloads.status === "unreadable") {
+    return POPOVER_TITLE_LABELS.unableToCheckDownloads;
+  }
+  const holdSuffix = describeSyncHold({
+    online: input.online,
+    syncPaused: input.pausedOrganizationCount > 0,
+  });
+  if (input.downloads.status === "read" && input.downloads.pending > 0) {
+    return describePendingDownloadsTitle(input, input.downloads, holdSuffix);
+  }
+  if (input.uploadingFileCount > 0) {
+    return describeUploadsTitle(input, holdSuffix);
+  }
+  if (input.status === "synced" && input.lanes.running > 0) {
+    return `${POPOVER_TITLE_LABELS.syncingUpdates}${holdSuffix}`;
+  }
+  return input.title;
 }
 
 interface SyncStatusDetailsInput {
@@ -58,27 +159,29 @@ interface SyncStatusDetailsInput {
   readonly pausedOrganizationCount: number;
 }
 
-function describeDownloads(downloads: DownloadQueueSummary): string[] {
+function describeDownloadsSummary(downloads: DownloadQueueSummary): string {
   switch (downloads.status) {
     case "loading":
-      return [DETAIL_LABELS.downloadsLoading];
+      return DETAIL_LABELS.downloadsLoading;
     case "unreadable":
-      return [`${DETAIL_LABELS.downloadsUnreadable} — ${downloads.message}`];
-    case "read": {
-      if (downloads.pending === 0) return [DETAIL_LABELS.downloadsNone];
-      const lines = [
-        // Not "Downloading": offline or paused, nothing is.
-        counted(downloads.pending, DETAIL_LABELS.item),
-      ];
-      if (downloads.failed > 0) {
-        const failed = counted(downloads.failed, DETAIL_LABELS.downloadFailed);
-        lines.push(
-          downloads.firstError ? `${failed} — ${downloads.firstError}` : failed,
-        );
-      }
-      return lines;
-    }
+      return `${DETAIL_LABELS.downloadsUnreadable} — ${downloads.message}`;
+    case "read":
+      if (downloads.pending === 0) return DETAIL_LABELS.downloadsNone;
+      return `${DETAIL_LABELS.downloads} ${downloads.pending} ${DETAIL_LABELS.downloadsWaitingSuffix}`;
   }
+}
+
+function describeDownloadFailure(
+  downloads: DownloadQueueSummary,
+): string | null {
+  if (downloads.status !== "read" || downloads.failed === 0) return null;
+  const failed = counted(downloads.failed, DETAIL_LABELS.downloadFailed);
+  return downloads.firstError ? `${failed} — ${downloads.firstError}` : failed;
+}
+
+function describeSyncTasksSummary(lanes: SyncLaneSummary): string {
+  if (lanes.running === 0) return DETAIL_LABELS.syncTasksIdle;
+  return `${DETAIL_LABELS.syncTasks} ${lanes.running} ${DETAIL_LABELS.syncTasksRunningSuffix}`;
 }
 
 function describeFailedAndBlockedWrites(
@@ -121,9 +224,9 @@ function describeWriteAndRecoveryAttention(
 }
 
 /**
- * The popover's lines below the status, covering outgoing writes (with
- * blocked/failed breakdown and 2FA holds), Recovery items & local sync
- * notices, downloads, active uploads, running sync tasks, and paused orgs.
+ * The popover's lines below the status. The three steady summary rows
+ * (outgoing changes, downloads, and sync tasks) always occupy fixed slots so
+ * incoming sync bursts do not resize the popover; attention rows follow below.
  */
 export function describeSyncStatusDetails(
   input: SyncStatusDetailsInput,
@@ -137,16 +240,18 @@ export function describeSyncStatusDetails(
         ? DETAIL_LABELS.none
         : String(input.pendingWriteCount)
     }`,
+    describeDownloadsSummary(input.downloads),
+    describeSyncTasksSummary(input.lanes),
     ...describeWriteAndRecoveryAttention(input),
-    ...describeDownloads(input.downloads),
   ];
+  const downloadFailure = describeDownloadFailure(input.downloads);
+  if (downloadFailure) {
+    lines.push(downloadFailure);
+  }
   if (input.uploadingFileCount > 0) {
     lines.push(
       `${DETAIL_LABELS.uploading} ${counted(input.uploadingFileCount, DETAIL_LABELS.file)}`,
     );
-  }
-  if (input.lanes.running > 0) {
-    lines.push(counted(input.lanes.running, DETAIL_LABELS.syncTaskRunning));
   }
   if (input.pausedOrganizationCount > 0) {
     lines.push(
@@ -173,20 +278,17 @@ interface SyncStatusActionsInput {
   readonly canSync: boolean;
   /** Whose billing paused sync, if any organization's did. */
   readonly billingBlock: BillingBlockScope | null;
-  readonly pendingWriteCount: number;
   readonly twoFactorRequiredCount?: number | undefined;
   readonly recoveryTotalCount?: number | undefined;
-  readonly queueReadFailed: boolean;
-  readonly downloads: DownloadQueueSummary;
-  readonly lanes: SyncLaneSummary;
-  readonly uploadingFileCount: number;
 }
 
 /**
- * The popover's actions: Sync now, Update billing, Enable 2FA (when blocked by
- * organization 2FA policy), Open Recovery (when orphans/retained folders/local
- * notices exist), Open Outgoing (deduplicating write queue and uploads), View
- * downloads, and View sync lanes. None while this device's data cannot be read.
+ * The popover's actions: Sync now, persistent attention links (Update billing,
+ * Enable 2FA, Open Recovery), and the steady Explorer transfer/sync links
+ * (Open Outgoing, View downloads, View sync lanes). Keeping the Explorer links
+ * always present prevents buttons from disappearing mid-sync or shifting the
+ * popover's height, and lets users inspect download/upload/lane history at any
+ * time. None while this device's data cannot be read.
  */
 export function listSyncStatusActions(
   input: SyncStatusActionsInput,
@@ -199,18 +301,6 @@ export function listSyncStatusActions(
   if (input.billingBlock !== null) actions.push("billing");
   if ((input.twoFactorRequiredCount ?? 0) > 0) actions.push("two-factor");
   if ((input.recoveryTotalCount ?? 0) > 0) actions.push("recovery");
-  if (
-    input.pendingWriteCount > 0 ||
-    input.queueReadFailed ||
-    input.uploadingFileCount > 0
-  )
-    actions.push("outgoing");
-  if (
-    input.downloads.status === "unreadable" ||
-    (input.downloads.status === "read" && input.downloads.pending > 0)
-  )
-    actions.push("downloads");
-  if (input.lanes.running > 0 || input.lanes.failed > 0)
-    actions.push("sync-lanes");
+  actions.push("outgoing", "downloads", "sync-lanes");
   return actions;
 }

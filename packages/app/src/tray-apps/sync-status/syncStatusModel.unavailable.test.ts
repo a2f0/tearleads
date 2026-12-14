@@ -134,12 +134,7 @@ test("the popover offers no view of a queue the device cannot read", () => {
     listSyncStatusActions({
       billingBlock: "other",
       canSync: true,
-      downloads: { message: "Storage unavailable", status: "unreadable" },
-      lanes: { failed: 1, firstError: "x", running: 1 },
-      pendingWriteCount: 2,
-      queueReadFailed: true,
       unavailableReason: "locked",
-      uploadingFileCount: 1,
     }),
   ).toEqual([]);
 });

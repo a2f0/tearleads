@@ -208,7 +208,7 @@ const SYNC_STATUS_LABELS = {
   locked: "Not syncing — this device is locked",
   loading: "Checking sync status…",
   synced: "All changes synced",
-  syncing: "All changes synced, syncing updates…",
+  syncing: "Syncing updates…",
   pendingOne: "1 change not yet synced",
   pendingOther: "changes not yet synced",
   pendingSyncingOne: "Syncing 1 change…",
@@ -276,7 +276,10 @@ interface SyncStatusDescriptionInput {
 
 // What holds sync back on this device, if anything: offline is the nearer
 // reason, since nothing would send even without a pause.
-function describeHold(input: SyncStatusDescriptionInput): string {
+export function describeSyncHold(input: {
+  readonly online: boolean;
+  readonly syncPaused: boolean;
+}): string {
   if (!input.online) return SYNC_STATUS_LABELS.offlineSuffix;
   return input.syncPaused ? SYNC_STATUS_LABELS.syncPausedSuffix : "";
 }
@@ -336,9 +339,9 @@ export function describeSyncStatus(input: SyncStatusDescriptionInput): string {
     case "loading":
       return SYNC_STATUS_LABELS.loading;
     case "synced":
-      return `${SYNC_STATUS_LABELS.synced}${describeHold(input)}`;
+      return `${SYNC_STATUS_LABELS.synced}${describeSyncHold(input)}`;
     case "syncing":
-      return `${SYNC_STATUS_LABELS.syncing}${describeHold(input)}`;
+      return `${SYNC_STATUS_LABELS.syncing}${describeSyncHold(input)}`;
     case "billing":
       return input.billingBlockScope === "other"
         ? SYNC_STATUS_LABELS.billingOtherOrganization

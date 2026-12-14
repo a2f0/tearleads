@@ -20,7 +20,7 @@ export function SyncStatusPopover({
   title: string;
 }) {
   return (
-    <>
+    <div className="sync-status-popover">
       <p className="sync-status-popover-message">{title}</p>
       {details.length > 0 && (
         <ul className="sync-status-popover-details">
@@ -43,6 +43,6 @@ export function SyncStatusPopover({
           ))}
         </div>
       )}
-    </>
+    </div>
   );
 }
