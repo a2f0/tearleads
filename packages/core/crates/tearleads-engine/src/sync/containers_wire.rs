@@ -327,6 +327,7 @@ fn parse_parent_full_page(
                 .to_owned(),
             system_slot: opt_str(item, "systemSlot")?,
             restoration_id,
+            // Conservative default so older servers without this flag still crawl children.
             has_child_containers: item
                 .get("hasChildContainers")
                 .and_then(Value::as_bool)

@@ -358,3 +358,103 @@ fn executor_caches_evict_descendants_and_gate_cross_user_carry_over() {
             .is_none()
     );
 }
+
+struct FailOnMatchingSql {
+    inner: NativeSqliteConnection,
+    needle: &'static str,
+}
+
+impl tearleads_client::ports::StoragePort for FailOnMatchingSql {
+    fn exec(
+        &mut self,
+        query: &tearleads_client::ports::SqlQuery,
+    ) -> Result<tearleads_client::ports::SqlQueryResult, tearleads_client::ports::PortError> {
+        if query.sql.contains(self.needle) {
+            return Err(tearleads_client::ports::PortError::Io(
+                "injected mid-fold failure".to_owned(),
+            ));
+        }
+        self.inner.exec(query)
+    }
+}
+
+#[test]
+fn reconcile_local_container_rolls_back_atomically_on_mid_fold_storage_error() {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+    use tearleads_client::repos::containers::{
+        ContainerRecord, VerifiedSessionRoot, get_container, upsert_container,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut conn, 1_780_272_000_000).unwrap();
+    let now = "2026-06-01T00:00:00.000Z";
+    for (id, parent_id, org_id, server_created_at) in [
+        ("local-root", None, "", None),
+        ("local-child", Some("local-root"), "", None),
+        ("remote-root", None, "org-1", Some(now)),
+    ] {
+        upsert_container(
+            &mut conn,
+            &ContainerRecord {
+                id: id.to_owned(),
+                organization_id: org_id.to_owned(),
+                parent_id: parent_id.map(str::to_owned),
+                metadata_document_id: Some(format!("meta-{id}")),
+                system_slot: None,
+                display_name: Some(id.to_owned()),
+                icon: None,
+                effective_access_level: "admin".to_owned(),
+                root_lane_member: parent_id.is_none(),
+                local_created_at: now.to_owned(),
+                local_updated_at: now.to_owned(),
+                server_created_at: server_created_at.map(str::to_owned),
+                server_updated_at: server_created_at.map(str::to_owned),
+            },
+        )
+        .unwrap();
+    }
+
+    let verified = VerifiedSessionRoot {
+        organization_id: "org-1".to_owned(),
+        container_id: "remote-root".to_owned(),
+        create_signer_user_id: "user-1".to_owned(),
+        root_container_id: "remote-root".to_owned(),
+        root_create_signer_user_id: "user-1".to_owned(),
+        parent_id: None,
+        system_slot: None,
+    };
+    let mut failing = FailOnMatchingSql {
+        inner: conn,
+        needle: r#"UPDATE "document_projection""#,
+    };
+    let err = super::local_root_reconcile_fold::commit_verified_reconciliation(
+        &mut failing,
+        &verified,
+        "local-root",
+        "remote-root",
+        "org-1",
+        now,
+    )
+    .expect_err("injected mid-fold failure must abort reconciliation");
+    assert!(matches!(err, super::SyncError::Port(_)));
+
+    // Both verified_session_roots and earlier reparenting must be rolled back.
+    let roots = failing
+        .inner
+        .exec(&SqlQuery {
+            sql: r#"SELECT container_id FROM "verified_session_roots" WHERE container_id = ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text("remote-root".to_owned())],
+        })
+        .unwrap();
+    assert_eq!(roots.rows.len(), 0);
+    let child = get_container(&mut failing.inner, "local-child")
+        .unwrap()
+        .unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("local-root"));
+    assert!(
+        get_container(&mut failing.inner, "local-root")
+            .unwrap()
+            .is_some()
+    );
+}

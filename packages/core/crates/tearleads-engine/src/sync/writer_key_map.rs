@@ -15,6 +15,7 @@ pub struct WriterKeyMap {
     inner: StringMap<(WriterKeyIdentity, Vec<u8>)>,
 }
 
+// Length-prefixed encoding is injective even if user/device IDs contain `:` or `|`.
 fn encode_key(id: &WriterKeyIdentity) -> String {
     format!(
         "{}:{}|{}:{}|{}",

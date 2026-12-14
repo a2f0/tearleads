@@ -5,13 +5,14 @@ use std::collections::{BTreeSet, VecDeque};
 
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, list_all_containers, upsert_verified_session_root,
+    ContainerRecord, VerifiedSessionRoot, list_all_containers, upsert_verified_session_root,
 };
 use tearleads_client::repos::documents::{
     delete_document_local_records, find_document_by_server_id,
 };
 use tearleads_client::repos::search::delete_container_search_entry;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
@@ -310,9 +311,40 @@ fn delete_folded_local_container_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    verified: &VerifiedSessionRoot,
+    local_container_id: &str,
+    remote_container_id: &str,
+    remote_org_id: &str,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let mut inner_err: Option<SyncError> = None;
+    let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
+        upsert_verified_session_root(tx, verified)?;
+        if let Err(err) = reconcile_local_container_in_tx(
+            tx,
+            local_container_id,
+            remote_container_id,
+            remote_org_id,
+            now_iso,
+        ) {
+            let msg = err.to_string();
+            inner_err = Some(err);
+            return Err(RepoError::InvalidInput(msg));
+        }
+        Ok(())
+    });
+    match sp {
+        Ok(()) => Ok(()),
+        Err(repo_err) => Err(inner_err.unwrap_or_else(|| SyncError::from(repo_err))),
+    }
+}
+
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
 /// session user signed its epoch-1 `container.create`, records
-/// `verified_session_roots`, and folds `local_root_id` into `remote_root_id`.
+/// `verified_session_roots`, and folds `local_root_id` into `remote_root_id`
+/// atomically inside a SQLite `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when creator/topology verification rejects
@@ -347,9 +379,9 @@ where
         remote_org_id,
         &exec.author().signer_user_id,
     )?;
-    upsert_verified_session_root(storage, &verified)?;
-    reconcile_local_container_in_tx(
+    commit_verified_reconciliation(
         storage,
+        &verified,
         local_root_id,
         remote_root_id,
         remote_org_id,
@@ -360,7 +392,8 @@ where
 /// Fetches & cryptographically verifies `remote_container_id`, enforces that
 /// the session user created both `remote_root_id` and `remote_container_id` on
 /// `system_slot`, records `verified_session_roots`, and folds
-/// `local_container_id` into `remote_container_id`.
+/// `local_container_id` into `remote_container_id` atomically inside a SQLite
+/// `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when creator/topology verification rejects
@@ -399,9 +432,9 @@ where
         system_slot,
         &exec.author().signer_user_id,
     )?;
-    upsert_verified_session_root(storage, &verified)?;
-    reconcile_local_container_in_tx(
+    commit_verified_reconciliation(
         storage,
+        &verified,
         local_container_id,
         remote_container_id,
         remote_org_id,

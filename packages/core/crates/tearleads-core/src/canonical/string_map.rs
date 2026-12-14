@@ -40,11 +40,13 @@ impl StringIndex {
         if let Some(&slot) = self.index.get(&key) {
             return slot;
         }
-        if let Some(reused) = self.free.pop()
-            && reused < next_len
-        {
-            let _ = self.index.insert(key, reused);
-            return reused;
+        if let Some(reused) = self.free.pop() {
+            debug_assert!(reused < next_len, "free slot index must be < values.len()");
+            if reused < next_len {
+                let _ = self.index.insert(key, reused);
+                return reused;
+            }
+            self.free.push(reused);
         }
         let _ = self.index.insert(key, next_len);
         next_len
