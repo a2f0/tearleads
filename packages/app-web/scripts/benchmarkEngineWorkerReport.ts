@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
 export type BrowserId = "chromium" | "firefox" | "webkit";
-export type CandidateId = "engine-worker" | "sqlite-worker";
+export type CandidateId = "engine-worker";
 
 export const ALL_BROWSERS: readonly BrowserId[] = [
   "chromium",
@@ -66,7 +66,6 @@ export interface BrowserBenchmarkReport {
   readonly browserVersion: string;
   readonly persistence: "opfs-sahpool";
   readonly engineWorker: CandidateBrowserReport;
-  readonly sqliteWorker: CandidateBrowserReport;
 }
 
 export interface AssetSizeEntry {
@@ -83,18 +82,6 @@ export interface BundleSizeSummary {
       readonly rawBytes: number;
       readonly gzipBytes: number;
     };
-    readonly sqliteWorkerOnly: {
-      readonly rawBytes: number;
-      readonly gzipBytes: number;
-    };
-    readonly sqliteWorkerPlusCoreWasm: {
-      readonly rawBytes: number;
-      readonly gzipBytes: number;
-    } | null;
-    readonly sqliteWorkerPlusCoreAndLoroWasm: {
-      readonly rawBytes: number;
-      readonly gzipBytes: number;
-    } | null;
   };
 }
 
@@ -136,11 +123,8 @@ export interface BenchmarkCliOptions {
 
 export interface ArtifactSizePaths {
   readonly engineWorkerJs: string;
-  readonly workerJs: string;
   readonly sqliteWasm: string;
   readonly engineWasm: string;
-  readonly coreWasm?: string | undefined;
-  readonly loroWasm?: string | undefined;
 }
 
 function roundMs(value: number): number {
@@ -263,38 +247,16 @@ export async function measureArtifactSizes(
   paths: ArtifactSizePaths,
   baseDir?: string,
 ): Promise<BundleSizeSummary> {
-  const [engineWorkerJs, workerJs, sqliteWasm, engineWasm] = await Promise.all([
+  const [engineWorkerJs, sqliteWasm, engineWasm] = await Promise.all([
     measureOneAsset("engine-worker.js", paths.engineWorkerJs, baseDir),
-    measureOneAsset("worker.js", paths.workerJs, baseDir),
     measureOneAsset("sqlite3.wasm", paths.sqliteWasm, baseDir),
     measureOneAsset("tearleads_engine_wasm.wasm", paths.engineWasm, baseDir),
   ]);
-  const coreWasm = paths.coreWasm
-    ? await measureOneAsset("tearleads_wasm_bg.wasm", paths.coreWasm, baseDir)
-    : undefined;
-  const loroWasm = paths.loroWasm
-    ? await measureOneAsset("loro_wasm_bg.wasm", paths.loroWasm, baseDir)
-    : undefined;
-  const assets = [
-    engineWorkerJs,
-    engineWasm,
-    workerJs,
-    sqliteWasm,
-    ...(coreWasm ? [coreWasm] : []),
-    ...(loroWasm ? [loroWasm] : []),
-  ];
+  const assets = [engineWorkerJs, engineWasm, sqliteWasm];
   return {
     assets,
     totals: {
       engineWorkerBundle: sumAssets([engineWorkerJs, sqliteWasm, engineWasm]),
-      sqliteWorkerOnly: sumAssets([workerJs, sqliteWasm]),
-      sqliteWorkerPlusCoreWasm: coreWasm
-        ? sumAssets([workerJs, sqliteWasm, coreWasm])
-        : null,
-      sqliteWorkerPlusCoreAndLoroWasm:
-        coreWasm && loroWasm
-          ? sumAssets([workerJs, sqliteWasm, coreWasm, loroWasm])
-          : null,
     },
   };
 }

@@ -11,51 +11,8 @@ import {
   Tearleads,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
-import {
-  createExecSql,
-  type ExecSqlClientLike,
-  ensureLocalSchemaMigrated,
-  type SQLiteRuntime,
-} from "@tearleads/client-sdk/sqlite";
-import { bytesToBase64 } from "@tearleads/encoding";
-import { createLiveSeedSession } from "./liveSeedSession";
-
-/** The in-memory database one seed account's SDK uses, discarded on close. */
-export interface SeedAccountDatabase {
-  readonly client: ExecSqlClientLike;
-  readonly id: string;
-  close(): void;
-}
-
-/**
- * Opens each seed account's database in a SQLite runtime of its own: in
- * memory, under a throwaway key, and destroyed with the runtime on close.
- */
-export function openSeedAccountDatabases(
-  createRuntime: () => SQLiteRuntime,
-): () => Promise<SeedAccountDatabase> {
-  return async () => {
-    const runtime = createRuntime();
-    try {
-      await runtime.client.init({
-        cipher: "chacha20",
-        dbName: `seed-account-${crypto.randomUUID()}`,
-        key: bytesToBase64(crypto.getRandomValues(new Uint8Array(32))),
-        persistence: "memory",
-      });
-      // As at boot: migrate before any feature opens a transaction.
-      await ensureLocalSchemaMigrated(createExecSql(runtime.client));
-    } catch (error) {
-      runtime.destroy();
-      throw error;
-    }
-    return {
-      client: runtime.client,
-      close: () => runtime.destroy(),
-      id: runtime.id,
-    };
-  };
-}
+import type { SeedAccountDatabase } from "../../src/providers/seed/engineSeedAccounts";
+import { createLiveSeedSession } from "../../src/providers/seed/liveSeedSession";
 
 export interface BrowserSeedAccountsOptions {
   /** The legal terms revision the person on this page agreed to. */
@@ -70,11 +27,6 @@ export interface BrowserSeedAccountsOptions {
   readonly signal: AbortSignal;
 }
 
-// Seed accounts share one Loro peer scope of their own, apart from every
-// pane's, so their runtimes never take a pane's device peer, and a single
-// scope keeps device storage from growing with each session. A seed account
-// confirms every edit synced before its session ends, and a later session
-// loads those edits before it writes, so a peer it reuses continues past them.
 const SEED_ACCOUNT_PEER_SCOPE = "seed-accounts";
 
 /** The API signed in no account for this key, so the seed creates one. */
@@ -103,8 +55,6 @@ function createSeedAccountSdk(
         options.log?.(`Seed account error: ${String(message)}`),
     },
     peerScope: SEED_ACCOUNT_PEER_SCOPE,
-    // Registration provisions the app's Trash with the organization, as a
-    // new app install does.
     ...(registering
       ? { provisionedSystemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS }
       : {}),
@@ -112,11 +62,6 @@ function createSeedAccountSdk(
   });
 }
 
-/**
- * Registers the key's identity with a fresh local root, as a new install
- * does. Registration answers with a login challenge but issues no session,
- * so nothing here needs revoking.
- */
 async function createAccount(
   options: BrowserSeedAccountsOptions,
   recoveryKey: string,
@@ -133,7 +78,6 @@ async function createAccount(
       acceptedLegalTermsVersion: options.acceptedLegalTermsVersion,
       deviceDescriptor: await options.detectDeviceDescriptor(),
     });
-    // A run cancelled while registering ends as cancelled, not as refused.
     throwIfSeedAborted(options.signal);
     if (!registered || "status" in registered) {
       throw new Error("The API did not register a seed account.");
@@ -158,8 +102,6 @@ async function withSeedAccountSession<T>(
     await sdk.identity.importSeedPhrase(recoveryKey);
     throwIfSeedAborted(options.signal);
     const signedIn = await sdk.session.login();
-    // A run cancelled while signing in ends here, as cancelled rather than
-    // refused; `finally` revokes a session the login issued.
     throwIfSeedAborted(options.signal);
     const userId = sdk.session.userId;
     if (!signedIn || !userId) throw new SeedAccountLoginRefusedError();
@@ -197,9 +139,7 @@ async function readAccount({
 }
 
 /**
- * The accounts a seed derives from the owner's key, each signed in beside
- * this page's own over an in-memory database that is discarded when its
- * session ends, as the CLI's are.
+ * Test helper for derived seed accounts backed by an in-memory database.
  */
 export function createBrowserSeedAccounts(
   options: BrowserSeedAccountsOptions,

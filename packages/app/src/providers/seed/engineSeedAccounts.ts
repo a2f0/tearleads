@@ -16,6 +16,7 @@ import {
   Tearleads,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
+import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
@@ -28,9 +29,15 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engine/engineRemoteWorkflow";
-import type { SeedAccountDatabase } from "./browserSeedAccounts";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 import { createLiveSeedSession } from "./liveSeedSession";
+
+/** The in-memory database one seed account's SDK uses, discarded on close. */
+export interface SeedAccountDatabase {
+  readonly client: ExecSqlClientLike;
+  readonly id: string;
+  close(): void;
+}
 
 const SEED_ACCOUNT_PEER_SCOPE = "seed-accounts";
 const SEED_LOGOUT_REVOCATION_ERROR =

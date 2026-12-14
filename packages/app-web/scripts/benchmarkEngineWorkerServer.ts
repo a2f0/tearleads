@@ -1,9 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loroWasmPlugin } from "@tearleads/loro/bun-plugin";
 import type { ArtifactSizePaths } from "./benchmarkEngineWorkerReport";
 
 export interface BenchmarkServerHandle {
@@ -105,16 +102,12 @@ function renderBenchHtml(title: string, scriptPath: string): string {
 `;
 }
 
-async function bundleBrowserEntry(
-  entryPath: string,
-  useLoroPlugin: boolean,
-): Promise<string> {
+async function bundleBrowserEntry(entryPath: string): Promise<string> {
   const build = await Bun.build({
     entrypoints: [entryPath],
     format: "esm",
     minify: true,
     target: "browser",
-    ...(useLoroPlugin ? { plugins: [loroWasmPlugin] } : {}),
   });
   const [output] = build.outputs;
   if (!build.success || !output) {
@@ -136,45 +129,18 @@ function resolveSdkSqliteAsset(name: string): string {
 }
 
 function resolveArtifactPaths(): ArtifactSizePaths {
-  const repoRoot = resolve(import.meta.dir, "../../..");
-  const coreWasmCandidate = resolve(
-    repoRoot,
-    "packages/core/pkg/tearleads_wasm_bg.wasm",
-  );
-  const coreWasm = existsSync(coreWasmCandidate)
-    ? coreWasmCandidate
-    : undefined;
-  let loroWasm: string | undefined;
-  try {
-    const loroRequire = createRequire(
-      resolve(repoRoot, "packages/loro/package.json"),
-    );
-    const resolved = loroRequire.resolve("loro-crdt/web/loro_wasm_bg.wasm");
-    if (existsSync(resolved)) {
-      loroWasm = resolved;
-    }
-  } catch {
-    // Optional informational artifact if loro-crdt layout changes.
-  }
   return {
     engineWorkerJs: resolveSdkSqliteAsset("engine-worker.js"),
-    workerJs: resolveSdkSqliteAsset("worker.js"),
     sqliteWasm: resolveSdkSqliteAsset("sqlite3.wasm"),
     engineWasm: resolveSdkSqliteAsset("tearleads_engine_wasm.wasm"),
-    coreWasm,
-    loroWasm,
   };
 }
 
 interface BenchmarkServerAssets {
   readonly engineHtml: string;
-  readonly sqliteHtml: string;
   readonly engineClientJs: string;
-  readonly sqliteClientJs: string;
   readonly engineWorkerSource: string;
-  readonly sqliteWorkerSource: string;
   readonly memProbeEngineWorkerJs: string;
-  readonly memProbeSqliteWorkerJs: string;
   readonly sqliteWasmBytes: Uint8Array<ArrayBuffer>;
   readonly engineWasmBytes: Uint8Array<ArrayBuffer>;
 }
@@ -208,18 +174,11 @@ function createBenchmarkFetchHandler(
     }
   >([
     ["/bench/engine", { body: assets.engineHtml, headers: html }],
-    ["/bench/sqlite", { body: assets.sqliteHtml, headers: html }],
     ["/bench-engine.js", { body: assets.engineClientJs, headers: js }],
-    ["/bench-sqlite.js", { body: assets.sqliteClientJs, headers: js }],
     ["/engine-worker.js", { body: assets.engineWorkerSource, headers: js }],
-    ["/worker.js", { body: assets.sqliteWorkerSource, headers: js }],
     [
       "/mem-probe-engine-worker.js",
       { body: assets.memProbeEngineWorkerJs, headers: js },
-    ],
-    [
-      "/mem-probe-worker.js",
-      { body: assets.memProbeSqliteWorkerJs, headers: js },
     ],
     ["/sqlite3.wasm", { body: assets.sqliteWasmBytes, headers: wasm }],
     [
@@ -240,25 +199,14 @@ export async function startBenchmarkServer(): Promise<BenchmarkServerHandle> {
   const engineEntry = fileURLToPath(
     new URL("./benchClientEngine.ts", import.meta.url),
   );
-  const sqliteEntry = fileURLToPath(
-    new URL("./benchClientSqlite.ts", import.meta.url),
-  );
 
-  const [
-    engineClientJs,
-    sqliteClientJs,
-    engineWorkerSource,
-    sqliteWorkerSource,
-    sqliteWasmBytes,
-    engineWasmBytes,
-  ] = await Promise.all([
-    bundleBrowserEntry(engineEntry, false),
-    bundleBrowserEntry(sqliteEntry, true),
-    readFile(assetPaths.engineWorkerJs, "utf8"),
-    readFile(assetPaths.workerJs, "utf8"),
-    readFile(assetPaths.sqliteWasm),
-    readFile(assetPaths.engineWasm),
-  ]);
+  const [engineClientJs, engineWorkerSource, sqliteWasmBytes, engineWasmBytes] =
+    await Promise.all([
+      bundleBrowserEntry(engineEntry),
+      readFile(assetPaths.engineWorkerJs, "utf8"),
+      readFile(assetPaths.sqliteWasm),
+      readFile(assetPaths.engineWasm),
+    ]);
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -272,14 +220,7 @@ export async function startBenchmarkServer(): Promise<BenchmarkServerHandle> {
       engineWasmBytes: toArrayBufferView(engineWasmBytes),
       engineWorkerSource,
       memProbeEngineWorkerJs: buildMemoryProbeWorkerSource(engineWorkerSource),
-      memProbeSqliteWorkerJs: buildMemoryProbeWorkerSource(sqliteWorkerSource),
-      sqliteClientJs,
-      sqliteHtml: renderBenchHtml(
-        "SQLite Worker Benchmark",
-        "/bench-sqlite.js",
-      ),
       sqliteWasmBytes: toArrayBufferView(sqliteWasmBytes),
-      sqliteWorkerSource,
     }),
   });
 

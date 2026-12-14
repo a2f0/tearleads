@@ -6,18 +6,13 @@
   "type": "module",
   "exports": {
     "./assets": "./src/assets.ts",
+    "./cached-page-eviction": "./src/cachedPageEviction.ts",
     "./cipher-vfs": "./src/cipherVfs.ts",
-    "./client": "./src/client.ts",
-    "./database-connections": "./src/databaseConnections.ts",
-    "./default-thread": "./src/defaultThread.ts",
     "./load-sqlite3": "./src/loadSqlite3.ts",
     "./purge-opfs-database": "./src/purgeOpfsDatabase.ts",
-    "./runtime": "./src/runtime.ts",
     "./sah-pool-hang-timeout": "./src/sahPoolHangTimeout.ts",
     "./types": "./src/types.ts",
-    "./wipe-opfs-storage": "./src/wipeOpfsStorage.ts",
-    "./worker": "./src/worker.ts",
-    "./worker-core": "./src/workerCore.ts"
+    "./wipe-opfs-storage": "./src/wipeOpfsStorage.ts"
   },
   "scripts": {
     "check": "tsc -p tsconfig.json --noEmit",

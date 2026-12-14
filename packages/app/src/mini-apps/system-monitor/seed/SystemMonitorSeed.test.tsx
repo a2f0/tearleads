@@ -265,7 +265,7 @@ test(
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: true,
     }).withOverrides({
-      createSeedAccountSQLiteRuntime: () => {
+      createSeedAccountEngineClient: () => {
         throw new Error("Checking status starts no seed account.");
       },
     });

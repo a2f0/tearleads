@@ -10,10 +10,7 @@ import type {
   WrappingKeyKeystore,
   WrappingKeyMaterialStorage,
 } from "@tearleads/client-sdk";
-import type {
-  SQLiteRuntime,
-  StoragePersistencePolicy,
-} from "@tearleads/client-sdk/sqlite";
+import type { StoragePersistencePolicy } from "@tearleads/client-sdk/sqlite";
 import type { NavigationMode } from "@tearleads/windowing";
 import type { AppBuildInfo } from "./AppBuildInfo";
 import type { AppDiagnostics } from "./AppDiagnostics";
@@ -41,7 +38,6 @@ export type {
 export { type Scanner, ScannerPhotoCleanupError } from "./Scanner";
 export { APP_HOST_PROFILES, type AppHostProfile, resolveAppHostProfile };
 
-export type CreateSQLiteRuntimeFn = () => SQLiteRuntime;
 /** @public */
 export interface CreateEngineClientOptions {
   /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). */
@@ -233,15 +229,6 @@ export interface AppHostConfigOptions {
   readonly subscribeKeyboardVisibility?:
     | SubscribeKeyboardVisibilityFn
     | undefined;
-  /**
-   * A dedicated SQLite worker for each account a manual seed derives from the
-   * owner's key (Continuity's roster members, the Sync Refusals read-only
-   * collaborator), which signs in beside the page's own and keeps its
-   * database in memory. Only shells that can run a second worker beside the
-   * page's own supply it (the web shell); without it the Seed tab does not
-   * offer those accounts.
-   */
-  readonly createSeedAccountSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
   /**
    * Whether the Rust engine host permits local Continuity and Sync Refusals
    * fixture seeding (`allowLocalSeeding: true` on engine worker/host startup).

@@ -45,7 +45,6 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     "sqlite3.wasm": "sqlite wasm",
     "sw.js": "old worker",
     "tearleads_engine_wasm.wasm": "rust engine wasm",
-    "worker.js": "worker script",
   });
 
   try {
@@ -60,7 +59,6 @@ test("buildServiceWorker generates the offline precache contract", async () => {
       `${pdfRoot}/wasm/openjpeg.wasm`,
       "/sqlite3.wasm",
       "/tearleads_engine_wasm.wasm",
-      "/worker.js",
     ]);
 
     const result = await buildServiceWorker(
@@ -101,7 +99,7 @@ test("buildServiceWorker fails when offline-critical assets are absent", async (
 
   try {
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
-      `Service worker precache is missing /engine-worker.js and /worker.js and /sqlite3.wasm and /tearleads_engine_wasm.wasm and ${pdfRoot}/pdf.worker.js`,
+      `Service worker precache is missing /engine-worker.js and /sqlite3.wasm and /tearleads_engine_wasm.wasm and ${pdfRoot}/pdf.worker.js`,
     );
   } finally {
     await cleanup();

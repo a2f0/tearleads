@@ -63,9 +63,6 @@ for (const entry of readdirSync(join(continuityGenesisRoot, "tearleads"), {
 export const coreRoutes = {
   ...pdfAssetRoutes,
   ...continuityAssetRoutes,
-  "/worker.js": new Response(sqliteAsset("worker.js"), {
-    headers: { "Content-Type": "application/javascript" },
-  }),
   "/engine-worker.js": new Response(sqliteAsset("engine-worker.js"), {
     headers: { "Content-Type": "application/javascript" },
   }),

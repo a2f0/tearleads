@@ -1,26 +1,19 @@
 # Co-located browser Rust engine worker
 
-The SDK exports an **opt-in** browser Dedicated Worker runtime that co-locates
+The SDK exports a browser Dedicated Worker runtime that co-locates
 `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and a
 synchronous OPFS `FileSystemSyncAccessHandle` dual-pack blob store inside one
 worker per database
 ([`engine-worker/README.md`](../../../packages/client-sdk/src/sqlite/engine-worker/README.md)).
 
-> **Status:** Active user vaults in shipped shells still boot
-> `DatabaseProvider` (`createSQLiteRuntime()` on web, shipped Capacitor mobile
-> releases, and Linux Docker / Windows Electrobun builds, or native Rust
-> SQLite on native Electrobun/Capacitor builds) for the imperative `Tearleads`
-> SDK workflows. All three shells (`app-web`, `app-electrobun`, and
-> `app-capacitor`) supply `AppHostConfig.createEngineClient` to
+> **Status:** Active user vaults in browser shells (`app-web` and the Capacitor
+> browser dev shell) boot through
 > [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx)
-> (backed by `/engine-worker.js` on web and fallback desktop builds, or native
-> `libtearleads_native` ABI v4 on desktop and linked mobile builds), and
-> [`packages/app`](../../../packages/app/) exposes
-> [`useOptionalEngineSlice`](../../../packages/app/src/providers/engine/useEngineSlice.ts)
-> and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts),
-> but no production app workflow calls `EngineProvider.open()` yet (so the
-> engine stays idle until UI cutover). Browser OPFS worker behavior is exercised
-> by [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
+> over `/engine-worker.js`, while desktop (`app-electrobun`) and native mobile
+> (`app-capacitor`) boot native `libtearleads_native` directly. The legacy
+> `/worker.js` SQL-proxying worker and `TransactionLease` machinery have been
+> retired. Browser OPFS worker behavior is exercised by
+> [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
 
 ![Multi-tab browser pages elect one leader via Web Locks and BroadcastChannel keyed by dbName; only the leader spawns /engine-worker.js, which co-locates tearleads_engine_wasm.wasm with synchronous sqlite3.wasm and TLB2 dual-pack OPFS blob storage alongside an async fetch and WebSocket sync effect runner.](../../diagrams/co-located-engine-worker.svg)
 

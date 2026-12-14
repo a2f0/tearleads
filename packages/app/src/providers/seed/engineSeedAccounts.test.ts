@@ -5,8 +5,10 @@ import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
-import type { SeedAccountDatabase } from "./browserSeedAccounts";
-import { createEngineBrowserSeedAccounts } from "./engineSeedAccounts";
+import {
+  createEngineBrowserSeedAccounts,
+  type SeedAccountDatabase,
+} from "./engineSeedAccounts";
 
 interface AuthStepResult {
   readonly data?: Record<string, unknown>;

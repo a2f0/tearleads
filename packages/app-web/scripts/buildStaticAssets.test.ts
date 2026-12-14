@@ -20,7 +20,7 @@ async function withTempDist(
 test("buildStaticAssets copies Continuity dataset only for the demo variant", async () => {
   await withTempDist(async (distDir, distUrl) => {
     await buildStaticAssets({ distUrl, variant: "app" });
-    expect(await Bun.file(join(distDir, "worker.js")).exists()).toBe(true);
+    expect(await Bun.file(join(distDir, "worker.js")).exists()).toBe(false);
     expect(await Bun.file(join(distDir, "engine-worker.js")).exists()).toBe(
       true,
     );

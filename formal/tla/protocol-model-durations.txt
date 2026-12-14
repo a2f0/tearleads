@@ -72,6 +72,5 @@
 0 formal/tla/local-trust/SessionRetryIdentity.tla|formal/tla/local-trust/SessionRetryIdentity.cfg
 0 formal/tla/local-trust/SubtreePurgeScope.tla|formal/tla/local-trust/SubtreePurgeScope.cfg
 0 formal/tla/local-trust/SystemDestination.tla|formal/tla/local-trust/SystemDestination.cfg
-0 formal/tla/local-trust/TransactionLease.tla|formal/tla/local-trust/TransactionLease.cfg
 0 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg
 3 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg

@@ -112,8 +112,6 @@ stage_assets() {
   Cache-Control: no-cache
 /engine-worker.js
   Cache-Control: no-cache
-/worker.js
-  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /sqlite3.wasm
