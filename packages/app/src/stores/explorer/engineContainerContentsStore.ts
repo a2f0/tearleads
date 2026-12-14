@@ -43,6 +43,7 @@ export function isEngineContainerContentsStoreForClient(
 }
 
 interface EngineContainerStoreState {
+  apiBaseUrl: string | undefined;
   readonly listeners: Set<() => void>;
   runtime: ContainerContentsStoreRuntime;
   snapshot: ContainerContentsSnapshot;
@@ -123,6 +124,18 @@ function createContainerStoreLifecycle(
   };
 }
 
+const apiBaseUrlSettersByClient = new WeakMap<
+  EngineClient,
+  (nextApiBaseUrl: string | undefined) => void
+>();
+
+export function updateEngineContainerStoreApiBaseUrl(
+  client: EngineClient,
+  apiBaseUrl: string | undefined,
+): void {
+  apiBaseUrlSettersByClient.get(client)?.(apiBaseUrl);
+}
+
 /**
  * Creates (or retrieves the scoped singleton) `ContainerContentsStore` backed
  * directly by the Rust `EngineClient` for all container queries, live slice
@@ -132,6 +145,7 @@ function createContainerStoreLifecycle(
 export function getOrCreateEngineContainerContentsStore(
   client: EngineClient,
   initialRuntime: ContainerContentsStoreRuntime,
+  initialApiBaseUrl?: string | undefined,
 ): ContainerContentsStore {
   const existing = storesByClient.get(client);
   if (existing) {
@@ -139,16 +153,21 @@ export function getOrCreateEngineContainerContentsStore(
   }
 
   const state: EngineContainerStoreState = {
+    apiBaseUrl: initialApiBaseUrl,
     listeners: new Set(),
     runtime: initialRuntime,
     snapshot: { nodes: [], ready: false },
     summariesById: new Map(),
     unsubscribeSlice: null,
   };
+  apiBaseUrlSettersByClient.set(client, (nextApiBaseUrl) => {
+    state.apiBaseUrl = nextApiBaseUrl;
+  });
   const lifecycle = createContainerStoreLifecycle(client, state);
   const opsCtx: EngineContainerOpsContext = {
     client,
     findFreshNodeOrFallback: lifecycle.findFreshNodeOrFallback,
+    getApiBaseUrl: () => state.apiBaseUrl,
     getNodes: () => state.snapshot.nodes,
     getReady: () => state.snapshot.ready,
     getRuntime: () => state.runtime,

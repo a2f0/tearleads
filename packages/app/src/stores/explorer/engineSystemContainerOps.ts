@@ -1,8 +1,10 @@
-import type {
-  ContainerContentsStore,
-  ContainerContentsStoreRuntime,
-  ContainerNode,
-  EngineClient,
+import {
+  type ContainerContentsStore,
+  type ContainerContentsStoreRuntime,
+  type ContainerNode,
+  deriveStableDocumentId,
+  type EngineClient,
+  SELF_CONTACT_DOCUMENT_ID_PREFIX,
 } from "@tearleads/client-sdk";
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
@@ -16,6 +18,7 @@ export interface EngineContainerOpsContext {
     containerId: string,
     fallback: ContainerNode,
   ) => Promise<ContainerNode>;
+  readonly getApiBaseUrl: () => string | undefined;
   readonly getNodes: () => ReadonlyArray<ContainerNode>;
   readonly getReady: () => boolean;
   readonly getRuntime: () => ContainerContentsStoreRuntime;
@@ -47,8 +50,8 @@ function resolveSystemContainerRootTarget(
     ) ??
     nodes.find((node) => node.parentId === null);
   const parentId = rootNode?.id ?? preferredRootId;
-  const organizationId = rootNode?.organizationId ?? preferredOrgId;
-  if (!parentId || !organizationId) return null;
+  const organizationId = rootNode?.organizationId ?? preferredOrgId ?? "";
+  if (!parentId) return null;
   return { organizationId, parentId };
 }
 
@@ -73,7 +76,44 @@ async function hasPendingContainerIntent(
   const intentsRes = await client.dispatch({ method: "listLocalIntents" });
   return (
     intentsRes.kind === "localIntents" &&
-    intentsRes.intents.some((intent) => intent.subjectId === containerId)
+    intentsRes.intents.some(
+      (intent) =>
+        intent.subjectId === containerId && intent.syncStatus !== "synced",
+    )
+  );
+}
+
+const SELF_SYSTEM_FIELD_KEYS = new Set([
+  "encapsulationPublicKey",
+  "isSelf",
+  "userId",
+]);
+
+async function isUneditedEngineSelfContactDuplicate(
+  client: EngineClient,
+  localId: string,
+  siblingDocumentIds: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!localId.startsWith(SELF_CONTACT_DOCUMENT_ID_PREFIX)) return false;
+  const canonicalDocumentId = await deriveStableDocumentId(localId);
+  if (!siblingDocumentIds.has(canonicalDocumentId)) return false;
+  const readRes = await client
+    .dispatch({ localId, method: "readDocument" })
+    .catch(() => null);
+  if (readRes?.kind !== "documentRead") return false;
+  const doc = readRes.document;
+  if (
+    doc.rows.length > 0 ||
+    doc.attachments.length > 0 ||
+    doc.text.trim().length > 0
+  ) {
+    return false;
+  }
+  return Object.entries(doc.fields).every(
+    ([key, value]) =>
+      SELF_SYSTEM_FIELD_KEYS.has(key) ||
+      value === null ||
+      (typeof value === "string" && value.trim() === ""),
   );
 }
 
@@ -82,8 +122,31 @@ async function foldLocalContainerIntoRemoteSibling(
   containerId: string,
   siblingId: string,
 ): Promise<ContainerNode | null> {
-  const docs = await listEngineAllDocuments(ctx.client, { containerId });
+  const [docs, siblingDocs] = await Promise.all([
+    listEngineAllDocuments(ctx.client, { containerId }),
+    listEngineAllDocuments(ctx.client, { containerId: siblingId }),
+  ]);
+  const siblingDocumentIds = new Set(
+    siblingDocs
+      .map((doc) => doc.documentId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
   for (const doc of docs) {
+    if (
+      doc.documentId === null &&
+      (await isUneditedEngineSelfContactDuplicate(
+        ctx.client,
+        doc.id,
+        siblingDocumentIds,
+      ))
+    ) {
+      await ctx.client.dispatch({
+        force: true,
+        localId: doc.id,
+        method: "deleteDocument",
+      });
+      continue;
+    }
     await ctx.client.dispatch({
       method: "relinkDocument",
       params: {

@@ -87,8 +87,10 @@ function listMovePosts(startIndex: number) {
     );
 }
 
-async function renderReadyExplorer() {
-  useTestApiAppHandlers();
+async function renderReadyExplorer(
+  options?: Parameters<typeof useTestApiAppHandlers>[0],
+) {
+  useTestApiAppHandlers(options);
   const pane = getPaneRoot(renderSinglePane(), "left");
   await waitForSinglePaneProvisioning(pane);
   await waitForPersonalBootstrap();
@@ -99,31 +101,50 @@ async function renderReadyExplorer() {
 test(
   "Delete Forever right after Move to Trash waits for the folder move",
   async () => {
-    const pane = await renderReadyExplorer();
-    await createChildContainer(pane, FOLDER_NAME);
-    await createNoteInContainer(pane, FOLDER_NAME, NOTE_TITLE);
-    await selectContainerAndWaitForItemTable(pane, "/");
-    const beforeMove = listProxiedApiRequests().length;
+    const releaseMove = Promise.withResolvers<void>();
+    let holdMoves = false;
+    try {
+      const pane = await renderReadyExplorer({
+        holdRequest: (request) => {
+          if (
+            holdMoves &&
+            request.method === "POST" &&
+            /^\/containers\/[^/]+\/move$/u.test(requestPath(request.url))
+          ) {
+            return releaseMove.promise;
+          }
+          return undefined;
+        },
+      });
+      await createChildContainer(pane, FOLDER_NAME);
+      await createNoteInContainer(pane, FOLDER_NAME, NOTE_TITLE);
+      await selectContainerAndWaitForItemTable(pane, "/");
+      const beforeMove = listProxiedApiRequests().length;
+      holdMoves = true;
 
-    await clickContextAction(
-      getExplorerSidebarItem(pane, FOLDER_NAME),
-      "Move to Trash",
-    );
-    const trash = await selectContainerAndWaitForItemTable(pane, "Trash");
-    const trashedFolder = await within(trash).findByRole("button", {
-      name: FOLDER_NAME,
-    });
-    // The move is still queued: its sync pass has not reached the server.
-    expect(listMovePosts(beforeMove)).toHaveLength(0);
-    await clickContextAction(trashedFolder, "Delete Forever");
-    await confirmDialog("Delete Container Forever", "Delete Forever");
+      await clickContextAction(
+        getExplorerSidebarItem(pane, FOLDER_NAME),
+        "Move to Trash",
+      );
+      const trash = await selectContainerAndWaitForItemTable(pane, "Trash");
+      const trashedFolder = await within(trash).findByRole("button", {
+        name: FOLDER_NAME,
+      });
+      // The move has not completed on the server yet when Delete Forever runs.
+      expect(listMovePosts(beforeMove)).toHaveLength(0);
+      await clickContextAction(trashedFolder, "Delete Forever");
+      await confirmDialog("Delete Container Forever", "Delete Forever");
+      releaseMove.resolve();
 
-    const outcome = await waitForPurgeOutcome();
-    const requests = summarizeProxiedApiRequests(
-      listProxiedApiRequests().slice(beforeMove),
-    );
-    expect(outcome, requests).toBe("done");
-    expect(listMovePosts(beforeMove), requests).toHaveLength(1);
+      const outcome = await waitForPurgeOutcome();
+      const requests = summarizeProxiedApiRequests(
+        listProxiedApiRequests().slice(beforeMove),
+      );
+      expect(outcome, requests).toBe("done");
+      expect(listMovePosts(beforeMove), requests).toHaveLength(1);
+    } finally {
+      releaseMove.resolve();
+    }
   },
   TRASH_PURGE_TIMEOUT_MS,
 );

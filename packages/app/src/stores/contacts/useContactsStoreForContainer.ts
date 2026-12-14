@@ -11,9 +11,11 @@ import {
   createEngineDocumentQueries,
   loadEngineDocumentSummary,
 } from "../../providers/engine/engineDocumentQueries";
+import { resolveEngineVerifiedIdentity } from "../../providers/engine/engineIdentityLinks";
 import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -204,20 +206,61 @@ function useContactsStore(
 ): ContactsStore {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const engineClientRef = useRef<EngineClient | null>(engineClient);
   engineClientRef.current = engineClient;
+  const apiBaseUrlRef = useRef<string | undefined>(apiBaseUrl);
+  apiBaseUrlRef.current = apiBaseUrl;
   return useMemo(
-    () => createContactsStore(runtimeRef.current, tearleads, engineClientRef),
+    () =>
+      createContactsStore(
+        runtimeRef.current,
+        tearleads,
+        engineClientRef,
+        apiBaseUrlRef,
+      ),
     // getOrCreateContactsStore keys its scoped singleton on (domainScope, containerId);
     // subsequent runtime updates flow through store.updateRuntime in useEffect.
     [containerId, domainScope, runtimeRef, tearleads],
   );
 }
 
+async function resolveVerifiedContactIdentity(input: {
+  readonly apiBaseUrl: string | undefined;
+  readonly activeEngine: EngineClient | null;
+  readonly scope: Tearleads["domainScope"];
+  readonly tearleads: Tearleads;
+  readonly userId: string;
+}) {
+  const { activeEngine, apiBaseUrl, scope, tearleads, userId } = input;
+  if (tearleads.domainScope !== scope) return null;
+  if (!activeEngine) {
+    const identity = await tearleads.userIdentities.resolveVerified(userId);
+    return tearleads.domainScope === scope ? identity : null;
+  }
+  const resolved =
+    userId === tearleads.session.userId
+      ? await getLocalUserIdentity({
+          encapsulationKeyPair: tearleads.identity.encapsulationKeyPair,
+          rootIdentity: tearleads.identity.rootIdentity,
+          signingFingerprint: tearleads.identity.signingFingerprint,
+          signingKeyPair: tearleads.identity.signingKeyPair,
+          userId,
+        })
+      : await resolveEngineVerifiedIdentity({
+          apiBaseUrl,
+          client: activeEngine,
+          sdk: tearleads,
+          userId,
+        });
+  return tearleads.domainScope === scope ? resolved : null;
+}
+
 function createContactsStore(
   runtime: ContactsRuntime,
   tearleads: Tearleads,
   engineClientRef?: { readonly current: EngineClient | null },
+  apiBaseUrlRef?: { readonly current: string | undefined },
 ): ContactsStore {
   return getOrCreateContactsStore(
     runtime.documents.state.domainScope,
@@ -225,29 +268,14 @@ function createContactsStore(
     {
       // The SDK reads whichever trust store is active, so the store's own
       // scope must be active before and after the lookup.
-      resolveVerified: async (userId, scope) => {
-        if (tearleads.domainScope !== scope) return null;
-        const activeEngine = engineClientRef?.current ?? null;
-        if (activeEngine) {
-          if (userId === tearleads.session.userId) {
-            const own = await getLocalUserIdentity({
-              encapsulationKeyPair: tearleads.identity.encapsulationKeyPair,
-              rootIdentity: tearleads.identity.rootIdentity,
-              signingFingerprint: tearleads.identity.signingFingerprint,
-              signingKeyPair: tearleads.identity.signingKeyPair,
-              userId,
-            });
-            return tearleads.domainScope === scope ? own : null;
-          }
-          // `resolveVerified` must only return keys established by a verified
-          // out-of-band identity link or this device's own keys — never a
-          // server fetch. Fail closed until the Rust engine exposes a
-          // local-only verified-pin read query.
-          return null;
-        }
-        const identity = await tearleads.userIdentities.resolveVerified(userId);
-        return tearleads.domainScope === scope ? identity : null;
-      },
+      resolveVerified: (userId, scope) =>
+        resolveVerifiedContactIdentity({
+          activeEngine: engineClientRef?.current ?? null,
+          apiBaseUrl: apiBaseUrlRef?.current,
+          scope,
+          tearleads,
+          userId,
+        }),
       getLocalUserIdentity: (userId) =>
         getLocalUserIdentity({
           encapsulationKeyPair: tearleads.identity.encapsulationKeyPair,
@@ -379,6 +407,7 @@ function createEngineContactsRuntime(input: {
       );
       store.joinOpen(openOptions);
       store.updateRuntime(documentsRuntime);
+      void store.ensureInitialized();
       return store;
     },
     resolveTrashContainerForDocument: input.resolveTrashContainerForDocument,

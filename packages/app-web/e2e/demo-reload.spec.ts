@@ -98,6 +98,12 @@ async function waitForPaneReady(pane: Locator): Promise<PaneStatus> {
       },
     )
     .toBe(true);
+  // Wait for initial bootstrap sync to finish before triggering a hard reload,
+  // otherwise aborting an in-flight container/document POST mid-flight causes
+  // durable outbox replay after reload to hit 409 on the committed resource.
+  await expect(
+    pane.getByRole("button", { exact: true, name: "All changes synced" }),
+  ).toBeVisible({ timeout: 30_000 });
   return latest;
 }
 

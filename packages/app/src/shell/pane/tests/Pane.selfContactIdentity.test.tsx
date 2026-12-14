@@ -70,6 +70,7 @@ function captureContactsModel() {
     );
   }
   const view = renderPane({
+    engineRuntimeMode: "legacy",
     children: (
       <WindowStateProvider>
         <AppNavigationTestProvider

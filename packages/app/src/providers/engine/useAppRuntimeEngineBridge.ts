@@ -1,9 +1,4 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import type {
-  DatabasePersistenceMode,
-  SQLiteRuntime,
-  WipeOpfsStorageResult,
-} from "@tearleads/client-sdk/sqlite";
 import {
   type MutableRefObject,
   useCallback,
@@ -13,25 +8,24 @@ import {
   useState,
 } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
 import type { SystemBootstrapStatus } from "../system-bootstrap/systemBootstrapMachine";
 import {
   type AsyncRuntimeStep,
   type BridgeDynamicRefs,
   startCustomPhaseEffect,
   startOpeningEnginePhase,
+  type UseAppRuntimeEngineBridgeInput,
+  useBridgeDynamicRefs,
 } from "./appRuntimeEngineEffects";
-import {
-  type AppRuntimeEngineKeyResolver,
-  createAppRuntimeEngineKeyResolver,
-} from "./appRuntimeEngineKeys";
+import { createAppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
 import {
   type AppRuntimeEvent,
   type AppRuntimeState,
   initialAppRuntimeState,
   transitionAppRuntimeState,
 } from "./appRuntimeMachine";
-import type { EngineHostContextValue } from "./EngineProvider";
+
+export type { UseAppRuntimeEngineBridgeInput };
 
 export type AppEngineRuntimeMode = "legacy" | "rust-engine";
 
@@ -40,76 +34,6 @@ export interface AppRuntimeLifecycleContextValue {
   readonly reopen: () => void;
   readonly retry: () => void;
   readonly state: AppRuntimeState;
-}
-
-export interface UseAppRuntimeEngineBridgeInput {
-  readonly bootstrapSystem?: AsyncRuntimeStep | undefined;
-  readonly clearNativeCache?: (() => Promise<void>) | undefined;
-  readonly createLocalKeyring: LocalKeyringFactory | undefined;
-  readonly createSQLiteRuntime?: (() => SQLiteRuntime) | undefined;
-  readonly engineHost: EngineHostContextValue | null;
-  readonly isLocked: boolean;
-  readonly localIdentityNamespace: string | null;
-  readonly log?: ((message: string) => void) | undefined;
-  readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly mode: AppEngineRuntimeMode;
-  readonly onStateChange?: ((state: AppRuntimeState) => void) | undefined;
-  readonly persistence: DatabasePersistenceMode;
-  readonly restoreSession?: AsyncRuntimeStep | undefined;
-  readonly sessionRestoreSettled: boolean;
-  readonly signingFingerprint: string | null;
-  readonly systemBootstrapError: unknown;
-  readonly systemBootstrapStatus: SystemBootstrapStatus;
-  readonly wipeOpfs?: (() => Promise<WipeOpfsStorageResult>) | undefined;
-}
-
-function useBridgeDynamicRefs(
-  input: UseAppRuntimeEngineBridgeInput,
-  keyResolver: AppRuntimeEngineKeyResolver,
-): BridgeDynamicRefs {
-  const peerSeedOwnerRef = useRef<object>({});
-  const bootstrapSystem = useRef(input.bootstrapSystem);
-  bootstrapSystem.current = input.bootstrapSystem;
-  const clearNativeCache = useRef(input.clearNativeCache);
-  clearNativeCache.current = input.clearNativeCache;
-  const createSQLiteRuntime = useRef(input.createSQLiteRuntime);
-  createSQLiteRuntime.current = input.createSQLiteRuntime;
-  const engineHost = useRef(input.engineHost);
-  engineHost.current = input.engineHost;
-  const keyResolverRef = useRef(keyResolver);
-  keyResolverRef.current = keyResolver;
-  const localIdentityNamespace = useRef(input.localIdentityNamespace);
-  localIdentityNamespace.current = input.localIdentityNamespace;
-  const log = useRef(input.log);
-  log.current = input.log;
-  const logError = useRef(input.logError);
-  logError.current = input.logError;
-  const persistence = useRef(input.persistence);
-  persistence.current = input.persistence;
-  const restoreSession = useRef(input.restoreSession);
-  restoreSession.current = input.restoreSession;
-  const signingFingerprint = useRef(input.signingFingerprint);
-  signingFingerprint.current = input.signingFingerprint;
-  const wipeOpfs = useRef(input.wipeOpfs);
-  wipeOpfs.current = input.wipeOpfs;
-  return useMemo(
-    () => ({
-      bootstrapSystem,
-      clearNativeCache,
-      createSQLiteRuntime,
-      engineHost,
-      keyResolver: keyResolverRef,
-      localIdentityNamespace,
-      log,
-      logError,
-      peerSeedOwner: peerSeedOwnerRef.current,
-      persistence,
-      restoreSession,
-      signingFingerprint,
-      wipeOpfs,
-    }),
-    [],
-  );
 }
 
 function nextIdentityEvent(
@@ -375,10 +299,16 @@ function useLifecycleRecoveryControls(
   stateRef: MutableRefObject<AppRuntimeState>,
 ): { readonly reopen: () => void; readonly retry: () => void } {
   const reopen = useCallback(() => {
-    if (
-      mode === "rust-engine" &&
-      stateRef.current.status === "ready" &&
-      refs.signingFingerprint.current !== null
+    if (mode !== "rust-engine" || refs.signingFingerprint.current === null)
+      return;
+    refs.peerSeedOwner.current = {};
+    const status = stateRef.current.status;
+    if (status === "error") {
+      dispatch({ hasIdentity: true, type: "retry" });
+    } else if (
+      status === "ready" ||
+      status === "restoring_session" ||
+      status === "bootstrapping"
     ) {
       dispatch({ type: "identity-switched" });
     }
@@ -399,7 +329,7 @@ function useLifecycleRecoveryControls(
  * Coordinates the top-level Rust `AppRuntimeMachine` with `EngineProvider.open()`
  * / `close()`, session restore settlement, and bootstrap completion.
  *
- * When `mode` is `"legacy"` (default), this hook stays passive and never calls
+ * When `mode` is `"legacy"`, this hook stays passive and never calls
  * `EngineProvider.open()` so the legacy SQLite worker and `/engine-worker.js`
  * never open the same OPFS database file concurrently.
  */
@@ -437,6 +367,13 @@ export function useAppRuntimeEngineBridge(
 
   const dispatch = useCallback(
     (event: AppRuntimeEvent) => {
+      if (
+        event.type === "identity-cleared" ||
+        event.type === "identity-switched" ||
+        event.type === "lock"
+      ) {
+        refs.peerSeedOwner.current = {};
+      }
       const next = transitionAppRuntimeState(stateRef.current, event);
       stateRef.current = next.state;
       if (mountedRef.current && next.changed) {

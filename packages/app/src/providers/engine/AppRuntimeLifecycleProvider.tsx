@@ -29,12 +29,15 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "./EngineProvider";
+import { ensureUnauthenticatedEngineSyncActive } from "./engineAuthSessionHelpers";
 import {
   type AppEngineRuntimeMode,
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,
 } from "./useAppRuntimeEngineBridge";
+import { useEngineHttpMetricsBridge } from "./useEngineHttpMetricsBridge";
 import { useEngineLiveSync } from "./useEngineLiveSync";
+import { useEngineThumbnailRunner } from "./useEngineThumbnailRunner";
 
 export type { AppEngineRuntimeMode, AppRuntimeLifecycleContextValue };
 
@@ -74,8 +77,10 @@ async function bootstrapRustEngineSchema(
   client: EngineClient,
   signal: AbortSignal,
   options: {
+    readonly apiBaseUrl: string;
     readonly dbName: string | null;
     readonly log: (message: string) => void;
+    readonly signingFingerprint: string | null;
   },
 ): Promise<void> {
   if (signal.aborted) {
@@ -90,6 +95,13 @@ async function bootstrapRustEngineSchema(
     throw new Error(
       `Unexpected Rust engine migrateSchema response kind: ${result.kind}`,
     );
+  }
+  if (!signal.aborted) {
+    await ensureUnauthenticatedEngineSyncActive(
+      client,
+      options.apiBaseUrl,
+      options.signingFingerprint,
+    ).catch(() => undefined);
   }
   if (!signal.aborted && options.dbName) {
     options.log(`Database initialized successfully: ${options.dbName}`);
@@ -275,27 +287,11 @@ function useAppEngineLiveSyncBridge(input: {
   });
 }
 
-interface AppRuntimeLifecycleProviderProps extends PropsWithChildren {
-  readonly engineRuntimeMode?: AppEngineRuntimeMode | undefined;
-}
-
-/**
- * Mounts inside `AppRuntimeProvider` below `SystemBootstrapProvider` to drive
- * `EngineProvider` through Rust `AppRuntimeMachine` when opted into
- * `"rust-engine"` mode, mirror lifecycle readiness up to `DatabaseProvider`,
- * and coordinate Rust engine live sync.
- */
-export function AppRuntimeLifecycleProvider({
-  children,
-  engineRuntimeMode = "legacy",
-}: AppRuntimeLifecycleProviderProps) {
-  const hostConfig = useAppHostConfig();
-  const localKeyringLock = useLocalKeyringLock();
-  const { log, logError } = useLog();
-  const engineHost = useOptionalEngineHost();
-  const { signingFingerprint } = useIdentity();
-  const { sessionRestoreSettled } = useCryptoSession();
-  const systemBootstrap = useSystemBootstrap();
+function useEngineStoragePersistence(
+  hostConfig: ReturnType<typeof useAppHostConfig>,
+  engineRuntimeMode: AppEngineRuntimeMode,
+  log: (message: string) => void,
+) {
   const persistencePolicy = useMemo(
     () => resolveStoragePersistencePolicy(hostConfig.storagePersistence),
     [hostConfig.storagePersistence],
@@ -308,12 +304,37 @@ export function AppRuntimeLifecycleProvider({
         : undefined),
     [hostConfig.createSQLiteRuntime, persistencePolicy.databasePersistence],
   );
-
   useRustEnginePersistentStorageRequest(
     engineRuntimeMode,
     persistencePolicy,
     log,
   );
+  return { persistencePolicy, wipeFallbackSQLiteRuntime };
+}
+
+interface AppRuntimeLifecycleProviderProps extends PropsWithChildren {
+  readonly engineRuntimeMode?: AppEngineRuntimeMode | undefined;
+}
+
+/**
+ * Mounts inside `AppRuntimeProvider` below `SystemBootstrapProvider` to drive
+ * `EngineProvider` through Rust `AppRuntimeMachine` (default `"rust-engine"`
+ * mode), mirror lifecycle readiness up to `DatabaseProvider`, and coordinate
+ * Rust engine live sync.
+ */
+export function AppRuntimeLifecycleProvider({
+  children,
+  engineRuntimeMode = "rust-engine",
+}: AppRuntimeLifecycleProviderProps) {
+  const hostConfig = useAppHostConfig();
+  const localKeyringLock = useLocalKeyringLock();
+  const { log, logError } = useLog();
+  const engineHost = useOptionalEngineHost();
+  const { signingFingerprint } = useIdentity();
+  const { sessionRestoreSettled } = useCryptoSession();
+  const systemBootstrap = useSystemBootstrap();
+  const { persistencePolicy, wipeFallbackSQLiteRuntime } =
+    useEngineStoragePersistence(hostConfig, engineRuntimeMode, log);
 
   const activeDbName = signingFingerprint
     ? sqliteDbNameForSigningFingerprint(signingFingerprint)
@@ -328,11 +349,20 @@ export function AppRuntimeLifecycleProvider({
   const bootstrapRustEngine = useCallback(
     (client: EngineClient, signal: AbortSignal) =>
       bootstrapRustEngineSchema(client, signal, {
+        apiBaseUrl: hostConfig.apiBaseUrl,
         dbName: activeDbName,
         log,
+        signingFingerprint,
       }),
-    [activeDbName, log],
+    [activeDbName, hostConfig.apiBaseUrl, log, signingFingerprint],
   );
+  useEngineHttpMetricsBridge({
+    apiBaseUrl: hostConfig.apiBaseUrl,
+    engineClient:
+      engineRuntimeMode === "rust-engine" ? (engineHost?.client ?? null) : null,
+    localIdentityNamespace: hostConfig.localIdentityNamespace,
+    signingFingerprint,
+  });
   const value = useAppRuntimeEngineBridge({
     bootstrapSystem:
       engineRuntimeMode === "rust-engine" ? bootstrapRustEngine : undefined,
@@ -362,6 +392,11 @@ export function AppRuntimeLifecycleProvider({
       engineRuntimeMode === "rust-engine" && value.state.status === "ready",
     engineClient: engineHost?.client ?? null,
     signingFingerprint,
+  });
+  useEngineThumbnailRunner({
+    enabled:
+      engineRuntimeMode === "rust-engine" && value.state.status === "ready",
+    engineClient: engineHost?.client ?? null,
   });
 
   return (

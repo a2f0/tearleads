@@ -122,11 +122,25 @@ test(
       authRequests.length = 0;
       const restored = renderLifecyclePane(hostConfig);
       await waitFor(
-        () => {
+        async () => {
           expect(restored.sdk().session.isAuthenticated).toBe(true);
-          expect(
-            restored.sdk().runtime.input().crypto.artifactSigner?.deviceName,
-          ).toMatch(/^device:/u);
+          const engineClient = restored.engineClient();
+          if (engineClient && userId) {
+            const enrollmentRes = await engineClient.dispatch({
+              identityTrustDomain: "http://localhost:3001",
+              method: "getDeviceEnrollment",
+              userId,
+            });
+            expect(enrollmentRes.kind).toBe("deviceEnrollment");
+            if (enrollmentRes.kind === "deviceEnrollment") {
+              expect(enrollmentRes.enrollment?.status).toBe("enrolled");
+              expect(enrollmentRes.enrollment?.deviceId).toBeTruthy();
+            }
+          } else {
+            expect(
+              restored.sdk().runtime.input().crypto.artifactSigner?.deviceName,
+            ).toMatch(/^device:/u);
+          }
         },
         { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
       );

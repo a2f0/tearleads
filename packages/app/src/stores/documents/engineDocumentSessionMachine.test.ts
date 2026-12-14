@@ -85,6 +85,24 @@ function createStubSessionClient(
   const dispatched: string[] = [];
   const client = {
     dispatch(command: EngineClientCommand) {
+      if (command.method === "syncStatus") {
+        return Promise.resolve({
+          kind: "syncStatus",
+          status: {
+            authenticated: false,
+            credentialsInstalled: false,
+            effects: [],
+            lastWorkflowResult: null,
+            lifecycle: "logged_out",
+            pendingAttachmentSyncs: [],
+            pendingDocumentSyncs: [],
+            pendingHttpRequestId: null,
+            primaryAttention: null,
+            realtimeState: "disconnected",
+            treeReady: false,
+          },
+        } satisfies EngineClientCommandResult);
+      }
       dispatched.push(command.method);
       return onDispatch(command);
     },

@@ -103,7 +103,7 @@ test("environment tab reports build identity from the host config", async () => 
   expect(view.getByText(ENVIRONMENT_LABELS.buildNumber)).toBeTruthy();
   expect(
     view.getByText(ENVIRONMENT_LABELS.rustEngine).closest("tr")?.textContent,
-  ).toContain("Unavailable");
+  ).toContain("Keyless");
 
   view.unmount();
 });
@@ -303,7 +303,11 @@ test("useSystemEnvironment surfaces live Rust engine version and schema once rea
     createEngineClient: async () => createEngineClient(transport),
   });
   const view = render(
-    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
+    <AppRuntimeProvider
+      autoProvisionEnabled={false}
+      engineRuntimeMode="legacy"
+      hostConfig={hostConfig}
+    >
       <Probe />
     </AppRuntimeProvider>,
   );

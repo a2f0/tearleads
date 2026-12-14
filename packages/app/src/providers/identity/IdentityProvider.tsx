@@ -101,6 +101,7 @@ export interface IdentityContextValue {
 const IdentityContext = createContext<IdentityContextValue | null>(null);
 
 interface IdentityProviderActionsInput {
+  readonly apiBaseUrl: string;
   readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
   /**
    * Close the current database ahead of a transition to a different one while
@@ -212,6 +213,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const restoreSeedPhrase = useRestoreSeedPhrase({ restoreKeyPackage });
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
+      apiBaseUrl: input.apiBaseUrl,
       clearDatabase: input.clearDatabaseForIdentitySwitch,
       ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
       generationIdRef: input.generationIdRef,
@@ -409,6 +411,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     tearleads,
   });
   const identityActions = useIdentityProviderActions({
+    apiBaseUrl: hostConfig.apiBaseUrl,
     purgeIdentityDatabase,
     clearDatabaseForIdentitySwitch,
     ensureIdentityDatabaseReady,

@@ -102,6 +102,7 @@ test(
         autoProvisionIdentity: true,
         localIdentityNamespace: `restore-account-${crypto.randomUUID()}`,
       }),
+      { engineRuntimeMode: "legacy" },
     );
     await waitForSinglePaneProvisioning(account.pane);
     await waitForPersonalBootstrap();
@@ -126,7 +127,9 @@ test(
       autoProvisionIdentity: false,
       localIdentityNamespace: namespace,
     }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
-    const restoring = renderLifecyclePane(hostConfig);
+    const restoring = renderLifecyclePane(hostConfig, {
+      engineRuntimeMode: "legacy",
+    });
     await generatePaneKeyPairFromMenu(restoring.pane);
     await waitForCondition(
       () => contactsNodes(restoring.sdk()).length === 1,
@@ -153,7 +156,9 @@ test(
     releaseHeldListings();
     await waitForPaneRuntimeToSettle();
 
-    const reloaded = renderLifecyclePane(hostConfig);
+    const reloaded = renderLifecyclePane(hostConfig, {
+      engineRuntimeMode: "legacy",
+    });
     await waitForLifecycleConnection(reloaded.sdk(), 1);
     await openExplorer(reloaded.pane);
     await waitForCondition(

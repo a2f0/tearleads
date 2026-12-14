@@ -8,7 +8,6 @@ import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
@@ -332,7 +331,7 @@ test("loginViaEngine fails closed without root fallback when enrollment cannot b
   }
 });
 
-test("device-key-only identity lists devices via user encryption key, approves pairing via enrolledDevice, and fails closed on root-only device mutations", async () => {
+test("device-key-only identity lists devices via enrolled device key and routes pairing/device mutations via enrolledDevice", async () => {
   const tearleads = await createTestTearleads({
     authenticated: true,
     organizationId: "org-1",
@@ -350,20 +349,11 @@ test("device-key-only identity lists devices via user encryption key, approves p
   });
   expect(tearleads.identity.signingKeyPair).toBeNull();
   expect(tearleads.identity.encapsulationKeyPair).toBeNull();
-  const epochSecret = new Uint8Array(32).fill(0x33);
-  const originalInput = tearleads.runtime.input.bind(tearleads.runtime);
-  tearleads.runtime.input = () => {
-    const base = originalInput();
-    return {
-      ...base,
-      crypto: {
-        ...base.crypto,
-        userEncryptionSecretKeys: [epochSecret],
-      },
-    };
-  };
 
   let seenApproveActor: unknown = null;
+  let seenRenameActor: unknown = null;
+  let seenDescriptorActor: unknown = null;
+  let seenRemoveActor: unknown = null;
   let seenUnwrapSecret: unknown = null;
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation, input) => {
@@ -397,6 +387,18 @@ test("device-key-only identity lists devices via user encryption key, approves p
         seenApproveActor = readRecordField(input, "actor");
         return { data: { deviceId: "laptop-2" }, ok: true };
       }
+      if (operation === "renameDevice") {
+        seenRenameActor = readRecordField(input, "actor");
+        return { data: { deviceId: "phone-1", label: "iPhone" }, ok: true };
+      }
+      if (operation === "updateDeviceDescriptor") {
+        seenDescriptorActor = readRecordField(input, "actor");
+        return { data: { deviceId: "phone-1" }, ok: true };
+      }
+      if (operation === "removeDevice") {
+        seenRemoveActor = readRecordField(input, "actor");
+        return { data: { deviceId: "phone-2" }, ok: true };
+      }
       return { data: {}, ok: true };
     },
   });
@@ -404,7 +406,9 @@ test("device-key-only identity lists devices via user encryption key, approves p
   try {
     const devices = await listEngineDevices(harness.client, tearleads);
     expect(devices).toHaveLength(1);
-    expect(seenUnwrapSecret).toBe(bytesToBase64(epochSecret));
+    // Paired/device-key-only installs omit `unwrapSecretKeyBase64` so Rust
+    // unwraps with the enrolled device's ML-KEM-1024 secret key.
+    expect(seenUnwrapSecret).toBeUndefined();
 
     const inspected = await inspectEngineDevicePairing(harness.client, "tok-2");
     expect(inspected.status).toBe("ready");
@@ -418,12 +422,11 @@ test("device-key-only identity lists devices via user encryption key, approves p
       expect(seenApproveActor).toEqual({ kind: "enrolledDevice" });
     }
 
-    // Rename/descriptor/remove fail closed until Rust `parse_device_actor`
-    // supports `{ kind: "enrolledDevice" }`.
     expect(
       (await renameEngineDevice(harness.client, tearleads, "phone-1", "iPhone"))
         .status,
-    ).toBe("unavailable");
+    ).toBe("renamed");
+    expect(seenRenameActor).toEqual({ kind: "enrolledDevice" });
     expect(
       (
         await updateEngineDeviceDescriptor(
@@ -433,9 +436,25 @@ test("device-key-only identity lists devices via user encryption key, approves p
           { os: "iOS 19", platform: "ios" },
         )
       ).status,
-    ).toBe("unavailable");
+    ).toBe("updated");
+    expect(seenDescriptorActor).toEqual({ kind: "enrolledDevice" });
     expect(
       (await removeEngineDevice(harness.client, tearleads, "phone-2")).status,
+    ).toBe("removed");
+    expect(seenRemoveActor).toEqual({ kind: "enrolledDevice" });
+
+    // Without a signed-in userId, device mutations still fail closed.
+    tearleads.session.setContext({
+      authToken: null,
+      containerId: null,
+      defaultOrganizationId: null,
+      isAuthenticated: false,
+      organizationId: null,
+      userId: null,
+    });
+    expect(
+      (await renameEngineDevice(harness.client, tearleads, "phone-1", "iPhone"))
+        .status,
     ).toBe("unavailable");
   } finally {
     await harness.client.close();

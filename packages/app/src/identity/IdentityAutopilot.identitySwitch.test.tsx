@@ -22,6 +22,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { compactIdentifier } from "../mini-apps/identity-manager/sessions/IdentityManagerSessionDisplay";
+import * as engineAuthActions from "../providers/engine/engineAuthActions";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
@@ -83,8 +84,8 @@ async function switchAwayWhileRegistering() {
   if (!sdk) throw new Error("Expected the pane's SDK");
   const stalled = Promise.withResolvers<null>();
   const register = spyOn(
-    sdk.session,
-    "registerIdentity",
+    engineAuthActions,
+    "registerViaEngine",
   ).mockImplementationOnce(() => stalled.promise);
   await waitFor(() => expect(register).toHaveBeenCalledTimes(1), {
     timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -124,10 +125,14 @@ test(
   "an identity switched to while another registers still registers once that settles",
   async () => {
     const { register, stalled, view } = await switchAwayWhileRegistering();
-    // A's request settles for an identity no longer current; B registers.
-    stalled.resolve(null);
-    await waitForRegisteredAgain(view, register);
-    view.unmount();
+    try {
+      // A's request settles for an identity no longer current; B registers.
+      stalled.resolve(null);
+      await waitForRegisteredAgain(view, register);
+      view.unmount();
+    } finally {
+      register.mockRestore();
+    }
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 3,
 );
@@ -137,24 +142,28 @@ test(
   async () => {
     const { identityA, identityManager, register, stalled, view } =
       await switchAwayWhileRegistering();
-    fireEvent.click(
-      identityManager.getByRole("combobox", { name: "Identities" }),
-    );
-    fireEvent.click(
-      await identityManager.findByRole(
-        "option",
-        { name: compactIdentifier(identityA) },
-        { timeout: 10_000 },
-      ),
-    );
-    await waitForReadyIdentity(view, (current) => current === identityA);
+    try {
+      fireEvent.click(
+        identityManager.getByRole("combobox", { name: "Identities" }),
+      );
+      fireEvent.click(
+        await identityManager.findByRole(
+          "option",
+          { name: compactIdentifier(identityA) },
+          { timeout: 10_000 },
+        ),
+      );
+      await waitForReadyIdentity(view, (current) => current === identityA);
 
-    // A is current again, but its old request belongs to the identity before
-    // the switches; it settles stale, and A registers anew.
-    stalled.resolve(null);
-    await waitForRegisteredAgain(view, register);
-    expect(getPanePublicKey(view)).toBe(identityA);
-    view.unmount();
+      // A is current again, but its old request belongs to the identity before
+      // the switches; it settles stale, and A registers anew.
+      stalled.resolve(null);
+      await waitForRegisteredAgain(view, register);
+      expect(getPanePublicKey(view)).toBe(identityA);
+      view.unmount();
+    } finally {
+      register.mockRestore();
+    }
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 3,
 );

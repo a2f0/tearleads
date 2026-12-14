@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
   act,
   fireEvent,
@@ -8,7 +8,9 @@ import {
   within,
 } from "@testing-library/react";
 import invariant from "invariant";
+import type { ReactNode } from "react";
 import { useEffect } from "react";
+import { useIdentityEngineClient } from "../../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../src/providers/sdk/TearleadsProvider";
 import { usePaneSide } from "../../../src/shell/pane/dual-pane";
 import { waitForAppTestRuntimeToSettle } from "../appRuntimeIdle";
@@ -24,30 +26,47 @@ import {
 } from "./dualPaneCore";
 
 export function CapturePeerRuntime({
+  engineClients,
   runtimes,
 }: {
+  engineClients?: Partial<Record<"left" | "right", EngineClient | null>>;
   runtimes: Partial<Record<"left" | "right", Tearleads>>;
 }) {
   const side = usePaneSide();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   useEffect(() => {
     runtimes[side] = tearleads;
-  }, [runtimes, side, tearleads]);
+    if (engineClients) {
+      engineClients[side] = engineClient;
+    }
+  }, [engineClient, engineClients, runtimes, side, tearleads]);
   return null;
 }
 
-export async function renderSeededDemo(): Promise<{
+export async function renderSeededDemo(options?: {
+  readonly children?: ReactNode;
+}): Promise<{
   view: ReturnType<typeof renderDualPane>;
   leftPane: HTMLElement;
   rightPane: HTMLElement;
   leftRuntime: Tearleads;
   rightRuntime: Tearleads;
+  leftEngineClient: EngineClient | null;
+  rightEngineClient: EngineClient | null;
 }> {
   const startIndex = listProxiedApiRequests().length;
   const runtimes: Partial<Record<"left" | "right", Tearleads>> = {};
+  const engineClients: Partial<Record<"left" | "right", EngineClient | null>> =
+    {};
   const view = renderDualPane({
     seedPeerIdentities: true,
-    children: <CapturePeerRuntime runtimes={runtimes} />,
+    children: (
+      <>
+        <CapturePeerRuntime engineClients={engineClients} runtimes={runtimes} />
+        {options?.children}
+      </>
+    ),
   });
   const leftPane = getPaneRoot(view, "left");
   const rightPane = getPaneRoot(view, "right");
@@ -119,6 +138,8 @@ export async function renderSeededDemo(): Promise<{
     rightPane,
     leftRuntime: runtimes.left,
     rightRuntime: runtimes.right,
+    leftEngineClient: engineClients.left ?? null,
+    rightEngineClient: engineClients.right ?? null,
   };
 }
 

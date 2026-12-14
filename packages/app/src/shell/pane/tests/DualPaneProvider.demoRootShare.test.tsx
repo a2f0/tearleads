@@ -40,8 +40,13 @@ test(
   "demo bootstrap grants Peer 2 read-only access to Peer 1's personal root without sharing Peer 2's root",
   async () => {
     useTestApiAppHandlers();
-    const { leftPane, rightPane, leftRuntime, rightRuntime } =
-      await renderSeededDemo();
+    const {
+      leftPane,
+      leftRuntime,
+      rightEngineClient,
+      rightPane,
+      rightRuntime,
+    } = await renderSeededDemo();
     const leftUserId = getPaneUserId(leftPane);
     const rightUserId = getPaneUserId(rightPane);
     const leftRootId = leftRuntime.session.containerId;
@@ -76,18 +81,37 @@ test(
       ),
     ).toBe(false);
 
-    const peer2Tree = rightRuntime.containerContents.openTree();
-    await waitForCondition(
-      () =>
-        peer2Tree
-          .getSnapshot()
-          .nodes.some(
-            (node) =>
-              node.id === leftRootId && node.effectiveAccessLevel === "read",
-          ),
-      "Peer 2 did not hydrate Peer 1's root container at read-only access.",
-      20_000,
-    );
+    if (rightEngineClient) {
+      await waitForCondition(
+        async () => {
+          const res = await rightEngineClient.dispatch({
+            method: "listContainers",
+          });
+          return (
+            res.kind === "containers" &&
+            res.containers.some(
+              (node) =>
+                node.id === leftRootId && node.effectiveAccessLevel === "read",
+            )
+          );
+        },
+        "Peer 2 did not hydrate Peer 1's root container at read-only access.",
+        20_000,
+      );
+    } else {
+      const peer2Tree = rightRuntime.containerContents.openTree();
+      await waitForCondition(
+        () =>
+          peer2Tree
+            .getSnapshot()
+            .nodes.some(
+              (node) =>
+                node.id === leftRootId && node.effectiveAccessLevel === "read",
+            ),
+        "Peer 2 did not hydrate Peer 1's root container at read-only access.",
+        20_000,
+      );
+    }
 
     await openSharedWithMe(rightPane);
     await waitForCondition(

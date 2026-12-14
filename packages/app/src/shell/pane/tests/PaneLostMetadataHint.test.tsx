@@ -1,8 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type {
+  ContainerContentsStore,
+  EngineClient,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
+import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   generatePaneKeyPairFromMenu,
   getExplorerSidebarItemsByName,
@@ -27,8 +32,10 @@ import {
   renderLifecyclePane,
   seedLifecycleTree,
   setLifecycleNetworkMode,
+  trackEngineLifecycle,
   unmountLifecyclePane,
   waitForLifecycleConnection,
+  waitForLifecycleDisconnect,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -37,26 +44,45 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-function PeerSdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
+function PeerSdkProbe({
+  engineClients,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
   const sdk = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const side = usePaneSide();
   useEffect(() => {
     sdks.set(side, sdk);
   }, [sdks, side, sdk]);
+  useEffect(() => {
+    trackEngineLifecycle(engineClient);
+    engineClients.set(side, engineClient);
+  }, [engineClient, engineClients, side]);
   return null;
 }
 
 /** Two sessions of one identity, each with its own database and socket. */
 async function renderSameIdentityPanes() {
   const sdks = new Map<PaneSide, Tearleads>();
+  const engineClients = new Map<PaneSide, EngineClient | null>();
+  const trees = new Map<PaneSide, ContainerContentsStore>();
   const view = renderDualPane({
     autoProvisionRight: false,
-    children: <PeerSdkProbe sdks={sdks} />,
+    children: (
+      <>
+        <ContainerTreeProbe trees={trees} />
+        <PeerSdkProbe engineClients={engineClients} sdks={sdks} />
+      </>
+    ),
   });
   const observer = getPaneRoot(view, "left");
   const peer = getPaneRoot(view, "right");
@@ -69,18 +95,61 @@ async function renderSameIdentityPanes() {
   const observerSdk = sdks.get("left");
   const peerSdk = sdks.get("right");
   invariant(observerSdk && peerSdk, "Expected both pane SDKs");
-  await waitForLifecycleConnection(observerSdk, 1);
-  await waitForLifecycleConnection(peerSdk, 1);
-  return { observer, observerSdk, peer, peerSdk, view };
+  const observerEngine = engineClients.get("left") ?? null;
+  const peerEngine = engineClients.get("right") ?? null;
+  await waitForLifecycleConnection(observerSdk, 1, observerEngine);
+  await waitForLifecycleConnection(peerSdk, 1, peerEngine);
+  return {
+    observer,
+    observerEngine,
+    observerSdk,
+    peer,
+    peerEngine,
+    peerSdk,
+    peerTree: trees.get("right") ?? null,
+    view,
+  };
 }
 
 /** The peer renames a folder and waits until the server accepted the edit. */
-async function renameOnPeer(peerSdk: Tearleads, from: string, to: string) {
-  const tree = peerSdk.containerContents.openTree();
-  const node = tree.getSnapshot().nodes.find(({ name }) => name === from);
-  invariant(node, `Expected the peer to hold ${from}`);
+async function renameOnPeer(
+  peerSdk: Tearleads,
+  from: string,
+  to: string,
+  peerTree?: ContainerContentsStore | null,
+  peerEngine?: EngineClient | null,
+) {
+  let nodeId: string | null = null;
+  let metadataDocumentId: string | null = null;
+  if (peerEngine) {
+    const res = await peerEngine.dispatch({ method: "listContainers" });
+    invariant(res.kind === "containers", "Expected peer container listing.");
+    const found = res.containers.find((node) => node.displayName === from);
+    nodeId = found?.id ?? null;
+    metadataDocumentId = found?.metadataDocumentId ?? found?.id ?? null;
+  }
+  const tree = peerTree ?? peerSdk.containerContents.openTree();
+  if (!nodeId) {
+    const found = tree.getSnapshot().nodes.find(({ name }) => name === from);
+    nodeId = found?.id ?? null;
+    metadataDocumentId = found?.metadataDocumentId ?? found?.id ?? null;
+  }
+  invariant(nodeId, `Expected the peer to hold ${from}`);
+  const syncDocId = metadataDocumentId ?? nodeId;
   const start = listProxiedApiRequests().length;
-  expect(await tree.renameContainer(node.id, to)).not.toBeNull();
+  if (peerTree) {
+    expect(await peerTree.renameContainer(nodeId, to)).not.toBeNull();
+  } else if (peerEngine) {
+    await peerEngine.dispatch({
+      method: "renameContainer",
+      params: {
+        containerId: nodeId,
+        name: to,
+      },
+    });
+  } else {
+    expect(await tree.renameContainer(nodeId, to)).not.toBeNull();
+  }
   await waitFor(() => {
     expect(
       listProxiedApiRequests()
@@ -90,7 +159,7 @@ async function renameOnPeer(peerSdk: Tearleads, from: string, to: string) {
             request.method === "POST" &&
             request.status === 200 &&
             request.authorization === `Bearer ${peerSdk.session.authToken}` &&
-            requestPath(request.url) === `/documents/${node.id}/sync`,
+            requestPath(request.url) === `/documents/${syncDocId}/sync`,
         ),
     ).toBe(true);
   });
@@ -99,20 +168,38 @@ async function renameOnPeer(peerSdk: Tearleads, from: string, to: string) {
 
 test("reconnect shows a folder a peer renamed while this session was disconnected", async () => {
   useTestApiAppHandlers();
-  const { observer, observerSdk, peerSdk, view } =
-    await renderSameIdentityPanes();
-  using sweep = observeReconnectSweep(observerSdk);
+  const {
+    observer,
+    observerEngine,
+    observerSdk,
+    peerEngine,
+    peerSdk,
+    peerTree,
+    view,
+  } = await renderSameIdentityPanes();
+  using sweep = observeReconnectSweep(observerSdk, observerEngine);
   await setLifecycleNetworkMode(observer, true);
-  await waitFor(() => expect(observerSdk.events.connected).toBe(false));
-  await renameOnPeer(peerSdk, "Canary A", "Renamed while away");
+  await waitForLifecycleDisconnect(observerSdk, observerEngine);
+  await renameOnPeer(
+    peerSdk,
+    "Canary A",
+    "Renamed while away",
+    peerTree,
+    peerEngine,
+  );
   await expectNoLateLifecycleRequests();
   expect(getExplorerSidebarItemsByName(observer, "Canary A")).toHaveLength(1);
 
   await setLifecycleNetworkMode(observer, false);
-  await waitForLifecycleConnection(observerSdk, 2);
+  await waitForLifecycleConnection(observerSdk, 2, observerEngine);
   await sweep.wait();
   await expectRenamedFolder(observer);
-  await unmountLifecyclePane({ view, pane: observer, sdk: () => observerSdk });
+  await unmountLifecyclePane({
+    engineClient: () => observerEngine,
+    pane: observer,
+    sdk: () => observerSdk,
+    view,
+  });
   await expectNoLateLifecycleRequests();
 }, 90_000);
 
@@ -136,10 +223,10 @@ test("restart shows a folder a peer renamed while this session was closed", asyn
   const hostConfig = createTestHostConfig({
     autoProvisionIdentity: true,
     localIdentityNamespace: namespace,
-  }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+  }).withOverrides(storage.hostOverrides());
   const first = renderLifecyclePane(hostConfig);
   await seedLifecycleTree(first.pane);
-  await waitForLifecycleConnection(first.sdk(), 1);
+  await waitForLifecycleConnection(first.sdk(), 1, first.engineClient());
   await waitForPersistedPaneLocalIdentity(namespace);
   const recoveryKey = await readPaneRecoveryKey(first.pane);
   await unmountLifecyclePane(first);
@@ -155,12 +242,18 @@ test("restart shows a folder a peer renamed while this session was closed", asyn
   await restorePaneFromRecoveryKey(peer.pane, recoveryKey);
   await openExplorer(peer.pane);
   await expectLifecycleNotes(peer.pane);
-  await renameOnPeer(peer.sdk(), "Canary A", "Renamed while away");
+  await renameOnPeer(
+    peer.sdk(),
+    "Canary A",
+    "Renamed while away",
+    null,
+    peer.engineClient(),
+  );
   await unmountLifecyclePane(peer);
 
   const restarted = renderLifecyclePane(hostConfig);
   await waitForSinglePaneProvisioning(restarted.pane);
-  await waitForLifecycleConnection(restarted.sdk(), 1);
+  await waitForLifecycleConnection(restarted.sdk(), 1, restarted.engineClient);
   await openExplorer(restarted.pane);
   await expectRenamedFolder(restarted.pane);
   await unmountLifecyclePane(restarted);

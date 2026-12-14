@@ -2,11 +2,9 @@ import type {
   EngineClient,
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
-  IdentityKeyPackage,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
   RootPublicIdentity,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
@@ -14,13 +12,19 @@ import {
   validateIdentitySeedPhrase,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
+import { runRustEngineSeedPhraseRecovery } from "../engine/enginePairingAndDevices";
 import {
-  finishEngineDevicePairing,
-  runRustEngineSeedPhraseRecovery,
-} from "../engine/enginePairingAndDevices";
+  completeRustEngineDevicePairing,
+  type RustPairingHandoffProvider,
+} from "../engine/enginePairingInitiator";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import type { useTearleads } from "../sdk/TearleadsProvider";
-import { prepareForIdentityTransition } from "./identityRuntimeTransition";
+import {
+  capturePreviousIdentity,
+  clearPreviousIdentity,
+  type PreviousPairingIdentity,
+  rollbackPreviousIdentity,
+} from "./identityPairingRollback";
 import type {
   LocalIdentityRepository,
   LocalIdentitySummary,
@@ -28,6 +32,11 @@ import type {
 
 export interface CompleteDevicePairingOptions
   extends FinishDevicePairingOptions {
+  /**
+   * Optional public root identity + one-shot session handoff exported from an
+   * ephemeral or previous-identity Rust pairing engine.
+   */
+  readonly rustPairingHandoff?: RustPairingHandoffProvider | undefined;
   /**
    * When true and another identity is currently active, persist its session and
    * transition cleanly to the paired account (keeping the previous identity in
@@ -37,6 +46,7 @@ export interface CompleteDevicePairingOptions
 }
 
 interface DevicePairingAndRecoveryActionsInput {
+  readonly apiBaseUrl?: string | undefined;
   readonly clearDatabase?: (() => void) | undefined;
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,
@@ -60,119 +70,38 @@ interface DevicePairingAndRecoveryActionsInput {
   readonly transitionInFlightRef: MutableRefObject<boolean>;
 }
 
-interface PreviousPairingIdentity {
-  readonly keyPackage: IdentityKeyPackage;
-  readonly session: Tearleads["session"]["snapshot"];
+async function finishPairingForActiveBackend(input: {
+  readonly deps: DevicePairingAndRecoveryActionsInput;
+  readonly finishOptions: FinishDevicePairingOptions | undefined;
+  readonly hadPreviousIdentity: boolean;
+  readonly handoffPayload: Readonly<Record<string, unknown>> | null;
+  readonly options?: CompleteDevicePairingOptions | undefined;
+  readonly pairingId: string;
   readonly signingFingerprint: string;
-}
-
-function assertGenerationCurrent(
-  generationIdRef: MutableRefObject<number>,
-  generationId: number,
-): void {
-  if (generationIdRef.current !== generationId) {
-    throw new Error("Identity transition was superseded.");
-  }
-}
-
-async function capturePreviousIdentity(input: {
-  readonly generationId: number;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly localPersistence: LocalIdentityRepository | null | undefined;
-  readonly onIdentitiesChanged:
-    | ((identities: readonly LocalIdentitySummary[]) => void)
-    | undefined;
-  readonly persistSessionBeforeIdentityTransition:
-    | (() => Promise<void>)
-    | undefined;
-  readonly previousSigningFingerprint: string;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<PreviousPairingIdentity> {
-  const keyPackage = await input.tearleads.identity.exportKeyPackage();
-  assertGenerationCurrent(input.generationIdRef, input.generationId);
-  if (keyPackage.signingFingerprint !== input.previousSigningFingerprint) {
-    throw new Error(
-      "Current identity fingerprint does not match its key package.",
-    );
-  }
-  await input.persistSessionBeforeIdentityTransition?.();
-  assertGenerationCurrent(input.generationIdRef, input.generationId);
-  const session = { ...input.tearleads.session.snapshot };
-  if (input.localPersistence) {
-    const identities = await input.localPersistence.upsert(keyPackage);
-    assertGenerationCurrent(input.generationIdRef, input.generationId);
-    input.onIdentitiesChanged?.(identities);
-  }
-  return {
-    keyPackage,
-    session,
-    signingFingerprint: input.previousSigningFingerprint,
-  };
-}
-
-async function clearPreviousIdentity(input: {
-  readonly clearDatabase: (() => void) | undefined;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<void> {
-  prepareForIdentityTransition(input.tearleads);
-  input.clearDatabase?.();
-  await input.tearleads.identity.setKeyPairs({
-    encapsulationKeyPair: null,
-    signingKeyPair: null,
-  });
-}
-
-async function rollbackPreviousIdentity(input: {
-  readonly clearDatabase: (() => void) | undefined;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly generationId: number;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly localPersistence: LocalIdentityRepository | null | undefined;
-  readonly onIdentitiesChanged:
-    | ((identities: readonly LocalIdentitySummary[]) => void)
-    | undefined;
-  readonly previous: PreviousPairingIdentity;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<void> {
-  if (input.generationIdRef.current !== input.generationId) {
-    return;
-  }
-  try {
-    prepareForIdentityTransition(input.tearleads);
-    input.clearDatabase?.();
-    await input.tearleads.identity.setKeyPairs({
-      encapsulationKeyPair: null,
-      signingKeyPair: null,
+}): Promise<FinishDevicePairingOutcome> {
+  const { deps, finishOptions, pairingId, signingFingerprint } = input;
+  const runRustCompletion = () =>
+    completeRustEngineDevicePairing({
+      apiBaseUrl: deps.apiBaseUrl,
+      clearDatabase: deps.clearDatabase,
+      ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
+      finishOptions,
+      getEngineClient: deps.getEngineClient,
+      hadPreviousIdentity: input.hadPreviousIdentity,
+      handoffPayload: input.handoffPayload,
+      pairingId,
+      rootIdentity: input.options?.rustPairingHandoff?.rootIdentity,
+      signingFingerprint,
+      tearleads: deps.tearleads,
     });
-    assertGenerationCurrent(input.generationIdRef, input.generationId);
-    const restored = await input.tearleads.identity.importKeyPackage(
-      input.previous.keyPackage,
-    );
-    assertGenerationCurrent(input.generationIdRef, input.generationId);
-    if (
-      restored &&
-      restored.signingFingerprint !== input.previous.signingFingerprint
-    ) {
-      throw new Error("Identity fingerprint does not match its key package.");
-    }
-    await input.ensureIdentityDatabaseReady(input.previous.signingFingerprint);
-    assertGenerationCurrent(input.generationIdRef, input.generationId);
-    if (input.localPersistence) {
-      const identities = await input.localPersistence.setActive(
-        input.previous.signingFingerprint,
-      );
-      assertGenerationCurrent(input.generationIdRef, input.generationId);
-      input.onIdentitiesChanged?.(identities);
-    }
-    input.tearleads.session.setContext(input.previous.session);
-  } catch (rollbackError: unknown) {
-    input.tearleads.logError(
-      "Failed to restore previous identity after pairing",
-      rollbackError,
-    );
+  if (deps.rustEngineBacked) {
+    return runRustCompletion();
   }
+  await deps.ensureIdentityDatabaseReady(signingFingerprint);
+  const activeEngineClient = deps.getEngineClient?.(signingFingerprint) ?? null;
+  return activeEngineClient
+    ? runRustCompletion()
+    : deps.tearleads.devices.finishPairing(pairingId, finishOptions);
 }
 
 async function runCompleteDevicePairing(input: {
@@ -203,6 +132,12 @@ async function runCompleteDevicePairing(input: {
         })
       : Promise.resolve();
   try {
+    // Export any Rust pairing session handoff BEFORE clearing the previous
+    // identity's engine so an identity-switch pairing retains its session.
+    const handoffPayload =
+      deps.rustEngineBacked && options?.rustPairingHandoff
+        ? await options.rustPairingHandoff.takeHandoff()
+        : null;
     if (previousSigningFingerprint !== null) {
       previous = await capturePreviousIdentity({
         generationId,
@@ -220,28 +155,17 @@ async function runCompleteDevicePairing(input: {
         tearleads: deps.tearleads,
       });
     }
-    await deps.ensureIdentityDatabaseReady(input.signingFingerprint);
     const finishOptions: FinishDevicePairingOptions | undefined =
       options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
-    const activeEngineClient =
-      deps.getEngineClient?.(input.signingFingerprint) ?? null;
-    if (deps.rustEngineBacked && !activeEngineClient) {
-      await restore();
-      return {
-        reason:
-          "Engine device pairing completion requires an open database for the paired identity.",
-        status: "unavailable",
-      };
-    }
-    const outcome = activeEngineClient
-      ? await finishEngineDevicePairing(
-          activeEngineClient,
-          deps.tearleads,
-          pairingId,
-          input.signingFingerprint,
-          finishOptions,
-        )
-      : await deps.tearleads.devices.finishPairing(pairingId, finishOptions);
+    const outcome = await finishPairingForActiveBackend({
+      deps,
+      finishOptions,
+      hadPreviousIdentity: previousSigningFingerprint !== null,
+      handoffPayload,
+      options,
+      pairingId,
+      signingFingerprint: input.signingFingerprint,
+    });
     if (outcome.status === "paired") {
       await deps.persistLocalIdentity().catch((error: unknown) => {
         deps.tearleads.logError(
@@ -266,6 +190,7 @@ function useCompleteDevicePairingAction(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
   const {
+    apiBaseUrl,
     clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
@@ -305,6 +230,7 @@ function useCompleteDevicePairingAction(
       }
       return runCompleteDevicePairing({
         deps: {
+          apiBaseUrl,
           clearDatabase,
           ensureIdentityDatabaseReady,
           generationIdRef,
@@ -326,6 +252,7 @@ function useCompleteDevicePairingAction(
       });
     },
     [
+      apiBaseUrl,
       clearDatabase,
       ensureIdentityDatabaseReady,
       generationIdRef,

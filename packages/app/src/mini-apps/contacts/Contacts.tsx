@@ -4,6 +4,7 @@ import { CopyMyIdentityLinkButton } from "../../components/identity/CopyMyIdenti
 import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
+import { isEngineDocumentStore } from "../../stores/documents/engineDocumentStore";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";
@@ -32,6 +33,16 @@ function ContactsDetailRoute({
   const selected = model.entries.find(
     (entry) => entry.id === model.selectedContactId,
   );
+  const selectedStore =
+    model.route === "selection" && model.selectedContactId
+      ? model.getContactDocumentStore(model.selectedContactId)
+      : null;
+  useEffect(() => {
+    if (!selectedStore || !isEngineDocumentStore(selectedStore)) return;
+    const release = selectedStore.retainSession();
+    void selectedStore.ensureInitialized();
+    return release;
+  }, [selectedStore]);
   const resolveAddressWriter = useRowWritersForDocument({
     documentId: selected?.documentId ?? null,
     enabled:

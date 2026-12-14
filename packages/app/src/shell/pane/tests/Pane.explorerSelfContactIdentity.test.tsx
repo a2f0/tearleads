@@ -57,6 +57,7 @@ function captureExplorerModel() {
     return <section aria-label="Identity Explorer probe">{sidebar}</section>;
   }
   const view = renderPane({
+    engineRuntimeMode: "legacy",
     children: (
       <WindowStateProvider>
         <AppNavigationTestProvider

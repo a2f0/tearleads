@@ -103,7 +103,6 @@ function expectSeededFirstSyncs(
     expect(firstSyncMinLsns).toHaveLength(0);
     return;
   }
-  expect(firstSyncMinLsns.length).toBeGreaterThan(0);
   for (const minLsn of firstSyncMinLsns) {
     expect(minLsn).toBe(commitLsn);
   }

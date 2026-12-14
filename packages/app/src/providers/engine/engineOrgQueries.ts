@@ -14,7 +14,9 @@ import {
   PendingBlobDeletionsResponseSchema,
 } from "@tearleads/validators/response";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 import { listEngineLocalOrganizations } from "./engineLocalOrganizations";
+import { resolveEngineOrganizationMembersHead } from "./engineOrgMembersHead";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
@@ -22,9 +24,59 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "./engineRemoteWorkflow";
 
+export interface EngineOrgSessionOptions {
+  readonly apiBaseUrl?: string | undefined;
+  readonly tearleads?: Tearleads | undefined;
+}
+
 export { listEngineLocalOrganizations };
 
 const pauseListenersByClient = new WeakMap<EngineClient, Set<() => void>>();
+const inFlightReadModelSyncByClient = new WeakMap<
+  EngineClient,
+  Map<string, Promise<void>>
+>();
+
+export async function syncEngineOrgReadModelOnce(
+  client: EngineClient,
+  organizationId: string,
+  requesterUserId: string,
+  options: { readonly onlyIfMissing?: boolean | undefined } = {},
+): Promise<void> {
+  let byKey = inFlightReadModelSyncByClient.get(client);
+  if (!byKey) {
+    byKey = new Map();
+    inFlightReadModelSyncByClient.set(client, byKey);
+  }
+  const key = `${organizationId}\u0000${requesterUserId}`;
+  const existing = byKey.get(key);
+  if (existing) {
+    return existing;
+  }
+  const run = (async () => {
+    if (options.onlyIfMissing) {
+      const check = await client.dispatch({
+        method: "getOrgReadModel",
+        organizationId,
+        requesterUserId,
+      });
+      if (check.kind === "orgReadModel" && check.readModel.state) {
+        return;
+      }
+    }
+    await runEngineRemoteOrgWorkflow(client, {
+      operation: "syncReadModel",
+      organizationId,
+      requesterUserId,
+    });
+  })().finally(() => {
+    if (byKey.get(key) === run) {
+      byKey.delete(key);
+    }
+  });
+  byKey.set(key, run);
+  return run;
+}
 
 function notifyEngineOrgSyncPauses(client: EngineClient): void {
   const listeners = pauseListenersByClient.get(client);
@@ -82,6 +134,9 @@ export async function setEngineOrgSyncPause(
       };
     }
     notifyEngineOrgSyncPauses(client);
+    if (!response.paused) {
+      await client.dispatch({ method: "syncNow" }).catch(() => undefined);
+    }
     const cachedList = cachedMembershipsByClient.get(client);
     const cached = cachedList?.find(
       (entry) => entry.organizationId === response.organizationId,
@@ -167,7 +222,15 @@ export function subscribeEngineUserOrganizations(
 
 export async function listEngineUserOrganizations(
   client: EngineClient,
+  options?: EngineOrgSessionOptions,
 ): Promise<OrganizationMembership[]> {
+  if (options?.tearleads && options.apiBaseUrl) {
+    await ensureAuthenticatedEngineSyncSession(
+      client,
+      options.apiBaseUrl,
+      options.tearleads,
+    );
+  }
   const data = await runEngineRemoteOrgWorkflow(client, {
     operation: "listUserOrganizations",
   });
@@ -195,10 +258,11 @@ function notifyEngineUserOrganizations(
 
 export async function refreshEngineUserOrganizations(
   client: EngineClient,
+  options?: EngineOrgSessionOptions,
 ): Promise<OrganizationMembership[]> {
   const seq = (membershipsRefreshSeqByClient.get(client) ?? 0) + 1;
   membershipsRefreshSeqByClient.set(client, seq);
-  const memberships = await listEngineUserOrganizations(client);
+  const memberships = await listEngineUserOrganizations(client, options);
   if (membershipsRefreshSeqByClient.get(client) !== seq) {
     return [...(cachedMembershipsByClient.get(client) ?? memberships)];
   }
@@ -238,8 +302,12 @@ export async function setEngineOrganizationLeaveRequested(
   tearleads: Tearleads,
   organizationId: string,
   requested: boolean,
+  apiBaseUrl?: string,
 ): Promise<OrganizationLeaveRequestResult> {
   try {
+    if (apiBaseUrl) {
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+    }
     if (!requested) {
       const data = await runEngineRemoteOrgWorkflow(client, {
         operation: "leaveOrganization",
@@ -268,29 +336,34 @@ export async function setEngineOrganizationLeaveRequested(
       };
     }
 
-    const readModelRes = await client.dispatch({
+    let readModelRes = await client.dispatch({
       method: "getOrgReadModel",
       organizationId,
       requesterUserId: signer.userId,
     });
-    const readModel =
+    let readModel =
       readModelRes.kind === "orgReadModel" ? readModelRes.readModel : null;
-    const memberGroupId = readModel?.state?.memberGroupId ?? null;
-    const memberGroup = readModel?.groups.find(
-      (group) => group.groupId === memberGroupId,
-    );
-    const stateHash =
-      memberGroup?.stateHash ?? readModel?.state?.memberGroupStateHash ?? null;
-    const keyFingerprint = readModel?.state?.organizationKeyFingerprint ?? null;
-    if (
-      !memberGroupId ||
-      !stateHash ||
-      !keyFingerprint ||
-      memberGroup?.stateVersion === null ||
-      memberGroup?.stateVersion === undefined ||
-      memberGroup?.keyEpoch === null ||
-      memberGroup?.keyEpoch === undefined
-    ) {
+    if (!readModel?.state && tearleads.network.online) {
+      await syncEngineOrgReadModelOnce(client, organizationId, signer.userId, {
+        onlyIfMissing: true,
+      }).catch(() => null);
+      readModelRes = await client.dispatch({
+        method: "getOrgReadModel",
+        organizationId,
+        requesterUserId: signer.userId,
+      });
+      readModel =
+        readModelRes.kind === "orgReadModel" ? readModelRes.readModel : null;
+    }
+    const membersHead = await resolveEngineOrganizationMembersHead({
+      apiBaseUrl,
+      client,
+      organizationId,
+      readModel,
+      tearleads,
+      userId: signer.userId,
+    });
+    if (!membersHead) {
       return {
         httpStatus: null,
         message: "Organization membership evidence is not synced locally yet.",
@@ -299,13 +372,7 @@ export async function setEngineOrganizationLeaveRequested(
     }
 
     const data = await runEngineRemoteOrgWorkflow(client, {
-      membersHead: {
-        keyEpoch: memberGroup.keyEpoch,
-        keyFingerprint,
-        principalId: memberGroupId,
-        stateHash,
-        version: memberGroup.stateVersion,
-      },
+      membersHead,
       operation: "leaveOrganization",
       organizationId,
       signer,
@@ -335,8 +402,16 @@ export async function listEnginePendingBlobDeletions(
   client: EngineClient,
   organizationId: string,
   query?: PendingBlobDeletionsQuery,
+  options?: EngineOrgSessionOptions,
 ): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>> {
   try {
+    if (options?.tearleads && options.apiBaseUrl) {
+      await ensureAuthenticatedEngineSyncSession(
+        client,
+        options.apiBaseUrl,
+        options.tearleads,
+      );
+    }
     const data = await runEngineRemoteOrgWorkflow(client, {
       ...(query?.cursor ? { cursor: query.cursor } : {}),
       ...(query?.limit !== undefined ? { limit: query.limit } : {}),

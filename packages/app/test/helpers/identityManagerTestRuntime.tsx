@@ -9,6 +9,10 @@ import {
 import { AppRuntimeProvider } from "../../src/providers/AppRuntimeProvider";
 import { DeveloperModeProvider } from "../../src/providers/developer-mode/DeveloperModeProvider";
 import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
+import {
+  clearInMemoryTestEngineVaults,
+  createInMemoryEngineClientFactory,
+} from "./inMemoryEngineClientFactory";
 import { withManualIdentity } from "./manualIdentityProfile";
 import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
@@ -23,13 +27,22 @@ import { createHostConfigForTest } from "./testHostConfig";
 export function createIdentityManagerHostConfig(
   options: { readonly browserManagedKeyring?: boolean } = {},
 ): AppHostConfig {
+  const engineFactory = createInMemoryEngineClientFactory({
+    wsUrl: "ws://events.example.test",
+  });
   const base = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
+    createEngineClient: engineFactory.createEngineClient,
     createSQLiteRuntime: () =>
       createSQLiteRuntime({
         workerConstructor: MockWorker,
       }),
+    deleteEngineDatabase: engineFactory.deleteEngineDatabase,
     profile: withManualIdentity(APP_HOST_PROFILES.app),
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
     wsUrl: "ws://events.example.test",
   });
 
@@ -71,15 +84,21 @@ function TearleadsProbe({
 
 export function IdentityManagerTestRuntime({
   children,
+  engineRuntimeMode,
   hostConfig,
   onTearleadsReady,
 }: PropsWithChildren<{
+  engineRuntimeMode?: "legacy" | "rust-engine";
   hostConfig: AppHostConfig;
   onTearleadsReady: (tearleads: Tearleads) => void;
 }>) {
   return (
     <DeveloperModeProvider>
-      <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
+      <AppRuntimeProvider
+        autoProvisionEnabled={false}
+        engineRuntimeMode={engineRuntimeMode}
+        hostConfig={hostConfig}
+      >
         <TearleadsProbe onReady={onTearleadsReady} />
         {children}
       </AppRuntimeProvider>
@@ -95,5 +114,6 @@ export async function cleanupIdentityManagerTestEnvironment(): Promise<void> {
   // undisposed coordinator would keep issuing requests and sharing the keyring
   // across tests. Mirrors cleanupPaneTestEnvironment.
   await new Promise((resolve) => setTimeout(resolve, 0));
+  clearInMemoryTestEngineVaults();
   globalThis.localStorage?.clear();
 }

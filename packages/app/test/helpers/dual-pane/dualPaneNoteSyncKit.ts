@@ -100,10 +100,29 @@ export function documentSyncBatchSizes(requestStartIndex: number): number[] {
   return listProxiedApiRequests()
     .slice(requestStartIndex)
     .filter(
-      (request) => request.url.endsWith("/sync") && request.status === 200,
+      (request) =>
+        request.status === 200 &&
+        (request.url.endsWith("/sync") ||
+          request.url.endsWith("/documents/pulls/query")),
     )
     .flatMap((request) => {
       const response = parseResponseBody(request);
+      if (request.url.endsWith("/documents/pulls/query")) {
+        const results =
+          typeof response === "object" && response !== null
+            ? Reflect.get(response, "results")
+            : null;
+        if (!Array.isArray(results)) {
+          throw new Error("Expected a batched document pulls response.");
+        }
+        return results.flatMap((item) => {
+          const sync =
+            typeof item === "object" && item !== null
+              ? Reflect.get(item, "sync")
+              : null;
+          return isDocumentSyncResponse(sync) ? [sync.updates.length] : [];
+        });
+      }
       invariant(
         isDocumentSyncResponse(response),
         "Expected a document sync response.",

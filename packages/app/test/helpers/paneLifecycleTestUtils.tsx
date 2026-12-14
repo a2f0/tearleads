@@ -1,10 +1,11 @@
 import { expect, spyOn } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { isDocumentSyncResponse } from "@tearleads/validators/response";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
 import type { AppHostConfig } from "../../src/host/AppHostConfig";
+import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
 import { waitForAppTestRuntimeToSettle } from "./appRuntimeIdle";
 import {
@@ -22,6 +23,13 @@ import {
 import { requestPath } from "./dualPaneRequestSummary";
 import { listProxiedApiRequests } from "./msw/server";
 import {
+  type EngineClientRef,
+  getLifecycleConnectionGeneration,
+  isLifecycleConnected,
+  resolveEngineClient,
+  trackEngineLifecycle,
+} from "./paneLifecycleConnection";
+import {
   createTestHostConfig,
   renderPane,
   waitForPaneRuntimeToSettle,
@@ -29,9 +37,64 @@ import {
 import { documentSyncIntentCounts } from "./proxiedApiRequestMetrics";
 import { waitForPersonalBootstrap } from "./waitForPersonalBootstrap";
 
-function SdkProbe({ capture }: { capture: (sdk: Tearleads) => void }) {
+export {
+  type EngineClientRef,
+  getLifecycleConnectionGeneration,
+  isLifecycleConnected,
+  trackEngineLifecycle,
+};
+
+export async function waitForLifecycleDisconnect(
+  sdk: Tearleads,
+  engineClient?: EngineClientRef,
+): Promise<void> {
+  const client = resolveEngineClient(engineClient);
+  if (client) {
+    await waitFor(
+      async () => {
+        const res = await client.dispatch({ method: "syncStatus" });
+        expect(res.kind).toBe("syncStatus");
+        if (res.kind === "syncStatus") {
+          const state = res.status.realtimeState;
+          const tracker = trackEngineLifecycle(client);
+          if (tracker) tracker.lastState = state;
+          expect(state === "disconnected" || state === "closed").toBe(true);
+        }
+      },
+      { timeout: 20_000 },
+    );
+    return;
+  }
+  await waitFor(() => expect(sdk.events.connected).toBe(false));
+}
+
+export async function listLifecyclePendingWritesCount(
+  sdk: Tearleads,
+  engineClient?: EngineClientRef,
+): Promise<number> {
+  const client = resolveEngineClient(engineClient);
+  if (client) {
+    const res = await client.dispatch({ method: "listPendingWrites" });
+    return res.kind === "pendingWrites" ? res.result.totalCount : 0;
+  }
+  return (await sdk.containerContents.documentQueries().listPendingWrites())
+    .length;
+}
+
+function SdkProbe({
+  capture,
+  captureEngineClient,
+}: {
+  capture: (sdk: Tearleads) => void;
+  captureEngineClient: (client: EngineClient | null) => void;
+}) {
   const sdk = useTearleads();
+  const engineClient = useIdentityEngineClient();
   useEffect(() => capture(sdk), [capture, sdk]);
+  useEffect(() => {
+    trackEngineLifecycle(engineClient);
+    captureEngineClient(engineClient);
+  }, [captureEngineClient, engineClient]);
   return null;
 }
 
@@ -41,10 +104,11 @@ export function renderLifecyclePane(
   }),
   options: Pick<
     Parameters<typeof renderPane>[0] & {},
-    "legalTermsAgreement"
+    "engineRuntimeMode" | "legalTermsAgreement"
   > = {},
 ) {
   let current: Tearleads | undefined;
+  let currentEngineClient: EngineClient | null = null;
   const view = renderPane({
     ...options,
     hostConfig,
@@ -53,12 +117,16 @@ export function renderLifecyclePane(
         capture={(sdk) => {
           current = sdk;
         }}
+        captureEngineClient={(client) => {
+          currentEngineClient = client;
+        }}
       />
     ),
   });
   const pane = view.container.querySelector<HTMLElement>(".pane");
   invariant(pane, "Expected lifecycle pane");
   return {
+    engineClient: () => currentEngineClient,
     pane,
     view,
     sdk: () => {
@@ -71,7 +139,24 @@ export function renderLifecyclePane(
 export async function waitForLifecycleConnection(
   sdk: Tearleads,
   generation: number,
+  engineClient?: EngineClientRef,
 ) {
+  if (engineClient) {
+    await waitFor(
+      async () => {
+        const client = resolveEngineClient(engineClient);
+        expect(client).not.toBeNull();
+        invariant(client, "Expected lifecycle EngineClient");
+        const tracker = trackEngineLifecycle(client);
+        const connected = await isLifecycleConnected(sdk, client);
+        expect(connected).toBe(true);
+        expect(tracker?.ackCount ?? 0).toBeGreaterThanOrEqual(generation);
+      },
+      { timeout: 20_000 },
+    );
+    await waitForPaneRuntimeToSettle();
+    return;
+  }
   await waitFor(() => {
     expect(sdk.events.connected).toBe(true);
     expect(sdk.events.connectionGeneration).toBe(generation);
@@ -85,7 +170,27 @@ export async function waitForLifecycleConnection(
  * query follows local work the runtime-settle helper cannot see, so a
  * measurement that ended between the two queries would miss the second.
  */
-export async function waitForLifecycleTreeCrawl(sdk: Tearleads) {
+export async function waitForLifecycleTreeCrawl(
+  sdk: Tearleads,
+  engineClient?: EngineClientRef,
+) {
+  if (engineClient) {
+    await waitFor(
+      async () => {
+        const client = resolveEngineClient(engineClient);
+        expect(client).not.toBeNull();
+        invariant(client, "Expected lifecycle EngineClient");
+        const res = await client.dispatch({ method: "syncStatus" });
+        expect(res.kind).toBe("syncStatus");
+        if (res.kind === "syncStatus") {
+          expect(res.status.treeReady).toBe(true);
+          expect(res.status.pendingHttpRequestId).toBeNull();
+        }
+      },
+      { timeout: 20_000 },
+    );
+    return;
+  }
   await waitFor(
     () =>
       expect(
@@ -140,7 +245,20 @@ export async function expectLifecycleNotes(pane: HTMLElement) {
  * Observe, never invoke, the catch-up listing the SDK starts when the
  * socket's real acknowledgement advances the connection generation.
  */
-export function observeReconnectSweep(sdk: Tearleads) {
+export function observeReconnectSweep(
+  sdk: Tearleads,
+  engineClient?: EngineClient | null,
+) {
+  if (engineClient) {
+    trackEngineLifecycle(engineClient);
+    return {
+      [Symbol.dispose]: () => {},
+      wait: async () => {
+        await waitForLifecycleTreeCrawl(sdk, engineClient);
+        await waitForPaneRuntimeToSettle();
+      },
+    };
+  }
   const sweep = spyOn(
     sdk.deviceFirst.open().reconciler,
     "reconcileAcknowledgedConnection",
@@ -260,12 +378,26 @@ export async function expectNoLateLifecycleRequests() {
 }
 
 export async function unmountLifecyclePane(
-  fixture: ReturnType<typeof renderLifecyclePane>,
+  fixture: Omit<ReturnType<typeof renderLifecyclePane>, "engineClient"> & {
+    readonly engineClient?: ReturnType<
+      typeof renderLifecyclePane
+    >["engineClient"];
+  },
 ) {
+  const client = fixture.engineClient?.() ?? null;
   fixture.view.unmount();
   // Let the real provider's deferred disposal run before another runtime opens.
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(fixture.sdk().events.connected).toBe(false);
+  if (client) {
+    await waitFor(
+      async () => {
+        expect(await isLifecycleConnected(fixture.sdk(), client)).toBe(false);
+      },
+      { timeout: 10_000 },
+    );
+  } else {
+    expect(fixture.sdk().events.connected).toBe(false);
+  }
   await waitForPaneRuntimeToSettle();
 }
 

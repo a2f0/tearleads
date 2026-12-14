@@ -9,6 +9,10 @@ import {
 } from "@tearleads/client-sdk";
 import type { EngineListAllDocumentsOptions } from "@tearleads/core/engine-wasm";
 import {
+  listEngineContainerDocumentSidebarWindow,
+  listEngineContainerItemWindow,
+} from "./engineContainerItemWindow";
+import {
   isEngineFolderMoveIntent,
   mapEngineDocumentSummary,
   mapEngineLocalSyncNotice,
@@ -197,6 +201,7 @@ function createEngineRecoveryQueryMethods(
   | "listPendingWrites"
   | "listRecoveryFolderMoveIds"
   | "listRecoveryFolders"
+  | "retryPendingWriteItem"
 > {
   return {
     async discardRecoveryFolder(input) {
@@ -277,6 +282,9 @@ function createEngineRecoveryQueryMethods(
         ? response.recoveryFolders.map(mapEngineRecoveryFolder)
         : [];
     },
+    async retryPendingWriteItem() {
+      await client.dispatch({ method: "syncNow" }).catch(() => undefined);
+    },
   };
 }
 
@@ -287,6 +295,12 @@ export function createEngineDocumentQueries(
   return {
     ...fallback,
     ...createEngineRecoveryQueryMethods(client),
+    listContainerDocumentSidebarWindow(input) {
+      return listEngineContainerDocumentSidebarWindow(client, input);
+    },
+    listContainerItemWindow(input) {
+      return listEngineContainerItemWindow(client, input);
+    },
     async listLinkedContainerIdsByDocumentIds(documentIds) {
       const entries = await Promise.all(
         documentIds.map(async (id) => {
@@ -304,6 +318,7 @@ export function createEngineDocumentQueries(
       );
       return new Map(entries);
     },
+    loadContainerDocumentWatermark: async () => null,
     async loadContainerDocumentSummary(input) {
       const docs = await listEngineAllDocuments(client, {
         containerId: input.containerId,
@@ -330,6 +345,9 @@ export function createEngineDocumentQueries(
           ? { requireHydrated: input.requireHydrated }
           : {}),
       });
+    },
+    async retryPendingWriteItem() {
+      await client.dispatch({ method: "syncNow" }).catch(() => undefined);
     },
   };
 }

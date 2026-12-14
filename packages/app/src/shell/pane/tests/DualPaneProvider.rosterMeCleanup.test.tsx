@@ -89,6 +89,7 @@ async function prepareRegisteredContacts() {
   const probe = captureRegisteredPane();
   const view = renderDualPane({
     autoProvisionRight: false,
+    engineRuntimeMode: "legacy",
     rightPaneProvider: InactiveRightPane,
     children: <probe.Probe />,
   });

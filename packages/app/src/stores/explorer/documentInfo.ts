@@ -2,14 +2,146 @@ import type {
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
   DocumentInfo,
+  EngineClient,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
+
+type DocumentInfoAttachment = DocumentInfo["attachments"][number];
+type DocumentInfoLocalDetails = DocumentInfo["local"];
+
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
+import { parseSyncRefusalCode } from "../../providers/engine/engineDocumentQueryMappers";
+import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type RuntimeSnapshot,
   useTearleads,
 } from "../../providers/sdk/TearleadsProvider";
 import { useExplorerDocumentLinks } from "./documentRuntime";
+
+function mapBlobReferenceToAttachment(
+  localId: string,
+  ref: Awaited<
+    ReturnType<typeof listEngineBlobInfo>
+  >["rows"][number]["references"][number],
+): DocumentInfoAttachment {
+  if (ref.attachmentKind === "pending") {
+    return {
+      attachmentKind: "pending",
+      blobId: null,
+      byteLength: ref.byteLength,
+      createdAt: ref.createdAt,
+      localId,
+      mimeType: ref.mimeType,
+      name: ref.name,
+      slotId: ref.slotId,
+      storageKey: ref.storageKey,
+      updatedAt: null,
+    };
+  }
+  return {
+    attachmentKind: "local",
+    blobId: ref.blobId,
+    byteLength: ref.byteLength,
+    createdAt: null,
+    localId,
+    mimeType: ref.mimeType,
+    name: ref.name,
+    slotId: ref.slotId,
+    storageKey: ref.storageKey,
+    updatedAt: ref.updatedAt,
+  };
+}
+
+function collectLocalDocumentAttachments(
+  blobInfo: Awaited<ReturnType<typeof listEngineBlobInfo>>,
+  localId: string,
+): DocumentInfoAttachment[] {
+  const attachments: DocumentInfoAttachment[] = [];
+  for (const row of blobInfo.rows) {
+    for (const ref of row.references) {
+      if (ref.localId === localId) {
+        attachments.push(mapBlobReferenceToAttachment(localId, ref));
+      }
+    }
+  }
+  return attachments;
+}
+
+function resolveDocumentLocalSyncStatus(input: {
+  readonly hasDocumentId: boolean;
+  readonly hasPendingWork: boolean;
+  readonly hasSyncFailure: boolean;
+}): DocumentInfoLocalDetails["syncStatus"] {
+  if (!input.hasDocumentId) return "local-only";
+  if (input.hasSyncFailure) return "blocked";
+  return input.hasPendingWork ? "pending" : "synced";
+}
+
+async function loadEngineLocalDocumentInfo(
+  engineClient: EngineClient,
+  localId: string,
+): Promise<{
+  readonly attachments: DocumentInfoAttachment[];
+  readonly contentSnapshot: string | null;
+  readonly local: DocumentInfoLocalDetails;
+}> {
+  const [summary, pendingRes, blobInfo] = await Promise.all([
+    loadEngineDocumentSummary(engineClient, localId),
+    engineClient.dispatch({ method: "listPendingWrites" }),
+    listEngineBlobInfo(engineClient, { limit: 999 }),
+  ]);
+  const pendingWrites =
+    pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
+  const pendingUpdate =
+    pendingWrites?.queuedUpdates.find((entry) => entry.localId === localId) ??
+    null;
+  const pendingAttachments =
+    pendingWrites?.pendingAttachments.filter(
+      (entry) => entry.localId === localId,
+    ) ?? [];
+  const attachments = collectLocalDocumentAttachments(blobInfo, localId);
+  const pendingAttachmentByteLength = pendingAttachments.reduce(
+    (sum, att) => sum + att.byteLength,
+    0,
+  );
+  const pendingUpdateCount = pendingUpdate?.updateCount ?? 0;
+  const syncFailureCode = parseSyncRefusalCode(pendingUpdate?.syncFailureCode);
+  const hasDocumentId = Boolean(summary?.documentId);
+  const local: DocumentInfoLocalDetails = {
+    accessEpoch: null,
+    accessStateHash: null,
+    ...(summary?.avatar ? { avatar: summary.avatar } : {}),
+    containerId: summary?.containerId ?? null,
+    documentId: summary?.documentId ?? null,
+    documentKind: summary?.documentKind ?? null,
+    hasContentKeyBundle: hasDocumentId,
+    hasDocumentKekTargets: hasDocumentId,
+    hasDocumentManifestBundle: hasDocumentId,
+    icon: summary?.icon ?? null,
+    lastCommitLsn: null,
+    localDocumentManifestHash: null,
+    localId,
+    peerPreemptionCount: 0,
+    pendingAttachmentByteLength,
+    pendingAttachmentCount: pendingAttachments.length,
+    pendingUpdateCount,
+    syncCategory: null,
+    syncFailureAttemptedAt: null,
+    syncFailureCode,
+    syncFailureMessage: pendingUpdate?.syncFailureMessage ?? null,
+    syncStatus: resolveDocumentLocalSyncStatus({
+      hasDocumentId,
+      hasPendingWork: pendingUpdateCount > 0 || pendingAttachments.length > 0,
+      hasSyncFailure: syncFailureCode !== null,
+    }),
+    title: summary?.title ?? null,
+    updatedAt: summary?.updatedAt ?? null,
+    voidUpdateCount: 0,
+  };
+  return { attachments, contentSnapshot: null, local };
+}
 
 export function documentInfoRefreshKey(
   events: readonly unknown[],
@@ -130,6 +262,7 @@ export function useExplorerDocumentInfoLoader(input: {
     documentUpdatedAt,
   } = input;
   const { containerContents } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const isAuthenticated = appData.auth.isAuthenticated;
   const online = appData.state.online;
   const syncCompletionRevision = useDocumentSyncCompletionRevision({
@@ -146,17 +279,30 @@ export function useExplorerDocumentInfoLoader(input: {
   );
 
   return useCallback(
-    (localId: string) => {
+    async (localId: string) => {
       // The key deliberately participates in callback identity so the mounted
       // Info panel refreshes for this document's events, not every runtime event.
       void refreshKey;
+      const remoteInfoMode = isAuthenticated && online ? "if-synced" : "never";
+      if (!engineClient) {
+        return containerContents.loadDocumentInfo({
+          attributionRequestKey: refreshKey,
+          localId,
+          remoteInfoMode,
+        });
+      }
+      const localDocumentInfo = await loadEngineLocalDocumentInfo(
+        engineClient,
+        localId,
+      );
       return containerContents.loadDocumentInfo({
         attributionRequestKey: refreshKey,
+        localDocumentInfo,
         localId,
-        remoteInfoMode: isAuthenticated && online ? "if-synced" : "never",
+        remoteInfoMode,
       });
     },
-    [containerContents, isAuthenticated, online, refreshKey],
+    [containerContents, engineClient, isAuthenticated, online, refreshKey],
   );
 }
 

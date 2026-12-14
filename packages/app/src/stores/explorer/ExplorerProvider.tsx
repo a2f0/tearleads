@@ -25,6 +25,7 @@ import {
   useMemo,
 } from "react";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   defineFacadeKeys,
   projectFacade,
@@ -36,6 +37,7 @@ import { ensureTrashSystemContainer } from "../systemContainerTrash";
 import {
   getOrCreateEngineContainerContentsStore,
   isEngineContainerContentsStoreForClient,
+  updateEngineContainerStoreApiBaseUrl,
 } from "./engineContainerContentsStore";
 import {
   mapEngineContainersToExplorerNodes,
@@ -186,6 +188,7 @@ function useEngineProjectedExplorerNodes(
 function useExplorerStoreAndSlice() {
   const engineClient = useIdentityEngineClient();
   const deviceFirst = useDeviceFirstContainerContents();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const store = useMemo(() => {
     if (!engineClient) return deviceFirst.containerStore;
     return isEngineContainerContentsStoreForClient(
@@ -196,25 +199,39 @@ function useExplorerStoreAndSlice() {
       : getOrCreateEngineContainerContentsStore(
           engineClient,
           deviceFirst.runtime,
+          apiBaseUrl,
         );
-  }, [deviceFirst.containerStore, deviceFirst.runtime, engineClient]);
+  }, [
+    apiBaseUrl,
+    deviceFirst.containerStore,
+    deviceFirst.runtime,
+    engineClient,
+  ]);
   useLayoutEffect(() => {
+    if (engineClient) {
+      updateEngineContainerStoreApiBaseUrl(engineClient, apiBaseUrl);
+    }
     if (store !== deviceFirst.containerStore) {
       store.updateRuntime(deviceFirst.runtime);
     }
-  }, [deviceFirst.containerStore, deviceFirst.runtime, store]);
+  }, [
+    apiBaseUrl,
+    deviceFirst.containerStore,
+    deviceFirst.runtime,
+    engineClient,
+    store,
+  ]);
   const legacySnapshot = useTearleadsExternalStoreSnapshot(
     deviceFirst.containerStore,
   );
   const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
-  const { organizationId } = deviceFirst.runtime.auth;
   const { containerId } = deviceFirst.runtime.state;
+  // Explorer shows containers across all accessible organizations (including
+  // foreign-organization containers shared directly or through a group), so
+  // the slice subscription must not filter by the caller's active org.
   const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
-    () => ({
-      ...(organizationId ? { organizationId } : {}),
-      ...(containerId ? { containerId } : {}),
-    }),
-    [containerId, organizationId],
+    () => (containerId ? { containerId } : {}),
+    [containerId],
   );
   const engineSlice = useExplorerEngineSlice(explorerSliceParams);
   const engineNodes = useEngineProjectedExplorerNodes(

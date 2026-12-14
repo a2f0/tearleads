@@ -9,15 +9,17 @@ import {
   type WipeOpfsStorageResult,
   wipeOpfsStorage,
 } from "@tearleads/client-sdk/sqlite";
-import type { MutableRefObject } from "react";
+import { type MutableRefObject, useMemo, useRef } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import {
   clearWorkerStorageWipePending,
   isWorkerStorageWipePending,
 } from "../device-reset/deviceReset";
+import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
+import type { SystemBootstrapStatus } from "../system-bootstrap/systemBootstrapMachine";
 import type { AppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
-import type { AppRuntimeEvent } from "./appRuntimeMachine";
+import type { AppRuntimeEvent, AppRuntimeState } from "./appRuntimeMachine";
 import type { EngineHostContextValue } from "./EngineProvider";
 import { scopeKeyForIdentity } from "./engineProviderTeardown";
 
@@ -43,7 +45,7 @@ export interface BridgeDynamicRefs {
   readonly logError: MutableRefObject<
     (message: string | Error, cause?: unknown) => void
   >;
-  readonly peerSeedOwner: object;
+  readonly peerSeedOwner: MutableRefObject<object>;
   readonly persistence: MutableRefObject<DatabasePersistenceMode>;
   readonly restoreSession: MutableRefObject<AsyncRuntimeStep | undefined>;
   readonly signingFingerprint: MutableRefObject<string | null>;
@@ -52,7 +54,84 @@ export interface BridgeDynamicRefs {
   >;
 }
 
-function peerSeedScopeForNamespace(namespace: string | null): string {
+export interface UseAppRuntimeEngineBridgeInput {
+  readonly bootstrapSystem?: AsyncRuntimeStep | undefined;
+  readonly clearNativeCache?: (() => Promise<void>) | undefined;
+  readonly createLocalKeyring: LocalKeyringFactory | undefined;
+  readonly createSQLiteRuntime?: (() => SQLiteRuntime) | undefined;
+  readonly engineHost: EngineHostContextValue | null;
+  readonly isLocked: boolean;
+  readonly localIdentityNamespace: string | null;
+  readonly log?: ((message: string) => void) | undefined;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly mode: "legacy" | "rust-engine";
+  readonly onStateChange?: ((state: AppRuntimeState) => void) | undefined;
+  readonly persistence: DatabasePersistenceMode;
+  readonly restoreSession?: AsyncRuntimeStep | undefined;
+  readonly sessionRestoreSettled: boolean;
+  readonly signingFingerprint: string | null;
+  readonly systemBootstrapError: unknown;
+  readonly systemBootstrapStatus: SystemBootstrapStatus;
+  readonly wipeOpfs?: (() => Promise<WipeOpfsStorageResult>) | undefined;
+}
+
+function useLatestRef<T>(value: T): MutableRefObject<T> {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
+export function useBridgeDynamicRefs(
+  input: UseAppRuntimeEngineBridgeInput,
+  keyResolver: AppRuntimeEngineKeyResolver,
+): BridgeDynamicRefs {
+  const peerSeedOwner = useRef<object>({});
+  const bootstrapSystem = useLatestRef(input.bootstrapSystem);
+  const clearNativeCache = useLatestRef(input.clearNativeCache);
+  const createSQLiteRuntime = useLatestRef(input.createSQLiteRuntime);
+  const engineHost = useLatestRef(input.engineHost);
+  const keyResolverRef = useLatestRef(keyResolver);
+  const localIdentityNamespace = useLatestRef(input.localIdentityNamespace);
+  const log = useLatestRef(input.log);
+  const logError = useLatestRef(input.logError);
+  const persistence = useLatestRef(input.persistence);
+  const restoreSession = useLatestRef(input.restoreSession);
+  const signingFingerprint = useLatestRef(input.signingFingerprint);
+  const wipeOpfs = useLatestRef(input.wipeOpfs);
+  return useMemo(
+    () => ({
+      bootstrapSystem,
+      clearNativeCache,
+      createSQLiteRuntime,
+      engineHost,
+      keyResolver: keyResolverRef,
+      localIdentityNamespace,
+      log,
+      logError,
+      peerSeedOwner,
+      persistence,
+      restoreSession,
+      signingFingerprint,
+      wipeOpfs,
+    }),
+    [
+      bootstrapSystem,
+      clearNativeCache,
+      createSQLiteRuntime,
+      engineHost,
+      keyResolverRef,
+      localIdentityNamespace,
+      log,
+      logError,
+      persistence,
+      restoreSession,
+      signingFingerprint,
+      wipeOpfs,
+    ],
+  );
+}
+
+export function peerSeedScopeForNamespace(namespace: string | null): string {
   return namespace ? `${DOCUMENTS_APP_KIND}:${namespace}` : DOCUMENTS_APP_KIND;
 }
 
@@ -152,7 +231,7 @@ async function openEngineForGeneration(params: {
     }
     const runtimePeerSeed = await getRuntimePeerSeed(
       peerSeedScopeForNamespace(namespace),
-      refs.peerSeedOwner,
+      refs.peerSeedOwner.current,
     );
     if (!isCurrent()) {
       return;

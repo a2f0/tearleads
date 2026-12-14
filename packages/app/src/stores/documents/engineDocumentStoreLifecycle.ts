@@ -1,12 +1,4 @@
-import {
-  DEFAULT_DOCUMENT_KIND,
-  type DocumentAttachmentStatus,
-  type DocumentSnapshot,
-  type DocumentStoreOpenOptions,
-  type DocumentsRuntime,
-  type EngineClient,
-  type StoredDocumentKind,
-} from "@tearleads/client-sdk";
+import type { EngineClient } from "@tearleads/client-sdk";
 import type {
   EngineDocumentSessionSnapshot,
   EngineOpenDocumentSessionInput,
@@ -14,90 +6,24 @@ import type {
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import {
   type EngineDocumentSessionEvent,
-  type EngineDocumentSessionState,
-  INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
   transitionEngineDocumentSession,
 } from "./engineDocumentSessionMachine";
 import {
-  createInitialEngineDocumentSnapshot,
   mapEngineSessionToDocumentSnapshot,
   normalizeInitialFields,
 } from "./engineDocumentStoreHelpers";
+import { applyInitialRowsToCreatedSession } from "./engineDocumentStoreMutations";
 import {
-  applyInitialRowsToCreatedSession,
-  type EngineDocumentSessionConfig,
-} from "./engineDocumentStoreMutations";
+  createInitialStoreState,
+  type EngineDocumentStoreOptions,
+  type EngineDocumentStoreState,
+} from "./engineDocumentStoreState";
 
-export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
-  readonly containerId?: string | null | undefined;
-  readonly documentId?: string | null | undefined;
-  readonly initialDocumentKind?: StoredDocumentKind | undefined;
-  readonly initialText?: string | undefined;
-}
-
-export interface EngineDocumentStoreState {
-  readonly closeWaiters: Array<() => void>;
-  readonly config: EngineDocumentSessionConfig;
-  readonly listeners: Set<() => void>;
-  nextRequestId: number;
-  readonly openWaiters: Array<(ok: boolean) => void>;
-  queuedWriteCount: number;
-  retainCount: number;
-  runtime: DocumentsRuntime;
-  sessionState: EngineDocumentSessionState;
-  sliceRefreshSeq: number;
-  snapshot: DocumentSnapshot;
-  statusBySlot: Readonly<Record<string, DocumentAttachmentStatus>>;
-  storageKeysBySlot: Readonly<Record<string, string>>;
-  syncing: boolean;
-  unsavedLocalEdits: boolean;
-  unsubscribeSlice: (() => void) | null;
-  unsubscribeSyncStatus: (() => void) | null;
-  writeChain: Promise<void>;
-}
-
-export function createInitialStoreState(
-  initialRuntime: DocumentsRuntime,
-  options: EngineDocumentStoreOptions,
-): EngineDocumentStoreState {
-  const initialDocumentKind =
-    options.initialDocumentKind ?? DEFAULT_DOCUMENT_KIND;
-  const documentId = options.documentId ?? null;
-  return {
-    closeWaiters: [],
-    config: {
-      containerId:
-        options.containerId ?? initialRuntime.state.containerId ?? null,
-      createIfMissing: options.createIfMissing !== false,
-      deferInitialUpdate: options.deferInitialUpdate === true,
-      documentId,
-      initialDocumentKind,
-      initialRows: options.initialRows,
-      initialStructuredFields: options.initialStructuredFields,
-      initialText: options.initialText ?? "",
-    },
-    listeners: new Set(),
-    nextRequestId: 0,
-    openWaiters: [],
-    queuedWriteCount: 0,
-    retainCount: 0,
-    runtime: initialRuntime,
-    sessionState: INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
-    sliceRefreshSeq: 0,
-    snapshot: createInitialEngineDocumentSnapshot({
-      documentId,
-      documentKind: initialDocumentKind,
-      userId: initialRuntime.auth.userId,
-    }),
-    statusBySlot: {},
-    storageKeysBySlot: {},
-    syncing: false,
-    unsavedLocalEdits: false,
-    unsubscribeSlice: null,
-    unsubscribeSyncStatus: null,
-    writeChain: Promise.resolve(),
-  };
-}
+export {
+  createInitialStoreState,
+  type EngineDocumentStoreOptions,
+  type EngineDocumentStoreState,
+};
 
 function buildOpenSessionParams(
   localId: string,
@@ -145,16 +71,45 @@ function attachEngineDocumentSubscriptions(
   applySessionSnapshot: (session: EngineDocumentSessionSnapshot) => void,
 ): void {
   if (!state.unsubscribeSyncStatus) {
-    state.unsubscribeSyncStatus = client.onSyncStatus((status) => {
+    let active = true;
+    const applySyncStatus = (status: {
+      readonly pendingAttachmentSyncs: ReadonlyArray<{
+        readonly documentId: string;
+        readonly localId: string;
+      }>;
+      readonly pendingDocumentSyncs: ReadonlyArray<{
+        readonly documentId: string;
+        readonly localId: string;
+      }>;
+    }) => {
+      if (!active) return;
+      const docId = state.config.documentId ?? state.snapshot.documentId;
+      const matchesDoc = (p: {
+        readonly documentId: string;
+        readonly localId: string;
+      }) => p.localId === localId || (docId !== null && p.documentId === docId);
       const nextSyncing =
-        status.pendingDocumentSyncs.some((p) => p.localId === localId) ||
-        status.pendingAttachmentSyncs.some((p) => p.localId === localId);
+        status.pendingDocumentSyncs.some(matchesDoc) ||
+        status.pendingAttachmentSyncs.some(matchesDoc);
       if (nextSyncing !== state.syncing) {
         state.syncing = nextSyncing;
         state.snapshot = { ...state.snapshot, syncing: nextSyncing };
         emit();
       }
-    });
+    };
+    const unsubscribe = client.onSyncStatus(applySyncStatus);
+    state.unsubscribeSyncStatus = () => {
+      active = false;
+      unsubscribe();
+    };
+    void client
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (res.kind === "syncStatus") {
+          applySyncStatus(res.status);
+        }
+      })
+      .catch(() => undefined);
   }
   if (!state.unsubscribeSlice) {
     state.unsubscribeSlice = subscribeEngineSliceUpdates(
@@ -193,21 +148,38 @@ function applyEngineSessionSnapshotToState(
   emit: () => void,
 ): void {
   state.unsavedLocalEdits = session.unsavedLocalEdits;
+  state.config.deferInitialUpdate = session.deferInitialUpdate;
   if (session.documentId) state.config.documentId = session.documentId;
   if (session.containerId) state.config.containerId = session.containerId;
   const activeSlots = new Set(session.attachments.map((att) => att.slotId));
-  state.storageKeysBySlot = Object.fromEntries(
-    Object.entries(state.storageKeysBySlot).filter(([k]) => activeSlots.has(k)),
-  );
+  const nextStorageKeys: Record<string, string> = {};
+  for (const [slotId, storageKey] of Object.entries(state.storageKeysBySlot)) {
+    if (activeSlots.has(slotId)) {
+      nextStorageKeys[slotId] = storageKey;
+    }
+  }
+  for (const att of session.attachments) {
+    if (typeof att.storageKey === "string" && att.storageKey.length > 0) {
+      nextStorageKeys[att.slotId] = att.storageKey;
+    }
+  }
+  state.storageKeysBySlot = nextStorageKeys;
   state.statusBySlot = Object.fromEntries(
     Object.entries(state.statusBySlot).filter(([k]) => activeSlots.has(k)),
   );
-  state.snapshot = mapEngineSessionToDocumentSnapshot(session, state.snapshot, {
+  const mapped = mapEngineSessionToDocumentSnapshot(session, state.snapshot, {
     attachmentStatusBySlotId: { ...state.statusBySlot },
     attachmentStorageKeyBySlotId: { ...state.storageKeysBySlot },
     currentAuthorId: state.runtime.auth.userId,
     syncing: state.syncing,
   });
+  state.snapshot = {
+    ...mapped,
+    ...(state.optimisticText !== null ? { text: state.optimisticText } : {}),
+    ...(state.optimisticStructuredFields !== null
+      ? { structuredFields: state.optimisticStructuredFields }
+      : {}),
+  };
   emit();
 }
 

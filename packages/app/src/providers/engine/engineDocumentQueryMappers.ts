@@ -219,6 +219,26 @@ function addQueuedUpdateToPendingWrites(
   const refusalCode = parseSyncRefusalCode(update.syncFailureCode);
   const isBlocked = refusalCode !== null || update.syncFailureMessage !== null;
   if (isBlocked) markEntryBlocked(entry, refusalCode);
+  const opStatus = isBlocked ? "blocked" : "pending";
+  if (
+    objectKind === "document" &&
+    update.documentId === null &&
+    !entry.operations.some((operation) => operation.kind === "create")
+  ) {
+    entry.operations.unshift({
+      byteLength: 0,
+      category: null,
+      count: 1,
+      createdAt: update.oldestCreatedAt,
+      kind: "create",
+      lastAttemptedAt: null,
+      lastError: update.syncFailureMessage,
+      refusalCode,
+      status: opStatus,
+      targetContainerId: update.containerId,
+      updatedAt: update.newestCreatedAt,
+    });
+  }
   entry.operations.push({
     byteLength: 0,
     category: null,
@@ -228,7 +248,7 @@ function addQueuedUpdateToPendingWrites(
     lastAttemptedAt: null,
     lastError: update.syncFailureMessage,
     refusalCode,
-    status: isBlocked ? "blocked" : "pending",
+    status: opStatus,
     targetContainerId: update.containerId,
     updatedAt: update.newestCreatedAt,
   });
@@ -267,8 +287,13 @@ function addLocalIntentToPendingWrites(
   itemsByKey: Map<string, MutablePendingWriteEntry>,
   intent: EngineLocalIntentSummary,
 ): void {
+  if (intent.syncStatus === "synced") {
+    return;
+  }
   const objectKind: PendingWriteQueueItem["objectKind"] =
     intent.lane === "container-move" ||
+    intent.lane === "container.move" ||
+    intent.lane === "container.create" ||
     intent.intentType.startsWith("container")
       ? "container"
       : "document";

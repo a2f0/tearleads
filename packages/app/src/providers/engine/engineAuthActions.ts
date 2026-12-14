@@ -8,18 +8,26 @@ import {
   type UserSession,
 } from "@tearleads/client-sdk";
 import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
+import { KeyingVerificationError } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  ensureRootLoginDeviceEnrolled,
+  resolveEngineLoginKey,
+} from "./engineAuthLoginHelpers";
 import {
   applyAuthenticatedEngineSession,
   buildRootKeysFromIdentity,
+  clearEngineSessionAuth,
+  ensureAuthenticatedEngineSyncSession,
+  ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
   readEngineBoundUserId,
   recordEngineIdentityAccountBinding,
-  translateEngineAuthError,
+  rethrowKnownEngineLoginError,
 } from "./engineAuthSessionHelpers";
-import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
@@ -31,91 +39,6 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
-}
-
-type EngineLoginKeyResolution =
-  | { readonly mode: "enrolled"; readonly userId: string | null }
-  | { readonly mode: "root"; readonly userId: string | null }
-  | { readonly mode: "refused" };
-
-async function resolveBoundUserIdStrictly(
-  client: EngineClient,
-  identityTrustDomain: string,
-  tearleads: Tearleads,
-): Promise<
-  { readonly ok: true; readonly userId: string | null } | { readonly ok: false }
-> {
-  const existingUserId = tearleads.session.userId;
-  const signingFingerprint = tearleads.identity.signingFingerprint;
-  if (existingUserId || !signingFingerprint) {
-    return { ok: true, userId: existingUserId };
-  }
-  try {
-    const res = await client.dispatch({
-      identityTrustDomain,
-      method: "getBoundUserId",
-      signingKeyFingerprint: signingFingerprint,
-    });
-    return res.kind === "boundUserId"
-      ? { ok: true, userId: res.userId }
-      : { ok: false };
-  } catch {
-    return { ok: false };
-  }
-}
-
-async function resolveDeviceEnrollmentMode(
-  client: EngineClient,
-  identityTrustDomain: string,
-  userId: string,
-): Promise<EngineLoginKeyResolution> {
-  try {
-    const enrolled = await client.dispatch({
-      identityTrustDomain,
-      method: "getDeviceEnrollment",
-      userId,
-    });
-    if (enrolled.kind !== "deviceEnrollment") return { mode: "refused" };
-    if (enrolled.enrollment?.status === "removed") return { mode: "refused" };
-    return enrolled.enrollment?.status === "enrolled"
-      ? { mode: "enrolled", userId }
-      : { mode: "root", userId };
-  } catch {
-    return { mode: "refused" };
-  }
-}
-
-/**
- * Resolves whether engine login must use the enrolled device key, may use the
- * root key, or must fail closed — matching `installDeviceHooks.ts` /
- * `sessionDeviceSignIn.ts` (#3580). A missing trust domain, an unreachable
- * binding/enrollment lookup, or a `removed` enrollment NEVER falls back to
- * signing with the root key.
- */
-async function resolveEngineLoginKey(
-  client: EngineClient,
-  apiBaseUrl: string,
-  tearleads: Tearleads,
-  hasRegistrationChallenge: boolean,
-): Promise<EngineLoginKeyResolution> {
-  const { signingKeyPair } = tearleads.identity;
-  if (hasRegistrationChallenge) {
-    return signingKeyPair
-      ? { mode: "root", userId: tearleads.session.userId }
-      : { mode: "refused" };
-  }
-  const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  if (!identityTrustDomain) return { mode: "refused" };
-
-  const bound = await resolveBoundUserIdStrictly(
-    client,
-    identityTrustDomain,
-    tearleads,
-  );
-  if (!bound.ok) return { mode: "refused" };
-  if (!signingKeyPair) return { mode: "enrolled", userId: bound.userId };
-  if (!bound.userId) return { mode: "root", userId: null };
-  return resolveDeviceEnrollmentMode(client, identityTrustDomain, bound.userId);
 }
 
 async function dispatchEngineLoginWorkflow(input: {
@@ -164,54 +87,35 @@ async function dispatchEngineLoginWorkflow(input: {
   });
 }
 
-export async function loginViaEngine(
+function failEngineLogin(tearleads: Tearleads, removed: boolean): false {
+  clearEngineSessionAuth(tearleads.session, {
+    preservePendingInitialSignIn: !removed,
+    signInRefusal: removed ? "device_removed" : null,
+  });
+  tearleads.log("Authentication failed");
+  return false;
+}
+
+async function finalizeEngineLogin(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
-  options: {
-    readonly challengeHex?: string | undefined;
-    readonly twoFactor?: SessionTwoFactorCode | undefined;
-  } = {},
+  signingFingerprint: string | null,
+  data: Readonly<Record<string, unknown>>,
+  isRootMode: boolean,
+  isCurrent: () => boolean,
 ): Promise<boolean> {
-  const identitySnapshot = tearleads.identity.snapshot;
-  const sameSignIn = tearleads.session.captureSignIn();
-  const { signingFingerprint, signingKeyPair } = identitySnapshot;
-  const keyResolution = await resolveEngineLoginKey(
-    client,
-    apiBaseUrl,
-    tearleads,
-    Boolean(options.challengeHex),
-  );
-  if (
-    keyResolution.mode === "refused" ||
-    !sameSignIn() ||
-    tearleads.identity.snapshot !== identitySnapshot
-  ) {
-    return false;
-  }
-
-  let data: Readonly<Record<string, unknown>> | null;
-  try {
-    data = await dispatchEngineLoginWorkflow({
-      challengeHex: options.challengeHex,
-      claimToken: generateEngineClaimToken(),
+  if (isRootMode) {
+    await ensureRootLoginDeviceEnrolled({
+      apiBaseUrl,
       client,
+      data,
       signingFingerprint,
-      signingKeyPair,
-      twoFactor: mapSessionTwoFactorInput(options.twoFactor),
-      twoFactorDeviceToken: tearleads.session.snapshot.twoFactorDeviceToken,
-      useEnrolled: keyResolution.mode === "enrolled",
-      userId: keyResolution.userId,
+      tearleads,
+    }).catch((error: unknown) => {
+      tearleads.logError("Failed to enroll device after engine login", error);
     });
-  } catch (error: unknown) {
-    translateEngineAuthError(error);
-  }
-  if (
-    !data ||
-    !sameSignIn() ||
-    tearleads.identity.snapshot !== identitySnapshot
-  ) {
-    return false;
+    if (!isCurrent()) return false;
   }
   const applied = applyAuthenticatedEngineSession(tearleads, data);
   const resolvedUserId = readNonEmptyString(readRecordField(data, "userId"));
@@ -226,11 +130,92 @@ export async function loginViaEngine(
   return applied;
 }
 
+export async function loginViaEngine(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+  options: {
+    readonly challengeHex?: string | undefined;
+    readonly twoFactor?: SessionTwoFactorCode | undefined;
+  } = {},
+): Promise<boolean> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
+  const isCurrent = () =>
+    sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
+  const { signingFingerprint, signingKeyPair } = identitySnapshot;
+  const keyResolution = await resolveEngineLoginKey(
+    client,
+    apiBaseUrl,
+    tearleads,
+    Boolean(options.challengeHex),
+  );
+  if (!isCurrent()) {
+    return false;
+  }
+  if (keyResolution.mode === "refused") {
+    return failEngineLogin(
+      tearleads,
+      keyResolution.reason === "device_removed",
+    );
+  }
+
+  tearleads.log(
+    options.challengeHex
+      ? "Authenticating with challenge..."
+      : "Authenticating...",
+  );
+  let data: Readonly<Record<string, unknown>> | null;
+  try {
+    await ensureUnauthenticatedEngineSyncActive(
+      client,
+      apiBaseUrl,
+      signingFingerprint,
+    );
+    data = await dispatchEngineLoginWorkflow({
+      challengeHex: options.challengeHex,
+      claimToken: generateEngineClaimToken(),
+      client,
+      signingFingerprint,
+      signingKeyPair,
+      twoFactor: mapSessionTwoFactorInput(options.twoFactor),
+      twoFactorDeviceToken: tearleads.session.snapshot.twoFactorDeviceToken,
+      useEnrolled: keyResolution.mode === "enrolled",
+      userId: keyResolution.userId,
+    });
+  } catch (error: unknown) {
+    rethrowKnownEngineLoginError(error);
+    if (!isCurrent()) {
+      return false;
+    }
+    const removed =
+      error instanceof EngineRemoteWorkflowError &&
+      error.errorCode === "device_removed";
+    return failEngineLogin(tearleads, removed);
+  }
+  if (!isCurrent()) {
+    return false;
+  }
+  if (!data) {
+    return failEngineLogin(tearleads, false);
+  }
+  return finalizeEngineLogin(
+    client,
+    tearleads,
+    apiBaseUrl,
+    signingFingerprint,
+    data,
+    keyResolution.mode === "root",
+    isCurrent,
+  );
+}
+
 export async function logoutRemoteViaEngine(
   client: EngineClient,
   tearleads: Tearleads,
   onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
   timeoutMs = 5_000,
+  apiBaseUrl?: string,
 ): Promise<boolean> {
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
@@ -244,6 +229,7 @@ export async function logoutRemoteViaEngine(
       // never traps the user signed in locally.
       const controller = new AbortController();
       wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
       await runEngineRemoteAuthWorkflow(
         client,
         { operation: "logout" },
@@ -359,19 +345,49 @@ async function applyRegisteredEngineOutcome(
   return { challenge: loginChallenge };
 }
 
+interface EngineRegisterInput {
+  readonly acceptedLegalTermsVersion: string;
+  readonly deviceDescriptor: UserDeviceDescriptor;
+  readonly organizationProfileName?: string | undefined;
+  readonly rosterProfileNickname?: string | undefined;
+}
+
+function buildRegisterWorkflowRequest(
+  input: EngineRegisterInput,
+  rootKeys: NonNullable<ReturnType<typeof buildRootKeysFromIdentity>>,
+  rootContainerId: string | null,
+): Parameters<typeof runEngineRemoteAuthWorkflow>[1] {
+  const deviceDescriptor = mapDeviceDescriptorInput(input.deviceDescriptor);
+  return {
+    acceptedLegalTermsVersion: input.acceptedLegalTermsVersion,
+    ...(deviceDescriptor ? { deviceDescriptor } : {}),
+    operation: "register" as const,
+    ...(input.organizationProfileName
+      ? { organizationProfileName: input.organizationProfileName }
+      : {}),
+    ...(rootContainerId ? { rootContainerId } : {}),
+    rootKeys,
+    ...(input.rosterProfileNickname
+      ? { rosterProfileNickname: input.rosterProfileNickname }
+      : {}),
+    systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
+      ...(spec.icon ? { icon: spec.icon } : {}),
+      name: spec.name,
+      slotNamespace: spec.slotNamespace,
+    })),
+  };
+}
+
 export async function registerViaEngine(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
-  input: {
-    readonly acceptedLegalTermsVersion: string;
-    readonly deviceDescriptor: UserDeviceDescriptor;
-    readonly organizationProfileName?: string | undefined;
-    readonly rosterProfileNickname?: string | undefined;
-  },
+  input: EngineRegisterInput,
 ): Promise<EngineRegisterOutcome> {
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
+  const isCurrent = () =>
+    sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
   const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
   if (!rootKeys) {
     return null;
@@ -389,28 +405,36 @@ export async function registerViaEngine(
   if (bindingCheck.kind === "bound") {
     return { status: "identity-already-bound", userId: bindingCheck.userId };
   }
-  const rootContainerId = tearleads.session.containerId;
-  const deviceDescriptor = mapDeviceDescriptorInput(input.deviceDescriptor);
-  const data = await runEngineRemoteAuthWorkflow(client, {
-    acceptedLegalTermsVersion: input.acceptedLegalTermsVersion,
-    ...(deviceDescriptor ? { deviceDescriptor } : {}),
-    operation: "register",
-    ...(input.organizationProfileName
-      ? { organizationProfileName: input.organizationProfileName }
-      : {}),
-    ...(rootContainerId ? { rootContainerId } : {}),
-    rootKeys,
-    ...(input.rosterProfileNickname
-      ? { rosterProfileNickname: input.rosterProfileNickname }
-      : {}),
-    systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
-      ...(spec.icon ? { icon: spec.icon } : {}),
-      name: spec.name,
-      slotNamespace: spec.slotNamespace,
-    })),
-  });
+  let data: Readonly<Record<string, unknown>>;
+  try {
+    await ensureUnauthenticatedEngineSyncActive(
+      client,
+      apiBaseUrl,
+      identitySnapshot.signingFingerprint,
+    );
+    data = await runEngineRemoteAuthWorkflow(
+      client,
+      buildRegisterWorkflowRequest(
+        input,
+        rootKeys,
+        tearleads.session.containerId,
+      ),
+    );
+  } catch (error: unknown) {
+    if (
+      error instanceof LegalTermsOutdatedError ||
+      error instanceof KeyingVerificationError
+    ) {
+      throw error;
+    }
+    if (!isCurrent()) {
+      return null;
+    }
+    tearleads.logError("Identity registration failed", error);
+    return null;
+  }
 
-  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+  if (!isCurrent()) {
     return null;
   }
   return applyRegisteredEngineOutcome(
@@ -425,7 +449,12 @@ export async function registerViaEngine(
 
 export async function listEngineSessions(
   client: EngineClient,
+  apiBaseUrl?: string,
+  tearleads?: Tearleads,
 ): Promise<UserSession[]> {
+  if (tearleads) {
+    await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+  }
   const data = await runEngineRemoteAuthWorkflow(client, {
     operation: "listSessions",
   });
@@ -456,7 +485,12 @@ export async function listEngineSessions(
 export async function revokeEngineSession(
   client: EngineClient,
   sessionId: string,
+  apiBaseUrl?: string,
+  tearleads?: Tearleads,
 ): Promise<boolean> {
+  if (tearleads) {
+    await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+  }
   const data = await runEngineRemoteAuthWorkflow(client, {
     operation: "revokeSession",
     sessionId,

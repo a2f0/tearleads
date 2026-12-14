@@ -1,9 +1,4 @@
-import { captureDocumentsAuthority } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import {
-  createOrganizationProfileDocument,
-  type RosterProfileNames,
-} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
-import { ensureRosterProfileForUser } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type {
   ContainerNode,
   EngineSliceParamsMap,
@@ -42,6 +37,7 @@ import {
   type OrgManagerOperationScope,
 } from "./orgManagerOperationScope";
 import { useOrgManagerEngineSlice } from "./useOrgManagerEngineSlice";
+import { useOrgManagerProfileDocuments } from "./useOrgManagerProfileDocuments";
 
 interface OrgManagerBehavior {
   captureOperationScope: () => OrgManagerOperationScope | null;
@@ -188,125 +184,6 @@ function useOrgManagerOperationScope(): Pick<
   return { captureOperationScope, isOperationScopeActive };
 }
 
-// The operation scope captured now, or null when none is active.
-function activeOperationScope(
-  captureOperationScope: OrgManagerBehavior["captureOperationScope"],
-  isOperationScopeActive: OrgManagerBehavior["isOperationScopeActive"],
-): OrgManagerOperationScope | null {
-  const operationScope = captureOperationScope();
-  return operationScope && isOperationScopeActive(operationScope)
-    ? operationScope
-    : null;
-}
-
-function useEnsureRosterProfileDocument(
-  input: Pick<
-    OrgManagerBehavior,
-    | "captureOperationScope"
-    | "ensureRosterProfileContainer"
-    | "isOperationScopeActive"
-  >,
-): OrgManagerBehavior["ensureRosterProfileDocument"] {
-  const tearleads = useTearleads();
-  const {
-    captureOperationScope,
-    ensureRosterProfileContainer,
-    isOperationScopeActive,
-  } = input;
-  return useCallback(
-    async (user: OrganizationDirectoryUser, names?: RosterProfileNames) => {
-      if (user.profileDocumentId) {
-        return user;
-      }
-      const operationScope = activeOperationScope(
-        captureOperationScope,
-        isOperationScopeActive,
-      );
-      if (!operationScope) {
-        return null;
-      }
-      return ensureRosterProfileForUser({
-        tearleads,
-        user,
-        names,
-        organizationId: operationScope.organizationId,
-        selfUserId: operationScope.userId,
-        ensureRosterProfileContainer,
-        scopeActive: () => isOperationScopeActive(operationScope),
-      });
-    },
-    [
-      captureOperationScope,
-      ensureRosterProfileContainer,
-      isOperationScopeActive,
-      tearleads,
-    ],
-  );
-}
-
-function useEnsureOrganizationProfileDocument(
-  input: Pick<
-    OrgManagerBehavior,
-    | "captureOperationScope"
-    | "ensureOrganizationMetadataContainer"
-    | "isOperationScopeActive"
-  > & {
-    readonly updateProfile: Organizations["updateProfile"];
-  },
-): OrgManagerBehavior["ensureOrganizationProfileDocument"] {
-  const tearleads = useTearleads();
-  const { documents } = tearleads;
-  const {
-    captureOperationScope,
-    ensureOrganizationMetadataContainer,
-    isOperationScopeActive,
-    updateProfile,
-  } = input;
-  return useCallback(
-    async (profileDocumentId: string | null) => {
-      if (profileDocumentId) {
-        return profileDocumentId;
-      }
-      const operationScope = activeOperationScope(
-        captureOperationScope,
-        isOperationScopeActive,
-      );
-      if (!operationScope) {
-        return null;
-      }
-
-      const ensuredContainer = await ensureOrganizationMetadataContainer();
-      if (!ensuredContainer?.id || !isOperationScopeActive(operationScope)) {
-        return null;
-      }
-
-      const authorityCurrent = captureDocumentsAuthority(tearleads);
-      const stillCurrent = () =>
-        authorityCurrent() && isOperationScopeActive(operationScope);
-      const nextProfileDocumentId = await createOrganizationProfileDocument({
-        containerId: ensuredContainer.id,
-        documents,
-        organizationId: operationScope.organizationId,
-        stillCurrent,
-      });
-      if (!nextProfileDocumentId || !stillCurrent()) {
-        return null;
-      }
-
-      const updated = await updateProfile(nextProfileDocumentId);
-      return updated?.profileDocumentId ?? null;
-    },
-    [
-      captureOperationScope,
-      documents,
-      ensureOrganizationMetadataContainer,
-      isOperationScopeActive,
-      tearleads,
-      updateProfile,
-    ],
-  );
-}
-
 function OrgManagerEngineSliceProvider({ children }: PropsWithChildren) {
   const runtime = useTearleadsRuntime();
   const orgManagerSliceParams = useMemo<EngineSliceParamsMap["org-manager"]>(
@@ -358,24 +235,16 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
     containerContentsStore,
     isOperationScopeActive,
   });
-  const ensureRosterProfileDocument = useEnsureRosterProfileDocument({
-    captureOperationScope,
-    ensureRosterProfileContainer,
-    isOperationScopeActive,
-  });
-  const updateProfileAction = useCallback<Organizations["updateProfile"]>(
-    (profileDocumentId) =>
-      engineActions
-        ? engineActions.updateProfile(profileDocumentId)
-        : organizations.updateProfile(profileDocumentId),
-    [engineActions, organizations],
-  );
-  const ensureOrganizationProfileDocument =
-    useEnsureOrganizationProfileDocument({
+  const { ensureOrganizationProfileDocument, ensureRosterProfileDocument } =
+    useOrgManagerProfileDocuments({
+      apiBaseUrl,
       captureOperationScope,
+      engineActions,
+      engineClient,
       ensureOrganizationMetadataContainer,
+      ensureRosterProfileContainer,
       isOperationScopeActive,
-      updateProfile: updateProfileAction,
+      organizations,
     });
 
   const value = useMemo<OrgManagerContextValue>(() => {

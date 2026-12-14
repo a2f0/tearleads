@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import invariant from "invariant";
+import { useEffect } from "react";
 import {
   getPaneUserId,
   interact,
@@ -23,6 +24,47 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
+import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
+import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import {
+  OrgManagerProvider,
+  useOrgManagerActions,
+} from "../../../stores/org-manager/OrgManagerProvider";
+import { type PaneSide, usePaneSide } from "../dual-pane";
+
+interface PeerOrgHandles {
+  billing: ReturnType<typeof useOrganizationBilling>;
+  orgManager: ReturnType<typeof useOrgManagerActions>;
+  apiBaseUrl: string | undefined;
+}
+
+function CapturePeerOrgHandlesInner({
+  handles,
+}: {
+  handles: Partial<Record<PaneSide, PeerOrgHandles>>;
+}) {
+  const side = usePaneSide();
+  const billing = useOrganizationBilling();
+  const orgManager = useOrgManagerActions();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
+  useEffect(() => {
+    handles[side] = { apiBaseUrl, billing, orgManager };
+  }, [apiBaseUrl, billing, handles, orgManager, side]);
+  return null;
+}
+
+function CapturePeerOrgHandles({
+  handles,
+}: {
+  handles: Partial<Record<PaneSide, PeerOrgHandles>>;
+}) {
+  return (
+    <OrgManagerProvider>
+      <CapturePeerOrgHandlesInner handles={handles} />
+    </OrgManagerProvider>
+  );
+}
 
 afterEach(async () => {
   cleanup();
@@ -32,14 +74,21 @@ afterEach(async () => {
 
 test("Peer 2 cannot remove Peer 1 from the personal org after becoming an admin", async () => {
   useTestApiAppHandlers();
+  const handles: Partial<Record<PaneSide, PeerOrgHandles>> = {};
   const { leftPane, rightPane, leftRuntime, rightRuntime } =
-    await renderSeededDemo();
+    await renderSeededDemo({
+      children: <CapturePeerOrgHandles handles={handles} />,
+    });
+  const rightOrgManager = () => {
+    invariant(handles.right, "Expected right org handles.");
+    return handles.right.orgManager;
+  };
   const ownerId = getPaneUserId(leftPane);
   await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
   const organizationId = leftRuntime.session.organizationId;
   invariant(organizationId, "Expected Peer 1 organization.");
   await interact(() => rightRuntime.session.setOrganizationId(organizationId));
-  const before = await rightRuntime.organizations.loadDirectoryAndGroups();
+  const before = await act(() => rightOrgManager().loadDirectoryAndGroups());
   invariant(before, "Expected Peer 2 to load Peer 1's org.");
   expect(before.directory.currentUser.isOrgAdmin).toBe(true);
   expect(before.directory.users).toContainEqual(
@@ -78,16 +127,14 @@ test("Peer 2 cannot remove Peer 1 from the personal org after becoming an admin"
   ).toBe(true);
 
   // Bypass the UI and send the fully signed group + org successors produced
-  // by the real SDK, including container rekeying for the shrinking Admins set.
+  // by the real client engine, including container rekeying for the shrinking Admins set.
   const requestStart = listProxiedApiRequests().length;
   await act(async () => {
     await expect(
-      rightRuntime.organizations.removeUserFromGroup({
-        groupId: admins.groupId,
-        expectedGroupName: "Admins",
-        removedUserId: ownerId,
-      }),
-    ).rejects.toThrow("Group policy update failed");
+      rightOrgManager().removeUserFromGroup(admins.groupId, ownerId, "Admins"),
+    ).rejects.toThrow(
+      /Group (policy|membership) update failed|must remain an active member/u,
+    );
   });
   const rejectedCommit = listProxiedApiRequests()
     .slice(requestStart)
@@ -98,31 +145,50 @@ test("Peer 2 cannot remove Peer 1 from the personal org after becoming an admin"
   expect(JSON.parse(rejectedCommit?.responseBody ?? "null")).toEqual({
     error: "Personal organization owner must remain an active member and admin",
   });
-  const after = await rightRuntime.organizations.loadDirectoryAndGroups();
+  const after = await act(() => rightOrgManager().loadDirectoryAndGroups());
   expect(after?.directory).toEqual(before.directory);
   expect(after?.groups).toEqual(before.groups);
 }, 120_000);
 
 test("a custom org still allows another admin to remove its creator from Admins", async () => {
   useTestApiAppHandlers();
-  const { leftPane, rightPane, leftRuntime, rightRuntime } =
-    await renderSeededDemo();
+  const handles: Partial<Record<PaneSide, PeerOrgHandles>> = {};
+  const { leftEngineClient, leftPane, leftRuntime, rightPane, rightRuntime } =
+    await renderSeededDemo({
+      children: <CapturePeerOrgHandles handles={handles} />,
+    });
+  const leftHandles = () => {
+    invariant(handles.left, "Expected left org handles.");
+    return handles.left;
+  };
+  const rightHandles = () => {
+    invariant(handles.right, "Expected right org handles.");
+    return handles.right;
+  };
   const creatorId = getPaneUserId(leftPane);
   const personalOrganizationId = leftRuntime.session.organizationId;
   const custom = await act(() =>
-    leftRuntime.session.createOrganization({
-      organizationProfileName: "Shared organization",
-    }),
+    leftEngineClient
+      ? createOrganizationViaEngine(
+          leftEngineClient,
+          leftRuntime,
+          leftHandles().apiBaseUrl,
+          { organizationProfileName: "Shared organization" },
+        )
+      : leftRuntime.session.createOrganization({
+          organizationProfileName: "Shared organization",
+        }),
   );
   invariant(custom, "Expected custom organization.");
   const customOrgRequestStart = listProxiedApiRequests().length;
   await interact(() => leftRuntime.session.setContext(custom));
   const { organizationId } = custom;
   expect(organizationId).not.toBe(personalOrganizationId);
-  const billing = await act(() => leftRuntime.organizations.startTrial());
-  expect(billing?.status).toBe("trialing");
-  const creatorDirectory =
-    await leftRuntime.organizations.loadDirectoryAndGroups();
+  const startedTrial = await act(() => leftHandles().billing.startTrial());
+  expect(startedTrial).toBe(true);
+  const creatorDirectory = await act(() =>
+    leftHandles().orgManager.loadDirectoryAndGroups(),
+  );
   const adminGroup = creatorDirectory?.groups.find((group) => group.isBuiltin);
   invariant(
     creatorDirectory && adminGroup,
@@ -133,15 +199,17 @@ test("a custom org still allows another admin to remove its creator from Admins"
     [adminGroup.groupId, "Admins"],
   ] as const) {
     await act(() =>
-      leftRuntime.organizations.addUserToGroup({
+      leftHandles().orgManager.addUserToGroup(
         groupId,
+        getPaneUserId(rightPane),
         expectedGroupName,
-        targetUserId: getPaneUserId(rightPane),
-      }),
+      ),
     );
   }
   await interact(() => rightRuntime.session.setOrganizationId(organizationId));
-  const before = await rightRuntime.organizations.loadDirectoryAndGroups();
+  const before = await act(() =>
+    rightHandles().orgManager.loadDirectoryAndGroups(),
+  );
   invariant(before, "Expected custom organization directory.");
   expect(
     before.directory.users.every((user) => !user.isPersonalOrganizationOwner),
@@ -149,19 +217,21 @@ test("a custom org still allows another admin to remove its creator from Admins"
   const admins = before.groups.find((group) => group.isBuiltin);
   invariant(admins, "Expected custom organization Admins.");
   await act(async () => {
-    await rightRuntime.organizations.removeUserFromGroup({
-      groupId: admins.groupId,
-      expectedGroupName: "Admins",
-      removedUserId: creatorId,
-    });
+    await rightHandles().orgManager.removeUserFromGroup(
+      admins.groupId,
+      creatorId,
+      "Admins",
+    );
   });
-  const remaining = await rightRuntime.organizations.loadGroupMembers(
-    admins.groupId,
+  const remaining = await act(() =>
+    rightHandles().orgManager.loadGroupMembers(admins.groupId),
   );
   expect(remaining?.members.map((member) => member.userId)).toEqual([
     getPaneUserId(rightPane),
   ]);
-  const after = await rightRuntime.organizations.loadDirectoryAndGroups();
+  const after = await act(() =>
+    rightHandles().orgManager.loadDirectoryAndGroups(),
+  );
   expect(after?.directory.users).toContainEqual(
     expect.objectContaining({
       userId: creatorId,

@@ -8,6 +8,7 @@ export interface EngineLiveSyncConfigKey {
 export interface EngineLiveSyncTarget extends EngineLiveSyncConfigKey {
   readonly authToken: string;
   readonly credentialsFingerprint: string | null;
+  readonly online: boolean;
   readonly organizationId: string;
 }
 
@@ -37,6 +38,7 @@ export type EngineLiveSyncState =
       readonly config: EngineLiveSyncConfigKey;
       readonly generation: number;
       readonly installedCredentialsFingerprint: string | null;
+      readonly online: boolean;
       readonly sessionToken: string;
       readonly status: "active";
     };
@@ -80,6 +82,11 @@ export type EngineLiveSyncEffect =
       readonly generation: number;
       readonly target: EngineLiveSyncTarget;
       readonly type: "install-credentials";
+    }
+  | {
+      readonly generation: number;
+      readonly online: boolean;
+      readonly type: "set-online";
     }
   | { readonly generation: number; readonly type: "logout" };
 
@@ -156,7 +163,9 @@ function transitionActiveInputs(
     return stopWithLogout(state.generation);
   }
   if (!sameConfigKey(state.config, configKeyOf(target))) {
-    return startTarget(state.generation + 1, target);
+    return target.online
+      ? startTarget(state.generation + 1, target)
+      : stopWithLogout(state.generation);
   }
   const effects: Array<EngineLiveSyncEffect> = [];
   let nextSessionToken = state.sessionToken;
@@ -180,6 +189,13 @@ function transitionActiveInputs(
       type: "install-credentials",
     });
   }
+  if (target.online !== state.online) {
+    effects.push({
+      generation: state.generation,
+      online: target.online,
+      type: "set-online",
+    });
+  }
   if (effects.length === 0) {
     return { effects, state };
   }
@@ -188,6 +204,7 @@ function transitionActiveInputs(
     state: {
       ...state,
       installedCredentialsFingerprint: nextCredentialsFp,
+      online: target.online,
       sessionToken: nextSessionToken,
     },
   };
@@ -199,7 +216,7 @@ function transitionInputsChanged(
 ): EngineLiveSyncTransition {
   switch (state.status) {
     case "stopped":
-      return target
+      return target?.online
         ? startTarget(state.generation + 1, target)
         : { effects: [], state };
     case "starting":
@@ -207,7 +224,7 @@ function transitionInputsChanged(
         ? { effects: [], state: { ...state, pendingTarget: target } }
         : stopWithLogout(state.generation);
     case "retrying":
-      if (!target) {
+      if (!target?.online) {
         return {
           effects: [],
           state: { generation: state.generation + 1, status: "stopped" },
@@ -235,7 +252,9 @@ function transitionStartSucceeded(
   }
   const effective = state.pendingTarget ?? state.target;
   if (!sameConfigKey(state.startedConfig, configKeyOf(effective))) {
-    return startTarget(state.generation + 1, effective);
+    return effective.online
+      ? startTarget(state.generation + 1, effective)
+      : stopWithLogout(state.generation);
   }
   const effects: Array<EngineLiveSyncEffect> = [];
   if (effective.authToken !== state.target.authToken) {
@@ -252,12 +271,20 @@ function transitionStartSucceeded(
       type: "install-credentials",
     });
   }
+  if (!effective.online) {
+    effects.push({
+      generation: state.generation,
+      online: false,
+      type: "set-online",
+    });
+  }
   return {
     effects,
     state: {
       config: state.startedConfig,
       generation: state.generation,
       installedCredentialsFingerprint: effective.credentialsFingerprint,
+      online: effective.online,
       sessionToken: effective.authToken,
       status: "active",
     },

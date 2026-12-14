@@ -26,6 +26,7 @@ import {
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
+import * as engineAuthActions from "../providers/engine/engineAuthActions";
 import { ACCOUNT_NAME_UNREADABLE_MESSAGE } from "./accountNamingMachine";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -99,7 +100,7 @@ async function answerAndRegister(
     },
     { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
   );
-  expect(register.mock.calls[0]?.[0]).toMatchObject({
+  expect(register.mock.calls[0]?.[3]).toMatchObject({
     organizationProfileName: "Bob's Org",
     rosterProfileNickname: "Bob",
   });
@@ -115,7 +116,7 @@ test(
     const storage = refuseNamingRecords(() => refusing);
     const pane = renderLifecyclePane(hostConfig(namespace));
     try {
-      const register = spyOn(pane.sdk().session, "registerIdentity");
+      using register = spyOn(engineAuthActions, "registerViaEngine");
       const identityManager = await openIdentityManagerFromPane(pane.view);
       await chooseNewIdentity(identityManager);
       refusing = true;
@@ -169,8 +170,8 @@ test(
     }
     await unmountLifecyclePane(first);
 
+    using register = spyOn(engineAuthActions, "registerViaEngine");
     const second = renderLifecyclePane(config);
-    const register = spyOn(second.sdk().session, "registerIdentity");
     await chooseNewIdentity(second.pane);
     await within(second.view.container).findAllByRole("textbox", NAME_PROMPT, {
       timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -190,21 +191,28 @@ test(
     const config = hostConfig(`test-account-name-${crypto.randomUUID()}`);
     const namespace = config.localIdentityNamespace ?? "";
     const first = renderLifecyclePane(config);
-    spyOn(first.sdk().session, "registerIdentity").mockResolvedValue(null);
-    const manager = await openIdentityManagerFromPane(first.view);
-    await chooseNewIdentity(manager);
-    await answerAccountNamePrompt(manager);
-    await waitForPersistedPaneLocalIdentity(namespace);
-    await waitForPaneKey(first.view);
-    await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
-    await unmountLifecyclePane(first);
+    const firstRegister = spyOn(
+      engineAuthActions,
+      "registerViaEngine",
+    ).mockResolvedValue(null);
+    try {
+      const manager = await openIdentityManagerFromPane(first.view);
+      await chooseNewIdentity(manager);
+      await answerAccountNamePrompt(manager);
+      await waitForPersistedPaneLocalIdentity(namespace);
+      await waitForPaneKey(first.view);
+      await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
+      await unmountLifecyclePane(first);
+    } finally {
+      firstRegister.mockRestore();
+    }
 
     const key = sealedAccountNamingKey(namespace);
     if (!key) throw new Error("Expected the sealed prompt");
     globalThis.localStorage.setItem(key, "not an envelope");
 
+    using register = spyOn(engineAuthActions, "registerViaEngine");
     const second = renderLifecyclePane(config);
-    const register = spyOn(second.sdk().session, "registerIdentity");
     await waitForPaneKey(second.view);
     await openIdentityManagerFromPane(second.view);
     await within(second.view.container).findAllByText(

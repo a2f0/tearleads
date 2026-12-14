@@ -294,7 +294,7 @@ test(
     const fiveYearsAgo = addDaysIso(today, -365 * 5);
     const eightYearsAhead = addDaysIso(today, 365 * 8);
 
-    const { view, sdk } = renderLifecyclePane(
+    const { engineClient, view, sdk } = renderLifecyclePane(
       createTestHostConfig({
         localIdentityNamespace: "calendar-agenda-infinite-scroll",
       }),
@@ -399,29 +399,52 @@ test(
 
     // If a query fails in Agenda view, clicking Today retries the constant-range query and recovers.
     let retryCompleted = false;
-    const realQuery = sdk().containerContents.queryCalendarItems.bind(
-      sdk().containerContents,
-    );
-    const querySpy = spyOn(
-      sdk().containerContents,
-      "queryCalendarItems",
-    ).mockImplementation(async (input) => {
-      if (querySpy.mock.calls.length === 1) {
-        throw new Error("Agenda read failed");
-      }
-      const result = await realQuery(input);
-      retryCompleted = true;
-      return result;
-    });
+    let calendarQueryCalls = 0;
+    const activeEngine = engineClient();
+    const querySpy = activeEngine
+      ? (() => {
+          const realDispatch = activeEngine.dispatch.bind(activeEngine);
+          return spyOn(activeEngine, "dispatch").mockImplementation(
+            async (command) => {
+              if (command.method === "queryCalendarDetailed") {
+                calendarQueryCalls += 1;
+                if (calendarQueryCalls === 1) {
+                  throw new Error("Agenda read failed");
+                }
+                const result = await realDispatch(command);
+                retryCompleted = true;
+                return result;
+              }
+              return realDispatch(command);
+            },
+          );
+        })()
+      : (() => {
+          const realQuery = sdk().containerContents.queryCalendarItems.bind(
+            sdk().containerContents,
+          );
+          return spyOn(
+            sdk().containerContents,
+            "queryCalendarItems",
+          ).mockImplementation(async (input) => {
+            calendarQueryCalls += 1;
+            if (calendarQueryCalls === 1) {
+              throw new Error("Agenda read failed");
+            }
+            const result = await realQuery(input);
+            retryCompleted = true;
+            return result;
+          });
+        })();
     try {
       fireEvent.click(cal.getByLabelText("Birthdays"));
       await waitFor(() =>
         expect(cal.getByText("Agenda read failed")).toBeTruthy(),
       );
-      expect(querySpy).toHaveBeenCalledTimes(1);
+      expect(calendarQueryCalls).toBe(1);
       fireEvent.click(cal.getByRole("button", { name: "Today" }));
       await waitFor(() => {
-        expect(querySpy).toHaveBeenCalledTimes(2);
+        expect(calendarQueryCalls).toBe(2);
         expect(retryCompleted).toBe(true);
         expect(cal.queryByText("Agenda read failed")).toBeNull();
         expect(agenda.textContent).toContain("Autumn Milestone");

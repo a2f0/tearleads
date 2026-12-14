@@ -3,6 +3,7 @@ import type {
   OrganizationBilling,
   OrganizationBillingHistory,
   OrganizationBillingManagementUrl,
+  Tearleads,
 } from "@tearleads/client-sdk";
 import type { EngineRemoteOrgWorkflowInput } from "@tearleads/core/engine-wasm";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
@@ -17,12 +18,18 @@ import {
   type StripeCheckoutSessionResponse,
   type StripePlanChange,
 } from "@tearleads/validators/response";
+import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "./engineRemoteWorkflow";
+
+export interface EngineBillingSessionContext {
+  readonly apiBaseUrl?: string | undefined;
+  readonly tearleads: Tearleads;
+}
 
 type BillingErrorWithCode = Error & {
   readonly code?: string;
@@ -52,8 +59,16 @@ async function runBillingWorkflow<T>(
   client: EngineClient,
   input: EngineBillingWorkflowInput,
   parse: (data: Readonly<Record<string, unknown>>) => T,
+  session?: EngineBillingSessionContext,
 ): Promise<T> {
   try {
+    if (session?.apiBaseUrl) {
+      await ensureAuthenticatedEngineSyncSession(
+        client,
+        session.apiBaseUrl,
+        session.tearleads,
+      );
+    }
     return parse(await runEngineRemoteOrgWorkflow(client, input));
   } catch (error: unknown) {
     rethrowBillingError(error);
@@ -72,22 +87,26 @@ function parseBillingStatusPayload(
 export function loadEngineBilling(
   client: EngineClient,
   organizationId: string,
+  session?: EngineBillingSessionContext,
 ): Promise<OrganizationBilling | null> {
   return runBillingWorkflow(
     client,
     { action: "getStatus", operation: "billing", organizationId },
     parseBillingStatusPayload,
+    session,
   );
 }
 
 export function startEngineTrial(
   client: EngineClient,
   organizationId: string,
+  session?: EngineBillingSessionContext,
 ): Promise<OrganizationBilling | null> {
   return runBillingWorkflow(
     client,
     { action: "startTrial", operation: "billing", organizationId },
     parseBillingStatusPayload,
+    session,
   );
 }
 

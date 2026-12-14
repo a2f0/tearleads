@@ -123,7 +123,9 @@ test(
       autoProvisionIdentity: false,
       localIdentityNamespace: firstLaunchNamespace,
     }).withOverrides({ createSQLiteRuntime: firstLaunchStorage.createRuntime });
-    const firstLaunch = renderLifecyclePane(firstLaunchConfig);
+    const firstLaunch = renderLifecyclePane(firstLaunchConfig, {
+      engineRuntimeMode: "legacy",
+    });
     await generatePaneKeyPairFromMenu(firstLaunch.pane);
     await waitForCondition(
       () => contactsNodes(firstLaunch.sdk()).length === 1,
@@ -170,6 +172,7 @@ test(
         autoProvisionIdentity: false,
         localIdentityNamespace: `restored-${crypto.randomUUID()}`,
       }),
+      { engineRuntimeMode: "legacy" },
     );
     await generatePaneKeyPairFromMenu(restored.pane);
     await restorePaneRecoveryKey(restored.pane, recoveryKey);
@@ -194,7 +197,9 @@ test(
     // The first launch comes back and sends its upload again. Both installs
     // uploaded the one current slot, so the API took the first and refuses
     // the rest, and the copy joins the account's folder with what it holds.
-    const reloaded = renderLifecyclePane(firstLaunchConfig);
+    const reloaded = renderLifecyclePane(firstLaunchConfig, {
+      engineRuntimeMode: "legacy",
+    });
     await waitForLifecycleConnection(reloaded.sdk(), 1);
     await openExplorer(reloaded.pane);
     await waitForCondition(

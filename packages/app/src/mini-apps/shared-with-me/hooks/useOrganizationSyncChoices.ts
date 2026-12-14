@@ -3,6 +3,7 @@ import type {
   OrganizationLeaveRequestResult,
   OrganizationMembership,
   OrganizationSyncPauseResult,
+  Tearleads,
 } from "@tearleads/client-sdk";
 import {
   type Dispatch,
@@ -20,6 +21,7 @@ import {
   subscribeEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -116,13 +118,23 @@ function transitionMembershipView(
 }
 
 function useEngineMembershipEffect(input: {
+  readonly apiBaseUrl: string | undefined;
   readonly canReachServer: boolean;
   readonly dispatch: Dispatch<MembershipViewEvent>;
   readonly engineClient: EngineClient | null;
   readonly logError: (message: string, error: unknown) => void;
   readonly scopeKey: unknown;
+  readonly tearleads: Tearleads;
 }): void {
-  const { canReachServer, dispatch, engineClient, logError, scopeKey } = input;
+  const {
+    apiBaseUrl,
+    canReachServer,
+    dispatch,
+    engineClient,
+    logError,
+    scopeKey,
+    tearleads,
+  } = input;
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
   useEffect(() => {
@@ -153,19 +165,20 @@ function useEngineMembershipEffect(input: {
     }
     const runRefresh = () => {
       const seq = ++latestRefreshSeq;
-      void refreshEngineUserOrganizations(engineClient).catch(
-        (error: unknown) => {
-          if (!active || seq !== latestRefreshSeq) return;
-          logErrorRef.current(
-            "SharedWithMe: failed to load organization memberships from engine.",
-            error,
-          );
-          dispatch({
-            message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
-            type: "failed",
-          });
-        },
-      );
+      void refreshEngineUserOrganizations(engineClient, {
+        apiBaseUrl,
+        tearleads,
+      }).catch((error: unknown) => {
+        if (!active || seq !== latestRefreshSeq) return;
+        logErrorRef.current(
+          "SharedWithMe: failed to load organization memberships from engine.",
+          error,
+        );
+        dispatch({
+          message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
+          type: "failed",
+        });
+      });
     };
     // Coalesce `org-manager` slice invalidations (including remote membership
     // hints) before fetching `listUserOrganizations` so bursts of local
@@ -186,13 +199,14 @@ function useEngineMembershipEffect(input: {
       unsubscribeMemberships();
       unsubscribeSlice();
     };
-  }, [canReachServer, dispatch, engineClient, scopeKey]);
+  }, [apiBaseUrl, canReachServer, dispatch, engineClient, scopeKey, tearleads]);
 }
 
 /** The paused set on this device and the memberships the server reports. */
 function useMembershipState() {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const runtime = useTearleadsRuntime();
   const scopeKey = runtime.state.domainScope;
   const canReachServer =
@@ -218,11 +232,13 @@ function useMembershipState() {
   }, [engineClient, scopeKey, tearleads]);
 
   useEngineMembershipEffect({
+    apiBaseUrl,
     canReachServer,
     dispatch,
     engineClient,
     logError: runtime.util.logError,
     scopeKey,
+    tearleads,
   });
 
   useEffect(() => {
@@ -244,6 +260,7 @@ function useMembershipState() {
   }, [engineClient, scopeKey, tearleads]);
 
   return {
+    apiBaseUrl,
     dispatch,
     engineClient,
     loadError: view.loadError,
@@ -312,6 +329,7 @@ function useScopedChange(scopeKey: unknown) {
  */
 export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const {
+    apiBaseUrl,
     dispatch,
     engineClient,
     loadError,
@@ -347,6 +365,7 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
               tearleads,
               organizationId,
               requested,
+              apiBaseUrl,
             )
           : await tearleads.organizations.memberships.setLeaveRequested(
               organizationId,
@@ -357,7 +376,7 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
         }
         return leaveErrorMessage(result);
       }),
-    [dispatch, engineClient, runChange, tearleads],
+    [apiBaseUrl, dispatch, engineClient, runChange, tearleads],
   );
 
   return {

@@ -1,4 +1,5 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
+import { isEngineDocumentStore } from "../documents/engineDocumentStore";
 import {
   ensureContactDocumentStore,
   hasContactsContainerRuntime,
@@ -65,6 +66,9 @@ async function applyPersistedContactDocument(
   }
 
   const store = ensureContactDocumentStore(state, contactId);
+  if (isEngineDocumentStore(store)) {
+    void store.ensureInitialized();
+  }
   const entry = contactEntryFromDocumentStore(contactId, store);
   if (entry) {
     upsertContactEntry(state, entry);

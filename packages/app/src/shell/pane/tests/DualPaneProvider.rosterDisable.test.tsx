@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
   cleanup,
   fireEvent,
@@ -37,8 +37,13 @@ test.each(["none", "read", "commit"] as const)(
   async (failure) => {
     useTestApiAppHandlers();
     const runtimes: Partial<Record<"left" | "right", Tearleads>> = {};
+    const engineClients: Partial<
+      Record<"left" | "right", EngineClient | null>
+    > = {};
     const view = renderDualPane({
-      children: <CapturePeerRuntime runtimes={runtimes} />,
+      children: (
+        <CapturePeerRuntime engineClients={engineClients} runtimes={runtimes} />
+      ),
     });
     const leftPane = getPaneRoot(view, "left");
     const rightPane = getPaneRoot(view, "right");
@@ -62,9 +67,35 @@ test.each(["none", "read", "commit"] as const)(
       expect(within(row).getByText(ORG_MANAGER_LABELS.active)).toBeTruthy();
       return row;
     });
-    const directory =
-      await leftRuntime.organizations.loadLocalDirectoryAndGroups();
-    invariant(directory, "Expected the founder's directory.");
+    const leftEngine = engineClients.left ?? null;
+    let founderOrganizationId: string | null = null;
+    let memberGroupId: string | null = null;
+    if (leftEngine && leftRuntime.session.organizationId) {
+      const readModelRes = await leftEngine.dispatch({
+        method: "getOrgReadModel",
+        organizationId: leftRuntime.session.organizationId,
+      });
+      if (
+        readModelRes.kind === "orgReadModel" &&
+        readModelRes.readModel.state
+      ) {
+        founderOrganizationId = leftRuntime.session.organizationId;
+        memberGroupId = readModelRes.readModel.state.memberGroupId;
+      }
+    } else {
+      const legacyDirectory =
+        await leftRuntime.organizations.loadLocalDirectoryAndGroups();
+      founderOrganizationId = legacyDirectory?.directory.organizationId ?? null;
+      memberGroupId = legacyDirectory?.memberGroupId ?? null;
+    }
+    invariant(
+      founderOrganizationId && memberGroupId,
+      "Expected the founder's directory.",
+    );
+    const directory = {
+      directory: { organizationId: founderOrganizationId },
+      memberGroupId,
+    };
     // Hints are optional. The author's own mutation result must refresh the UI.
     const dropped = [0, 1].map(() =>
       dropNextMswServerEventWhere(

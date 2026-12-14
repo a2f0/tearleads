@@ -361,16 +361,14 @@ test(
       (request) => isContainerOrDocumentRequest(request.url),
     );
     expect(getDroppedShareNotificationCount()).toBe(0);
-    // Label and metadata-root verification share one signed directory view.
+    // Label and metadata-root verification share the cached signed organization
+    // keyring and only fetch the new read-model delta and committed group head.
     expect(
       peerMutationRequests.map(
         (request) => `${request.method} ${requestPath(request.url)}`,
       ),
     ).toEqual([
       `GET /organizations/${founderSession.organizationId}/read-model`,
-      // Encrypted labels require the new signed directory and group head.
-      `GET /principals/organization/${founderSession.organizationId}/policy`,
-      `GET /principals/organization/${founderSession.organizationId}/policy`,
       `GET /principals/group/${groupId}/policy`,
     ]);
     // The unchanged Admins head is already a completed local stage.

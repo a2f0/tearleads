@@ -1,9 +1,14 @@
-import type { DomainScope, DomainSyncSnapshot } from "@tearleads/client-sdk";
+import type {
+  DomainScope,
+  DomainSyncSnapshot,
+  EngineWasmSyncStatus,
+} from "@tearleads/client-sdk";
 import {
   getDomainSyncCoordinatorSnapshot,
   subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
 
 /**
@@ -71,6 +76,20 @@ export function hasActiveStructuralSync(snapshot: DomainSyncSnapshot): boolean {
   );
 }
 
+function isEngineStructuralSyncActive(
+  status: EngineWasmSyncStatus | null,
+): boolean {
+  if (status === null) return true;
+  if (status.lifecycle !== "active" || !status.authenticated) return false;
+  return (
+    !status.credentialsInstalled ||
+    !status.treeReady ||
+    status.rootRefreshInProgress ||
+    status.pendingHttpRequestId !== null ||
+    status.pendingDocumentSyncs.length > 0
+  );
+}
+
 /**
  * {@link hasActiveStructuralSync} for the scope's coordinator. A view that
  * only needs that re-renders when it flips, not on every lane's progress.
@@ -78,12 +97,43 @@ export function hasActiveStructuralSync(snapshot: DomainSyncSnapshot): boolean {
 export function useDomainStructuralSyncActive(
   domainScope: DomainScope,
 ): boolean {
+  const engineClient = useIdentityEngineClient();
   const subscribe = useDomainSyncSubscription(domainScope);
   const getActive = useCallback(
     () =>
       hasActiveStructuralSync(getDomainSyncCoordinatorSnapshot(domainScope)),
     [domainScope],
   );
+  const legacyActive = useTearleadsExternalValue(subscribe, getActive);
+  const [engineActive, setEngineActive] = useState<boolean>(
+    () => engineClient !== null,
+  );
 
-  return useTearleadsExternalValue(subscribe, getActive);
+  useEffect(() => {
+    if (!engineClient) {
+      setEngineActive(false);
+      return undefined;
+    }
+    let active = true;
+    setEngineActive(true);
+    const apply = (status: EngineWasmSyncStatus) => {
+      if (!active) return;
+      setEngineActive(isEngineStructuralSyncActive(status));
+    };
+    const unsubscribe = engineClient.onSyncStatus(apply);
+    void engineClient
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (res.kind === "syncStatus") apply(res.status);
+      })
+      .catch(() => {
+        if (active) setEngineActive(false);
+      });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [engineClient]);
+
+  return engineClient ? engineActive : legacyActive;
 }

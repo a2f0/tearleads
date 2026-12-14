@@ -1,6 +1,4 @@
 import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -15,71 +13,24 @@ import {
 } from "@tearleads/client-sdk";
 import {
   createEngineWasmHost,
-  type EngineWasmBlobStore,
   type EngineWasmRemoteWorkflowKind,
-  type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
 } from "@tearleads/crypto";
-import type { CreateEngineClientOptions } from "../../src/host/AppHostConfig";
+import {
+  APP_HOST_PROFILES,
+  type CreateEngineClientOptions,
+} from "../../src/host/AppHostConfig";
 import { readRecordField } from "../../src/providers/engine/engineRemoteWorkflow";
+import {
+  createBunSqliteAdapter,
+  createMemoryEngineBlobStore,
+  loadEngineWasmModule,
+} from "./inMemoryEngineClientFactory";
+import { withManualIdentity } from "./manualIdentityProfile";
 import { createHostConfigForTest } from "./testHostConfig";
-
-// Resolved through `@tearleads/core`'s declared package export; `packages/app`
-// depends on `@tearleads/core` so `app#test` (`$TURBO_EXTENDS$` -> `^build`)
-// runs `@tearleads/core#build` and hashes its `pkg/**` WASM output.
-const ENGINE_WASM_PATH = fileURLToPath(
-  import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
-);
-
-let cachedWasmBytes: Uint8Array | null = null;
-
-async function loadEngineWasmBytes(): Promise<Uint8Array> {
-  if (!cachedWasmBytes) {
-    cachedWasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-  }
-  return cachedWasmBytes;
-}
-
-type SqliteBinding = string | number | bigint | Uint8Array | null;
-
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  const counts = { last: 0, total: 0 };
-  return {
-    changes: (total) => (total ? counts.total : counts.last),
-    exec(sql, options) {
-      const statement = db.query(sql);
-      const bindings = (options?.bind ?? []) as ReadonlyArray<SqliteBinding>;
-      if (statement.columnNames.length === 0) {
-        counts.last = Number(statement.run(...bindings).changes);
-        counts.total += counts.last;
-        return;
-      }
-      counts.last = 0;
-      options?.columnNames?.push(...statement.columnNames);
-      const outputRows = options?.resultRows;
-      if (!outputRows) return;
-      for (const tuple of statement.values(...bindings)) {
-        outputRows.push(tuple as unknown[]);
-      }
-    },
-  };
-}
-
-function createMemoryEngineBlobStore(): EngineWasmBlobStore {
-  const blobs = new Map<string, Uint8Array>();
-  return {
-    deleteBlob: (key) => {
-      blobs.delete(key);
-    },
-    readBlob: (key) => blobs.get(key) ?? null,
-    writeBlob: (key, bytes) => {
-      blobs.set(key, bytes.slice());
-    },
-  };
-}
 
 export function createRustEngineHostConfigForTest(
   createEngineClientFactory: (
@@ -91,6 +42,7 @@ export function createRustEngineHostConfigForTest(
     createBlobStore: () => createMemoryBlobStore(),
     createEngineClient: createEngineClientFactory,
     disableLocalIdentityPersistence: true,
+    profile: withManualIdentity(APP_HOST_PROFILES.app),
     storagePersistence: {
       databasePersistence: "memory",
       requestPersistentStorage: false,
@@ -104,7 +56,7 @@ export async function openWasmEngineClientForTest(options?: {
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
 }): Promise<EngineClient> {
-  const wasmModule = await loadEngineWasmBytes();
+  const wasmModule = await loadEngineWasmModule();
   const db = new Database(":memory:");
   const allowLocalSeeding = options?.allowLocalSeeding === true;
   const host = createEngineWasmHost({

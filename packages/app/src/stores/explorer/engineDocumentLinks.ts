@@ -7,8 +7,10 @@ import type {
   DocumentSummary,
   DocumentsWorkflowRuntime,
   EngineClient,
+  PurgeDocumentResult,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { runEngineContainerDeletePurge } from "../../providers/engine/engineContainerRemoteWorkflow";
 import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
 import {
   type EngineWorkflowInfraOverlay,
@@ -227,6 +229,65 @@ async function deleteEngineLocalDocument(
   return response.kind === "documentDeleted" && response.result.deleted;
 }
 
+function mapRemotePurgeResult(
+  data: Readonly<Record<string, unknown>>,
+  fallbackDocumentId: string,
+): PurgeDocumentResult {
+  const { documentId, purgedAt, reclaimedBlobStorageKeys } = data;
+  return {
+    documentId:
+      typeof documentId === "string" ? documentId : fallbackDocumentId,
+    purgedAt:
+      typeof purgedAt === "string" ? purgedAt : new Date().toISOString(),
+    reclaimedBlobStorageKeys: Array.isArray(reclaimedBlobStorageKeys)
+      ? reclaimedBlobStorageKeys.filter(
+          (key): key is string => typeof key === "string",
+        )
+      : [],
+  };
+}
+
+async function purgeEngineDocument(
+  client: EngineClient,
+  input: Parameters<ContainerDocumentLinks["purgeDocument"]>[0],
+): Promise<PurgeDocumentResult | null> {
+  if (input.note.documentId === null) {
+    const deleted = await deleteEngineLocalDocument(client, input.note.id);
+    return deleted
+      ? {
+          documentId: input.note.id,
+          purgedAt: new Date().toISOString(),
+          reclaimedBlobStorageKeys: [],
+        }
+      : null;
+  }
+  try {
+    const outcome = await runEngineContainerDeletePurge(
+      client,
+      {
+        documentId: input.note.documentId,
+        localId: input.note.id,
+        method: "purgeDocument",
+      },
+      "purgeDocument",
+    );
+    if (outcome.mode === "local") {
+      return "deleted" in outcome.result &&
+        outcome.result.deleted &&
+        "purgedAt" in outcome.result
+        ? {
+            documentId: outcome.result.documentId,
+            purgedAt: outcome.result.purgedAt,
+            reclaimedBlobStorageKeys: outcome.result.reclaimedBlobStorageKeys,
+          }
+        : null;
+    }
+    return mapRemotePurgeResult(outcome.data, input.note.documentId);
+  } catch {
+    return null;
+  }
+}
+
 function createEngineDocumentLinkMutations(
   client: EngineClient,
   scope: {
@@ -278,17 +339,7 @@ function createEngineDocumentLinkMutations(
       });
       return { linksChanged, note };
     },
-    async purgeDocument(input) {
-      if (input.note.documentId !== null) return null;
-      const deleted = await deleteEngineLocalDocument(client, input.note.id);
-      return deleted
-        ? {
-            documentId: input.note.id,
-            purgedAt: new Date().toISOString(),
-            reclaimedBlobStorageKeys: [],
-          }
-        : null;
-    },
+    purgeDocument: (input) => purgeEngineDocument(client, input),
     async setActiveDocumentContainer(input) {
       const { note } = await applyEngineDocumentRelink(client, {
         documentId: input.note.documentId,
@@ -359,6 +410,7 @@ export function createEngineDocumentLinks(
       const openOptions = {
         containerId: input.containerId,
         createIfMissing: input.createIfMissing,
+        deferInitialUpdate: input.deferInitialUpdate,
         documentId: input.documentId,
         initialDocumentKind: input.initialDocumentKind,
         initialRows: input.initialRows,

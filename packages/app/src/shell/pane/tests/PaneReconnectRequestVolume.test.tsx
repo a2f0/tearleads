@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
@@ -27,12 +27,16 @@ import {
   expectLifecycleNotes,
   expectLifecycleReads,
   expectNoLateLifecycleRequests,
+  isLifecycleConnected,
+  listLifecyclePendingWritesCount,
   observeReconnectSweep,
   renderLifecyclePane,
   seedLifecycleTree,
   setLifecycleNetworkMode,
+  trackEngineLifecycle,
   unmountLifecyclePane,
   waitForLifecycleConnection,
+  waitForLifecycleDisconnect,
   waitForLifecycleTreeCrawl,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -40,6 +44,7 @@ import {
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/paneTestUtils";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
@@ -50,18 +55,17 @@ test("a settled pane reconnects with no pending local work", async () => {
   const fixture = renderLifecyclePane();
   await seedLifecycleTree(fixture.pane);
   const sdk = fixture.sdk();
-  await waitForLifecycleConnection(sdk, 1);
-  expect(
-    await sdk.containerContents.documentQueries().listPendingWrites(),
-  ).toEqual([]);
-  using sweep = observeReconnectSweep(sdk);
+  const engineClient = fixture.engineClient();
+  await waitForLifecycleConnection(sdk, 1, engineClient);
+  expect(await listLifecyclePendingWritesCount(sdk, engineClient)).toBe(0);
+  using sweep = observeReconnectSweep(sdk, engineClient);
   await measureWorkflowRequests({
     label: "disconnect without pending work",
     budget: { total: 0, byRequest: {} },
     mutations: [],
     operation: async () => {
       await setLifecycleNetworkMode(fixture.pane, true);
-      await waitFor(() => expect(sdk.events.connected).toBe(false));
+      await waitForLifecycleDisconnect(sdk, engineClient);
     },
   });
   const requests = await measureWorkflowRequests({
@@ -94,12 +98,10 @@ test("a settled pane reconnects with no pending local work", async () => {
     mutations: [],
     operation: async () => {
       await setLifecycleNetworkMode(fixture.pane, false);
-      await waitForLifecycleConnection(sdk, 2);
+      await waitForLifecycleConnection(sdk, 2, engineClient);
       await sweep.wait();
-      await waitForLifecycleTreeCrawl(sdk);
-      expect(
-        await sdk.containerContents.documentQueries().listPendingWrites(),
-      ).toEqual([]);
+      await waitForLifecycleTreeCrawl(sdk, engineClient);
+      expect(await listLifecyclePendingWritesCount(sdk, engineClient)).toBe(0);
     },
   });
   expectLifecycleReads(requests);
@@ -108,21 +110,33 @@ test("a settled pane reconnects with no pending local work", async () => {
   await unmountLifecyclePane(fixture);
 }, 60_000);
 
-function PeerSdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
+function PeerSdkProbe({
+  engineClients,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
   const sdk = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const side = usePaneSide();
   useEffect(() => {
     sdks.set(side, sdk);
   }, [sdks, side, sdk]);
+  useEffect(() => {
+    trackEngineLifecycle(engineClient);
+    engineClients.set(side, engineClient);
+  }, [engineClient, engineClients, side]);
   return null;
 }
 
 test("reconnect discovers one folder created by a peer while disconnected", async () => {
   useTestApiAppHandlers();
   const sdks = new Map<PaneSide, Tearleads>();
+  const engineClients = new Map<PaneSide, EngineClient | null>();
   const view = renderDualPane({
     autoProvisionRight: false,
-    children: <PeerSdkProbe sdks={sdks} />,
+    children: <PeerSdkProbe engineClients={engineClients} sdks={sdks} />,
   });
   const observer = getPaneRoot(view, "left");
   const peer = getPaneRoot(view, "right");
@@ -137,15 +151,17 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const observerSdk = sdks.get("left");
   const peerSdk = sdks.get("right");
   invariant(observerSdk && peerSdk, "Expected both pane SDKs");
+  const observerEngine = engineClients.get("left") ?? null;
+  const peerEngine = engineClients.get("right") ?? null;
   expect(observerSdk.session.authToken).not.toBe(peerSdk.session.authToken);
-  await waitForLifecycleConnection(observerSdk, 1);
-  await waitForLifecycleConnection(peerSdk, 1);
+  await waitForLifecycleConnection(observerSdk, 1, observerEngine);
+  await waitForLifecycleConnection(peerSdk, 1, peerEngine);
   expect(
-    await observerSdk.containerContents.documentQueries().listPendingWrites(),
-  ).toEqual([]);
-  using sweep = observeReconnectSweep(observerSdk);
+    await listLifecyclePendingWritesCount(observerSdk, observerEngine),
+  ).toBe(0);
+  using sweep = observeReconnectSweep(observerSdk, observerEngine);
   await setLifecycleNetworkMode(observer, true);
-  await waitFor(() => expect(observerSdk.events.connected).toBe(false));
+  await waitForLifecycleDisconnect(observerSdk, observerEngine);
   const createStart = listProxiedApiRequests().length;
   await createChildContainer(peer, "Created during disconnect");
   await waitFor(() => {
@@ -194,14 +210,12 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
     mutations: [],
     operation: async () => {
       await setLifecycleNetworkMode(observer, false);
-      await waitForLifecycleConnection(observerSdk, 2);
+      await waitForLifecycleConnection(observerSdk, 2, observerEngine);
       await sweep.wait();
-      await waitForLifecycleTreeCrawl(observerSdk);
+      await waitForLifecycleTreeCrawl(observerSdk, observerEngine);
       expect(
-        await observerSdk.containerContents
-          .documentQueries()
-          .listPendingWrites(),
-      ).toEqual([]);
+        await listLifecyclePendingWritesCount(observerSdk, observerEngine),
+      ).toBe(0);
       await waitFor(() =>
         expect(
           getExplorerSidebarItem(observer, "Created during disconnect"),
@@ -218,7 +232,12 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
         request.authorization === `Bearer ${observerSdk.session.authToken}`,
     ),
   ).toBe(true);
-  await unmountLifecyclePane({ view, pane: observer, sdk: () => observerSdk });
-  expect(peerSdk.events.connected).toBe(false);
+  await unmountLifecyclePane({
+    engineClient: () => observerEngine,
+    pane: observer,
+    sdk: () => observerSdk,
+    view,
+  });
+  expect(await isLifecycleConnected(peerSdk, peerEngine)).toBe(false);
   await expectNoLateLifecycleRequests();
 }, 60_000);

@@ -24,7 +24,24 @@ import {
   type OrganizationDocumentUsageCategory,
   type OrganizationDocumentUsageCategoryBreakdown,
 } from "@tearleads/validators/response";
+import {
+  type OrganizationLeaveRequest,
+  OrganizationLeaveRequestSchema,
+} from "@tearleads/validators/util";
 import { isPlainRecord, readRecordField } from "./engineRemoteWorkflow";
+
+function parseStoredLeaveRequest(
+  raw: string | null,
+): OrganizationLeaveRequest | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const result = OrganizationLeaveRequestSchema.safeParse(parsed);
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
 
 function toDirectoryUser(
   user: EngineOrgDirectoryUserSummary,
@@ -33,13 +50,14 @@ function toDirectoryUser(
   const joinedAt = user.joinedAt ?? user.updatedAt;
   return {
     createdAt: joinedAt,
-    disabledAt: user.status === "disabled" ? user.updatedAt : null,
-    disabledByUserId: null,
+    disabledAt:
+      user.disabledAt ?? (user.status === "disabled" ? user.updatedAt : null),
+    disabledByUserId: user.disabledByUserId,
     encapsulationKeyFingerprint: user.encapsulationKeyFingerprint ?? "",
     isPersonalOrganizationOwner: user.isPersonalOrganizationOwner,
     isSelf: requesterUserId !== null && user.userId === requesterUserId,
     joinedAt,
-    leaveRequest: null,
+    leaveRequest: parseStoredLeaveRequest(user.leaveRequest),
     profileDocumentId: user.profileDocumentId,
     signingKeyFingerprint: user.signingKeyFingerprint ?? "",
     status: user.status === "disabled" ? "disabled" : "active",
@@ -49,10 +67,20 @@ function toDirectoryUser(
   };
 }
 
+function resolveEngineGroupName(
+  group: EngineOrgGroupSummary,
+  memberGroupId: string | null,
+): string {
+  if (group.name.length > 0) return group.name;
+  if (!group.isBuiltin || !memberGroupId) return "";
+  return group.groupId === memberGroupId ? "Members" : "Admins";
+}
+
 function toGroupSummary(
   group: EngineOrgGroupSummary,
   organizationId: string,
   fallbackCreatedAt: string,
+  memberGroupId: string | null,
 ): OrganizationGroupSummary {
   const hasCurrentState =
     group.stateHash !== null &&
@@ -64,9 +92,7 @@ function toGroupSummary(
     currentState: hasCurrentState
       ? {
           keyEpoch: group.keyEpoch,
-          // `EngineOrgGroupSummary` does not expose a group signing-key
-          // fingerprint; leave empty rather than substituting a state hash.
-          keyFingerprint: "",
+          keyFingerprint: group.keyFingerprint ?? "",
           memberCount: group.memberCount,
           stateHash: group.stateHash,
           version: group.stateVersion,
@@ -74,7 +100,7 @@ function toGroupSummary(
       : null,
     groupId: group.groupId,
     isBuiltin: group.isBuiltin,
-    name: group.name,
+    name: resolveEngineGroupName(group, memberGroupId),
     nameUnreadable: false,
     organizationId,
   };
@@ -85,9 +111,14 @@ function isRequesterOrgAdmin(
   requesterUserId: string | null,
 ): boolean {
   if (!requesterUserId) return false;
+  const memberGroupId = readModel.state?.memberGroupId ?? null;
   const adminGroupIds = new Set(
     readModel.groups
-      .filter((group) => group.isBuiltin && group.name === "Admins")
+      .filter(
+        (group) =>
+          group.isBuiltin &&
+          resolveEngineGroupName(group, memberGroupId) === "Admins",
+      )
       .map((group) => group.groupId),
   );
   if (
@@ -117,7 +148,14 @@ export function projectEngineDirectoryAndGroups(
     .map((user) => toDirectoryUser(user, requesterUserId));
   const groups = [...readModel.groups]
     .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((group) => toGroupSummary(group, organizationId, state.updatedAt));
+    .map((group) =>
+      toGroupSummary(
+        group,
+        organizationId,
+        state.updatedAt,
+        state.memberGroupId,
+      ),
+    );
   return {
     directory: {
       currentUser: {
@@ -138,9 +176,9 @@ export function projectEngineGroupMembers(
   groupId: string,
 ): OrganizationGroupMembers | null {
   if (!readModel.state) return null;
-  const groupExists = readModel.groups.some(
-    (group) => group.groupId === groupId,
-  );
+  const groupExists =
+    readModel.state.memberGroupId === groupId ||
+    readModel.groups.some((group) => group.groupId === groupId);
   if (!groupExists) return null;
   const members = readModel.groupMembers
     .filter((member) => member.groupId === groupId)
@@ -228,8 +266,17 @@ export function projectEngineContainerGrants(
 ): OrganizationContainerGrants | null {
   if (!readModel.state) return null;
   const groupNamesById = new Map(
-    readModel.groups.map((group) => [group.groupId, group.name]),
+    readModel.groups.map((group) => [
+      group.groupId,
+      resolveEngineGroupName(group, readModel.state?.memberGroupId ?? null),
+    ]),
   );
+  if (
+    readModel.state.memberGroupId &&
+    !groupNamesById.has(readModel.state.memberGroupId)
+  ) {
+    groupNamesById.set(readModel.state.memberGroupId, "Members");
+  }
   const grants = readModel.grants
     .map((grant) => toContainerGrant(grant, groupNamesById, containerNamesById))
     .filter((grant): grant is OrganizationContainerGrant => grant !== null);
@@ -256,14 +303,29 @@ export function projectEngineUserDetail(
       .map((member) => member.groupId),
   );
   const groupNamesById = new Map(
-    readModel.groups.map((group) => [group.groupId, group.name]),
+    readModel.groups.map((group) => [
+      group.groupId,
+      resolveEngineGroupName(group, readModel.state?.memberGroupId ?? null),
+    ]),
   );
+  if (
+    readModel.state.memberGroupId &&
+    !groupNamesById.has(readModel.state.memberGroupId)
+  ) {
+    groupNamesById.set(readModel.state.memberGroupId, "Members");
+  }
   const stateUpdatedAt = readModel.state?.updatedAt ?? "";
+  const memberGroupId = readModel.state?.memberGroupId ?? null;
   const groups = readModel.groups
     .filter((group) => userGroupIds.has(group.groupId))
     .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((group) =>
-      toGroupSummary(group, readModel.organizationId, stateUpdatedAt),
+      toGroupSummary(
+        group,
+        readModel.organizationId,
+        stateUpdatedAt,
+        memberGroupId,
+      ),
     );
   const directGrants: OrganizationContainerGrant[] = [];
   const groupGrants: OrganizationContainerGrant[] = [];

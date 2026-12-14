@@ -1,4 +1,8 @@
-import type { DatabaseStatus, Tearleads } from "@tearleads/client-sdk";
+import {
+  type DatabaseStatus,
+  rotateRuntimePeerSeed,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import {
   type MutableRefObject,
   useCallback,
@@ -6,6 +10,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { peerSeedScopeForNamespace } from "../engine/appRuntimeEngineEffects";
 import type {
   EngineHostContextValue,
   EngineHostSnapshot,
@@ -74,6 +79,36 @@ function isRustEngineReadyForTarget(
 
 const RUST_ENGINE_READY_TIMEOUT_MS = 30_000;
 
+function isReopenableIdleRuntimeStatus(status: string | undefined): boolean {
+  return (
+    status === "ready" ||
+    status === "restoring_session" ||
+    status === "bootstrapping"
+  );
+}
+
+function evaluateLifecycleRuntimeOutcome(
+  runtimeState: EngineHostSnapshot["lifecycle"]["runtimeState"],
+  retriedFromGeneration: number | null,
+): "pending" | Error {
+  if (runtimeState?.status === "locked") {
+    return new Error(
+      "Local keyring is locked; unlock to open the Rust engine database.",
+    );
+  }
+  if (runtimeState?.status === "keyless") {
+    return new Error("No active local identity for the Rust engine database.");
+  }
+  if (
+    runtimeState?.status === "error" &&
+    (retriedFromGeneration === null ||
+      runtimeState.generation > retriedFromGeneration)
+  ) {
+    return new Error(runtimeState.error);
+  }
+  return "pending";
+}
+
 function evaluateRustEngineReadinessOutcome(input: {
   readonly current: EngineHostSnapshot;
   readonly mounted: boolean;
@@ -86,36 +121,23 @@ function evaluateRustEngineReadinessOutcome(input: {
   if (!input.mounted) {
     return new Error("Rust engine database provider unmounted.");
   }
-  if (
-    input.superseded ||
-    (input.tearleads !== null &&
-      input.tearleads.identity.signingFingerprint !== input.signingFingerprint)
-  ) {
+  const identityChanged =
+    input.tearleads !== null &&
+    input.tearleads.identity.signingFingerprint !== input.signingFingerprint;
+  if (input.superseded || identityChanged) {
     return new Error("Rust engine database initialization was superseded.");
   }
   if (isRustEngineReadyForTarget(input.current, input.targetDbName)) {
     return "ready";
   }
-  if (input.current.lifecycle.hasLifecycleOwner) {
-    const runtimeState = input.current.lifecycle.runtimeState;
-    if (runtimeState?.status === "locked") {
-      return new Error(
-        "Local keyring is locked; unlock to open the Rust engine database.",
-      );
-    }
-    if (runtimeState?.status === "keyless") {
-      return new Error(
-        "No active local identity for the Rust engine database.",
-      );
-    }
-    if (
-      runtimeState?.status === "error" &&
-      (input.retriedFromGeneration === null ||
-        runtimeState.generation > input.retriedFromGeneration)
-    ) {
-      return new Error(runtimeState.error);
-    }
+  if (input.current.engineState.status === "deleting") {
     return "pending";
+  }
+  if (input.current.lifecycle.hasLifecycleOwner) {
+    return evaluateLifecycleRuntimeOutcome(
+      input.current.lifecycle.runtimeState,
+      input.retriedFromGeneration,
+    );
   }
   return input.current.engineState.status === "error"
     ? new Error(input.current.engineState.error)
@@ -150,6 +172,7 @@ function waitForRustEngineIdentityReady(input: {
     let unsubscribeHost: (() => void) | null = null;
     let unsubscribeIdentity: (() => void) | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let reopenedFromGeneration = retriedFromGeneration;
 
     const settle = (error?: Error) => {
       if (settled) return;
@@ -168,8 +191,20 @@ function waitForRustEngineIdentityReady(input: {
 
     const check = () => {
       if (settled) return;
+      const current = engineHost.getHostSnapshot();
+      if (
+        current.lifecycle.hasLifecycleOwner &&
+        isReopenableIdleRuntimeStatus(current.lifecycle.runtimeState?.status) &&
+        current.engineState.status === "idle" &&
+        reopenedFromGeneration !== current.lifecycle.runtimeState?.generation
+      ) {
+        reopenedFromGeneration =
+          current.lifecycle.runtimeState?.generation ?? null;
+        engineHost.reopenLifecycle();
+        return;
+      }
       const outcome = evaluateRustEngineReadinessOutcome({
-        current: engineHost.getHostSnapshot(),
+        current,
         mounted: mountedRef.current,
         retriedFromGeneration,
         signingFingerprint,
@@ -210,8 +245,9 @@ function kickOffRustEngineRecovery(
     return runtimeState.generation;
   }
   if (
-    runtimeState?.status === "ready" &&
-    initial.engineState.status === "idle"
+    isReopenableIdleRuntimeStatus(runtimeState?.status) &&
+    initial.engineState.status === "idle" &&
+    runtimeState
   ) {
     engineHost.reopenLifecycle();
     return runtimeState.generation;
@@ -294,14 +330,29 @@ function useEnsureRustEngineIdentityReady(
 
 async function purgeRustEngineWorker(
   engineHost: EngineHostContextValue,
+  namespace: string | null,
   log: ((message: string) => void) | undefined,
   current: () => boolean,
 ): Promise<void> {
   if (!current()) return;
+  const peerSeedScope = peerSeedScopeForNamespace(namespace);
   const snapshot = engineHost.getHostSnapshot();
   if (snapshot.engineState.status !== "idle") {
     await engineHost.deleteDatabase(current);
-    if (current()) log?.("Local database wiped");
+    rotateRuntimePeerSeed(peerSeedScope);
+    if (current()) {
+      log?.("Local database wiped");
+      const after = engineHost.getHostSnapshot();
+      const afterStatus = after.lifecycle.runtimeState?.status;
+      if (
+        after.lifecycle.hasLifecycleOwner &&
+        after.lifecycle.activeSigningFingerprint !== null &&
+        after.engineState.status === "idle" &&
+        (isReopenableIdleRuntimeStatus(afterStatus) || afterStatus === "error")
+      ) {
+        engineHost.reopenLifecycle();
+      }
+    }
     return;
   }
   // Engine is idle (e.g. locked or closed after `close_engine`), so its
@@ -311,10 +362,12 @@ async function purgeRustEngineWorker(
   const activeFp = snapshot.lifecycle.activeSigningFingerprint;
   if (activeFp !== null) {
     await engineHost.purgeIdentityDatabase(activeFp);
+    rotateRuntimePeerSeed(peerSeedScope);
     if (current()) log?.("Local database wiped");
     return;
   }
   await engineHost.deleteDatabase(current);
+  rotateRuntimePeerSeed(peerSeedScope);
   if (current()) {
     log?.("Local database wipe skipped: no active identity database");
   }
@@ -366,18 +419,26 @@ export function useRustEngineDatabaseBridge(
     void engineHost.close();
   }, [engineHost]);
 
+  const localIdentityNamespace = hostConfig?.localIdentityNamespace ?? null;
+
   const purgeWorker = useCallback(
     (current: () => boolean = () => true) =>
-      purgeRustEngineWorker(engineHost, logActions?.log, current),
-    [engineHost, logActions],
+      purgeRustEngineWorker(
+        engineHost,
+        localIdentityNamespace,
+        logActions?.log,
+        current,
+      ),
+    [engineHost, localIdentityNamespace, logActions],
   );
 
   const purgeIdentityDatabase = useCallback(
     async (signingFingerprint: string) => {
       await engineHost.purgeIdentityDatabase(signingFingerprint);
+      rotateRuntimePeerSeed(peerSeedScopeForNamespace(localIdentityNamespace));
       logActions?.log(`Local identity database wiped: ${signingFingerprint}`);
     },
-    [engineHost, logActions],
+    [engineHost, localIdentityNamespace, logActions],
   );
 
   return useMemo<DatabaseContextValue>(

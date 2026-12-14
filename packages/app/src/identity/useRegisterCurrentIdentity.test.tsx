@@ -11,6 +11,7 @@ import {
 import "../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import { useIdentityManagerIdentityMutations } from "../mini-apps/identity-manager/actions/useIdentityManagerIdentityMutations";
+import * as engineAuthActions from "../providers/engine/engineAuthActions";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
@@ -139,16 +140,23 @@ test.each([
       const sdk = sdkRef.current;
       if (!sdk) throw new Error("SDK was not initialized");
       const snapshot = sdk.identity.snapshot;
-      const login = spyOn(sdk.session, "login").mockImplementation(async () => {
+      const login = spyOn(
+        engineAuthActions,
+        "loginViaEngine",
+      ).mockImplementation(async () => {
         if (offline) sdk.network.setOnline(false);
-        if (replaceDuringLogin) await sdk.identity.generate();
+        if (replaceDuringLogin) {
+          await view.result.current.identity.generateKey();
+        }
         return loginSucceeds;
       });
       const register = spyOn(
-        sdk.session,
-        "registerIdentity",
+        engineAuthActions,
+        "registerViaEngine",
       ).mockImplementation(async () => {
-        if (replaceIdentity) await sdk.identity.generate();
+        if (replaceIdentity) {
+          await view.result.current.identity.generateKey();
+        }
         return bound
           ? { status: "identity-already-bound", userId: crypto.randomUUID() }
           : null;

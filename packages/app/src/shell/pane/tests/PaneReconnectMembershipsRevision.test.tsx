@@ -82,7 +82,9 @@ async function pauseOnAnotherDevice(
 
 test("a reconnect reads the membership list only when it changed while disconnected", async () => {
   useTestApiAppHandlers();
-  const fixture = renderLifecyclePane();
+  const fixture = renderLifecyclePane(undefined, {
+    engineRuntimeMode: "legacy",
+  });
   await seedLifecycleTree(fixture.pane);
   const sdk = fixture.sdk();
   await waitForLifecycleConnection(sdk, 1);

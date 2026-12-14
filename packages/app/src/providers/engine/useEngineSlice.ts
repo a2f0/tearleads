@@ -77,9 +77,24 @@ export function useEngineSyncStatus(): EngineWasmSyncStatus | null {
     if (!client) {
       return undefined;
     }
-    return client.onSyncStatus((status) => {
+    let cancelled = false;
+    let receivedPush = false;
+    const unsubscribe = client.onSyncStatus((status) => {
+      receivedPush = true;
       setScoped({ client, status });
     });
+    void client
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (!cancelled && !receivedPush && res.kind === "syncStatus") {
+          setScoped({ client, status: res.status });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [client]);
 
   return scoped.client === client ? scoped.status : null;

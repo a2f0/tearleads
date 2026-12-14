@@ -11,7 +11,6 @@ import type {
   ContainerContentsStore,
   ContainerNode,
   DocumentSummary,
-  EngineSliceParamsMap,
   EngineSliceView,
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
@@ -24,7 +23,6 @@ import {
   useEffect,
   useMemo,
 } from "react";
-import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
   projectFacade,
@@ -41,7 +39,6 @@ import {
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import { isAwaitingUserEncryptionKeys } from "../../providers/system-bootstrap/userEncryptionKeyReadiness";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import {
   type DeleteToTrashTarget,
@@ -56,7 +53,7 @@ import {
 import type { ContactsContextValue } from "./types";
 import {
   mapEngineContactsToEntries,
-  useContactsEngineSlice,
+  useContactsEngineState,
 } from "./useContactsEngineSlice";
 import { useContactsStoreForContainer } from "./useContactsStoreForContainer";
 
@@ -348,7 +345,6 @@ function useContactsSystemContainerBootstrap(input: {
 export function ContactsProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const appData = useTearleadsRuntime();
-  const engineClient = useIdentityEngineClient();
   const containerContentsRuntime = useRuntimeScopedMemo(
     () => tearleads.containerContents.workflowRuntime(),
     [tearleads],
@@ -373,7 +369,12 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     appData,
     nodes: containerContentsSnapshot.nodes,
   });
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
+  const { awaitingUserEncryptionKeys, engineClient, engineSlice } =
+    useContactsEngineState({
+      appData,
+      contactsContainerId: contactsContainer.id,
+      containerContentsReady: containerContentsSnapshot.ready,
+    });
   // Contacts stays projected on the default org while a custom org is active,
   // so the org equality keeps bootstrap from creating another Contacts folder
   // under the custom root. Wait for user encryption keys and leave local-only
@@ -396,21 +397,6 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     contactsContainer.id,
     resolveTrashContainerForDocument,
   );
-  const contactsSliceParams = useMemo<
-    EngineSliceParamsMap["contacts"] | undefined
-  >(
-    () =>
-      contactsContainer.id ? { containerId: contactsContainer.id } : undefined,
-    [contactsContainer.id],
-  );
-  // If a ready legacy tree has no Contacts container yet, avoid querying every
-  // container unfiltered; in rust-engine mode (legacy tree disabled/unready),
-  // subscribe without a legacy container id so Rust contacts still populate.
-  const contactsSliceEnabled =
-    contactsContainer.id !== null || !containerContentsSnapshot.ready;
-  const engineSlice = useContactsEngineSlice(contactsSliceParams, {
-    enabled: contactsSliceEnabled,
-  });
   const contextValue = useMemo<ContactsProviderContextValue>(
     () => ({
       canWrite: contactsContainer.canWrite,
@@ -464,9 +450,10 @@ export function useContacts(): ContactsContextValue {
         ? mapEngineContactsToEntries(
             engineSlice.state.contacts,
             effectiveCanWrite,
+            snapshot.entries,
           )
         : null,
-    [effectiveCanWrite, engineSlice],
+    [effectiveCanWrite, engineSlice, snapshot.entries],
   );
 
   return useMemo(

@@ -16,6 +16,17 @@ export function loadThumbnailsEnabled(): boolean {
   );
 }
 
+const preferenceListeners = new Set<(enabled: boolean) => void>();
+
+export function subscribeThumbnailsEnabled(
+  listener: (enabled: boolean) => void,
+): () => void {
+  preferenceListeners.add(listener);
+  return () => {
+    preferenceListeners.delete(listener);
+  };
+}
+
 /** Saves the device's choice and applies it to the running client. */
 export function setThumbnailsEnabled(
   thumbnails: Pick<Thumbnails, "setEnabled">,
@@ -26,6 +37,13 @@ export function setThumbnailsEnabled(
     enabled ? "enabled" : "disabled",
   );
   thumbnails.setEnabled(enabled);
+  for (const listener of Array.from(preferenceListeners)) {
+    try {
+      listener(enabled);
+    } catch {
+      // Listener errors must not starve sibling subscribers.
+    }
+  }
 }
 
 /**

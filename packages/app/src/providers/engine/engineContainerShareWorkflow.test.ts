@@ -323,14 +323,22 @@ describe("engineContainerShareWorkflow", () => {
       loadHistoryCmd.input.operation === "loadPolicyHistory"
     ) {
       expect(loadHistoryCmd.input.pinnedStateHash).toBe("c".repeat(64));
-      expect(loadHistoryCmd.input.signers).toHaveLength(2);
-      const aliceSigner = loadHistoryCmd.input.signers?.find(
-        (s) => s.userId === "user-alice",
+      expect(loadHistoryCmd.input.signers).toHaveLength(3);
+      const aliceRootSigner = loadHistoryCmd.input.signers?.find(
+        (s) =>
+          s.userId === "user-alice" &&
+          s.signingKeyFingerprint === alice.signingFingerprint,
       );
-      expect(aliceSigner?.signingKeyFingerprint).toBe(alice.signingFingerprint);
-      expect(aliceSigner?.signingPublicKeyBase64).toBe(
+      expect(aliceRootSigner?.signingPublicKeyBase64).toBe(
         bytesToBase64(alice.signingKeyPair.signingPublicKey),
       );
+      expect(
+        loadHistoryCmd.input.signers?.some(
+          (s) =>
+            s.userId === "user-alice" &&
+            s.signingKeyFingerprint !== alice.signingFingerprint,
+        ),
+      ).toBe(true);
       expect(loadHistoryCmd.input.signers?.map((s) => s.userId)).not.toContain(
         "user-unpinned",
       );

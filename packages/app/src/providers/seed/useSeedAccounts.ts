@@ -74,11 +74,12 @@ export function useSeedAccounts(): SeedAccounts {
     if (acceptedLegalTermsVersion === null) {
       return { status: "needs-legal-terms" };
     }
-    const identityLinkUrl = identityLinkAppUrl({
-      apiBaseUrl,
-      configuredUrl: identityLinkWebUrl,
-      currentHref: window.location.href,
-    });
+    const resolveIdentityLinkUrl = () =>
+      identityLinkAppUrl({
+        apiBaseUrl,
+        configuredUrl: identityLinkWebUrl,
+        currentHref: window.location.href,
+      });
     if (useEngineSeedAccounts) {
       return {
         create: (signal) =>
@@ -87,7 +88,7 @@ export function useSeedAccounts(): SeedAccounts {
             apiBaseUrl,
             createEngineClient: createSeedAccountEngineClient,
             detectDeviceDescriptor,
-            identityLinkUrl,
+            identityLinkUrl: resolveIdentityLinkUrl(),
             log,
             openDatabase: openSeedAccountDatabases(
               createSeedAccountSQLiteRuntime,
@@ -106,7 +107,7 @@ export function useSeedAccounts(): SeedAccounts {
           acceptedLegalTermsVersion,
           apiBaseUrl,
           detectDeviceDescriptor,
-          identityLinkUrl,
+          identityLinkUrl: resolveIdentityLinkUrl(),
           log,
           openDatabase: openSeedAccountDatabases(
             createSeedAccountSQLiteRuntime,
