@@ -22,6 +22,7 @@ const coordinator = createBrowserRustEngineCoordinator({
     dbName: "cache-eviction",
     key: "0".repeat(64),
     persistence: "opfs-sahpool",
+    runtimePeerSeed: "cache-eviction-peer-seed",
     scopeKey: "cache-eviction",
   },
   workerConstructor: Worker,
