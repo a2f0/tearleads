@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
@@ -52,6 +53,7 @@ pub(crate) struct SyncKeyContext {
     pub(crate) device_chain_histories: StringMap<TrustedUserChainHistory>,
     pub(crate) writer_public_keys: WriterKeyMap,
     resolved_device_chains: BTreeSet<String>,
+    refreshed_missing_states: BTreeSet<(String, String)>,
     pub(crate) held_citations: HeldProjectionCitations,
     pub(crate) rejected_served_bindings: BTreeSet<String>,
 }
@@ -168,6 +170,7 @@ impl SyncKeyContext {
             device_chain_histories: StringMap::new(),
             writer_public_keys: WriterKeyMap::new(),
             resolved_device_chains: BTreeSet::new(),
+            refreshed_missing_states: BTreeSet::new(),
             held_citations: HeldProjectionCitations::default(),
             rejected_served_bindings: BTreeSet::new(),
         };
@@ -211,13 +214,64 @@ impl SyncKeyContext {
         if self.resolved_device_chains.contains(user_id) {
             return Ok(());
         }
-        let pin = fetch_and_pin_user_identity(
-            storage,
-            client,
-            user_id,
-            IdentityPinProvenance::Observed,
-            now_iso,
-        )?;
+        self.sync_and_record_user_chain(storage, client, user_id, now_iso)
+    }
+
+    /// Ensures `user_id`'s chain is resolved, and if `device_id` is a canonical
+    /// `device:<uuid>:<state_hash>` citing a state hash not yet present in the
+    /// cached chain history, refreshes that user's verified device chain once.
+    pub(crate) fn ensure_signer_chain_current<S, H, K>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        user_id: &str,
+        device_id: &str,
+        now_iso: &str,
+    ) -> Result<(), CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        if !self.resolved_device_chains.contains(user_id) {
+            return self.sync_and_record_user_chain(storage, client, user_id, now_iso);
+        }
+        if let ArtifactSigner::Device { state_hash, .. } = parse_artifact_signer(device_id)
+            && !self
+                .device_chain_histories
+                .get(user_id)
+                .is_some_and(|hist| hist.has_state_hash(state_hash))
+            && self
+                .refreshed_missing_states
+                .insert((user_id.to_owned(), state_hash.to_owned()))
+        {
+            self.sync_and_record_user_chain(storage, client, user_id, now_iso)?;
+        }
+        Ok(())
+    }
+
+    fn sync_and_record_user_chain<S, H, K>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<(), CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        let pin = match get_trusted_user_identity_pin(storage, client.api_origin(), user_id)? {
+            Some(existing) => existing,
+            None => fetch_and_pin_user_identity(
+                storage,
+                client,
+                user_id,
+                IdentityPinProvenance::Observed,
+                now_iso,
+            )?,
+        };
         let sign_pk = decode_canonical_base64(&pin.signing_public_key).ok_or_else(|| {
             SyncError::Crypto("pinned user signing public key invalid base64".to_owned())
         })?;
@@ -274,7 +328,7 @@ impl SyncKeyContext {
         if let Some(pk) = self.lookup_cached_signer(user_id, device_id, key_fp) {
             return Ok(pk);
         }
-        self.ensure_user_chain_resolved(storage, client, user_id, now_iso)?;
+        self.ensure_signer_chain_current(storage, client, user_id, device_id, now_iso)?;
         self.lookup_cached_signer(user_id, device_id, key_fp)
             .ok_or_else(|| {
                 CliError::Sync(SyncError::Crypto(format!(

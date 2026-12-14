@@ -6,8 +6,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
-use tearleads_client::repos::checkpoints::PrincipalPolicyPin;
+use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::principal::policy::{
     PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts, verify_principal_policy,
@@ -15,10 +14,10 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::principal::principal_member_envelopes_root;
 use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
-use super::executor_principal_signers::{
+use super::http::SyncHttpClient;
+pub use super::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
-use super::http::SyncHttpClient;
 use super::{
     SyncError, artifact_from_json, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment,
     verify_obligations,

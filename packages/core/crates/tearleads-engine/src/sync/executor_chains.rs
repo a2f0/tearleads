@@ -71,6 +71,14 @@ impl TrustedUserChainHistory {
         )
     }
 
+    /// Returns `true` iff `state_hash` is a verified chain head hash in this history.
+    #[must_use]
+    pub fn has_state_hash(&self, state_hash: &str) -> bool {
+        self.state_hashes_by_version
+            .iter()
+            .any(|(_, h)| h.as_str() == state_hash)
+    }
+
     /// Resolves a cited `device:<device_id>:<state_hash>` signer against this
     /// verified chain history. Returns `(cited_version, removed_version, pk)`
     /// iff `state_hash` is a verified chain state, the device's fingerprint

@@ -1,7 +1,6 @@
 //! Unit and security tests for canonical `device:<uuid>:<state_hash>` signer
-//! key resolution, historical device-chain activity windows, and per-state
-//! principal policy signer binding in [`crate::online_sync_keys`] and
-//! [`crate::online_sync_orgs`].
+//! key resolution, historical device-chain activity windows, and mid-session
+//! chain refreshes in [`crate::online_sync_keys`].
 
 #![allow(
     clippy::unwrap_used,
@@ -14,7 +13,6 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -23,10 +21,6 @@ use tearleads_core::keying::device::envelopes::{
 };
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
-use tearleads_core::keying::principal::{
-    PrincipalState, principal_container_grant_root, principal_member_envelopes_root,
-    principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
-};
 use tearleads_core::keying::{JsValue, KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
@@ -37,18 +31,27 @@ use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::online_sync_keys::SyncKeyContext;
-use crate::online_sync_orgs::sync_principal_and_unwrap;
 
-const TEST_ORIGIN: &str = "https://api.example.test";
-const NOW_ISO: &str = "2026-04-07T00:05:00.000Z";
-const PEER_UID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const D1_ID: &str = "11111111-1111-4111-8111-111111111111";
-const D2_ID: &str = "22222222-2222-4222-8222-222222222222";
-const ORG_ID: &str = "org-device-policy";
+pub(crate) const TEST_ORIGIN: &str = "https://api.example.test";
+pub(crate) const NOW_ISO: &str = "2026-04-07T00:05:00.000Z";
+pub(crate) const PEER_UID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub(crate) const D1_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const D2_ID: &str = "22222222-2222-4222-8222-222222222222";
 
-struct ScriptedHttp {
-    routes: BTreeMap<String, Value>,
-    policy_gets: usize,
+pub(crate) struct ScriptedHttp {
+    pub(crate) routes: BTreeMap<String, (u16, Value)>,
+    pub(crate) policy_gets: usize,
+    pub(crate) device_state_gets: usize,
+}
+
+impl ScriptedHttp {
+    pub(crate) fn ok_routes(routes: BTreeMap<String, Value>) -> Self {
+        Self {
+            routes: routes.into_iter().map(|(k, v)| (k, (200, v))).collect(),
+            policy_gets: 0,
+            device_state_gets: 0,
+        }
+    }
 }
 
 impl HttpPort for ScriptedHttp {
@@ -61,34 +64,39 @@ impl HttpPort for ScriptedHttp {
         if path_no_q.ends_with("/policy") {
             self.policy_gets += 1;
         }
-        let body = self
+        if path_no_q.starts_with("/auth/device-states/") {
+            self.device_state_gets += 1;
+        }
+        let (status, body) = self
             .routes
             .get(path_no_q)
             .ok_or_else(|| PortError::Io(format!("unexpected route {path_no_q}")))?;
         Ok(HttpResponse {
-            status: 200,
+            status: *status,
             headers: Vec::new(),
             body: serde_json::to_vec(body).unwrap(),
         })
     }
 }
 
-struct ThreeStepChainFixture {
-    root_pk: Vec<u8>,
-    root_fp: String,
-    d1_pk: Vec<u8>,
-    d1_sk: Vec<u8>,
-    d1_fp: String,
-    d2_pk: Vec<u8>,
-    d2_sk: Vec<u8>,
-    d2_fp: String,
-    hashes: [String; 3],
-    identity_resp: Value,
-    device_states_resp: Value,
+pub(crate) struct ThreeStepChainFixture {
+    pub(crate) root_pk: Vec<u8>,
+    pub(crate) root_fp: String,
+    pub(crate) d1_pk: Vec<u8>,
+    pub(crate) d1_sk: Vec<u8>,
+    pub(crate) d1_fp: String,
+    pub(crate) d2_pk: Vec<u8>,
+    pub(crate) d2_sk: Vec<u8>,
+    pub(crate) d2_fp: String,
+    pub(crate) hashes: [String; 3],
+    pub(crate) identity_resp: Value,
+    pub(crate) device_states_v1_resp: Value,
+    pub(crate) device_states_v2_resp: Value,
+    pub(crate) device_states_resp: Value,
 }
 
 impl ThreeStepChainFixture {
-    fn signer(&self, dev_id: &str, version_idx: usize) -> String {
+    pub(crate) fn signer(&self, dev_id: &str, version_idx: usize) -> String {
         device_signer_name(dev_id, &self.hashes[version_idx]).unwrap()
     }
 }
@@ -109,7 +117,7 @@ fn sign_device_state(mut unsigned: Value, sk: &[u8]) -> (Value, String) {
     (unsigned, hash_hex)
 }
 
-fn hash_root(
+pub(crate) fn hash_root(
     val: &Value,
     label: &str,
     f: impl for<'t> FnOnce(JsValue<'t>) -> Result<[u8; 32], KeyingRefusal>,
@@ -118,7 +126,7 @@ fn hash_root(
     hex_lower(&read_artifact(Some(&art), label, f).unwrap().unwrap())
 }
 
-fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
+pub(crate) fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
     let (root_pub, root_priv) = ml_dsa87_keygen(&[seed; 32]).unwrap();
     let (root_kem_pub, _) = ml_kem1024_keygen(&[seed.wrapping_add(1); 64]).unwrap();
     let (first_pub, first_priv) = ml_dsa87_keygen(&[seed.wrapping_add(2); 32]).unwrap();
@@ -173,9 +181,6 @@ fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
             &root_priv,
         )
     };
-    let t1 = "2026-04-07T00:00:00.000Z";
-    let t2 = "2026-04-07T00:01:00.000Z";
-    let t3 = "2026-04-07T00:02:00.000Z";
     let (st1, h1) = mk_st(
         1,
         Value::Null,
@@ -183,7 +188,7 @@ fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
         &epoch1_enc_fp,
         Value::Null,
         json!([d1_entry]),
-        t1,
+        "2026-04-07T00:00:00.000Z",
     );
     let (st2, h2) = mk_st(
         2,
@@ -192,7 +197,7 @@ fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
         &epoch1_enc_fp,
         Value::Null,
         json!([d1_entry, d2_entry]),
-        t2,
+        "2026-04-07T00:01:00.000Z",
     );
     let (st3, h3) = mk_st(
         3,
@@ -201,17 +206,32 @@ fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
         &epoch2_enc_fp,
         json!("e".repeat(64)),
         json!([d2_entry]),
-        t3,
+        "2026-04-07T00:02:00.000Z",
     );
     let b64 = encode_canonical_base64;
     let added = |id: &str, spk: &[u8], kpk: &[u8]| json!([{ "deviceId": id, "signingPublicKey": b64(spk), "encapsulationPublicKey": b64(kpk) }]);
+    let link1 = json!({
+        "state": st1, "addedDeviceKeys": added(D1_ID, &first_pub, &first_kem_pub),
+        "userEncryptionPublicKey": b64(&epoch1_enc_pub),
+    });
+    let link2 = json!({
+        "state": st2, "addedDeviceKeys": added(D2_ID, &second_pub, &second_kem_pub),
+        "userEncryptionPublicKey": Value::Null,
+    });
+    let link3 = json!({
+        "state": st3, "addedDeviceKeys": [], "userEncryptionPublicKey": b64(&epoch2_enc_pub),
+    });
+    let device_states_v1_resp = json!({
+        "head": { "version": 1, "stateHash": h1 },
+        "links": [link1],
+    });
+    let device_states_v2_resp = json!({
+        "head": { "version": 2, "stateHash": h2 },
+        "links": [link1, link2],
+    });
     let device_states_resp = json!({
         "head": { "version": 3, "stateHash": h3 },
-        "links": [
-            { "state": st1, "addedDeviceKeys": added(D1_ID, &first_pub, &first_kem_pub), "userEncryptionPublicKey": b64(&epoch1_enc_pub) },
-            { "state": st2, "addedDeviceKeys": added(D2_ID, &second_pub, &second_kem_pub), "userEncryptionPublicKey": Value::Null },
-            { "state": st3, "addedDeviceKeys": [], "userEncryptionPublicKey": b64(&epoch2_enc_pub) },
-        ],
+        "links": [link1, link2, link3],
     });
     let identity_resp = json!({
         "userId": PEER_UID, "formatVersion": 1, "signingSuite": "ML-DSA-87",
@@ -231,74 +251,13 @@ fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
         d2_fp: second_fp,
         hashes: [h1, h2, h3],
         identity_resp,
+        device_states_v1_resp,
+        device_states_v2_resp,
         device_states_resp,
     }
 }
 
-fn sign_policy_bundle(
-    version: u64,
-    prev: Option<(&str, &Value)>,
-    signer_device_id: &str,
-    signer_keys: (&[u8], &[u8]),
-    principal_kem_pub: &[u8],
-) -> (Value, Value, String) {
-    let signer_fp = hex_lower(&sha256_bytes(signer_keys.0));
-    let key_fp = hex_lower(&sha256_bytes(principal_kem_pub));
-    let projection = json!([{
-        "userId": PEER_UID, "role": "admin", "identityBundleFingerprint": "a".repeat(64),
-    }]);
-    let grants = json!([]);
-    let envelopes = json!([{
-        "userId": PEER_UID, "userKeyEpoch": 1,
-        "userDeviceStateHash": "b".repeat(64), "memberKeyFingerprint": "c".repeat(64),
-        "kemCipherText": encode_canonical_base64(&[0x01_u8; 1568]),
-        "wrappedKey": encode_canonical_base64(&[0x02_u8; 3184]),
-    }]);
-    let payload_ct = format!("org-policy-payload-v{version}");
-    let mut state = json!({
-        "principalType": "organization", "principalId": ORG_ID,
-        "version": version, "prevStateHash": prev.map(|(h, _)| h),
-        "keyEpoch": version,
-        "encapsulationPublicKey": encode_canonical_base64(principal_kem_pub),
-        "keyFingerprint": key_fp, "membershipMode": "projection",
-        "membershipRoot": hash_root(&projection, "m", principal_membership_root),
-        "memberEnvelopesRoot": hash_root(&envelopes, "e", principal_member_envelopes_root),
-        "projectionRoot": hash_root(&projection, "p", principal_projection_root),
-        "grantRoot": hash_root(&grants, "g", principal_container_grant_root),
-        "payloadCiphertextHash": hex_lower(&principal_state_payload_ciphertext_hash(&payload_ct)),
-        "memberCount": 1, "grantCount": 0, "externalAuthority": Value::Null,
-        "signedAt": NOW_ISO, "signerDeviceId": signer_device_id,
-        "signerUserId": PEER_UID, "signerUserKeyFingerprint": signer_fp,
-    });
-    let st_art = artifact_from_json(&state).unwrap();
-    let (frame, state_hash) = read_artifact(Some(&st_art), "state", |v| {
-        let st = PrincipalState::normalize(v)?;
-        Ok::<_, KeyingRefusal>((st.frame(), hex_lower(&st.hash())))
-    })
-    .unwrap()
-    .unwrap();
-    let sig = ml_dsa87_sign(&frame, signer_keys.1, &[], &[], true).unwrap();
-    let obj = state.as_object_mut().unwrap();
-    let _ = obj.insert("signature".to_owned(), json!(encode_canonical_base64(&sig)));
-    let _ = obj.insert("stateHash".to_owned(), json!(state_hash));
-    let prev_entry = json!({ "state": state, "projection": projection, "grants": grants });
-    let previous_states = match prev {
-        Some((_, entry)) => json!([entry]),
-        None => json!([]),
-    };
-    let bundle = json!({
-        "currentState": state, "currentPayload": { "ciphertext": payload_ct },
-        "currentProjection": projection, "currentGrants": grants,
-        "currentMemberEnvelopes": {
-            "principalType": "organization", "principalId": ORG_ID,
-            "epoch": version, "stateHash": state_hash, "envelopes": envelopes,
-        },
-        "previousStates": previous_states,
-    });
-    (bundle, prev_entry, state_hash)
-}
-
-fn make_authed_client<'a>(
+pub(crate) fn make_authed_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a NativeClock,
 ) -> SyncHttpClient<'a, ScriptedHttp, NativeClock> {
@@ -314,7 +273,7 @@ fn make_authed_client<'a>(
     client
 }
 
-fn peer_routes(fx: &ThreeStepChainFixture) -> BTreeMap<String, Value> {
+pub(crate) fn peer_routes(fx: &ThreeStepChainFixture) -> BTreeMap<String, Value> {
     BTreeMap::from([
         (
             format!("/auth/user-identity/{PEER_UID}"),
@@ -334,10 +293,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
     let mut keys = SyncKeyContext::default();
-    let mut http = ScriptedHttp {
-        routes: peer_routes(&fx),
-        policy_gets: 0,
-    };
+    let mut http = ScriptedHttp::ok_routes(peer_routes(&fx));
     let clock = NativeClock;
     let mut client = make_authed_client(&mut http, &clock);
 
@@ -410,80 +366,79 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
     }
 }
 
-fn run_policy_sync_case(
-    fx: &ThreeStepChainFixture,
-    policy_bundle: Value,
-) -> (Result<(), CliError>, usize, PrincipalPolicyPin) {
+#[test]
+fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_state() {
+    let fx = build_three_step_chain(0x29);
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
     let mut keys = SyncKeyContext::default();
-    let mut routes = peer_routes(fx);
+    let dev_route = format!("/auth/device-states/{PEER_UID}");
+    let mut routes = BTreeMap::new();
     let _ = routes.insert(
-        format!("/principals/organization/{ORG_ID}/policy"),
-        policy_bundle,
+        format!("/auth/user-identity/{PEER_UID}"),
+        fx.identity_resp.clone(),
     );
-    let mut http = ScriptedHttp {
-        routes,
-        policy_gets: 0,
-    };
+    let _ = routes.insert(dev_route.clone(), fx.device_states_v1_resp.clone());
+    let mut http = ScriptedHttp::ok_routes(routes);
     let clock = NativeClock;
-    let res = {
+
+    // 1. Initial resolution syncs v1 (`d1@h1`).
+    {
         let mut client = make_authed_client(&mut http, &clock);
-        sync_principal_and_unwrap(
-            &mut keys,
-            store.db_mut(),
-            &mut client,
-            ORG_ID,
-            "organization",
-            ORG_ID,
-            NOW_ISO,
-        )
-    };
-    let pin = get_principal_policy_checkpoint(store.db_mut(), "organization", ORG_ID)
-        .unwrap()
-        .map_or(PrincipalPolicyPin::OwnerOnly, |cp| cp.pin);
-    (res, http.policy_gets, pin)
-}
-
-#[test]
-fn sync_principal_and_unwrap_verifies_device_signed_policy_and_refuses_removed_or_spoofed_signers()
-{
-    let fx = build_three_step_chain(0x31);
-    let (org_kem_v1, _) = ml_kem1024_keygen(&[0x71; 64]).unwrap();
-    let (org_kem_v2, _) = ml_kem1024_keygen(&[0x72; 64]).unwrap();
-    let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
-    let d2 = (fx.d2_pk.as_slice(), fx.d2_sk.as_slice());
-    let v1 = |did: &str, kp| sign_policy_bundle(1, None, did, kp, &org_kem_v1);
-    let v2 =
-        |p: (&str, &Value), did: &str, kp| sign_policy_bundle(2, Some(p), did, kp, &org_kem_v2);
-
-    // 1. Valid multi-version policy: v1 signed by d1@h1 (before removal), v2 by d2@h2.
-    let (_, v1_prev, v1_hash) = v1(&fx.signer(D1_ID, 0), d1);
-    let (valid_v2, _, v2_hash) = v2((&v1_hash, &v1_prev), &fx.signer(D2_ID, 1), d2);
-    let (res, gets, pin) = run_policy_sync_case(&fx, valid_v2);
-    res.expect("valid device-signed policy bundle must verify");
-    assert_eq!(gets, 1, "peer chain warming must verify in one policy GET");
-    assert!(
-        matches!(pin, PrincipalPolicyPin::Pinned { version: 2, ref state_hash, .. } if state_hash == &v2_hash)
-    );
-
-    // 2. Post-removal, monotonicity-violation, and root-spoof bundles MUST fail closed.
-    let (removed, _, _) = v1(&fx.signer(D1_ID, 2), d1);
-    let (_, v1_h3_prev, v1_h3_hash) = v1(&fx.signer(D2_ID, 2), d2);
-    let (backdated, _, _) = v2((&v1_h3_hash, &v1_h3_prev), &fx.signer(D1_ID, 0), d1);
-    let (root_spoof, _, _) = v1("root", d2);
-    for (label, bundle) in [
-        ("post-removal device policy state", removed),
-        ("backdated removed-device policy state", backdated),
-        ("device key claiming signerDeviceId=root", root_spoof),
-    ] {
-        let (res, _, pin) = run_policy_sync_case(&fx, bundle);
-        assert!(res.is_err(), "{label} MUST be refused");
         assert_eq!(
-            pin,
-            PrincipalPolicyPin::OwnerOnly,
-            "{label} MUST NOT advance checkpoint"
+            keys.resolve_signer_key(
+                store.db_mut(),
+                &mut client,
+                PEER_UID,
+                &fx.signer(D1_ID, 0),
+                &fx.d1_fp,
+                NOW_ISO,
+            )
+            .unwrap(),
+            fx.d1_pk
         );
     }
+    assert_eq!(http.device_state_gets, 1);
+
+    // 2. Server advances to v2 (enrolling `d2@h2`). A lookup citing the newer
+    //    state hash refreshes the cached chain once and resolves `d2`.
+    let _ = http
+        .routes
+        .insert(dev_route, (200, fx.device_states_v2_resp.clone()));
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        assert_eq!(
+            keys.resolve_signer_key(
+                store.db_mut(),
+                &mut client,
+                PEER_UID,
+                &fx.signer(D2_ID, 1),
+                &fx.d2_fp,
+                NOW_ISO,
+            )
+            .unwrap(),
+            fx.d2_pk
+        );
+    }
+    assert_eq!(http.device_state_gets, 2);
+
+    // 3. A forged unknown state hash refreshes at most once, fails closed, and
+    //    does not re-fetch on repeated sightings of the same state hash.
+    let forged = device_signer_name(D2_ID, &"9".repeat(64)).unwrap();
+    for _ in 0..2 {
+        let mut client = make_authed_client(&mut http, &clock);
+        let err = keys
+            .resolve_signer_key(
+                store.db_mut(),
+                &mut client,
+                PEER_UID,
+                &forged,
+                &fx.d2_fp,
+                NOW_ISO,
+            )
+            .expect_err("forged state hash MUST be refused");
+        assert!(matches!(err, CliError::Sync(SyncError::Crypto(_))));
+    }
+    assert_eq!(http.device_state_gets, 3);
 }
