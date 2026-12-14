@@ -1,6 +1,7 @@
 import {
   parseWsServerMessage,
   type WsInvalidationHint,
+  type WsServerMessage,
 } from "@tearleads/validators/realtime";
 
 /**
@@ -15,6 +16,7 @@ export function routeIncomingWsMessage(
       containerIds: string[],
       organizationMembershipsRevision: string | undefined,
     ) => void;
+    onMessage?: ((message: WsServerMessage) => void) | undefined;
     onOrganizationInterestAcknowledged: (
       declarationId: string,
       organizationId: string | null,
@@ -29,12 +31,15 @@ export function routeIncomingWsMessage(
     onResyncRequired: (containerIds: readonly string[]) => void;
     onSharedWithYou: () => void;
     onServerEvent: (event: WsInvalidationHint) => void;
+    onUnrecognized?: (() => void) | undefined;
   },
 ): void {
   const message = parseWsServerMessage(rawData);
   if (!message) {
+    handlers.onUnrecognized?.();
     return;
   }
+  handlers.onMessage?.(message);
 
   switch (message.type) {
     case "known_containers_ack":

@@ -24,20 +24,21 @@ export class ContainerInterestAcknowledgments {
     acceptedIds: readonly string[],
     declared: Set<string>,
     generation: number,
-  ): { processed: boolean; retry: boolean } {
+  ): { processed: boolean; refusedCount: number; retry: boolean } {
     const request = this.pending.get(declarationId);
-    if (!request) return { processed: false, retry: false };
+    if (!request) return { processed: false, refusedCount: 0, retry: false };
     this.pending.delete(declarationId);
     const accepted = new Set(acceptedIds);
-    let refused = false;
+    let refusedCount = 0;
     for (const id of request.ids) {
       if (this.latestByContainer.get(id) !== declarationId) continue;
       this.latestByContainer.delete(id);
-      if (!accepted.has(id)) refused = declared.delete(id) || refused;
+      if (!accepted.has(id) && declared.delete(id)) refusedCount += 1;
     }
     return {
       processed: true,
-      retry: refused && generation > request.generation,
+      refusedCount,
+      retry: refusedCount > 0 && generation > request.generation,
     };
   }
 

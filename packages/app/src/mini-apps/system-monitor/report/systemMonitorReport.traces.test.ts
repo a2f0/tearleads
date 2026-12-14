@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { PaneLogEntry } from "../../../shell/pane/log/PaneLog";
 import type { SystemStatusSnapshot } from "../../../shell/pane/status/useSystemStatusSnapshot";
 import { formatSystemMonitorReport } from "./systemMonitorReport";
 
@@ -17,51 +16,35 @@ const STATUS: SystemStatusSnapshot = {
   ws: "connected",
 };
 
-function logEntry(id: number, message: string): PaneLogEntry {
-  return { id: String(id), level: "info", message, timestamp: 0 };
+function reportLogs(messages: ReadonlyArray<string>): string {
+  return formatSystemMonitorReport({
+    capturedAt: CAPTURED_AT,
+    environment: [],
+    logEntries: messages.map((message, index) => ({
+      id: String(index + 1),
+      level: "info",
+      message,
+      timestamp: 0,
+    })),
+    status: STATUS,
+  });
 }
 
 test("report retains content-free seed and blob-bind trace lines and drops decorated ones", () => {
   const documentId = "71ed8e12-fd1d-41fe-9c75-6c3a45b653e3";
   const blobId = "2f4f4c84-55d8-4a34-bc98-9c6b31f6d9e0";
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      logEntry(1, "Activity: system-monitor.seed"),
-      logEntry(2, "Seed: seed run=1 kind=continuity phase=started"),
-      logEntry(3, "Seed: seed run=1 kind=continuity phase=assets-loaded"),
-      logEntry(
-        4,
-        "Seed: seed run=1 kind=continuity expected-failure reason=refused-stale-bind",
-      ),
-      logEntry(
-        5,
-        `Documents: blob bind failed document=${documentId} blob=${blobId} status=409 code=none carried=false action=stop`,
-      ),
-      logEntry(
-        6,
-        "Seed: seed run=1 kind=continuity result=failed reason=attachment-upload durationMs=18423",
-      ),
-      logEntry(
-        7,
-        "Seed: seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0 members=4 additions=14",
-      ),
-      logEntry(
-        8,
-        "Seed: seed household-refrigerator.jpg uploading (1234 bytes)",
-      ),
-      logEntry(
-        9,
-        `Documents: blob bind failed document=${documentId} blob=${blobId} status=409 code=none carried=false action=stop file=household-refrigerator.jpg`,
-      ),
-      logEntry(
-        10,
-        "Seed: seed run=1 kind=continuity result=failed reason=household-refrigerator durationMs=10",
-      ),
-    ],
-    status: STATUS,
-  });
+  const report = reportLogs([
+    "Activity: system-monitor.seed",
+    "Seed: seed run=1 kind=continuity phase=started",
+    "Seed: seed run=1 kind=continuity phase=assets-loaded",
+    "Seed: seed run=1 kind=continuity expected-failure reason=refused-stale-bind",
+    `Documents: blob bind failed document=${documentId} blob=${blobId} status=409 code=none carried=false action=stop`,
+    "Seed: seed run=1 kind=continuity result=failed reason=attachment-upload durationMs=18423",
+    "Seed: seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0 members=4 additions=14",
+    "Seed: seed household-refrigerator.jpg uploading (1234 bytes)",
+    `Documents: blob bind failed document=${documentId} blob=${blobId} status=409 code=none carried=false action=stop file=household-refrigerator.jpg`,
+    "Seed: seed run=1 kind=continuity result=failed reason=household-refrigerator durationMs=10",
+  ]);
 
   expect(report).toContain("Activity: system-monitor.seed");
   expect(report).toContain("seed run=1 kind=continuity phase=started");
@@ -79,6 +62,37 @@ test("report retains content-free seed and blob-bind trace lines and drops decor
     "seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0 members=4 additions=14",
   );
   expect(report).not.toContain("household-refrigerator");
+  expect(report).toContain(
+    "_Omitted 3 free-form log entries to protect decrypted customer data._",
+  );
+});
+
+test("report retains WebSocket lifecycle and resync telemetry while omitting per-document hints and leaks", () => {
+  const docId = "71ed8e12-fd1d-41fe-9c75-6c3a45b653e3";
+  const containerId = "11111111-2222-4333-8444-555555555555";
+  const resyncLine = `WebSocket: resync_required container=${containerId}`;
+  const burstLine =
+    "WebSocket: hints received=42 document_update_created=30 container_children_changed=12 documents=18 containers=3";
+  const report = reportLogs([
+    "WebSocket: connected containers=12 generation=1",
+    resyncLine,
+    burstLine,
+    "WebSocket: ignored unrecognized frames count=5",
+    "WebSocket: disconnected reason=closed code=1006 clean=false",
+    `WebSocket: document_update_created document=${docId} container=${containerId} updates=2`,
+    "WebSocket: resync_required container=PRIVATE-CONTAINER",
+    "PRIVATE: WebSocket: connected containers=12 generation=1",
+  ]);
+
+  expect(report).toContain("WebSocket: connected containers=12 generation=1");
+  expect(report).toContain(resyncLine);
+  expect(report).toContain(burstLine);
+  expect(report).toContain("WebSocket: ignored unrecognized frames count=5");
+  expect(report).toContain(
+    "WebSocket: disconnected reason=closed code=1006 clean=false",
+  );
+  expect(report).not.toContain(docId);
+  expect(report).not.toContain("PRIVATE");
   expect(report).toContain(
     "_Omitted 3 free-form log entries to protect decrypted customer data._",
   );

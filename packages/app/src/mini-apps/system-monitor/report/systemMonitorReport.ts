@@ -13,13 +13,14 @@ import {
   isDiagnosticArea,
 } from "../../../host/AppDiagnostics";
 import { IDENTITY_TRANSITION_TRACE_FRAGMENT } from "../../../providers/identity/identityTransitionTrace";
+import { WEBSOCKET_TRACE_PATTERN } from "../../../providers/sdk/serverEventsLog";
 import { SEED_RUN_TRACE_FRAGMENT } from "../../../providers/seed/seedRunTrace";
 import {
   formatPaneLogLine,
   type PaneLogEntry,
 } from "../../../shell/pane/log/PaneLog";
 import {
-  NO_STATUS_VALUE,
+  formatStatusEventCount,
   STATUS_LABELS,
   type SystemStatusSnapshot,
 } from "../../../shell/pane/status/useSystemStatusSnapshot";
@@ -120,7 +121,7 @@ let clipboardSafeLogPattern: RegExp | null = null;
 
 function getClipboardSafeLogPattern(): RegExp {
   clipboardSafeLogPattern ??= new RegExp(
-    `(?:^|: )((?:document priming candidates=\\d+ roots=\\d+ primed=\\d+ unroutable=\\d+)|(?:stale root recovery status=(?:already-adopted|ambiguous|context-changed|reassigned|unsupported) candidates=\\d+(?: occurrences=\\d+)?)|(?:interest declaration acknowledged)|(?:remote revalidation scheduled reason=(?:reconnect|startup))|(?:remote revalidation result=(?:applied incomingUpdates=\\d+ attachmentSlots=\\d+|unavailable))|(?:${DOCUMENT_SYNC_TRACE_FRAGMENT})|(?:${BLOB_BIND_TRACE_FRAGMENT})|(?:${IDENTITY_TRANSITION_TRACE_FRAGMENT})|(?:${SEED_RUN_TRACE_FRAGMENT})|(?:${BILLING_PURCHASE_TRACE_FRAGMENT}))$`,
+    `(?:^|: )((?:document priming candidates=\\d+ roots=\\d+ primed=\\d+ unroutable=\\d+)|(?:stale root recovery status=(?:already-adopted|ambiguous|context-changed|reassigned|unsupported) candidates=\\d+(?: occurrences=\\d+)?)|(?:remote revalidation scheduled reason=(?:reconnect|startup))|(?:remote revalidation result=(?:applied incomingUpdates=\\d+ attachmentSlots=\\d+|unavailable))|(?:${DOCUMENT_SYNC_TRACE_FRAGMENT})|(?:${BLOB_BIND_TRACE_FRAGMENT})|(?:${IDENTITY_TRANSITION_TRACE_FRAGMENT})|(?:${SEED_RUN_TRACE_FRAGMENT})|(?:${BILLING_PURCHASE_TRACE_FRAGMENT}))$`,
     "u",
   );
   return clipboardSafeLogPattern;
@@ -137,6 +138,7 @@ function getClipboardSafeLogMessage(message: string): string | null {
       ? message
       : null;
   }
+  if (WEBSOCKET_TRACE_PATTERN.test(message)) return message;
   return getClipboardSafeLogPattern().exec(message)?.[1] ?? null;
 }
 
@@ -160,12 +162,7 @@ function formatStatusRows(
     [STATUS_LABELS.session, status.session],
     [STATUS_LABELS.network, status.network],
     [STATUS_LABELS.ws, status.ws],
-    [
-      STATUS_LABELS.events,
-      status.events.length === 0
-        ? NO_STATUS_VALUE
-        : `${status.events.length} event${status.events.length === 1 ? "" : "s"}`,
-    ],
+    [STATUS_LABELS.events, formatStatusEventCount(status.events.length)],
   );
 
   return rows;

@@ -24,7 +24,12 @@ export const STATUS_LABELS = {
   events: "Events",
 } as const;
 
-export const NO_STATUS_VALUE = "none";
+const NO_STATUS_VALUE = "none";
+
+export function formatStatusEventCount(count: number): string {
+  if (count === 0) return NO_STATUS_VALUE;
+  return `${count} event${count === 1 ? "" : "s"}`;
+}
 
 export interface SystemStatusEvent {
   readonly id: string;

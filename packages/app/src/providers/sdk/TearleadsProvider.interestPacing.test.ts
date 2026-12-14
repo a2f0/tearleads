@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MAX_WS_INTEREST_CONTAINER_IDS } from "@tearleads/validators/realtime";
-import { startContainerInterestDeclaration } from "./serverEventsBinding";
+import { startScopedContainerInterest } from "./containerInterestBinding";
 import {
   fakeSocket,
   tearleadsWithStore,
@@ -49,7 +49,7 @@ test("a 25,000-folder tree under one root declares only its root-lane entries in
   }
   const tree = createTreeStore(nodes);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => tree.store),
     ws,
   );
@@ -97,7 +97,7 @@ test("more than MAX_WS_INTEREST_CONTAINER_IDS roots stay within server frame and
   );
   const tree = createTreeStore(roots);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => tree.store),
     ws,
   );
@@ -135,7 +135,7 @@ test("prioritizes top-level roots ahead of >256 directly shared nested roots and
   };
   const tree = createTreeStore([...nestedDirect, topLevelRoot]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => tree.store),
     ws,
   );

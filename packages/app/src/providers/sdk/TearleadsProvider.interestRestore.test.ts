@@ -5,7 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { waitFor } from "@testing-library/react";
-import { startContainerInterestDeclaration } from "./serverEventsBinding";
+import { startScopedContainerInterest } from "./containerInterestBinding";
 import {
   acknowledgeInitialDeclaration,
   createFakeStore,
@@ -49,7 +49,7 @@ test("#3289: rebinds an open socket when SQLite finishes booting after a restore
   const preDbScope = sdk.domainScope;
   const preDbCoordinator = getOrCreateDomainSyncCoordinator(preDbScope);
   const { close, sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(sdk, ws);
+  const handle = startScopedContainerInterest(sdk, ws);
   try {
     // Before SQLite boots, nothing is sent yet and the barrier stays armed.
     expect(sent).toEqual([]);
@@ -99,7 +99,7 @@ test("logs container-interest open errors and triggers onRebindUnavailable if as
   } as unknown as Tearleads;
 
   const { ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(sdk, ws);
+  const handle = startScopedContainerInterest(sdk, ws);
   expect(handle.awaitingInitialAcknowledgement()).toBe(false);
   expect(logged).toEqual([
     {
@@ -127,7 +127,7 @@ test("logs container-interest open errors and triggers onRebindUnavailable if as
 
   let rebindUnavailable = 0;
   const { ws: ws2 } = fakeSocket(WebSocket.OPEN);
-  const handle2 = startContainerInterestDeclaration(realSdk, ws2, {
+  const handle2 = startScopedContainerInterest(realSdk, ws2, {
     onRebindUnavailable: () => {
       rebindUnavailable += 1;
     },
@@ -160,7 +160,7 @@ test("closes awaiting-tree socket on sign-in boundary and closes declared socket
 
   const first = fakeSocket(WebSocket.OPEN);
   sdk.session.setContext({ authToken: "session-1", isAuthenticated: true });
-  const firstHandle = startContainerInterestDeclaration(sdk, first.ws);
+  const firstHandle = startScopedContainerInterest(sdk, first.ws);
   try {
     // Real session.logout() fails closed even when caller omits options.canRebind.
     sdk.session.logout();
@@ -171,7 +171,7 @@ test("closes awaiting-tree socket on sign-in boundary and closes declared socket
     // and marks events disconnected even though domainScope changed.
     activeStore = createFakeStore(["root-1"]);
     const second = fakeSocket(WebSocket.OPEN);
-    const secondHandle = startContainerInterestDeclaration(sdk, second.ws);
+    const secondHandle = startScopedContainerInterest(sdk, second.ws);
     try {
       acknowledgeInitialDeclaration(secondHandle, second.sent);
       sdk.events.setConnected(true);
@@ -213,7 +213,7 @@ test("rebinds when the scope retires mid-open during deviceFirst.open() registra
   }) as unknown as typeof openSpy;
 
   const { close, sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(sdk, ws);
+  const handle = startScopedContainerInterest(sdk, ws);
   try {
     expect(close).not.toHaveBeenCalled();
     expect(sent).toHaveLength(1);

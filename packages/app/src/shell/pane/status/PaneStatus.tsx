@@ -4,7 +4,7 @@ import {
 } from "../../../components/mini-app/MiniAppTable";
 import { useNetworkModeContextMenu } from "../../../components/shared/NetworkModeContextMenu";
 import {
-  NO_STATUS_VALUE,
+  formatStatusEventCount,
   STATUS_LABELS,
   useSystemStatusSnapshot,
 } from "./useSystemStatusSnapshot";
@@ -44,11 +44,7 @@ export function PaneStatus() {
           </MiniAppInfoRow>
           <MiniAppInfoRow label={STATUS_LABELS.ws}>{status.ws}</MiniAppInfoRow>
           <MiniAppInfoRow label={STATUS_LABELS.events}>
-            {status.events.length === 0
-              ? NO_STATUS_VALUE
-              : status.events.map((event) => (
-                  <div key={event.id}>{event.label}</div>
-                ))}
+            {formatStatusEventCount(status.events.length)}
           </MiniAppInfoRow>
         </tbody>
       </MiniAppInfoTable>

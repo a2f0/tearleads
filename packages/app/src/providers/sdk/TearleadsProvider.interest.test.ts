@@ -5,7 +5,7 @@ import {
   createMswEventRouter,
   type MswSocketClient,
 } from "../../../test/helpers/msw/eventRouter";
-import { startContainerInterestDeclaration } from "./serverEventsBinding";
+import { startScopedContainerInterest } from "./containerInterestBinding";
 import {
   acknowledgeInitialDeclaration,
   createFakeStore,
@@ -17,7 +17,7 @@ for (const initialPending of [false, true]) {
   test(`bulk discovery coalesces behind ${initialPending ? "initial" : "delta"} authorization`, () => {
     const fakeStore = createFakeStore(["root"]);
     const { sent, ws } = fakeSocket(WebSocket.OPEN);
-    const handle = startContainerInterestDeclaration(
+    const handle = startScopedContainerInterest(
       tearleadsWithStore(() => fakeStore.store),
       ws,
     );
@@ -82,7 +82,7 @@ test("declares only subtree roots and directly granted nested roots, capped at M
     },
   };
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => store),
     ws,
   );
@@ -100,7 +100,7 @@ test("declares only subtree roots and directly granted nested roots, capped at M
   );
   const bigStore = createFakeStore(manyRoots);
   const bigSocket = fakeSocket(WebSocket.OPEN);
-  const bigHandle = startContainerInterestDeclaration(
+  const bigHandle = startScopedContainerInterest(
     tearleadsWithStore(() => bigStore.store),
     bigSocket.ws,
   );
@@ -118,7 +118,7 @@ test("declares the authoritative ready set, waits for its ack, then sends deltas
   const fakeStore = createFakeStore(["c1", "c2"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
 
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -159,7 +159,7 @@ test("re-declares an invalidated container on the next tree change", () => {
   const fakeStore = createFakeStore(["a", "b"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
 
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -182,7 +182,7 @@ test("re-declares an invalidated container after an unchanged access recheck", (
   const fakeStore = createFakeStore(["a", "b"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
 
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -203,7 +203,7 @@ test("ignores an unknown acknowledgement after the initial declaration", () => {
   const fakeStore = createFakeStore(["a", "b"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
 
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -221,7 +221,7 @@ test("waits for the ready local tree before the initial declaration", () => {
   const fakeStore = createFakeStore([]);
   fakeStore.setReady(false);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -245,7 +245,7 @@ test("waits for the ready local tree before the initial declaration", () => {
 test("skips interest when the container tree cannot be opened", () => {
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
 
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => {
       throw new Error("runtime not ready");
     }),
@@ -263,7 +263,7 @@ test("does not send while the socket is not open", () => {
   const fakeStore = createFakeStore(["c1"]);
   const { sent, ws } = fakeSocket(WebSocket.CONNECTING);
 
-  startContainerInterestDeclaration(
+  startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -295,7 +295,7 @@ test("reconnect with a revoked local ID reaches the acknowledgment barrier and r
       listener?.({ data });
     },
   } as unknown as WebSocket;
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -317,7 +317,7 @@ test("reconnect with a revoked local ID reaches the acknowledgment barrier and r
 test("a denied local container is retried on a later tree change without looping", () => {
   const fakeStore = createFakeStore(["pending"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -339,7 +339,7 @@ test("a denied local container is retried on a later tree change without looping
 test("a tree change during a refused addition causes exactly one fresh declaration", () => {
   const fakeStore = createFakeStore([]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -359,7 +359,7 @@ test("a tree change during a refused addition causes exactly one fresh declarati
 test("an older refused declaration cannot erase a newer accepted subscription", () => {
   const fakeStore = createFakeStore(["a"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -378,7 +378,7 @@ test("an older refused declaration cannot erase a newer accepted subscription", 
 test("grant recovery re-declares only refused interests", () => {
   const fakeStore = createFakeStore(["readable", "refused"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -395,7 +395,7 @@ test("grant recovery re-declares only refused interests", () => {
 test("a grant during initial authorization preserves its acknowledgment barrier", () => {
   const fakeStore = createFakeStore(["readable", "refused"]);
   const { sent, ws } = fakeSocket(WebSocket.OPEN);
-  const handle = startContainerInterestDeclaration(
+  const handle = startScopedContainerInterest(
     tearleadsWithStore(() => fakeStore.store),
     ws,
   );
@@ -421,7 +421,7 @@ test.each([true, false])(
     let tree = retired;
     const sdk = tearleadsWithStore(() => tree.store);
     const { ws, sent, close } = fakeSocket(WebSocket.OPEN);
-    const declaration = startContainerInterestDeclaration(sdk, ws);
+    const declaration = startScopedContainerInterest(sdk, ws);
     try {
       const initial = JSON.parse(sent[0] ?? "null");
       if (!pending) acknowledgeInitialDeclaration(declaration, sent);
@@ -432,7 +432,7 @@ test.each([true, false])(
       );
       expect(close).toHaveBeenCalledTimes(1);
       const fresh = fakeSocket(WebSocket.OPEN);
-      const next = startContainerInterestDeclaration(sdk, fresh.ws);
+      const next = startScopedContainerInterest(sdk, fresh.ws);
       expect(fresh.sent.map((entry) => JSON.parse(entry))).toMatchObject([
         { type: "known_containers", containerIds: ["current"] },
       ]);

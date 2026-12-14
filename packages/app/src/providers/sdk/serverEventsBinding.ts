@@ -1,21 +1,14 @@
-import {
-  type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-  type Tearleads,
-} from "@tearleads/client-sdk";
+import type { Tearleads } from "@tearleads/client-sdk";
 
 import { useEffect, useState } from "react";
 import type { SubscribeConnectionRefreshFn } from "../../host/AppHostConfig";
 import { trackConnectAttempts } from "./connectAttemptTracker";
 import { resyncContainerAccess } from "./containerAccessResync";
-import {
-  type ContainerInterestDeclaration,
-  startContainerInterestDeclaration as declareInterest,
+import type {
+  ContainerInterestAcknowledgementInfo,
+  ContainerInterestDeclaration,
 } from "./containerInterest";
-import {
-  type ContainerInterestBindingState,
-  transitionContainerInterestBinding,
-} from "./containerInterestBindingMachine";
+import { startScopedContainerInterest } from "./containerInterestBinding";
 import {
   attachOrganizationReadModelSocket,
   handleOrganizationReadModelAccessRevoked,
@@ -24,141 +17,18 @@ import {
 } from "./organizationReadModelRealtime";
 import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
 import { startServerEventsConnectionLoop } from "./serverEventsConnectionLoop";
+import {
+  createWsEventLogBatcher,
+  formatWsConnectedLog,
+  formatWsConnectFailedLog,
+  formatWsDisconnectedLog,
+  formatWsInterestUpdatedLog,
+  formatWsReconnectScheduledLog,
+  WS_INTEREST_TIMEOUT_LOG,
+  WS_MEMBERSHIPS_UNAVAILABLE_LOG,
+  type WsEventLogBatcher,
+} from "./serverEventsLog";
 import { routeIncomingWsMessage } from "./serverEventsRouting";
-
-export interface StartContainerInterestBindingOptions {
-  /** Guard preventing rebind after a sign-in replacement retires the session. */
-  readonly canRebind?: () => boolean;
-  /** Called if an asynchronous rebind cannot open the replacement scope's store. */
-  readonly onRebindUnavailable?: () => void;
-  /** The membership list revision to name on the full declaration, if held. */
-  readonly heldMembershipsRevision?: () => string | undefined;
-}
-
-const NOOP_DECLARATION: ContainerInterestDeclaration = {
-  acknowledge: () => false,
-  awaitingInitialAcknowledgement: () => false,
-  invalidate: () => undefined,
-  retryRefused: () => undefined,
-  stop: () => undefined,
-  sync: () => undefined,
-};
-
-function closeRetiredSocket(
-  tearleads: Tearleads,
-  scope: DomainScope,
-  ws: WebSocket,
-): void {
-  if (tearleads.domainScope === scope || tearleads.events.connected) {
-    tearleads.events.setConnected(false);
-  }
-  ws.close();
-}
-
-export function startContainerInterestDeclaration(
-  tearleads: Tearleads,
-  ws: WebSocket,
-  options?: StartContainerInterestBindingOptions,
-): ContainerInterestDeclaration {
-  const capturedSignIn = tearleads.session?.captureSignIn?.();
-  const isRebindAllowed = (): boolean =>
-    (capturedSignIn ? capturedSignIn() : true) &&
-    (options?.canRebind?.() ?? true);
-  let state: ContainerInterestBindingState = {
-    status: "awaiting-tree",
-    scope: tearleads.domainScope,
-  };
-  let activeHandle: ContainerInterestDeclaration = NOOP_DECLARATION;
-  let detachCoordinator: (() => void) | null = null;
-
-  const detachActive = (): void => {
-    detachCoordinator?.();
-    detachCoordinator = null;
-    activeHandle.stop();
-    activeHandle = NOOP_DECLARATION;
-  };
-
-  const handleScopeRetired = (scope: DomainScope): void => {
-    const transition = transitionContainerInterestBinding(state, {
-      type: "scope-retired",
-      scope,
-      nextScope: tearleads.domainScope,
-      canRebind: isRebindAllowed(),
-      socketOpen: ws.readyState === WebSocket.OPEN,
-    });
-    state = transition.state;
-    if (transition.effect === "rebind" && state.status === "awaiting-tree") {
-      bindScope(state.scope, true);
-      return;
-    }
-    if (transition.effect === "close-socket") {
-      detachActive();
-      closeRetiredSocket(tearleads, scope, ws);
-    }
-  };
-
-  const bindScope = (scope: DomainScope, isRebind: boolean): void => {
-    detachActive();
-    const coordinator = getOrCreateDomainSyncCoordinator(scope);
-    activeHandle = declareInterest(tearleads, ws, {
-      ...(options?.heldMembershipsRevision
-        ? { heldMembershipsRevision: options.heldMembershipsRevision }
-        : {}),
-      onDeclared: () => {
-        state = transitionContainerInterestBinding(state, {
-          type: "declaration-sent",
-          scope,
-        }).state;
-      },
-      onUnavailable: () => {
-        // A scope that retired mid-open is handled by the coordinator check
-        // right below instead of stranding the socket as unavailable.
-        if (coordinator.isDisposed()) return;
-        const next = transitionContainerInterestBinding(state, {
-          type: "bind-failed",
-          scope,
-        });
-        state = next.state;
-        if (isRebind && next.effect === "mark-unavailable") {
-          options?.onRebindUnavailable?.();
-        }
-      },
-    });
-    if (state.status === "stopped") {
-      detachActive();
-      return;
-    }
-    // A socket owns its declaration queue and its acknowledged tree. When the
-    // bound scope retires before anything was declared on the socket (e.g.
-    // SQLite finished booting after recovery-key restore, or retired mid-open),
-    // rebind in place to the replacement scope; once a declaration was sent,
-    // close the socket so the reconnect loop establishes a fresh barrier.
-    const onCoordinatorChange = (): void => {
-      if (coordinator.isDisposed()) handleScopeRetired(scope);
-    };
-    detachCoordinator = coordinator.subscribe(onCoordinatorChange);
-    onCoordinatorChange();
-  };
-
-  bindScope(state.scope, false);
-
-  return {
-    acknowledge: (declarationId, acceptedIds) =>
-      activeHandle.acknowledge(declarationId, acceptedIds),
-    awaitingInitialAcknowledgement: () =>
-      (state.status === "awaiting-tree" || state.status === "declared") &&
-      activeHandle.awaitingInitialAcknowledgement(),
-    invalidate: (containerId) => activeHandle.invalidate(containerId),
-    retryRefused: () => activeHandle.retryRefused(),
-    stop: () => {
-      state = transitionContainerInterestBinding(state, {
-        type: "stop",
-      }).state;
-      detachActive();
-    },
-    sync: () => activeHandle.sync(),
-  };
-}
 
 // Tracks an in-flight root re-list per sign-in so shared-container hints coalesce into a
 // single sweep plus at most one trailing sweep, instead of firing concurrently.
@@ -268,13 +138,14 @@ function refreshOrganizationMemberships(
         recordScopeOrganizationMemberships(domainScope, memberships);
       }
     })
-    .catch(() => log("WebSocket: organization memberships unavailable"));
+    .catch(() => log(WS_MEMBERSHIPS_UNAVAILABLE_LOG));
 }
 
 function markServerEventsConnected(
   tearleads: Tearleads,
   log: (message: string) => void,
   organizationMembershipsRevision: string | undefined,
+  ack: { readonly acceptedCount: number; readonly refusedCount: number },
 ): void {
   const reconnecting = tearleads.events.connectionGeneration > 0;
   if (reconnecting) {
@@ -297,8 +168,14 @@ function markServerEventsConnected(
     log,
     organizationMembershipsRevision,
   );
-  log("WebSocket: interest declaration acknowledged");
-  log("WebSocket connected");
+  log(
+    formatWsConnectedLog({
+      acceptedCount: ack.acceptedCount,
+      generation: Math.max(1, tearleads.events.connectionGeneration),
+      reconnecting,
+      refusedCount: ack.refusedCount,
+    }),
+  );
 }
 
 function routeSocketMessage(
@@ -307,6 +184,8 @@ function routeSocketMessage(
   event: MessageEvent,
   interestHandle: ContainerInterestDeclaration | null,
   log: (message: string) => void,
+  logBatcher: WsEventLogBatcher,
+  consumeInitialAck: () => ContainerInterestAcknowledgementInfo | null,
   onInitialAcknowledged?: () => void,
 ) {
   routeIncomingWsMessage(String(event.data), {
@@ -318,13 +197,19 @@ function routeSocketMessage(
       if (!interestHandle?.acknowledge(declarationId, containerIds)) {
         return;
       }
+      const initialAck = consumeInitialAck();
       markServerEventsConnected(
         tearleads,
         log,
         organizationMembershipsRevision,
+        {
+          acceptedCount: initialAck?.acceptedCount ?? containerIds.length,
+          refusedCount: initialAck?.refusedCount ?? 0,
+        },
       );
       onInitialAcknowledged?.();
     },
+    onMessage: logBatcher.recordMessage,
     onOrganizationInterestAcknowledged: (
       declarationId,
       organizationId,
@@ -357,6 +242,7 @@ function routeSocketMessage(
     onServerEvent: (data) => {
       tearleads.events.push({ ...data, id: String(nextEventId++) });
     },
+    onUnrecognized: logBatcher.recordUnrecognized,
   });
 }
 
@@ -375,6 +261,105 @@ function stopWithSession(
     unsubscribe();
     stop();
   };
+}
+
+function bindServerEventsSession(input: {
+  readonly log: (message: string) => void;
+  readonly signInCurrent: () => boolean;
+  readonly tearleads: Tearleads;
+  readonly wsUrl: string;
+}): () => void {
+  const { log, signInCurrent, tearleads, wsUrl } = input;
+  const logBatcher = createWsEventLogBatcher(log);
+  let detachOrganizationSocket: (() => void) | null = null;
+  let interestHandle: ContainerInterestDeclaration | null = null;
+  let latestInitialAck: ContainerInterestAcknowledgementInfo | null = null;
+  const consumeInitialAck = () => {
+    const ack = latestInitialAck;
+    latestInitialAck = null;
+    return ack;
+  };
+  const stopDeclarations = (): void => {
+    interestHandle?.stop();
+    interestHandle = null;
+    latestInitialAck = null;
+    detachOrganizationSocket?.();
+    detachOrganizationSocket = null;
+  };
+  const attempts = trackConnectAttempts(tearleads.events, undefined, {
+    onTimeout: () => log(WS_INTEREST_TIMEOUT_LOG),
+  });
+  const stopLoop = startServerEventsConnectionLoop({
+    onAttemptStart: attempts.begin,
+    onAttemptFailed: (reason) => {
+      attempts.end();
+      log(formatWsConnectFailedLog(reason));
+    },
+    onDisconnect: (details) => {
+      stopDeclarations();
+      tearleads.events.setConnected(false);
+      attempts.end();
+      if (details?.reason === "stopped") logBatcher.dispose();
+      else logBatcher.flush();
+      if (details) log(formatWsDisconnectedLog(details));
+    },
+    onMessage: (ws, event) => {
+      if (!signInCurrent()) return;
+      routeSocketMessage(
+        tearleads,
+        ws,
+        event,
+        interestHandle,
+        log,
+        logBatcher,
+        consumeInitialAck,
+        attempts.end,
+      );
+    },
+    onOpen: (ws) => {
+      // A socket opens with no container interest and routes no container
+      // hint until this declaration is installed. Transport open is not the
+      // ordering barrier: the matching acknowledgement is, after the server
+      // has synchronously installed the authoritative current set.
+      interestHandle?.stop();
+      interestHandle = startScopedContainerInterest(tearleads, ws, {
+        canRebind: signInCurrent,
+        heldMembershipsRevision: () =>
+          tearleads.organizations.memberships.appliedRevision(),
+        onAcknowledged: (info) => {
+          if (info.initial) latestInitialAck = info;
+          else log(formatWsInterestUpdatedLog(info));
+        },
+        onRebindUnavailable: () => {
+          attempts.end();
+          ws.close();
+        },
+      });
+      // A declaration waiting for the local tree to load sends once it is
+      // ready, usually milliseconds later: work that defers to this attempt
+      // keeps waiting, bounded by the acknowledgement deadline. A socket
+      // with no declaration will never be acknowledged.
+      if (interestHandle.awaitingInitialAcknowledgement()) {
+        attempts.awaitAcknowledgement();
+      } else attempts.end();
+      detachOrganizationSocket?.();
+      detachOrganizationSocket = attachOrganizationReadModelSocket(
+        tearleads,
+        ws,
+      );
+    },
+    onReconnectScheduled: (info) => log(formatWsReconnectScheduledLog(info)),
+    openSocket: (ticket) => tearleads.openServerEventsSocket(wsUrl, ticket),
+    requestTicket: () => tearleads.requestWebSocketTicket(),
+  });
+  return stopWithSession(
+    tearleads.session,
+    signInCurrent,
+    attempts.endingWith(() => {
+      stopLoop();
+      logBatcher.dispose();
+    }),
+  );
 }
 
 export function useServerEventsBinding(
@@ -397,72 +382,7 @@ export function useServerEventsBinding(
     if (!signInCurrent() || !authToken || !wsUrl || !syncEnabled || !online) {
       return;
     }
-    let detachOrganizationSocket: (() => void) | null = null;
-    let interestHandle: ContainerInterestDeclaration | null = null;
-    const stopDeclarations = (): void => {
-      interestHandle?.stop();
-      interestHandle = null;
-      detachOrganizationSocket?.();
-      detachOrganizationSocket = null;
-    };
-    const attempts = trackConnectAttempts(tearleads.events, undefined, {
-      onTimeout: () => log("WebSocket: interest acknowledgement timed out"),
-    });
-    const stopLoop = startServerEventsConnectionLoop({
-      onAttemptStart: attempts.begin,
-      onAttemptFailed: attempts.end,
-      onDisconnect: () => {
-        stopDeclarations();
-        tearleads.events.setConnected(false);
-        attempts.end();
-      },
-      onMessage: (ws, event) => {
-        if (!signInCurrent()) return;
-        routeSocketMessage(
-          tearleads,
-          ws,
-          event,
-          interestHandle,
-          log,
-          attempts.end,
-        );
-      },
-      onOpen: (ws) => {
-        // A socket opens with no container interest and routes no container
-        // hint until this declaration is installed. Transport open is not the
-        // ordering barrier: the matching acknowledgement is, after the server
-        // has synchronously installed the authoritative current set.
-        interestHandle?.stop();
-        interestHandle = startContainerInterestDeclaration(tearleads, ws, {
-          canRebind: signInCurrent,
-          heldMembershipsRevision: () =>
-            tearleads.organizations.memberships.appliedRevision(),
-          onRebindUnavailable: () => {
-            attempts.end();
-            ws.close();
-          },
-        });
-        // A declaration waiting for the local tree to load sends once it is
-        // ready, usually milliseconds later: work that defers to this attempt
-        // keeps waiting, bounded by the acknowledgement deadline. A socket
-        // with no declaration will never be acknowledged.
-        if (interestHandle.awaitingInitialAcknowledgement()) {
-          attempts.awaitAcknowledgement();
-        } else attempts.end();
-        detachOrganizationSocket?.();
-        detachOrganizationSocket = attachOrganizationReadModelSocket(
-          tearleads,
-          ws,
-        );
-      },
-      openSocket: (ticket) => tearleads.openServerEventsSocket(wsUrl, ticket),
-      requestTicket: () => tearleads.requestWebSocketTicket(),
-    });
-    return stopWithSession(
-      tearleads.session,
-      signInCurrent,
-      attempts.endingWith(stopLoop),
-    );
+    return bindServerEventsSession({ log, signInCurrent, tearleads, wsUrl });
   }, [
     authToken,
     log,

@@ -153,9 +153,14 @@ queued link and unlink, with the edited note in Trash.
 
 ## Privacy-safe reconciliation diagnostics
 
-The System Monitor clipboard allowlist exposes only bounded states and counts
-for this recovery path: `interest declaration acknowledged`, revalidation
-scheduled for `startup` or `reconnect`, and revalidation result `applied` with
+The System Monitor clipboard allowlist exposes only bounded states, counts, and
+opaque protocol UUIDs for this recovery path: WebSocket `connected` /
+`reconnected` (`containers`, `generation`, optional `refused`), `interest
+updated`, disconnects, reconnect backoff, coalesced hint-burst counts,
+low-volume control frames (`resync_required` and organization/membership
+signals with container, organization, or user UUIDs), revalidation scheduled
+for `startup` or `reconnect`, and revalidation result `applied` with
 incoming-update/attachment-slot counts or `unavailable`. It deliberately omits
-document and attachment identifiers, titles, names, structured fields, blob
-bytes, keys, and all decrypted customer content.
+document and attachment identifiers from individual WebSocket hints, as well as
+titles, names, structured fields, blob bytes, keys, and all decrypted customer
+content.
