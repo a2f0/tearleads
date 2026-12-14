@@ -13,13 +13,14 @@ import {
   isDiagnosticArea,
 } from "../../../host/AppDiagnostics";
 import { IDENTITY_TRANSITION_TRACE_FRAGMENT } from "../../../providers/identity/identityTransitionTrace";
+import { WEBSOCKET_TRACE_PATTERN } from "../../../providers/sdk/serverEventsLog";
 import { SEED_RUN_TRACE_FRAGMENT } from "../../../providers/seed/seedRunTrace";
 import {
   formatPaneLogLine,
   type PaneLogEntry,
 } from "../../../shell/pane/log/PaneLog";
 import {
-  NO_STATUS_VALUE,
+  formatStatusEventCount,
   STATUS_LABELS,
   type SystemStatusSnapshot,
 } from "../../../shell/pane/status/useSystemStatusSnapshot";
@@ -137,6 +138,7 @@ function getClipboardSafeLogMessage(message: string): string | null {
       ? message
       : null;
   }
+  if (WEBSOCKET_TRACE_PATTERN.test(message)) return message;
   return getClipboardSafeLogPattern().exec(message)?.[1] ?? null;
 }
 
@@ -160,12 +162,7 @@ function formatStatusRows(
     [STATUS_LABELS.session, status.session],
     [STATUS_LABELS.network, status.network],
     [STATUS_LABELS.ws, status.ws],
-    [
-      STATUS_LABELS.events,
-      status.events.length === 0
-        ? NO_STATUS_VALUE
-        : `${status.events.length} event${status.events.length === 1 ? "" : "s"}`,
-    ],
+    [STATUS_LABELS.events, formatStatusEventCount(status.events.length)],
   );
 
   return rows;

@@ -89,7 +89,18 @@ const INACTIVE_DECLARATION: ContainerInterestDeclaration = {
   sync: () => undefined,
 };
 
+export interface ContainerInterestAcknowledgementInfo {
+  readonly acceptedCount: number;
+  readonly initial: boolean;
+  readonly refusedCount: number;
+  readonly totalCount: number;
+}
+
 export interface ContainerInterestDeclarationOptions {
+  /** Called once a matching `known_containers_ack` is reconciled. */
+  readonly onAcknowledged?: (
+    info: ContainerInterestAcknowledgementInfo,
+  ) => void;
   /** Called once the first `known_containers` frame is written to the socket. */
   readonly onDeclared?: () => void;
   /** Called if `deviceFirst.open()` fails when opening the container store. */
@@ -178,6 +189,27 @@ function sendContainerDeclaration(
   return declarationId;
 }
 
+function sendInterestDiff(
+  current: ReadonlySet<string>,
+  declared: ReadonlySet<string>,
+  send: (
+    type: ContainerDeclarationType,
+    containerIds: readonly string[],
+  ) => string | null,
+): void {
+  const { added, removed } = diffInterest(current, declared);
+  // Free server-side slots before adding replacements when near the 256 cap.
+  if (removed.length > 0) send("known_containers.remove", removed);
+  if (added.length > 0) send("known_containers.add", added);
+}
+
+function notifyInterestAcknowledged(
+  options: ContainerInterestDeclarationOptions | undefined,
+  info: ContainerInterestAcknowledgementInfo,
+): void {
+  options?.onAcknowledged?.(info);
+}
+
 function declareInterest(
   ws: WebSocket,
   tree: Pick<InterestTree, "getSnapshot" | "subscribe">,
@@ -214,11 +246,9 @@ function declareInterest(
     }
     syncRequested = false;
     const snapshot = tree.getSnapshot();
-    if (!snapshot.ready) {
-      // A cold tree starts as ready=false/nodes=[]. Declaring that placeholder
-      // would clear the reconnect barrier before the real tree is covered.
-      return;
-    }
+    // A cold tree starts as ready=false/nodes=[]. Declaring that placeholder
+    // would clear the reconnect barrier before the real tree is covered.
+    if (!snapshot.ready) return;
     const current = selectDeclaredRootIds(snapshot.nodes);
     if (!initialAcknowledged) {
       const declarationId = send("known_containers", [...current]);
@@ -229,11 +259,7 @@ function declareInterest(
       }
       return;
     }
-
-    const { added, removed } = diffInterest(current, declared);
-    // Free server-side slots before adding replacements when near the 256 cap.
-    if (removed.length > 0) send("known_containers.remove", removed);
-    if (added.length > 0) send("known_containers.add", added);
+    sendInterestDiff(current, declared, send);
     declared = current;
   };
 
@@ -254,9 +280,13 @@ function declareInterest(
       if (!result.processed) return false;
       const initial =
         !initialAcknowledged && declarationId === initialDeclarationId;
-      if (initial) {
-        initialAcknowledged = true;
-      }
+      if (initial) initialAcknowledged = true;
+      notifyInterestAcknowledged(options, {
+        acceptedCount: acceptedIds.length,
+        initial,
+        refusedCount: result.refusedCount,
+        totalCount: declared.size,
+      });
       // A tree change may have made a refused ID available while its request
       // was pending. Retry once for that change, never just because of denial.
       if (result.retry || syncRequested) syncInterest();
