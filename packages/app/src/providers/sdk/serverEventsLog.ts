@@ -2,6 +2,7 @@ import type { WsServerMessage } from "@tearleads/validators/realtime";
 
 export type WsConnectFailureReason =
   | "open-failed"
+  | "ticket-failed"
   | "ticket-timeout"
   | "ticket-unavailable";
 
@@ -25,55 +26,35 @@ export const WS_UNRECOGNIZED_FRAME_LOG = `${WS_LOG_PREFIX}ignored unrecognized f
 const UUID_FRAGMENT =
   "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const CONTAINER_TARGET_FRAGMENT = `(?:containers=0|container=${UUID_FRAGMENT}|containers=\\d+ first=${UUID_FRAGMENT})`;
-const CONTAINER_EVENT_TYPE_FRAGMENT = [
-  "container\\.create",
-  "container\\.grant",
-  "container\\.move",
-  "container\\.recite",
-  "container\\.rekey",
-  "container\\.revoke",
-].join("|");
-const DOCUMENT_EVENT_TYPE_FRAGMENT = [
-  "document\\.link",
-  "document\\.purge",
-  "document\\.unlink",
-].join("|");
 
 /**
  * Closed-vocabulary alternatives (without the `WebSocket: ` prefix) for
- * clipboard-safe System Monitor support reports. Only opaque UUIDs, integer
- * counts/codes, and enumerated protocol tags pass; decrypted customer data,
- * bearer tokens, tickets, cursors, and unknown server strings fail closed.
+ * clipboard-safe System Monitor support reports. Covers connection lifecycle,
+ * interest updates, and low-volume control/resync signals so high-volume
+ * per-document/container invalidation hints (which still appear in the live
+ * Logs pane) do not crowd out sync, seed, and blob-bind traces inside the
+ * report's 200-entry window. Only opaque UUIDs, integer counts/codes, and
+ * enumerated protocol tags pass; everything else fails closed.
  */
-const WEBSOCKET_TRACE_BODY_FRAGMENT = [
-  "(?:connected|reconnected) containers=\\d+ generation=\\d+(?: refused=\\d+)?",
-  "interest updated accepted=\\d+ total=\\d+(?: refused=\\d+)?",
-  "disconnected reason=(?:error|handshake-timeout|stopped)",
-  "disconnected reason=closed(?: code=\\d+(?: clean=(?:true|false))?)?",
-  "connect failed reason=(?:open-failed|ticket-timeout|ticket-unavailable)",
-  "reconnect scheduled attempt=\\d+ delayMs=\\d+",
-  "interest acknowledgement timed out",
-  "organization memberships unavailable",
-  "ignored unrecognized frame",
-  `known_organizations_ack organization=(?:${UUID_FRAGMENT}|none) authorized=(?:true|false)`,
-  `resync_required ${CONTAINER_TARGET_FRAGMENT}`,
-  `organization_read_model_changed organization=${UUID_FRAGMENT}`,
-  `organization_read_model_access_revoked organization=${UUID_FRAGMENT}`,
-  `shared_with_you user=${UUID_FRAGMENT}`,
-  `organization_memberships_changed user=${UUID_FRAGMENT}`,
-  `document_update_created document=${UUID_FRAGMENT} ${CONTAINER_TARGET_FRAGMENT}(?: updates=\\d+)?`,
-  `document_mutation_created event=(?:${DOCUMENT_EVENT_TYPE_FRAGMENT}) document=${UUID_FRAGMENT} ${CONTAINER_TARGET_FRAGMENT}`,
-  `container_mutation_created event=(?:${CONTAINER_EVENT_TYPE_FRAGMENT}) container=${UUID_FRAGMENT}(?: parent=(?:${UUID_FRAGMENT}|root))?(?: previousParent=(?:${UUID_FRAGMENT}|root))?`,
-  `container_children_changed ${CONTAINER_TARGET_FRAGMENT}`,
-  `container_path_changed ${CONTAINER_TARGET_FRAGMENT}`,
-  `user_registered user=${UUID_FRAGMENT}`,
-]
-  .map((alternative) => `(?:${alternative})`)
-  .join("|");
+const CONNECTION_TRACE_FRAGMENT =
+  "(?:connected|reconnected) containers=\\d+ generation=\\d+(?: refused=\\d+)?|" +
+  "interest updated accepted=\\d+ total=\\d+(?: refused=\\d+)?|" +
+  "disconnected reason=(?:error|handshake-timeout|stopped)|" +
+  "disconnected reason=closed(?: code=\\d+(?: clean=(?:true|false))?)?|" +
+  "connect failed reason=(?:open-failed|ticket-failed|ticket-timeout|ticket-unavailable)|" +
+  "reconnect scheduled attempt=\\d+ delayMs=\\d+|" +
+  "interest acknowledgement timed out|" +
+  "organization memberships unavailable|" +
+  "ignored unrecognized frame";
+const CONTROL_FRAME_TRACE_FRAGMENT =
+  `known_organizations_ack organization=(?:${UUID_FRAGMENT}|none) authorized=(?:true|false)|` +
+  `resync_required ${CONTAINER_TARGET_FRAGMENT}|` +
+  `organization_read_model_(?:changed|access_revoked) organization=${UUID_FRAGMENT}|` +
+  `(?:shared_with_you|organization_memberships_changed) user=${UUID_FRAGMENT}`;
 
 /** Anchored validator for clipboard-safe WebSocket log entries. */
 export const WEBSOCKET_TRACE_PATTERN = new RegExp(
-  `^WebSocket: (?:${WEBSOCKET_TRACE_BODY_FRAGMENT})$`,
+  `^WebSocket: (?:${CONNECTION_TRACE_FRAGMENT}|${CONTROL_FRAME_TRACE_FRAGMENT})$`,
   "u",
 );
 
@@ -142,15 +123,16 @@ export function formatWsServerMessageLog(
     case "known_organizations_ack":
       return `${WS_LOG_PREFIX}known_organizations_ack organization=${message.organizationId ?? "none"} authorized=${String(message.authorized)}`;
     case "resync_required":
-      return `${WS_LOG_PREFIX}resync_required ${formatContainerTarget(message.containerIds)}`;
+    case "container_children_changed":
+    case "container_path_changed":
+      return `${WS_LOG_PREFIX}${message.type} ${formatContainerTarget(message.containerIds)}`;
     case "organization_read_model_changed":
-      return `${WS_LOG_PREFIX}organization_read_model_changed organization=${message.organizationId}`;
     case "organization_read_model_access_revoked":
-      return `${WS_LOG_PREFIX}organization_read_model_access_revoked organization=${message.organizationId}`;
+      return `${WS_LOG_PREFIX}${message.type} organization=${message.organizationId}`;
     case "shared_with_you":
-      return `${WS_LOG_PREFIX}shared_with_you user=${message.userId}`;
     case "organization_memberships_changed":
-      return `${WS_LOG_PREFIX}organization_memberships_changed user=${message.userId}`;
+    case "user_registered":
+      return `${WS_LOG_PREFIX}${message.type} user=${message.userId}`;
     case "document_update_created": {
       const updates =
         message.updateIds === undefined
@@ -171,11 +153,5 @@ export function formatWsServerMessageLog(
           : ` previousParent=${message.previousParentId ?? "root"}`;
       return `${WS_LOG_PREFIX}container_mutation_created event=${message.eventType} container=${message.containerId}${parent}${previousParent}`;
     }
-    case "container_children_changed":
-      return `${WS_LOG_PREFIX}container_children_changed ${formatContainerTarget(message.containerIds)}`;
-    case "container_path_changed":
-      return `${WS_LOG_PREFIX}container_path_changed ${formatContainerTarget(message.containerIds)}`;
-    case "user_registered":
-      return `${WS_LOG_PREFIX}user_registered user=${message.userId}`;
   }
 }

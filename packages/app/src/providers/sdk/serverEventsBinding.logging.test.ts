@@ -38,7 +38,6 @@ test("logs high-fidelity connect, incremental interest, hints, unrecognized fram
   const { setNodes, store } = createFakeStore([ROOT_ID]);
   let generation = 0;
   let connected = false;
-  const signInCurrent = () => true;
   const tearleads = Object.assign(createRuntimeHarness().tearleads, {
     deviceFirst: {
       open: () => ({
@@ -71,18 +70,16 @@ test("logs high-fidelity connect, incremental interest, hints, unrecognized fram
       sockets.push(next);
       return next.socket as unknown as WebSocket;
     },
-    requestWebSocketTicket: async () => "ticket",
+    requestWebSocketTicket: () => Promise.resolve("ticket"),
     session: {
-      captureSignIn: () => signInCurrent,
-      subscribe: () => () => undefined,
+      captureSignIn: () => () => true,
+      subscribe: () => () => {},
     },
   }) as unknown as Tearleads;
   Object.assign(tearleads.organizations, {
     memberships: {
       appliedRevision: () => undefined,
-      async refresh() {
-        return [];
-      },
+      refresh: () => Promise.resolve([]),
     },
   });
 
@@ -188,7 +185,8 @@ test("connection loop reports ticket failure, error, handshake timeout, and stop
   const reconnects: Array<{ attempt: number; delayMs: number }> = [];
   const timers: Array<() => void> = [];
   const watchdogs: Array<() => void> = [];
-  let ticketPlan: "null" | "throw-open" | "timeout" | "open" = "null";
+  let ticketPlan: "null" | "reject" | "throw-open" | "timeout" | "open" =
+    "null";
   const openedSockets: Array<ReturnType<typeof createFakeSocket>> = [];
 
   const stop = startServerEventsConnectionLoop(
@@ -206,6 +204,8 @@ test("connection loop reports ticket failure, error, handshake timeout, and stop
       },
       requestTicket: () => {
         if (ticketPlan === "null") return Promise.resolve(null);
+        if (ticketPlan === "reject")
+          return Promise.reject(new Error("network failed"));
         if (ticketPlan === "timeout")
           return new Promise<string | null>(() => {});
         return Promise.resolve("ticket");
@@ -234,10 +234,19 @@ test("connection loop reports ticket failure, error, handshake timeout, and stop
   expect(failures).toEqual(["ticket-unavailable"]);
   expect(reconnects).toEqual([{ attempt: 1, delayMs: 500 }]);
 
+  ticketPlan = "reject";
+  timers.pop()?.();
+  await flush();
+  expect(failures).toEqual(["ticket-unavailable", "ticket-failed"]);
+
   ticketPlan = "throw-open";
   timers.pop()?.();
   await flush();
-  expect(failures).toEqual(["ticket-unavailable", "open-failed"]);
+  expect(failures).toEqual([
+    "ticket-unavailable",
+    "ticket-failed",
+    "open-failed",
+  ]);
 
   ticketPlan = "timeout";
   timers.pop()?.();
@@ -245,6 +254,7 @@ test("connection loop reports ticket failure, error, handshake timeout, and stop
   await flush();
   expect(failures).toEqual([
     "ticket-unavailable",
+    "ticket-failed",
     "open-failed",
     "ticket-timeout",
   ]);

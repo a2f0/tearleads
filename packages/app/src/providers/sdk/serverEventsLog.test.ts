@@ -49,6 +49,7 @@ test("lifecycle log formatters emit high-fidelity clipboard-safe lines", () => {
     formatWsDisconnectedLog({ reason: "handshake-timeout" }),
     formatWsDisconnectedLog({ reason: "stopped" }),
     formatWsConnectFailedLog("ticket-unavailable"),
+    formatWsConnectFailedLog("ticket-failed"),
     formatWsConnectFailedLog("ticket-timeout"),
     formatWsConnectFailedLog("open-failed"),
     formatWsReconnectScheduledLog({ attempt: 2, delayMs: 1024 }),
@@ -68,6 +69,7 @@ test("lifecycle log formatters emit high-fidelity clipboard-safe lines", () => {
     "WebSocket: disconnected reason=handshake-timeout",
     "WebSocket: disconnected reason=stopped",
     "WebSocket: connect failed reason=ticket-unavailable",
+    "WebSocket: connect failed reason=ticket-failed",
     "WebSocket: connect failed reason=ticket-timeout",
     "WebSocket: connect failed reason=open-failed",
     "WebSocket: reconnect scheduled attempt=2 delayMs=1024",
@@ -80,8 +82,10 @@ test("lifecycle log formatters emit high-fidelity clipboard-safe lines", () => {
   }
 });
 
-test("every server message variant formats with meaningful identifiers and matches the safe pattern", () => {
-  const cases: ReadonlyArray<readonly [WsServerMessage, string | null]> = [
+test("every server message variant formats with meaningful identifiers and keeps high-volume hints out of the clipboard pattern", () => {
+  const cases: ReadonlyArray<
+    readonly [WsServerMessage, string | null, boolean]
+  > = [
     [
       {
         type: "known_containers_ack",
@@ -89,6 +93,7 @@ test("every server message variant formats with meaningful identifiers and match
         declarationId: "d-1",
       },
       null,
+      false,
     ],
     [
       {
@@ -98,6 +103,7 @@ test("every server message variant formats with meaningful identifiers and match
         organizationId: ORG_ID,
       },
       `WebSocket: known_organizations_ack organization=${ORG_ID} authorized=true`,
+      true,
     ],
     [
       {
@@ -107,10 +113,12 @@ test("every server message variant formats with meaningful identifiers and match
         organizationId: null,
       },
       "WebSocket: known_organizations_ack organization=none authorized=false",
+      true,
     ],
     [
       { type: "resync_required", containerIds: [CONTAINER_A, CONTAINER_B] },
       `WebSocket: resync_required containers=2 first=${CONTAINER_A}`,
+      true,
     ],
     [
       {
@@ -119,6 +127,7 @@ test("every server message variant formats with meaningful identifiers and match
         organizationId: ORG_ID,
       },
       `WebSocket: organization_read_model_changed organization=${ORG_ID}`,
+      true,
     ],
     [
       {
@@ -126,14 +135,17 @@ test("every server message variant formats with meaningful identifiers and match
         organizationId: ORG_ID,
       },
       `WebSocket: organization_read_model_access_revoked organization=${ORG_ID}`,
+      true,
     ],
     [
       { type: "shared_with_you", userId: USER_ID },
       `WebSocket: shared_with_you user=${USER_ID}`,
+      true,
     ],
     [
       { type: "organization_memberships_changed", userId: USER_ID },
       `WebSocket: organization_memberships_changed user=${USER_ID}`,
+      true,
     ],
     [
       {
@@ -143,6 +155,7 @@ test("every server message variant formats with meaningful identifiers and match
         updateIds: ["u-1", "u-2"],
       },
       `WebSocket: document_update_created document=${DOC_ID} container=${CONTAINER_A} updates=2`,
+      false,
     ],
     [
       {
@@ -151,6 +164,7 @@ test("every server message variant formats with meaningful identifiers and match
         documentId: DOC_ID,
       },
       `WebSocket: document_update_created document=${DOC_ID} containers=0`,
+      false,
     ],
     [
       {
@@ -160,6 +174,7 @@ test("every server message variant formats with meaningful identifiers and match
         eventType: "document.link",
       },
       `WebSocket: document_mutation_created event=document.link document=${DOC_ID} container=${CONTAINER_A}`,
+      false,
     ],
     [
       {
@@ -171,10 +186,12 @@ test("every server message variant formats with meaningful identifiers and match
         updatedAt: "2026-12-14T10:00:00.000Z",
       },
       `WebSocket: container_mutation_created event=container.move container=${CONTAINER_A} parent=${CONTAINER_B} previousParent=root`,
+      false,
     ],
     [
       { type: "container_children_changed", containerIds: [CONTAINER_A] },
       `WebSocket: container_children_changed container=${CONTAINER_A}`,
+      false,
     ],
     [
       {
@@ -182,6 +199,7 @@ test("every server message variant formats with meaningful identifiers and match
         containerIds: [CONTAINER_A, CONTAINER_B],
       },
       `WebSocket: container_path_changed containers=2 first=${CONTAINER_A}`,
+      false,
     ],
     [
       {
@@ -190,25 +208,25 @@ test("every server message variant formats with meaningful identifiers and match
         userId: USER_ID,
       },
       `WebSocket: user_registered user=${USER_ID}`,
+      false,
     ],
   ];
 
-  for (const [message, expected] of cases) {
+  for (const [message, expected, inReport] of cases) {
     const formatted = formatWsServerMessageLog(message);
     expect(formatted).toBe(expected);
     if (formatted !== null) {
-      expect(WEBSOCKET_TRACE_PATTERN.test(formatted)).toBe(true);
+      expect(WEBSOCKET_TRACE_PATTERN.test(formatted)).toBe(inReport);
     }
   }
 });
 
-test("WEBSOCKET_TRACE_PATTERN rejects non-UUID ids, unknown event types, and extra text", () => {
+test("WEBSOCKET_TRACE_PATTERN rejects non-UUID ids, extra text, and prefixed lines", () => {
   const rejected = [
     `PRIVATE: WebSocket: connected containers=1 generation=1`,
     `WebSocket: connected containers=1 generation=1 title=PRIVATE`,
-    `WebSocket: document_update_created document=PRIVATE-NAME container=${CONTAINER_A}`,
-    `WebSocket: container_mutation_created event=private.leak container=${CONTAINER_A}`,
-    `WebSocket: user_registered user=${USER_ID} fingerprint=abcd`,
+    `WebSocket: resync_required container=PRIVATE-NAME`,
+    `WebSocket: shared_with_you user=${USER_ID} extra=leak`,
   ];
 
   for (const line of rejected) {

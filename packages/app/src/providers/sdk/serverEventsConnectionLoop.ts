@@ -245,17 +245,15 @@ class ServerEventsConnectionLoop {
         () => finish({ reason: "ticket-timeout", ticket: null }),
         CONNECTION_WATCHDOG_MS,
       );
-      void this.input
-        .requestTicket()
-        .then(
-          (ticket) =>
-            finish(
-              ticket === null
-                ? { reason: "ticket-unavailable", ticket: null }
-                : { ticket },
-            ),
-          cancel,
-        );
+      void this.input.requestTicket().then(
+        (ticket) =>
+          finish(
+            ticket === null
+              ? { reason: "ticket-unavailable", ticket: null }
+              : { ticket },
+          ),
+        () => finish({ reason: "ticket-failed", ticket: null }),
+      );
     });
   }
 
