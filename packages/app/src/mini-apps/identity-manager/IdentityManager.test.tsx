@@ -43,8 +43,6 @@ const REMOTE_SESSION: UserSession = {
   signingKeyFingerprint: "d".repeat(64),
 };
 
-const TEST_HOST_CONFIG = createIdentityManagerHostConfig();
-
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -63,11 +61,12 @@ async function renderAuthenticatedIdentityManagerWithSessions(
   section: "Active Sessions" | "General" = "Active Sessions",
 ) {
   const originalWebSocket = globalThis.WebSocket;
+  const hostConfig = createIdentityManagerHostConfig();
   const tearleadsRef: { current: Tearleads | null } = { current: null };
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
   const view = render(
     <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
+      hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
       }}
@@ -110,7 +109,7 @@ async function renderAuthenticatedIdentityManagerWithSessions(
 
   view.rerender(
     <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
+      hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
       }}
@@ -214,6 +213,13 @@ test("session rows open details and expose context menu actions", async () => {
     ]);
   const originalDestroySession = tearleads.session.destroySession;
   const destroyedSessionIds: string[] = [];
+  const engineRevokeSessionSpy = spyOn(
+    engineAuthActions,
+    "revokeEngineSession",
+  ).mockImplementation(async (_client, sessionId) => {
+    destroyedSessionIds.push(sessionId);
+    return true;
+  });
 
   try {
     tearleads.session.destroySession = async (sessionId) => {
@@ -312,6 +318,7 @@ test("session rows open details and expose context menu actions", async () => {
       expect(destroyedSessionIds).toEqual([REMOTE_SESSION.id]);
     });
   } finally {
+    engineRevokeSessionSpy.mockRestore();
     tearleads.session.destroySession = originalDestroySession;
     restore();
   }
@@ -361,7 +368,7 @@ test("toolbar logout stays hidden while signed out", async () => {
     Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const view = render(
       <IdentityManagerTestRuntime
-        hostConfig={TEST_HOST_CONFIG}
+        hostConfig={createIdentityManagerHostConfig()}
         onTearleadsReady={(sdk) => {
           tearleadsRef.current = sdk;
         }}
@@ -390,7 +397,7 @@ test("identity manager confirms before destroying a key package", async () => {
     Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const view = render(
       <IdentityManagerTestRuntime
-        hostConfig={TEST_HOST_CONFIG}
+        hostConfig={createIdentityManagerHostConfig()}
         onTearleadsReady={(sdk) => {
           tearleadsRef.current = sdk;
         }}
