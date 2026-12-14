@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
 import { act } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -47,22 +46,6 @@ afterEach(async () => {
 const PARENT_LANES_PATH = "/containers/parent-lanes/query";
 const CONTACTS_FOLD_TIMEOUT_MS = 20_000;
 
-async function persistedRootIds(sdk: Tearleads): Promise<unknown[]> {
-  const rows = await sdk.runtime
-    .input()
-    .infra.execSql("SELECT id FROM containers WHERE parent_id IS NULL");
-  return rows.map(({ id }) => id);
-}
-
-async function persistedContactsCount(sdk: Tearleads): Promise<number> {
-  const rows = await sdk.runtime
-    .input()
-    .infra.execSql(
-      "SELECT id FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
-    );
-  return rows.length;
-}
-
 function listsChildrenOf(body: string, parentId: string): boolean {
   const parsed: { lanes?: Array<{ parentId?: unknown }> } = JSON.parse(body);
   return parsed.lanes?.some((lane) => lane.parentId === parentId) ?? false;
@@ -102,17 +85,16 @@ test(
         autoProvisionIdentity: true,
         localIdentityNamespace: `restore-account-${crypto.randomUUID()}`,
       }),
-      { engineRuntimeMode: "legacy" },
     );
     await waitForSinglePaneProvisioning(account.pane);
     await waitForPersonalBootstrap();
     await openExplorer(account.pane);
     await waitForCondition(
-      () => contactsNodes(account.sdk()).length === 1,
+      async () => (await contactsNodes(account.engineClient())).length === 1,
       "The account did not create its Contacts.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
-    const [accountContacts] = contactsNodes(account.sdk());
+    const [accountContacts] = await contactsNodes(account.engineClient());
     const rootId = accountContacts?.parentId;
     if (!accountContacts || !rootId) {
       throw new Error("The account's Contacts has no parent.");
@@ -126,13 +108,11 @@ test(
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: false,
       localIdentityNamespace: namespace,
-    }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
-    const restoring = renderLifecyclePane(hostConfig, {
-      engineRuntimeMode: "legacy",
-    });
+    }).withOverrides(storage.hostOverrides());
+    const restoring = renderLifecyclePane(hostConfig);
     await generatePaneKeyPairFromMenu(restoring.pane);
     await waitForCondition(
-      () => contactsNodes(restoring.sdk()).length === 1,
+      async () => (await contactsNodes(restoring.engineClient())).length === 1,
       "The device did not make its own Contacts before the restore.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
@@ -141,14 +121,22 @@ test(
     await restorePaneRecoveryKey(restoring.pane, recoveryKey);
     // The fold commits before the held listing, which the tree view waits on.
     await waitForCondition(
-      async () => (await persistedRootIds(restoring.sdk())).includes(rootId),
+      () =>
+        storage
+          .execEngineSql("SELECT id FROM containers WHERE parent_id IS NULL")
+          .map(({ id }) => id)
+          .includes(rootId),
       "The restore boot did not fold its own root into the account root.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForPersistedPaneLocalIdentity(namespace);
     // Signed in, the device makes no Contacts of its own before that listing
     // can show the account's.
-    expect(await persistedContactsCount(restoring.sdk())).toBe(0);
+    expect(
+      storage.execEngineSql(
+        "SELECT id, parent_id, system_slot, display_name, server_created_at FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
+      ),
+    ).toEqual([]);
 
     // Reload before the held listing reaches the restore boot.
     restoring.view.unmount();
@@ -156,14 +144,12 @@ test(
     releaseHeldListings();
     await waitForPaneRuntimeToSettle();
 
-    const reloaded = renderLifecyclePane(hostConfig, {
-      engineRuntimeMode: "legacy",
-    });
-    await waitForLifecycleConnection(reloaded.sdk(), 1);
+    const reloaded = renderLifecyclePane(hostConfig);
+    await waitForLifecycleConnection(reloaded.sdk(), 1, reloaded.engineClient);
     await openExplorer(reloaded.pane);
     await waitForCondition(
-      () => {
-        const contacts = contactsNodes(reloaded.sdk());
+      async () => {
+        const contacts = await contactsNodes(reloaded.engineClient());
         return contacts.length === 1 && contacts[0]?.id === accountContacts.id;
       },
       "The reloaded device did not end on the account's Contacts.",

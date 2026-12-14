@@ -4,9 +4,7 @@ import {
   createEngineClient,
   type EngineClient,
 } from "@tearleads/client-sdk";
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
-import type { WorkerRequest } from "@tearleads/sqlite-worker/types";
 import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
@@ -19,7 +17,6 @@ import {
   rewriteTestSyncWebSocketUrl,
   trackOpenTestDatabase,
 } from "./inMemoryEngineClientFactory";
-import { MockWorker } from "./mockWorker";
 import { wsUrl } from "./msw/server";
 
 type SqliteBinding = string | number | bigint | Uint8Array | null;
@@ -30,34 +27,13 @@ interface PersistedEngineVault {
   serializedBytes: Uint8Array | null;
 }
 
-/** Real SQLite files survive worker / engine replacement, without retaining handles. */
+/** Real SQLite vaults survive engine replacement without retaining open handles. */
 export function createPersistedPaneStorage() {
-  const paths = new Map<string, string>();
-  const workers: MockWorker[] = [];
-  const initializedDatabaseNames: string[] = [];
-  const closedWorkers = new Set<MockWorker>();
-
   const engineVaults = new Map<string, PersistedEngineVault>();
   const engineClients: EngineClient[] = [];
   const initializedEngineDatabaseNames: string[] = [];
   const closedEngineClients = new Set<EngineClient>();
   let lastEngineDbName: string | null = null;
-
-  class RestartWorker extends MockWorker {
-    constructor(url?: string | URL, options?: WorkerOptions) {
-      super(url, options, paths);
-      workers.push(this);
-    }
-    protected override onRequest(message: WorkerRequest) {
-      if (message.method === "init") {
-        initializedDatabaseNames.push(message.params.dbName);
-      }
-      if (message.method === "close") closedWorkers.add(this);
-    }
-  }
-
-  const createRuntime = () =>
-    createSQLiteRuntime({ workerConstructor: RestartWorker });
 
   const createPersistedEngineClient = async (
     openOptions: CreateEngineClientOptions,
@@ -171,19 +147,14 @@ export function createPersistedPaneStorage() {
 
   return {
     closedEngineClients,
-    closedWorkers,
     createEngineClient: createPersistedEngineClient,
-    createRuntime,
     deleteEngineDatabase,
     engineClients,
     execEngineSql,
     hostOverrides: () => ({
       createEngineClient: createPersistedEngineClient,
-      createSQLiteRuntime: createRuntime,
       deleteEngineDatabase,
     }),
-    initializedDatabaseNames,
     initializedEngineDatabaseNames,
-    workers,
   };
 }

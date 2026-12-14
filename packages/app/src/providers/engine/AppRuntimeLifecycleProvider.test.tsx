@@ -53,19 +53,14 @@ function renderRustLifecycleProbe(
   }
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );
   return { captured, view };
 }
 
-test("AppRuntimeProvider in rust-engine mode disables legacy SQLite worker, opens Rust engine, and migrates schema", async () => {
-  let legacySqliteCalls = 0;
+test("AppRuntimeProvider opens Rust engine and migrates schema when identity is generated", async () => {
   const engineOpens: Array<CreateEngineClientOptions> = [];
   const capturedBlobKeysAtOpen: Array<Uint8Array | undefined> = [];
   const fakeClient = makeFakeEngineClient();
@@ -79,12 +74,6 @@ test("AppRuntimeProvider in rust-engine mode disables legacy SQLite worker, open
         capturedBlobKeysAtOpen.push(options.blobKey?.slice());
         return fakeClient.client;
       },
-      createSQLiteRuntime: () => {
-        legacySqliteCalls += 1;
-        throw new Error(
-          "legacy SQLite worker must not spawn in rust-engine mode",
-        );
-      },
       disableLocalIdentityPersistence: true,
       storagePersistence: {
         databasePersistence: "memory",
@@ -94,9 +83,7 @@ test("AppRuntimeProvider in rust-engine mode disables legacy SQLite worker, open
     }),
   );
 
-  expect(captured.lifecycle?.mode).toBe("rust-engine");
   expect(captured.lifecycle?.state.status).toBe("keyless");
-  expect(legacySqliteCalls).toBe(0);
   expect(engineOpens).toHaveLength(0);
 
   await act(async () => {
@@ -106,7 +93,6 @@ test("AppRuntimeProvider in rust-engine mode disables legacy SQLite worker, open
   await waitFor(() => {
     expect(captured.lifecycle?.state.status).toBe("ready");
   });
-  expect(legacySqliteCalls).toBe(0);
   expect(engineOpens).toHaveLength(1);
   expect(engineOpens[0]?.dbName).toMatch(/^\/app-identity-.+\.db$/u);
   expect(typeof engineOpens[0]?.runtimePeerSeed).toBe("string");

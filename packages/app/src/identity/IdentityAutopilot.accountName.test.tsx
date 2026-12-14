@@ -128,7 +128,7 @@ test(
       createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace: namespace,
       promptAccountName: true,
-    }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+    }).withOverrides(storage.hostOverrides());
 
     // Closing the name form leaves the device keyless.
     const firstRegister = spyOn(engineAuthActions, "registerViaEngine");

@@ -27,6 +27,8 @@ import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/pairDeviceTestKit";
+import * as enginePairingAndDevices from "../../providers/engine/enginePairingAndDevices";
+import * as enginePairingInitiator from "../../providers/engine/enginePairingInitiator";
 import { TRAY_APPS } from "../registry";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
 
@@ -38,8 +40,48 @@ const PAIRING_SAMPLE = {
 } as const;
 
 const originalWebSocket = globalThis.WebSocket;
+const activeSpies: Array<{ mockRestore(): void }> = [];
+function trackSpy<T extends { mockRestore(): void }>(spy: T): T {
+  activeSpies.push(spy);
+  return spy;
+}
+
+async function setupApprovedTargetPairing(entropyByte: number, userId: string) {
+  const targetSeed = createIdentitySeedPhraseFromEntropy(
+    new Uint8Array(32).fill(entropyByte),
+  );
+  const targetKeyPairs = generateIdentityKeyPairsFromSeedPhrase(targetSeed);
+  const targetFingerprint = await toFingerprint(
+    targetKeyPairs.signingKeyPair.signingPublicKey,
+  );
+  trackSpy(
+    spyOn(enginePairingAndDevices, "startEngineDevicePairing"),
+  ).mockResolvedValue({
+    pairing: PAIRING_SAMPLE,
+    status: "started",
+  });
+  trackSpy(
+    spyOn(enginePairingAndDevices, "pollEngineDevicePairing"),
+  ).mockResolvedValue({
+    rootIdentity: {
+      encapsulationPublicKey: targetKeyPairs.encapsulationKeyPair.publicKey,
+      signingFingerprint: targetFingerprint,
+      signingPublicKey: targetKeyPairs.signingKeyPair.signingPublicKey,
+    },
+    signingFingerprint: targetFingerprint,
+    status: "approved",
+    userId,
+  });
+  trackSpy(
+    spyOn(enginePairingInitiator, "exportEnginePairingSessionHandoff"),
+  ).mockResolvedValue({ pairingId: PAIRING_SAMPLE.pairingId });
+  return { targetFingerprint, targetSeed };
+}
 beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
 afterEach(async () => {
+  while (activeSpies.length > 0) {
+    activeSpies.pop()?.mockRestore();
+  }
   await cleanupIdentityManagerTestEnvironment();
   Reflect.set(globalThis, "WebSocket", originalWebSocket);
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -47,16 +89,14 @@ afterEach(async () => {
 test("opens pair-this-device directly when unauthenticated and offers both directions once authenticated or seedless", async () => {
   const { tearleads, view } =
     await renderPairDeviceInRuntime(PairDeviceTrayApp);
-  const startPairing = spyOn(
-    tearleads.devices,
-    "startPairing",
+  const startPairing = trackSpy(
+    spyOn(enginePairingAndDevices, "startEngineDevicePairing"),
   ).mockResolvedValue({
     pairing: PAIRING_SAMPLE,
     status: "started",
   });
-  const cancelPairing = spyOn(
-    tearleads.devices,
-    "cancelPairing",
+  const cancelPairing = trackSpy(
+    spyOn(enginePairingAndDevices, "cancelEngineDevicePairing"),
   ).mockResolvedValue(undefined);
 
   // Unauthenticated / keyless installs can pair THIS device straight from the tray.
@@ -78,7 +118,10 @@ test("opens pair-this-device directly when unauthenticated and offers both direc
 
   fireEvent.click(within(keylessDialog).getByRole("button", { name: "Close" }));
   expect(view.queryByRole("dialog")).toBeNull();
-  expect(cancelPairing).toHaveBeenCalledWith(PAIRING_SAMPLE.pairingId);
+  expect(cancelPairing).toHaveBeenCalledWith(
+    expect.anything(),
+    PAIRING_SAMPLE.pairingId,
+  );
   expect(document.activeElement).toBe(trigger);
 
   const seedPhrase = createIdentitySeedPhraseFromEntropy(
@@ -122,28 +165,22 @@ test("opens pair-this-device directly when unauthenticated and offers both direc
 
 test("supports switching between both directions with mouse and keyboard, cancels pending rendezvous, and restores focus", async () => {
   const onParentContextMenu = mock(() => {});
-  const { tearleads, view } = await renderPairDeviceInRuntime(
-    PairDeviceTrayApp,
-    0x32,
-    {
-      seedless: true,
-      wrapTray: (node) => (
-        <section onContextMenu={onParentContextMenu} role="application">
-          {node}
-        </section>
-      ),
-    },
-  );
-  const startPairing = spyOn(
-    tearleads.devices,
-    "startPairing",
+  const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x32, {
+    seedless: true,
+    wrapTray: (node) => (
+      <section onContextMenu={onParentContextMenu} role="application">
+        {node}
+      </section>
+    ),
+  });
+  const startPairing = trackSpy(
+    spyOn(enginePairingAndDevices, "startEngineDevicePairing"),
   ).mockResolvedValue({
     pairing: PAIRING_SAMPLE,
     status: "started",
   });
-  const cancelPairing = spyOn(
-    tearleads.devices,
-    "cancelPairing",
+  const cancelPairing = trackSpy(
+    spyOn(enginePairingAndDevices, "cancelEngineDevicePairing"),
   ).mockResolvedValue(undefined);
 
   const trigger = await view.findByRole("button", { name: "Pair Device" });
@@ -176,7 +213,10 @@ test("supports switching between both directions with mouse and keyboard, cancel
 
   // Switching back to "Pair another device" cancels the unused rendezvous cleanly.
   fireEvent.click(approveTab);
-  expect(cancelPairing).toHaveBeenCalledWith(PAIRING_SAMPLE.pairingId);
+  expect(cancelPairing).toHaveBeenCalledWith(
+    expect.anything(),
+    PAIRING_SAMPLE.pairingId,
+  );
   expect(within(dialog).getByLabelText("Pairing code")).toBeTruthy();
 
   // Cancel closes the dialog and restores focus.
@@ -198,24 +238,13 @@ test("completes pair-this-device from the tray dialog and shows paired confirmat
   try {
     const { getLogs, tearleads, view } =
       await renderPairDeviceInRuntime(PairDeviceTrayApp);
-    const targetSeed = createIdentitySeedPhraseFromEntropy(
-      new Uint8Array(32).fill(0x41),
+    const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
+      0x41,
+      "user-paired",
     );
-    const targetFingerprint = await toFingerprint(
-      generateIdentityKeyPairsFromSeedPhrase(targetSeed).signingKeyPair
-        .signingPublicKey,
-    );
-
-    spyOn(tearleads.devices, "startPairing").mockResolvedValue({
-      pairing: PAIRING_SAMPLE,
-      status: "started",
-    });
-    spyOn(tearleads.devices, "pollPairing").mockResolvedValue({
-      signingFingerprint: targetFingerprint,
-      status: "approved",
-      userId: "user-paired",
-    });
-    spyOn(tearleads.devices, "finishPairing").mockImplementation(async () => {
+    trackSpy(
+      spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
+    ).mockImplementation(async () => {
       await tearleads.identity.importSeedPhrase(targetSeed);
       tearleads.session.setContext({
         authToken: "paired-token",
@@ -284,28 +313,14 @@ test("switches from an active account via pair-this-device through 2FA without c
     const originalFingerprint = tearleads.identity.signingFingerprint;
     if (!originalFingerprint) throw new Error("expected initial fingerprint");
 
-    const targetSeed = createIdentitySeedPhraseFromEntropy(
-      new Uint8Array(32).fill(0x43),
+    const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
+      0x43,
+      "user-b",
     );
-    const targetFingerprint = await toFingerprint(
-      generateIdentityKeyPairsFromSeedPhrase(targetSeed).signingKeyPair
-        .signingPublicKey,
-    );
-
-    spyOn(tearleads.devices, "startPairing").mockResolvedValue({
-      pairing: PAIRING_SAMPLE,
-      status: "started",
-    });
-    spyOn(tearleads.devices, "pollPairing").mockResolvedValue({
-      signingFingerprint: targetFingerprint,
-      status: "approved",
-      userId: "user-b",
-    });
     let finishAttempt = 0;
-    const finishPairing = spyOn(
-      tearleads.devices,
-      "finishPairing",
-    ).mockImplementation(async (_pairingId, options) => {
+    const finishPairing = trackSpy(
+      spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
+    ).mockImplementation(async (_client, _sdk, _pairingId, _fp, options) => {
       finishAttempt += 1;
       if (finishAttempt === 1) {
         throw new TwoFactorLoginError("two_factor_required");
@@ -383,7 +398,7 @@ test("switches from an active account via pair-this-device through 2FA without c
 });
 
 test("approves another device from the tray dialog and supports pairing another in sequence", async () => {
-  const { getLogs, tearleads, view } = await renderPairDeviceInRuntime(
+  const { getLogs, view } = await renderPairDeviceInRuntime(
     PairDeviceTrayApp,
     0x44,
   );
@@ -398,13 +413,14 @@ test("approves another device from the tray dialog and supports pairing another 
     sasCode: "MNOP-6789",
     signingPublicKey: "sign",
   };
-  spyOn(tearleads.devices, "inspectPairing").mockResolvedValue({
+  trackSpy(
+    spyOn(enginePairingAndDevices, "inspectEngineDevicePairing"),
+  ).mockResolvedValue({
     candidate,
     status: "ready",
   });
-  const approvePairing = spyOn(
-    tearleads.devices,
-    "approvePairing",
+  const approvePairing = trackSpy(
+    spyOn(enginePairingAndDevices, "approveEngineDevicePairing"),
   ).mockResolvedValue({
     deviceId: candidate.deviceId,
     status: "approved",
@@ -434,8 +450,8 @@ test("approves another device from the tray dialog and supports pairing another 
   await waitFor(() => {
     expect(within(dialog).getByText("Device paired")).toBeTruthy();
   });
-  // The typed name, trimmed, and the reported descriptor reach the SDK.
-  expect(approvePairing.mock.calls[0]?.[1]).toEqual({
+  // The typed name, trimmed, and the reported descriptor reach the engine pairing flow.
+  expect(approvePairing.mock.calls[0]?.[3]).toEqual({
     descriptor: { os: "macOS 15", platform: "desktop" },
     label: "Studio Mac",
   });

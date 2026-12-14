@@ -2,23 +2,13 @@ import {
   createMemoryBlobStore,
   type LocalKeyring,
 } from "@tearleads/client-sdk";
-import {
-  type CreateSQLiteRuntimeOptions,
-  createSQLiteRuntime,
-} from "@tearleads/client-sdk/sqlite";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
 import type { AppHostConfig } from "../../src/host/AppHostConfig";
 import { createInMemoryEngineClientFactory } from "./inMemoryEngineClientFactory";
 import { resolveTestHostProfile } from "./manualIdentityProfile";
-import { MockMessageChannel, MockWorker } from "./mockWorker";
 import { wsUrl } from "./msw/server";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "./testHostConfig";
-
-const testMessageChannelConstructor =
-  MockMessageChannel as unknown as NonNullable<
-    CreateSQLiteRuntimeOptions["messageChannelConstructor"]
-  >;
 
 interface CreateTestHostConfigOptions {
   readonly autoProvisionIdentity?: boolean | undefined;
@@ -28,8 +18,6 @@ interface CreateTestHostConfigOptions {
   readonly profile?: AppHostConfig["profile"] | undefined;
   /** With `autoProvisionIdentity`, ask the first-launch name prompt. */
   readonly promptAccountName?: boolean | undefined;
-  readonly reuseDatabaseWorker?: boolean | undefined;
-  readonly workerConstructor?: CreateSQLiteRuntimeOptions["workerConstructor"];
 }
 
 export function createTestHostConfig(
@@ -52,19 +40,11 @@ export function createTestHostConfig(
     createEngineClient: engineFactory.createEngineClient,
     createLocalKeyring,
     diagnostics: options.diagnostics,
-    createSQLiteRuntime: () =>
-      createSQLiteRuntime({
-        ...(options.reuseDatabaseWorker
-          ? { messageChannelConstructor: testMessageChannelConstructor }
-          : {}),
-        workerConstructor: options.workerConstructor ?? MockWorker,
-      }),
     deleteEngineDatabase: engineFactory.deleteEngineDatabase,
     disableLocalIdentityPersistence:
       options.localIdentityNamespace === undefined,
     localIdentityNamespace: options.localIdentityNamespace,
     profile: resolvedProfile,
-    reuseDatabaseWorker: options.reuseDatabaseWorker,
     storagePersistence: {
       databasePersistence: "memory",
       requestPersistentStorage: false,

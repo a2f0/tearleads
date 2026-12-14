@@ -21,13 +21,13 @@ only ever measures waiting.
 | `Tick` / `IdleBound` / `WaitBound` | the lease's timer, armed by `armTimer` for the nearest of [`TRANSACTION_LEASE_IDLE_MS`](../../../packages/sqlite-worker/src/transactionLeaseMachine.ts) and [`TRANSACTION_LEASE_WAIT_MS`](../../../packages/sqlite-worker/src/transactionLeaseMachine.ts) |
 | `WRefuse` / `RefuseDrops` | `tick` refuses a waiter past the wait bound with [`DATABASE_TRANSACTION_BUSY_MESSAGE`](../../../packages/sqlite-worker/src/types.ts) and removes it from `pending`, so it never runs |
 | `Revoke` / `CanRevoke` / `IdleRevocation` | `tick` asks `transitionTransactionLease` whether a holder with no statement pending sat idle past the bound while another connection waits; `release` rolls it back, and `revokeConnection` logs it and retires the connection with [`DATABASE_TRANSACTION_REVOKED_MESSAGE`](../../../packages/sqlite-worker/src/types.ts) |
-| `HReopen` | [`useWorkerCrashRecovery`](../../../packages/app/src/providers/db/useManagedSQLiteRuntime.ts) reopens the database after the cross-tab client fails with [`DatabaseTransactionRevokedError`](../../../packages/sqlite-worker/src/workerCrash.ts) |
+| `HReopen` | a revoked cross-tab client fails with [`DatabaseTransactionRevokedError`](../../../packages/sqlite-worker/src/workerCrash.ts) and must reopen a fresh handle |
 | `Sweep` / `SweepDisconnect` | `sweepInactiveClients` calls `closeClient`, which sends the disconnect through [`disconnectMessagePort`](../../../packages/sqlite-worker/src/renewedClientTransport.ts); [`registerDatabaseWorkerPort`](../../../packages/sqlite-worker/src/worker.ts) closes the connection, and `TransactionLease.close` rolls its transaction back |
 | `HFreeze` / `HDie` | (boundary assumption) a tab stops sending without closing its port, or the browser discards it and releases its client lock ([`createClientLivenessLock`](../../../packages/sqlite-worker/src/crossTabLocks.ts)) |
 | `NoForeignStatementInTransaction` | `mayRunUnderTransactionLease` admits only the holder while the lease is held |
 | `RetiredHolderKeepsNoLease` | `closeConnection` and `revokeConnection` end the connection's transaction through `release` |
 | `RefusedStatementNeverRuns` | `refuse` removes the refused statements from `pending` before it rejects them |
-| `WaiterRuns` | [`retryWhileAnotherTabHoldsDatabase`](../../../packages/app/src/providers/db/bootSQLiteRuntime.ts) at boot sends a refused statement again |
+| `WaiterRuns` | a waiter retried after [`DATABASE_TRANSACTION_BUSY_MESSAGE`](../../../packages/sqlite-worker/src/types.ts) runs once the holder releases or is revoked |
 
 Bounds are two transactions for H with one statement inside each, an idle
 bound of one tick and a wait bound of two. The idle bound is below the wait

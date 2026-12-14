@@ -59,9 +59,7 @@ test("the app's former raw server-events socket would fail the check", async () 
     )
   ).flat();
   expect(
-    files.some((file) =>
-      file.endsWith("providers/sdk/serverEventsConnectionLoop.ts"),
-    ),
+    files.some((file) => file.endsWith("providers/sdk/TearleadsProvider.tsx")),
   ).toBe(true);
 });
 

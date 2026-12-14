@@ -1,25 +1,25 @@
-import { DOCUMENTS_APP_KIND, type EngineClient } from "@tearleads/client-sdk";
-import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useRef } from "react";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
+  buildLiveSyncTarget,
   computeCredentialsFingerprint,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
+  resolveLiveSyncSigner,
   resolveSignerDeviceId,
-  resolveSignerMaterial,
 } from "./engineLiveSyncCredentials";
 import {
   clearPendingRetryTimer,
   type LiveSyncRunnerRefs,
+  runLiveSyncConnectionRefresh,
   runLiveSyncEffect,
 } from "./engineLiveSyncEffects";
 import {
   DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
   type EngineLiveSyncEvent,
   type EngineLiveSyncState,
-  type EngineLiveSyncTarget,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   transitionEngineLiveSyncState,
 } from "./engineLiveSyncMachine";
@@ -39,62 +39,11 @@ export interface UseEngineLiveSyncInput {
   readonly organizationId: string | null;
   readonly signingFingerprint: string | null;
   readonly startRetryBaseDelayMs?: number | undefined;
+  readonly subscribeConnectionRefresh?:
+    | ((listener: () => void) => () => void)
+    | undefined;
   readonly syncEnabled: boolean;
   readonly userId: string | null;
-}
-
-function buildLiveSyncTarget(params: {
-  readonly apiOrigin: string | null;
-  readonly authToken: string | null;
-  readonly credentialsFingerprint: string | null;
-  readonly deviceId: string | null;
-  readonly enabled: boolean;
-  readonly engineClient: EngineClient | null;
-  readonly isAuthenticated: boolean;
-  readonly online: boolean;
-  readonly organizationId: string | null;
-  readonly syncEnabled: boolean;
-  readonly userId: string | null;
-}): EngineLiveSyncTarget | null {
-  if (
-    !params.enabled ||
-    !params.engineClient ||
-    !params.isAuthenticated ||
-    !params.authToken ||
-    !params.userId ||
-    !params.organizationId ||
-    !params.syncEnabled ||
-    !params.apiOrigin ||
-    !params.deviceId
-  ) {
-    return null;
-  }
-  return {
-    apiOrigin: params.apiOrigin,
-    appKind: DOCUMENTS_APP_KIND,
-    authToken: params.authToken,
-    credentialsFingerprint: params.credentialsFingerprint,
-    deviceId: params.deviceId,
-    online: params.online,
-    organizationId: params.organizationId,
-    userId: params.userId,
-  };
-}
-
-function resolveLiveSyncSigner(
-  enrolledDevice: EngineDeviceEnrollmentSummary | null,
-  crypto: RuntimeSnapshot["crypto"] | null,
-  signingFingerprint: string | null,
-): LiveSyncSigner | null {
-  if (enrolledDevice) {
-    return {
-      deviceId: enrolledDevice.deviceId,
-      keyTag: `enrolled:${enrolledDevice.deviceId}:${enrolledDevice.chainVersion}:${enrolledDevice.chainStateHash}:${enrolledDevice.keyEpochCount ?? 0}`,
-      mode: "enrolled",
-    };
-  }
-  const explicit = resolveSignerMaterial(crypto, signingFingerprint);
-  return explicit ? { ...explicit, mode: "explicit" } : null;
 }
 
 function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
@@ -237,6 +186,20 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
       runnerRefs.logErrorRef.current(`Rust engine sync error: ${message}`);
     });
   }, [enabled, engineClient, runnerRefs]);
+
+  useEffect(() => {
+    const subscribe = input.subscribeConnectionRefresh;
+    if (!enabled || !engineClient || !subscribe) return undefined;
+    return subscribe(() => {
+      const op = runnerRefs.queueRef.current.then(() =>
+        runLiveSyncConnectionRefresh(engineClient, runnerRefs),
+      );
+      runnerRefs.queueRef.current = op.then(
+        () => undefined,
+        () => undefined,
+      );
+    });
+  }, [enabled, engineClient, input.subscribeConnectionRefresh, runnerRefs]);
 
   useEffect(() => {
     runnerRefs.mountedRef.current = true;

@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
-import type { AppEngineRuntimeMode } from "../../../providers/engine/AppRuntimeLifecycleProvider";
 import {
   usePaneSide,
   usePublishIdentityLink,
@@ -14,8 +13,6 @@ interface PaneProviderProps extends PropsWithChildren {
   hostConfig: AppHostConfig;
   /** Forwarded to the runtime's identity autopilot; see AppRuntimeProvider. */
   autoProvisionEnabled?: boolean | undefined;
-  /** Forwarded to AppRuntimeProvider; defaults to `"rust-engine"`. */
-  engineRuntimeMode?: AppEngineRuntimeMode | undefined;
 }
 
 // Publishes this pane's user ID and verified identity link into DualPaneProvider
@@ -31,7 +28,6 @@ function PanePeerIdentityBridge() {
 export function PaneProvider({
   autoProvisionEnabled,
   children,
-  engineRuntimeMode,
   hostConfig,
 }: PaneProviderProps) {
   const side = usePaneSide();
@@ -51,7 +47,6 @@ export function PaneProvider({
   return (
     <AppRuntimeProvider
       autoProvisionEnabled={autoProvisionEnabled}
-      engineRuntimeMode={engineRuntimeMode}
       hostConfig={paneHostConfig}
     >
       <PanePeerIdentityBridge />

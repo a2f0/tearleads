@@ -28,7 +28,7 @@ import { requireTrace, runTraceProjection } from "./traceProjectionRunner";
 // SDK declarations. This check must work without either native or SDK builds.
 const SCENARIO_TESTS: readonly string[] = [
   "../packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts",
-  "../packages/app/src/providers/sdk/restartProbeProjection.test.ts",
+  "../packages/app/src/providers/engine/restartProbeProjection.test.ts",
 ];
 const EXPECTED_TRACES = [
   "interest-barrier-seams",

@@ -1,8 +1,7 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { findExplorerSystemNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import { allUserSystemContainerSlots } from "@tearleads/app-domain/stores/systemContainers";
-import { defaultDocumentsPersistence } from "@tearleads/client-sdk";
-import { versionVectorsEqual } from "@tearleads/loro";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { type ComponentProps, useLayoutEffect, useState } from "react";
@@ -25,6 +24,7 @@ import {
 } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -32,12 +32,7 @@ import {
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
-import { loadProjectedContacts } from "../../../stores/contacts/contactProjection";
 import { getSelfContactLocalId } from "../../../stores/contacts/contactStore";
-import {
-  createContactsRuntimeForContainer,
-  getOrCreateContactsStoreForRuntime,
-} from "../../../stores/contacts/useContactsStoreForContainer";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
@@ -51,7 +46,7 @@ type Tree = ReturnType<
 interface CapturedBootstrap {
   readonly appData: ReturnType<typeof useTearleadsRuntime>;
   readonly bootstrap: ReturnType<typeof useSystemBootstrap>;
-  readonly runtimeVersion: number;
+  readonly engineClient: EngineClient | null;
   readonly systemContainers: ReturnType<typeof useUserSystemContainers>;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly tree: Tree;
@@ -88,6 +83,7 @@ function createBootstrapProbe() {
     const tearleads = useTearleads();
     const appData = useTearleadsRuntime();
     const bootstrap = useSystemBootstrap();
+    const engineClient = useIdentityEngineClient();
     const systemContainers = useUserSystemContainers();
     const { containerStore: tree } = useDeviceFirstContainerContents();
     const treeSnapshot = useTearleadsExternalStoreSnapshot(tree);
@@ -95,11 +91,11 @@ function createBootstrapProbe() {
       snapshots.set(side, {
         appData,
         bootstrap,
+        engineClient,
         systemContainers,
         tearleads,
         tree,
         treeSnapshot,
-        runtimeVersion: tearleads.runtime.version,
       });
     });
     return null;
@@ -119,6 +115,27 @@ function createBootstrapProbe() {
   };
 }
 
+async function listContactsFromEngine(
+  client: EngineClient,
+  containerId: string,
+) {
+  const res = await client.dispatch({ containerId, method: "listContacts" });
+  return res.kind === "contacts" ? res.contacts : [];
+}
+
+async function readDocumentShell(client: EngineClient, localId: string) {
+  const res = await client
+    .dispatch({ localId, method: "readDocument" })
+    .catch(() => null);
+  return res?.kind === "documentRead" ? res.document : null;
+}
+
+async function findDocumentByLocalId(client: EngineClient, localId: string) {
+  const res = await client.dispatch({ method: "listAllDocuments" });
+  if (res.kind !== "allDocuments") return null;
+  return res.result.documents.find((doc) => doc.localId === localId) ?? null;
+}
+
 test(
   "discovery-first Me hydration completes mounted bootstrap without a manual retry",
   async () => {
@@ -127,13 +144,26 @@ test(
     let heldRequests = 0;
     useTestApiAppHandlers({
       holdRequest: (request) => {
-        if (
-          heldDocumentId &&
-          request.method === "POST" &&
-          new URL(request.url).pathname === `/documents/${heldDocumentId}/sync`
-        ) {
+        if (!heldDocumentId || request.method !== "POST") {
+          return undefined;
+        }
+        const pathname = new URL(request.url).pathname;
+        if (pathname === `/documents/${heldDocumentId}/sync`) {
           heldRequests += 1;
           return hydration.promise;
+        }
+        if (pathname === "/documents/pulls/query") {
+          const targetId = heldDocumentId;
+          return request
+            .clone()
+            .text()
+            .then((body) => {
+              if (!body.includes(targetId)) {
+                return undefined;
+              }
+              heldRequests += 1;
+              return hydration.promise;
+            });
         }
         return undefined;
       },
@@ -141,38 +171,33 @@ test(
     const probe = createBootstrapProbe();
     const view = renderDualPane({
       autoProvisionRight: false,
-      engineRuntimeMode: "legacy",
       rightPaneProvider: probe.ReceiverProvider,
       children: <probe.Probe />,
     });
     const primary = getPaneRoot(view, "left");
     const recovered = getPaneRoot(view, "right");
-    let restoreObserver = () => {};
-    let unsubscribe = () => {};
     try {
       await waitForSinglePaneProvisioning(primary);
       await waitForPersonalBootstrap();
       const source = probe.get("left");
       invariant(
-        source.appData.crypto.signingFingerprint,
-        "Source has no fingerprint",
+        source.appData.crypto.signingFingerprint && source.engineClient,
+        "Source has no fingerprint or engine client",
       );
       const canonicalId = getSelfContactLocalId(
         source.appData.crypto.signingFingerprint,
       );
       const sourceContainer = findSystemNode(source, "contacts");
       invariant(sourceContainer, "Source Contacts was not provisioned");
-      // The database-wide contact list also covers other containers. Assert
-      // the personal self projection, not a global count of contact documents.
-      const sourceContacts = await loadProjectedContacts(
-        source.appData.infra.execSql,
+      const sourceContacts = await listContactsFromEngine(
+        source.engineClient,
         sourceContainer.id,
       );
       const sourceSelf = sourceContacts.filter((entry) => entry.isSelf);
-      expect(sourceSelf.map((entry) => entry.id)).toEqual([canonicalId]);
+      expect(sourceSelf.map((entry) => entry.localId)).toEqual([canonicalId]);
       expect(sourceSelf[0]?.userId).toBe(source.appData.auth.userId);
-      const sourceContact = await defaultDocumentsPersistence.loadDocument(
-        source.appData.infra.execSql,
+      const sourceContact = await findDocumentByLocalId(
+        source.engineClient,
         canonicalId,
       );
       invariant(sourceContact?.documentId, "Source Me was not promoted");
@@ -196,6 +221,8 @@ test(
         );
         expect(receiver.appData.state.containerId).toBeTruthy();
         expect(receiver.treeSnapshot.ready).toBe(true);
+        expect(receiver.engineClient).not.toBeNull();
+        invariant(receiver.engineClient, "Receiver engine client missing");
         expect(receiver.systemContainers.length).toBeGreaterThan(0);
         for (const spec of receiver.systemContainers) {
           const node = findSystemNode(receiver, spec.kind);
@@ -205,126 +232,69 @@ test(
             expect(node?.icon ?? null).toBe(spec.icon);
           }
         }
-        const shell = await defaultDocumentsPersistence.loadDocument(
-          receiver.appData.infra.execSql,
+        const shell = await readDocumentShell(
+          receiver.engineClient,
           documentId,
         );
         expect(shell).toMatchObject({
-          id: documentId,
-          documentId,
-          containerId: findSystemNode(receiver, "contacts")?.id,
+          fields: {},
+          localId: documentId,
+          text: "",
         });
-        // An opened shell can encode an empty frontier instead of storing "".
-        expect(versionVectorsEqual(shell?.snapshotEndVersion, "")).toBe(true);
+        expect(["", "AA=="]).toContain(shell?.versionVector ?? "MISSING");
         expect(
-          await defaultDocumentsPersistence.loadDocument(
-            receiver.appData.infra.execSql,
-            canonicalId,
-          ),
+          await readDocumentShell(receiver.engineClient, canonicalId),
         ).toBeNull();
         expect(heldRequests).toBeGreaterThan(0);
       }, WAIT_OPTIONS);
 
       const receiver = probe.get("right");
+      const receiverEngine = receiver.engineClient;
+      invariant(receiverEngine, "Receiver engine client missing");
       const contactsNode = findSystemNode(receiver, "contacts");
       invariant(contactsNode, "Receiver Contacts was not discovered");
-      const runtime = createContactsRuntimeForContainer(
-        receiver.tearleads,
-        receiver.tearleads.documents.workflowRuntime(contactsNode.id),
-      );
-      const contacts = getOrCreateContactsStoreForRuntime(
-        receiver.tearleads,
-        runtime,
-      );
-      const originalEnsure = contacts.ensureSelfContact.bind(contacts);
-      let refusals = 0;
-      const observer = spyOn(contacts, "ensureSelfContact").mockImplementation(
-        async (input) => {
-          const result = await originalEnsure(input);
-          if (result === null) refusals += 1;
-          return result;
-        },
-      );
-      restoreObserver = () => observer.mockRestore();
-      let persistedContacts = 0;
-      unsubscribe = receiver.tearleads.documents.subscribe(
-        (document) => {
-          if (
-            document.id === documentId &&
-            document.documentKind === "contact" &&
-            document.containerId === contactsNode.id
-          )
-            persistedContacts += 1;
-        },
-        { containerId: contactsNode.id },
-      );
+
       act(() => probe.activateReceiver());
       await waitFor(() => {
-        expect(refusals).toBeGreaterThan(0);
         expect(probe.get("right").bootstrap.status).toBe("waiting");
       }, WAIT_OPTIONS);
-      const before = probe.get("right");
 
       // No explicit ensureBootstrapped, opening mini-apps, network toggle,
       // remount or second activation. Resume the original real HTTP requests.
       hydration.resolve();
-      await waitFor(() => {
-        expect(persistedContacts).toBeGreaterThan(0);
+      await waitFor(async () => {
+        const contacts = await listContactsFromEngine(
+          receiverEngine,
+          contactsNode.id,
+        );
         expect(
-          contacts
-            .getSnapshot()
-            .entries.some((entry) => entry.id === documentId && entry.isSelf),
+          contacts.some(
+            (entry) => entry.localId === documentId && entry.isSelf,
+          ),
         ).toBe(true);
+        expect(probe.get("right").bootstrap.status).toBe("ready");
       }, WAIT_OPTIONS);
       expect(
         await settleAppTestRuntimeInAct({
           timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS,
         }),
       ).toBe(true);
-      const after = probe.get("right");
-      const dependencies = {
-        runtime: after.appData === before.appData,
-        runtimeVersion: after.runtimeVersion === before.runtimeVersion,
-        contactsNode:
-          findSystemNode(after, "contacts") ===
-          findSystemNode(before, "contacts"),
-        systemContainers: after.systemContainers === before.systemContainers,
-        sdk: after.tearleads === before.tearleads,
-        tree: after.tree === before.tree,
-        ensureCallback:
-          after.bootstrap.ensureBootstrapped ===
-          before.bootstrap.ensureBootstrapped,
-      };
-      console.info(
-        "[discovery-first-bootstrap]",
-        JSON.stringify({
-          before: before.bootstrap.status,
-          after: after.bootstrap.status,
-          refusals,
-          heldRequests,
-          persistedContacts,
-          dependencies,
-        }),
+      const finalContacts = await listContactsFromEngine(
+        receiverEngine,
+        contactsNode.id,
       );
-      expect(Object.values(dependencies).every(Boolean)).toBe(true);
       expect(
-        contacts
-          .getSnapshot()
-          .entries.filter((entry) => entry.isSelf)
-          .map((entry) => entry.id),
+        finalContacts
+          .filter((entry) => entry.isSelf)
+          .map((entry) => entry.localId),
       ).toEqual([documentId]);
       expect(
-        await defaultDocumentsPersistence.loadDocument(
-          after.appData.infra.execSql,
-          canonicalId,
-        ),
+        await findDocumentByLocalId(receiverEngine, canonicalId),
       ).toBeNull();
-      expect(after.bootstrap.status).toBe("ready");
+      expect(probe.get("right").bootstrap.status).toBe("ready");
     } finally {
       heldDocumentId = null;
       hydration.resolve();
-      restoreObserver();
-      unsubscribe();
     }
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

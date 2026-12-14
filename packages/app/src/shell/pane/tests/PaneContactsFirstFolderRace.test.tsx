@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { act, fireEvent, within } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -59,13 +59,15 @@ async function registerPaneFromIdentityManager(pane: HTMLElement) {
 }
 
 async function contactsDocumentCount(
-  sdk: Tearleads,
+  client: EngineClient | null,
   containerId: string,
 ): Promise<number> {
-  const page = await sdk.containerContents
-    .documentQueries()
-    .listContainerDocumentSidebarWindow({ containerId, limit: 10, offset: 0 });
-  return page.totalCount;
+  if (!client) return 0;
+  const res = await client.dispatch({
+    method: "listAllDocuments",
+    options: { containerId },
+  });
+  return res.kind === "allDocuments" ? res.result.documents.length : 0;
 }
 
 /** Every folder create since request `start`, as the API answered it. */
@@ -122,17 +124,16 @@ test(
     const firstLaunchConfig = createTestHostConfig({
       autoProvisionIdentity: false,
       localIdentityNamespace: firstLaunchNamespace,
-    }).withOverrides({ createSQLiteRuntime: firstLaunchStorage.createRuntime });
-    const firstLaunch = renderLifecyclePane(firstLaunchConfig, {
-      engineRuntimeMode: "legacy",
-    });
+    }).withOverrides(firstLaunchStorage.hostOverrides());
+    const firstLaunch = renderLifecyclePane(firstLaunchConfig);
     await generatePaneKeyPairFromMenu(firstLaunch.pane);
     await waitForCondition(
-      () => contactsNodes(firstLaunch.sdk()).length === 1,
+      async () =>
+        (await contactsNodes(firstLaunch.engineClient())).length === 1,
       "The first launch did not make its Contacts.",
       CONTACTS_TIMEOUT_MS,
     );
-    const [offlineContacts] = contactsNodes(firstLaunch.sdk());
+    const [offlineContacts] = await contactsNodes(firstLaunch.engineClient());
     if (!offlineContacts) throw new Error("The first launch has no Contacts.");
     await createPaneCustomContact(firstLaunch.pane, {
       firstName: "Ada",
@@ -140,7 +141,10 @@ test(
       nickname: "Ada",
     });
     expect(
-      await contactsDocumentCount(firstLaunch.sdk(), offlineContacts.id),
+      await contactsDocumentCount(
+        firstLaunch.engineClient(),
+        offlineContacts.id,
+      ),
     ).toBe(2);
 
     // It registers, finds the new account without Contacts, and uploads its
@@ -151,12 +155,16 @@ test(
       "The first launch did not upload its Contacts.",
       CONTACTS_TIMEOUT_MS,
     );
-    const [uploading] = contactsNodes(firstLaunch.sdk());
-    expect(contactsNodes(firstLaunch.sdk())).toHaveLength(1);
+    const uploadingList = await contactsNodes(firstLaunch.engineClient());
+    const [uploading] = uploadingList;
+    expect(uploadingList).toHaveLength(1);
     expect(uploading?.id).toBe(offlineContacts.id);
     expect(uploading?.systemSlot).not.toBe(offlineContacts.systemSlot);
     expect(
-      await contactsDocumentCount(firstLaunch.sdk(), offlineContacts.id),
+      await contactsDocumentCount(
+        firstLaunch.engineClient(),
+        offlineContacts.id,
+      ),
     ).toBe(2);
     const recoveryKey = await downloadPaneRecoveryKey(firstLaunch.pane);
     await waitForPersistedPaneLocalIdentity(firstLaunchNamespace);
@@ -172,22 +180,18 @@ test(
         autoProvisionIdentity: false,
         localIdentityNamespace: `restored-${crypto.randomUUID()}`,
       }),
-      { engineRuntimeMode: "legacy" },
     );
     await generatePaneKeyPairFromMenu(restored.pane);
     await restorePaneRecoveryKey(restored.pane, recoveryKey);
     await waitForCondition(
-      () => {
-        const contacts = contactsNodes(restored.sdk());
-        return (
-          contacts.length === 1 &&
-          contacts[0]?.syncState.status !== "local-only"
-        );
+      async () => {
+        const contacts = await contactsNodes(restored.engineClient());
+        return contacts.length === 1 && contacts[0]?.syncState === "synced";
       },
       "The restored install did not upload the account's Contacts.",
       CONTACTS_TIMEOUT_MS,
     );
-    const [accountContacts] = contactsNodes(restored.sdk());
+    const [accountContacts] = await contactsNodes(restored.engineClient());
     if (!accountContacts) throw new Error("The account has no Contacts.");
     // Only now does the first launch's upload arrive.
     releaseHeldUpload();
@@ -197,14 +201,12 @@ test(
     // The first launch comes back and sends its upload again. Both installs
     // uploaded the one current slot, so the API took the first and refuses
     // the rest, and the copy joins the account's folder with what it holds.
-    const reloaded = renderLifecyclePane(firstLaunchConfig, {
-      engineRuntimeMode: "legacy",
-    });
-    await waitForLifecycleConnection(reloaded.sdk(), 1);
+    const reloaded = renderLifecyclePane(firstLaunchConfig);
+    await waitForLifecycleConnection(reloaded.sdk(), 1, reloaded.engineClient);
     await openExplorer(reloaded.pane);
     await waitForCondition(
-      () => {
-        const contacts = contactsNodes(reloaded.sdk());
+      async () => {
+        const contacts = await contactsNodes(reloaded.engineClient());
         return contacts.length === 1 && contacts[0]?.id === accountContacts.id;
       },
       "The first launch did not end on the account's Contacts.",
@@ -233,7 +235,7 @@ test(
     // The self contact is the account's one, and the first launch's own
     // contact came with the fold.
     expect(
-      await contactsDocumentCount(reloaded.sdk(), accountContacts.id),
+      await contactsDocumentCount(reloaded.engineClient(), accountContacts.id),
     ).toBe(2);
     await unmountLifecyclePane(reloaded);
   },

@@ -87,7 +87,7 @@ test(
       autoProvisionIdentity: true,
       createLocalKeyring,
       localIdentityNamespace: namespace,
-    }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+    }).withOverrides(storage.hostOverrides());
 
     const originalFetch = globalThis.fetch;
     let failChallenge = false;

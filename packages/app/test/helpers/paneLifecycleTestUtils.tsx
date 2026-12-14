@@ -104,7 +104,7 @@ export function renderLifecyclePane(
   }),
   options: Pick<
     Parameters<typeof renderPane>[0] & {},
-    "engineRuntimeMode" | "legalTermsAgreement"
+    "legalTermsAgreement"
   > = {},
 ) {
   let current: Tearleads | undefined;

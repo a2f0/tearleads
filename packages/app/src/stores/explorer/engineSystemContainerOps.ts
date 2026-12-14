@@ -255,6 +255,14 @@ export async function ensureEngineSystemContainer(
     const fallback = mapEngineProjectionContainerToNode(
       response.result.container,
     );
+    if (
+      !response.result.created &&
+      !response.result.promoted &&
+      !response.result.intentEnqueued &&
+      !response.result.metadataUpdated
+    ) {
+      return ctx.getNodes().find((node) => node.id === fallback.id) ?? fallback;
+    }
     return ctx.findFreshNodeOrFallback(fallback.id, fallback);
   } catch (error) {
     ctx.logError("Failed to ensure system container in engine", error);

@@ -117,7 +117,7 @@ function formatRustEngineLabel(
   syncStatus: ReturnType<typeof useEngineSyncStatus>,
   hasFactory: boolean,
 ): string {
-  if (runtimeLifecycle?.mode === "rust-engine") {
+  if (runtimeLifecycle) {
     switch (runtimeLifecycle.state.status) {
       case "locked":
         return "Locked";

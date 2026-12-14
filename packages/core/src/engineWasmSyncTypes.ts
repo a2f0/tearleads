@@ -249,6 +249,13 @@ export interface EngineWasmRefreshRootLaneOptions {
   readonly organizationId?: string;
 }
 
+export interface EngineWasmOrganizationMembership {
+  readonly organizationId: string;
+  readonly isPersonalOrganizationOwner: boolean;
+  readonly syncPaused: boolean;
+  readonly leaveRequestedAt: string | null;
+}
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -259,6 +266,8 @@ export interface EngineWasmSyncStatus {
   readonly rootListingConfirmedGeneration?: number;
   readonly rootListingConfirmedAt?: string | null;
   readonly rootRefreshInProgress?: boolean;
+  readonly organizationMembershipsRevision?: string | null;
+  readonly organizationMemberships?: ReadonlyArray<EngineWasmOrganizationMembership>;
   readonly pendingHttpRequestId: number | null;
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;

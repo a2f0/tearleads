@@ -21,7 +21,9 @@ pub use super::realtime_interest::{
     InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
     select_declared_root_ids,
 };
-use super::ws_codec::{WsServerMessage, build_events_ws_url, resolve_ws_ticket};
+use super::ws_codec::{
+    MAX_WS_MEMBERSHIPS_REVISION_LEN, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
+};
 
 /// Stateful realtime WebSocket controller driving ticket auth, interest barriers,
 /// catch-up vouching, reconnect refresh backoff, and hint routing.
@@ -34,6 +36,7 @@ pub struct RealtimeController {
     pub(super) pending_acks: PendingDeclarations,
     declared_organization_id: Option<String>,
     desired_organization_id: Option<String>,
+    pub(super) applied_memberships_revision: Option<String>,
     next_attempt_id: u64,
     next_declaration_seq: u64,
     pub(super) next_wait_id: u64,
@@ -61,6 +64,7 @@ impl RealtimeController {
             pending_acks: PendingDeclarations::default(),
             declared_organization_id: None,
             desired_organization_id: None,
+            applied_memberships_revision: None,
             next_attempt_id: 1,
             next_declaration_seq: 1,
             next_wait_id: 1,
@@ -113,6 +117,20 @@ impl RealtimeController {
     #[must_use]
     pub const fn declared_containers(&self) -> &BTreeSet<String> {
         &self.declared_containers
+    }
+
+    /// Currently applied organization-memberships revision token, if any.
+    #[must_use]
+    pub fn applied_memberships_revision(&self) -> Option<&str> {
+        self.applied_memberships_revision.as_deref()
+    }
+
+    /// Updates (or clears) the applied organization-memberships revision token
+    /// sent on initial `known_containers` declarations. Out-of-bound values clear
+    /// the held revision so the next connect reads `GET /organization-memberships`.
+    pub fn set_applied_memberships_revision(&mut self, revision: Option<String>) {
+        self.applied_memberships_revision =
+            revision.filter(|rev| !rev.is_empty() && rev.len() <= MAX_WS_MEMBERSHIPS_REVISION_LEN);
     }
 
     /// Returns `true` iff the initial `known_containers_ack` barrier is active.
@@ -356,10 +374,14 @@ impl RealtimeController {
             WsServerMessage::KnownContainersAck {
                 container_ids,
                 declaration_id,
+                organization_memberships_revision,
             } => self.handle_containers_ack(
                 ws,
-                &declaration_id,
-                &container_ids,
+                super::realtime_hints::ContainersAck {
+                    declaration_id: &declaration_id,
+                    accepted_ids: &container_ids,
+                    memberships_revision: organization_memberships_revision.as_deref(),
+                },
                 tree_ready,
                 load_nodes,
                 &mut effects,
@@ -432,6 +454,7 @@ impl RealtimeController {
         self.declared_containers.clear();
         self.pending_acks.clear();
         self.declared_organization_id = None;
+        self.applied_memberships_revision = None;
         let _ = self.record_catch_up_event(&CatchUpEvent::Stopped);
         self.reconnect.on_stop();
     }

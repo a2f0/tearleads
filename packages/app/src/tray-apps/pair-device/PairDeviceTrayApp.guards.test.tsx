@@ -19,6 +19,7 @@ import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
+import * as enginePairingAndDevices from "../../providers/engine/enginePairingAndDevices";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
@@ -114,21 +115,20 @@ test("locking the local keyring hides the tray app and closes open dialogs in ei
 
   try {
     Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    const { tearleads, view } = await renderPairDeviceInRuntime(
-      PairDeviceTrayApp,
-      0x36,
-      {
-        browserManagedKeyring: true,
-        extra: (
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        ),
-      },
-    );
-    spyOn(tearleads.devices, "startPairing").mockResolvedValue({
+    const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x36, {
+      browserManagedKeyring: true,
+      extra: (
+        <LockProbe
+          onReady={(lock) => {
+            lockRef.current = lock;
+          }}
+        />
+      ),
+    });
+    const startPairing = spyOn(
+      enginePairingAndDevices,
+      "startEngineDevicePairing",
+    ).mockResolvedValue({
       pairing: {
         expiresAt: "2026-12-04T12:00:00.000Z",
         pairingId: "pairing-lock-1",
@@ -138,47 +138,54 @@ test("locking the local keyring hides the tray app and closes open dialogs in ei
       status: "started",
     });
     const cancelPairing = spyOn(
-      tearleads.devices,
-      "cancelPairing",
+      enginePairingAndDevices,
+      "cancelEngineDevicePairing",
     ).mockResolvedValue(undefined);
+    try {
+      await waitFor(() => expect(lockRef.current?.canManagePinCode).toBe(true));
+      const keyring = lockRef.current?.createLocalKeyring?.();
+      if (!keyring) {
+        throw new Error("Expected browser local keyring.");
+      }
+      const session = await keyring.getOrCreateSession({
+        namespace: "tearleads.blob-store",
+      });
+      session.dispose();
+      await act(async () => {
+        await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
+      });
 
-    await waitFor(() => expect(lockRef.current?.canManagePinCode).toBe(true));
-    const keyring = lockRef.current?.createLocalKeyring?.();
-    if (!keyring) {
-      throw new Error("Expected browser local keyring.");
+      openPairDeviceDialog(view);
+      const dialog = view.getByRole("dialog", { name: "Pair Device" });
+      fireEvent.click(
+        within(dialog).getByRole("tab", { name: "Pair this device" }),
+      );
+      await waitFor(() => {
+        expect(within(dialog).getByText("LOCK-TEST")).toBeTruthy();
+      });
+
+      act(() => {
+        expect(lockRef.current?.lock()).toBe(true);
+      });
+      await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
+      expect(view.queryByRole("dialog")).toBeNull();
+      expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+      expect(cancelPairing).toHaveBeenCalledWith(
+        expect.anything(),
+        "pairing-lock-1",
+      );
+
+      await act(async () => {
+        await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
+      });
+      expect(
+        await view.findByRole("button", { name: "Pair Device" }),
+      ).toBeTruthy();
+      expect(view.queryByRole("dialog")).toBeNull();
+    } finally {
+      startPairing.mockRestore();
+      cancelPairing.mockRestore();
     }
-    const session = await keyring.getOrCreateSession({
-      namespace: "tearleads.blob-store",
-    });
-    session.dispose();
-    await act(async () => {
-      await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
-    });
-
-    openPairDeviceDialog(view);
-    const dialog = view.getByRole("dialog", { name: "Pair Device" });
-    fireEvent.click(
-      within(dialog).getByRole("tab", { name: "Pair this device" }),
-    );
-    await waitFor(() => {
-      expect(within(dialog).getByText("LOCK-TEST")).toBeTruthy();
-    });
-
-    act(() => {
-      expect(lockRef.current?.lock()).toBe(true);
-    });
-    await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
-    expect(view.queryByRole("dialog")).toBeNull();
-    expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
-    expect(cancelPairing).toHaveBeenCalledWith("pairing-lock-1");
-
-    await act(async () => {
-      await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
-    });
-    expect(
-      await view.findByRole("button", { name: "Pair Device" }),
-    ).toBeTruthy();
-    expect(view.queryByRole("dialog")).toBeNull();
   } finally {
     if (hadIndexedDB) {
       Reflect.set(globalThis, "indexedDB", originalIndexedDB);

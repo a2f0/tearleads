@@ -250,11 +250,7 @@ test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement un
   const agreements = createLegalTermsAgreementStore(null);
   const view = render(
     <LegalTermsAgreementContext.Provider value={agreements}>
-      <AppRuntimeProvider
-        autoProvisionEnabled={false}
-        engineRuntimeMode="rust-engine"
-        hostConfig={hostConfig}
-      >
+      <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
         <Probe />
       </AppRuntimeProvider>
     </LegalTermsAgreementContext.Provider>,

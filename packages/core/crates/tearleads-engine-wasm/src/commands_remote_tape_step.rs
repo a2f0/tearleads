@@ -189,6 +189,7 @@ impl WasmSyncRuntime {
         });
 
         self.apply_tape_step_outcome(
+            host,
             input,
             &mut step_result,
             auth_scratch,
@@ -198,8 +199,9 @@ impl WasmSyncRuntime {
         step_result
     }
 
-    fn apply_tape_step_outcome(
+    fn apply_tape_step_outcome<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         input: &TapeStepInput<'_>,
         step_result: &mut RemoteStepOutcome,
         auth_scratch: Option<AuthRuntimeScratch>,
@@ -231,6 +233,16 @@ impl WasmSyncRuntime {
                     crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
                         self, payload,
                     );
+                }
+                if matches!(
+                    input.spec,
+                    RemoteTapeSpec::OrgWorkflow(spec)
+                        if matches!(
+                            **spec,
+                            crate::commands_remote_org_local::OrgWorkflowSpec::ListUserOrganizations
+                        )
+                ) {
+                    self.on_list_user_organizations_committed(host, payload);
                 }
             }
             RemoteStepOutcome::Finished {

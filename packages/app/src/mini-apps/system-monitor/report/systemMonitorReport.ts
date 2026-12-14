@@ -13,7 +13,6 @@ import {
   isDiagnosticArea,
 } from "../../../host/AppDiagnostics";
 import { IDENTITY_TRANSITION_TRACE_FRAGMENT } from "../../../providers/identity/identityTransitionTrace";
-import { WEBSOCKET_TRACE_PATTERN } from "../../../providers/sdk/serverEventsLog";
 import { SEED_RUN_TRACE_FRAGMENT } from "../../../providers/seed/seedRunTrace";
 import {
   formatPaneLogLine,
@@ -38,6 +37,7 @@ import {
   formatRedactedPresence,
   formatTable,
   type SystemMonitorRecoveryReport,
+  WEBSOCKET_TRACE_PATTERN,
 } from "./reportTables";
 
 export type { SystemMonitorRecoveryReport } from "./reportTables";

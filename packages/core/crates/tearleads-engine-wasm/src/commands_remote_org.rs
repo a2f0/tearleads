@@ -167,7 +167,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn capture_admin_get(
+    pub(crate) fn capture_admin_get(
         &self,
         now_ms: u64,
         path_and_query: &str,

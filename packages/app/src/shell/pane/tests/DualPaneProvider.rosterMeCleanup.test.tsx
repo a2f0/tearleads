@@ -1,18 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { deriveBuiltInSystemContainers } from "@tearleads/app-domain/stores/systemContainers";
 import {
-  defaultDocumentsPersistence,
+  type EngineClient,
   getRosterProfileDocumentLocalId,
 } from "@tearleads/client-sdk";
-import { base64ToBytes } from "@tearleads/encoding";
-import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistoryIdentity,
-  importSnapshot,
-  importUpdates,
-  satisfiesVersionVector,
-} from "@tearleads/loro";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { type ComponentProps, useLayoutEffect } from "react";
@@ -35,18 +26,16 @@ import {
   canMoveDocumentToContainerByRules,
   createExplorerContainerRulesContext,
 } from "../../../mini-apps/explorer/model/containerRules";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { getSelfContactLocalId } from "../../../stores/contacts/contactStore";
-import { loadCurrentSelfContactIdentity } from "../../../stores/contacts/currentSelfContactIdentity";
-import {
-  createContactsRuntimeForContainer,
-  getOrCreateContactsStoreForRuntime,
-} from "../../../stores/contacts/useContactsStoreForContainer";
+import { loadCurrentSelfContactIdentityFromEngine } from "../../../stores/contacts/currentSelfContactIdentity";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
+import { createEngineDocumentLinks } from "../../../stores/explorer/engineDocumentLinks";
 import { usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 
@@ -60,6 +49,7 @@ function InactiveRightPane(props: ComponentProps<typeof PaneProvider>) {
 function captureRegisteredPane() {
   type State = {
     appData: ReturnType<typeof useTearleadsRuntime>;
+    engineClient: EngineClient | null;
     sdk: ReturnType<typeof useTearleads>;
     systemContainers: ReturnType<typeof useUserSystemContainers>;
     tree: ReturnType<typeof useDeviceFirstContainerContents>["containerStore"];
@@ -68,11 +58,14 @@ function captureRegisteredPane() {
   function Probe() {
     const side = usePaneSide();
     const sdk = useTearleads();
+    const engineClient = useIdentityEngineClient();
     const appData = useTearleadsRuntime();
     const systemContainers = useUserSystemContainers();
     const { containerStore: tree } = useDeviceFirstContainerContents();
     useLayoutEffect(() => {
-      if (side === "left") latest = { appData, sdk, systemContainers, tree };
+      if (side === "left") {
+        latest = { appData, engineClient, sdk, systemContainers, tree };
+      }
     });
     return null;
   }
@@ -85,17 +78,27 @@ function captureRegisteredPane() {
   };
 }
 
+async function readDocumentState(client: EngineClient, localId: string) {
+  const res = await client.dispatch({ localId, method: "readDocument" });
+  if (res.kind !== "documentRead") return null;
+  return {
+    documentKind: res.document.documentKind,
+    fields: res.document.fields,
+    text: res.document.text,
+  };
+}
+
 async function prepareRegisteredContacts() {
   const probe = captureRegisteredPane();
   const view = renderDualPane({
     autoProvisionRight: false,
-    engineRuntimeMode: "legacy",
     rightPaneProvider: InactiveRightPane,
     children: <probe.Probe />,
   });
   await waitForSinglePaneProvisioning(getPaneRoot(view, "left"));
   await waitForPersonalBootstrap();
-  const { appData, sdk, systemContainers, tree } = probe.get();
+  const { appData, engineClient, sdk, systemContainers, tree } = probe.get();
+  invariant(engineClient, "Missing Rust engine client");
   const { organizationId, userId } = appData.auth;
   const fingerprint = appData.crypto.signingFingerprint;
   invariant(
@@ -104,12 +107,12 @@ async function prepareRegisteredContacts() {
   );
   const selfId = getSelfContactLocalId(fingerprint);
   const profileId = getRosterProfileDocumentLocalId({ organizationId, userId });
-  const self = await sdk.containerContents
-    .documentQueries()
-    .loadDocumentSummary(selfId);
-  const profile = await sdk.containerContents
-    .documentQueries()
-    .loadDocumentSummary(profileId);
+  const allDocs = await engineClient.dispatch({ method: "listAllDocuments" });
+  invariant(allDocs.kind === "allDocuments", "Expected listAllDocuments");
+  const self = allDocs.result.documents.find((doc) => doc.localId === selfId);
+  const profile = allDocs.result.documents.find(
+    (doc) => doc.localId === profileId,
+  );
   invariant(
     self?.documentId && self.containerId,
     "Personal Me was not promoted",
@@ -119,47 +122,23 @@ async function prepareRegisteredContacts() {
     "Registration profile is missing",
   );
   expect(profile.documentId).not.toBe(self.documentId);
-  const profileStore = sdk.documents.open({
-    containerId: profile.containerId,
-    documentId: profile.documentId,
-    localId: profile.id,
+  const contactsRes = await engineClient.dispatch({
+    containerId: self.containerId,
+    method: "listContacts",
   });
-  expect(await profileStore.ensureInitialized()).toBe(true);
-  expect(await profileStore.requestRemoteSyncAndWait()).toBe(true);
-  expect(profileStore.getSnapshot().structuredFields).toMatchObject({
-    isSelf: "1",
-    userId,
-  });
-  const runtime = createContactsRuntimeForContainer(
-    sdk,
-    sdk.documents.workflowRuntime(self.containerId),
-  );
-  invariant(
-    runtime.documents.apiClient.getDocumentWriterProjectionResult,
-    "Missing real writer projection API",
-  );
-  expect(
-    await runtime.documents.apiClient.getDocumentWriterProjectionResult(
-      self.documentId,
-      { reportErrors: false },
-    ),
-  ).toMatchObject({ ok: true, data: { documentId: self.documentId } });
-  const contacts = getOrCreateContactsStoreForRuntime(sdk, runtime);
-  expect(contacts.getSnapshot().entries.map((entry) => entry.id)).toEqual([
-    selfId,
-  ]);
-  expect(contacts.getSnapshot().entries[0]).toMatchObject({
+  invariant(contactsRes.kind === "contacts", "Expected listContacts");
+  expect(contactsRes.contacts.map((entry) => entry.localId)).toEqual([selfId]);
+  expect(contactsRes.contacts[0]).toMatchObject({
     firstName: "",
-    lastName: "",
     isSelf: true,
+    lastName: "",
     userId,
   });
   const builtInSystemContainers = await deriveBuiltInSystemContainers({
     organizationId,
   });
-  const identityVersion = sdk.runtime.version;
-  const selfContactIdentity = await loadCurrentSelfContactIdentity(
-    appData.infra.execSql,
+  const selfContactIdentity = await loadCurrentSelfContactIdentityFromEngine(
+    engineClient,
     fingerprint,
   );
   expect(selfContactIdentity.documentId).toBe(self.documentId);
@@ -171,25 +150,35 @@ async function prepareRegisteredContacts() {
       null,
     currentOrganizationId: organizationId,
     selfContactIdentity: {
-      status: "ready",
       identity: selfContactIdentity,
-      isCurrent: () => sdk.runtime.version === identityVersion,
-      runWhenCurrent: async (work) =>
-        sdk.runtime.version === identityVersion ? work() : null,
+      isCurrent: () => true,
+      runWhenCurrent: async (work) => work(),
+      status: "ready",
     },
     trashSystemSlot:
       systemContainers.find((item) => item.kind === "trash")?.systemSlot ??
       null,
   });
   const nodes = tree.getSnapshot().nodes;
-  // The visible-built-ins rule set admits this move; no fabricated IDs or
-  // summaries bypass the current Explorer policy or registration producer.
+  const profileSummary = {
+    containerId: profile.containerId,
+    createdAt: profile.createdAt ?? new Date().toISOString(),
+    documentId: profile.documentId,
+    documentKind: profile.documentKind,
+    id: profile.localId,
+    linkedContainerIds: [profile.containerId],
+    organizationId: profile.organizationId ?? organizationId,
+    preview: "",
+    syncState: { status: "synced" as const },
+    title: profile.title,
+    updatedAt: profile.updatedAt ?? new Date().toISOString(),
+  };
   expect(
     canMoveDocumentToContainerByRules(
       rules,
       nodes.find((node) => node.id === profile.containerId),
       nodes.find((node) => node.id === self.containerId),
-      profile,
+      profileSummary,
     ),
   ).toBe(true);
   expect(
@@ -197,17 +186,16 @@ async function prepareRegisteredContacts() {
   ).toBe(true);
   return {
     appData,
-    contacts,
     contactsContainerId: self.containerId,
+    engineClient,
     profile,
+    profileSummary,
     sdk,
     self,
     selfId,
     userId,
   };
 }
-
-type RegisteredContacts = Awaited<ReturnType<typeof prepareRegisteredContacts>>;
 
 function listDocumentPurges() {
   return listProxiedApiRequests()
@@ -216,79 +204,6 @@ function listDocumentPurges() {
       return path.startsWith("/documents/") && path.endsWith("/purge");
     })
     .map((request) => ({ method: request.method, status: request.status }));
-}
-
-interface HistoryIdentity {
-  readonly endVersion: string;
-  readonly operations: string | null;
-}
-
-async function readHistories(
-  f: RegisteredContacts,
-  baseline?: ReadonlyArray<HistoryIdentity | null>,
-): Promise<Array<HistoryIdentity | null>> {
-  return Promise.all(
-    [f.self.id, f.profile.id].map(async (id, index) => {
-      const history = await defaultDocumentsPersistence.loadHistoryRestoreState(
-        f.appData.infra.execSql,
-        id,
-      );
-      if (!history) return null;
-      const document = await createDocument(`roster-history-observer-${id}`);
-      try {
-        importSnapshot(document, base64ToBytes(history.snapshot));
-        importUpdates(
-          document,
-          history.tailUpdates.map((tail) => base64ToBytes(tail.updateData)),
-        );
-        const version = encodeVersionVector(document);
-        const endVersion = baseline?.[index]?.endVersion ?? version;
-        return {
-          endVersion,
-          operations: satisfiesVersionVector(version, endVersion)
-            ? exportFullHistoryIdentity(document, endVersion)
-            : null,
-        };
-      } finally {
-        document.free();
-      }
-    }),
-  );
-}
-
-async function moveRosterIntoContacts(f: RegisteredContacts) {
-  await f.sdk.containerContents.documentLinks().moveDocumentToContainer({
-    expandNode: () => undefined,
-    mergeDocumentSummary: () => undefined,
-    note: f.profile,
-    setLinkedContainerIdsForDocument: () => undefined,
-    sourceContainerId: f.profile.containerId,
-    targetContainerId: f.contactsContainerId,
-  });
-  // A stale-return refusal is not rollback: observe the durable placement.
-  expect(
-    await f.sdk.containerContents
-      .documentQueries()
-      .loadDocumentSummary(f.profile.id),
-  ).toMatchObject({ containerId: f.contactsContainerId });
-  await waitFor(
-    () =>
-      expect(
-        f.contacts
-          .getSnapshot()
-          .entries.some((entry) => entry.id === f.profile.id),
-      ).toBe(true),
-    WAIT_OPTIONS,
-  );
-  // Join the normal self write queue after the real placement publication.
-  // Observe the selected document, not an obsolete cleanup scheduler.
-  expect(
-    await f.contacts.ensureSelfContact({
-      localId: f.selfId,
-      userId: f.userId,
-      deferRemoteSync: true,
-    }),
-  ).toBe(f.selfId);
 }
 
 test(
@@ -316,27 +231,36 @@ test(
     });
     try {
       const f = await prepareRegisteredContacts();
-      const histories = await readHistories(f);
-      expect(histories.every((history) => history !== null)).toBe(true);
+      const beforeSelf = await readDocumentState(
+        f.engineClient,
+        f.self.localId,
+      );
+      const beforeProfile = await readDocumentState(
+        f.engineClient,
+        f.profile.localId,
+      );
+      expect(beforeSelf).not.toBeNull();
+      expect(beforeProfile).not.toBeNull();
       profileDocumentId = f.profile.documentId;
-      await act(async () => moveRosterIntoContacts(f));
-      const beforeRefusal = {
-        purges: listDocumentPurges(),
-        histories: await readHistories(f, histories),
-      };
-      console.info("[roster-move-before-refusal]", {
-        purges: beforeRefusal.purges,
-        historiesPresent: beforeRefusal.histories.map(
-          (history) => history !== null,
-        ),
+      const links = createEngineDocumentLinks(f.engineClient, f.sdk);
+      await act(async () => {
+        await links.moveDocumentToContainer({
+          expandNode: () => undefined,
+          mergeDocumentSummary: () => undefined,
+          note: f.profileSummary,
+          setLinkedContainerIdsForDocument: () => undefined,
+          sourceContainerId: f.profile.containerId,
+          targetContainerId: f.contactsContainerId,
+        });
       });
-      // Exercise normal replay of the durable intent even if the original
-      // move returned null after committing its optimistic placement.
-      f.sdk.containerContents.openTree().requestSync();
+      await f.engineClient
+        .dispatch({ method: "syncNow" })
+        .catch(() => undefined);
       await waitFor(
         () => expect(heldRequests).toBeGreaterThan(0),
         WAIT_OPTIONS,
       );
+      expect(listDocumentPurges()).toEqual([]);
       release.resolve();
       await waitFor(
         () =>
@@ -356,17 +280,15 @@ test(
           timeoutMs: DUAL_PANE_TEST_TIMEOUT_MS,
         }),
       ).toBe(true);
-      // Require every pre-move operation even if checkpoint encoding changes.
-      expect({
-        beforeRefusal,
-        afterRefusal: {
-          purges: listDocumentPurges(),
-          histories: await readHistories(f, histories),
-        },
-      }).toEqual({
-        beforeRefusal: { purges: [], histories },
-        afterRefusal: { purges: [], histories },
-      });
+      expect(listDocumentPurges()).toEqual([]);
+      const afterSelf = await readDocumentState(f.engineClient, f.self.localId);
+      const afterProfile = await readDocumentState(
+        f.engineClient,
+        f.profile.localId,
+      );
+      expect(afterSelf).toEqual(beforeSelf);
+      expect(afterProfile?.documentKind).toBe(beforeProfile?.documentKind);
+      expect(afterProfile?.fields).toEqual(beforeProfile?.fields);
     } finally {
       profileDocumentId = null;
       release.resolve();

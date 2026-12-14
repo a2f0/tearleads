@@ -22,9 +22,11 @@ import {
   useMemo,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
+import { useOptionalCryptoAuthenticationInFlight } from "../crypto/CryptoSessionProvider";
 import { useEngineDeviceEnrollment } from "../engine/useEngineDeviceEnrollment";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
+import { useOptionalIdentityTransitionInFlight } from "../identity/IdentityProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import {
   resolveContactsBootstrapPolicy,
@@ -80,6 +82,7 @@ function useSystemBootstrapInput(input: {
   readonly storeNodes: ReadonlyArray<ContainerNode>;
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
   readonly tearleads: Tearleads;
+  readonly transitionInFlight: boolean;
 }): {
   readonly bootstrapInput: SystemBootstrapRunInput | null;
   readonly contactsContainerId: string | null;
@@ -121,52 +124,48 @@ function useSystemBootstrapInput(input: {
     rootContainerId: appData.state.containerId,
   });
 
-  const bootstrapInput = useMemo(() => {
-    if (
-      !input.enabled ||
-      input.bootstrapContacts === null ||
-      !hasIdentity ||
-      appData.infra.dbStatus !== "ready" ||
-      !appData.state.containerId ||
-      !input.storeReady ||
-      (input.bootstrapContacts && !hasContactsSystemContainer) ||
-      input.systemContainers.length === 0 ||
-      !canProvisionSystemContainers ||
-      awaitingFolderNames
-    ) {
-      return null;
-    }
+  const contactsContainerId = contactsContainer?.id ?? null;
+  const targetKey = createSystemBootstrapTargetKey({
+    appData,
+    bootstrapContacts: input.bootstrapContacts === true,
+    contactsContainer,
+    systemContainers: input.systemContainers,
+  });
+  const ready =
+    input.enabled &&
+    !input.transitionInFlight &&
+    input.bootstrapContacts !== null &&
+    hasIdentity &&
+    appData.infra.dbStatus === "ready" &&
+    Boolean(appData.state.containerId) &&
+    input.storeReady &&
+    (!input.bootstrapContacts || hasContactsSystemContainer) &&
+    input.systemContainers.length > 0 &&
+    canProvisionSystemContainers &&
+    !awaitingFolderNames;
 
+  const bootstrapInput = useMemo(() => {
+    if (!ready || input.bootstrapContacts === null) return null;
     return {
       appData,
       bootstrapContacts: input.bootstrapContacts,
       containerContentsStore: input.store,
       engineClient: input.engineClient,
       systemContainers: input.systemContainers,
-      targetKey: createSystemBootstrapTargetKey({
-        appData,
-        bootstrapContacts: input.bootstrapContacts,
-        contactsContainer,
-        systemContainers: input.systemContainers,
-      }),
+      targetKey,
       tearleads: input.tearleads,
     };
   }, [
     appData,
-    awaitingFolderNames,
-    canProvisionSystemContainers,
-    contactsContainer,
-    hasContactsSystemContainer,
-    hasIdentity,
     input.bootstrapContacts,
-    input.enabled,
     input.engineClient,
     input.store,
-    input.storeReady,
     input.systemContainers,
     input.tearleads,
+    ready,
+    targetKey,
   ]);
-  return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
+  return { bootstrapInput, contactsContainerId };
 }
 
 function useSystemContainerSyncPasses(input: {
@@ -255,6 +254,8 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     primaryLocalOrganization,
   });
+  const identityTransitionInFlight = useOptionalIdentityTransitionInFlight();
+  const authenticationInFlight = useOptionalCryptoAuthenticationInFlight();
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     bootstrapContacts,
     enabled,
@@ -264,6 +265,7 @@ export function SystemBootstrapProvider({
     storeReady: snapshot.ready,
     systemContainers,
     tearleads,
+    transitionInFlight: identityTransitionInFlight || authenticationInFlight,
   });
   const accountPauseMs = useCallback(
     (unansweredRuns: number) =>
