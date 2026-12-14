@@ -21,10 +21,10 @@ import {
  * Renders the root console for a logged-in session, root or not, under the
  * window toolbar that carries its Back, Refresh, and Audit activity.
  *
- * Uses `engineRuntimeMode="legacy"` so tests that spy directly on
- * `tearleads.root` do not race an asynchronous Rust engine boot switching
- * `useRootAdminClient()` over to `createEngineRootAdmin` mid-test; the Rust
- * engine adapter is covered in `engineBillingAndRoot.integration.test.tsx`.
+ * Omits the Rust engine host so tests that spy directly on `tearleads.root` do
+ * not race an asynchronous engine boot switching `useRootAdminClient()` over
+ * to `createEngineRootAdmin` mid-test; the Rust engine adapter is covered in
+ * `engineBillingAndRoot.integration.test.tsx`.
  */
 export async function renderRootWithSession(isRoot: boolean): Promise<{
   readonly restore: () => void;
@@ -33,11 +33,13 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
 }> {
   const originalWebSocket = globalThis.WebSocket;
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  const hostConfig = createIdentityManagerHostConfig();
+  const hostConfig = createIdentityManagerHostConfig().withOverrides({
+    createEngineClient: undefined,
+    deleteEngineDatabase: undefined,
+  });
   const tearleadsRef: { current: Tearleads | null } = { current: null };
   const view = render(
     <IdentityManagerTestRuntime
-      engineRuntimeMode="legacy"
       hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
@@ -71,7 +73,6 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
   });
   view.rerender(
     <IdentityManagerTestRuntime
-      engineRuntimeMode="legacy"
       hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
