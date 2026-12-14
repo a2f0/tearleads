@@ -40,7 +40,7 @@ test("renders a syncing ring, not an alarm, while content is still arriving", ()
       expanded={false}
       onToggle={noop}
       status="syncing"
-      title="All changes synced, syncing updates…"
+      title="Syncing updates…"
     />,
   );
 
@@ -221,8 +221,8 @@ test("popover lists its actions in order and runs the one chosen", () => {
         { id: "sync-now", label: "Sync now", onSelect: syncNow },
         { id: "downloads", label: "View downloads", onSelect: openDownloads },
       ]}
-      details={["42 items to download"]}
-      title="All changes synced, syncing updates…"
+      details={["Downloads: 42 waiting"]}
+      title="Downloading updates…"
     />,
   );
 

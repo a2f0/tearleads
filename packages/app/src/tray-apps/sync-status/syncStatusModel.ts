@@ -208,7 +208,7 @@ const SYNC_STATUS_LABELS = {
   locked: "Not syncing — this device is locked",
   loading: "Checking sync status…",
   synced: "All changes synced",
-  syncing: "All changes synced, syncing updates…",
+  syncing: "Syncing updates…",
   pendingOne: "1 change not yet synced",
   pendingOther: "changes not yet synced",
   pendingSyncingOne: "Syncing 1 change…",

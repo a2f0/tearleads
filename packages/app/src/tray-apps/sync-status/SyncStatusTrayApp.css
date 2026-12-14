@@ -53,12 +53,20 @@
   height: var(--control-icon-size);
 }
 
-/* Click-popover body. The status line reads as text; the write-queue link below
-   it inherits the shared `.menu button` affordance. */
+/* Click-popover body. A fixed width keeps live download and sync-task updates
+   from resizing the menu and shifting its anchor while the popover stays open.
+   The status line reads as text; the action links below inherit `.menu button`. */
+.sync-status-popover {
+  display: flex;
+  flex-direction: column;
+  width: 17rem;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
 .sync-status-popover-message {
   margin: 0;
   padding: var(--menu-item-padding);
-  max-width: 16rem;
   color: var(--color-dark);
 }
 
@@ -67,7 +75,6 @@
 .sync-status-popover-details {
   margin: 0;
   padding: 0 var(--space-md) var(--space-sm);
-  max-width: 16rem;
   list-style: none;
   color: var(--color-dark);
   opacity: var(--opacity-muted);

@@ -116,3 +116,49 @@ test("Sync now is not offered when sync cannot run, and billing links instead", 
     other.view.getByRole("button", { name: "Update billing" }),
   ).toBeTruthy();
 });
+
+test("View downloads stays mounted and header avoids All changes synced while downloads drain", () => {
+  const { view } = renderBody({
+    downloads: { failed: 0, firstError: null, pending: 8, status: "read" },
+    sync: {
+      ...SYNCED,
+      lanes: { failed: 0, firstError: null, running: 2 },
+    },
+  });
+
+  const actionLabels = () =>
+    view.getAllByRole("button").map((button) => button.textContent);
+  const detailCount = () =>
+    view.container.querySelectorAll(".sync-status-popover-details li").length;
+
+  expect(view.getByText("Downloading updates…")).toBeTruthy();
+  expect(view.queryByText("All changes synced")).toBeNull();
+  expect(actionLabels()).toEqual([
+    "Sync now",
+    "Open Outgoing",
+    "View downloads",
+    "View sync lanes",
+  ]);
+  expect(detailCount()).toBe(3);
+
+  view.rerender(
+    <SyncStatusPopoverBody
+      canSync
+      downloads={{ failed: 0, firstError: null, pending: 0, status: "read" }}
+      onClose={() => {}}
+      onOpenView={() => {}}
+      onSyncNow={() => {}}
+      sync={SYNCED}
+      uploadingFileCount={0}
+    />,
+  );
+
+  expect(view.getByText("All changes synced")).toBeTruthy();
+  expect(actionLabels()).toEqual([
+    "Sync now",
+    "Open Outgoing",
+    "View downloads",
+    "View sync lanes",
+  ]);
+  expect(detailCount()).toBe(3);
+});

@@ -15,6 +15,7 @@ import {
 import { describeSyncStatus, resolveSyncStatus } from "./syncStatusModel";
 import {
   describeSyncStatusDetails,
+  describeSyncStatusPopoverTitle,
   listSyncStatusActions,
 } from "./syncStatusPopoverModel";
 
@@ -33,29 +34,34 @@ function pendingDownload(lastError: string | null): PendingDownloadQueueItem {
   };
 }
 
+function detailsOf(
+  overrides: Partial<Parameters<typeof describeSyncStatusDetails>[0]>,
+): ReadonlyArray<string> {
+  return describeSyncStatusDetails({
+    downloads: { failed: 0, firstError: null, pending: 0, status: "read" },
+    lanes: NO_LANES,
+    pausedOrganizationCount: 0,
+    pendingWriteCount: 0,
+    unavailableReason: null,
+    uploadingFileCount: 0,
+    ...overrides,
+  });
+}
+
 test("a first sign-in still pulling content reads as syncing, with what is left", () => {
   expect(resolveSyncStatus({ ...SETTLED, syncActive: true })).toBe("syncing");
   expect(
     describeSyncStatus({ ...DESCRIBED, status: "syncing", syncActive: true }),
-  ).toBe("All changes synced, syncing updates…");
+  ).toBe("Syncing updates…");
   const downloads = summarizeDownloadQueue({
     items: Array.from({ length: 42 }, () => pendingDownload(null)),
     read: 1,
     status: "ready",
   });
-  expect(
-    describeSyncStatusDetails({
-      unavailableReason: null,
-      downloads,
-      lanes: { ...NO_LANES, running: 3 },
-      pausedOrganizationCount: 0,
-      pendingWriteCount: 0,
-      uploadingFileCount: 0,
-    }),
-  ).toEqual([
+  expect(detailsOf({ downloads, lanes: { ...NO_LANES, running: 3 } })).toEqual([
     "Changes to upload: none",
-    "42 items to download",
-    "3 sync tasks running",
+    "Downloads: 42 waiting",
+    "Sync tasks: 3 running",
   ]);
 });
 
@@ -182,13 +188,8 @@ test("offline hides lane failures and activity from the status and the popover",
       unavailableReason: null,
       billingBlock: null,
       canSync: false,
-      downloads: { failed: 0, firstError: null, pending: 0, status: "read" },
-      lanes: selectSyncHolds({ ...holds, online: false }).lanes,
-      pendingWriteCount: 0,
-      queueReadFailed: false,
-      uploadingFileCount: 0,
     }),
-  ).toEqual([]);
+  ).toEqual(["outgoing", "downloads", "sync-lanes"]);
   // A closed database runs nothing worth showing as activity.
   expect(selectSyncHolds({ ...holds, dbReady: false }).laneActive).toBe(false);
 });
@@ -206,37 +207,27 @@ test("a pending download with a recorded error is named in the popover", () => {
     status: "read",
   });
   expect(
-    describeSyncStatusDetails({
-      unavailableReason: null,
-      downloads,
-      lanes: NO_LANES,
-      pausedOrganizationCount: 0,
-      pendingWriteCount: 1,
-      uploadingFileCount: 2,
-    }),
+    detailsOf({ downloads, pendingWriteCount: 1, uploadingFileCount: 2 }),
   ).toEqual([
     "Changes to upload: 1",
-    "2 items to download",
+    "Downloads: 2 waiting",
+    "Sync tasks: idle",
     "1 download failed — Unable to fetch content",
     "Uploading 2 files",
   ]);
   expect(
-    describeSyncStatusDetails({
-      unavailableReason: null,
+    detailsOf({
       downloads: summarizeDownloadQueue({
         items: [],
         message: "Storage unavailable",
         read: 2,
         status: "failed",
       }),
-      lanes: NO_LANES,
-      pausedOrganizationCount: 0,
-      pendingWriteCount: 0,
-      uploadingFileCount: 0,
     }),
   ).toEqual([
     "Changes to upload: none",
     "Downloads: unable to check — Storage unavailable",
+    "Sync tasks: idle",
   ]);
 });
 
@@ -280,28 +271,28 @@ test("a write being flushed reads differently from one that is waiting", () => {
   ).toBe("pending");
 });
 
-test("the popover offers Sync now and a view for each line that needs one", () => {
+test("the popover keeps Explorer transfer links steady across active and idle sync", () => {
   const quiet = {
     unavailableReason: null,
     billingBlock: null,
     canSync: true,
-    downloads: { failed: 0, firstError: null, pending: 0, status: "read" },
-    lanes: NO_LANES,
-    pendingWriteCount: 0,
-    queueReadFailed: false,
-    uploadingFileCount: 0,
   } as const;
-  expect(listSyncStatusActions(quiet)).toEqual(["sync-now"]);
-  expect(listSyncStatusActions({ ...quiet, canSync: false })).toEqual([]);
+  expect(listSyncStatusActions(quiet)).toEqual([
+    "sync-now",
+    "outgoing",
+    "downloads",
+    "sync-lanes",
+  ]);
+  expect(listSyncStatusActions({ ...quiet, canSync: false })).toEqual([
+    "outgoing",
+    "downloads",
+    "sync-lanes",
+  ]);
   expect(
     listSyncStatusActions({
       ...quiet,
-      downloads: { failed: 1, firstError: "x", pending: 4, status: "read" },
-      lanes: { failed: 1, firstError: "x", running: 0 },
-      pendingWriteCount: 2,
       recoveryTotalCount: 1,
       twoFactorRequiredCount: 1,
-      uploadingFileCount: 1,
     }),
   ).toEqual([
     "sync-now",
@@ -316,8 +307,76 @@ test("the popover offers Sync now and a view for each line that needs one", () =
     listSyncStatusActions({
       ...quiet,
       billingBlock: "active",
-      downloads: { message: "Storage unavailable", status: "unreadable" },
-      queueReadFailed: true,
     }),
-  ).toEqual(["billing", "outgoing", "downloads"]);
+  ).toEqual(["billing", "outgoing", "downloads", "sync-lanes"]);
+});
+
+test("the popover header never says All changes synced while downloads, uploads, or lanes are active", () => {
+  type TitleInput = Parameters<typeof describeSyncStatusPopoverTitle>[0];
+  const base: TitleInput = {
+    canSync: true,
+    downloads: { failed: 0, firstError: null, pending: 0, status: "read" },
+    lanes: NO_LANES,
+    online: true,
+    pausedOrganizationCount: 0,
+    status: "synced",
+    title: "All changes synced",
+    unavailableReason: null,
+    uploadingFileCount: 0,
+  };
+  const cases: ReadonlyArray<readonly [Partial<TitleInput>, string]> = [
+    [{}, "All changes synced"],
+    [
+      {
+        downloads: { failed: 0, firstError: null, pending: 12, status: "read" },
+      },
+      "Downloading updates…",
+    ],
+    [
+      {
+        canSync: false,
+        downloads: { failed: 0, firstError: null, pending: 4, status: "read" },
+        online: false,
+        title: "All changes synced (offline)",
+      },
+      "Downloads waiting (offline)",
+    ],
+    [
+      {
+        downloads: { failed: 0, firstError: null, pending: 4, status: "read" },
+        pausedOrganizationCount: 1,
+        title: "All changes synced (sync is paused for an organization)",
+      },
+      "Downloads waiting (sync is paused for an organization)",
+    ],
+    [
+      {
+        downloads: { failed: 2, firstError: "503", pending: 4, status: "read" },
+      },
+      "2 downloads failed",
+    ],
+    [
+      {
+        downloads: { message: "Storage unavailable", status: "unreadable" },
+      },
+      "Unable to check downloads",
+    ],
+    [{ lanes: { ...NO_LANES, running: 1 } }, "Syncing updates…"],
+    [{ uploadingFileCount: 2 }, "Uploading files…"],
+    // Higher-priority statuses keep their own titles.
+    [
+      {
+        downloads: { failed: 0, firstError: null, pending: 12, status: "read" },
+        status: "pending",
+        title: "Syncing 2 changes…",
+      },
+      "Syncing 2 changes…",
+    ],
+  ];
+
+  for (const [overrides, expected] of cases) {
+    expect(describeSyncStatusPopoverTitle({ ...base, ...overrides })).toBe(
+      expected,
+    );
+  }
 });

@@ -7,6 +7,7 @@ import {
 import type { DownloadQueueSummary } from "./syncActivityModel";
 import {
   describeSyncStatusDetails,
+  describeSyncStatusPopoverTitle,
   listSyncStatusActions,
   type SyncStatusActionId,
 } from "./syncStatusPopoverModel";
@@ -61,6 +62,7 @@ export function SyncStatusPopoverBody({
   onClose,
   onOpenView,
   onSyncNow,
+  online = canSync,
   sync,
   uploadingFileCount,
 }: {
@@ -70,6 +72,8 @@ export function SyncStatusPopoverBody({
   onClose: () => void;
   onOpenView: (request: SyncStatusViewRequest) => void;
   onSyncNow: () => void;
+  /** Whether the runtime currently reports network connectivity. */
+  online?: boolean | undefined;
   sync: SyncStatusResult;
   uploadingFileCount: number;
 }) {
@@ -80,14 +84,9 @@ export function SyncStatusPopoverBody({
       listSyncStatusActions({
         billingBlock: sync.billingBlock,
         canSync,
-        downloads,
-        lanes: sync.lanes,
-        pendingWriteCount: sync.pendingWriteCount,
-        queueReadFailed: sync.queueReadFailed,
         recoveryTotalCount,
         twoFactorRequiredCount: sync.twoFactorRequiredCount,
         unavailableReason: sync.unavailableReason,
-        uploadingFileCount,
       }).map(
         (id): SyncStatusPopoverAction => ({
           id,
@@ -101,15 +100,26 @@ export function SyncStatusPopoverBody({
       ),
     [
       canSync,
-      downloads,
       onClose,
       onOpenView,
       onSyncNow,
       recoveryTotalCount,
-      sync,
-      uploadingFileCount,
+      sync.billingBlock,
+      sync.twoFactorRequiredCount,
+      sync.unavailableReason,
     ],
   );
+  const title = describeSyncStatusPopoverTitle({
+    canSync,
+    downloads,
+    lanes: sync.lanes,
+    online,
+    pausedOrganizationCount: sync.pausedOrganizationCount,
+    status: sync.status,
+    title: sync.title,
+    unavailableReason: sync.unavailableReason,
+    uploadingFileCount,
+  });
   const details = describeSyncStatusDetails({
     blockedWriteCount: sync.blockedWriteCount,
     downloads,
@@ -124,6 +134,6 @@ export function SyncStatusPopoverBody({
     uploadingFileCount,
   });
   return (
-    <SyncStatusPopover actions={actions} details={details} title={sync.title} />
+    <SyncStatusPopover actions={actions} details={details} title={title} />
   );
 }

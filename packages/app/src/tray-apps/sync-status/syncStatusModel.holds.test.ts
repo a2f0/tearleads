@@ -283,6 +283,7 @@ test("the popover lists paused organizations whatever the status line names", ()
   ).toEqual([
     "Changes to upload: 3",
     "Downloads: none waiting",
+    "Sync tasks: idle",
     "Sync paused for 2 organizations",
   ]);
   expect(
@@ -292,7 +293,11 @@ test("the popover lists paused organizations whatever the status line names", ()
   ).toBe("Sync paused for 1 organization");
   expect(
     describeSyncStatusDetails({ ...details, pausedOrganizationCount: 0 }),
-  ).toEqual(["Changes to upload: 3", "Downloads: none waiting"]);
+  ).toEqual([
+    "Changes to upload: 3",
+    "Downloads: none waiting",
+    "Sync tasks: idle",
+  ]);
 });
 
 test("the active organization's billing block is named over another's", () => {

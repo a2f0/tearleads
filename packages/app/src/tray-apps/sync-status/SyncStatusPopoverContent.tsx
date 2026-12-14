@@ -40,6 +40,7 @@ export function SyncStatusPopoverContent({
       onClose={close}
       onOpenView={openMiniApp}
       onSyncNow={syncNow}
+      online={runtime.state.online}
       sync={sync}
       uploadingFileCount={uploadingFileCount}
     />
