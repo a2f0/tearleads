@@ -18,6 +18,7 @@ import {
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../components/shared/DestroyKeyPackageConfirmationDialog";
+import * as engineAuthActions from "../../providers/engine/engineAuthActions";
 import { IdentityManager } from "./IdentityManager";
 
 const ACTIVE_SESSION: UserSession = {
@@ -84,9 +85,14 @@ async function renderAuthenticatedIdentityManagerWithSessions(
     throw new Error("Expected Tearleads SDK to be available after render.");
   }
 
+  let currentSessions: ReadonlyArray<UserSession> = [...sessions];
+  const engineListSessionsSpy = spyOn(
+    engineAuthActions,
+    "listEngineSessions",
+  ).mockImplementation(async () => [...currentSessions]);
   const originalListSessions = tearleads.session.listSessions;
   spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null);
-  tearleads.session.listSessions = async () => [...sessions];
+  tearleads.session.listSessions = async () => [...currentSessions];
   await act(async () => {
     await tearleads.identity.setKeyPairs({
       encapsulationKeyPair: null,
@@ -125,8 +131,12 @@ async function renderAuthenticatedIdentityManagerWithSessions(
 
   return {
     restore: () => {
+      engineListSessionsSpy.mockRestore();
       tearleads.session.listSessions = originalListSessions;
       Reflect.set(globalThis, "WebSocket", originalWebSocket);
+    },
+    setSessions: (next: ReadonlyArray<UserSession>) => {
+      currentSessions = [...next];
     },
     tearleads,
     view,
@@ -439,11 +449,11 @@ test("identity manager confirms before destroying a key package", async () => {
 });
 
 test("same-identity sign-in loads the current session list again", async () => {
-  const { restore, tearleads, view } =
+  const { restore, setSessions, tearleads, view } =
     await renderAuthenticatedIdentityManagerWithSessions([ACTIVE_SESSION]);
   try {
     expect(view.getByText("203.0.113.9")).toBeTruthy();
-    tearleads.session.listSessions = async () => [REMOTE_SESSION];
+    setSessions([REMOTE_SESSION]);
     await act(async () => {
       tearleads.session.setContext({
         authToken: "test-token",

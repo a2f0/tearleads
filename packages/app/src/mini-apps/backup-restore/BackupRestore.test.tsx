@@ -345,6 +345,8 @@ test.each([undefined, "password"])(
     const restoreProgress: BackupProgress["phase"][] = [];
     await act(async () => {
       await result.current.identity.generateKey();
+    });
+    await act(async () => {
       const backup = await result.current.backup.exportLocalBackup({
         onProgress: ({ phase }) => exportProgress.push(phase),
         password,

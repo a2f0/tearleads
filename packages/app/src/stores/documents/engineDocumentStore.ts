@@ -2,6 +2,7 @@ import type {
   DocumentStore,
   DocumentsRuntime,
   EngineClient,
+  StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
 import {
@@ -43,16 +44,40 @@ const storesByClient = new WeakMap<
   Map<string, EngineDocumentStore>
 >();
 
-function createOpsContext(
+function applyOptimisticFieldsToState(
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+  kind: Exclude<StoredDocumentKind, "note">,
+  patch: Record<string, string | null>,
+): number | null {
+  if (
+    !state.snapshot.ready ||
+    !state.snapshot.canWrite ||
+    state.snapshot.documentKind !== kind
+  ) {
+    return null;
+  }
+  const seq = ++state.fieldWriteSeq;
+  const nextFields: Record<string, string> = {
+    ...(state.optimisticStructuredFields ?? state.snapshot.structuredFields),
+  };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete nextFields[key];
+    else nextFields[key] = value;
+  }
+  state.optimisticStructuredFields = nextFields;
+  state.snapshot = { ...state.snapshot, structuredFields: nextFields };
+  lifecycle.emit();
+  return seq;
+}
+
+function createApplyEditFn(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
   lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
-): EngineDocumentOpsContext {
-  const applyEdit: EngineDocumentOpsContext["applyEdit"] = async (
-    edit: EngineDocumentSessionEdit,
-    editOptions,
-  ) => {
+): EngineDocumentOpsContext["applyEdit"] {
+  return async (edit: EngineDocumentSessionEdit, editOptions) => {
     if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return false;
     const ready = await lifecycle.ensureInitialized();
     if (!ready || !state.snapshot.canWrite) return false;
@@ -71,13 +96,41 @@ function createOpsContext(
       },
     });
     if (response.kind !== "documentSessionSnapshot") return false;
+    editOptions?.onBeforeApplySnapshot?.();
     lifecycle.applySessionSnapshot(response.snapshot);
     return true;
   };
+}
 
+function createOpsContext(
+  client: EngineClient,
+  localId: string,
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+): EngineDocumentOpsContext {
   return {
-    applyEdit,
+    applyEdit: createApplyEditFn(client, localId, state, lifecycle),
     applySessionSnapshot: lifecycle.applySessionSnapshot,
+    beginOptimisticFields: (kind, patch) =>
+      applyOptimisticFieldsToState(state, lifecycle, kind, patch),
+    beginOptimisticText(value) {
+      if (!state.snapshot.ready || !state.snapshot.canWrite) return null;
+      const seq = ++state.textWriteSeq;
+      state.optimisticText = value;
+      state.snapshot = { ...state.snapshot, text: value };
+      lifecycle.emit();
+      return seq;
+    },
+    clearOptimisticFields(seq) {
+      if (state.fieldWriteSeq === seq) {
+        state.optimisticStructuredFields = null;
+      }
+    },
+    clearOptimisticText(seq) {
+      if (state.textWriteSeq === seq) {
+        state.optimisticText = null;
+      }
+    },
     client,
     ensureInitialized: lifecycle.ensureInitialized,
     getContainerId: () => state.config.containerId,
@@ -86,6 +139,8 @@ function createOpsContext(
     getStatusBySlot: () => state.statusBySlot,
     getStorageKeysBySlot: () => state.storageKeysBySlot,
     getUserId: () => state.runtime.auth.userId,
+    isDeferredBirth: () => state.config.deferInitialUpdate,
+    isLatestOptimisticText: (seq) => state.textWriteSeq === seq,
     localId,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {

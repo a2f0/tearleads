@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo } from "react";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import {
   useOptionalTearleads,
@@ -25,6 +26,7 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
   const hostConfig = useOptionalAppHostConfig();
   const sdk = useOptionalTearleads();
   const runtime = useOptionalTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const apiBaseUrl = hostConfig?.apiBaseUrl ?? null;
   const identityLinkWebUrl = hostConfig?.identityLinkWebUrl;
   const domainScope = sdk?.domainScope ?? null;
@@ -46,6 +48,7 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
       createLinkFor: (userId: string) =>
         createIdentityLinkForUser({
           apiBaseUrl,
+          engineClient,
           identityLinkWebUrl,
           sdk,
           userId,
@@ -63,6 +66,7 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
     apiBaseUrl,
     authUserId,
     domainScope,
+    engineClient,
     explicit,
     hasRuntime,
     identityLinkWebUrl,

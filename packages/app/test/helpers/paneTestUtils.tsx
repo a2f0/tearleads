@@ -26,7 +26,15 @@ import {
   AppTestRuntimeScopeProbe,
   waitForAppTestRuntimeToSettle,
 } from "./appRuntimeIdle";
+import { clearInMemoryTestEngineVaults } from "./inMemoryEngineClientFactory";
 import { listProxiedApiRequests, resetMockServer } from "./msw/server";
+import {
+  flattenPaneStatusText,
+  getAllPaneStatusTexts,
+  getPanePublicKey,
+  getPaneStatusText,
+  publicKeyStatusPattern,
+} from "./paneStatusTestUtils";
 import { createTestHostConfig } from "./paneTestHostConfig";
 import { renderEmptyDesktop } from "./renderEmptyDesktop";
 import { showExplorerSidebar } from "./showExplorerSidebar";
@@ -42,6 +50,7 @@ export async function cleanupPaneTestEnvironment(): Promise<void> {
   // macrotask here so the sync coordinator pump is force-stopped and dropped
   // before the next test — no spinning pump can bleed across tests.
   await new Promise((resolve) => setTimeout(resolve, 0));
+  clearInMemoryTestEngineVaults();
   globalThis.localStorage.clear();
   await resetMockServer();
 }
@@ -95,11 +104,15 @@ export function createDelayedLoadLocalKeyringFactory(
 
 export function renderPane({
   children,
+  engineRuntimeMode,
   hostConfig = createTestHostConfig(),
   legalTermsAgreement,
   pinSystemMonitor = true,
 }: {
   readonly children?: ReactNode;
+  readonly engineRuntimeMode?: ComponentProps<
+    typeof PaneProvider
+  >["engineRuntimeMode"];
   readonly hostConfig?: AppHostConfig | undefined;
   readonly legalTermsAgreement?: ComponentProps<
     typeof AppLayoutTestProviders
@@ -114,7 +127,10 @@ export function renderPane({
     <AppLayoutTestProviders legalTermsAgreement={legalTermsAgreement}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
-          <PaneProvider hostConfig={hostConfig}>
+          <PaneProvider
+            engineRuntimeMode={engineRuntimeMode}
+            hostConfig={hostConfig}
+          >
             <AppTestRuntimeScopeProbe />
             {children}
             <Pane className="pane" />
@@ -404,61 +420,13 @@ export async function waitForPaneRuntimeToSettle(
   ).toBe(true);
 }
 
-const publicKeyStatusPattern = /publicKey:\s*([0-9a-f]+)/u;
-
 export { waitForPersistedPaneLocalIdentity } from "./localIdentityPersistenceTestUtils";
-
-const STATUS_LABEL_KEYS: Record<string, string> = {
-  Events: "events",
-  ID: "id",
-  Network: "network",
-  "Peer User ID": "peerUserId",
-  "Public Key": "publicKey",
-  "SQLite Worker": "sqlite worker",
-  Session: "session",
-  "User ID": "userId",
-  "Web Socket": "webSocket",
+export {
+  flattenPaneStatusText,
+  getAllPaneStatusTexts,
+  getPanePublicKey,
+  getPaneStatusText,
 };
-
-function getStatusLabelKey(label: string): string {
-  return STATUS_LABEL_KEYS[label] ?? label;
-}
-
-// Flatten the rendered status table back to stable assertion keys.
-export function flattenPaneStatusText(paneContent: Element): string {
-  const rows = paneContent.querySelectorAll(".mini-app-info-table tr");
-  if (rows.length === 0) {
-    return paneContent.textContent ?? "";
-  }
-  return Array.from(rows)
-    .map((row) => {
-      const label = row.querySelector("th")?.textContent?.trim() ?? "";
-      const value = row.querySelector("td")?.textContent?.trim() ?? "";
-      return `${getStatusLabelKey(label)}: ${value}`;
-    })
-    .join("\n");
-}
-
-export function getPaneStatusText(view: ReturnType<typeof renderPane>): string {
-  const paneContent =
-    view.container.querySelector(".pane-content") ??
-    view.baseElement.querySelector(".pane-content");
-  return paneContent ? flattenPaneStatusText(paneContent) : "";
-}
-
-export function getAllPaneStatusTexts(
-  view: ReturnType<typeof renderPane>,
-): string[] {
-  return Array.from(view.baseElement.querySelectorAll(".pane-content")).map(
-    flattenPaneStatusText,
-  );
-}
-
-export function getPanePublicKey(view: ReturnType<typeof renderPane>): string {
-  const match = publicKeyStatusPattern.exec(getPaneStatusText(view));
-  invariant(match?.[1], "Expected pane public key.");
-  return match[1];
-}
 
 export async function generateIdentityAndWaitForDb(
   view: ReturnType<typeof renderPane>,

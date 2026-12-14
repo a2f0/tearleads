@@ -1,10 +1,24 @@
-import type {
-  DocumentHistory,
-  DocumentHistoryVerification,
+import {
+  type CreditedHistoryUpdate,
+  type DocumentHistory,
+  type DocumentHistoryVerification,
+  DocumentRawHistoryUnavailableError,
+  type EngineClient,
+  type Tearleads,
+  verifyDocumentHistorySnapshots,
 } from "@tearleads/client-sdk";
+import { base64ToBytes } from "@tearleads/encoding";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
+import { runEngineRemoteContainerMutation } from "../../providers/engine/engineContainerRemoteWorkflow";
 import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
+import {
+  EngineRemoteWorkflowError,
+  isPlainRecord,
+  readRecordField,
+} from "../../providers/engine/engineRemoteWorkflow";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
@@ -18,6 +32,164 @@ export interface DocumentHistoryVerificationControls {
   readonly state: DocumentHistoryVerificationState;
   /** Check the capture against the signed uploads the server holds. */
   readonly verify: () => void;
+}
+
+function parseCreditedHistoryUpdates(
+  value: unknown,
+): ReadonlyArray<CreditedHistoryUpdate> {
+  if (!Array.isArray(value)) return [];
+  const credited: CreditedHistoryUpdate[] = [];
+  for (const item of value) {
+    if (!isPlainRecord(item)) continue;
+    const createdAt = readRecordField(item, "createdAt");
+    const partialEndVersionVector = readRecordField(
+      item,
+      "partialEndVersionVector",
+    );
+    const partialStartVersionVector = readRecordField(
+      item,
+      "partialStartVersionVector",
+    );
+    const signedAt = readRecordField(item, "signedAt");
+    const updateId = readRecordField(item, "updateId");
+    const writerKeyFingerprint = readRecordField(item, "writerKeyFingerprint");
+    const writerUserId = readRecordField(item, "writerUserId");
+    if (
+      typeof createdAt === "string" &&
+      typeof partialEndVersionVector === "string" &&
+      typeof partialStartVersionVector === "string" &&
+      typeof signedAt === "string" &&
+      typeof updateId === "string" &&
+      typeof writerKeyFingerprint === "string" &&
+      typeof writerUserId === "string"
+    ) {
+      credited.push({
+        createdAt,
+        partialEndVersionVector,
+        partialStartVersionVector,
+        signedAt,
+        updateId,
+        writerKeyFingerprint,
+        writerUserId,
+      });
+    }
+  }
+  return credited;
+}
+
+function mapEngineVerifyErrorToUnavailable(
+  error: unknown,
+  signal: AbortSignal,
+): DocumentHistoryVerification | null {
+  if (signal.aborted) {
+    return { reason: "interrupted", status: "unavailable" };
+  }
+  if (!(error instanceof EngineRemoteWorkflowError)) {
+    return null;
+  }
+  if (error.status === 401 || error.status === 403 || error.status === 404) {
+    return { reason: "rejected", status: "unavailable" };
+  }
+  const code = error.errorCode?.toLowerCase() ?? "";
+  const message = error.message.toLowerCase();
+  if (
+    code.includes("aborted") ||
+    message.includes("aborted") ||
+    message.includes("session user changed")
+  ) {
+    return { reason: "interrupted", status: "unavailable" };
+  }
+  if (
+    code.includes("key") ||
+    message.includes("content key") ||
+    message.includes("dek") ||
+    message.includes("epoch")
+  ) {
+    return {
+      contentKeyEpoch: 0,
+      error: new DocumentRawHistoryUnavailableError(0, error),
+      reason: "epoch_key_unreachable",
+      status: "unavailable",
+    };
+  }
+  if (
+    code.includes("network") ||
+    code.includes("offline") ||
+    message.includes("network") ||
+    message.includes("fetch")
+  ) {
+    return { reason: "offline", status: "unavailable" };
+  }
+  return { reason: "unsettled", status: "unavailable" };
+}
+
+async function verifyHistoryViaEngine(input: {
+  readonly apiBaseUrl: string | undefined;
+  readonly engineClient: EngineClient;
+  readonly localId: string;
+  readonly signal: AbortSignal;
+  readonly tearleads: Tearleads;
+}): Promise<DocumentHistoryVerification> {
+  const { apiBaseUrl, engineClient, localId, signal, tearleads } = input;
+  const summary = await loadEngineDocumentSummary(engineClient, localId);
+  if (!summary?.documentId) {
+    return { reason: "not_synced", status: "unavailable" };
+  }
+  if (!tearleads.network.online) {
+    return { reason: "offline", status: "unavailable" };
+  }
+  if (signal.aborted) {
+    return { reason: "interrupted", status: "unavailable" };
+  }
+  try {
+    await ensureAuthenticatedEngineSyncSession(
+      engineClient,
+      apiBaseUrl,
+      tearleads,
+    );
+    const data = await runEngineRemoteContainerMutation(
+      engineClient,
+      {
+        documentId: summary.documentId,
+        localId,
+        operation: "verifyDocumentHistory",
+      },
+      { signal },
+    );
+    if (signal.aborted) {
+      return { reason: "interrupted", status: "unavailable" };
+    }
+    const localSnapshotBase64 = readRecordField(data, "localSnapshotBase64");
+    const signedSnapshotBase64 = readRecordField(data, "signedSnapshotBase64");
+    const servedUpdateCount = readRecordField(data, "servedUpdateCount");
+    const voidUpdateCount = readRecordField(data, "voidUpdateCount");
+    if (
+      typeof localSnapshotBase64 !== "string" ||
+      typeof signedSnapshotBase64 !== "string" ||
+      typeof servedUpdateCount !== "number" ||
+      typeof voidUpdateCount !== "number"
+    ) {
+      return { reason: "unsettled", status: "unavailable" };
+    }
+    return verifyDocumentHistorySnapshots({
+      credited: parseCreditedHistoryUpdates(readRecordField(data, "credited")),
+      documentProjectors: tearleads.runtime.input().infra.documentProjectors,
+      localSnapshot:
+        localSnapshotBase64.length > 0
+          ? base64ToBytes(localSnapshotBase64)
+          : new Uint8Array(),
+      servedUpdateCount,
+      signedSnapshot:
+        signedSnapshotBase64.length > 0
+          ? base64ToBytes(signedSnapshotBase64)
+          : new Uint8Array(),
+      voidUpdateCount,
+    });
+  } catch (error: unknown) {
+    const mapped = mapEngineVerifyErrorToUnavailable(error, signal);
+    if (mapped) return mapped;
+    throw error;
+  }
 }
 
 /**
@@ -83,6 +255,7 @@ export function useDocumentHistoryVerification(
   const tearleads = useTearleads();
   const { documents } = tearleads;
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { beginRun, send, state } = useVerificationMachine();
 
   useEffect(
@@ -101,32 +274,13 @@ export function useDocumentHistoryVerification(
     const started = (): Promise<DocumentHistoryVerification | null> => {
       try {
         if (engineClient) {
-          return (async (): Promise<DocumentHistoryVerification | null> => {
-            const summary = await loadEngineDocumentSummary(
-              engineClient,
-              localId,
-            );
-            if (!summary?.documentId) {
-              return { reason: "not_synced", status: "unavailable" };
-            }
-            if (!tearleads.network.online) {
-              return { reason: "offline", status: "unavailable" };
-            }
-            // Raw signed-history rebuild still runs through legacy SQLite
-            // `documents.verifyHistory` (which itself returns null unless the
-            // raw SDK database is open). Check `tearleads.runtime.input()`
-            // rather than the overlaid engine status so dual-mode runs verify
-            // normally while engine-only mode fails closed as `unsettled`
-            // until Rust exposes a standalone verification workflow.
-            if (tearleads.runtime.input().infra.dbStatus === "ready") {
-              return documents.verifyHistory(localId, {
-                onProgress: (progress) =>
-                  send({ progress, run, type: "progressed" }),
-                signal,
-              });
-            }
-            return { reason: "unsettled", status: "unavailable" };
-          })();
+          return verifyHistoryViaEngine({
+            apiBaseUrl,
+            engineClient,
+            localId,
+            signal,
+            tearleads,
+          });
         }
         return documents.verifyHistory(localId, {
           onProgress: (progress) => send({ progress, run, type: "progressed" }),
@@ -141,7 +295,16 @@ export function useDocumentHistoryVerification(
       (error: unknown) =>
         send({ message: unknownErrorMessage(error), run, type: "failed" }),
     );
-  }, [beginRun, capture, documents, engineClient, localId, send, tearleads]);
+  }, [
+    apiBaseUrl,
+    beginRun,
+    capture,
+    documents,
+    engineClient,
+    localId,
+    send,
+    tearleads,
+  ]);
 
   return { state, verify };
 }

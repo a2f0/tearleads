@@ -64,6 +64,7 @@ export async function renderPairDeviceInRuntime(
   const view = render(
     <SystemTrayProvider definition={definition} storageKey="test.pair.tray">
       <IdentityManagerTestRuntime
+        engineRuntimeMode="legacy"
         hostConfig={createIdentityManagerHostConfig({
           browserManagedKeyring: options.browserManagedKeyring ?? false,
         })}

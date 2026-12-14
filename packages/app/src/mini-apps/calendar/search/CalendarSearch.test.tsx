@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   addDaysIso,
   addMonthsAnchoredIso,
@@ -27,6 +27,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
+import * as engineCalendarSearch from "../../../providers/engine/engineCalendarSearch";
 import { formatCalendarHeading } from "../model/calendarViewModel";
 
 afterEach(async () => {
@@ -175,7 +176,7 @@ test(
     const today = localTodayIso();
     const futureDate = addMonthsAnchoredIso(today, 3);
     const pastDate = addDaysIso(today, -10);
-    const { view, sdk } = renderLifecyclePane(
+    const { sdk, view } = renderLifecyclePane(
       createTestHostConfig({ localIdentityNamespace: "calendar-search-e2e" }),
     );
     await generateIdentityAndWaitForDb(view);
@@ -370,7 +371,7 @@ test(
   "Calendar search ignores stale out-of-order responses from earlier queries",
   async () => {
     const today = localTodayIso();
-    const { view, sdk } = renderLifecyclePane(
+    const { view } = renderLifecyclePane(
       createTestHostConfig({
         localIdentityNamespace: "calendar-search-stale-responses",
       }),
@@ -384,13 +385,15 @@ test(
       readonly query: string;
       readonly resolve: (result: SearchCalendarItemsResult) => void;
     }> = [];
-    const originalSearch = sdk().containerContents.searchCalendarItems.bind(
-      sdk().containerContents,
+    const searchSpy = spyOn(
+      engineCalendarSearch,
+      "searchEngineCalendarItems",
+    ).mockImplementation(
+      (_client, input) =>
+        new Promise<SearchCalendarItemsResult>((resolve) => {
+          pendingResolvers.push({ query: input.query, resolve });
+        }),
     );
-    sdk().containerContents.searchCalendarItems = (input) =>
-      new Promise<SearchCalendarItemsResult>((resolve) => {
-        pendingResolvers.push({ query: input.query, resolve });
-      });
 
     try {
       const searchInput = cal.getByRole<HTMLInputElement>("searchbox", {
@@ -477,7 +480,7 @@ test(
       expect(listResultButtonTexts(resultsRegion)[0]).toContain("Beta Launch");
       expect(within(resultsRegion).queryByText("Alpha Stale")).toBeNull();
     } finally {
-      sdk().containerContents.searchCalendarItems = originalSearch;
+      searchSpy.mockRestore();
     }
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

@@ -8,6 +8,7 @@ import {
 } from "@tearleads/client-sdk/sqlite";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
 import type { AppHostConfig } from "../../src/host/AppHostConfig";
+import { createInMemoryEngineClientFactory } from "./inMemoryEngineClientFactory";
 import { resolveTestHostProfile } from "./manualIdentityProfile";
 import { MockMessageChannel, MockWorker } from "./mockWorker";
 import { wsUrl } from "./msw/server";
@@ -38,9 +39,17 @@ export function createTestHostConfig(
     options.createLocalKeyring === null
       ? undefined
       : (options.createLocalKeyring ?? createSharedMemoryLocalKeyringFactory());
+  const resolvedProfile = resolveTestHostProfile(options);
+  const engineFactory = createInMemoryEngineClientFactory({
+    allowLocalSeeding: resolvedProfile.features.manualSeeding,
+    namespace: options.localIdentityNamespace,
+    wsUrl,
+  });
   return createHostConfigForTest({
+    allowLocalSeeding: resolvedProfile.features.manualSeeding,
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
+    createEngineClient: engineFactory.createEngineClient,
     createLocalKeyring,
     diagnostics: options.diagnostics,
     createSQLiteRuntime: () =>
@@ -50,11 +59,16 @@ export function createTestHostConfig(
           : {}),
         workerConstructor: options.workerConstructor ?? MockWorker,
       }),
+    deleteEngineDatabase: engineFactory.deleteEngineDatabase,
     disableLocalIdentityPersistence:
       options.localIdentityNamespace === undefined,
     localIdentityNamespace: options.localIdentityNamespace,
-    profile: resolveTestHostProfile(options),
+    profile: resolvedProfile,
     reuseDatabaseWorker: options.reuseDatabaseWorker,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
     wsUrl,
   });
 }

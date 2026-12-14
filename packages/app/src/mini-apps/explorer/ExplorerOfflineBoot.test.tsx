@@ -108,6 +108,10 @@ test(
         diagnostics: bootFailureDiagnostics.diagnostics,
         localIdentityNamespace: OFFLINE_NAMESPACE,
         workerConstructor: FailingInitMockWorker,
+      }).withOverrides({
+        createEngineClient: async () => {
+          throw new Error("simulated offline boot failure");
+        },
       }),
     });
 

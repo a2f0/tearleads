@@ -4,6 +4,7 @@ import {
   saveSystemMonitorMode,
   systemMonitorModeStorageKey,
 } from "../../src/mini-apps/system-monitor/systemMonitorMode";
+import { createInMemoryEngineClientFactory } from "./inMemoryEngineClientFactory";
 import { resolveTestHostProfile } from "./manualIdentityProfile";
 import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
@@ -21,7 +22,11 @@ export function pinWindowedSystemMonitors() {
 type TestAppHostConfigOptions = Partial<
   Pick<
     AppHostConfigOptions,
-    "createSQLiteRuntime" | "navigationMode" | "profile"
+    | "createEngineClient"
+    | "createSQLiteRuntime"
+    | "deleteEngineDatabase"
+    | "navigationMode"
+    | "profile"
   >
 > & {
   // Keep the profile's identity autopilot on. Defaults to off so these smoke
@@ -34,16 +39,31 @@ export function createTestAppHostConfig({
   profile,
   ...options
 }: TestAppHostConfigOptions = {}) {
+  const resolvedProfile = resolveTestHostProfile({
+    autoProvisionIdentity,
+    profile,
+  });
+  const engineFactory = createInMemoryEngineClientFactory({
+    allowLocalSeeding: resolvedProfile.features.manualSeeding,
+    wsUrl: "ws://localhost:3002",
+  });
   return createHostConfigForTest({
+    allowLocalSeeding: resolvedProfile.features.manualSeeding,
     apiBaseUrl: "http://localhost:3001",
+    createEngineClient: engineFactory.createEngineClient,
     createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
     createSQLiteRuntime: () =>
       createSQLiteRuntime({
         workerConstructor: MockWorker,
       }),
-    profile: resolveTestHostProfile({ autoProvisionIdentity, profile }),
+    deleteEngineDatabase: engineFactory.deleteEngineDatabase,
+    profile: resolvedProfile,
     // Existing full-app smoke tests exercise the windowed shell explicitly.
     navigationMode: "windowed",
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
     wsUrl: "ws://localhost:3002",
     ...options,
   });

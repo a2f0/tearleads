@@ -1,6 +1,8 @@
 import type {
   BlobByteSource,
   BlobBytes,
+  BlobInfoInput,
+  BlobInfoList,
   BlobStore,
   BlobThumbnailSize,
   EngineClient,
@@ -232,6 +234,31 @@ export function getOrCreateEngineBlobStore(client: EngineClient): BlobStore {
     blobStoresByClient.set(client, existing);
   }
   return existing;
+}
+
+export async function listEngineBlobInfo(
+  client: EngineClient,
+  input?: BlobInfoInput | undefined,
+): Promise<BlobInfoList> {
+  const trimmedQuery = input?.query?.trim();
+  const normalizedInput = input
+    ? {
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        ...(input.offset !== undefined ? { offset: input.offset } : {}),
+        ...(trimmedQuery ? { query: trimmedQuery } : {}),
+        ...(input.sort !== undefined ? { sort: input.sort } : {}),
+      }
+    : undefined;
+  const response = await client.dispatch({
+    ...(normalizedInput && Object.keys(normalizedInput).length > 0
+      ? { input: normalizedInput }
+      : {}),
+    method: "listBlobInfo",
+  });
+  if (response.kind !== "blobInfoList") {
+    return { rows: [], totalCount: 0 };
+  }
+  return response.result;
 }
 
 export function getOrCreateEngineThumbnails(

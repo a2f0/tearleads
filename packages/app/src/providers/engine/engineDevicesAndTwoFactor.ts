@@ -13,18 +13,27 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { mapDeviceDescriptorInput } from "./engineAuthSessionHelpers";
 import {
-  buildRootKeysFromIdentity,
-  mapDeviceDescriptorInput,
-} from "./engineAuthSessionHelpers";
+  extractApprovedRootIdentity,
+  parseEngineDeviceDescriptor,
+  resolveMutationActor,
+  resolveRootPublicKeys,
+} from "./engineDeviceIdentityHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
-  isPlainRecord,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
+
+export {
+  extractApprovedRootIdentity,
+  parseEngineDeviceDescriptor,
+  resolveMutationActor,
+  resolveRootPublicKeys,
+};
 
 type UserDeviceList = Awaited<ReturnType<Tearleads["devices"]["list"]>>;
 type RenameDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["rename"]>>;
@@ -33,56 +42,6 @@ type UpdateDeviceDescriptorOutcome = Awaited<
 >;
 type RemoveDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["remove"]>>;
 
-export function parseEngineDeviceDescriptor(
-  value: unknown,
-): UserDeviceDescriptor | null {
-  if (!isPlainRecord(value)) return null;
-  const platform = readRecordField(value, "platform");
-  if (
-    platform !== "android" &&
-    platform !== "cli" &&
-    platform !== "desktop" &&
-    platform !== "ios" &&
-    platform !== "web"
-  ) {
-    return null;
-  }
-  return { os: readNonEmptyString(readRecordField(value, "os")), platform };
-}
-
-export function resolveRootPublicKeys(identity: Tearleads["identity"]): {
-  readonly rootRecoveryPublicKeyBase64: string;
-  readonly rootSigningPublicKeyBase64: string;
-} | null {
-  const { encapsulationKeyPair, rootIdentity, signingKeyPair } = identity;
-  if (signingKeyPair && encapsulationKeyPair) {
-    return {
-      rootRecoveryPublicKeyBase64: bytesToBase64(
-        encapsulationKeyPair.publicKey,
-      ),
-      rootSigningPublicKeyBase64: bytesToBase64(
-        signingKeyPair.signingPublicKey,
-      ),
-    };
-  }
-  if (rootIdentity) {
-    return {
-      rootRecoveryPublicKeyBase64: bytesToBase64(
-        rootIdentity.encapsulationPublicKey,
-      ),
-      rootSigningPublicKeyBase64: bytesToBase64(rootIdentity.signingPublicKey),
-    };
-  }
-  return null;
-}
-
-export function resolveMutationActor(
-  identity: Tearleads["identity"],
-): EngineRemoteDeviceActorInput | null {
-  const rootKeys = buildRootKeysFromIdentity(identity);
-  return rootKeys ? { kind: "root", ...rootKeys } : null;
-}
-
 export async function listEngineDevices(
   client: EngineClient,
   tearleads: Tearleads,
@@ -90,21 +49,20 @@ export async function listEngineDevices(
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   // Root-backed installs unwrap with `encapsulationKeyPair.secretKey`;
-  // paired/recovered device-key-only installs unwrap with their current user
-  // encryption epoch secret key (`userEncryptionSecretKeys` is ordered
-  // newest-first by `deriveUserEncryptionSecretKeys`).
+  // paired/recovered device-key-only installs omit `unwrapSecretKeyBase64` so
+  // Rust unwraps directly with the enrolled device's ML-KEM-1024 secret key.
   const unwrapSecret =
-    tearleads.identity.encapsulationKeyPair?.secretKey ??
-    tearleads.runtime.input().crypto.userEncryptionSecretKeys?.[0] ??
-    null;
-  if (!userId || !rootPub || !unwrapSecret) {
+    tearleads.identity.encapsulationKeyPair?.secretKey ?? null;
+  if (!userId || !rootPub) {
     throw new Error("Managing devices needs a signed-in session.");
   }
   const data = await runEngineRemoteAuthWorkflow(client, {
     operation: "listDevices",
     rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
     rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-    unwrapSecretKeyBase64: bytesToBase64(unwrapSecret),
+    ...(unwrapSecret
+      ? { unwrapSecretKeyBase64: bytesToBase64(unwrapSecret) }
+      : {}),
     userId,
   });
   const devicesField = readRecordField(data, "devices");
@@ -145,16 +103,12 @@ async function runDeviceMutation<TSuccess>(
 > {
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
-  // Rust `parse_device_actor` for rename/descriptor/remove currently accepts
-  // only `"root"` or explicit `"device"` secret keys (unlike
-  // `approveDevicePairing` which accepts `{ kind: "enrolledDevice" }`). Fail
-  // closed on device-key-only installs until Rust supports `"enrolledDevice"`
-  // for device mutations too.
-  const actor = resolveMutationActor(tearleads.identity);
-  if (!userId || !rootPub || !actor) {
+  const actor: EngineRemoteDeviceActorInput = resolveMutationActor(
+    tearleads.identity,
+  ) ?? { kind: "enrolledDevice" };
+  if (!userId || !rootPub) {
     return {
-      reason:
-        "Device management mutations require root keys until enrolled-device actor support lands in the Rust engine.",
+      reason: "Managing devices requires a signed-in identity.",
       status: "unavailable",
     };
   }
@@ -274,6 +228,90 @@ export interface EngineTwoFactorSetupResult {
   readonly setupChallenge: string;
 }
 
+interface TwoFactorStatusCacheEntry {
+  authToken: string;
+  readonly listeners: Set<() => void>;
+  pending?: Promise<TwoFactorStatus> | undefined;
+  status?: TwoFactorStatus | undefined;
+}
+const twoFactorStatusCache = new WeakMap<
+  EngineClient,
+  TwoFactorStatusCacheEntry
+>();
+
+function getTwoFactorCacheEntry(
+  client: EngineClient,
+): TwoFactorStatusCacheEntry {
+  const existing = twoFactorStatusCache.get(client);
+  if (existing) return existing;
+  const created: TwoFactorStatusCacheEntry = {
+    authToken: "",
+    listeners: new Set(),
+  };
+  twoFactorStatusCache.set(client, created);
+  return created;
+}
+
+function notifyTwoFactorCache(
+  client: EngineClient,
+  nextStatus?: TwoFactorStatus,
+): void {
+  const entry = twoFactorStatusCache.get(client);
+  if (!entry) return;
+  entry.pending = undefined;
+  entry.status = nextStatus;
+  for (const listener of Array.from(entry.listeners)) listener();
+}
+
+export function readCachedEngineTwoFactorStatus(
+  client: EngineClient,
+  authToken: string,
+): TwoFactorStatus | null {
+  const entry = twoFactorStatusCache.get(client);
+  return entry && entry.authToken === authToken ? (entry.status ?? null) : null;
+}
+
+export function subscribeEngineTwoFactorStatus(
+  client: EngineClient,
+  listener: () => void,
+): () => void {
+  const entry = getTwoFactorCacheEntry(client);
+  entry.listeners.add(listener);
+  return () => {
+    entry.listeners.delete(listener);
+  };
+}
+
+export function getCachedEngineTwoFactorStatus(
+  client: EngineClient,
+  authToken: string,
+): Promise<TwoFactorStatus> {
+  const entry = getTwoFactorCacheEntry(client);
+  if (entry.authToken !== authToken) {
+    entry.authToken = authToken;
+    entry.status = undefined;
+    entry.pending = undefined;
+  }
+  if (entry.status) return Promise.resolve(entry.status);
+  if (entry.pending) return entry.pending;
+  const req = getEngineTwoFactorStatus(client).then(
+    (status) => {
+      if (entry.authToken === authToken) {
+        entry.status = status;
+        entry.pending = undefined;
+        for (const listener of Array.from(entry.listeners)) listener();
+      }
+      return status;
+    },
+    (error: unknown) => {
+      if (entry.pending === req) entry.pending = undefined;
+      throw error;
+    },
+  );
+  entry.pending = req;
+  return req;
+}
+
 export async function getEngineTwoFactorStatus(
   client: EngineClient,
 ): Promise<TwoFactorStatus> {
@@ -363,6 +401,7 @@ export async function enableEngineTwoFactor(
     if (deviceToken) {
       tearleads.session.setContext({ twoFactorDeviceToken: deviceToken });
     }
+    notifyTwoFactorCache(client);
     const recoveryCodes = readRecordField(data, "recoveryCodes");
     return Array.isArray(recoveryCodes)
       ? recoveryCodes.filter((c): c is string => typeof c === "string")
@@ -382,7 +421,9 @@ export async function disableEngineTwoFactor(
       method: answer.method,
       operation: "twoFactorDisable",
     });
-    return parseTwoFactorStatus(data);
+    const status = parseTwoFactorStatus(data);
+    notifyTwoFactorCache(client, status);
+    return status;
   } catch (error: unknown) {
     mapTwoFactorWorkflowError(error);
   }
@@ -400,6 +441,7 @@ export async function regenerateEngineTwoFactorRecoveryCodes(
       method: answer.method,
       operation: "twoFactorRegenerateRecoveryCodes",
     });
+    notifyTwoFactorCache(client);
     const recoveryCodes = readRecordField(data, "recoveryCodes");
     return Array.isArray(recoveryCodes)
       ? recoveryCodes.filter((c): c is string => typeof c === "string")

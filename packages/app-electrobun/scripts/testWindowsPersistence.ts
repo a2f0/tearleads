@@ -190,7 +190,7 @@ try {
   }
   const expectedDbFile = `${createHash("sha256").update(firstSnapshot.databaseName, "utf8").digest("hex")}.sqlite3`;
   const nativeDbs = Array.from(
-    new Bun.Glob(`**/native-sqlite/${expectedDbFile}`).scanSync({
+    new Bun.Glob(`**/native-engine/${expectedDbFile}`).scanSync({
       cwd: environment.LOCALAPPDATA,
       absolute: true,
     }),
@@ -200,7 +200,7 @@ try {
     nativeDbs.every((file) => Bun.file(file).size === 0)
   ) {
     throw new Error(
-      `Expected populated native SQLite database ${expectedDbFile} under ${environment.LOCALAPPDATA}.`,
+      `Expected populated native Rust engine database ${expectedDbFile} under ${environment.LOCALAPPDATA}.`,
     );
   }
   await runRound("reopen", launcherPath);

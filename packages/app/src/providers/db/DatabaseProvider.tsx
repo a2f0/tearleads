@@ -10,6 +10,7 @@ import {
   useOptionalEngineHost,
 } from "../engine/EngineProvider";
 import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
+import { getOrCreateEngineBlobStore } from "../engine/engineThumbnails";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
@@ -52,9 +53,17 @@ function RustEngineDatabaseProvider({
   engineHost,
 }: PropsWithChildren<{ readonly engineHost: EngineHostContextValue }>) {
   const value = useRustEngineDatabaseBridge(engineHost);
+  const blobStore = useMemo(
+    () =>
+      engineHost.client
+        ? getOrCreateEngineBlobStore(engineHost.client)
+        : undefined,
+    [engineHost.client],
+  );
   return (
     <DatabaseContext.Provider value={value}>
       <TearleadsRuntimeInfraOverlay
+        blobStore={blobStore}
         dbId={value.id}
         dbStatus={value.status === "disabled" ? "idle" : value.status}
       >

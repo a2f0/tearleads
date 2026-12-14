@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { DEFAULT_DOCUMENT_KIND, type Tearleads } from "@tearleads/client-sdk";
+import {
+  DEFAULT_DOCUMENT_KIND,
+  type EngineClient,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
@@ -59,7 +63,61 @@ async function receiveSharedDocuments(
   peer: Tearleads,
   app: "Notes" | "Contacts",
   documents: ReadonlyArray<{ id: string; title: string }>,
+  engineClients?: {
+    readonly left: EngineClient | null;
+    readonly right: EngineClient | null;
+  },
 ) {
+  if (engineClients?.left && engineClients.right) {
+    const ownerEngine = engineClients.left;
+    const peerEngine = engineClients.right;
+    const ownerDocs = await ownerEngine.dispatch({
+      method: "listAllDocuments",
+    });
+    invariant(ownerDocs.kind === "allDocuments", "Expected owner documents.");
+    for (const document of documents) {
+      const summary = ownerDocs.result.documents.find(
+        (row) => row.documentId === document.id,
+      );
+      if (!summary?.containerId) {
+        throw new Error("Expected a remotely saved document with a container.");
+      }
+      // Verify actual decrypted server content in Peer 2's independent engine.
+      await waitFor(
+        async () => {
+          const peerDocs = await peerEngine.dispatch({
+            method: "listAllDocuments",
+          });
+          invariant(
+            peerDocs.kind === "allDocuments",
+            "Expected peer documents.",
+          );
+          const peerRow = peerDocs.result.documents.find(
+            (row) => row.documentId === document.id,
+          );
+          expect(peerRow).toBeDefined();
+          invariant(peerRow, "Expected peer document row.");
+          const read = await peerEngine.dispatch({
+            localId: peerRow.localId,
+            method: "readDocument",
+          });
+          invariant(read.kind === "documentRead", "Expected peer document.");
+          const { nickname } = read.document.fields;
+          const value = app === "Notes" ? read.document.text : nickname;
+          if (value !== document.title) {
+            await peerEngine.dispatch({
+              documentId: document.id,
+              localId: peerRow.localId,
+              method: "syncRequestDocumentSync",
+            });
+          }
+          expect(value).toBe(document.title);
+        },
+        { timeout: 15_000 },
+      );
+    }
+    return;
+  }
   const summaries = await owner.documents.list();
   for (const document of documents) {
     const summary = summaries?.rows.find(
@@ -114,8 +172,14 @@ for (const app of ["Notes", "Contacts"] as const) {
     cleanup();
     globalThis.localStorage.clear();
     // Keep the API database: browser cache clearing does not delete server data.
-    const { leftPane, rightPane, leftRuntime, rightRuntime } =
-      await renderSeededDemo();
+    const {
+      leftEngineClient,
+      leftPane,
+      leftRuntime,
+      rightEngineClient,
+      rightPane,
+      rightRuntime,
+    } = await renderSeededDemo();
     await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
     const baseline = capturePostShareSyncBaseline();
     const window = await openMiniApp(leftPane, app);
@@ -154,13 +218,19 @@ for (const app of ["Notes", "Contacts"] as const) {
     const [firstId, secondId] = ids;
     invariant(firstId && secondId, "Expected two persisted documents.");
     expect(firstId).not.toBe(secondId);
-    await receiveSharedDocuments(leftRuntime, rightRuntime, app, [
-      { id: firstId, title: `${title} edited again` },
-      {
-        id: secondId,
-        title: `${title} new${app === "Contacts" ? " edited" : ""}`,
-      },
-    ]);
+    await receiveSharedDocuments(
+      leftRuntime,
+      rightRuntime,
+      app,
+      [
+        { id: firstId, title: `${title} edited again` },
+        {
+          id: secondId,
+          title: `${title} new${app === "Contacts" ? " edited" : ""}`,
+        },
+      ],
+      { left: leftEngineClient, right: rightEngineClient },
+    );
     await waitForNoPostShareSyncFailures([leftPane, rightPane], baseline);
   }, 150_000);
 }

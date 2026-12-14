@@ -5,6 +5,8 @@ import {
   subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type RuntimeSnapshot,
   useTearleads,
@@ -26,6 +28,7 @@ export function useExplorerBlobInfoLoader(input: {
 }): ExplorerBlobInfoLoader {
   const { appData, debounceMs = BLOB_INFO_REFRESH_DEBOUNCE_MS } = input;
   const { containerContents, documents } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const dbReady = appData.infra.dbStatus === "ready";
   const domainScope = appData.state.domainScope;
   const [refreshRevision, setRefreshRevision] = useState(0);
@@ -45,6 +48,27 @@ export function useExplorerBlobInfoLoader(input: {
         setRefreshRevision((current) => current + 1);
       }, debounceMs);
     };
+
+    if (engineClient) {
+      const unsubExplorer = engineClient.subscribe("explorer", scheduleRefresh);
+      const unsubSession = engineClient.subscribe(
+        "document-session",
+        scheduleRefresh,
+      );
+      const unsubQueues = engineClient.subscribe(
+        "sync-queues",
+        scheduleRefresh,
+      );
+      return () => {
+        unsubExplorer();
+        unsubSession();
+        unsubQueues();
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+      };
+    }
 
     // Persisted document writes and sync-coordinator settlements cover local
     // edits, uploads, and remote hydration. Local document deletions emit an
@@ -70,14 +94,22 @@ export function useExplorerBlobInfoLoader(input: {
         timerRef.current = null;
       }
     };
-  }, [dbReady, debounceMs, documents, domainScope]);
+  }, [dbReady, debounceMs, documents, domainScope, engineClient]);
 
   // Rotate callback identity only when the database, domain scope, or debounced
   // document/sync refresh revision changes so mounted blob views refresh on
   // real persistence/sync changes without thrashing on unrelated WS events.
   return useCallback(
     (query?: BlobInfoInput | undefined) =>
-      containerContents.listBlobInfo(query),
-    [appData.infra, containerContents, domainScope, refreshRevision],
+      engineClient
+        ? listEngineBlobInfo(engineClient, query)
+        : containerContents.listBlobInfo(query),
+    [
+      appData.infra,
+      containerContents,
+      domainScope,
+      engineClient,
+      refreshRevision,
+    ],
   );
 }

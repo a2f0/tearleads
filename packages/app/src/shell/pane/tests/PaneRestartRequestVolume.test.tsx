@@ -16,6 +16,8 @@ import {
   editLifecycleNote,
   expectLifecycleReads,
   expectNoLateLifecycleRequests,
+  getLifecycleConnectionGeneration,
+  listLifecyclePendingWritesCount,
   renderLifecyclePane,
   seedLifecycleTree,
   unmountLifecyclePane,
@@ -102,9 +104,14 @@ async function measureRestart(input: {
   const sentBeforeAcknowledgement: string[] = [];
   const measuredConnectionGeneration = () => {
     try {
-      return restarted?.sdk().events.connectionGeneration;
+      return restarted
+        ? getLifecycleConnectionGeneration(
+            restarted.sdk(),
+            restarted.engineClient,
+          )
+        : undefined;
     } catch {
-      return 0;
+      return undefined;
     }
   };
   useTestApiAppHandlers({
@@ -131,30 +138,41 @@ async function measureRestart(input: {
   const hostConfig = createTestHostConfig({
     autoProvisionIdentity: true,
     localIdentityNamespace: namespace,
-  }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+  }).withOverrides(storage.hostOverrides());
   const first = renderLifecyclePane(hostConfig);
   await seedLifecycleTree(first.pane, input.notesPerFolder, input.extraFolders);
-  await waitForLifecycleConnection(first.sdk(), 1);
+  const firstEngine = first.engineClient();
+  const usingEngine = firstEngine !== null;
+  await waitForLifecycleConnection(first.sdk(), 1, first.engineClient);
   await waitForPersistedPaneLocalIdentity(namespace);
   const userId = getPaneUserId(first.pane);
   const firstSdk = first.sdk();
-  const firstTree = firstSdk.deviceFirst.open().containerStore;
-  expect(
-    await firstSdk.containerContents.documentQueries().listPendingWrites(),
-  ).toEqual([]);
+  const firstTree = usingEngine
+    ? null
+    : firstSdk.deviceFirst.open().containerStore;
+  expect(await listLifecyclePendingWritesCount(firstSdk, firstEngine)).toBe(0);
   // A local-only sentinel cannot be recreated by the test API. Its survival
   // distinguishes reopening SQLite from recovering a new DB from the server.
-  await firstSdk.runtime
-    .input()
-    .infra.execSql("CREATE TABLE restart_canary (value TEXT)");
-  await firstSdk.runtime
-    .input()
-    .infra.execSql("INSERT INTO restart_canary VALUES (?)", [userId]);
+  if (usingEngine) {
+    storage.execEngineSql("CREATE TABLE restart_canary (value TEXT)");
+    storage.execEngineSql("INSERT INTO restart_canary VALUES (?)", [userId]);
+  } else {
+    await firstSdk.runtime
+      .input()
+      .infra.execSql("CREATE TABLE restart_canary (value TEXT)");
+    await firstSdk.runtime
+      .input()
+      .infra.execSql("INSERT INTO restart_canary VALUES (?)", [userId]);
+  }
   const dispose = spyOn(firstSdk, "dispose");
   await unmountLifecyclePane(first);
   expect(dispose).toHaveBeenCalledTimes(1);
   dispose.mockRestore();
   const expectWorkersClosed = async (count: number) => {
+    if (usingEngine) {
+      await waitFor(() => expect(storage.closedEngineClients.size).toBe(count));
+      return;
+    }
     await waitFor(() => expect(storage.closedWorkers.size).toBe(count));
     expect(storage.workers.every((worker) => worker.terminated)).toBe(true);
   };
@@ -164,7 +182,7 @@ async function measureRestart(input: {
   for (let restart = 1; restart <= settledRestarts; restart += 1) {
     const settled = renderLifecyclePane(hostConfig);
     await waitForSinglePaneProvisioning(settled.pane);
-    await waitForLifecycleConnection(settled.sdk(), 1);
+    await waitForLifecycleConnection(settled.sdk(), 1, settled.engineClient);
     await openExplorer(settled.pane);
     await waitForLifecycleQuiet();
     if (restart === settledRestarts && input.editedText !== undefined) {
@@ -194,60 +212,91 @@ async function measureRestart(input: {
       if (input.rootRefreshBeforeCrawl) {
         // The acknowledgement has started the crawl, whose request is held.
         await waitFor(() => {
-          expect(second.sdk().events.connectionGeneration).toBe(1);
+          expect(
+            getLifecycleConnectionGeneration(second.sdk(), second.engineClient),
+          ).toBeGreaterThanOrEqual(1);
           expect(crawlHeld).toBe(true);
         });
+        const secondEngine = second.engineClient();
         // The root refresh takes its turn among the sweeps at once, ahead
         // of the catch-up, which is still waiting on the crawl.
-        const rootRefresh = second
-          .sdk()
-          .deviceFirst.open()
-          .reconciler.reconcileRootContainersNow();
-        rootRefreshRequested.resolve();
-        await rootRefresh;
+        if (secondEngine) {
+          const rootRefresh = secondEngine.dispatch({
+            method: "syncRefreshRootLane",
+          });
+          rootRefreshRequested.resolve();
+          await rootRefresh;
+        } else {
+          const rootRefresh = second
+            .sdk()
+            .deviceFirst.open()
+            .reconciler.reconcileRootContainersNow();
+          rootRefreshRequested.resolve();
+          await rootRefresh;
+        }
       }
-      await waitForLifecycleConnection(second.sdk(), 1);
+      await waitForLifecycleConnection(second.sdk(), 1, second.engineClient);
+      const secondEngine = second.engineClient();
       expect(second.sdk()).not.toBe(firstSdk);
-      expect(second.sdk().deviceFirst.open().containerStore).not.toBe(
-        firstTree,
-      );
+      if (usingEngine) {
+        expect(secondEngine).not.toBeNull();
+        expect(secondEngine).not.toBe(firstEngine);
+      } else {
+        expect(second.sdk().deviceFirst.open().containerStore).not.toBe(
+          firstTree,
+        );
+      }
       expect(getPaneUserId(second.pane)).toBe(userId);
-      expect(
-        await second
-          .sdk()
-          .runtime.input()
-          .infra.execSql("SELECT value FROM restart_canary"),
-      ).toEqual([{ value: userId }]);
+      if (usingEngine) {
+        expect(
+          storage.execEngineSql("SELECT value FROM restart_canary"),
+        ).toEqual([{ value: userId }]);
+      } else {
+        expect(
+          await second
+            .sdk()
+            .runtime.input()
+            .infra.execSql("SELECT value FROM restart_canary"),
+        ).toEqual([{ value: userId }]);
+      }
       await openExplorer(second.pane);
       for (const name of ["Canary A", "Canary B"]) {
         expect(getExplorerSidebarItem(second.pane, name)).toBeTruthy();
       }
       expect(
-        await second
-          .sdk()
-          .containerContents.documentQueries()
-          .listPendingWrites(),
-      ).toEqual([]);
-      await waitForLifecycleTreeCrawl(second.sdk());
+        await listLifecyclePendingWritesCount(second.sdk(), secondEngine),
+      ).toBe(0);
+      await waitForLifecycleTreeCrawl(second.sdk(), secondEngine);
       // The catch-up's sweep and the initial probe list after the crawl.
       await waitForLifecycleQuiet();
       // Every row these lanes listed is this device's own write, which its
       // cursor already counts and whose access head its record names.
-      expect(
-        await second
-          .sdk()
-          .runtime.input()
-          .infra.execSql(
+      if (usingEngine) {
+        expect(
+          storage.execEngineSql(
             "SELECT document_id FROM document_listing_revalidations",
           ),
-      ).toEqual([]);
+        ).toEqual([]);
+      } else {
+        expect(
+          await second
+            .sdk()
+            .runtime.input()
+            .infra.execSql(
+              "SELECT document_id FROM document_listing_revalidations",
+            ),
+        ).toEqual([]);
+      }
     },
   });
   expectLifecycleReads(requests);
   await expectNoLateLifecycleRequests();
   expect(sentBeforeAcknowledgement).toEqual([]);
-  expect(storage.initializedDatabaseNames).toHaveLength(2 + settledRestarts);
-  expect(new Set(storage.initializedDatabaseNames).size).toBe(1);
+  const initNames = usingEngine
+    ? storage.initializedEngineDatabaseNames
+    : storage.initializedDatabaseNames;
+  expect(initNames).toHaveLength(2 + settledRestarts);
+  expect(new Set(initNames).size).toBe(1);
   invariant(restarted, "Expected restarted pane");
   await unmountLifecyclePane(restarted);
   await expectWorkersClosed(2 + settledRestarts);

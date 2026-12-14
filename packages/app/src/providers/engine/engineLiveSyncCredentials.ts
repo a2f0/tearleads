@@ -27,6 +27,14 @@ export interface SignerMaterial {
   readonly secretKey: Uint8Array;
 }
 
+export type LiveSyncSigner =
+  | ({ readonly mode: "explicit" } & SignerMaterial)
+  | {
+      readonly deviceId: string;
+      readonly keyTag: string;
+      readonly mode: "enrolled";
+    };
+
 /**
  * Resolves `apiBaseUrl` (absolute or origin-relative) to the canonical
  * `scheme://host[:port]` origin expected by Rust engine sync and backups.
@@ -130,17 +138,15 @@ export function resolveEncryptionSecretKeys(
 export function computeCredentialsFingerprint(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
   readonly organizationId: string;
-  readonly signer: SignerMaterial | null;
+  readonly signer: SignerMaterial | LiveSyncSigner | null;
   readonly userId: string;
 }): string | null {
   const { encryptionKeys, organizationId, signer, userId } = input;
   if (!signer) return null;
-  const parts = [
-    organizationId,
-    userId,
-    signer.keyTag,
-    digestBytesForChangeDetection(signer.publicKey),
-  ];
+  const parts = [organizationId, userId, signer.keyTag];
+  if (!("mode" in signer) || signer.mode === "explicit") {
+    parts.push(digestBytesForChangeDetection(signer.publicKey));
+  }
   for (const key of encryptionKeys) {
     const pkView = key.subarray(
       ML_KEM1024_PK_OFFSET,
@@ -151,25 +157,35 @@ export function computeCredentialsFingerprint(input: {
   return parts.join("|");
 }
 
+export type ExplicitSyncInstallCredentialsPayload = Omit<
+  SyncInstallCredentialsPayload,
+  "author"
+> & {
+  readonly author: Extract<
+    SyncInstallCredentialsPayload["author"],
+    { readonly signerPublicKeyBase64: string }
+  >;
+};
+
 export async function buildSyncCredentialsPayload(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
   readonly organizationId: string;
   readonly signer: SignerMaterial;
   readonly userId: string;
+}): Promise<ExplicitSyncInstallCredentialsPayload>;
+export async function buildSyncCredentialsPayload(input: {
+  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly organizationId: string;
+  readonly signer: SignerMaterial | LiveSyncSigner;
+  readonly userId: string;
+}): Promise<SyncInstallCredentialsPayload>;
+export async function buildSyncCredentialsPayload(input: {
+  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly organizationId: string;
+  readonly signer: SignerMaterial | LiveSyncSigner;
+  readonly userId: string;
 }): Promise<SyncInstallCredentialsPayload> {
   const { encryptionKeys, organizationId, signer, userId } = input;
-  const signerPublicCopy = signer.publicKey.slice();
-  const signerSecretCopy = signer.secretKey.slice();
-  let signerPublicKeyBase64: string;
-  let signerSecretKeyBase64: string;
-  try {
-    signerPublicKeyBase64 = bytesToBase64(signerPublicCopy);
-    signerSecretKeyBase64 = bytesToBase64(signerSecretCopy);
-  } finally {
-    signerPublicCopy.fill(0);
-    signerSecretCopy.fill(0);
-  }
-
   const userSecretKeysByFingerprint: Record<string, string> = {};
   for (const secretKey of encryptionKeys) {
     const skCopy = secretKey.slice();
@@ -187,6 +203,30 @@ export async function buildSyncCredentialsPayload(input: {
   }
 
   const hasUserSecretKeys = Object.keys(userSecretKeysByFingerprint).length > 0;
+  if ("mode" in signer && signer.mode === "enrolled") {
+    return {
+      author: {
+        organizationId,
+        signerDeviceId: signer.deviceId,
+        signerUserId: userId,
+        useEnrolledDeviceSigner: true,
+      },
+      callerKeys: hasUserSecretKeys ? { userSecretKeysByFingerprint } : {},
+    };
+  }
+
+  const signerPublicCopy = signer.publicKey.slice();
+  const signerSecretCopy = signer.secretKey.slice();
+  let signerPublicKeyBase64: string;
+  let signerSecretKeyBase64: string;
+  try {
+    signerPublicKeyBase64 = bytesToBase64(signerPublicCopy);
+    signerSecretKeyBase64 = bytesToBase64(signerSecretCopy);
+  } finally {
+    signerPublicCopy.fill(0);
+    signerSecretCopy.fill(0);
+  }
+
   return {
     author: {
       organizationId,

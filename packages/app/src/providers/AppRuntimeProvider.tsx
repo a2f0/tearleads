@@ -34,9 +34,10 @@ interface AppRuntimeProviderProps extends PropsWithChildren {
    */
   autoProvisionEnabled?: boolean | undefined;
   /**
-   * Opt-in runtime engine mode. Defaults to `"legacy"` (existing
-   * `DatabaseProvider` SQLite worker) so the app never double-opens the same
-   * OPFS database file in both `worker.js` and `/engine-worker.js`.
+   * Runtime engine mode. Defaults to `"rust-engine"` (co-located Rust engine
+   * via `/engine-worker.js` or native `libtearleads_native`), keeping legacy
+   * `DatabaseProvider` disabled so the app never double-opens the same OPFS
+   * database file in both `worker.js` and `/engine-worker.js`.
    */
   engineRuntimeMode?: AppEngineRuntimeMode | undefined;
 }
@@ -44,7 +45,7 @@ interface AppRuntimeProviderProps extends PropsWithChildren {
 export function AppRuntimeProvider({
   autoProvisionEnabled = true,
   children,
-  engineRuntimeMode = "legacy",
+  engineRuntimeMode = "rust-engine",
   hostConfig,
 }: AppRuntimeProviderProps) {
   return (

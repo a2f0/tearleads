@@ -4,6 +4,7 @@ import {
   refreshEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -62,6 +63,7 @@ export function useSharedWithMe(): SharedWithMeModel {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const scopeKey = appData.state.domainScope;
   const { containerStore: tree, reconciler } =
     useOptionalDeviceFirstContainerContents();
@@ -76,9 +78,12 @@ export function useSharedWithMe(): SharedWithMeModel {
   const refreshMemberships = useCallback(
     () =>
       engineClient
-        ? refreshEngineUserOrganizations(engineClient)
+        ? refreshEngineUserOrganizations(engineClient, {
+            apiBaseUrl,
+            tearleads,
+          })
         : tearleads.organizations.memberships.refresh(),
-    [engineClient, tearleads],
+    [apiBaseUrl, engineClient, tearleads],
   );
   const {
     cancelRefresh,

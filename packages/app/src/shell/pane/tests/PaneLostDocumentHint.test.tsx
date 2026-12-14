@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
-import { waitFor, within } from "@testing-library/react";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
 import {
@@ -29,8 +29,10 @@ import {
   renderLifecyclePane,
   seedLifecycleTree,
   setLifecycleNetworkMode,
+  trackEngineLifecycle,
   unmountLifecyclePane,
   waitForLifecycleConnection,
+  waitForLifecycleDisconnect,
   waitForLifecycleQuiet,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -39,6 +41,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
@@ -48,16 +51,38 @@ const FOLDER = "Canary A";
 const NOTE = `Note in ${FOLDER}`;
 const EDITED = "Edited while away";
 
-function PeerSdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
+function PeerSdkProbe({
+  engineClients,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
   const sdk = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const side = usePaneSide();
   useEffect(() => {
     sdks.set(side, sdk);
   }, [sdks, side, sdk]);
+  useEffect(() => {
+    trackEngineLifecycle(engineClient);
+    engineClients.set(side, engineClient);
+  }, [engineClient, engineClients, side]);
   return null;
 }
 
-function remoteNoteId(sdk: Tearleads, title: string): string {
+async function remoteNoteId(
+  sdk: Tearleads,
+  title: string,
+  engineClient?: EngineClient | null,
+): Promise<string> {
+  if (engineClient) {
+    const res = await engineClient.dispatch({ method: "listAllDocuments" });
+    invariant(res.kind === "allDocuments", "Expected engine document listing.");
+    const summary = res.result.documents.find((doc) => doc.title === title);
+    invariant(summary?.documentId, `Expected a synced note titled ${title}`);
+    return summary.documentId;
+  }
   const { documentSummariesByContainerId } = sdk.deviceFirst
     .open()
     .view.getSnapshot();
@@ -82,9 +107,10 @@ async function expectEditedNote(pane: HTMLElement) {
 test("reconnect shows a note a peer edited while this session was disconnected", async () => {
   useTestApiAppHandlers();
   const sdks = new Map<PaneSide, Tearleads>();
+  const engineClients = new Map<PaneSide, EngineClient | null>();
   const view = renderDualPane({
     autoProvisionRight: false,
-    children: <PeerSdkProbe sdks={sdks} />,
+    children: <PeerSdkProbe engineClients={engineClients} sdks={sdks} />,
   });
   const observer = getPaneRoot(view, "left");
   const peer = getPaneRoot(view, "right");
@@ -97,26 +123,32 @@ test("reconnect shows a note a peer edited while this session was disconnected",
   const observerSdk = sdks.get("left");
   const peerSdk = sdks.get("right");
   invariant(observerSdk && peerSdk, "Expected both pane SDKs");
-  await waitForLifecycleConnection(observerSdk, 1);
-  await waitForLifecycleConnection(peerSdk, 1);
+  const observerEngine = engineClients.get("left") ?? null;
+  const peerEngine = engineClients.get("right") ?? null;
+  await waitForLifecycleConnection(observerSdk, 1, observerEngine);
+  await waitForLifecycleConnection(peerSdk, 1, peerEngine);
   // The observer has listed its own creates, so only the peer's edit can
   // list the note again.
   await waitForLifecycleQuiet();
 
   const noteIds = {
-    edited: remoteNoteId(observerSdk, NOTE),
-    untouched: remoteNoteId(observerSdk, "Note in Canary B"),
+    edited: await remoteNoteId(observerSdk, NOTE, observerEngine),
+    untouched: await remoteNoteId(
+      observerSdk,
+      "Note in Canary B",
+      observerEngine,
+    ),
   };
 
-  using sweep = observeReconnectSweep(observerSdk);
+  using sweep = observeReconnectSweep(observerSdk, observerEngine);
   await setLifecycleNetworkMode(observer, true);
-  await waitFor(() => expect(observerSdk.events.connected).toBe(false));
+  await waitForLifecycleDisconnect(observerSdk, observerEngine);
   await editLifecycleNote(peer, peerSdk, EDITED);
   await expectNoLateLifecycleRequests();
 
   const reconnected = listProxiedApiRequests().length;
   await setLifecycleNetworkMode(observer, false);
-  await waitForLifecycleConnection(observerSdk, 2);
+  await waitForLifecycleConnection(observerSdk, 2, observerEngine);
   await sweep.wait();
   await expectEditedNote(observer);
   // The listing that followed the acknowledgement owed the read: the note the
@@ -127,7 +159,12 @@ test("reconnect shows a note a peer edited while this session was disconnected",
   );
   expect(synced).toContain(`/documents/${noteIds.edited}/sync`);
   expect(synced).not.toContain(`/documents/${noteIds.untouched}/sync`);
-  await unmountLifecyclePane({ view, pane: observer, sdk: () => observerSdk });
+  await unmountLifecyclePane({
+    engineClient: () => observerEngine,
+    pane: observer,
+    sdk: () => observerSdk,
+    view,
+  });
   await expectNoLateLifecycleRequests();
 }, 120_000);
 
@@ -138,10 +175,10 @@ test("restart shows a note a peer edited while this session was closed", async (
   const hostConfig = createTestHostConfig({
     autoProvisionIdentity: true,
     localIdentityNamespace: namespace,
-  }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+  }).withOverrides(storage.hostOverrides());
   const first = renderLifecyclePane(hostConfig);
   await seedLifecycleTree(first.pane);
-  await waitForLifecycleConnection(first.sdk(), 1);
+  await waitForLifecycleConnection(first.sdk(), 1, first.engineClient());
   await waitForPersistedPaneLocalIdentity(namespace);
   const recoveryKey = await readPaneRecoveryKey(first.pane);
   await unmountLifecyclePane(first);
@@ -162,7 +199,7 @@ test("restart shows a note a peer edited while this session was closed", async (
 
   const restarted = renderLifecyclePane(hostConfig);
   await waitForSinglePaneProvisioning(restarted.pane);
-  await waitForLifecycleConnection(restarted.sdk(), 1);
+  await waitForLifecycleConnection(restarted.sdk(), 1, restarted.engineClient);
   await openExplorer(restarted.pane);
   await expectEditedNote(restarted.pane);
   await unmountLifecyclePane(restarted);

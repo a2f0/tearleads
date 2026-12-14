@@ -15,6 +15,7 @@ import {
   CreateOrganizationGroupWithPolicyRequestSchema,
   DeleteOrganizationGroupRequestSchema,
 } from "@tearleads/validators/request";
+import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "../../providers/engine/engineLiveSyncCredentials";
 import {
   readRecordField,
@@ -124,6 +125,7 @@ async function retryEnginePendingPolicyMutation(
     readModelRes.kind === "orgReadModel" ? readModelRes.readModel : null;
   const readModelCursor =
     readModel?.state?.cursor ?? readModel?.appliedCursor ?? undefined;
+  await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const outcome = await runEngineRemoteOrgWorkflow(client, {
     operation: "policyJournalRecover",
     ...(readModelCursor ? { readModelCursor } : {}),

@@ -10,6 +10,7 @@ import {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "../../providers/engine/engineContainerShareWorkflow";
+import { waitForHttpSlotFree } from "../../providers/engine/engineRemoteWorkflowMatch";
 import {
   type EngineContainerOpsContext,
   ensureEngineSystemContainer,
@@ -143,6 +144,40 @@ async function discardEngineBlockedCreate(
   }
 }
 
+function isContainerMutationInFlightError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return (
+    message.includes("container_create_in_flight") ||
+    message.includes("container_move_in_flight")
+  );
+}
+
+async function dispatchMoveContainerWithRetry(
+  client: EngineContainerOpsContext["client"],
+  containerId: string,
+  parentId: string,
+) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      return await client.dispatch({
+        containerId,
+        method: "moveContainer",
+        targetParentId: parentId,
+      });
+    } catch (error: unknown) {
+      if (!isContainerMutationInFlightError(error) || attempt === 19) {
+        throw error;
+      }
+      await waitForHttpSlotFree(client, undefined);
+    }
+  }
+  return client.dispatch({
+    containerId,
+    method: "moveContainer",
+    targetParentId: parentId,
+  });
+}
+
 function createEngineContainerMetadataOps(
   ctx: EngineContainerOpsContext,
 ): Pick<
@@ -165,12 +200,7 @@ function createEngineContainerMetadataOps(
       updateEngineContainerMetadata(
         ctx,
         containerId,
-        () =>
-          ctx.client.dispatch({
-            containerId,
-            method: "moveContainer",
-            targetParentId: parentId,
-          }),
+        () => dispatchMoveContainerWithRetry(ctx.client, containerId, parentId),
         "containerMoved",
         "Failed to move container in engine",
       ),
@@ -311,6 +341,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithGroup({
           accessLevel,
+          ...(ctx.getApiBaseUrl() ? { apiBaseUrl: ctx.getApiBaseUrl() } : {}),
           client: ctx.client,
           containerId,
           expectedGroupName: options.expectedGroupName,
@@ -339,9 +370,15 @@ export function createEngineContainerStoreOperations(
 > {
   const refresh: ContainerContentsStore["refresh"] = async (options) => {
     try {
-      await ctx.client.dispatch({ method: "syncNow" });
+      const confirmed = await runEngineRefreshRootLane(ctx.client, {
+        confirmRootChildListing: true,
+      }).catch(() => false);
+      if (!confirmed) {
+        await ctx.client.dispatch({ method: "syncNow" }).catch(() => undefined);
+      }
       await ctx.refreshLocalContainers();
-      return true;
+      if (!confirmed) options?.onListingUnavailable?.();
+      return confirmed;
     } catch (error) {
       ctx.logError("Failed to refresh engine container tree", error);
       options?.onListingUnavailable?.();
@@ -359,7 +396,10 @@ export function createEngineContainerStoreOperations(
       ensureEngineSystemContainer(ctx, systemSlot, name, options),
     refresh,
     async refreshRootLane(options) {
-      const orgId = ctx.getRuntime().auth.organizationId;
+      const orgId =
+        options?.includeActiveRootChildLane || options?.confirmRootChildListing
+          ? ctx.getRuntime().auth.organizationId
+          : null;
       const confirmed = await runEngineRefreshRootLane(ctx.client, {
         ...(options?.confirmRootChildListing !== undefined
           ? { confirmRootChildListing: options.confirmRootChildListing }

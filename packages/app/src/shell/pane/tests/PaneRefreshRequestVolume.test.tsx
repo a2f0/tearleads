@@ -145,7 +145,9 @@ async function measureRefresh(
 
 test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalidates everything", async () => {
   useTestApiAppHandlers();
-  const fixture = renderLifecyclePane();
+  const fixture = renderLifecyclePane(undefined, {
+    engineRuntimeMode: "legacy",
+  });
   await seedLifecycleTree(fixture.pane);
   const sdk = fixture.sdk();
   await waitForLifecycleConnection(sdk, 1);
@@ -240,6 +242,7 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
   const view = renderDualPane({
     autoProvisionRight: false,
     children: <PeerSdkProbe sdks={sdks} />,
+    engineRuntimeMode: "legacy",
   });
   const observer = getPaneRoot(view, "left");
   const peer = getPaneRoot(view, "right");

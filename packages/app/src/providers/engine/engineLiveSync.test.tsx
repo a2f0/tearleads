@@ -41,6 +41,12 @@ function makeLiveSyncFixture(options?: {
 
   const { client: baseClient } = createFakeEngineClient({
     async dispatch(command) {
+      if (command.method === "getDeviceEnrollment") {
+        return {
+          enrollment: null,
+          kind: "deviceEnrollment",
+        };
+      }
       dispatched.push(command);
       if (command.method === "syncStart") {
         startAttempts += 1;
@@ -122,6 +128,7 @@ function makeTarget(
     authToken: "tok-1",
     credentialsFingerprint: "cred-1",
     deviceId: "dev-1",
+    online: true,
     organizationId: "org-1",
     userId: "user-1",
     ...overrides,
@@ -173,13 +180,35 @@ test("transitionEngineLiveSyncState drives start, pending updates, session refre
     { generation: 1, target: t3, type: "set-session" },
   ]);
 
+  // Going offline/online suspends and resumes without logging out or restarting.
+  const offline = transitionEngineLiveSyncState(refreshed.state, {
+    target: makeTarget({
+      authToken: "tok-3",
+      credentialsFingerprint: "cred-2",
+      online: false,
+    }),
+    type: "inputs-changed",
+  });
+  expect(offline.state.status).toBe("active");
+  expect(offline.effects).toEqual([
+    { generation: 1, online: false, type: "set-online" },
+  ]);
+  const onlineAgain = transitionEngineLiveSyncState(offline.state, {
+    target: t3,
+    type: "inputs-changed",
+  });
+  expect(onlineAgain.state.status).toBe("active");
+  expect(onlineAgain.effects).toEqual([
+    { generation: 1, online: true, type: "set-online" },
+  ]);
+
   // Device ID change restarts sync from scratch with bumped generation.
   const t4 = makeTarget({
     authToken: "tok-3",
     credentialsFingerprint: "cred-3",
     deviceId: "enrolled-device-9",
   });
-  const restarted = transitionEngineLiveSyncState(refreshed.state, {
+  const restarted = transitionEngineLiveSyncState(onlineAgain.state, {
     target: t4,
     type: "inputs-changed",
   });
@@ -243,11 +272,12 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   expect(credsCmd?.method).toBe("syncInstallCredentials");
   if (credsCmd?.method === "syncInstallCredentials") {
     expect(credsCmd.credentials.author.organizationId).toBe("org-1");
-    expect(
-      "signerPublicKeyBase64" in credsCmd.credentials.author
-        ? credsCmd.credentials.author.signerPublicKeyBase64
-        : null,
-    ).toBe(bytesToBase64(signingKeyPair.signingPublicKey));
+    expect("signerPublicKeyBase64" in credsCmd.credentials.author).toBe(true);
+    if ("signerPublicKeyBase64" in credsCmd.credentials.author) {
+      expect(credsCmd.credentials.author.signerPublicKeyBase64).toBe(
+        bytesToBase64(signingKeyPair.signingPublicKey),
+      );
+    }
     expect(
       credsCmd.credentials.callerKeys?.userSecretKeysByFingerprint?.[
         expectedKemFp
@@ -311,12 +341,15 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
     expect(secondStart.config.deviceId).toBe("laptop-1");
   }
 
-  // Disabling sync stops live sync via syncLogout.
+  // Disabling sync stops live sync via local-only syncLogout (never revoking the server session).
   view.rerender(
     <LiveSyncHarness input={{ ...baseInput, syncEnabled: false }} />,
   );
   await waitFor(() => {
-    expect(dispatched.at(-1)?.method).toBe("syncLogout");
+    expect(dispatched.at(-1)).toEqual({
+      method: "syncLogout",
+      revokeSession: false,
+    });
   });
 
   view.unmount();
@@ -339,5 +372,94 @@ test("useEngineLiveSync retries after a transient syncStart failure and installs
   });
   expect(loggedErrors).toContain("Failed to start Rust engine sync");
 
+  view.unmount();
+});
+
+test("useEngineLiveSync uses enrolled device signer on paired seedless installs", async () => {
+  const dispatched: EngineClientCommand[] = [];
+  const { client } = createFakeEngineClient({
+    async dispatch(command) {
+      if (command.method === "getDeviceEnrollment") {
+        return {
+          enrollment: {
+            chainStateHash: "hash-1",
+            chainVersion: 2,
+            contactsSystemSlotV2: "sys_v1_enrolled",
+            deviceId: "paired-dev-1",
+            encapsulationPublicKey: "enc-pub",
+            identityTrustDomain: "https://api.tearleads.com",
+            keyEpochCount: 1,
+            signingPublicKey: "sig-pub",
+            status: "enrolled",
+            updatedAt: "2026-01-01T00:00:00Z",
+            userId: "user-1",
+          },
+          kind: "deviceEnrollment",
+        };
+      }
+      dispatched.push(command);
+      return {
+        kind: "syncStatus",
+        status: {
+          authenticated: true,
+          credentialsInstalled: command.method === "syncInstallCredentials",
+          effects: [],
+          lastWorkflowResult: null,
+          lifecycle: "active",
+          pendingAttachmentSyncs: [],
+          pendingDocumentSyncs: [],
+          pendingHttpRequestId: null,
+          primaryAttention: null,
+          realtimeState: "disconnected",
+          treeReady: false,
+        },
+      };
+    },
+  });
+
+  const view = render(
+    <LiveSyncHarness
+      input={{
+        apiBaseUrl: "https://api.tearleads.com/v1",
+        authToken: "token-paired",
+        crypto: {
+          artifactSigner: null,
+          encapsulationKeyPair: null,
+          signingFingerprint: "fp-root-1",
+          signingKeyPair: null,
+          userEncryptionSecretKeys: [],
+        },
+        enabled: true,
+        engineClient: client,
+        isAuthenticated: true,
+        logError: () => undefined,
+        online: true,
+        organizationId: "org-1",
+        signingFingerprint: "fp-root-1",
+        syncEnabled: true,
+        userId: "user-1",
+      }}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+    ]);
+  });
+  const startCmd = dispatched[0];
+  if (startCmd?.method === "syncStart") {
+    expect(startCmd.config.deviceId).toBe("paired-dev-1");
+  }
+  const credsCmd = dispatched[1];
+  if (credsCmd?.method === "syncInstallCredentials") {
+    expect(credsCmd.credentials.author).toEqual({
+      organizationId: "org-1",
+      signerDeviceId: "paired-dev-1",
+      signerUserId: "user-1",
+      useEnrolledDeviceSigner: true,
+    });
+  }
   view.unmount();
 });

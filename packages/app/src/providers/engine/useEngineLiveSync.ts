@@ -1,24 +1,29 @@
 import { DOCUMENTS_APP_KIND, type EngineClient } from "@tearleads/client-sdk";
-import { type MutableRefObject, useEffect, useMemo, useRef } from "react";
+import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
+import { useEffect, useMemo, useRef } from "react";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
-  buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
+  type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
   resolveSignerDeviceId,
   resolveSignerMaterial,
-  type SignerMaterial,
 } from "./engineLiveSyncCredentials";
 import {
+  clearPendingRetryTimer,
+  type LiveSyncRunnerRefs,
+  runLiveSyncEffect,
+} from "./engineLiveSyncEffects";
+import {
   DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
-  type EngineLiveSyncEffect,
   type EngineLiveSyncEvent,
   type EngineLiveSyncState,
   type EngineLiveSyncTarget,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   transitionEngineLiveSyncState,
 } from "./engineLiveSyncMachine";
+import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
 export { resolveCanonicalApiOrigin };
 
@@ -36,208 +41,6 @@ export interface UseEngineLiveSyncInput {
   readonly startRetryBaseDelayMs?: number | undefined;
   readonly syncEnabled: boolean;
   readonly userId: string | null;
-}
-
-interface LiveSyncRunnerRefs {
-  readonly activeClientRef: MutableRefObject<EngineClient | null>;
-  readonly encryptionKeysRef: MutableRefObject<ReadonlyArray<Uint8Array>>;
-  readonly logErrorRef: MutableRefObject<
-    (message: string | Error, cause?: unknown) => void
-  >;
-  readonly mountedRef: MutableRefObject<boolean>;
-  readonly queueRef: MutableRefObject<Promise<void>>;
-  readonly retryBaseDelayMsRef: MutableRefObject<number>;
-  readonly retryTimerRef: MutableRefObject<ReturnType<
-    typeof setTimeout
-  > | null>;
-  readonly signerRef: MutableRefObject<SignerMaterial | null>;
-  readonly stateRef: MutableRefObject<EngineLiveSyncState>;
-  readonly syncStartedClientRef: MutableRefObject<EngineClient | null>;
-}
-
-function clearPendingRetryTimer(refs: LiveSyncRunnerRefs): void {
-  if (refs.retryTimerRef.current !== null) {
-    clearTimeout(refs.retryTimerRef.current);
-    refs.retryTimerRef.current = null;
-  }
-}
-
-function isEngineTeardownError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    error.message === "EngineClient is closed." ||
-    error.message === "EngineClient is deleting database."
-  );
-}
-
-function logNonTeardownSyncError(
-  refs: LiveSyncRunnerRefs,
-  message: string,
-  error: unknown,
-): void {
-  if (!isEngineTeardownError(error)) {
-    refs.logErrorRef.current(message, error);
-  }
-}
-
-function isRunnerActiveFor(
-  refs: LiveSyncRunnerRefs,
-  client: EngineClient,
-  generation?: number,
-): boolean {
-  if (!refs.mountedRef.current || refs.activeClientRef.current !== client) {
-    return false;
-  }
-  return (
-    generation === undefined || refs.stateRef.current.generation === generation
-  );
-}
-
-async function runStartEffect(
-  client: EngineClient,
-  effect: Extract<EngineLiveSyncEffect, { readonly type: "start" }>,
-  refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
-): Promise<void> {
-  refs.syncStartedClientRef.current = client;
-  try {
-    await client.dispatch({
-      config: {
-        apiOrigin: effect.target.apiOrigin,
-        appKind: effect.target.appKind,
-        deviceId: effect.target.deviceId,
-        userId: effect.target.userId,
-      },
-      initialCrawl: true,
-      method: "syncStart",
-      session: {
-        issuedAtMs: Date.now(),
-        token: effect.target.authToken,
-        userId: effect.target.userId,
-      },
-    });
-    if (isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
-        generation: effect.generation,
-        type: "start-succeeded",
-      });
-    }
-  } catch (error: unknown) {
-    if (refs.syncStartedClientRef.current === client) {
-      refs.syncStartedClientRef.current = null;
-    }
-    logNonTeardownSyncError(refs, "Failed to start Rust engine sync", error);
-    if (isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
-        baseRetryDelayMs: refs.retryBaseDelayMsRef.current,
-        generation: effect.generation,
-        type: "start-failed",
-      });
-    }
-  }
-}
-
-async function runInstallCredentialsEffect(
-  client: EngineClient,
-  effect: Extract<
-    EngineLiveSyncEffect,
-    { readonly type: "install-credentials" }
-  >,
-  refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
-): Promise<void> {
-  const currentSigner = refs.signerRef.current;
-  const credsFp = effect.target.credentialsFingerprint;
-  if (
-    !currentSigner ||
-    currentSigner.deviceId !== effect.target.deviceId ||
-    credsFp === null
-  ) {
-    return;
-  }
-  try {
-    const credentials = await buildSyncCredentialsPayload({
-      encryptionKeys: refs.encryptionKeysRef.current,
-      organizationId: effect.target.organizationId,
-      signer: currentSigner,
-      userId: effect.target.userId,
-    });
-    if (!isRunnerActiveFor(refs, client, effect.generation)) {
-      return;
-    }
-    await client.dispatch({ credentials, method: "syncInstallCredentials" });
-  } catch (error: unknown) {
-    logNonTeardownSyncError(
-      refs,
-      "Failed to install Rust engine sync credentials",
-      error,
-    );
-    if (isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
-        credentialsFingerprint: credsFp,
-        generation: effect.generation,
-        type: "credentials-install-failed",
-      });
-    }
-  }
-}
-
-async function runLiveSyncEffect(
-  client: EngineClient,
-  effect: EngineLiveSyncEffect,
-  refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
-): Promise<void> {
-  const requiredGen = effect.type === "logout" ? undefined : effect.generation;
-  if (!isRunnerActiveFor(refs, client, requiredGen)) {
-    return;
-  }
-  switch (effect.type) {
-    case "start":
-      await runStartEffect(client, effect, refs, dispatchAndRun);
-      return;
-    case "schedule-retry":
-      clearPendingRetryTimer(refs);
-      refs.retryTimerRef.current = setTimeout(() => {
-        refs.retryTimerRef.current = null;
-        if (isRunnerActiveFor(refs, client, effect.generation)) {
-          dispatchAndRun(client, {
-            generation: effect.generation,
-            type: "retry-start",
-          });
-        }
-      }, effect.delayMs);
-      return;
-    case "set-session":
-      try {
-        await client.dispatch({
-          method: "syncSetSession",
-          session: {
-            issuedAtMs: Date.now(),
-            token: effect.target.authToken,
-            userId: effect.target.userId,
-          },
-        });
-      } catch (error: unknown) {
-        logNonTeardownSyncError(
-          refs,
-          "Failed to update Rust engine sync session",
-          error,
-        );
-      }
-      return;
-    case "install-credentials":
-      await runInstallCredentialsEffect(client, effect, refs, dispatchAndRun);
-      return;
-    case "logout":
-      if (refs.syncStartedClientRef.current !== client) return;
-      refs.syncStartedClientRef.current = null;
-      try {
-        await client.dispatch({ method: "syncLogout" });
-      } catch (error: unknown) {
-        logNonTeardownSyncError(refs, "Failed to stop Rust engine sync", error);
-      }
-  }
 }
 
 function buildLiveSyncTarget(params: {
@@ -261,7 +64,6 @@ function buildLiveSyncTarget(params: {
     !params.userId ||
     !params.organizationId ||
     !params.syncEnabled ||
-    !params.online ||
     !params.apiOrigin ||
     !params.deviceId
   ) {
@@ -273,16 +75,43 @@ function buildLiveSyncTarget(params: {
     authToken: params.authToken,
     credentialsFingerprint: params.credentialsFingerprint,
     deviceId: params.deviceId,
+    online: params.online,
     organizationId: params.organizationId,
     userId: params.userId,
   };
 }
 
+function resolveLiveSyncSigner(
+  enrolledDevice: EngineDeviceEnrollmentSummary | null,
+  crypto: RuntimeSnapshot["crypto"] | null,
+  signingFingerprint: string | null,
+): LiveSyncSigner | null {
+  if (enrolledDevice) {
+    return {
+      deviceId: enrolledDevice.deviceId,
+      keyTag: `enrolled:${enrolledDevice.deviceId}:${enrolledDevice.chainVersion}:${enrolledDevice.chainStateHash}:${enrolledDevice.keyEpochCount ?? 0}`,
+      mode: "enrolled",
+    };
+  }
+  const explicit = resolveSignerMaterial(crypto, signingFingerprint);
+  return explicit ? { ...explicit, mode: "explicit" } : null;
+}
+
 function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
   const { crypto, signingFingerprint, userId, organizationId } = input;
-  const signer = useMemo(
-    () => resolveSignerMaterial(crypto, signingFingerprint),
-    [crypto, signingFingerprint],
+  const enrollmentCheckEnabled = Boolean(
+    input.enabled && input.engineClient && input.isAuthenticated && userId,
+  );
+  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
+    apiBaseUrl: input.apiBaseUrl,
+    enabled: enrollmentCheckEnabled,
+    engineClient: input.engineClient,
+    userId,
+  });
+  const enrolledDevice = enrollment?.status === "enrolled" ? enrollment : null;
+  const signer = useMemo<LiveSyncSigner | null>(
+    () => resolveLiveSyncSigner(enrolledDevice, crypto, signingFingerprint),
+    [crypto, enrolledDevice, signingFingerprint],
   );
   const encryptionKeys = useMemo(
     () => resolveEncryptionSecretKeys(crypto),
@@ -293,8 +122,10 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
     [input.apiBaseUrl],
   );
   const deviceId = useMemo(
-    () => resolveSignerDeviceId(crypto, signingFingerprint),
-    [crypto, signingFingerprint],
+    () =>
+      enrolledDevice?.deviceId ??
+      resolveSignerDeviceId(crypto, signingFingerprint),
+    [crypto, enrolledDevice?.deviceId, signingFingerprint],
   );
   const credentialsFingerprint = useMemo(
     () =>
@@ -310,23 +141,27 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
   );
   const target = useMemo(
     () =>
-      buildLiveSyncTarget({
-        apiOrigin,
-        authToken: input.authToken,
-        credentialsFingerprint,
-        deviceId,
-        enabled: input.enabled,
-        engineClient: input.engineClient,
-        isAuthenticated: input.isAuthenticated,
-        online: input.online,
-        organizationId,
-        syncEnabled: input.syncEnabled,
-        userId,
-      }),
+      enrollmentCheckEnabled && !enrollmentLoaded
+        ? null
+        : buildLiveSyncTarget({
+            apiOrigin,
+            authToken: input.authToken,
+            credentialsFingerprint,
+            deviceId,
+            enabled: input.enabled,
+            engineClient: input.engineClient,
+            isAuthenticated: input.isAuthenticated,
+            online: input.online,
+            organizationId,
+            syncEnabled: input.syncEnabled,
+            userId,
+          }),
     [
       apiOrigin,
       credentialsFingerprint,
       deviceId,
+      enrollmentCheckEnabled,
+      enrollmentLoaded,
       input.authToken,
       input.enabled,
       input.engineClient,
@@ -344,7 +179,7 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
 function useLiveSyncRunnerRefs(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
   readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly signer: SignerMaterial | null;
+  readonly signer: LiveSyncSigner | null;
   readonly startRetryBaseDelayMs: number | undefined;
 }): LiveSyncRunnerRefs {
   const stateRef = useRef<EngineLiveSyncState>(INITIAL_ENGINE_LIVE_SYNC_STATE);
@@ -419,7 +254,9 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
           generation: runnerRefs.stateRef.current.generation + 1,
           status: "stopped",
         };
-        void client.dispatch({ method: "syncLogout" }).catch(() => undefined);
+        void client
+          .dispatch({ method: "syncLogout", revokeSession: false })
+          .catch(() => undefined);
       }
     };
   }, [runnerRefs]);

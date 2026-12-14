@@ -4,8 +4,10 @@ import type {
   SessionContext,
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
+import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
 import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type {
@@ -47,6 +49,7 @@ export function useOrgSwitcher({
 }): OrgSwitcherState {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { logError } = useLog();
   const organizationIndexRefreshKey = useOrganizationIndexRefreshKey({
     scopeKey,
@@ -62,8 +65,12 @@ export function useOrgSwitcher({
   );
   const provisionOrganization = useCallback(
     (organizationProfileName: string) =>
-      tearleads.session.createOrganization({ organizationProfileName }),
-    [tearleads],
+      engineClient
+        ? createOrganizationViaEngine(engineClient, tearleads, apiBaseUrl, {
+            organizationProfileName,
+          })
+        : tearleads.session.createOrganization({ organizationProfileName }),
+    [apiBaseUrl, engineClient, tearleads],
   );
   const setSessionContext = useCallback(
     (context: SessionContext) => tearleads.session.setContext(context),

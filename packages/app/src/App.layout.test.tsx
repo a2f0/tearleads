@@ -290,10 +290,20 @@ test("switching workspaces shares one identity database instead of booting a sec
       appFeatureFlagStorageKey("workspace-switcher"),
       "enabled",
     );
+    const baseHostConfig = createTestAppHostConfig({
+      autoProvisionIdentity: true,
+    });
+    const baseCreateEngineClient = baseHostConfig.createEngineClient;
+    if (!baseCreateEngineClient) {
+      throw new Error("Expected default test createEngineClient.");
+    }
     const view = render(
       <App
-        hostConfig={createTestAppHostConfig({
-          autoProvisionIdentity: true,
+        hostConfig={baseHostConfig.withOverrides({
+          createEngineClient: (options) => {
+            runtimeCreations += 1;
+            return baseCreateEngineClient(options);
+          },
           createSQLiteRuntime: () => {
             runtimeCreations += 1;
             return createSQLiteRuntime({ workerConstructor: MockWorker });

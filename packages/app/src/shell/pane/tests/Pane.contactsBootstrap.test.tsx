@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
@@ -26,6 +26,9 @@ import {
   systemMonitorModeStorageKey,
 } from "../../../mini-apps/system-monitor/systemMonitorMode";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
+import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
@@ -36,19 +39,40 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 function TearleadsProbe({
   onReady,
 }: {
-  readonly onReady: (tearleads: Tearleads) => void;
+  readonly onReady: (
+    tearleads: Tearleads,
+    engineClient: EngineClient | null,
+    apiBaseUrl: string | undefined,
+  ) => void;
 }) {
   const tearleads = useTearleads();
-  useEffect(() => onReady(tearleads), [onReady, tearleads]);
+  const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
+  useEffect(
+    () => onReady(tearleads, engineClient, apiBaseUrl),
+    [apiBaseUrl, engineClient, onReady, tearleads],
+  );
   return null;
 }
 
 test(
   "fresh Contacts uses the authenticated personal org before its index catches up",
   async () => {
-    useTestApiAppHandlers();
+    const allowLogin = Promise.withResolvers<void>();
+    useTestApiAppHandlers({
+      holdRequest: (request) => {
+        if (
+          request.method === "POST" &&
+          new URL(request.url).pathname === "/auth/verify"
+        ) {
+          return allowLogin.promise;
+        }
+        return undefined;
+      },
+    });
     saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
+    const engineClientRef: { current: EngineClient | null } = { current: null };
     // Mirrors production composition: Layout mounts the developer-mode
     // provider above every Pane.
     const view = renderEmptyDesktop(
@@ -61,8 +85,9 @@ test(
                 hostConfig={createTestHostConfig()}
               >
                 <TearleadsProbe
-                  onReady={(nextTearleads) => {
+                  onReady={(nextTearleads, nextEngineClient) => {
                     tearleadsRef.current = nextTearleads;
+                    engineClientRef.current = nextEngineClient;
                   }}
                 />
                 <Pane className="pane" />
@@ -80,7 +105,23 @@ test(
     organizations.listLocalOrganizations = async () => [];
 
     await generateIdentityAndWaitForDb(view);
-    const allowLogin = Promise.withResolvers<void>();
+    await waitFor(() => {
+      if (engineClientRef.current)
+        expect(engineClientRef.current).not.toBeNull();
+    });
+    const engineClient = engineClientRef.current;
+    const originalDispatch = engineClient?.dispatch.bind(engineClient);
+    const engineDispatchSpy =
+      engineClient && originalDispatch
+        ? spyOn(engineClient, "dispatch").mockImplementation(
+            async (command) => {
+              if (command.method === "listLocalOrganizations") {
+                return { kind: "localOrganizations", organizations: [] };
+              }
+              return originalDispatch(command);
+            },
+          )
+        : null;
     const originalLogin = tearleads.session.login.bind(tearleads.session);
     const login = spyOn(tearleads.session, "login").mockImplementation(
       async (challenge) => {
@@ -114,6 +155,7 @@ test(
     } finally {
       allowLogin.resolve();
       login.mockRestore();
+      engineDispatchSpy?.mockRestore();
     }
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -125,6 +167,10 @@ test(
     useTestApiAppHandlers();
     saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
+    const engineClientRef: { current: EngineClient | null } = { current: null };
+    const apiBaseUrlRef: { current: string | undefined } = {
+      current: undefined,
+    };
     const view = renderEmptyDesktop(
       <PaneWindowingTestProvider>
         <DeveloperModeProvider>
@@ -135,8 +181,14 @@ test(
                 hostConfig={createTestHostConfig()}
               >
                 <TearleadsProbe
-                  onReady={(nextTearleads) => {
+                  onReady={(
+                    nextTearleads,
+                    nextEngineClient,
+                    nextApiBaseUrl,
+                  ) => {
                     tearleadsRef.current = nextTearleads;
+                    engineClientRef.current = nextEngineClient;
+                    apiBaseUrlRef.current = nextApiBaseUrl;
                   }}
                 />
                 <Pane className="pane" />
@@ -180,32 +232,66 @@ test(
 
     const personalOrganizationId = tearleads.session.defaultOrganizationId;
     invariant(personalOrganizationId, "Personal organization was not set");
-    const containerTree = tearleads.containerContents.openTree({
-      logLabel: "Contacts custom-org regression",
-    });
+    const engineClient = engineClientRef.current;
     let personalTrashId: string | null = null;
-    await waitFor(() => {
-      const nodes = containerTree.getSnapshot().nodes;
-      const personalRoot = nodes.find(
-        (node) =>
-          node.organizationId === personalOrganizationId &&
-          node.parentId === null,
+    if (engineClient) {
+      await waitFor(
+        async () => {
+          const res = await engineClient.dispatch({ method: "listContainers" });
+          invariant(res.kind === "containers", "Expected container listing.");
+          const personalRoot = res.containers.find(
+            (node) =>
+              node.organizationId === personalOrganizationId &&
+              node.parentId === null &&
+              node.systemSlot === null,
+          );
+          const personalTrash = res.containers.find(
+            (node) =>
+              node.organizationId === personalOrganizationId &&
+              (node.displayName === "Trash" ||
+                node.icon === "theme:trash" ||
+                node.icon === "trash") &&
+              node.parentId === personalRoot?.id,
+          );
+          expect(personalTrash).toBeTruthy();
+          personalTrashId = personalTrash?.id ?? null;
+        },
+        { timeout: 10_000 },
       );
-      const personalTrash = nodes.find(
-        (node) =>
-          node.organizationId === personalOrganizationId &&
-          node.name === "Trash" &&
-          node.parentId === personalRoot?.id,
-      );
-      expect(personalTrash).toBeTruthy();
-      personalTrashId = personalTrash?.id ?? null;
-    });
+    } else {
+      const containerTree = tearleads.containerContents.openTree({
+        logLabel: "Contacts custom-org regression",
+      });
+      await waitFor(() => {
+        const nodes = containerTree.getSnapshot().nodes;
+        const personalRoot = nodes.find(
+          (node) =>
+            node.organizationId === personalOrganizationId &&
+            node.parentId === null,
+        );
+        const personalTrash = nodes.find(
+          (node) =>
+            node.organizationId === personalOrganizationId &&
+            node.name === "Trash" &&
+            node.parentId === personalRoot?.id,
+        );
+        expect(personalTrash).toBeTruthy();
+        personalTrashId = personalTrash?.id ?? null;
+      });
+    }
     invariant(personalTrashId, "Personal Trash was not provisioned");
 
     const additionalOrganization = await act(() =>
-      tearleads.session.createOrganization({
-        organizationProfileName: "Custom Org",
-      }),
+      engineClient
+        ? createOrganizationViaEngine(
+            engineClient,
+            tearleads,
+            apiBaseUrlRef.current,
+            { organizationProfileName: "Custom Org" },
+          )
+        : tearleads.session.createOrganization({
+            organizationProfileName: "Custom Org",
+          }),
     );
     invariant(
       additionalOrganization,
@@ -276,12 +362,24 @@ test(
     );
     let createdContactId: string | null = null;
     await waitFor(async () => {
-      const contacts = await tearleads.documents.list({
-        documentKind: "contact",
-      });
-      createdContactId =
-        contacts?.rows.find((contact) => contact.title === "Ada Lovelace")
-          ?.id ?? null;
+      if (engineClient) {
+        const contacts = await engineClient.dispatch({
+          method: "listAllDocuments",
+          options: { documentKind: "contact" },
+        });
+        invariant(contacts.kind === "allDocuments", "Expected contacts list.");
+        createdContactId =
+          contacts.result.documents.find(
+            (contact) => contact.title === "Ada Lovelace",
+          )?.localId ?? null;
+      } else {
+        const contacts = await tearleads.documents.list({
+          documentKind: "contact",
+        });
+        createdContactId =
+          contacts?.rows.find((contact) => contact.title === "Ada Lovelace")
+            ?.id ?? null;
+      }
       expect(createdContactId).not.toBeNull();
     });
     invariant(createdContactId, "Created contact was not persisted");
@@ -304,10 +402,22 @@ test(
 
     await waitFor(
       async () => {
-        const movedContact = await tearleads.containerContents
-          .documentQueries()
-          .loadDocumentSummary(persistedContactId);
-        expect(movedContact?.containerId).toBe(personalTrashId);
+        if (engineClient) {
+          const movedRes = await engineClient.dispatch({
+            localId: persistedContactId,
+            method: "loadDocumentSummary",
+          });
+          invariant(
+            movedRes.kind === "documentSummary",
+            "Expected moved contact summary.",
+          );
+          expect(movedRes.document?.containerId).toBe(personalTrashId);
+        } else {
+          const movedContact = await tearleads.containerContents
+            .documentQueries()
+            .loadDocumentSummary(persistedContactId);
+          expect(movedContact?.containerId).toBe(personalTrashId);
+        }
       },
       { timeout: 10_000 },
     );

@@ -135,6 +135,7 @@ export function renderDualPane({
   autoProvisionLeft = true,
   autoProvisionRight = true,
   children,
+  engineRuntimeMode,
   navigationMode = "windowed",
   rightPaneProvider: RightPaneProvider = PaneProvider,
   seedPeerIdentities = false,
@@ -142,16 +143,19 @@ export function renderDualPane({
   autoProvisionLeft?: boolean;
   autoProvisionRight?: boolean;
   children?: ReactNode;
+  engineRuntimeMode?: "legacy" | "rust-engine";
   navigationMode?: NavigationMode;
   rightPaneProvider?: typeof PaneProvider;
   seedPeerIdentities?: boolean;
 } = {}): ReturnType<typeof render> {
-  const hostConfig = createTestHostConfig({
-    profile: {
-      ...APP_HOST_PROFILES.demo,
-      features: { ...APP_HOST_PROFILES.demo.features, seedPeerIdentities },
-    },
-  });
+  const paneProfile = {
+    ...APP_HOST_PROFILES.demo,
+    features: { ...APP_HOST_PROFILES.demo.features, seedPeerIdentities },
+  };
+  // Each pane represents an independent device with its own SQLite storage
+  // so recovering the same identity on both panes never shares an in-memory DB.
+  const leftHostConfig = createTestHostConfig({ profile: paneProfile });
+  const rightHostConfig = createTestHostConfig({ profile: paneProfile });
   saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
   saveSystemMonitorMode(systemMonitorModeStorageKey("right"), "pinned");
   const routedProps =
@@ -167,7 +171,10 @@ export function renderDualPane({
     <AppLayoutTestProviders navigationMode={navigationMode}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
-          <PaneProvider hostConfig={hostConfig}>
+          <PaneProvider
+            engineRuntimeMode={engineRuntimeMode}
+            hostConfig={leftHostConfig}
+          >
             <AppTestRuntimeScopeProbe />
             {autoProvisionLeft && <PaneAutoProvisioner />}
             {children}
@@ -179,7 +186,10 @@ export function renderDualPane({
           </PaneProvider>
         </PaneSideProvider>
         <PaneSideProvider side="right">
-          <RightPaneProvider hostConfig={hostConfig}>
+          <RightPaneProvider
+            engineRuntimeMode={engineRuntimeMode}
+            hostConfig={rightHostConfig}
+          >
             <AppTestRuntimeScopeProbe />
             {autoProvisionRight && <PaneAutoProvisioner />}
             {children}

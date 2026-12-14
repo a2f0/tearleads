@@ -257,7 +257,7 @@ test("switching navigation mode reuses the booted pane database instead of reboo
     close() {}
   }
 
-  // Count SQLite worker creations: a windowed<->routed toggle that tore the
+  // Count engine runtime creations: a windowed<->routed toggle that tore the
   // pane's provider subtree down and rebuilt it (the regressed behaviour) would
   // create a second runtime. The fix keeps the PaneProvider mounted across the
   // toggle, so exactly one runtime is ever created for the active pane.
@@ -267,9 +267,18 @@ test("switching navigation mode reuses the booted pane database instead of reboo
     Reflect.set(globalThis, "WebSocket", SilentWebSocket);
 
     pinWindowedSystemMonitors();
+    const baseHostConfig = createTestAppHostConfig();
+    const baseCreateEngineClient = baseHostConfig.createEngineClient;
+    if (!baseCreateEngineClient) {
+      throw new Error("Expected default test createEngineClient.");
+    }
     const view = render(
       <App
-        hostConfig={createTestAppHostConfig({
+        hostConfig={baseHostConfig.withOverrides({
+          createEngineClient: (options) => {
+            runtimeCreations += 1;
+            return baseCreateEngineClient(options);
+          },
           createSQLiteRuntime: () => {
             runtimeCreations += 1;
             return createSQLiteRuntime({ workerConstructor: MockWorker });

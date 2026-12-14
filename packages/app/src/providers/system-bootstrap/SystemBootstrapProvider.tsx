@@ -22,7 +22,9 @@ import {
   useMemo,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
+import { useEngineDeviceEnrollment } from "../engine/useEngineDeviceEnrollment";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import {
   resolveContactsBootstrapPolicy,
@@ -42,7 +44,7 @@ import {
 } from "./systemContainerBootstrap";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
-import { isAwaitingUserEncryptionKeys } from "./userEncryptionKeyReadiness";
+import { isAwaitingUserEncryptionKeysForRuntime } from "./userEncryptionKeyReadiness";
 import {
   type SystemBootstrapContextValue,
   useSystemBootstrapController,
@@ -167,6 +169,56 @@ function useSystemBootstrapInput(input: {
   return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
 }
 
+function useSystemContainerSyncPasses(input: {
+  readonly accountListingRetryMs: number;
+  readonly allowLegacyPersonalContacts: boolean;
+  readonly appData: ReturnType<typeof useTearleadsRuntime>;
+  readonly awaitingUserEncryptionKeys: boolean;
+  readonly enabled: boolean;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly snapshot: ReturnType<
+    ReturnType<
+      typeof useDeviceFirstContainerContents
+    >["containerStore"]["getSnapshot"]
+  >;
+  readonly store: ReturnType<
+    typeof useDeviceFirstContainerContents
+  >["containerStore"];
+  readonly systemContainers: ReturnType<typeof useUserSystemContainers>;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}) {
+  const { appData, enabled, snapshot, store, systemContainers, tearleads } =
+    input;
+  const online = appData.state.online && appData.infra.dbStatus === "ready";
+  const scope = {
+    currentOrganizationId: appData.auth.organizationId,
+    currentRootContainerId: appData.state.containerId,
+    enabled,
+    isAuthenticated: appData.auth.isAuthenticated,
+    logError: tearleads.logError,
+    snapshotReady: snapshot.ready,
+    store,
+    systemContainers,
+  };
+  usePromoteLocalSystemContainers({
+    ...scope,
+    accountListingRetryMs: input.accountListingRetryMs,
+    allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
+    awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys,
+    online,
+    snapshotNodes: snapshot.nodes,
+  });
+  useMigrateLocalLegacyContacts({
+    ...scope,
+    allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
+    engineClient: input.engineClient,
+    signingFingerprint: appData.crypto.signingFingerprint,
+    snapshotNodes: snapshot.nodes,
+    tearleads,
+  });
+  useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
+}
+
 export function SystemBootstrapProvider({
   accountListingRetryMs = ACCOUNT_LISTING_RETRY_MS,
   children,
@@ -179,6 +231,15 @@ export function SystemBootstrapProvider({
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const hostConfig = useOptionalAppHostConfig();
+  const engineEnrollment = useEngineDeviceEnrollment({
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    enabled: Boolean(
+      engineClient && appData.auth.isAuthenticated && appData.auth.userId,
+    ),
+    engineClient,
+    userId: appData.auth.userId,
+  });
   const { containerStore: store } = useDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const systemContainers = useUserSystemContainers();
@@ -204,9 +265,6 @@ export function SystemBootstrapProvider({
     systemContainers,
     tearleads,
   });
-  // A run the account could not answer leaves the machine awaiting it; the
-  // machine's pause brings the next run. Offline or signed out, the pause
-  // waits, and the account is asked at once when it can be reached again.
   const accountPauseMs = useCallback(
     (unansweredRuns: number) =>
       accountListingRetryDelayMs(unansweredRuns, accountListingRetryMs),
@@ -221,39 +279,24 @@ export function SystemBootstrapProvider({
     logError: tearleads.logError,
     runBootstrap: runSystemBootstrap,
   });
-
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
-  const online = appData.state.online && appData.infra.dbStatus === "ready";
-
-  // What the three passes that keep system folders in step all read.
-  const scope = {
-    currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
+  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    engineClient,
+    engineEnrollment,
+    runtime: appData,
+  });
+  useSystemContainerSyncPasses({
+    accountListingRetryMs,
+    allowLegacyPersonalContacts: bootstrapContacts === true,
+    appData,
+    awaitingUserEncryptionKeys,
     enabled,
-    isAuthenticated: appData.auth.isAuthenticated,
-    logError: tearleads.logError,
-    snapshotReady: snapshot.ready,
+    engineClient,
+    snapshot,
     store,
     systemContainers,
-  };
-  const allowLegacyPersonalContacts = bootstrapContacts === true;
-  usePromoteLocalSystemContainers({
-    ...scope,
-    accountListingRetryMs,
-    allowLegacyPersonalContacts,
-    awaitingUserEncryptionKeys,
-    online,
-    snapshotNodes: snapshot.nodes,
-  });
-  useMigrateLocalLegacyContacts({
-    ...scope,
-    allowLegacyPersonalContacts,
-    engineClient,
-    signingFingerprint: appData.crypto.signingFingerprint,
-    snapshotNodes: snapshot.nodes,
     tearleads,
   });
-  useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
 
   return (
     <SystemBootstrapContext.Provider value={contextValue}>

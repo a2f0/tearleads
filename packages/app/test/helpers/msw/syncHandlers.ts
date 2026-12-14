@@ -75,6 +75,9 @@ export const syncHandlers = [
       });
     },
   ),
+  http.post("http://localhost:3001/containers/with-metadata-document", () => {
+    return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }),
   http.post("http://localhost:3001/documents", () => {
     return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
   }),

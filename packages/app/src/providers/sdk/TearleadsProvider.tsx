@@ -386,10 +386,12 @@ async function rustEngineOverlayExecSql(): Promise<never> {
  * closed legacy database.
  */
 export function TearleadsRuntimeInfraOverlay({
+  blobStore,
   children,
   dbId,
   dbStatus,
 }: PropsWithChildren<{
+  readonly blobStore?: RuntimeSnapshot["infra"]["blobStore"] | undefined;
   readonly dbId: string | null;
   readonly dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
 }>) {
@@ -398,9 +400,11 @@ export function TearleadsRuntimeInfraOverlay({
     if (!baseRuntime) {
       return null;
     }
+    const nextBlobStore = blobStore ?? baseRuntime.infra.blobStore;
     if (
       baseRuntime.infra.dbStatus === dbStatus &&
-      baseRuntime.infra.dbId === dbId
+      baseRuntime.infra.dbId === dbId &&
+      baseRuntime.infra.blobStore === nextBlobStore
     ) {
       return baseRuntime;
     }
@@ -412,12 +416,13 @@ export function TearleadsRuntimeInfraOverlay({
       ...baseRuntime,
       infra: {
         ...baseRuntime.infra,
+        blobStore: nextBlobStore,
         dbId,
         dbStatus,
         execSql,
       },
     };
-  }, [baseRuntime, dbId, dbStatus]);
+  }, [baseRuntime, blobStore, dbId, dbStatus]);
 
   if (!overriddenRuntime) {
     return <>{children}</>;

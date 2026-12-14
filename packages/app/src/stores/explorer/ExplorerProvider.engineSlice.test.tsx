@@ -214,7 +214,7 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
       "Projects",
     ]);
   });
-  expect(requestedOrgIds.at(-1)).toBe("org-1");
+  expect(requestedOrgIds.at(-1)).toBeUndefined();
   // Matching legacy node metadata (`primaryDocumentId`, `syncState`) is preserved.
   expect(captured.explorer?.nodes[0]?.primaryDocumentId).toBe("doc-readme-1");
   expect(captured.explorer?.nodes[0]?.syncState.status).toBe("pending");

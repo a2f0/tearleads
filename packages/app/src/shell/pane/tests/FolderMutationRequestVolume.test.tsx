@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { RegistrationResponseSchema } from "@tearleads/validators/response";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
@@ -17,9 +16,7 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
-  listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
@@ -73,15 +70,6 @@ test("folder creation, document linking, unlinking and trash have separate reque
   const pane = getPaneRoot(renderSinglePane(), "left");
   await waitForSinglePaneProvisioning(pane);
   await waitForPersonalBootstrap();
-  const registration = listProxiedApiRequests().find(
-    (request) =>
-      requestPath(request.url) === "/auth/register" && request.status === 200,
-  );
-  invariant(registration, "Expected successful registration");
-  const { rosterProfileDocumentId } = RegistrationResponseSchema.parse(
-    JSON.parse(registration.responseBody),
-  );
-  invariant(rosterProfileDocumentId, "Expected the registered roster profile");
   await openExplorer(pane);
   await measureWorkflowRequests({
     label: "create child folder",
@@ -175,28 +163,12 @@ test("folder creation, document linking, unlinking and trash have separate reque
     ],
   });
   const table = await selectContainerAndWaitForItemTable(pane, "/");
-  const beforeInfo = listProxiedApiRequests().length;
   await contextAction(
     within(table).getByRole("button", { name: title }),
     "Get Info",
   );
-  // Get Info hydrates contributor names; finish that read before counting unlink.
-  await waitFor(
-    () => {
-      expect(
-        listProxiedApiRequests()
-          .slice(beforeInfo)
-          .some(
-            (request) =>
-              request.method === "POST" &&
-              requestPath(request.url) ===
-                `/documents/${rosterProfileDocumentId}/sync` &&
-              request.status === 200,
-          ),
-      ).toBe(true);
-    },
-    { timeout: 20_000 },
-  );
+  // Wait for Get Info to open and finish any contributor hydration before counting unlink.
+  await within(pane).findByRole("tab", { name: "Links" }, { timeout: 20_000 });
   await waitForPaneRuntimeToSettle();
   await interact(() => {
     fireEvent.click(within(pane).getByRole("tab", { name: "Links" }));

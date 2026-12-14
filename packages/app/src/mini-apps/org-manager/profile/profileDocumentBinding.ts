@@ -1,7 +1,17 @@
 import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import { resolveProfileDocumentIdentity } from "@tearleads/app-domain/stores/org-manager/profileDocumentIdentity";
-import type { Documents, Tearleads } from "@tearleads/client-sdk";
+import {
+  type Documents,
+  deriveStableDocumentId,
+  type EngineClient,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
+import {
+  listEngineAllDocuments,
+  loadEngineDocumentSummary,
+} from "../../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useDocumentsAuthorityGeneration } from "../../../stores/documents/useDocumentsAuthorityGeneration";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
@@ -40,11 +50,75 @@ type ProfileBindingResolution =
   | { status: "missing"; containerId: string; documentId: string }
   | { status: "unavailable" | "retry" };
 
+async function resolveEngineProfileBinding(
+  request: ProfileDocumentBindingInput,
+  engineClient: EngineClient,
+  stillCurrent: () => boolean,
+): Promise<ProfileBindingResolution> {
+  const targetDocumentId =
+    request.documentId ?? (await request.ensureDocument?.(null)) ?? null;
+  if (!stillCurrent() || !targetDocumentId) return { status: "unavailable" };
+  const container = await request.ensureContainer();
+  if (!stillCurrent()) return { status: "unavailable" };
+  if (!container?.id) return { status: "retry" };
+  const preferred = await loadEngineDocumentSummary(
+    engineClient,
+    request.preferredLocalId,
+  );
+  if (!stillCurrent()) return { status: "unavailable" };
+  if (preferred) {
+    const preferredIdentity =
+      preferred.documentId ?? (await deriveStableDocumentId(preferred.id));
+    if (!stillCurrent()) return { status: "unavailable" };
+    if (preferredIdentity === targetDocumentId) {
+      return {
+        status: "ready",
+        value: {
+          containerId: container.id,
+          documentId: targetDocumentId,
+          localId: preferred.id,
+        },
+      };
+    }
+  }
+  const allDocuments = await listEngineAllDocuments(engineClient);
+  if (!stillCurrent()) return { status: "unavailable" };
+  const owner =
+    allDocuments.find(
+      (doc) =>
+        doc.documentId === targetDocumentId && doc.containerId === container.id,
+    ) ??
+    allDocuments.find((doc) => doc.documentId === targetDocumentId) ??
+    allDocuments.find(
+      (doc) => doc.id === targetDocumentId && doc.documentId === null,
+    ) ??
+    null;
+  if (owner) {
+    return {
+      status: "ready",
+      value: {
+        containerId: container.id,
+        documentId: targetDocumentId,
+        localId: owner.id,
+      },
+    };
+  }
+  return {
+    status: "missing",
+    containerId: container.id,
+    documentId: targetDocumentId,
+  };
+}
+
 async function resolveBinding(
   request: ProfileDocumentBindingInput,
   documents: Documents,
+  engineClient: EngineClient | null,
   stillCurrent: () => boolean,
 ): Promise<ProfileBindingResolution> {
+  if (engineClient) {
+    return resolveEngineProfileBinding(request, engineClient, stillCurrent);
+  }
   const targetDocumentId =
     request.documentId ?? (await request.ensureDocument?.(null)) ?? null;
   if (!stillCurrent() || !targetDocumentId) return { status: "unavailable" };
@@ -80,7 +154,49 @@ async function resolveBinding(
 
 interface ProfileBindingRequest extends ProfileDocumentBindingInput {
   readonly authority: number;
+  readonly engineClient: EngineClient | null;
   readonly tearleads: Tearleads;
+}
+
+function transitionEngineInvalidation(
+  state: ProfileDocumentDiscoveryState,
+): ProfileDocumentDiscoveryState {
+  if (state.status === "resolving") {
+    return { ...state, notified: true };
+  }
+  if (state.status === "awaiting") {
+    return { status: "rediscovered" };
+  }
+  return state;
+}
+
+function subscribeProfileBindingDiscovery(
+  request: ProfileBindingRequest,
+  onEngineInvalidation: () => void,
+  observe: (event: ProfileDocumentDiscoveryEvent) => void,
+): () => void {
+  if (request.engineClient) {
+    const unsubExplorer = request.engineClient.subscribe(
+      "explorer",
+      onEngineInvalidation,
+    );
+    const unsubContacts = request.engineClient.subscribe(
+      "contacts",
+      onEngineInvalidation,
+    );
+    return () => {
+      unsubExplorer();
+      unsubContacts();
+    };
+  }
+  return request.tearleads.documents.subscribe(
+    (document, { placementChanged }) =>
+      observe({ type: "persisted", document, placementChanged }),
+  );
+}
+
+function triggerEngineSyncNow(engineClient: EngineClient): void {
+  void engineClient.dispatch({ method: "syncNow" }).catch(() => undefined);
 }
 
 /** Resolves one request until the returned cleanup runs. A target that is
@@ -109,38 +225,63 @@ function startBindingResolution(
     attempt();
   };
   // Held for the whole request so a target persisted mid-lookup is not lost.
-  const unsubscribe = request.tearleads.documents.subscribe(
-    (document, { placementChanged }) =>
-      observe({ type: "persisted", document, placementChanged }),
+  const handleEngineInvalidation = () => {
+    if (!stillCurrent()) return;
+    const prevStatus = discovery.status;
+    const next = transitionEngineInvalidation(discovery);
+    discovery = next;
+    if (prevStatus === "awaiting" && next.status === "rediscovered") {
+      dispatch({ type: "started", request });
+      attempt();
+    }
+  };
+  let nudgedSync = false;
+  const unsubscribe = subscribeProfileBindingDiscovery(
+    request,
+    handleEngineInvalidation,
+    observe,
   );
+  const settleMissing = (
+    result: Extract<ProfileBindingResolution, { status: "missing" }>,
+  ) => {
+    observe({
+      type: "missing",
+      containerId: result.containerId,
+      documentId: result.documentId,
+    });
+    if (discovery.status !== "awaiting") return;
+    if (request.engineClient && !nudgedSync) {
+      nudgedSync = true;
+      triggerEngineSyncNow(request.engineClient);
+    }
+    unavailable();
+  };
   const settle = (result: ProfileBindingResolution) => {
     if (result.status === "missing") {
-      observe({
-        type: "missing",
-        containerId: result.containerId,
-        documentId: result.documentId,
-      });
-      if (discovery.status === "awaiting") unavailable();
+      settleMissing(result);
       return;
     }
     observe({ type: "settled" });
     if (result.status === "ready") {
       dispatch({ type: "resolved", request, value: result.value });
-    } else if (
+      return;
+    }
+    if (
       result.status === "retry" &&
       request.retryContainer &&
       !retry.exhausted
     ) {
       retry.scheduleNext();
-    } else {
-      unavailable();
+      return;
     }
+    unavailable();
   };
   async function resolve() {
     observe({ type: "resolving", documentId: request.documentId });
     const result = await resolveBinding(
       request,
       request.tearleads.documents,
+      request.engineClient,
       stillCurrent,
     );
     if (stillCurrent()) settle(result);
@@ -169,6 +310,7 @@ export function useProfileDocumentBinding({
   retryContainer = false,
 }: ProfileDocumentBindingInput): ProfileDocumentRequestState<ProfileDocumentBinding> {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const authority = useDocumentsAuthorityGeneration();
   // Object identity distinguishes A -> B -> A, even when the final values
   // equal the first request. Only a documents authority change, not every
@@ -177,6 +319,7 @@ export function useProfileDocumentBinding({
     () => ({
       authority,
       documentId,
+      engineClient,
       ensureContainer,
       ensureDocument,
       organizationId,
@@ -187,6 +330,7 @@ export function useProfileDocumentBinding({
     [
       authority,
       documentId,
+      engineClient,
       ensureContainer,
       ensureDocument,
       organizationId,

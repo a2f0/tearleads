@@ -12,11 +12,13 @@ import {
 } from "react";
 import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
+import { updateEngineContainerStoreApiBaseUrl } from "../explorer/engineContainerContentsStore";
 import { getOrCreateEngineDeviceFirst } from "./engineDeviceFirst";
 import { useDeviceFirstBinding } from "./useDeviceFirstBinding";
 import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
@@ -72,15 +74,21 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     logLabel: "Container contents",
     runtime,
   });
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const engineDeviceFirst = useMemo(
     () =>
-      engineClient ? getOrCreateEngineDeviceFirst(engineClient, runtime) : null,
-    [engineClient, runtime],
+      engineClient
+        ? getOrCreateEngineDeviceFirst(engineClient, runtime, apiBaseUrl)
+        : null,
+    [apiBaseUrl, engineClient, runtime],
   );
   useLayoutEffect(() => {
+    if (engineClient) {
+      updateEngineContainerStoreApiBaseUrl(engineClient, apiBaseUrl);
+    }
     engineDeviceFirst?.containerStore.updateRuntime(runtime);
     engineDeviceFirst?.view.updateRuntime(runtime);
-  }, [engineDeviceFirst, runtime]);
+  }, [apiBaseUrl, engineClient, engineDeviceFirst, runtime]);
 
   const activeDeviceFirst = engineDeviceFirst ?? legacyDeviceFirst;
   useDocumentIndexMaintenance(activeDeviceFirst.documentIndexes);
@@ -142,6 +150,7 @@ export function useOptionalDeviceFirstContainerContents(): DeviceFirstContainerC
   const fromContext = useContext(DeviceFirstContext);
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const fallbackRuntime = useEngineOverlaidContainerRuntime(
     engineClient,
     !fromContext && engineClient !== null,
@@ -149,15 +158,22 @@ export function useOptionalDeviceFirstContainerContents(): DeviceFirstContainerC
   const fallbackEngineDeviceFirst = useMemo(
     () =>
       !fromContext && engineClient && fallbackRuntime
-        ? getOrCreateEngineDeviceFirst(engineClient, fallbackRuntime)
+        ? getOrCreateEngineDeviceFirst(
+            engineClient,
+            fallbackRuntime,
+            apiBaseUrl,
+          )
         : null,
-    [engineClient, fallbackRuntime, fromContext],
+    [apiBaseUrl, engineClient, fallbackRuntime, fromContext],
   );
   useLayoutEffect(() => {
     if (!fallbackEngineDeviceFirst || !fallbackRuntime) return;
+    if (engineClient) {
+      updateEngineContainerStoreApiBaseUrl(engineClient, apiBaseUrl);
+    }
     fallbackEngineDeviceFirst.containerStore.updateRuntime(fallbackRuntime);
     fallbackEngineDeviceFirst.view.updateRuntime(fallbackRuntime);
-  }, [fallbackEngineDeviceFirst, fallbackRuntime]);
+  }, [apiBaseUrl, engineClient, fallbackEngineDeviceFirst, fallbackRuntime]);
   const legacyFallback = useRuntimeScopedMemo(
     () => (!fromContext && !engineClient ? tearleads.deviceFirst.open() : null),
     [engineClient, fromContext, tearleads],

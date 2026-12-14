@@ -4,8 +4,11 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
+import { hydrateEngineCustomGroupNames } from "../engine/engineGroupNameHydration";
+import { syncEngineOrgReadModelOnce } from "../engine/engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
@@ -29,44 +32,93 @@ function isSameScope(
   );
 }
 
+async function loadEngineOrgReadModelProjection(input: {
+  readonly activeScope: OrganizationReadModelDemandScope;
+  readonly apiBaseUrl: string | undefined;
+  readonly engineClient: EngineClient;
+  readonly initialSyncTriggered: boolean;
+  readonly isCurrent: () => boolean;
+  readonly onInitialSyncTriggered: () => void;
+  readonly onProjection: (
+    projection: OrganizationDirectoryAndGroups | null,
+  ) => void;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  const { activeScope, apiBaseUrl, engineClient, isCurrent, tearleads } = input;
+  const response = await engineClient.dispatch({
+    method: "getOrgReadModel",
+    organizationId: activeScope.organizationId,
+    requesterUserId: activeScope.userId,
+  });
+  if (!isCurrent() || response.kind !== "orgReadModel") {
+    return;
+  }
+  if (
+    !response.readModel.state &&
+    !input.initialSyncTriggered &&
+    tearleads.network.online
+  ) {
+    input.onInitialSyncTriggered();
+    await syncEngineOrgReadModelOnce(
+      engineClient,
+      activeScope.organizationId,
+      activeScope.userId,
+      { onlyIfMissing: true },
+    ).catch(() => null);
+    return;
+  }
+  const projected = projectEngineDirectoryAndGroups(
+    response.readModel,
+    activeScope.userId,
+  );
+  if (!projected) {
+    input.onProjection(null);
+    return;
+  }
+  const hydrated = await hydrateEngineCustomGroupNames({
+    ...(apiBaseUrl ? { apiBaseUrl } : {}),
+    client: engineClient,
+    directory: projected,
+    tearleads,
+  });
+  if (isCurrent()) {
+    input.onProjection(hydrated);
+  }
+}
+
 function subscribeEngineOrgReadModelDemand(
   engineClient: EngineClient,
   tearleads: ReturnType<typeof useTearleads>,
   activeScope: OrganizationReadModelDemandScope,
+  apiBaseUrl: string | undefined,
   onProjection: (projection: OrganizationDirectoryAndGroups | null) => void,
 ): () => void {
   let active = true;
   let requestSeq = 0;
+  let initialSyncTriggered = false;
   const loadFromEngine = () => {
     const seq = ++requestSeq;
-    void engineClient
-      .dispatch({
-        method: "getOrgReadModel",
-        organizationId: activeScope.organizationId,
-        requesterUserId: activeScope.userId,
-      })
-      .then((response) => {
-        if (!active || seq !== requestSeq || response.kind !== "orgReadModel") {
-          return;
-        }
-        onProjection(
-          response.readModel
-            ? projectEngineDirectoryAndGroups(
-                response.readModel,
-                activeScope.userId,
-              )
-            : null,
+    const isCurrent = () => active && seq === requestSeq;
+    void loadEngineOrgReadModelProjection({
+      activeScope,
+      apiBaseUrl,
+      engineClient,
+      initialSyncTriggered,
+      isCurrent,
+      onInitialSyncTriggered: () => {
+        initialSyncTriggered = true;
+      },
+      onProjection,
+      tearleads,
+    }).catch((error: unknown) => {
+      if (!isCurrent()) return;
+      tearleads.runtime
+        ?.input?.()
+        ?.util?.logError?.(
+          "Failed to read organization model from engine.",
+          error,
         );
-      })
-      .catch((error: unknown) => {
-        if (!active || seq !== requestSeq) return;
-        tearleads.runtime
-          ?.input?.()
-          ?.util?.logError?.(
-            "Failed to read organization model from engine.",
-            error,
-          );
-      });
+    });
   };
   const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
   loadFromEngine();
@@ -75,6 +127,24 @@ function subscribeEngineOrgReadModelDemand(
     requestSeq += 1;
     unsubscribe();
   };
+}
+
+function useActiveOrganizationDemandScope(
+  appData: Pick<RuntimeSnapshot, "auth" | "infra" | "state">,
+): OrganizationReadModelDemandScope | null {
+  const { isAuthenticated, organizationId, userId } = appData.auth;
+  const { dbStatus } = appData.infra;
+  const { domainScope } = appData.state;
+  return useMemo(
+    () =>
+      isAuthenticated &&
+      dbStatus === "ready" &&
+      typeof organizationId === "string" &&
+      typeof userId === "string"
+        ? { domainScope, organizationId, userId }
+        : null,
+    [dbStatus, domainScope, isAuthenticated, organizationId, userId],
+  );
 }
 
 export function useOrganizationReadModelDemand(input: {
@@ -87,25 +157,9 @@ export function useOrganizationReadModelDemand(input: {
 } {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const organizationId = input.appData.auth.organizationId;
-  const userId = input.appData.auth.userId;
-  const domainScope = input.appData.state.domainScope;
-  const activeScope = useMemo(
-    () =>
-      input.appData.auth.isAuthenticated &&
-      input.appData.infra.dbStatus === "ready" &&
-      typeof organizationId === "string" &&
-      typeof userId === "string"
-        ? { domainScope, organizationId, userId }
-        : null,
-    [
-      domainScope,
-      input.appData.auth.isAuthenticated,
-      input.appData.infra.dbStatus,
-      organizationId,
-      userId,
-    ],
-  );
+  const activeScope = useActiveOrganizationDemandScope(input.appData);
   const [demandedScope, setDemandedScope] =
     useState<OrganizationReadModelDemandScope | null>(null);
   const [projectionState, setProjectionState] = useState<{
@@ -146,6 +200,7 @@ export function useOrganizationReadModelDemand(input: {
         engineClient,
         tearleads,
         activeScope,
+        apiBaseUrl,
         applyProjection,
       );
     }
@@ -159,6 +214,7 @@ export function useOrganizationReadModelDemand(input: {
       },
     );
   }, [
+    apiBaseUrl,
     canDemandProjection,
     demanded,
     activeScope,

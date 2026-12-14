@@ -5,7 +5,11 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
-import { getEngineTwoFactorStatus } from "../../../providers/engine/engineDevicesAndTwoFactor";
+import {
+  getCachedEngineTwoFactorStatus,
+  readCachedEngineTwoFactorStatus,
+  subscribeEngineTwoFactorStatus,
+} from "../../../providers/engine/engineDevicesAndTwoFactor";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -104,24 +108,41 @@ function useOrganizationTwoFactorRequired(
     }
     const scope: EngineTwoFactorScope = { authToken, engineClient };
     let active = true;
-    dispatch({ scope, type: "started" });
-    void getEngineTwoFactorStatus(engineClient)
-      .then((next) => {
-        if (active) {
-          dispatch({
-            requiredOrgIds: next.requiredByOrganizationIds,
-            scope,
-            type: "loaded",
-          });
-        }
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        logError("Failed to load two-factor status", error);
-        dispatch({ scope, type: "failed" });
-      });
+    const syncOrLoad = () => {
+      const cached = readCachedEngineTwoFactorStatus(engineClient, authToken);
+      if (cached) {
+        dispatch({
+          requiredOrgIds: cached.requiredByOrganizationIds,
+          scope,
+          type: "loaded",
+        });
+        return;
+      }
+      dispatch({ scope, type: "started" });
+      void getCachedEngineTwoFactorStatus(engineClient, authToken)
+        .then((next) => {
+          if (active) {
+            dispatch({
+              requiredOrgIds: next.requiredByOrganizationIds,
+              scope,
+              type: "loaded",
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          logError("Failed to load two-factor status", error);
+          dispatch({ scope, type: "failed" });
+        });
+    };
+    const unsubscribe = subscribeEngineTwoFactorStatus(
+      engineClient,
+      syncOrLoad,
+    );
+    syncOrLoad();
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [authToken, engineClient, logError, signedIn]);
 

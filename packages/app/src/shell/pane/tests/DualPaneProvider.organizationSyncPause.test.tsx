@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import type { ContainerContentsStore, Tearleads } from "@tearleads/client-sdk";
+import type {
+  ContainerContentsStore,
+  EngineClient,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { cleanup } from "@testing-library/react";
 import invariant from "invariant";
 import { settleAppTestRuntimeInAct } from "../../../../test/helpers/appRuntimeIdle";
@@ -39,6 +43,7 @@ import {
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
@@ -65,8 +70,16 @@ async function settleSync(): Promise<boolean> {
   });
 }
 
-function SdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
-  sdks.set(usePaneSide(), useTearleads());
+function SdkProbe({
+  engineClients,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
+  const side = usePaneSide();
+  sdks.set(side, useTearleads());
+  engineClients.set(side, useIdentityEngineClient());
   return null;
 }
 
@@ -86,8 +99,19 @@ function peerFolderId(
 async function peerFolderDocumentLocalIds(
   trees: ReadonlyMap<PaneSide, ContainerContentsStore>,
   sdks: ReadonlyMap<PaneSide, Tearleads>,
+  engineClients: ReadonlyMap<PaneSide, EngineClient | null>,
 ): Promise<string[]> {
   const containerId = peerFolderId(trees, SHARED_FOLDER);
+  const engineClient = engineClients.get("right");
+  if (containerId && engineClient) {
+    const res = await engineClient.dispatch({
+      containerId,
+      method: "listDocuments",
+    });
+    return res.kind === "documents"
+      ? res.documents.map((row) => row.localId)
+      : [];
+  }
   const sdk = sdks.get("right");
   if (!containerId || !sdk) return [];
   const window = await sdk.containerContents
@@ -96,7 +120,14 @@ async function peerFolderDocumentLocalIds(
   return window.rows.map((row) => row.localId);
 }
 
-async function pendingWriteCount(sdk: Tearleads | undefined): Promise<number> {
+async function pendingWriteCount(
+  sdk: Tearleads | undefined,
+  engineClient: EngineClient | null | undefined,
+): Promise<number> {
+  if (engineClient) {
+    const res = await engineClient.dispatch({ method: "listPendingWrites" });
+    return res.kind === "pendingWrites" ? res.result.totalCount : 0;
+  }
   invariant(sdk, "Expected the pane's SDK");
   return (await sdk.containerContents.documentQueries().listPendingWrites())
     .length;
@@ -108,11 +139,12 @@ test(
     useTestApiAppHandlers();
     const trees = new Map<PaneSide, ContainerContentsStore>();
     const sdks = new Map<PaneSide, Tearleads>();
+    const engineClients = new Map<PaneSide, EngineClient | null>();
     const view = renderDualPane({
       children: (
         <>
           <ContainerTreeProbe trees={trees} />
-          <SdkProbe sdks={sdks} />
+          <SdkProbe engineClients={engineClients} sdks={sdks} />
         </>
       ),
     });
@@ -136,7 +168,9 @@ test(
     await openExplorer(peerPane);
     await selectContainerAndWaitForItemTable(peerPane, SHARED_FOLDER);
     await waitForCondition(
-      async () => (await peerFolderDocumentLocalIds(trees, sdks)).length === 1,
+      async () =>
+        (await peerFolderDocumentLocalIds(trees, sdks, engineClients))
+          .length === 1,
       "The peer did not discover the shared folder's note.",
       SYNC_TIMEOUT_MS,
     );
@@ -159,14 +193,18 @@ test(
     await createNoteInContainer(founderPane, SHARED_FOLDER, LATER_NOTE);
     expect(await settleSync()).toBe(true);
     expect(sharedWithMeShowsFolder(peerPane, SHARED_FOLDER)).toBe(true);
-    expect(await peerFolderDocumentLocalIds(trees, sdks)).toHaveLength(1);
+    expect(
+      await peerFolderDocumentLocalIds(trees, sdks, engineClients),
+    ).toHaveLength(1);
 
     await chooseRowAction(
       memberOrganizationRow(peerPane),
       SHARED_WITH_ME_LABELS.resumeSync,
     );
     await waitForCondition(
-      async () => (await peerFolderDocumentLocalIds(trees, sdks)).length === 2,
+      async () =>
+        (await peerFolderDocumentLocalIds(trees, sdks, engineClients))
+          .length === 2,
       "Resuming did not bring the note added during the pause to the peer.",
       SYNC_TIMEOUT_MS,
     );
@@ -180,11 +218,12 @@ test(
     useTestApiAppHandlers();
     const trees = new Map<PaneSide, ContainerContentsStore>();
     const sdks = new Map<PaneSide, Tearleads>();
+    const engineClients = new Map<PaneSide, EngineClient | null>();
     const view = renderDualPane({
       children: (
         <>
           <ContainerTreeProbe trees={trees} />
-          <SdkProbe sdks={sdks} />
+          <SdkProbe engineClients={engineClients} sdks={sdks} />
         </>
       ),
     });
@@ -194,9 +233,10 @@ test(
     await openSharedWithMe(pane);
     expect(await settleSync()).toBe(true);
     const sdk = sdks.get("left");
+    const engineClient = engineClients.get("left");
     const tree = trees.get("left");
     invariant(sdk && tree, "Expected the pane's SDK and container tree");
-    expect(await pendingWriteCount(sdk)).toBe(0);
+    expect(await pendingWriteCount(sdk, engineClient)).toBe(0);
 
     // The personal organization is the one the session is working in.
     await chooseRowAction(
@@ -215,20 +255,20 @@ test(
       await tree.createChild(rootId, HELD_FOLDER);
     });
     await waitForCondition(
-      async () => (await pendingWriteCount(sdk)) > 0,
+      async () => (await pendingWriteCount(sdk, engineClient)) > 0,
       "The new folder never reached the write queue.",
       SYNC_TIMEOUT_MS,
     );
     // Paused, the change stays queued on the device however long sync idles.
     expect(await settleSync()).toBe(true);
-    expect(await pendingWriteCount(sdk)).toBeGreaterThan(0);
+    expect(await pendingWriteCount(sdk, engineClient)).toBeGreaterThan(0);
 
     await chooseRowAction(
       workspaceRootRow(pane),
       SHARED_WITH_ME_LABELS.resumeSync,
     );
     await waitForCondition(
-      async () => (await pendingWriteCount(sdk)) === 0,
+      async () => (await pendingWriteCount(sdk, engineClient)) === 0,
       "Resuming did not upload the change made while paused.",
       SYNC_TIMEOUT_MS,
     );

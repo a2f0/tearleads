@@ -9,6 +9,7 @@ import type {
   LocalProjectionView,
   ReconciliationService,
 } from "@tearleads/client-sdk";
+import { runEngineRefreshRootLane } from "../../providers/engine/engineContainerRemoteWorkflow";
 import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import { getOrCreateEngineContainerContentsStore } from "../explorer/engineContainerContentsStore";
@@ -192,43 +193,161 @@ function createEngineLocalProjectionView(
   };
 }
 
-function createEngineReconciliationService(
+type EngineContainerStore = ReturnType<
+  typeof getOrCreateEngineContainerContentsStore
+>;
+
+async function triggerEngineContainerSyncNow(
   client: EngineClient,
-  containerStore: ReturnType<typeof getOrCreateEngineContainerContentsStore>,
-): ReconciliationService {
-  const triggerSyncNow = async (options?: {
+  containerStore: EngineContainerStore,
+  options?: {
     readonly containerId?: string;
     readonly parentId?: string;
-  }) => {
-    try {
-      await client.dispatch({
-        ...(options?.containerId ? { containerId: options.containerId } : {}),
-        method: "syncNow",
-        ...(options?.parentId ? { parentId: options.parentId } : {}),
-      });
-    } catch {
-      // Sync engine may be uninitialized in local-only mode.
-    }
-    await containerStore.refreshLocalContainers();
-  };
+  },
+): Promise<void> {
+  try {
+    await client.dispatch({
+      ...(options?.containerId ? { containerId: options.containerId } : {}),
+      method: "syncNow",
+      ...(options?.parentId ? { parentId: options.parentId } : {}),
+    });
+  } catch {
+    // Sync engine may be uninitialized in local-only mode.
+  }
+  await containerStore.refreshLocalContainers();
+}
 
+function hasUnhydratedContainerMetadata(
+  containerStore: EngineContainerStore,
+): boolean {
+  return containerStore
+    .getSnapshot()
+    .nodes.some(
+      (node) =>
+        Boolean(node.metadataDocumentId) &&
+        node.systemSlot !== "sys_v1_organization_metadata" &&
+        node.metadataReady === false,
+    );
+}
+
+async function waitForUnhydratedContainerMetadata(
+  client: EngineClient,
+  containerStore: EngineContainerStore,
+  signal?: AbortSignal | undefined,
+): Promise<void> {
+  if (!hasUnhydratedContainerMetadata(containerStore) || signal?.aborted) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsubExplorer: (() => void) | null = null;
+    let unsubSync: (() => void) | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      unsubExplorer?.();
+      unsubSync?.();
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const check = () => {
+      void containerStore.refreshLocalContainers().then(() => {
+        if (!hasUnhydratedContainerMetadata(containerStore)) finish();
+      });
+    };
+    unsubExplorer = subscribeEngineSliceUpdates(client, "explorer", check);
+    unsubSync = client.onSyncStatus((status) => {
+      if (status.pendingHttpRequestId === null) check();
+    });
+    signal?.addEventListener("abort", finish, { once: true });
+    timer = setTimeout(finish, 2_500);
+    check();
+  });
+}
+
+async function crawlEngineSyncedContainerDocuments(
+  client: EngineClient,
+  containerStore: EngineContainerStore,
+): Promise<void> {
+  for (const node of containerStore.getSnapshot().nodes) {
+    if (
+      !node.metadataDocumentId ||
+      node.systemSlot === "sys_v1_organization_metadata"
+    ) {
+      continue;
+    }
+    await client
+      .dispatch({ containerId: node.id, method: "syncNow" })
+      .catch(() => undefined);
+  }
+}
+
+async function runAwaitedEngineRefresh(
+  client: EngineClient,
+  containerStore: EngineContainerStore,
+  options?: {
+    readonly confirmRootChildListing?: boolean | undefined;
+    readonly crawlDocuments?: boolean | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<void> {
+  const confirmed = await runEngineRefreshRootLane(client, {
+    ...(options?.confirmRootChildListing !== undefined
+      ? { confirmRootChildListing: options.confirmRootChildListing }
+      : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
+  }).catch(() => false);
+  if (!confirmed && !options?.signal?.aborted) {
+    await triggerEngineContainerSyncNow(client, containerStore);
+  } else {
+    await containerStore.refreshLocalContainers();
+  }
+  if (!options?.signal?.aborted) {
+    await waitForUnhydratedContainerMetadata(
+      client,
+      containerStore,
+      options?.signal,
+    );
+  }
+  if (options?.crawlDocuments && !options.signal?.aborted) {
+    await crawlEngineSyncedContainerDocuments(client, containerStore);
+  }
+}
+
+function createEngineReconciliationService(
+  client: EngineClient,
+  containerStore: EngineContainerStore,
+): ReconciliationService {
   return {
-    catchUpNow: async () => {
-      await triggerSyncNow();
-    },
+    catchUpNow: (options) =>
+      runAwaitedEngineRefresh(client, containerStore, {
+        confirmRootChildListing: true,
+        crawlDocuments: true,
+        signal: options?.signal,
+      }),
     enqueueContainer(containerId) {
-      void triggerSyncNow({ containerId });
+      void triggerEngineContainerSyncNow(client, containerStore, {
+        containerId,
+      });
     },
     enqueueIdleBackfill() {},
-    reconcileAcknowledgedConnection: async () => {
-      await triggerSyncNow();
-    },
-    reconcileNow: async () => {
-      await triggerSyncNow();
-    },
-    reconcileRootContainersNow: async () => {
-      await containerStore.refreshRootLane();
-    },
+    reconcileAcknowledgedConnection: () =>
+      runAwaitedEngineRefresh(client, containerStore, {
+        confirmRootChildListing: false,
+      }),
+    reconcileNow: (options) =>
+      runAwaitedEngineRefresh(client, containerStore, {
+        confirmRootChildListing: true,
+        crawlDocuments: true,
+        signal: options?.signal,
+      }),
+    reconcileRootContainersNow: (options) =>
+      runAwaitedEngineRefresh(client, containerStore, {
+        confirmRootChildListing: false,
+        signal: options?.signal,
+      }),
     resetDiscovered() {},
     resumeOwedDiscovery() {},
     setActiveContainer() {},
@@ -245,6 +364,7 @@ function createEngineReconciliationService(
 export function getOrCreateEngineDeviceFirst(
   client: EngineClient,
   runtime: ContainerContentsStoreRuntime,
+  apiBaseUrl?: string | undefined,
 ): DeviceFirstContainerContents {
   const existing = deviceFirstByClient.get(client);
   if (existing) {
@@ -253,6 +373,7 @@ export function getOrCreateEngineDeviceFirst(
   const containerStore = getOrCreateEngineContainerContentsStore(
     client,
     runtime,
+    apiBaseUrl,
   );
   const bundle: DeviceFirstContainerContents = {
     containerStore,

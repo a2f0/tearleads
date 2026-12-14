@@ -14,39 +14,75 @@ import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { PANE_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/paneTestUtils";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";
+import { useDatabase } from "../../../providers/db/DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "../../../providers/db/sqliteDbName";
 import { IdentityManager } from "../IdentityManager";
 
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+function DatabaseStatusProbe({
+  onStatus,
+}: {
+  readonly onStatus: (status: string) => void;
+}) {
+  const { status } = useDatabase();
+  onStatus(status);
+  return null;
+}
+
 async function renderDestruction(failure: "sqlite" | "blobs") {
   const originalWebSocket = globalThis.WebSocket;
   const host = createIdentityManagerHostConfig();
-  const createRuntime = host.createSQLiteRuntime;
-  if (!createRuntime) {
-    throw new Error("Missing test runtime factory");
+  const baseCreateEngineClient = host.createEngineClient;
+  const baseDeleteEngineDatabase = host.deleteEngineDatabase;
+  if (!baseCreateEngineClient || !baseDeleteEngineDatabase) {
+    throw new Error("Missing test engine factory");
   }
   const gate = createDeferred();
   let deleteCalls = 0;
   let opfs: ReturnType<typeof installIdentityDataTestStorage> | null = null;
   let fingerprint = "";
+  const dbStatusRef: { current: string } = { current: "idle" };
   const hostConfig = host.withOverrides({
-    createSQLiteRuntime: () => {
-      const runtime = createRuntime();
-      const deleteDatabase = runtime.client.delete;
-      runtime.client.delete = async () => {
-        deleteCalls += 1;
-        await gate.promise;
-        if (failure === "sqlite") {
-          throw new Error("Planned worker delete failure");
-        }
-        const result = await deleteDatabase();
-        opfs?.databases.delete(
-          sqliteDbNameForSigningFingerprint(fingerprint).slice(1),
-        );
-        return result;
+    createEngineClient: async (options) => {
+      const client = await baseCreateEngineClient(options);
+      const origDelete = client.deleteDatabase;
+      return {
+        ...client,
+        close: () => client.close(),
+        deleteDatabase: async () => {
+          deleteCalls += 1;
+          await gate.promise;
+          if (failure === "sqlite") {
+            throw new Error("Planned worker delete failure");
+          }
+          await origDelete?.();
+          opfs?.databases.delete(
+            sqliteDbNameForSigningFingerprint(fingerprint).slice(1),
+          );
+        },
+        dispatch: (cmd) => client.dispatch(cmd),
+        getRevisions: () => client.getRevisions(),
+        getSnapshot: (slice, params) => client.getSnapshot(slice, params),
+        ...(client.onHttpMetric
+          ? {
+              onHttpMetric: (listener) =>
+                client.onHttpMetric?.(listener) ?? (() => {}),
+            }
+          : {}),
+        onSyncError: (listener) => client.onSyncError(listener),
+        onSyncStatus: (listener) => client.onSyncStatus(listener),
+        refreshSlice: (slice, params) => client.refreshSlice(slice, params),
+        subscribe: (slice, listener, params) =>
+          client.subscribe(slice, listener, params),
+        ...(client.terminateNow
+          ? { terminateNow: () => client.terminateNow?.() }
+          : {}),
       };
-      return runtime;
+    },
+    deleteEngineDatabase: async (options) => {
+      await baseDeleteEngineDatabase(options);
+      opfs?.databases.delete(options.dbName.slice(1));
     },
   });
   const sdkRef: { current: Tearleads | null } = { current: null };
@@ -66,6 +102,11 @@ async function renderDestruction(failure: "sqlite" | "blobs") {
           sdkRef.current = sdk;
         }}
       >
+        <DatabaseStatusProbe
+          onStatus={(status) => {
+            dbStatusRef.current = status;
+          }}
+        />
         <IdentityManager />
       </IdentityManagerTestRuntime>,
     );
@@ -83,7 +124,7 @@ async function renderDestruction(failure: "sqlite" | "blobs") {
       });
     });
     await waitFor(() => {
-      expect(sdk.database.status).toBe("ready");
+      expect(dbStatusRef.current).toBe("ready");
     });
     fingerprint = sdk.identity.signingFingerprint ?? "";
     opfs = installIdentityDataTestStorage([fingerprint, "b".repeat(64)]);
@@ -96,6 +137,7 @@ async function renderDestruction(failure: "sqlite" | "blobs") {
       opfs,
       fingerprint,
       gate,
+      getDbStatus: () => dbStatusRef.current,
       getDeleteCalls: () => deleteCalls,
       dispose,
     };
@@ -172,7 +214,7 @@ for (const failure of ["sqlite", "blobs"] as const) {
           new Set(["b".repeat(64), blobThumbnailNamespace("b".repeat(64))]),
         );
         expect(sdk.identity.signingFingerprint).toBeNull();
-        expect(sdk.database.status).toBe("idle");
+        expect(fixture.getDbStatus()).toBe("idle");
         expect(view.getByText("No key pair")).toBeTruthy();
       } finally {
         fixture.dispose();

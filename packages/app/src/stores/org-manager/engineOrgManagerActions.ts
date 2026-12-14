@@ -7,6 +7,7 @@ import type {
 } from "@tearleads/client-sdk";
 import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import { OrganizationDirectoryUserResponseSchema } from "@tearleads/validators/response";
+import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
 import {
   projectEngineContainerGrants,
   projectEngineDataUsage,
@@ -19,6 +20,14 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../../providers/engine/engineRemoteWorkflow";
+import {
+  addEngineUserToGroup,
+  createEngineOrganizationGroup,
+  deleteEngineOrganizationGroup,
+  hydrateEngineCustomGroupNames,
+  removeEngineUserFromGroup,
+  revokeEngineOrganizationGrant,
+} from "./engineOrgGroupMutations";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 
 export type OrgManagerOrganizationActions = Pick<
@@ -106,11 +115,13 @@ function parseRosterUser(value: unknown): OrganizationDirectoryUser | null {
 async function syncEngineOrgReadModel(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string,
 ) {
   const scope = activeOrgScope(tearleads);
   if (!scope || !tearleads.network.online) {
     return undefined;
   }
+  await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const outcome = await runEngineRemoteOrgWorkflow(client, {
     operation: "syncReadModel",
     organizationId: scope.organizationId,
@@ -120,8 +131,16 @@ async function syncEngineOrgReadModel(
     return null;
   }
   const readModel = await fetchEngineOrgReadModel(client, scope);
-  return readModel
+  const projected = readModel
     ? projectEngineDirectoryAndGroups(readModel, scope.userId)
+    : null;
+  return projected
+    ? hydrateEngineCustomGroupNames({
+        apiBaseUrl,
+        client,
+        directory: projected,
+        tearleads,
+      })
     : null;
 }
 
@@ -146,6 +165,7 @@ async function withOrgReadModelAndNames<T>(
 function createEngineOrgDirectoryReadActions(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string,
 ): Pick<
   OrgManagerOrganizationActions,
   | "loadDirectoryAndGroups"
@@ -157,7 +177,7 @@ function createEngineOrgDirectoryReadActions(
   | "loadUserDetail"
 > {
   const loadDirectoryAndGroups = () =>
-    syncEngineOrgReadModel(client, tearleads);
+    syncEngineOrgReadModel(client, tearleads, apiBaseUrl);
   return {
     loadDirectoryAndGroups,
     loadDirectoryAndGroupsAfterMutation: loadDirectoryAndGroups,
@@ -176,6 +196,7 @@ function createEngineOrgDirectoryReadActions(
         const reconciled = await syncEngineOrgReadModel(
           client,
           tearleads,
+          apiBaseUrl,
         ).catch(() => undefined);
         if (reconciled === undefined) return null;
       }
@@ -186,8 +207,16 @@ function createEngineOrgDirectoryReadActions(
       const scope = activeOrgScope(tearleads);
       if (!scope) return null;
       const readModel = await fetchEngineOrgReadModel(client, scope);
-      return readModel
+      const projected = readModel
         ? projectEngineDirectoryAndGroups(readModel, scope.userId)
+        : null;
+      return projected
+        ? hydrateEngineCustomGroupNames({
+            apiBaseUrl,
+            client,
+            directory: projected,
+            tearleads,
+          })
         : null;
     },
     loadUserDetail: (userId) =>
@@ -200,6 +229,7 @@ function createEngineOrgDirectoryReadActions(
 function createEngineOrgUsageAndHistoryActions(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string,
 ): Pick<
   OrgManagerOrganizationActions,
   | "loadDataUsage"
@@ -221,6 +251,11 @@ function createEngineOrgUsageAndHistoryActions(
       const local = await loadLocalDataUsage();
       if (!tearleads.network.online) return local;
       try {
+        await ensureAuthenticatedEngineSyncSession(
+          client,
+          apiBaseUrl,
+          tearleads,
+        );
         const outcome = await runEngineRemoteOrgWorkflow(client, {
           operation: "syncDataUsage",
           organizationId: scope.organizationId,
@@ -269,6 +304,7 @@ function createEngineOrgUsageAndHistoryActions(
 function createEngineOrgProfileActions(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string,
 ): Pick<
   OrgManagerOrganizationActions,
   "setRosterTwoFactorRequired" | "updateProfile" | "updateRosterEntry"
@@ -277,6 +313,7 @@ function createEngineOrgProfileActions(
     async setRosterTwoFactorRequired(userId, required) {
       const scope = activeOrgScope(tearleads);
       if (!scope) return null;
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
       const data = await runEngineRemoteOrgWorkflow(client, {
         operation: "setRosterTwoFactorRequired",
         organizationId: scope.organizationId,
@@ -288,6 +325,7 @@ function createEngineOrgProfileActions(
     async updateProfile(profileDocumentId) {
       const scope = activeOrgScope(tearleads);
       if (!scope) return null;
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
       const data = await runEngineRemoteOrgWorkflow(client, {
         operation: "updateOrgProfile",
         organizationId: scope.organizationId,
@@ -305,6 +343,7 @@ function createEngineOrgProfileActions(
     async updateRosterEntry(userId, profileDocumentId) {
       const scope = activeOrgScope(tearleads);
       if (!scope) return null;
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
       const data = await runEngineRemoteOrgWorkflow(client, {
         operation: "updateRosterEntry",
         organizationId: scope.organizationId,
@@ -332,49 +371,49 @@ export function createEngineOrgManagerActions({
     expectedGroupName: string,
   ) => ReturnType<Organizations["removeUserFromGroup"]>;
 } {
-  const requireLegacyPolicyMutations = () => {
-    if (tearleads.runtime.input().infra.dbStatus !== "ready") {
-      throw new Error(
-        "Group policy and grant mutations are not yet available in rust-engine-only mode.",
-      );
-    }
-  };
   return {
     ...createEnginePolicyJournalActions(client, tearleads, apiBaseUrl),
-    ...createEngineOrgDirectoryReadActions(client, tearleads),
-    ...createEngineOrgUsageAndHistoryActions(client, tearleads),
-    ...createEngineOrgProfileActions(client, tearleads),
-    // Known Wave 7B boundary: group-policy and container-grant mutations
-    // require multi-container key-epoch rekeying authored in `client-sdk`.
-    // Fail closed explicitly when legacy SQLite is disabled so sentinel grant
-    // fields from compact engine read models are never passed to legacy SDK.
-    addUserToGroup: async (groupId, targetUserId, expectedGroupName) => {
-      requireLegacyPolicyMutations();
-      return tearleads.organizations.addUserToGroup({
+    ...createEngineOrgDirectoryReadActions(client, tearleads, apiBaseUrl),
+    ...createEngineOrgUsageAndHistoryActions(client, tearleads, apiBaseUrl),
+    ...createEngineOrgProfileActions(client, tearleads, apiBaseUrl),
+    addUserToGroup: (groupId, targetUserId, expectedGroupName) =>
+      addEngineUserToGroup({
+        apiBaseUrl,
+        client,
         expectedGroupName,
         groupId,
         targetUserId,
-      });
-    },
-    createGroup: async (name) => {
-      requireLegacyPolicyMutations();
-      return tearleads.organizations.createGroup(name);
-    },
-    deleteGroup: async (groupId) => {
-      requireLegacyPolicyMutations();
-      return tearleads.organizations.deleteGroup(groupId);
-    },
-    removeUserFromGroup: async (groupId, removedUserId, expectedGroupName) => {
-      requireLegacyPolicyMutations();
-      return tearleads.organizations.removeUserFromGroup({
+        tearleads,
+      }),
+    createGroup: (name) =>
+      createEngineOrganizationGroup({
+        apiBaseUrl,
+        client,
+        name,
+        tearleads,
+      }),
+    deleteGroup: (groupId) =>
+      deleteEngineOrganizationGroup({
+        apiBaseUrl,
+        client,
+        groupId,
+        tearleads,
+      }),
+    removeUserFromGroup: (groupId, removedUserId, expectedGroupName) =>
+      removeEngineUserFromGroup({
+        apiBaseUrl,
+        client,
         expectedGroupName,
         groupId,
         removedUserId,
-      });
-    },
-    revokeGrant: async (grant) => {
-      requireLegacyPolicyMutations();
-      return tearleads.organizations.revokeGrant(grant);
-    },
+        tearleads,
+      }),
+    revokeGrant: (grant) =>
+      revokeEngineOrganizationGrant({
+        apiBaseUrl,
+        client,
+        grant,
+        tearleads,
+      }),
   };
 }

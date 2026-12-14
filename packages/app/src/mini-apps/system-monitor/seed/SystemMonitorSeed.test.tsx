@@ -33,6 +33,8 @@ test(
   async () => {
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: true,
+    }).withOverrides({
+      allowLocalSeeding: true,
     });
     const view = renderPane({ hostConfig, pinSystemMonitor: false });
 
@@ -97,7 +99,11 @@ test(
       continuityAssetsUrl: "/continuity",
     });
 
-    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+    const view = renderPane({
+      engineRuntimeMode: "legacy",
+      hostConfig,
+      pinSystemMonitor: false,
+    });
 
     openSystemMonitor(view);
     const seedTab = await view.findByRole("tab", { name: "Seed" });
@@ -118,23 +124,32 @@ test(
       view.container.querySelector(".system-monitor-seed-status"),
     ).toBeNull();
 
-    const remoteButton = view.getByRole("button", {
-      name: "Seed Sync Refusals",
-    }) as HTMLButtonElement;
-    const localButton = view.getByRole("button", {
-      name: "Seed Local Fixtures Only",
-    }) as HTMLButtonElement;
     // Wait for auto-provisioning authentication to settle so session login
-    // cannot retire the continuity scope mid-seed.
+    // cannot retire the continuity scope mid-seed. Re-query inside waitFor
+    // because SystemMonitorSeed re-keys when the generated identity lands.
     await waitFor(
       () => {
-        expect(remoteButton.disabled).toBe(false);
-        expect(localButton.disabled).toBe(false);
+        expect(
+          (
+            view.getByRole("button", {
+              name: "Seed Sync Refusals",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
+        expect(
+          (
+            view.getByRole("button", {
+              name: "Seed Local Fixtures Only",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
 
-    fireEvent.click(localButton);
+    fireEvent.click(
+      view.getByRole("button", { name: "Seed Local Fixtures Only" }),
+    );
 
     await waitFor(
       () => {
@@ -163,28 +178,41 @@ test(
       profile: APP_HOST_PROFILES.demo,
     });
 
-    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+    const view = renderPane({
+      engineRuntimeMode: "legacy",
+      hostConfig,
+      pinSystemMonitor: false,
+    });
 
     openSystemMonitor(view);
     fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
 
-    const remoteButton = view.getByRole("button", {
-      name: "Seed Sync Refusals",
-    }) as HTMLButtonElement;
-    const localButton = view.getByRole("button", {
-      name: "Seed Local Fixtures Only",
-    }) as HTMLButtonElement;
     // Wait for auto-provisioning authentication to settle so session login
-    // cannot retire the continuity scope mid-seed.
+    // cannot retire the continuity scope mid-seed. Re-query inside waitFor
+    // because SystemMonitorSeed re-keys when the generated identity lands.
     await waitFor(
       () => {
-        expect(remoteButton.disabled).toBe(false);
-        expect(localButton.disabled).toBe(false);
+        expect(
+          (
+            view.getByRole("button", {
+              name: "Seed Sync Refusals",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
+        expect(
+          (
+            view.getByRole("button", {
+              name: "Seed Local Fixtures Only",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
 
-    fireEvent.click(localButton);
+    fireEvent.click(
+      view.getByRole("button", { name: "Seed Local Fixtures Only" }),
+    );
     const cancelButton = view.getByRole("button", { name: "Cancel" });
     fireEvent.click(cancelButton);
 
@@ -215,7 +243,11 @@ test(
         throw new Error("Opening the Seed tab starts no seed account.");
       },
     });
-    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+    const view = renderPane({
+      engineRuntimeMode: "legacy",
+      hostConfig,
+      pinSystemMonitor: false,
+    });
 
     openSystemMonitor(view);
     fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
@@ -249,6 +281,7 @@ test(
       },
     });
     const view = renderPane({
+      engineRuntimeMode: "legacy",
       hostConfig,
       legalTermsAgreement,
       pinSystemMonitor: false,

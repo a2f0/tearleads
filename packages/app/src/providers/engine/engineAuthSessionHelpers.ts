@@ -1,4 +1,6 @@
 import {
+  createDocumentSignerDeviceId,
+  DOCUMENTS_APP_KIND,
   type EngineClient,
   type SessionTwoFactorCode,
   type Tearleads,
@@ -17,6 +19,7 @@ import type { EngineHostSnapshot } from "./EngineProvider";
 import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
+  enqueueClientWorkflow,
   readNonEmptyString,
   readRecordField,
 } from "./engineRemoteWorkflow";
@@ -30,8 +33,10 @@ const TWO_FACTOR_LOGIN_CODE_MAP: ReadonlyMap<string, TwoFactorLoginErrorCode> =
 
 /**
  * Resolves the ready `EngineClient` only when it belongs to
- * `expectedSigningFingerprint` (preventing identity switches from writing to
- * the previous identity's open SQLite database before the lifecycle switches).
+ * `expectedSigningFingerprint` and (when driven by `AppRuntimeLifecycleProvider`)
+ * the runtime lifecycle has completed schema migration (`status === "ready"`),
+ * preventing consumers from querying an unmigrated database or firing scope
+ * resets when `dbStatus`/`dbId` flip from `"idle"` to `"ready"`.
  */
 export function resolveReadyEngineClientForIdentity(
   snapshot: EngineHostSnapshot | null | undefined,
@@ -40,21 +45,23 @@ export function resolveReadyEngineClientForIdentity(
   if (snapshot?.engineState.status !== "ready") {
     return null;
   }
-  if (
-    snapshot.lifecycle.hasLifecycleOwner &&
-    expectedSigningFingerprint !== undefined
-  ) {
-    if (expectedSigningFingerprint === null) {
+  if (snapshot.lifecycle.hasLifecycleOwner) {
+    if (snapshot.lifecycle.runtimeState?.status !== "ready") {
       return null;
     }
-    const expectedDbName = sqliteDbNameForSigningFingerprint(
-      expectedSigningFingerprint,
-    );
-    if (
-      snapshot.engineState.target?.dbName !== expectedDbName ||
-      snapshot.lifecycle.activeDbName !== expectedDbName
-    ) {
-      return null;
+    if (expectedSigningFingerprint !== undefined) {
+      if (expectedSigningFingerprint === null) {
+        return null;
+      }
+      const expectedDbName = sqliteDbNameForSigningFingerprint(
+        expectedSigningFingerprint,
+      );
+      if (
+        snapshot.engineState.target?.dbName !== expectedDbName ||
+        snapshot.lifecycle.activeDbName !== expectedDbName
+      ) {
+        return null;
+      }
     }
   }
   return snapshot.engineState.client;
@@ -83,7 +90,7 @@ export function mapDeviceDescriptorInput(
   };
 }
 
-export function translateEngineAuthError(error: unknown): never {
+export function rethrowKnownEngineLoginError(error: unknown): void {
   if (error instanceof EngineRemoteWorkflowError) {
     const twoFactorCode = error.errorCode
       ? TWO_FACTOR_LOGIN_CODE_MAP.get(error.errorCode)
@@ -101,6 +108,10 @@ export function translateEngineAuthError(error: unknown): never {
       throw suspended;
     }
   }
+}
+
+export function translateEngineAuthError(error: unknown): never {
+  rethrowKnownEngineLoginError(error);
   throw error;
 }
 
@@ -119,13 +130,177 @@ export function buildRootKeysFromIdentity(
   };
 }
 
+async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
+  try {
+    const statusRes = await client.dispatch({ method: "syncStatus" });
+    return (
+      statusRes.kind === "syncStatus" && statusRes.status.lifecycle === "active"
+    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      message.includes("sync_not_initialized") ||
+      message.includes("sync runtime is not initialized")
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export async function ensureUnauthenticatedEngineSyncActive(
+  client: EngineClient,
+  apiBaseUrl: string,
+  signingFingerprint: string | null,
+): Promise<void> {
+  const apiOrigin = resolveCanonicalApiOrigin(apiBaseUrl);
+  if (!apiOrigin) {
+    return;
+  }
+  if (await isEngineSyncActive(client)) {
+    return;
+  }
+  await enqueueClientWorkflow(client, async () => {
+    if (await isEngineSyncActive(client)) {
+      return;
+    }
+    await client.dispatch({
+      config: {
+        apiOrigin,
+        appKind: DOCUMENTS_APP_KIND,
+        deviceId: signingFingerprint
+          ? createDocumentSignerDeviceId(signingFingerprint)
+          : "pre-auth-device",
+        userId: signingFingerprint
+          ? `pre-auth-${signingFingerprint.slice(0, 12)}`
+          : "pre-auth-user",
+      },
+      initialCrawl: false,
+      method: "syncStart",
+    });
+  });
+}
+
+async function isEngineSyncAuthenticated(
+  client: EngineClient,
+): Promise<boolean> {
+  try {
+    const statusRes = await client.dispatch({ method: "syncStatus" });
+    return (
+      statusRes.kind === "syncStatus" &&
+      statusRes.status.lifecycle === "active" &&
+      statusRes.status.authenticated
+    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      message.includes("sync_not_initialized") ||
+      message.includes("sync runtime is not initialized")
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export async function ensureAuthenticatedEngineSyncSession(
+  client: EngineClient,
+  apiBaseUrl: string | undefined,
+  tearleads: Tearleads,
+): Promise<void> {
+  if (!apiBaseUrl) return;
+  const apiOrigin = resolveCanonicalApiOrigin(apiBaseUrl);
+  const { authToken, userId } = tearleads.session;
+  if (!apiOrigin || !authToken || !userId) return;
+  if (await isEngineSyncAuthenticated(client)) {
+    return;
+  }
+  await enqueueClientWorkflow(client, async () => {
+    if (await isEngineSyncAuthenticated(client)) {
+      return;
+    }
+    const enrolled = await client
+      .dispatch({
+        identityTrustDomain: apiOrigin,
+        method: "getDeviceEnrollment",
+        userId,
+      })
+      .catch(() => null);
+    const enrolledDeviceId =
+      enrolled?.kind === "deviceEnrollment" &&
+      enrolled.enrollment?.status === "enrolled" &&
+      enrolled.enrollment.deviceId.length > 0
+        ? enrolled.enrollment.deviceId
+        : null;
+    const signingFingerprint = tearleads.identity.signingFingerprint;
+    const session = { issuedAtMs: Date.now(), token: authToken, userId };
+    await client.dispatch({
+      config: {
+        apiOrigin,
+        appKind: DOCUMENTS_APP_KIND,
+        deviceId:
+          enrolledDeviceId ??
+          (signingFingerprint
+            ? createDocumentSignerDeviceId(signingFingerprint)
+            : "pre-auth-device"),
+        userId,
+      },
+      initialCrawl: false,
+      method: "syncStart",
+      session,
+    });
+  });
+}
+
+async function findExistingLocalRootContainer(client: EngineClient): Promise<{
+  readonly containerId: string;
+  readonly organizationId: string | null;
+} | null> {
+  const listed = await client.dispatch({ method: "listContainers" });
+  if (listed.kind !== "containers") {
+    return null;
+  }
+  const existingRoot =
+    listed.containers.find(
+      (container) =>
+        container.parentId === null &&
+        !container.systemSlot &&
+        container.organizationId.length > 0,
+    ) ??
+    listed.containers.find(
+      (container) => container.parentId === null && !container.systemSlot,
+    );
+  if (!existingRoot) {
+    return null;
+  }
+  return {
+    containerId: existingRoot.id,
+    organizationId:
+      existingRoot.organizationId.length > 0
+        ? existingRoot.organizationId
+        : null,
+  };
+}
+
 export async function bootstrapEngineLocalRootContainer(
   client: EngineClient,
   tearleads: Tearleads,
   isCurrent: () => boolean = () => true,
 ): Promise<string | null> {
-  const existingContainerId = tearleads.session.containerId;
-  const organizationId = tearleads.session.organizationId;
+  let existingContainerId = tearleads.session.containerId;
+  let organizationId = tearleads.session.organizationId;
+  if (!existingContainerId && !organizationId) {
+    const existingRoot = await findExistingLocalRootContainer(client);
+    if (!isCurrent()) {
+      return null;
+    }
+    if (existingRoot) {
+      existingContainerId = existingRoot.containerId;
+      if (existingRoot.organizationId) {
+        organizationId = existingRoot.organizationId;
+      }
+    }
+  }
   const result = await client.dispatch({
     ...(existingContainerId ? { containerId: existingContainerId } : {}),
     method: "bootstrapLocalRootContainer",
@@ -139,7 +314,10 @@ export async function bootstrapEngineLocalRootContainer(
   if (!isCurrent()) {
     return null;
   }
-  const { containerId } = result.result;
+  const { containerId, created } = result.result;
+  if (created) {
+    tearleads.log("Root container created");
+  }
   if (tearleads.session.containerId !== containerId) {
     tearleads.session.setContext({ containerId });
   }
@@ -185,6 +363,25 @@ export async function recordEngineIdentityAccountBinding(
       userId,
     },
     method: "setIdentityAccountBinding",
+  });
+}
+
+export function clearEngineSessionAuth(
+  session: Tearleads["session"],
+  options: {
+    readonly preservePendingInitialSignIn?: boolean | undefined;
+    readonly signInRefusal?: "device_removed" | null | undefined;
+  } = {},
+): void {
+  const signInRefusal = options.signInRefusal ?? null;
+  const preserve =
+    signInRefusal === null && options.preservePendingInitialSignIn === true;
+  session.setContext({
+    authToken: null,
+    isAuthenticated: false,
+    isRoot: false,
+    pendingInitialSignIn: preserve ? session.pendingInitialSignIn : false,
+    signInRefusal,
   });
 }
 

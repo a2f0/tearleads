@@ -80,16 +80,22 @@ export async function bootRealWasmAppRuntime(options: {
     return null;
   }
 
-  const view = render(
+  const renderTree = (autoProvisionEnabled: boolean) => (
     <AppRuntimeProvider
-      autoProvisionEnabled={options.autoProvisionEnabled ?? false}
+      autoProvisionEnabled={autoProvisionEnabled}
       engineRuntimeMode="rust-engine"
       hostConfig={hostConfig}
     >
       <BootProbe />
       {options.children}
-    </AppRuntimeProvider>,
+    </AppRuntimeProvider>
   );
+
+  // Hold auto-provisioning until the harness injects `rootContainerId` and
+  // session context; otherwise `SystemBootstrapProvider` can provision a
+  // local-only Contacts/self-contact under an ephemeral `organizationId: ""`
+  // root before this harness switches `session.containerId` to `rootContainerId`.
+  const view = render(renderTree(false));
 
   await act(async () => {
     await captured.generateKey?.();
@@ -133,6 +139,12 @@ export async function bootRealWasmAppRuntime(options: {
       userId: options.authenticated ? userId : null,
     });
   });
+
+  if (options.autoProvisionEnabled) {
+    await act(async () => {
+      view.rerender(renderTree(true));
+    });
+  }
 
   return {
     client,

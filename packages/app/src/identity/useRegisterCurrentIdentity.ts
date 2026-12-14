@@ -144,8 +144,15 @@ async function signBackIn(
   identitySnapshot: Tearleads["identity"]["snapshot"],
   declined: boolean,
 ): Promise<boolean> {
+  if (
+    tearleads.identity.snapshot === identitySnapshot &&
+    tearleads.session.isAuthenticated
+  ) {
+    return true;
+  }
   const recovered = await login();
   if (tearleads.identity.snapshot !== identitySnapshot) return false;
+  if (tearleads.session.isAuthenticated) return true;
   if (declined && !recovered) {
     throw new RegistrationRecoveryError(tearleads.network.online);
   }

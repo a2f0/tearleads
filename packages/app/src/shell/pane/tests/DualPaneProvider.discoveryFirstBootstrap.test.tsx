@@ -141,6 +141,7 @@ test(
     const probe = createBootstrapProbe();
     const view = renderDualPane({
       autoProvisionRight: false,
+      engineRuntimeMode: "legacy",
       rightPaneProvider: probe.ReceiverProvider,
       children: <probe.Probe />,
     });

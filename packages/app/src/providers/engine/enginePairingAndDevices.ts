@@ -18,11 +18,13 @@ import { base64ToBytes } from "@tearleads/encoding";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   applyAuthenticatedEngineSession,
+  ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
   translateEngineAuthError,
 } from "./engineAuthSessionHelpers";
 import {
+  extractApprovedRootIdentity,
   parseEngineDeviceDescriptor,
   resolveMutationActor,
   resolveRootPublicKeys,
@@ -98,10 +100,19 @@ export async function startEngineDevicePairing(
   }
 }
 
+export type EnginePollDevicePairingOutcome =
+  | PollDevicePairingOutcome
+  | {
+      readonly rootIdentity?: RootPublicIdentity | undefined;
+      readonly signingFingerprint: string;
+      readonly status: "approved";
+      readonly userId: string;
+    };
+
 export async function pollEngineDevicePairing(
   client: EngineClient,
   pairingId: string,
-): Promise<PollDevicePairingOutcome> {
+): Promise<EnginePollDevicePairingOutcome> {
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
       operation: "pollDevicePairingStatus",
@@ -117,7 +128,16 @@ export async function pollEngineDevicePairing(
         readRecordField(data, "rootSigningKeyFingerprint"),
       );
       if (userId && signingFingerprint) {
-        return { signingFingerprint, status: "approved", userId };
+        const rootIdentity = extractApprovedRootIdentity(
+          data,
+          signingFingerprint,
+        );
+        return {
+          ...(rootIdentity ? { rootIdentity } : {}),
+          signingFingerprint,
+          status: "approved",
+          userId,
+        };
       }
     }
     return {
@@ -145,6 +165,8 @@ export async function finishEngineDevicePairing(
   pairingId: string,
   signingFingerprint: string,
   options?: FinishDevicePairingOptions | undefined,
+  pairingSessionHandoff?: Readonly<Record<string, unknown>> | null | undefined,
+  apiBaseUrl?: string | undefined,
 ): Promise<FinishDevicePairingOutcome> {
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
@@ -152,11 +174,19 @@ export async function finishEngineDevicePairing(
   const twoFactor = mapSessionTwoFactorInput(options?.twoFactor);
   let data: Readonly<Record<string, unknown>>;
   try {
+    if (apiBaseUrl) {
+      await ensureUnauthenticatedEngineSyncActive(
+        client,
+        apiBaseUrl,
+        signingFingerprint,
+      );
+    }
     data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       installSession: true,
       operation: "finishDevicePairing",
       pairingId,
+      ...(pairingSessionHandoff ? { pairingSessionHandoff } : {}),
       ...(twoFactor ? { twoFactor } : {}),
     });
   } catch (error: unknown) {

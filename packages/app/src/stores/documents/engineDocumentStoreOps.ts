@@ -24,12 +24,20 @@ export interface EngineDocumentOpsContext {
     edit: EngineDocumentSessionEdit,
     options?: {
       readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
+      readonly onBeforeApplySnapshot?: (() => void) | undefined;
       readonly stillCurrent?: (() => boolean) | undefined;
     },
   ) => Promise<boolean>;
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
+  readonly beginOptimisticFields: (
+    kind: string,
+    patch: Readonly<Record<string, string | null>>,
+  ) => number | null;
+  readonly beginOptimisticText: (value: string) => number | null;
+  readonly clearOptimisticFields: (seq: number) => void;
+  readonly clearOptimisticText: (seq: number) => void;
   readonly client: EngineClient;
   readonly ensureInitialized: () => Promise<boolean>;
   readonly getContainerId: () => string | null;
@@ -40,6 +48,8 @@ export interface EngineDocumentOpsContext {
     Record<string, DocumentAttachmentStatus>
   >;
   readonly getUserId: () => string | null;
+  readonly isDeferredBirth: () => boolean;
+  readonly isLatestOptimisticText: (seq: number) => boolean;
   readonly localId: string;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
@@ -220,12 +230,14 @@ export async function runEngineCheckHeldAttachments(
 export function requestEngineDocumentSync(
   ctx: EngineDocumentOpsContext,
   includeAttachments: boolean,
+  ifNeeded = false,
 ): Promise<boolean> {
   const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
   const containerId = ctx.getContainerId();
   if (targetDocId) {
     const docPromise = ctx.client.dispatch({
       documentId: targetDocId,
+      ...(ifNeeded ? { ifNeeded: true } : {}),
       localId: ctx.localId,
       method: "syncRequestDocumentSync",
     });
@@ -242,6 +254,11 @@ export function requestEngineDocumentSync(
       () => true,
       () => false,
     );
+  }
+  if (ifNeeded) {
+    // Local-only documents already enqueue `LocalIntents` on commit/recovery;
+    // do not force a container document-lane crawl (`POST /containers/documents/query`).
+    return Promise.resolve(true);
   }
   return ctx.client
     .dispatch({

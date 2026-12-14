@@ -299,6 +299,7 @@ export function getUserSystemContainerRulesByKind(
 
 export interface SystemContainerScope {
   epoch1UserEncryptionSecretKey?: Uint8Array | null | undefined;
+  precomputedContactsV2Slot?: ContainerSystemSlot | null | undefined;
   signingPrivateKey: Uint8Array | null;
   organizationId: string | null;
   rootContainerId: string | null;
@@ -306,6 +307,7 @@ export interface SystemContainerScope {
 
 export async function deriveUserSystemContainers({
   epoch1UserEncryptionSecretKey = null,
+  precomputedContactsV2Slot = null,
   signingPrivateKey,
   organizationId,
   rootContainerId,
@@ -314,12 +316,14 @@ export async function deriveUserSystemContainers({
     organizationId ??
     (rootContainerId &&
       (await deriveRegistrationOrganizationId(rootContainerId)));
-  const contactsV2Slot = epoch1UserEncryptionSecretKey
-    ? await deriveContainerSystemSlot({
-        definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION,
-        secretKey: epoch1UserEncryptionSecretKey,
-      })
-    : null;
+  const contactsV2Slot =
+    precomputedContactsV2Slot ??
+    (epoch1UserEncryptionSecretKey
+      ? await deriveContainerSystemSlot({
+          definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION,
+          secretKey: epoch1UserEncryptionSecretKey,
+        })
+      : null);
   const contactsV1Slot = signingPrivateKey
     ? await deriveContainerSystemSlot({
         definition: CONTACTS_CONTAINER_SYSTEM_SLOT_V1_DEFINITION,

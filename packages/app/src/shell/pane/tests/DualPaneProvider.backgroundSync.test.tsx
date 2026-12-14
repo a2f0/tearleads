@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import type { ContainerContentsStore, Tearleads } from "@tearleads/client-sdk";
+import type {
+  ContainerContentsStore,
+  EngineClient,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { cleanup, fireEvent, within } from "@testing-library/react";
 import { settleAppTestRuntimeInAct } from "../../../../test/helpers/appRuntimeIdle";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
@@ -43,6 +47,7 @@ import {
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
@@ -57,8 +62,16 @@ afterEach(async () => {
   await resetMockServer();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-function SdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
-  sdks.set(usePaneSide(), useTearleads());
+function SdkProbe({
+  engineClients,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
+  const side = usePaneSide();
+  sdks.set(side, useTearleads());
+  engineClients.set(side, useIdentityEngineClient());
   return null;
 }
 
@@ -71,12 +84,23 @@ interface PeerFolderDocument {
 async function peerFolderDocuments(
   trees: ReadonlyMap<PaneSide, ContainerContentsStore>,
   sdks: ReadonlyMap<PaneSide, Tearleads>,
+  engineClients: ReadonlyMap<PaneSide, EngineClient | null>,
 ): Promise<PeerFolderDocument[]> {
   const containerId =
     trees
       .get("right")
       ?.getSnapshot()
       .nodes.find((node) => node.name === SHARED_FOLDER)?.id ?? null;
+  const engineClient = engineClients.get("right");
+  if (containerId && engineClient) {
+    const res = await engineClient.dispatch({
+      containerId,
+      method: "listDocuments",
+    });
+    return res.kind === "documents"
+      ? res.documents.map((row) => ({ localId: row.localId, title: row.title }))
+      : [];
+  }
   const sdk = sdks.get("right");
   if (!containerId || !sdk) return [];
   const window = await sdk.containerContents
@@ -91,7 +115,19 @@ function describeDocuments(documents: readonly PeerFolderDocument[]): string {
 
 async function remoteContactDocumentIds(
   sdk: Tearleads | undefined,
+  engineClient: EngineClient | null | undefined,
 ): Promise<string[]> {
+  if (engineClient) {
+    const res = await engineClient.dispatch({
+      method: "listAllDocuments",
+      options: { documentKind: "contact" },
+    });
+    return res.kind === "allDocuments"
+      ? res.result.documents
+          .map((row) => row.documentId)
+          .filter((documentId): documentId is string => documentId !== null)
+      : [];
+  }
   if (!sdk) return [];
   const contacts = await sdk.documents.list({ documentKind: "contact" });
   return (contacts?.rows ?? [])
@@ -112,11 +148,12 @@ test(
     useTestApiAppHandlers();
     const trees = new Map<PaneSide, ContainerContentsStore>();
     const sdks = new Map<PaneSide, Tearleads>();
+    const engineClients = new Map<PaneSide, EngineClient | null>();
     const view = renderDualPane({
       children: (
         <>
           <ContainerTreeProbe trees={trees} />
-          <SdkProbe sdks={sdks} />
+          <SdkProbe engineClients={engineClients} sdks={sdks} />
         </>
       ),
     });
@@ -142,7 +179,7 @@ test(
     let documents: PeerFolderDocument[] = [];
     await waitForCondition(
       async () => {
-        documents = await peerFolderDocuments(trees, sdks);
+        documents = await peerFolderDocuments(trees, sdks, engineClients);
         return documents.some((document) => document.title === SHARED_NOTE);
       },
       () =>
@@ -167,7 +204,7 @@ test(
     // Paused, the founder's new note reaches nothing on the peer's device.
     await createNoteInContainer(founderPane, SHARED_FOLDER, PAUSED_NOTE);
     expect(await settleSync()).toBe(true);
-    documents = await peerFolderDocuments(trees, sdks);
+    documents = await peerFolderDocuments(trees, sdks, engineClients);
     expect(documents.map((document) => document.title)).toEqual([SHARED_NOTE]);
 
     // Resuming catches up in the background, still without Explorer.
@@ -177,7 +214,7 @@ test(
     );
     await waitForCondition(
       async () => {
-        documents = await peerFolderDocuments(trees, sdks);
+        documents = await peerFolderDocuments(trees, sdks, engineClients);
         return documents.some((document) => document.title === PAUSED_NOTE);
       },
       () =>
@@ -193,8 +230,9 @@ test(
   async () => {
     useTestApiAppHandlers();
     const sdks = new Map<PaneSide, Tearleads>();
+    const engineClients = new Map<PaneSide, EngineClient | null>();
     const view = renderDualPane({
-      children: <SdkProbe sdks={sdks} />,
+      children: <SdkProbe engineClients={engineClients} sdks={sdks} />,
     });
     const seedSessionPane = getPaneRoot(view, "left");
     const browserPane = getPaneRoot(view, "right");
@@ -206,6 +244,7 @@ test(
     const memberLink = await createPeerIdentityLink(memberUserId);
     const founderContactDocumentIds = await remoteContactDocumentIds(
       sdks.get("left"),
+      engineClients.get("left"),
     );
     expect(founderContactDocumentIds.length).toBeGreaterThanOrEqual(2);
 
@@ -241,6 +280,7 @@ test(
       async () => {
         restoredContactDocumentIds = await remoteContactDocumentIds(
           sdks.get("right"),
+          engineClients.get("right"),
         );
         return founderContactDocumentIds.every((documentId) =>
           restoredContactDocumentIds.includes(documentId),
@@ -264,6 +304,18 @@ test(
     let contactTitles: string[] = [];
     await waitForCondition(
       async () => {
+        const rightEngine = engineClients.get("right");
+        if (rightEngine) {
+          const res = await rightEngine.dispatch({
+            method: "listAllDocuments",
+            options: { documentKind: "contact" },
+          });
+          contactTitles =
+            res.kind === "allDocuments"
+              ? res.result.documents.map((row) => row.title)
+              : [];
+          return contactTitles.includes("Ada Lovelace");
+        }
         const sdk = sdks.get("right");
         if (!sdk) return false;
         const contacts = await sdk.documents.list({ documentKind: "contact" });

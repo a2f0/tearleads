@@ -109,13 +109,13 @@ async function initializeContactsStore(
     return;
   }
   state.entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+  for (const entry of entries) {
+    ensureContactDocumentStore(state, entry.id);
+  }
   setContactsSnapshot(state, {
     entries: sortContactEntries([...state.entriesById.values()]),
     ready: true,
   });
-  for (const entry of entries) {
-    ensureContactDocumentStore(state, entry.id);
-  }
   state.initialized = true;
 }
 

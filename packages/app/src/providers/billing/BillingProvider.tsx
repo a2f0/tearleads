@@ -1,5 +1,4 @@
 import {
-  type OrganizationBilling,
   type OrganizationBillingView,
   requestAllDomainSyncLanes,
   resolveOrganizationBillingView,
@@ -25,125 +24,22 @@ import {
   startEngineTrial,
 } from "../engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { BILLING_LABELS } from "./billingLabels";
-
-/** Stable billing snapshot shared via context; the derived view lives in the hook. */
-interface OrganizationBillingContextValue {
-  readonly billing: OrganizationBilling | null;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly refresh: () => Promise<void>;
-  /** Start the free trial (admin-only server-side); returns whether it succeeded. */
-  readonly startTrial: () => Promise<boolean>;
-}
-
-type LogError = (message: string | Error, cause?: unknown) => void;
-
-/** The billing methods this provider needs from the SDK facade. */
-interface BillingClient {
-  /** Connectivity, so an offline read failure is not reported as a defect. */
-  readonly network: { readonly online: boolean };
-  readonly organizations: {
-    readonly loadBilling: () => Promise<OrganizationBilling | null>;
-    readonly startTrial: () => Promise<OrganizationBilling | null>;
-  };
-}
-
-interface ScopedBillingState {
-  readonly organizationId: string | null;
-  readonly billing: OrganizationBilling | null;
-  readonly loading: boolean;
-  readonly error: string | null;
-}
-
-function emptyBillingState(organizationId: string | null): ScopedBillingState {
-  return {
-    organizationId,
-    billing: null,
-    loading: organizationId !== null,
-    error: null,
-  };
-}
-
-interface BillingRequestGuard {
-  readonly activeOrganizationIdRef: {
-    readonly current: string | null;
-  };
-  readonly billingMutationVersionRef: {
-    current: number;
-  };
-  readonly readRequestIdRef: {
-    current: number;
-  };
-  readonly scopeGenerationRef: {
-    current: number;
-  };
-  readonly trialRequestIdRef: {
-    current: number;
-  };
-}
-
-interface BillingReadRequest {
-  readonly billingMutationVersion: number;
-  readonly organizationId: string;
-  readonly requestId: number;
-  readonly scopeGeneration: number;
-}
-
-function organizationScopeIsCurrent(
-  guard: BillingRequestGuard,
-  organizationId: string,
-  scopeGeneration: number,
-): boolean {
-  return (
-    guard.activeOrganizationIdRef.current === organizationId &&
-    guard.scopeGenerationRef.current === scopeGeneration
-  );
-}
-
-function readRequestIsCurrent(
-  guard: BillingRequestGuard,
-  request: BillingReadRequest,
-): boolean {
-  return (
-    organizationScopeIsCurrent(
-      guard,
-      request.organizationId,
-      request.scopeGeneration,
-    ) &&
-    guard.readRequestIdRef.current === request.requestId &&
-    guard.billingMutationVersionRef.current === request.billingMutationVersion
-  );
-}
-
-function trialRequestIsCurrent(
-  guard: BillingRequestGuard,
-  organizationId: string,
-  scopeGeneration: number,
-  trialRequestId: number,
-): boolean {
-  return (
-    organizationScopeIsCurrent(guard, organizationId, scopeGeneration) &&
-    guard.trialRequestIdRef.current === trialRequestId
-  );
-}
-
-// Keeps the organization's billing (dropping another organization's) while
-// setting the loading flag and error.
-function retainBillingState(
-  organizationId: string,
-  loading: boolean,
-  error: string | null,
-): (current: ScopedBillingState) => ScopedBillingState {
-  return (current) => ({
-    organizationId,
-    billing: current.organizationId === organizationId ? current.billing : null,
-    loading,
-    error,
-  });
-}
+import {
+  type BillingClient,
+  type BillingReadRequest,
+  type BillingRequestGuard,
+  emptyBillingState,
+  type BillingLogError as LogError,
+  type OrganizationBillingContextValue,
+  readRequestIsCurrent,
+  retainBillingState,
+  type ScopedBillingState,
+  trialRequestIsCurrent,
+} from "./billingProviderState";
 
 type LoadedBilling = Awaited<
   ReturnType<BillingClient["organizations"]["loadBilling"]>
@@ -395,6 +291,7 @@ export function syncBillingBlockAppliesToOrganization(
  * source and the same refresh, so a single GET backs both.
  */
 export function BillingProvider({ children }: PropsWithChildren) {
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const tearleads = useTearleads();
   const engineHost = useOptionalEngineHost();
   const engineClient = useIdentityEngineClient();
@@ -411,15 +308,17 @@ export function BillingProvider({ children }: PropsWithChildren) {
     if (!engineClient || !activeOrganizationId) {
       return tearleads;
     }
+    const session = { apiBaseUrl, tearleads };
     return {
       network: tearleads.network,
       organizations: {
         loadBilling: () =>
-          loadEngineBilling(engineClient, activeOrganizationId),
-        startTrial: () => startEngineTrial(engineClient, activeOrganizationId),
+          loadEngineBilling(engineClient, activeOrganizationId, session),
+        startTrial: () =>
+          startEngineTrial(engineClient, activeOrganizationId, session),
       },
     };
-  }, [activeOrganizationId, engineClient, tearleads]);
+  }, [activeOrganizationId, apiBaseUrl, engineClient, tearleads]);
   const value = useOrganizationBillingState(
     billingClient,
     activeOrganizationId,

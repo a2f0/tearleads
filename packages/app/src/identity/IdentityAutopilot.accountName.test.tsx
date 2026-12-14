@@ -29,6 +29,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
+import * as engineAuthActions from "../providers/engine/engineAuthActions";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -44,7 +45,7 @@ test(
     );
     const manager = await openIdentityManagerFromPane(view);
     await chooseNewIdentity(manager);
-    const register = spyOn(sdk().session, "registerIdentity");
+    using register = spyOn(engineAuthActions, "registerViaEngine");
 
     // Naming precedes derivation as well as registration.
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
@@ -72,7 +73,7 @@ test(
       { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
     );
     expect(register).toHaveBeenCalledTimes(1);
-    expect(register.mock.calls[0]?.[0]).toMatchObject({
+    expect(register.mock.calls[0]?.[3]).toMatchObject({
       organizationProfileName: "Bob's Org",
       rosterProfileNickname: "Bob",
     });
@@ -130,96 +131,105 @@ test(
     }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
 
     // Closing the name form leaves the device keyless.
-    const first = renderLifecyclePane(hostConfig);
-    const firstRegister = spyOn(first.sdk().session, "registerIdentity");
-    await chooseNewIdentity(await openIdentityManagerFromPane(first.view));
-    expect(sealedAccountNaming(namespace)).toBeNull();
-    expect(first.sdk().identity.signingKeyPair).toBeNull();
-    await within(first.view.container).findByRole(
-      "textbox",
-      { name: "What should we call you?" },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
-    expect(firstRegister).not.toHaveBeenCalled();
-    await unmountLifecyclePane(first);
+    const firstRegister = spyOn(engineAuthActions, "registerViaEngine");
+    try {
+      const first = renderLifecyclePane(hostConfig);
+      await chooseNewIdentity(await openIdentityManagerFromPane(first.view));
+      expect(sealedAccountNaming(namespace)).toBeNull();
+      expect(first.sdk().identity.signingKeyPair).toBeNull();
+      await within(first.view.container).findByRole(
+        "textbox",
+        { name: "What should we call you?" },
+        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(firstRegister).not.toHaveBeenCalled();
+      await unmountLifecyclePane(first);
+    } finally {
+      firstRegister.mockRestore();
+    }
 
     // The restarted identity asks again, and its answer fails to register.
-    const second = renderLifecyclePane(hostConfig);
-    // Keep the request in flight until the restored pane has settled. An
-    // immediate rejection can race the bootstrap status change that permits
-    // another registration attempt.
     const request = Promise.withResolvers<never>();
     const offline = spyOn(
-      second.sdk().session,
-      "registerIdentity",
+      engineAuthActions,
+      "registerViaEngine",
     ).mockReturnValue(request.promise);
-    const awaitingRecord = sealedAccountNaming(namespace);
-    const manager = await openIdentityManagerFromPane(second.view);
-    await chooseNewIdentity(manager);
-    await answerAccountNamePrompt(
-      manager,
-      "Bob",
-      PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-    );
-    await confirmRecoveryKeyBackup(manager, PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
-    await waitForPersistedPaneLocalIdentity(namespace);
-    await waitFor(
-      () => {
-        expect(offline).toHaveBeenCalledTimes(1);
-        expect(sealedAccountNaming(namespace)).not.toBe(awaitingRecord);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
-    await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
-    request.reject(new TypeError("Failed to fetch"));
-    await waitFor(() => {
-      expect(second.view.container.textContent).toContain(
-        "Failed to auto-register identity",
+    try {
+      const second = renderLifecyclePane(hostConfig);
+      const awaitingRecord = sealedAccountNaming(namespace);
+      const manager = await openIdentityManagerFromPane(second.view);
+      await chooseNewIdentity(manager);
+      await answerAccountNamePrompt(
+        manager,
+        "Bob",
+        PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
       );
-    });
-    expect(offline).toHaveBeenCalledTimes(1);
-    await unmountLifecyclePane(second);
+      await confirmRecoveryKeyBackup(manager, PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await waitForPersistedPaneLocalIdentity(namespace);
+      await waitFor(
+        () => {
+          expect(offline).toHaveBeenCalledTimes(1);
+          expect(sealedAccountNaming(namespace)).not.toBe(awaitingRecord);
+        },
+        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+      );
+      await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
+      request.reject(new TypeError("Failed to fetch"));
+      await waitFor(() => {
+        expect(second.view.container.textContent).toContain(
+          "Failed to auto-register identity",
+        );
+      });
+      expect(offline).toHaveBeenCalledTimes(1);
+      await unmountLifecyclePane(second);
+    } finally {
+      offline.mockRestore();
+    }
 
     // Back online after another restart: registers under the given name
     // without asking again, names the account's self contact, and only then
     // drops the sealed record.
-    const third = renderLifecyclePane(hostConfig);
-    const register = spyOn(third.sdk().session, "registerIdentity");
-    await waitFor(
-      () => {
-        expect(getPaneStatusText(third.view)).not.toMatch(/userId:\s*none/);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
-    expect(register.mock.calls[0]?.[0]).toMatchObject({
-      organizationProfileName: "Bob's Org",
-      rosterProfileNickname: "Bob",
-    });
-    expect(
-      within(third.view.container).queryByRole("textbox", {
-        name: "What should we call you?",
-      }),
-    ).toBeNull();
-    await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
-    const contactsWindow = await openContacts(third.view);
-    await waitFor(
-      () => {
-        expect(
-          within(contactsWindow).getAllByRole("button", { name: "Bob" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    await waitFor(() => expect(sealedAccountNaming(namespace)).toBeNull(), {
-      timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-    });
-    await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
-    await unmountLifecyclePane(third);
+    const register = spyOn(engineAuthActions, "registerViaEngine");
+    try {
+      const third = renderLifecyclePane(hostConfig);
+      await waitFor(
+        () => {
+          expect(getPaneStatusText(third.view)).not.toMatch(/userId:\s*none/);
+        },
+        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(register.mock.calls[0]?.[3]).toMatchObject({
+        organizationProfileName: "Bob's Org",
+        rosterProfileNickname: "Bob",
+      });
+      expect(
+        within(third.view.container).queryByRole("textbox", {
+          name: "What should we call you?",
+        }),
+      ).toBeNull();
+      await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      const contactsWindow = await openContacts(third.view);
+      await waitFor(
+        () => {
+          expect(
+            within(contactsWindow).getAllByRole("button", { name: "Bob" }),
+          ).toHaveLength(1);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+      await waitFor(() => expect(sealedAccountNaming(namespace)).toBeNull(), {
+        timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+      });
+      await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await unmountLifecyclePane(third);
+    } finally {
+      register.mockRestore();
+    }
 
     // The saved nickname is still there after a restart, nothing asks again,
     // and nothing re-registers.
+    using reRegister = spyOn(engineAuthActions, "registerViaEngine");
     const fourth = renderLifecyclePane(hostConfig);
-    const reRegister = spyOn(fourth.sdk().session, "registerIdentity");
     await waitFor(
       () => {
         expect(getPaneStatusText(fourth.view)).not.toMatch(/userId:\s*none/);

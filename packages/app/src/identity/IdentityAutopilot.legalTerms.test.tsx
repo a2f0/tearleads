@@ -31,6 +31,8 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { LEGAL_TERMS_AGREEMENT_LABEL } from "../components/identity/legal-terms/LegalTermsAgreementPanel";
+import * as engineAuthActions from "../providers/engine/engineAuthActions";
+import * as engineAuthSessionHelpers from "../providers/engine/engineAuthSessionHelpers";
 import {
   createLegalTermsAgreementStore,
   KEPT_LEGAL_TERMS_STORAGE_PREFIX,
@@ -83,7 +85,7 @@ test(
     );
     const manager = await openIdentityManagerFromPane(view);
     await chooseNewIdentity(manager);
-    const register = spyOn(sdk().session, "registerIdentity");
+    using register = spyOn(engineAuthActions, "registerViaEngine");
 
     // Both documents show, in the text the website publishes.
     await within(manager).findByRole(
@@ -106,7 +108,7 @@ test(
     await confirmRecoveryKeyBackup(manager);
     await waitForRegistration(view);
     expect(register).toHaveBeenCalledTimes(1);
-    expect(register.mock.calls[0]?.[0]).toMatchObject({
+    expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
       rosterProfileNickname: "Bob",
     });
@@ -120,12 +122,12 @@ test(
   async () => {
     useTestApiAppHandlers();
     const legalTerms = createLegalTermsAgreementStore();
-    const { sdk, view } = renderLifecyclePane(
+    const { view } = renderLifecyclePane(
       createTestHostConfig({ autoProvisionIdentity: true }),
       { legalTermsAgreement: legalTerms },
     );
     await waitForPaneKey(view);
-    const register = spyOn(sdk().session, "registerIdentity");
+    using register = spyOn(engineAuthActions, "registerViaEngine");
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
     expect(register).not.toHaveBeenCalled();
     expect(getPaneStatusText(view)).toMatch(/userId:\s*none/);
@@ -154,7 +156,7 @@ test(
     await agreeToLegalTerms(contacts);
     await waitForRegistration(view);
     expect(register).toHaveBeenCalledTimes(1);
-    expect(register.mock.calls[0]?.[0]).toMatchObject({
+    expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
     });
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
@@ -232,16 +234,14 @@ test(
     globalThis.localStorage.removeItem(keptAgreement);
 
     // After a restart nobody has agreed on this page, and none is needed.
+    using boundUserId = spyOn(
+      engineAuthSessionHelpers,
+      "readEngineBoundUserId",
+    );
+    using register = spyOn(engineAuthActions, "registerViaEngine");
     const second = renderLifecyclePane(config, {
       legalTermsAgreement: createLegalTermsAgreementStore(),
     });
-    // These databases live in memory, so the binding the first run stored
-    // stands in for the device's.
-    const boundUserId = spyOn(
-      second.sdk().session,
-      "boundUserId",
-    ).mockResolvedValue(createdUserId);
-    const register = spyOn(second.sdk().session, "registerIdentity");
     await waitForPaneKey(second.view);
     const manager = await openIdentityManagerFromPane(second.view);
     await waitFor(
@@ -280,35 +280,39 @@ test(
     await waitForPersistedPaneLocalIdentity(namespace);
     // Its registration never lands, as when the key is created offline.
     const unanswered = spyOn(
-      first.sdk().session,
-      "registerIdentity",
+      engineAuthActions,
+      "registerViaEngine",
     ).mockResolvedValue(null);
-    firstAgreement.agree();
-    await waitFor(
-      () => {
-        expect(unanswered).toHaveBeenCalled();
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const signingFingerprint = first.sdk().identity.signingFingerprint;
-    invariant(signingFingerprint, "Expected the identity's key");
-    expect(first.sdk().session.userId).toBeNull();
-    await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
-    await unmountLifecyclePane(first);
+    let signingFingerprint: string | null = null;
+    try {
+      firstAgreement.agree();
+      await waitFor(
+        () => {
+          expect(unanswered).toHaveBeenCalled();
+        },
+        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+      );
+      signingFingerprint = first.sdk().identity.signingFingerprint;
+      invariant(signingFingerprint, "Expected the identity's key");
+      expect(first.sdk().session.userId).toBeNull();
+      await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await unmountLifecyclePane(first);
+    } finally {
+      unanswered.mockRestore();
+    }
 
     // After a relaunch nobody has agreed on this page, and the device binds
     // the key to no account; the agreement kept for the key stands.
     const secondAgreement = createLegalTermsAgreementStore();
+    using register = spyOn(engineAuthActions, "registerViaEngine");
     const second = renderLifecyclePane(config, {
       legalTermsAgreement: secondAgreement,
     });
-    spyOn(second.sdk().session, "boundUserId").mockResolvedValue(null);
-    const register = spyOn(second.sdk().session, "registerIdentity");
     await waitForPaneKey(second.view);
     expect(second.sdk().identity.signingFingerprint).toBe(signingFingerprint);
     await waitForRegistration(second.view);
     expect(register).toHaveBeenCalledTimes(1);
-    expect(register.mock.calls[0]?.[0]).toMatchObject({
+    expect(register.mock.calls[0]?.[3]).toMatchObject({
       acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
     });
     expect(secondAgreement.agreedVersion).toBeNull();

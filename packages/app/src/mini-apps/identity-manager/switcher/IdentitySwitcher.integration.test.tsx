@@ -101,14 +101,23 @@ test(
   "identity manager switches A to B and back with isolated storage and sessions",
   async () => {
     const localIdentityNamespace = `identity-switch-${crypto.randomUUID()}`;
-    const hostConfig = createTestHostConfig({
+    const baseHostConfig = createTestHostConfig({
       createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace,
       workerConstructor: RecordingMockWorker,
-    }).withOverrides({
+    });
+    const baseCreateEngineClient = baseHostConfig.createEngineClient;
+    if (!baseCreateEngineClient) {
+      throw new Error("Expected default test createEngineClient.");
+    }
+    const hostConfig = baseHostConfig.withOverrides({
       createBlobStore: (namespace) => {
         initializedBlobNamespaces.push(namespace);
         return createMemoryBlobStore();
+      },
+      createEngineClient: (options) => {
+        initializedDatabaseNames.push(options.dbName);
+        return baseCreateEngineClient(options);
       },
     });
     const view = renderPane({ hostConfig });
@@ -214,7 +223,7 @@ test(
       reuseDatabaseWorker: true,
       workerConstructor: RecordingMockWorker,
     }).withOverrides({ createBlobStore: () => createMemoryBlobStore() });
-    const view = renderPane({ hostConfig });
+    const view = renderPane({ engineRuntimeMode: "legacy", hostConfig });
 
     await generateIdentityAndWaitForDb(view);
     await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
