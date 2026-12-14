@@ -131,6 +131,9 @@ function deleteVaultEntry(
   const existing = vaults.get(dbName);
   if (!existing) return;
   vaults.delete(dbName);
+  if (vaults.size === 0) {
+    activeVaultMaps.delete(vaults);
+  }
   existing.blobs.clear();
   closeDatabaseBestEffort(existing.db);
 }

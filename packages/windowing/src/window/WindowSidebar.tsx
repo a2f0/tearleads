@@ -58,11 +58,11 @@ export function WindowSidebar({
         <WindowSidebarPane defaultWidth={defaultWidth} sidebar={sidebar} />
       ) : null}
       {/* Focusable only to script (`tabIndex={-1}`): the overlay host is where
-          focus lands when an overlay outlives the control that opened it. Keep
-          a stable slot across `showSidebar` toggles so toggling the sidebar
-          never unmounts or resets window children. */}
+          focus lands when an overlay outlives the control that opened it. The
+          `null` placeholder at slot 0 keeps this content element in a stable
+          tree position across `showSidebar` toggles so window children never
+          unmount or lose state. */}
       <div
-        key="content"
         className={
           showSidebar ? "window-sidebar-content" : "window-body-content"
         }

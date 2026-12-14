@@ -42,7 +42,9 @@ const openDocumentIcon: Opener = async (scope) => {
   // Document Info renders a transient "Loading..." status row above the tab
   // panel until metadata loads; wait for it to clear before measuring the
   // baseline height so a resize delta does not also absorb its disappearance.
-  await expect(scope.getByText("Loading...", { exact: true })).toHaveCount(0, {
+  await expect(
+    scope.locator(".explorer-info").getByText("Loading...", { exact: true }),
+  ).toHaveCount(0, {
     timeout: 30_000,
   });
 };
@@ -77,7 +79,9 @@ const openContainerIcon: Opener = async (scope) => {
   const page = "page" in scope ? scope.page() : scope;
   await page.getByText("Get Info", { exact: true }).first().click();
   await scope.getByRole("tab", { name: "Icon", exact: true }).click();
-  await expect(scope.getByText("Loading...", { exact: true })).toHaveCount(0, {
+  await expect(
+    scope.locator(".explorer-info").getByText("Loading...", { exact: true }),
+  ).toHaveCount(0, {
     timeout: 30_000,
   });
 };
