@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import type { LocalKeyring } from "@tearleads/client-sdk";
-import { MISSING_LOCAL_KEYRING_SQLITE_ERROR } from "../db/sqliteCipherKey";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import { createAppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
+import {
+  createAppRuntimeEngineKeyResolver,
+  MISSING_LOCAL_KEYRING_SQLITE_ERROR,
+} from "./appRuntimeEngineKeys";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;

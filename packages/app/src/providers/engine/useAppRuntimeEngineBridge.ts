@@ -27,10 +27,7 @@ import {
 
 export type { UseAppRuntimeEngineBridgeInput };
 
-export type AppEngineRuntimeMode = "legacy" | "rust-engine";
-
 export interface AppRuntimeLifecycleContextValue {
-  readonly mode: AppEngineRuntimeMode;
   readonly reopen: () => void;
   readonly retry: () => void;
   readonly state: AppRuntimeState;
@@ -52,12 +49,10 @@ function nextIdentityEvent(
   return null;
 }
 
-function useSyncModeLockAndIdentity(params: {
+function useSyncLockAndIdentity(params: {
   readonly activeFingerprintRef: MutableRefObject<string | null>;
   readonly dispatch: (event: AppRuntimeEvent) => void;
   readonly isLocked: boolean;
-  readonly mode: AppEngineRuntimeMode;
-  readonly previousModeRef: MutableRefObject<AppEngineRuntimeMode>;
   readonly signingFingerprint: string | null;
   readonly stateRef: MutableRefObject<AppRuntimeState>;
 }): void {
@@ -65,26 +60,11 @@ function useSyncModeLockAndIdentity(params: {
     activeFingerprintRef,
     dispatch,
     isLocked,
-    mode,
-    previousModeRef,
     signingFingerprint,
     stateRef,
   } = params;
 
   useEffect(() => {
-    const previousMode = previousModeRef.current;
-    previousModeRef.current = mode;
-
-    if (mode !== "rust-engine") {
-      activeFingerprintRef.current = null;
-      if (previousMode === "rust-engine") {
-        // Leave rust-engine mode through the single state machine writer so
-        // generations stay strictly monotonic and any open engine closes.
-        dispatch(isLocked ? { type: "lock" } : { type: "identity-cleared" });
-      }
-      return;
-    }
-
     if (isLocked) {
       activeFingerprintRef.current = signingFingerprint;
       dispatch({ type: "lock" });
@@ -105,20 +85,11 @@ function useSyncModeLockAndIdentity(params: {
     if (event) {
       dispatch(event);
     }
-  }, [
-    activeFingerprintRef,
-    dispatch,
-    isLocked,
-    mode,
-    previousModeRef,
-    signingFingerprint,
-    stateRef,
-  ]);
+  }, [activeFingerprintRef, dispatch, isLocked, signingFingerprint, stateRef]);
 }
 
 interface PhaseEffectBaseParams {
   readonly dispatch: (event: AppRuntimeEvent) => void;
-  readonly mode: AppEngineRuntimeMode;
   readonly mountedRef: MutableRefObject<boolean>;
   readonly refs: BridgeDynamicRefs;
   readonly state: AppRuntimeState;
@@ -129,9 +100,9 @@ interface PhaseEffectBaseParams {
 // the previous client to `null` as `EngineProvider` enters `opening`) never
 // cancels or restarts the in-flight open for this generation.
 function useOpeningEngineEffect(params: PhaseEffectBaseParams): void {
-  const { dispatch, mode, mountedRef, refs, state, stateRef } = params;
+  const { dispatch, mountedRef, refs, state, stateRef } = params;
   useEffect(() => {
-    if (mode !== "rust-engine" || state.status !== "opening_engine") {
+    if (state.status !== "opening_engine") {
       return undefined;
     }
     const generation = state.generation;
@@ -151,15 +122,7 @@ function useOpeningEngineEffect(params: PhaseEffectBaseParams): void {
     return () => {
       cancelled = true;
     };
-  }, [
-    dispatch,
-    mode,
-    mountedRef,
-    refs,
-    state.generation,
-    state.status,
-    stateRef,
-  ]);
+  }, [dispatch, mountedRef, refs, state.generation, state.status, stateRef]);
 }
 
 // Depends on `engineClient` so a custom restore/bootstrap step cannot wedge
@@ -169,11 +132,9 @@ function useCustomPostOpenPhaseEffect(
     readonly engineClient: EngineClient | null;
   },
 ): void {
-  const { dispatch, engineClient, mode, mountedRef, refs, state, stateRef } =
-    params;
+  const { dispatch, engineClient, mountedRef, refs, state, stateRef } = params;
   useEffect(() => {
     if (
-      mode !== "rust-engine" ||
       !engineClient ||
       (state.status !== "restoring_session" && state.status !== "bootstrapping")
     ) {
@@ -204,7 +165,6 @@ function useCustomPostOpenPhaseEffect(
   }, [
     dispatch,
     engineClient,
-    mode,
     mountedRef,
     refs,
     state.generation,
@@ -225,7 +185,6 @@ function usePhaseSideEffects(
 function useDefaultPhaseSettlement(params: {
   readonly bootstrapSystem: AsyncRuntimeStep | undefined;
   readonly dispatch: (event: AppRuntimeEvent) => void;
-  readonly mode: AppEngineRuntimeMode;
   readonly restoreSession: AsyncRuntimeStep | undefined;
   readonly sessionRestoreSettled: boolean;
   readonly state: AppRuntimeState;
@@ -235,7 +194,6 @@ function useDefaultPhaseSettlement(params: {
   const {
     bootstrapSystem,
     dispatch,
-    mode,
     restoreSession,
     sessionRestoreSettled,
     state,
@@ -245,7 +203,6 @@ function useDefaultPhaseSettlement(params: {
 
   useEffect(() => {
     if (
-      mode !== "rust-engine" ||
       restoreSession !== undefined ||
       state.status !== "restoring_session" ||
       !sessionRestoreSettled
@@ -255,7 +212,6 @@ function useDefaultPhaseSettlement(params: {
     dispatch({ generation: state.generation, type: "session-restored" });
   }, [
     dispatch,
-    mode,
     restoreSession,
     sessionRestoreSettled,
     state.generation,
@@ -263,11 +219,7 @@ function useDefaultPhaseSettlement(params: {
   ]);
 
   useEffect(() => {
-    if (
-      mode !== "rust-engine" ||
-      bootstrapSystem !== undefined ||
-      state.status !== "bootstrapping"
-    ) {
+    if (bootstrapSystem !== undefined || state.status !== "bootstrapping") {
       return;
     }
     if (systemBootstrapStatus === "error") {
@@ -284,7 +236,6 @@ function useDefaultPhaseSettlement(params: {
   }, [
     bootstrapSystem,
     dispatch,
-    mode,
     state.generation,
     state.status,
     systemBootstrapError,
@@ -294,13 +245,11 @@ function useDefaultPhaseSettlement(params: {
 
 function useLifecycleRecoveryControls(
   dispatch: (event: AppRuntimeEvent) => void,
-  mode: AppEngineRuntimeMode,
   refs: BridgeDynamicRefs,
   stateRef: MutableRefObject<AppRuntimeState>,
 ): { readonly reopen: () => void; readonly retry: () => void } {
   const reopen = useCallback(() => {
-    if (mode !== "rust-engine" || refs.signingFingerprint.current === null)
-      return;
+    if (refs.signingFingerprint.current === null) return;
     refs.peerSeedOwner.current = {};
     const status = stateRef.current.status;
     if (status === "error") {
@@ -312,15 +261,14 @@ function useLifecycleRecoveryControls(
     ) {
       dispatch({ type: "identity-switched" });
     }
-  }, [dispatch, mode, refs, stateRef]);
+  }, [dispatch, refs, stateRef]);
 
   const retry = useCallback(() => {
-    if (mode !== "rust-engine") return;
     dispatch({
       hasIdentity: refs.signingFingerprint.current !== null,
       type: "retry",
     });
-  }, [dispatch, mode, refs]);
+  }, [dispatch, refs]);
 
   return { reopen, retry };
 }
@@ -328,15 +276,11 @@ function useLifecycleRecoveryControls(
 /**
  * Coordinates the top-level Rust `AppRuntimeMachine` with `EngineProvider.open()`
  * / `close()`, session restore settlement, and bootstrap completion.
- *
- * When `mode` is `"legacy"`, this hook stays passive and never calls
- * `EngineProvider.open()` so the legacy SQLite worker and `/engine-worker.js`
- * never open the same OPFS database file concurrently.
  */
 export function useAppRuntimeEngineBridge(
   input: UseAppRuntimeEngineBridgeInput,
 ): AppRuntimeLifecycleContextValue {
-  const { createLocalKeyring, mode } = input;
+  const { createLocalKeyring } = input;
   const [state, setState] = useState<AppRuntimeState>(() =>
     initialAppRuntimeState(input.isLocked),
   );
@@ -345,7 +289,6 @@ export function useAppRuntimeEngineBridge(
   onStateChangeRef.current = input.onStateChange;
   const mountedRef = useRef(true);
   const activeFingerprintRef = useRef<string | null>(null);
-  const previousModeRef = useRef<AppEngineRuntimeMode>(mode);
   const keyResolver = useMemo(
     () => createAppRuntimeEngineKeyResolver(createLocalKeyring),
     [createLocalKeyring],
@@ -389,12 +332,10 @@ export function useAppRuntimeEngineBridge(
     [refs],
   );
 
-  useSyncModeLockAndIdentity({
+  useSyncLockAndIdentity({
     activeFingerprintRef,
     dispatch,
     isLocked: input.isLocked,
-    mode,
-    previousModeRef,
     signingFingerprint: input.signingFingerprint,
     stateRef,
   });
@@ -402,7 +343,6 @@ export function useAppRuntimeEngineBridge(
   usePhaseSideEffects({
     dispatch,
     engineClient: input.engineHost?.client ?? null,
-    mode,
     mountedRef,
     refs,
     state,
@@ -412,7 +352,6 @@ export function useAppRuntimeEngineBridge(
   useDefaultPhaseSettlement({
     bootstrapSystem: input.bootstrapSystem,
     dispatch,
-    mode,
     restoreSession: input.restoreSession,
     sessionRestoreSettled: input.sessionRestoreSettled,
     state,
@@ -422,13 +361,12 @@ export function useAppRuntimeEngineBridge(
 
   const { reopen, retry } = useLifecycleRecoveryControls(
     dispatch,
-    mode,
     refs,
     stateRef,
   );
 
   return useMemo<AppRuntimeLifecycleContextValue>(
-    () => ({ mode, reopen, retry, state }),
-    [mode, reopen, retry, state],
+    () => ({ reopen, retry, state }),
+    [reopen, retry, state],
   );
 }

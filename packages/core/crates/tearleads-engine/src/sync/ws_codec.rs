@@ -20,6 +20,8 @@ pub const MAX_WS_DECLARATION_BYTES: usize = 1_000_000;
 pub const MAX_WS_KNOWN_CONTAINERS: usize = 256;
 /// Maximum `declarationId` string length.
 pub const MAX_WS_DECLARATION_ID_LEN: usize = 128;
+/// Maximum `organizationMembershipsRevision` string length (matches `wsShared.ts`).
+pub const MAX_WS_MEMBERSHIPS_REVISION_LEN: usize = 128;
 
 /// Resolves a single-use WebSocket ticket for `/events?ticket=...`: reuses the
 /// login ticket once when it is strictly younger than [`WS_TICKET_REUSE_WINDOW_MS`],
@@ -104,6 +106,9 @@ pub enum WsClientDeclaration {
         container_ids: Vec<String>,
         /// Optional barrier correlation ID echoed in `known_containers_ack`.
         declaration_id: Option<String>,
+        /// Optional held membership-list revision echoed by `known_containers_ack`
+        /// so an unchanged reconnect skips `GET /organization-memberships`.
+        organization_memberships_revision: Option<String>,
     },
     /// Incrementally adds container IDs (`known_containers.add`).
     KnownContainersAdd {
@@ -140,9 +145,13 @@ impl WsClientDeclaration {
             Self::KnownContainers {
                 container_ids,
                 declaration_id,
-            } => {
-                build_container_decl("known_containers", container_ids, declaration_id.as_deref())?
-            }
+                organization_memberships_revision,
+            } => build_container_decl(
+                "known_containers",
+                container_ids,
+                declaration_id.as_deref(),
+                organization_memberships_revision.as_deref(),
+            )?,
             Self::KnownContainersAdd {
                 container_ids,
                 declaration_id,
@@ -150,6 +159,7 @@ impl WsClientDeclaration {
                 "known_containers.add",
                 container_ids,
                 declaration_id.as_deref(),
+                None,
             )?,
             Self::KnownContainersRemove {
                 container_ids,
@@ -158,6 +168,7 @@ impl WsClientDeclaration {
                 "known_containers.remove",
                 container_ids,
                 declaration_id.as_deref(),
+                None,
             )?,
             Self::KnownOrganizations {
                 declaration_id,
@@ -200,6 +211,7 @@ fn build_container_decl(
     kind: &str,
     container_ids: &[String],
     declaration_id: Option<&str>,
+    organization_memberships_revision: Option<&str>,
 ) -> Result<Value, SyncError> {
     if container_ids.len() > MAX_WS_KNOWN_CONTAINERS {
         return Err(SyncError::Protocol(format!(
@@ -217,6 +229,15 @@ fn build_container_decl(
         obj.insert(
             "declarationId".to_owned(),
             Value::String(decl_id.to_owned()),
+        );
+    }
+    if let Some(rev) = organization_memberships_revision
+        && !rev.is_empty()
+        && rev.len() <= MAX_WS_MEMBERSHIPS_REVISION_LEN
+    {
+        obj.insert(
+            "organizationMembershipsRevision".to_owned(),
+            Value::String(rev.to_owned()),
         );
     }
     Ok(Value::Object(obj))
@@ -242,6 +263,8 @@ pub enum WsServerMessage {
         container_ids: Vec<String>,
         /// Echoed declaration correlation ID.
         declaration_id: String,
+        /// Server's current membership-list revision when the declaration named one.
+        organization_memberships_revision: Option<String>,
     },
     /// Ordering barrier acknowledging a `known_organizations` declaration.
     KnownOrganizationsAck {
@@ -345,6 +368,8 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
         "known_containers_ack" => Ok(WsServerMessage::KnownContainersAck {
             container_ids: req_str_vec(obj, "containerIds")?,
             declaration_id: req_str(obj, "declarationId")?.to_owned(),
+            organization_memberships_revision: opt_str(obj, "organizationMembershipsRevision")
+                .filter(|s| s.len() <= MAX_WS_MEMBERSHIPS_REVISION_LEN),
         }),
         "known_organizations_ack" => Ok(WsServerMessage::KnownOrganizationsAck {
             declaration_id: req_str(obj, "declarationId")?.to_owned(),

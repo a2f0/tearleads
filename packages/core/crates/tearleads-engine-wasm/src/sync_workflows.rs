@@ -17,8 +17,9 @@ use tearleads_engine::sync::purge::fetch_document_purge_proof;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::sync_effects::{
     ContainerProjectionsOpState, DocumentAttachmentsOpState, DocumentPullOpState, PendingHttpOp,
-    PurgeProofOpState, StepHttpPort, load_org_pauses_from_storage,
+    PurgeProofOpState, StepHttpPort,
 };
+use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 use crate::sync_workflow_codec::{

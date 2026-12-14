@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import type { NavigationMode } from "@tearleads/windowing";
 import {
   cleanup,
@@ -13,7 +12,6 @@ import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
 } from "../test/helpers/appTestHostConfig";
-import { MockWorker } from "../test/helpers/mockWorker";
 import { getAllPaneStatusTexts } from "../test/helpers/paneTestUtils";
 import { PaneWindowingTestProvider } from "../test/helpers/paneWindowingTestProvider";
 import { App } from "./App";
@@ -278,10 +276,6 @@ test("switching navigation mode reuses the booted pane database instead of reboo
           createEngineClient: (options) => {
             runtimeCreations += 1;
             return baseCreateEngineClient(options);
-          },
-          createSQLiteRuntime: () => {
-            runtimeCreations += 1;
-            return createSQLiteRuntime({ workerConstructor: MockWorker });
           },
         })}
       />,

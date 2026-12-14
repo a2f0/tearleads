@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import {
   cleanup,
   fireEvent,
@@ -11,7 +10,6 @@ import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
 } from "../test/helpers/appTestHostConfig";
-import { MockWorker } from "../test/helpers/mockWorker";
 import { enableSystemMonitorDeveloperMode } from "../test/helpers/systemMonitorTestPreferences";
 import { App } from "./App";
 import { APP_HOST_PROFILES } from "./host/AppHostConfig";
@@ -303,10 +301,6 @@ test("switching workspaces shares one identity database instead of booting a sec
           createEngineClient: (options) => {
             runtimeCreations += 1;
             return baseCreateEngineClient(options);
-          },
-          createSQLiteRuntime: () => {
-            runtimeCreations += 1;
-            return createSQLiteRuntime({ workerConstructor: MockWorker });
           },
         })}
       />,

@@ -1,10 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import {
-  createSQLiteRuntime as createDefaultSQLiteRuntime,
-  requestPersistentStorage,
-  resolveStoragePersistencePolicy,
-  type StoragePersistencePolicy,
-} from "@tearleads/client-sdk/sqlite";
+import { resolveStoragePersistencePolicy } from "@tearleads/client-sdk/sqlite";
 import {
   createContext,
   type PropsWithChildren,
@@ -15,7 +10,6 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import { useOptionalAppSyncMode } from "../host/AppCapabilitiesProvider";
@@ -26,12 +20,14 @@ import { useLog } from "../logging/LogProvider";
 import { useOptionalTearleadsRuntime } from "../sdk/TearleadsProvider";
 import { useSystemBootstrap } from "../system-bootstrap/SystemBootstrapProvider";
 import {
+  bootstrapRustEngineSchema,
+  useRustEnginePersistentStorageRequest,
+} from "./appRuntimeLifecycleBootstrap";
+import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import { ensureUnauthenticatedEngineSyncActive } from "./engineAuthSessionHelpers";
 import {
-  type AppEngineRuntimeMode,
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,
 } from "./useAppRuntimeEngineBridge";
@@ -39,101 +35,14 @@ import { useEngineHttpMetricsBridge } from "./useEngineHttpMetricsBridge";
 import { useEngineLiveSync } from "./useEngineLiveSync";
 import { useEngineThumbnailRunner } from "./useEngineThumbnailRunner";
 
-export type { AppEngineRuntimeMode, AppRuntimeLifecycleContextValue };
+export type { AppRuntimeLifecycleContextValue };
 
 const AppRuntimeLifecycleContext =
   createContext<AppRuntimeLifecycleContextValue | null>(null);
 
-async function logRustEnginePreSchemaCharacteristics(
-  client: EngineClient,
-  log: (message: string) => void,
-): Promise<void> {
-  try {
-    const result = await client.dispatch({
-      method: "getDatabaseCharacteristics",
-    });
-    if (result.kind !== "databaseCharacteristics") {
-      return;
-    }
-    const { tableCount, tables, totalRowCount } = result.characteristics;
-    if (tableCount === 0) {
-      log("Database characteristics (pre-schema): no tables");
-      return;
-    }
-    log(
-      `Database characteristics (pre-schema): ${tableCount} table(s), ${totalRowCount} row(s) total`,
-    );
-    for (const table of tables) {
-      log(`  ${table.name}: ${table.rowCount} row(s)`);
-    }
-  } catch (error: unknown) {
-    log(
-      `Failed to read database characteristics: ${unknownErrorMessage(error)}`,
-    );
-  }
-}
-
-async function bootstrapRustEngineSchema(
-  client: EngineClient,
-  signal: AbortSignal,
-  options: {
-    readonly apiBaseUrl: string;
-    readonly dbName: string | null;
-    readonly log: (message: string) => void;
-    readonly signingFingerprint: string | null;
-  },
-): Promise<void> {
-  if (signal.aborted) {
-    return;
-  }
-  await logRustEnginePreSchemaCharacteristics(client, options.log);
-  if (signal.aborted) {
-    return;
-  }
-  const result = await client.dispatch({ method: "migrateSchema" });
-  if (result.kind !== "migrated") {
-    throw new Error(
-      `Unexpected Rust engine migrateSchema response kind: ${result.kind}`,
-    );
-  }
-  if (!signal.aborted) {
-    await ensureUnauthenticatedEngineSyncActive(
-      client,
-      options.apiBaseUrl,
-      options.signingFingerprint,
-    ).catch(() => undefined);
-  }
-  if (!signal.aborted && options.dbName) {
-    options.log(`Database initialized successfully: ${options.dbName}`);
-  }
-}
-
-function useRustEnginePersistentStorageRequest(
-  engineRuntimeMode: AppEngineRuntimeMode,
-  persistencePolicy: StoragePersistencePolicy,
-  log: (message: string) => void,
-): void {
-  useEffect(() => {
-    if (engineRuntimeMode !== "rust-engine") {
-      return undefined;
-    }
-    let cancelled = false;
-    void requestPersistentStorage(persistencePolicy).then((result) => {
-      if (cancelled || result === "not-requested") {
-        return;
-      }
-      log(`Persistent storage request: ${result}`);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [engineRuntimeMode, log, persistencePolicy]);
-}
-
 interface EngineLifecyclePublisherInput {
   readonly activeDbName: string | null;
   readonly activeSigningFingerprint: string | null;
-  readonly engineRuntimeMode: AppEngineRuntimeMode;
   readonly publishLifecycle:
     | EngineHostContextValue["publishLifecycle"]
     | undefined;
@@ -142,36 +51,28 @@ interface EngineLifecyclePublisherInput {
 interface LifecyclePublisherRefs {
   activeDbName: string | null;
   activeSigningFingerprint: string | null;
-  engineRuntimeMode: AppEngineRuntimeMode;
   publishLifecycle: EngineHostContextValue["publishLifecycle"] | undefined;
   reopen: () => void;
   retry: () => void;
 }
 
 function useEngineLifecyclePublisher(input: EngineLifecyclePublisherInput) {
-  const {
-    activeDbName,
-    activeSigningFingerprint,
-    engineRuntimeMode,
-    publishLifecycle,
-  } = input;
+  const { activeDbName, activeSigningFingerprint, publishLifecycle } = input;
   const refs = useRef<LifecyclePublisherRefs>({
     activeDbName,
     activeSigningFingerprint,
-    engineRuntimeMode,
     publishLifecycle,
     reopen: () => undefined,
     retry: () => undefined,
   });
   refs.current.activeDbName = activeDbName;
   refs.current.activeSigningFingerprint = activeSigningFingerprint;
-  refs.current.engineRuntimeMode = engineRuntimeMode;
   refs.current.publishLifecycle = publishLifecycle;
 
   const onStateChange = useCallback(
     (nextState: AppRuntimeLifecycleContextValue["state"]) => {
       const cur = refs.current;
-      if (!cur.publishLifecycle || cur.engineRuntimeMode !== "rust-engine") {
+      if (!cur.publishLifecycle) {
         return;
       }
       cur.publishLifecycle(
@@ -199,7 +100,6 @@ function useCommitEngineLifecycleSnapshot(
   const {
     activeDbName,
     activeSigningFingerprint,
-    engineRuntimeMode,
     publishLifecycle,
     refs,
     value,
@@ -209,18 +109,6 @@ function useCommitEngineLifecycleSnapshot(
 
   useLayoutEffect(() => {
     if (!publishLifecycle) return;
-    if (engineRuntimeMode !== "rust-engine") {
-      publishLifecycle(
-        {
-          activeDbName: null,
-          activeSigningFingerprint: null,
-          hasLifecycleOwner: false,
-          runtimeState: null,
-        },
-        { reopen: null, retry: null },
-      );
-      return;
-    }
     publishLifecycle(
       {
         activeDbName,
@@ -233,7 +121,6 @@ function useCommitEngineLifecycleSnapshot(
   }, [
     activeDbName,
     activeSigningFingerprint,
-    engineRuntimeMode,
     publishLifecycle,
     value.reopen,
     value.retry,
@@ -282,6 +169,7 @@ function useAppEngineLiveSyncBridge(input: {
       runtimeSnapshot?.auth.defaultOrganizationId ??
       null,
     signingFingerprint: input.signingFingerprint,
+    subscribeConnectionRefresh: hostConfig.subscribeConnectionRefresh,
     syncEnabled: syncMode?.syncEnabled ?? true,
     userId: cryptoSession.userId ?? runtimeSnapshot?.auth.userId ?? null,
   });
@@ -289,43 +177,23 @@ function useAppEngineLiveSyncBridge(input: {
 
 function useEngineStoragePersistence(
   hostConfig: ReturnType<typeof useAppHostConfig>,
-  engineRuntimeMode: AppEngineRuntimeMode,
   log: (message: string) => void,
 ) {
   const persistencePolicy = useMemo(
     () => resolveStoragePersistencePolicy(hostConfig.storagePersistence),
     [hostConfig.storagePersistence],
   );
-  const wipeFallbackSQLiteRuntime = useMemo(
-    () =>
-      hostConfig.createSQLiteRuntime ??
-      (persistencePolicy.databasePersistence === "opfs-sahpool"
-        ? createDefaultSQLiteRuntime
-        : undefined),
-    [hostConfig.createSQLiteRuntime, persistencePolicy.databasePersistence],
-  );
-  useRustEnginePersistentStorageRequest(
-    engineRuntimeMode,
-    persistencePolicy,
-    log,
-  );
-  return { persistencePolicy, wipeFallbackSQLiteRuntime };
-}
-
-interface AppRuntimeLifecycleProviderProps extends PropsWithChildren {
-  readonly engineRuntimeMode?: AppEngineRuntimeMode | undefined;
+  useRustEnginePersistentStorageRequest(persistencePolicy, log);
+  return { persistencePolicy };
 }
 
 /**
  * Mounts inside `AppRuntimeProvider` below `SystemBootstrapProvider` to drive
- * `EngineProvider` through Rust `AppRuntimeMachine` (default `"rust-engine"`
- * mode), mirror lifecycle readiness up to `DatabaseProvider`, and coordinate
- * Rust engine live sync.
+ * `EngineProvider` through Rust `AppRuntimeMachine`, mirror lifecycle readiness
+ * up to `EngineProvider`'s `DatabaseContext`, and coordinate Rust engine live
+ * sync and background thumbnail rendering.
  */
-export function AppRuntimeLifecycleProvider({
-  children,
-  engineRuntimeMode = "rust-engine",
-}: AppRuntimeLifecycleProviderProps) {
+export function AppRuntimeLifecycleProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
@@ -333,8 +201,7 @@ export function AppRuntimeLifecycleProvider({
   const { signingFingerprint } = useIdentity();
   const { sessionRestoreSettled } = useCryptoSession();
   const systemBootstrap = useSystemBootstrap();
-  const { persistencePolicy, wipeFallbackSQLiteRuntime } =
-    useEngineStoragePersistence(hostConfig, engineRuntimeMode, log);
+  const { persistencePolicy } = useEngineStoragePersistence(hostConfig, log);
 
   const activeDbName = signingFingerprint
     ? sqliteDbNameForSigningFingerprint(signingFingerprint)
@@ -342,7 +209,6 @@ export function AppRuntimeLifecycleProvider({
   const lifecycleInput = {
     activeDbName,
     activeSigningFingerprint: signingFingerprint,
-    engineRuntimeMode,
     publishLifecycle: engineHost?.publishLifecycle,
   };
   const publisher = useEngineLifecyclePublisher(lifecycleInput);
@@ -358,23 +224,19 @@ export function AppRuntimeLifecycleProvider({
   );
   useEngineHttpMetricsBridge({
     apiBaseUrl: hostConfig.apiBaseUrl,
-    engineClient:
-      engineRuntimeMode === "rust-engine" ? (engineHost?.client ?? null) : null,
+    engineClient: engineHost?.client ?? null,
     localIdentityNamespace: hostConfig.localIdentityNamespace,
     signingFingerprint,
   });
   const value = useAppRuntimeEngineBridge({
-    bootstrapSystem:
-      engineRuntimeMode === "rust-engine" ? bootstrapRustEngine : undefined,
+    bootstrapSystem: bootstrapRustEngine,
     clearNativeCache: hostConfig.clearNativeCache,
     createLocalKeyring: localKeyringLock.createLocalKeyring,
-    createSQLiteRuntime: wipeFallbackSQLiteRuntime,
     engineHost,
     isLocked: localKeyringLock.isLocked,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     log,
     logError,
-    mode: engineRuntimeMode,
     onStateChange: publisher.onStateChange,
     persistence: persistencePolicy.databasePersistence,
     sessionRestoreSettled,
@@ -388,14 +250,12 @@ export function AppRuntimeLifecycleProvider({
     value,
   });
   useAppEngineLiveSyncBridge({
-    enabled:
-      engineRuntimeMode === "rust-engine" && value.state.status === "ready",
+    enabled: value.state.status === "ready",
     engineClient: engineHost?.client ?? null,
     signingFingerprint,
   });
   useEngineThumbnailRunner({
-    enabled:
-      engineRuntimeMode === "rust-engine" && value.state.status === "ready",
+    enabled: value.state.status === "ready",
     engineClient: engineHost?.client ?? null,
   });
 

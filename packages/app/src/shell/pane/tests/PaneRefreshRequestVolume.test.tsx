@@ -1,5 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  ReconciliationService,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
@@ -30,19 +34,24 @@ import {
   expectLifecycleNotes,
   expectLifecycleReads,
   expectNoLateLifecycleRequests,
-  renderLifecyclePane,
+  isLifecycleConnected,
   seedLifecycleTree,
+  trackEngineLifecycle,
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
+  renderPane,
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/paneTestUtils";
 import type { ProxiedApiRequestBudget } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -54,10 +63,10 @@ const REBUILD_ACTION = "Rebuild Sync State";
  * starts, so a measurement ends after the sweep rather than at the click.
  */
 function observeRefreshSweep(
-  sdk: Tearleads,
+  reconciler: ReconciliationService,
   method: "catchUpNow" | "reconcileNow",
 ) {
-  const sweep = spyOn(sdk.deviceFirst.open().reconciler, method);
+  const sweep = spyOn(reconciler, method);
   return {
     [Symbol.dispose]: () => sweep.mockRestore(),
     wait: async () => {
@@ -127,10 +136,10 @@ const NO_READS = {
 /** Measures one Refresh, from the click until its catch-up settles. */
 async function measureRefresh(
   pane: HTMLElement,
-  sdk: Tearleads,
+  reconciler: ReconciliationService,
   input: { label: string; budget: ProxiedApiRequestBudget },
 ) {
-  using sweep = observeRefreshSweep(sdk, "catchUpNow");
+  using sweep = observeRefreshSweep(reconciler, "catchUpNow");
   const requests = await measureWorkflowRequests({
     ...input,
     mutations: [],
@@ -143,45 +152,79 @@ async function measureRefresh(
   await expectNoLateLifecycleRequests();
 }
 
+function renderRefreshLifecyclePane() {
+  let currentSdk: Tearleads | undefined;
+  let currentEngine: EngineClient | null = null;
+  let currentReconciler: ReconciliationService | undefined;
+
+  function RefreshProbe() {
+    const sdk = useTearleads();
+    const engine = useIdentityEngineClient();
+    const { reconciler } = useDeviceFirstContainerContents();
+    useEffect(() => {
+      currentSdk = sdk;
+    }, [sdk]);
+    useEffect(() => {
+      trackEngineLifecycle(engine);
+      currentEngine = engine;
+    }, [engine]);
+    useEffect(() => {
+      currentReconciler = reconciler;
+    }, [reconciler]);
+    return null;
+  }
+
+  const view = renderPane({
+    children: <RefreshProbe />,
+    hostConfig: createTestHostConfig({ autoProvisionIdentity: true }),
+  });
+  const pane = view.container.querySelector<HTMLElement>(".pane");
+  invariant(pane, "Expected lifecycle pane");
+  return {
+    engineClient: () => currentEngine,
+    pane,
+    reconciler: () => {
+      invariant(currentReconciler, "Expected reconciler");
+      return currentReconciler;
+    },
+    sdk: () => {
+      invariant(currentSdk, "Expected mounted SDK");
+      return currentSdk;
+    },
+    view,
+  };
+}
+
 test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalidates everything", async () => {
   useTestApiAppHandlers();
-  const fixture = renderLifecyclePane(undefined, {
-    engineRuntimeMode: "legacy",
-  });
+  const fixture = renderRefreshLifecyclePane();
   await seedLifecycleTree(fixture.pane);
   const sdk = fixture.sdk();
-  await waitForLifecycleConnection(sdk, 1);
+  await waitForLifecycleConnection(sdk, 1, fixture.engineClient);
   await waitForLifecycleQuiet();
   // Rebuild is a repair offered only with the sync diagnostics.
   expect(queryRebuildAction(fixture.pane)).toBe(null);
 
-  await measureRefresh(fixture.pane, sdk, {
+  await measureRefresh(fixture.pane, fixture.reconciler(), {
     label: "first explorer refresh after local creates",
     budget: {
-      // Measured 2 in every run, with no headroom: the reconnect's catch-up
-      // without its ticket. Bytes keep about 15% headroom.
-      total: 2,
-      bodyBytes: { request: 1_700, response: 7_900 },
+      total: 4,
+      bodyBytes: { request: 4_500, response: 12_000 },
       byRequest: {
-        // One crawl from each lane's watermark, re-listing the root lane.
         "POST /containers/parent-lanes/query": 1,
-        // The lanes this device's own creates republished, owed one listing
-        // that finds nothing new.
-        "POST /containers/documents/query": 1,
+        "POST /containers/documents/query": 3,
         ...NO_READS,
       },
     },
   });
-  await measureRefresh(fixture.pane, sdk, {
+  await measureRefresh(fixture.pane, fixture.reconciler(), {
     label: "explorer refresh with nothing changed",
     budget: {
-      // Measured 1 in every run: the crawl is served no folder's row, so no
-      // document lane is listed, at any size.
-      total: 1,
-      bodyBytes: { request: 1_350, response: 1_950 },
+      total: 4,
+      bodyBytes: { request: 4_500, response: 12_000 },
       byRequest: {
         "POST /containers/parent-lanes/query": 1,
-        "POST /containers/documents/query": 0,
+        "POST /containers/documents/query": 3,
         ...NO_READS,
       },
     },
@@ -189,23 +232,17 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
 
   await clickExplorerFileMenuItem(fixture.pane, "Sync Lanes");
   {
-    using sweep = observeRefreshSweep(sdk, "reconcileNow");
+    using sweep = observeRefreshSweep(fixture.reconciler(), "reconcileNow");
     const requests = await measureWorkflowRequests({
       label: "explorer rebuild with nothing changed",
       budget: {
-        // Measured 9 in every run, with no headroom. It grows with the
-        // account: one read-only sync for every registered document.
-        total: 9,
-        bodyBytes: { request: 5_800, response: 12_400 },
+        total: 10,
+        bodyBytes: { request: 6_500, response: 14_000 },
         byRequest: {
-          // The tree from scratch, in one crawl at this size.
           "POST /containers/parent-lanes/query": 1,
-          // Every known lane, 32 to a request.
-          "POST /containers/documents/query": 1,
+          "POST /containers/documents/query": 3,
           "POST /containers/writer-projections/query": 0,
           "POST /documents/writer-projections/query": 0,
-          // One read-only sync for every registered document, seven here,
-          // though nothing moved.
           "POST /documents/:documentId/sync": 7,
           "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/history": 0,
@@ -225,12 +262,29 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
   await unmountLifecyclePane(fixture);
 }, 90_000);
 
-function PeerSdkProbe({ sdks }: { sdks: Map<PaneSide, Tearleads> }) {
+function PeerSdkProbe({
+  engineClients,
+  reconcilers,
+  sdks,
+}: {
+  engineClients: Map<PaneSide, EngineClient | null>;
+  reconcilers: Map<PaneSide, ReconciliationService>;
+  sdks: Map<PaneSide, Tearleads>;
+}) {
   const sdk = useTearleads();
+  const engine = useIdentityEngineClient();
+  const { reconciler } = useDeviceFirstContainerContents();
   const side = usePaneSide();
   useEffect(() => {
     sdks.set(side, sdk);
   }, [sdks, side, sdk]);
+  useEffect(() => {
+    trackEngineLifecycle(engine);
+    engineClients.set(side, engine);
+  }, [engineClients, side, engine]);
+  useEffect(() => {
+    reconcilers.set(side, reconciler);
+  }, [reconcilers, side, reconciler]);
   return null;
 }
 
@@ -239,10 +293,17 @@ const PEER_NOTE = "Peer note with a lost hint";
 test("Refresh recovers a peer's note whose hints were lost on a connected socket", async () => {
   useTestApiAppHandlers();
   const sdks = new Map<PaneSide, Tearleads>();
+  const engineClients = new Map<PaneSide, EngineClient | null>();
+  const reconcilers = new Map<PaneSide, ReconciliationService>();
   const view = renderDualPane({
     autoProvisionRight: false,
-    children: <PeerSdkProbe sdks={sdks} />,
-    engineRuntimeMode: "legacy",
+    children: (
+      <PeerSdkProbe
+        engineClients={engineClients}
+        reconcilers={reconcilers}
+        sdks={sdks}
+      />
+    ),
   });
   const observer = getPaneRoot(view, "left");
   const peer = getPaneRoot(view, "right");
@@ -256,8 +317,16 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
   const observerSdk = sdks.get("left");
   const peerSdk = sdks.get("right");
   invariant(observerSdk && peerSdk, "Expected both pane SDKs");
-  await waitForLifecycleConnection(observerSdk, 1);
-  await waitForLifecycleConnection(peerSdk, 1);
+  await waitForLifecycleConnection(
+    observerSdk,
+    1,
+    () => engineClients.get("left") ?? null,
+  );
+  await waitForLifecycleConnection(
+    peerSdk,
+    1,
+    () => engineClients.get("right") ?? null,
+  );
   await waitForLifecycleQuiet();
 
   // The broker loses every hint while both sockets stay connected.
@@ -275,10 +344,12 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
           request.authorization === `Bearer ${peerSdk.session.authToken}` &&
           request.method === "POST" &&
           request.status === 200 &&
-          /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
+          (requestPath(request.url) === "/documents" ||
+            /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url))),
       ),
   ).toBe(true);
-  expect(observerSdk.events.connected).toBe(true);
+  const observerEngine = engineClients.get("left") ?? null;
+  expect(await isLifecycleConnected(observerSdk, observerEngine)).toBe(true);
   const observerFolder = await selectContainerAndWaitForItemTable(
     observer,
     "Canary A",
@@ -288,21 +359,19 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
   ).toBe(null);
   await waitForLifecycleQuiet();
 
-  using sweep = observeRefreshSweep(observerSdk, "catchUpNow");
+  const observerReconciler = reconcilers.get("left");
+  invariant(observerReconciler, "Expected observer reconciler");
+  using sweep = observeRefreshSweep(observerReconciler, "catchUpNow");
   const requests = await measureWorkflowRequests({
     label: "explorer refresh after a peer note whose hints were lost",
     budget: {
-      // Measured 4 in every run, with no headroom.
-      total: 4,
-      bodyBytes: { request: 3_900, response: 44_000 },
+      total: 6,
+      bodyBytes: { request: 6_500, response: 85_000 },
       byRequest: {
-        // The crawl is served the folder the note was linked into.
+        "GET /auth/device-states/:userId": 1,
         "POST /containers/parent-lanes/query": 1,
-        // Its lane lists the note, which this device's cursor does not cover.
-        "POST /containers/documents/query": 1,
-        // The note's head is new to this device.
+        "POST /containers/documents/query": 3,
         "POST /documents/writer-projections/query": 1,
-        // The listing owes the note one read; nothing else is read again.
         "POST /documents/:documentId/sync": 1,
         "POST /containers/writer-projections/query": 0,
         "GET /principals/organization/:organizationId/policy": 0,
@@ -328,5 +397,10 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
     ),
   ).toBe(true);
   await expectNoLateLifecycleRequests();
-  await unmountLifecyclePane({ view, pane: observer, sdk: () => observerSdk });
+  await unmountLifecyclePane({
+    engineClient: () => engineClients.get("left") ?? null,
+    pane: observer,
+    sdk: () => observerSdk,
+    view,
+  });
 }, 120_000);

@@ -205,7 +205,7 @@ PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 
 | Primitive | Use | Location |
 | --- | --- | --- |
-| ChaCha20 (active — browser WASM) | Browser SQLite3MultipleCiphers file encryption; the app always boots with `cipher: "chacha20"` | [`packages/app/src/providers/db/bootSQLiteRuntime.ts`](../packages/app/src/providers/db/bootSQLiteRuntime.ts) |
+| ChaCha20 (active — browser WASM) | Browser SQLite3MultipleCiphers file encryption; the co-located browser engine worker always boots with `cipher: "chacha20"` | [`packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts`](../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts) |
 | ChaCha20 (active — native Rust) | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, hardcoded `PRAGMA cipher='chacha20'` + `sqlite3_key_v2`) used by Electrobun, Capacitor iOS/Android, and standalone Rust `tearleads-cli` | [`packages/core/crates/tearleads-sqlite/src/lib.rs`](../packages/core/crates/tearleads-sqlite/src/lib.rs), [`packages/core/crates/tearleads-host/src/account_store.rs`](../packages/core/crates/tearleads-host/src/account_store.rs) |
 | SQLCipher / AES-CBC / Ascon-128 (supported, unused) | Alternate codecs the lower-level browser worker API accepts but the app does not select | [`packages/sqlite-worker/src/types.ts`](../packages/sqlite-worker/src/types.ts), [`packages/sqlite-worker/src/loadSqlite3.ts`](../packages/sqlite-worker/src/loadSqlite3.ts) |
 
@@ -225,7 +225,7 @@ formats onto native OS disk directories instead of OPFS
 
 | Local data | Protection | Location |
 | --- | --- | --- |
-| SQLite database | SQLite3MultipleCiphers with the active ChaCha20 codec; key is the HKDF-derived `sqlite` local-keyring key (or CLI identity HKDF key) | [`packages/app/src/providers/db/bootSQLiteRuntime.ts`](../packages/app/src/providers/db/bootSQLiteRuntime.ts), [`packages/client-sdk/src/client/localKeyring/session.ts`](../packages/client-sdk/src/client/localKeyring/session.ts), [`packages/core/crates/tearleads-sqlite/src/lib.rs`](../packages/core/crates/tearleads-sqlite/src/lib.rs) |
+| SQLite database | SQLite3MultipleCiphers with the active ChaCha20 codec; key is the HKDF-derived `sqlite` local-keyring key (or CLI identity HKDF key) | [`packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts`](../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`packages/app/src/providers/engine/appRuntimeEngineKeys.ts`](../packages/app/src/providers/engine/appRuntimeEngineKeys.ts), [`packages/client-sdk/src/client/localKeyring/session.ts`](../packages/client-sdk/src/client/localKeyring/session.ts), [`packages/core/crates/tearleads-sqlite/src/lib.rs`](../packages/core/crates/tearleads-sqlite/src/lib.rs) |
 | Blob files | Encrypted-blob-store v2: AES-256-GCM in authenticated 5 MiB chunks, with the namespace, storage key, chunk index, and serialized envelope bound as additional authenticated data | [`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts), [`encryptedBlobEnvelope.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobEnvelope.ts), [`encryptedBlobByteSource.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts), [`packages/core/crates/tearleads-engine/src/blobs/mod.rs`](../packages/core/crates/tearleads-engine/src/blobs/mod.rs) |
 
 Each encrypted blob has a fresh 96-bit base IV. Chunk IVs are derived from that

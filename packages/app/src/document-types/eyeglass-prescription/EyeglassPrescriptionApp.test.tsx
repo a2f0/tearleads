@@ -25,9 +25,7 @@ test(
     const localIdentityNamespace = "eyeglass-prescription-reopen";
     const hostConfig = createTestHostConfig({
       localIdentityNamespace,
-    }).withOverrides({
-      createSQLiteRuntime: storage.createRuntime,
-    });
+    }).withOverrides(storage.hostOverrides());
     const { view, sdk } = renderLifecyclePane(hostConfig);
     await generateIdentityAndWaitForDb(view);
     const explorer = await openExplorer(view);
@@ -57,11 +55,9 @@ test(
     );
     await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
     view.unmount();
-    await waitFor(
-      () =>
-        expect(storage.workers.every((worker) => worker.terminated)).toBe(true),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
+      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
+    });
     const reopened = renderPane({ hostConfig });
     await waitFor(
       () =>

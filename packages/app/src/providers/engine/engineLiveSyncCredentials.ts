@@ -1,7 +1,10 @@
 import {
   createDocumentSignerDeviceId,
+  DOCUMENTS_APP_KIND,
+  type EngineClient,
   type EngineClientCommand,
 } from "@tearleads/client-sdk";
+import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SECRET_KEY_BYTES,
@@ -11,6 +14,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
+import type { EngineLiveSyncTarget } from "./engineLiveSyncMachine";
 
 /** ML-KEM-1024 secret key layout: dk_pke (1536 bytes) || ek_pke (1568 bytes) || H(ek) || z */
 const ML_KEM1024_PK_OFFSET = 1536;
@@ -237,4 +241,58 @@ export async function buildSyncCredentialsPayload(input: {
     },
     callerKeys: hasUserSecretKeys ? { userSecretKeysByFingerprint } : {},
   };
+}
+
+export function buildLiveSyncTarget(params: {
+  readonly apiOrigin: string | null;
+  readonly authToken: string | null;
+  readonly credentialsFingerprint: string | null;
+  readonly deviceId: string | null;
+  readonly enabled: boolean;
+  readonly engineClient: EngineClient | null;
+  readonly isAuthenticated: boolean;
+  readonly online: boolean;
+  readonly organizationId: string | null;
+  readonly syncEnabled: boolean;
+  readonly userId: string | null;
+}): EngineLiveSyncTarget | null {
+  if (
+    !params.enabled ||
+    !params.engineClient ||
+    !params.isAuthenticated ||
+    !params.authToken ||
+    !params.userId ||
+    !params.organizationId ||
+    !params.syncEnabled ||
+    !params.apiOrigin ||
+    !params.deviceId
+  ) {
+    return null;
+  }
+  return {
+    apiOrigin: params.apiOrigin,
+    appKind: DOCUMENTS_APP_KIND,
+    authToken: params.authToken,
+    credentialsFingerprint: params.credentialsFingerprint,
+    deviceId: params.deviceId,
+    online: params.online,
+    organizationId: params.organizationId,
+    userId: params.userId,
+  };
+}
+
+export function resolveLiveSyncSigner(
+  enrolledDevice: EngineDeviceEnrollmentSummary | null,
+  crypto: RuntimeSnapshot["crypto"] | null,
+  signingFingerprint: string | null,
+): LiveSyncSigner | null {
+  if (enrolledDevice) {
+    return {
+      deviceId: enrolledDevice.deviceId,
+      keyTag: `enrolled:${enrolledDevice.deviceId}:${enrolledDevice.chainVersion}:${enrolledDevice.chainStateHash}:${enrolledDevice.keyEpochCount ?? 0}`,
+      mode: "enrolled",
+    };
+  }
+  const explicit = resolveSignerMaterial(crypto, signingFingerprint);
+  return explicit ? { ...explicit, mode: "explicit" } : null;
 }

@@ -39,12 +39,12 @@ must cover its target. This abstracts the runtime remote-update signal sequence.
 | `Restart` | document-store and in-memory event teardown across process restart, re-entered through [`initializeDocumentStore`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/index.ts) on the next load |
 | `InitializeOpenedPersistedDocument` | `initializeDocumentStore` arming `remoteUpdatePending` for a loaded remote record, or, with its `defer` parameter, [`loadDocumentStoreStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) recording the connect attempt in flight (`serverEventsPendingConnectAttempt`) instead, as the `deferred` state of [`transitionStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeMachine.ts). A store first opened on demand reaches this action when a later default-mode open joins it ([`joinDocumentStoreStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts)), at its initialization or at once if it already loaded |
 | `DisconnectEvents` | server-events disconnect (`setConnected` drops the connected flag) while retaining accepted document work |
-| `OpenEventsSocket` | the socket `open` event starting `startContainerInterestDeclaration` without marking events connected; the server installs no interest for it |
-| `MarkContainerTreeReady` | the `containerStore` snapshot publishing its ready, hydrated node set |
-| `DeclareKnownContainers` | authoritative current set sent by `startContainerInterestDeclaration` with a fresh declaration id |
-| `AcknowledgeKnownContainers` | matching `known_containers_ack` proving coverage, advancing the connection generation, and requesting revalidation |
-| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement (`onAttemptFailed`, a socket disconnect, no acknowledgement within [`CONNECT_ACKNOWLEDGEMENT_TIMEOUT_MS`](../../../packages/app/src/providers/sdk/connectAttemptTracker.ts) of socket open, a socket with no interest declaration, or the binding stopping), after which [`settleDeferredStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) arms the deferred startup probe |
-| `ResumeEventsConnect` | [`startServerEventsConnectionLoop`](../../../packages/app/src/providers/sdk/serverEventsConnectionLoop.ts) starting a later attempt (`onAttemptStart`); nothing obliges it to |
+| `OpenEventsSocket` | the socket `open` event entering [`RealtimeController.on_socket_open`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) without marking realtime acknowledged; the server installs no interest for it |
+| `MarkContainerTreeReady` | the `containerStore` / SQLite container tree becoming ready for interest declarations |
+| `DeclareKnownContainers` | authoritative current set sent by [`RealtimeController.send_container_decl`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) with a fresh declaration id |
+| `AcknowledgeKnownContainers` | matching `known_containers_ack` accepted by [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs), proving coverage and queueing reconnect catch-up |
+| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement ([`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) or [`WasmSyncRuntime.on_ws_close`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs)), after which [`settleDeferredStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) arms the deferred startup probe |
+| `ResumeEventsConnect` | [`RealtimeController.connect_if_due`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) starting a later attempt; nothing obliges it to |
 | `BeginProbe` | document lane captures `remoteUpdateSignalSeq` and starts [`requestRemoteDocumentSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRequest.ts) |
 | `FinishProbe` | captured updates are applied and persisted; [`canClearRemoteUpdateSignalAfterSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts) preserves a newer sequence |
 
@@ -105,12 +105,13 @@ actions:
   acknowledgement. A third drives the join (`joinDocumentStoreStartupProbe`): a
   startup open that joins a store a listing opened on demand arms the probe the
   listing skipped.
-- [`packages/app/src/providers/sdk/restartProbeProjection.test.ts`](../../../packages/app/src/providers/sdk/restartProbeProjection.test.ts)
-  drives the interest-barrier seams
-  ([`routeIncomingWsMessage`](../../../packages/app/src/providers/sdk/serverEventsRouting.ts),
-  `startContainerInterestDeclaration`) through a disconnect, reconnect socket
-  open, authoritative declaration, a stale-acknowledgement refusal, and the
-  matching acknowledgement, recording the observed frame ordering.
+- [`packages/app/src/providers/engine/restartProbeProjection.test.ts`](../../../packages/app/src/providers/engine/restartProbeProjection.test.ts)
+  drives the Rust engine interest-barrier seams
+  ([`RealtimeController.on_socket_open`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs),
+  [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs))
+  through a disconnect, reconnect socket open, authoritative declaration, a
+  stale-acknowledgement refusal, and the matching acknowledgement, recording
+  the observed frame ordering.
 
 The check generates a TLC module per trace whose next-state relation conjoins
 the model's own action (and the recorded observation bits) for each step; a

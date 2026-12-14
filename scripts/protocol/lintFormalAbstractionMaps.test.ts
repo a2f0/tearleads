@@ -4,6 +4,7 @@ import {
   declaredTlaNames,
   extractBacktickedTokens,
   isProductionSourcePath,
+  lexRustSource,
   lexTsSource,
   moduleDeclaresToken,
   verifyAbstractionMaps,
@@ -325,4 +326,28 @@ test("a model cell needs a token or an explicit boundary-assumption marker", () 
     docs: [doc(["| prose only (boundary assumption) | `serveThings` |"])],
   };
   expect(verifyAbstractionMaps(exempted)).toEqual([]);
+});
+
+test("Rust production sources support lifetimes, nested comments, and exclude test/sim crates", () => {
+  expect(
+    isProductionSourcePath(
+      "packages/core/crates/tearleads-engine/src/sync/realtime.rs",
+    ),
+  ).toBe(true);
+  expect(
+    isProductionSourcePath(
+      "packages/core/crates/tearleads-engine/src/sync_realtime_tests.rs",
+    ),
+  ).toBe(false);
+  expect(
+    isProductionSourcePath("packages/core/crates/tearleads-sim/src/lib.rs"),
+  ).toBe(false);
+
+  const lexed = lexRustSource(
+    "/* outer /* nested */ comment */ fn f<'a>(c: char) { let _ = 'x'; let s = \"known_containers\"; /* skip */ }",
+  );
+  expect(lexed.withoutCommentsAndStrings).toContain("fn f<'a>");
+  expect(lexed.withoutCommentsAndStrings).not.toContain("nested");
+  expect(lexed.withoutComments).toContain('"known_containers"');
+  expect(lexed.withoutCommentsAndStrings).not.toContain("known_containers");
 });

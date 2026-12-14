@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type {
   BlobBytes,
   LocalKeyPurpose,
@@ -18,10 +18,6 @@ import { LogProvider } from "../logging/LogProvider";
 import { SyncModeProvider } from "../sync-mode/SyncModeProvider";
 import { SYNC_MODE_STORAGE_KEY } from "../sync-mode/syncModePreference";
 import { TearleadsProvider, useTearleads } from "./TearleadsProvider";
-import {
-  readyEmptyContainerTree,
-  ServerEventsTestWebSocket as TestWebSocket,
-} from "./test/serverEventsTestWebSocket";
 
 afterEach(() => {
   cleanup();
@@ -362,89 +358,12 @@ test("falls back to window online/offline events when no source is injected", ()
   view.unmount();
 });
 
-test("marks SDK events disconnected when the WebSocket binding changes URL", async () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const state: { tearleads?: Tearleads } = {};
-  TestWebSocket.instances = [];
-
-  try {
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
-    const view = render(
-      <Harness
-        wsUrl="ws://events.example.test/one"
-        onReady={(nextTearleads) => {
-          state.tearleads = nextTearleads;
-        }}
-      />,
-    );
-
-    const tearleads = state.tearleads;
-    if (!tearleads) {
-      throw new Error("Expected the Tearleads SDK to initialize.");
-    }
-
-    spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue("test-ticket");
-    await act(async () => {
-      tearleads.session.setAuthToken("test-token");
-      await Promise.resolve();
-    });
-
-    const firstSocket = TestWebSocket.instances[0];
-    if (!firstSocket) {
-      throw new Error("Expected the WebSocket to initialize.");
-    }
-
-    const deviceFirst = tearleads.deviceFirst.open();
-    spyOn(tearleads.deviceFirst, "open").mockReturnValue({
-      ...deviceFirst,
-      containerStore: readyEmptyContainerTree as never,
-    });
-    act(() => firstSocket.dispatchEvent(new Event("open")));
-    expect(firstSocket.lastSentJson()).toMatchObject({
-      type: "known_containers",
-      containerIds: [],
-    });
-    expect(tearleads.events.connected).toBe(false);
-    expect(tearleads.events.connectionGeneration).toBe(0);
-
-    act(() => {
-      firstSocket.acknowledgeLastContainerInterest();
-    });
-    expect(tearleads.events.connected).toBe(true);
-    expect(tearleads.events.connectionGeneration).toBe(1);
-
-    await act(async () => {
-      view.rerender(
-        <Harness
-          wsUrl="ws://events.example.test/two"
-          onReady={(nextTearleads) => {
-            state.tearleads = nextTearleads;
-          }}
-        />,
-      );
-      await Promise.resolve();
-    });
-
-    expect(firstSocket.closeCalls).toBe(1);
-    expect(tearleads.events.connected).toBe(false);
-    expect(tearleads.events.connectionGeneration).toBe(1);
-    expect(TestWebSocket.instances).toHaveLength(2);
-
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
-});
-
 test("derives local keyring blob store keys by namespace without overlapping sessions", async () => {
-  const originalWebSocket = globalThis.WebSocket;
   const restoreOpfs = installFakeOpfs();
   const state: { tearleads?: Tearleads } = {};
   const observedEvents: string[] = [];
-  TestWebSocket.instances = [];
 
   try {
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const view = render(
       <Harness
         hostConfig={{
@@ -493,6 +412,5 @@ test("derives local keyring blob store keys by namespace without overlapping ses
     view.unmount();
   } finally {
     restoreOpfs();
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }
 });

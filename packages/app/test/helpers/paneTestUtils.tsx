@@ -104,15 +104,11 @@ export function createDelayedLoadLocalKeyringFactory(
 
 export function renderPane({
   children,
-  engineRuntimeMode,
   hostConfig = createTestHostConfig(),
   legalTermsAgreement,
   pinSystemMonitor = true,
 }: {
   readonly children?: ReactNode;
-  readonly engineRuntimeMode?: ComponentProps<
-    typeof PaneProvider
-  >["engineRuntimeMode"];
   readonly hostConfig?: AppHostConfig | undefined;
   readonly legalTermsAgreement?: ComponentProps<
     typeof AppLayoutTestProviders
@@ -127,10 +123,7 @@ export function renderPane({
     <AppLayoutTestProviders legalTermsAgreement={legalTermsAgreement}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
-          <PaneProvider
-            engineRuntimeMode={engineRuntimeMode}
-            hostConfig={hostConfig}
-          >
+          <PaneProvider hostConfig={hostConfig}>
             <AppTestRuntimeScopeProbe />
             {children}
             <Pane className="pane" />

@@ -106,6 +106,10 @@ pub(crate) enum OrgWorkflowSpec {
         payload: LeaveOrgPayload,
     },
     ListUserOrganizations,
+    UpdateOrganizationMembership {
+        organization_id: String,
+        sync_paused: bool,
+    },
     CreateGroup {
         journal: JournalSubmissionSpec,
         payload: Box<GroupCreatePayload>,
@@ -200,6 +204,7 @@ impl OrgWorkflowSpec {
             Self::LoadPolicyHistory { .. } => "loadPolicyHistory",
             Self::ImportVerifiedUser { .. } => "importVerifiedUser",
             Self::RewrapPrincipalMemberEnvelopes { .. } => "rewrapPrincipalMemberEnvelopes",
+            Self::UpdateOrganizationMembership { .. } => "updateOrganizationMembership",
         }
     }
 }

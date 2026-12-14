@@ -17,8 +17,10 @@ import { createAppBuildInfo } from "../../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
 import {
   type EngineHostContextValue,
+  EngineProvider,
   useOptionalEngineHost,
 } from "../../../providers/engine/EngineProvider";
+import { AppHostEnvironmentProvider } from "../../../providers/host/AppHostEnvironmentProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import {
   ENVIRONMENT_LABELS,
@@ -303,13 +305,11 @@ test("useSystemEnvironment surfaces live Rust engine version and schema once rea
     createEngineClient: async () => createEngineClient(transport),
   });
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="legacy"
-      hostConfig={hostConfig}
-    >
-      <Probe />
-    </AppRuntimeProvider>,
+    <AppHostEnvironmentProvider hostConfig={hostConfig}>
+      <EngineProvider>
+        <Probe />
+      </EngineProvider>
+    </AppHostEnvironmentProvider>,
   );
 
   expect(captured.rustEngineValue).toBe("Available");
@@ -440,11 +440,7 @@ test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runt
   });
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );

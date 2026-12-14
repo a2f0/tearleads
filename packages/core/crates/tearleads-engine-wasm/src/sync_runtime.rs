@@ -20,7 +20,8 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_state::InstalledBlobEncryption;
-use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, load_org_pauses_from_storage};
+use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
+use crate::sync_memberships::{OrganizationMembershipsState, load_org_pauses_from_storage};
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
@@ -60,6 +61,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
     /// (`RestartProbeConvergence.tla`).
     pub(crate) pending_ack_discovery_recovery: bool,
+    /// Background `GET /organization-memberships` refresh state and last applied list.
+    pub(crate) memberships: OrganizationMembershipsState,
 }
 
 impl WasmSyncRuntime {
@@ -85,6 +88,7 @@ impl WasmSyncRuntime {
             pending_org_read_model_syncs: StringMap::new(),
             online: true,
             pending_ack_discovery_recovery: false,
+            memberships: OrganizationMembershipsState::default(),
         }
     }
 
@@ -117,6 +121,10 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.pending_org_read_model_syncs.clear();
+            self.memberships.clear();
+            self.engine
+                .realtime_mut()
+                .set_applied_memberships_revision(None);
             if self
                 .session_root_binding
                 .as_ref()
@@ -273,6 +281,17 @@ impl WasmSyncRuntime {
             PendingHttpOp::RemoteWorkflow(op) => {
                 self.deliver_remote_workflow(host, *op, response, &mut effects)
             }
+            PendingHttpOp::RefreshOrganizationMemberships {
+                session_user_id, ..
+            } => {
+                self.finish_background_memberships_refresh(
+                    host,
+                    session_user_id.as_deref(),
+                    response,
+                    &mut effects,
+                );
+                None
+            }
             PendingHttpOp::Logout { .. } => None,
         };
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
@@ -335,6 +354,10 @@ impl WasmSyncRuntime {
                     if self.driver.is_http_in_flight() {
                         break;
                     }
+                }
+                if self.memberships.refresh_pending && !self.driver.is_http_in_flight() {
+                    self.memberships.refresh_pending = false;
+                    self.try_start_background_memberships_refresh(now_ms, effects);
                 }
                 if !self.driver.is_http_in_flight() {
                     self.try_admit_next_lane(host, blob_encryption, now_ms, effects);

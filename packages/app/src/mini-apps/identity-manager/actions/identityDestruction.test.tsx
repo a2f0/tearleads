@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { blobThumbnailNamespace, type Tearleads } from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { createDeferred } from "../../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../../test/helpers/deferred";
 import { installIdentityDataTestStorage } from "../../../../test/helpers/identityDataTestStorage";
 import {
   cleanupIdentityManagerTestEnvironment,

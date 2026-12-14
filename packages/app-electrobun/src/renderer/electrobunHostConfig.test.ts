@@ -44,11 +44,8 @@ describe("createElectrobunHostConfig", () => {
       wsUrl: "wss://api.tearleads.com/events",
     });
 
-    expect(config.reuseDatabaseWorker).toBeUndefined();
     expect(config.releaseDatabaseOnPageHide).toBe(false);
     expect(config.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
-    expect(config.createBackingBlobStore).toBeUndefined();
-    expect(config.createSQLiteRuntime).toBeUndefined();
     expect(config.createEngineClient).toBeDefined();
     expect(config.deleteEngineDatabase).toBeDefined();
     expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
@@ -88,7 +85,6 @@ describe("createElectrobunHostConfig", () => {
         wsUrl: "ws://localhost:3001/events",
       });
 
-      expect(config.reuseDatabaseWorker).toBeUndefined();
       expect(config.releaseDatabaseOnPageHide).toBe(false);
       expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
       expect(config.createWrappingKeyKeystore?.().provider).toBe(

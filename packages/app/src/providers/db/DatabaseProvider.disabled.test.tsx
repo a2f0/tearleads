@@ -17,7 +17,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-test("DatabaseProvider disabled exposes status='disabled' and fails closed on purge operations", async () => {
+test("DatabaseProvider outside EngineProvider exposes status='disabled' and fails closed on purge operations", async () => {
   const captured: { db: ReturnType<typeof useDatabase> | null } = { db: null };
   function Probe() {
     captured.db = useDatabase();
@@ -25,7 +25,7 @@ test("DatabaseProvider disabled exposes status='disabled' and fails closed on pu
   }
 
   const view = render(
-    <DatabaseProvider disabled>
+    <DatabaseProvider>
       <Probe />
     </DatabaseProvider>,
   );
@@ -34,9 +34,9 @@ test("DatabaseProvider disabled exposes status='disabled' and fails closed on pu
   expect(captured.db?.client).toBeNull();
   await expect(
     captured.db?.purgeIdentityDatabase("fp-rust-engine"),
-  ).rejects.toThrow("legacy DatabaseProvider is disabled");
+  ).rejects.toThrow("outside EngineProvider");
   await expect(captured.db?.purgeWorker()).rejects.toThrow(
-    "legacy DatabaseProvider is disabled",
+    "outside EngineProvider",
   );
 
   view.unmount();
@@ -88,7 +88,7 @@ test("destroyKey fails closed against disabled DatabaseProvider without deleting
   }
 
   const view = render(
-    <DatabaseProvider disabled>
+    <DatabaseProvider>
       <DestroyProbe />
     </DatabaseProvider>,
   );
@@ -103,9 +103,7 @@ test("destroyKey fails closed against disabled DatabaseProvider without deleting
       }
     });
     expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toContain(
-      "legacy DatabaseProvider is disabled",
-    );
+    expect((caught as Error).message).toContain("outside EngineProvider");
     expect(removedCallbackCalled).toBe(false);
     expect(localStorage.getItem(favoritesKey)).toBe(savedFavorites);
     const remaining = await repository.load();

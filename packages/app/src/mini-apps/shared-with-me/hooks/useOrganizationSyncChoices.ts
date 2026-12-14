@@ -346,14 +346,22 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
       runChange(organizationId, async () =>
         pauseErrorMessage(
           engineClient
-            ? await setEngineOrgSyncPause(engineClient, organizationId, paused)
+            ? await setEngineOrgSyncPause(
+                engineClient,
+                organizationId,
+                paused,
+                {
+                  apiBaseUrl,
+                  tearleads,
+                },
+              )
             : await tearleads.organizations.memberships.setSyncPaused(
                 organizationId,
                 paused,
               ),
         ),
       ),
-    [engineClient, runChange, tearleads],
+    [apiBaseUrl, engineClient, runChange, tearleads],
   );
 
   const setLeaveRequested = useCallback(

@@ -52,6 +52,7 @@ export function useCryptoAuthActions(
   ensureIdentityDatabaseReady: (signingFingerprint: string) => Promise<void>,
   engineHost: EngineHostContextValue | null,
   apiBaseUrl: string,
+  acquireAuthHold?: () => () => void,
 ) {
   const logout = useCallback(() => {
     tearleads.session.logout();
@@ -69,24 +70,40 @@ export function useCryptoAuthActions(
         return false;
       }
 
-      if (
-        !(await signInDatabaseReady(tearleads, ensureIdentityDatabaseReady))
-      ) {
-        return false;
+      const releaseHold = acquireAuthHold?.();
+      try {
+        if (
+          !(await signInDatabaseReady(tearleads, ensureIdentityDatabaseReady))
+        ) {
+          return false;
+        }
+        const activeEngineClient = resolveReadyEngineClientForIdentity(
+          engineHost?.getHostSnapshot(),
+          tearleads.identity.signingFingerprint,
+        );
+        if (activeEngineClient) {
+          return await loginViaEngine(
+            activeEngineClient,
+            tearleads,
+            apiBaseUrl,
+            {
+              challengeHex,
+              twoFactor,
+            },
+          );
+        }
+        return await tearleads.session.login(challengeHex, twoFactor);
+      } finally {
+        releaseHold?.();
       }
-      const activeEngineClient = resolveReadyEngineClientForIdentity(
-        engineHost?.getHostSnapshot(),
-        tearleads.identity.signingFingerprint,
-      );
-      if (activeEngineClient) {
-        return loginViaEngine(activeEngineClient, tearleads, apiBaseUrl, {
-          challengeHex,
-          twoFactor,
-        });
-      }
-      return tearleads.session.login(challengeHex, twoFactor);
     },
-    [apiBaseUrl, engineHost, ensureIdentityDatabaseReady, tearleads],
+    [
+      acquireAuthHold,
+      apiBaseUrl,
+      engineHost,
+      ensureIdentityDatabaseReady,
+      tearleads,
+    ],
   );
   const login = useCallback(() => authenticate(), [authenticate]);
   const loginWithSecondFactor = useCallback(

@@ -29,7 +29,5 @@ behavior
 belongs in `app` or `@tearleads/client-sdk`; this package only composes those
 facades with Capacitor plugins and must not become a reusable dependency.
 
-[`scripts/buildWorker.ts`](../scripts/buildWorker.ts) copies the SDK's prebuilt
-SQLite worker and WASM
-(`@tearleads/client-sdk/sqlite/*`) and the PDF.js worker assets into
-`public/`.
+[`scripts/buildWorker.ts`](../scripts/buildWorker.ts) copies the PDF.js worker
+assets into `public/`.

@@ -9,7 +9,7 @@ import {
 import { createTestExecSql } from "@tearleads/test-utils";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../test/helpers/deferred";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";

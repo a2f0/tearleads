@@ -3,7 +3,12 @@ import { join } from "node:path";
 
 /** Dependency and build output, and dot directories, never hold sources. */
 function isSkippedEntryName(name: string): boolean {
-  return name === "node_modules" || name === "dist" || name.startsWith(".");
+  return (
+    name === "node_modules" ||
+    name === "dist" ||
+    name === "target" ||
+    name.startsWith(".")
+  );
 }
 
 /** Every matching file under `root`, sorted; symbolic links are not followed. */

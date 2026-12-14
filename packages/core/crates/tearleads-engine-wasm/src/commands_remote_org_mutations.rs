@@ -14,8 +14,8 @@ use tearleads_engine::admin::org_grants::{
     OrganizationMembership, OrganizationRosterUser, PrincipalGrantRetirementPin,
     file_organization_leave_request, list_organization_memberships, revoke_container_grant,
     set_organization_roster_two_factor, sign_organization_leave_request,
-    update_organization_profile, update_organization_roster_profile,
-    withdraw_organization_leave_request,
+    update_organization_membership, update_organization_profile,
+    update_organization_roster_profile, withdraw_organization_leave_request,
 };
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
 use tearleads_engine::auth::register::{ProvisionOrganizationInput, provision_organization};
@@ -144,6 +144,16 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
                 Vec::new(),
             ))
         }
+        OrgWorkflowSpec::UpdateOrganizationMembership {
+            organization_id,
+            sync_paused,
+        } => {
+            let membership = update_organization_membership(client, organization_id, *sync_paused)?;
+            Ok((
+                json!({ "membership": encode_membership(&membership) }),
+                vec!["org-manager", "system-monitor", "runtime"],
+            ))
+        }
         OrgWorkflowSpec::RevokeGrant {
             container_id,
             request,
@@ -248,6 +258,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
             payload,
         } => exec_leave_org(client, rng, organization_id, payload, now_iso),
         OrgWorkflowSpec::ListUserOrganizations
+        | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
         | OrgWorkflowSpec::RevokeGrant { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
         | OrgWorkflowSpec::UpdateRosterEntry { .. }

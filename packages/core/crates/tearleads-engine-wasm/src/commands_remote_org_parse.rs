@@ -52,6 +52,18 @@ pub(crate) fn parse_extended_org_workflow_spec(
         }),
         "leaveOrganization" => parse_leave_org(params),
         "listUserOrganizations" => Ok(OrgWorkflowSpec::ListUserOrganizations),
+        "updateOrganizationMembership" => {
+            let sync_paused = params
+                .get("syncPaused")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    crate::cmd_errors::err_msg("invalid_params", "missing boolean 'syncPaused'")
+                })?;
+            Ok(OrgWorkflowSpec::UpdateOrganizationMembership {
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                sync_paused,
+            })
+        }
         "revokeGrant" => {
             let retirement_pin = match params.get("retirementPin") {
                 None | Some(Value::Null) => None,
