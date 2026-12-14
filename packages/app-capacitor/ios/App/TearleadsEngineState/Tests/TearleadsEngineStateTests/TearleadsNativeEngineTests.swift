@@ -66,6 +66,19 @@ final class TearleadsNativeEngineTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    func testDeriveNativeSqliteKeyRequiresCanonical32ByteBase64Or64Hex() throws {
+        let rawBytes = [UInt8](0..<32)
+        let base64Key = Data(rawBytes).base64EncodedString()
+        XCTAssertEqual(try deriveNativeSqliteKey(base64Key), rawBytes)
+
+        let hexKey = rawBytes.map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(try deriveNativeSqliteKey(hexKey), rawBytes)
+
+        XCTAssertThrowsError(try deriveNativeSqliteKey("weak-passphrase"))
+        XCTAssertThrowsError(try deriveNativeSqliteKey(" \(base64Key) "))
+        XCTAssertThrowsError(try deriveNativeSqliteKey(String(repeating: "a", count: 63)))
+    }
+
     func testEngineManagerHandlesOpenCallReloadDeleteAndWipe() throws {
         let engineDir = tempRoot.appendingPathComponent("engine", isDirectory: true)
         let backend = StubEngineBackend()

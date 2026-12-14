@@ -24,10 +24,7 @@ import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { renderStorageBootError } from "./native/capacitorStorageBoot";
 import { resolveCapacitorStorageHostOptions } from "./native/capacitorStorageHostOptions";
 import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
-import {
-  clearPinnedCapacitorStorageBackend,
-  TearleadsEngine,
-} from "./native/tearleadsEnginePlugin";
+import { TearleadsEngine } from "./native/tearleadsEnginePlugin";
 
 // The native build number (Android versionCode / iOS CFBundleVersion) is stamped
 // into the native project by fastlane at release, not inlined into this bundle,
@@ -62,14 +59,12 @@ const clearCapacitorNativeCache = () =>
     resetPurchases: () => createCapacitorPurchases().reset(),
     wipeNativeStorage: async () => {
       await TearleadsEngine.storageWipe();
-      clearPinnedCapacitorStorageBackend(window.localStorage);
     },
   });
 
 const storageBoot = await resolveCapacitorBootStorage({
   diagnostics,
   isNativePlatform: Capacitor.isNativePlatform(),
-  pinStore: window.localStorage,
 });
 if (!storageBoot.ok) {
   syncStatusBarWithTheme();
@@ -78,12 +73,11 @@ if (!storageBoot.ok) {
     clearNativeCache: clearCapacitorNativeCache,
     clearSessionStorage: () => window.sessionStorage.clear(),
     error: storageBoot.error,
-    pinStore: window.localStorage,
     reload: () => window.location.reload(),
     rootElem: elem,
   });
 } else {
-  const { useNativeEngine, useNativeKeystore, useNativeStorage } = storageBoot;
+  const { useNativeEngine, useNativeKeystore } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
     diagnostics,
@@ -107,7 +101,6 @@ if (!storageBoot.ok) {
       plugin: TearleadsEngine,
       useNativeEngine,
       useNativeKeystore,
-      useNativeStorage,
     }),
     // Neither native WebView implements window.print(), so a print action would
     // silently do nothing; the share sheet a download opens offers Print.

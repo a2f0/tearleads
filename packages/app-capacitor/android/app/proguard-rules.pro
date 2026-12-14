@@ -32,12 +32,8 @@
   *;
 }
 
-# Keep JNI bridge classes and their static/native entrypoints resolved by symbol
+# Keep JNI bridge class and its static/native entrypoints resolved by symbol
 # name in libtearleads_native_jni.so (packages/core/mobile/android/tearleads_jni.c).
--keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeSqliteBridge {
-    static <methods>;
-    native <methods>;
-}
 -keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeEngineBridge {
     static <methods>;
     native <methods>;

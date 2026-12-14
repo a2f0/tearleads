@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createLazyEncryptedBlobStore,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createWebViewLocalKeyring,
@@ -14,29 +13,23 @@ import {
   isNativeLibraryAvailable,
   type NativeKeychainBackend,
 } from "@tearleads/core/native";
-import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
-  ELECTROBUN_NATIVE_SQLITE_PATH,
 } from "./nativeBridgeProtocol";
 import { NativeEngineManager } from "./nativeEngineManager";
 import {
   ELECTROBUN_KEYSTORE_STATE_FILE,
   NativeKeystoreManager,
 } from "./nativeKeystoreManager";
-import { NativeSqliteManager } from "./nativeSqliteManager";
-import { createElectrobunNativeBlobStore } from "./renderer/electrobunNativeBlobStore";
 import { createElectrobunNativeEngineClient } from "./renderer/electrobunNativeEngineClient";
 import { createElectrobunNativeKeystore } from "./renderer/electrobunNativeKeystore";
-import { createElectrobunNativeSQLiteRuntime } from "./renderer/electrobunNativeSqliteRuntime";
 import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
 const hasNativeLibrary = isNativeLibraryAvailable();
 const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
 
 function createMinimalFakeIndexedDb(): {
   readonly indexedDB: IDBFactory;
@@ -149,8 +142,6 @@ function createMinimalFakeIndexedDb(): {
 describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let rootDir = "";
   let engineManager: NativeEngineManager;
-  let sqliteManager: NativeSqliteManager;
-  let blobManager: NativeBlobManager;
   let keystoreManager: NativeKeystoreManager;
   let handler: (req: Request) => Promise<Response | null>;
   let bridgeClient: ReturnType<typeof createElectrobunNativeBridgeClient>;
@@ -168,7 +159,6 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
         keychainMap.set(`${service}\0${account}`, secret);
       },
     };
-    blobManager = new NativeBlobManager(join(rootDir, "native-blobs"));
     keystoreManager = new NativeKeystoreManager({
       keychain: memoryKeychain,
       service: "com.tearleads.app.e2e.local-keyring",
@@ -176,13 +166,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     });
     engineManager = new NativeEngineManager({
       engineDir: join(rootDir, "native-engine"),
-    });
-    sqliteManager = new NativeSqliteManager({
-      onWipeBlobs: async () => {
-        await blobManager.wipeAll();
-        await keystoreManager.wipeAll();
-      },
-      sqliteDir: join(rootDir, "native-sqlite"),
+      onWipeSiblingStorage: () => keystoreManager.wipeAll(),
     });
     handler = createNativeBridgeHandler({
       authPolicy: {
@@ -190,10 +174,8 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
         allowedOrigin: "http://127.0.0.1:3002",
         token,
       },
-      blobManager,
       engineManager,
       keystoreManager,
-      sqliteManager,
     });
 
     bridgeClient = createElectrobunNativeBridgeClient(
@@ -218,99 +200,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
 
   afterEach(async () => {
     engineManager.closeAll();
-    sqliteManager.closeAll();
-    await blobManager.closeAll();
     await rm(rootDir, { force: true, recursive: true });
-  });
-
-  test("drives native SQLite runtime, encrypted disk blobs, and device-reset wipe end-to-end", async () => {
-    const runtime = createElectrobunNativeSQLiteRuntime(bridgeClient);
-    const dbKey = randomBytes(32).toString("base64");
-
-    expect(await runtime.client.ping()).toEqual({ message: "pong", ok: true });
-    await runtime.client.init({
-      cipher: "chacha20",
-      dbName: "desktop-user",
-      key: dbKey,
-      persistence: "opfs-sahpool",
-    });
-    await runtime.client.exec({
-      sql: "CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)",
-    });
-    await runtime.client.exec({
-      bind: ["n1", "stored in native SQLite3MultipleCiphers"],
-      sql: "INSERT INTO notes (id, body) VALUES (?, ?)",
-    });
-
-    // Identity switch renewal creates a distinct client + id without workers.
-    const previousId = runtime.id;
-    runtime.renewClient?.();
-    expect(runtime.id).not.toBe(previousId);
-
-    await runtime.client.init({
-      cipher: "chacha20",
-      dbName: "desktop-user",
-      key: dbKey,
-      persistence: "opfs-sahpool",
-    });
-    const rows = await runtime.client.exec({
-      rowMode: "object",
-      sql: "SELECT id, body FROM notes",
-    });
-    expect(rows.rows).toEqual([
-      { body: "stored in native SQLite3MultipleCiphers", id: "n1" },
-    ]);
-
-    // Encrypted disk blobs via createLazyEncryptedBlobStore + native backing store.
-    const blobKey = crypto.getRandomValues(new Uint8Array(32));
-    const encryptedStore = createLazyEncryptedBlobStore(
-      "desktop-identity",
-      async () => blobKey,
-      (namespace) => createElectrobunNativeBlobStore(bridgeClient, namespace),
-    );
-    await encryptedStore.writeBytes(
-      "doc/slot-1",
-      ENCODER.encode("top-secret desktop attachment"),
-    );
-
-    // Verify ciphertext only on disk.
-    const nsDirs = await readdir(join(rootDir, "native-blobs"));
-    const blobFiles = await readdir(
-      join(rootDir, "native-blobs", nsDirs[0] ?? ""),
-    );
-    const onDisk = await readFile(
-      join(rootDir, "native-blobs", nsDirs[0] ?? "", blobFiles[0] ?? ""),
-    );
-    expect(DECODER.decode(onDisk)).not.toContain(
-      "top-secret desktop attachment",
-    );
-    expect(await encryptedStore.readBytes("doc/slot-1")).toEqual(
-      ENCODER.encode("top-secret desktop attachment"),
-    );
-
-    // Streaming write (> 4 MiB) + chunked read roundtrip.
-    const largeBytes = new Uint8Array(4 * 1024 * 1024 + 512);
-    for (let i = 0; i < largeBytes.byteLength; i += 1) {
-      largeBytes[i] = i % 251;
-    }
-    const rawStore = createElectrobunNativeBlobStore(bridgeClient, "stream-ns");
-    await rawStore.writeByteSource("big-slot", {
-      byteLength: largeBytes.byteLength,
-      async read(offset, byteLength) {
-        return largeBytes.slice(offset, offset + byteLength);
-      },
-    });
-    const opened = await rawStore.openByteSource("big-slot");
-    expect(opened?.byteLength).toBe(largeBytes.byteLength);
-    expect(await opened?.read(4 * 1024 * 1024, 512)).toEqual(
-      largeBytes.slice(4 * 1024 * 1024),
-    );
-
-    // Full storage wipe removes BOTH native SQLite and native blobs.
-    await bridgeClient.wipeStorage();
-    expect(existsSync(join(rootDir, "native-sqlite"))).toBe(false);
-    expect(existsSync(join(rootDir, "native-blobs"))).toBe(false);
-    runtime.destroy();
   });
 
   test("drives createElectrobunNativeEngineClient end-to-end with ViewModel slices and encrypted blobs", async () => {
@@ -421,7 +311,6 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
 
   test("rejects unauthenticated requests at the bridge handler", async () => {
     for (const path of [
-      ELECTROBUN_NATIVE_SQLITE_PATH,
       ELECTROBUN_NATIVE_ENGINE_PATH,
       ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
     ]) {

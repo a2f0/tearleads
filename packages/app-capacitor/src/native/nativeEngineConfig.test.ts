@@ -22,11 +22,9 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
 
   for (const source of [
     "TearleadsEnginePlugin.swift",
-    "TearleadsNativeBlobStore.swift",
     "TearleadsNativeEngineBackend.swift",
     "TearleadsNativeEngineManager.swift",
     "TearleadsNativeKeystore.swift",
-    "TearleadsNativeSqliteManager.swift",
   ]) {
     expect(project).toMatch(
       new RegExp(
@@ -34,9 +32,8 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
       ),
     );
   }
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeBlobStore.swift;",
-  );
+  expect(project).not.toContain("TearleadsNativeBlobStore.swift");
+  expect(project).not.toContain("TearleadsNativeSqliteManager.swift");
   expect(project).toContain(
     "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift;",
   );
@@ -45,9 +42,6 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   );
   expect(project).toContain(
     "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeSqliteManager.swift;",
   );
   expect(bridgeController).toContain(
     "bridge?.registerPluginInstance(TearleadsEnginePlugin())",
@@ -59,18 +53,14 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
 });
 
 test("iOS Xcode project wires conditional XCFramework linking without dead-stripping symbols", async () => {
-  const [project, script, sqliteSwift, engineSwift, rubyLib] =
-    await Promise.all([
-      read("ios/App/App.xcodeproj/project.pbxproj"),
-      read("ios/App/scripts/prepareNativeLdflags.sh"),
-      read(
-        "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeSqliteManager.swift",
-      ),
-      read(
-        "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift",
-      ),
-      read("fastlane/lib/native_rust_bundle.rb"),
-    ]);
+  const [project, script, engineSwift, rubyLib] = await Promise.all([
+    read("ios/App/App.xcodeproj/project.pbxproj"),
+    read("ios/App/scripts/prepareNativeLdflags.sh"),
+    read(
+      "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift",
+    ),
+    read("fastlane/lib/native_rust_bundle.rb"),
+  ]);
 
   expect(project).toContain("Prepare TearleadsNative Linker Flags");
   expect(project).toContain("scripts/prepareNativeLdflags.sh");
@@ -80,12 +70,7 @@ test("iOS Xcode project wires conditional XCFramework linking without dead-strip
   ).toBe(3);
   expect(project.match(/STRIP_STYLE = "non-global";/g)?.length).toBe(3);
 
-  const swiftSymbols = [
-    ...new Set([
-      ...extractDlsymSymbols(sqliteSwift),
-      ...extractDlsymSymbols(engineSwift),
-    ]),
-  ].sort();
+  const swiftSymbols = [...new Set(extractDlsymSymbols(engineSwift))].sort();
   const ldflagsSymbols = [
     ...script.matchAll(/^_(tearleads_native_[a-z0-9_]+)$/gm),
   ]
@@ -97,7 +82,7 @@ test("iOS Xcode project wires conditional XCFramework linking without dead-strip
   )?.[1];
   const rubySymbols = (rubySymbolsBlock ?? "").trim().split(/\s+/).sort();
 
-  expect(swiftSymbols.length).toBe(10);
+  expect(swiftSymbols.length).toBe(6);
   expect(ldflagsSymbols).toEqual(swiftSymbols);
   expect(rubySymbols).toEqual(swiftSymbols);
 });
@@ -211,9 +196,7 @@ test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridg
   expect(buildGradle).toContain(
     "jniLibs.srcDir '../../../core/pkg/mobile/android/jniLibs'",
   );
-  expect(proguardRules).toContain(
-    "-keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeSqliteBridge",
-  );
+  expect(proguardRules).not.toContain("TearleadsNativeSqliteBridge");
   expect(proguardRules).toContain(
     "-keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeEngineBridge",
   );

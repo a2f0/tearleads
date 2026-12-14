@@ -10,10 +10,8 @@ function makeStubBridge(
   postJson: ElectrobunNativeBridgeClient["postJson"],
 ): ElectrobunNativeBridgeClient {
   return {
-    postBinary: async () => undefined,
     postEmpty: async () => undefined,
     postJson,
-    postJsonForBytes: async () => null,
     postJsonNoContent: async () => undefined,
     wipeStorage: async () => undefined,
   };

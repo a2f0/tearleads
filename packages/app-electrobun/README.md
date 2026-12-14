@@ -60,20 +60,16 @@ localStorage and IndexedDB retain the same origin after a restart.
 All desktop platforms — macOS, Linux (local and Docker release), and Windows
 (CI and release) — compile and bundle `@tearleads/core`'s native shared library
 (`packages/core/pkg/native/libtearleads_native.{dylib,so}` or
-`tearleads_native.dll`). They run SQLite, encrypted disk blobs, and native Rust
-engine handles directly in the Bun main process over `@tearleads/core/native`
-(`SQLite3MultipleCiphers` ChaCha20 under `Utils.paths.userData/native-sqlite`,
-atomic ciphertext files under `Utils.paths.userData/native-blobs`, and native
-engine databases/blobs under `Utils.paths.userData/native-engine`),
-authenticated by a per-launch token delivered exclusively through Electrobun's
-native `BrowserWindow` preload. The renderer wires
-[`createElectrobunHostConfig`](src/renderer/electrobunHostConfig.ts) directly
-to [`createElectrobunNativeSQLiteRuntime`](src/renderer/electrobunNativeSqliteRuntime.ts),
-[`createElectrobunNativeBlobStore`](src/renderer/electrobunNativeBlobStore.ts),
-and [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
-with `releaseDatabaseOnPageHide: false` and without `reuseDatabaseWorker: true`,
-failing closed if the preload bridge config is missing instead of falling back
-to WebView workers.
+`tearleads_native.dll`). They run the full native Rust Tearleads engine
+(`SQLite3MultipleCiphers` ChaCha20, HMAC-named encrypted disk blobs, Loro CRDTs,
+FTS5, and ViewModels under `Utils.paths.userData/native-engine`) directly in the
+Bun main process over `@tearleads/core/native`, authenticated by a per-launch
+token delivered exclusively through Electrobun's native `BrowserWindow` preload.
+The renderer wires [`createElectrobunHostConfig`](src/renderer/electrobunHostConfig.ts)
+directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
+and OS keychain wrapping with `releaseDatabaseOnPageHide: false` and without
+`reuseDatabaseWorker: true`, failing closed if the preload bridge config is
+missing instead of falling back to WebView workers.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
 `dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`), and

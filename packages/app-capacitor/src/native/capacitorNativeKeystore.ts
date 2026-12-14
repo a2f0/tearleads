@@ -135,25 +135,20 @@ export function createCapacitorNativeKeystore(
 
 /**
  * Resolves the local-keyring host options for Capacitor boot:
- * - Native mobile with `nativeKeystore` capability: injects the iOS Keychain /
- *   Android Keystore `WrappingKeyKeystore` (keeping PIN locking enabled and
- *   transparently migrating any pre-existing `raw-bytes` manifests).
- * - Legacy `"webview"`-pinned mobile installs (or native shells lacking the
- *   `nativeKeystore` capability): keeps `"raw-bytes"` so iOS WKWebView never
- *   hits `DataCloneError` on non-extractable `CryptoKey` writes and can still
- *   read existing WebView-pinned keys.
- * - Non-native browser dev shell: omits both to use standard non-extractable
- *   `CryptoKey` IndexedDB wrapping.
+ * - Native mobile (`isNativePlatform: true`): requires iOS Keychain / Android
+ *   Keystore `WrappingKeyKeystore` (keeping PIN locking enabled and lazily
+ *   migrating any pre-existing `raw-bytes` manifests). Fails closed instead of
+ *   falling back to `raw-bytes` in WebView IndexedDB.
+ * - Non-native browser dev shell (`isNativePlatform: false`): omits
+ *   `createWrappingKeyKeystore` to use standard non-extractable `CryptoKey`
+ *   IndexedDB wrapping.
  */
 export function resolveCapacitorKeyringHostOptions(input: {
   readonly isNativePlatform: boolean;
   readonly platform: string;
   readonly plugin: TearleadsEnginePlugin;
   readonly useNativeKeystore: boolean;
-}): Pick<
-  AppHostConfigOptions,
-  "createWrappingKeyKeystore" | "localKeyringKeyMaterialStorage"
-> {
+}): Pick<AppHostConfigOptions, "createWrappingKeyKeystore"> {
   if (input.useNativeKeystore) {
     const provider = resolveCapacitorKeystoreProvider(input.platform);
     return {
@@ -162,9 +157,9 @@ export function resolveCapacitorKeyringHostOptions(input: {
     };
   }
   if (input.isNativePlatform) {
-    return {
-      localKeyringKeyMaterialStorage: "raw-bytes",
-    };
+    throw new Error(
+      "Native OS keystore is required on mobile platforms; raw-bytes WebView fallback is retired.",
+    );
   }
   return {};
 }

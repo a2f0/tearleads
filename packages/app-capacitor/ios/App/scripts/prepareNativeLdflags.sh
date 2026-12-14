@@ -86,14 +86,6 @@ _tearleads_native_abi_version
 -u
 _tearleads_native_free
 -u
-_tearleads_native_sqlite_open_memory
--u
-_tearleads_native_sqlite_open_persistent
--u
-_tearleads_native_sqlite_exec
--u
-_tearleads_native_sqlite_close
--u
 _tearleads_native_engine_open_memory
 -u
 _tearleads_native_engine_open_persistent

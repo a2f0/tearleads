@@ -108,8 +108,8 @@ Non-browser and native shells bypass WASM SQLite and OPFS by running native Rust
 - **CLI (`tearleads-cli`) and Electrobun desktop:** open encrypted databases
   through `tearleads-host`
   ([`account_store.rs`](../../../packages/core/crates/tearleads-host/src/account_store.rs))
-  and `@tearleads/core/native` (`openNativePersistentDatabase` in
-  [`packages/app-electrobun/src/nativeSqliteManager.ts`](../../../packages/app-electrobun/src/nativeSqliteManager.ts)).
-- **Capacitor mobile (iOS and Android):** route SQLite and atomic blob storage
-  through the native `TearleadsEngine` plugin
+  and `@tearleads/core/native` (`openNativePersistentEngine` in
+  [`packages/app-electrobun/src/nativeEngineManager.ts`](../../../packages/app-electrobun/src/nativeEngineManager.ts)).
+- **Capacitor mobile (iOS and Android):** route engine storage and OS keystore
+  operations through the native `TearleadsEngine` plugin
   ([`tearleadsEnginePlugin.ts`](../../../packages/app-capacitor/src/native/tearleadsEnginePlugin.ts)).

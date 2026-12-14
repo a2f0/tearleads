@@ -342,12 +342,11 @@ describe("createCapacitorNativeKeystore", () => {
     upgraded.close?.();
   });
 
-  test("resolveCapacitorKeyringHostOptions wires native keystore, webview-pinned raw-bytes fallback, and browser dev defaults", () => {
+  test("resolveCapacitorKeyringHostOptions wires native keystore, fails closed on mobile without keystore, and uses browser dev defaults", () => {
     const { plugin } = createInMemoryNativeKeystorePlugin(
       CAPACITOR_IOS_KEYCHAIN_PROVIDER,
     );
 
-    // Native mobile with nativeKeystore capability uses OS keystore without raw-bytes.
     const iosNative = resolveCapacitorKeyringHostOptions({
       isNativePlatform: true,
       platform: "ios",
@@ -355,7 +354,6 @@ describe("createCapacitorNativeKeystore", () => {
       useNativeKeystore: true,
     });
     expect(typeof iosNative.createWrappingKeyKeystore).toBe("function");
-    expect(iosNative.localKeyringKeyMaterialStorage).toBeUndefined();
     expect(iosNative.createWrappingKeyKeystore?.().provider).toBe(
       CAPACITOR_IOS_KEYCHAIN_PROVIDER,
     );
@@ -369,20 +367,16 @@ describe("createCapacitorNativeKeystore", () => {
     expect(androidNative.createWrappingKeyKeystore?.().provider).toBe(
       CAPACITOR_ANDROID_KEYSTORE_PROVIDER,
     );
-    expect(androidNative.localKeyringKeyMaterialStorage).toBeUndefined();
 
-    // Legacy "webview"-pinned mobile device (or older binary without nativeKeystore)
-    // retains raw-bytes so iOS WKWebView never crashes with DataCloneError.
-    const webviewPinned = resolveCapacitorKeyringHostOptions({
-      isNativePlatform: true,
-      platform: "ios",
-      plugin,
-      useNativeKeystore: false,
-    });
-    expect(webviewPinned.createWrappingKeyKeystore).toBeUndefined();
-    expect(webviewPinned.localKeyringKeyMaterialStorage).toBe("raw-bytes");
+    expect(() =>
+      resolveCapacitorKeyringHostOptions({
+        isNativePlatform: true,
+        platform: "ios",
+        plugin,
+        useNativeKeystore: false,
+      }),
+    ).toThrow("raw-bytes WebView fallback is retired");
 
-    // Non-native browser dev shell uses standard non-extractable CryptoKey IndexedDB.
     const browserDev = resolveCapacitorKeyringHostOptions({
       isNativePlatform: false,
       platform: "web",

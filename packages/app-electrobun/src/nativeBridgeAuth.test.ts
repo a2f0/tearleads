@@ -12,7 +12,7 @@ import {
   createNativeBridgePreloadScript,
   ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
-  ELECTROBUN_NATIVE_SQLITE_PATH,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
   parseNativeBridgeConfig,
 } from "./nativeBridgeProtocol";
 
@@ -46,7 +46,7 @@ function makeBridgeRequest(overrides?: {
   if (token !== null && token !== undefined) {
     headers.set(ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER, token);
   }
-  return new Request(`http://127.0.0.1:3002${ELECTROBUN_NATIVE_SQLITE_PATH}`, {
+  return new Request(`http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PATH}`, {
     headers,
     method: overrides?.method ?? "POST",
   });

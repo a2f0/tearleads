@@ -5,7 +5,6 @@ import {
   type StorageBootRecoveryState,
   transitionStorageBootRecoveryState,
 } from "./storageBootRecoveryState";
-import type { StoragePinStore } from "./tearleadsEnginePlugin";
 
 export interface StorageBootRecoveryProps {
   readonly message: string;
@@ -108,7 +107,6 @@ export function renderStorageBootError(deps: {
   readonly clearNativeCache: () => Promise<void>;
   readonly clearSessionStorage?: () => void;
   readonly error: unknown;
-  readonly pinStore: StoragePinStore;
   readonly reload: () => void;
   readonly rootElem: HTMLElement;
 }): void {
@@ -125,7 +123,6 @@ export function renderStorageBootError(deps: {
           clearLocalStorage: deps.clearLocalStorage,
           clearNativeCache: deps.clearNativeCache,
           clearSessionStorage: deps.clearSessionStorage,
-          pinStore: deps.pinStore,
           reload: deps.reload,
         })
       }

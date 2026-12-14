@@ -4,16 +4,10 @@ import {
 } from "@tearleads/client-sdk/sqlite";
 import type { AppDiagnostics } from "@tearleads/diagnostics/activity";
 import {
-  CAPACITOR_STORAGE_BACKEND_KEY,
-  clearPinnedCapacitorStorageBackend,
-  detectExistingWebViewVaultData,
   resolveCapacitorNativeEngineCapabilities,
-  type StoragePinStore,
-  selectAndPinCapacitorStorageBackend,
   type TearleadsEngineCapabilities,
 } from "./tearleadsEnginePlugin";
 
-const WORKER_STORAGE_WIPE_KEY = "tearleads.device-reset.worker-storage-wipe";
 const KNOWN_KEYRING_INDEXED_DB_NAMES = [
   "tearleads-local-keyring",
   "tearleads-local-keyring-manifests",
@@ -53,15 +47,21 @@ export type CapacitorBootStorageResult =
       readonly ok: true;
       readonly useNativeEngine: boolean;
       readonly useNativeKeystore: boolean;
-      readonly useNativeStorage: boolean;
     }
   | { readonly error: unknown; readonly ok: false };
 
+/**
+ * Resolves the active storage backend for Capacitor boot:
+ * - Browser dev shell (`!isNativePlatform`): runs `/engine-worker.js` with
+ *   standard browser `CryptoKey` IndexedDB wrapping.
+ * - Native iOS / Android (`isNativePlatform`): requires in-process
+ *   `libtearleads_native` (`nativeEngine`) and OS Keychain / Android Keystore
+ *   (`nativeKeystore`). Fails closed into recovery UI instead of falling back
+ *   to WebView OPFS or `raw-bytes` keys.
+ */
 export async function resolveCapacitorBootStorage(deps: {
-  readonly detectExistingWebViewData?: () => Promise<boolean>;
   readonly diagnostics?: AppDiagnostics | undefined;
   readonly isNativePlatform: boolean;
-  readonly pinStore: StoragePinStore;
   readonly readCapabilities?: () => Promise<TearleadsEngineCapabilities>;
 }): Promise<CapacitorBootStorageResult> {
   if (!deps.isNativePlatform) {
@@ -69,49 +69,26 @@ export async function resolveCapacitorBootStorage(deps: {
       ok: true,
       useNativeEngine: false,
       useNativeKeystore: false,
-      useNativeStorage: false,
     };
   }
   try {
-    const pinned = deps.pinStore.getItem(CAPACITOR_STORAGE_BACKEND_KEY);
-    // Existing WebView installs skip the native plugin and IndexedDB probes
-    // completely so a native bridge error can never block them at boot.
-    if (pinned === "webview") {
-      return {
-        ok: true,
-        useNativeEngine: false,
-        useNativeKeystore: false,
-        useNativeStorage: false,
-      };
-    }
-    if (pinned !== null && pinned !== "native") {
-      throw new Error(
-        `Unknown persisted Capacitor storage backend marker: ${pinned}`,
-      );
-    }
     const capabilities = await (
       deps.readCapabilities ?? resolveCapacitorNativeEngineCapabilities
     )();
-    // Only scan WebView storage when no backend is pinned and no native files
-    // already exist on disk.
-    const hasExistingWebViewData =
-      pinned === null && !capabilities.hasNativeData
-        ? await (
-            deps.detectExistingWebViewData ?? detectExistingWebViewVaultData
-          )()
-        : false;
-    const backend = selectAndPinCapacitorStorageBackend(
-      capabilities,
-      deps.pinStore,
-      hasExistingWebViewData,
-    );
-    const useNativeStorage = backend === "native";
+    if (!capabilities.nativeEngine) {
+      throw new Error(
+        "Native Rust storage engine is unavailable in this mobile build; refusing to fall back to WebView storage.",
+      );
+    }
+    if (!capabilities.nativeKeystore) {
+      throw new Error(
+        "Native OS keystore is unavailable in this mobile build; refusing to fall back to raw-bytes WebView keys.",
+      );
+    }
     return {
       ok: true,
-      useNativeEngine: useNativeStorage && capabilities.nativeEngine === true,
-      useNativeKeystore:
-        useNativeStorage && capabilities.nativeKeystore === true,
-      useNativeStorage,
+      useNativeEngine: true,
+      useNativeKeystore: true,
     };
   } catch (error) {
     deps.diagnostics?.captureError(error, {
@@ -168,15 +145,13 @@ export async function executeStorageBootReset(deps: {
   readonly clearNativeCache: () => Promise<void>;
   readonly clearSessionStorage?: (() => void) | undefined;
   readonly deleteIndexedDb?: (() => Promise<void>) | undefined;
-  readonly pinStore: StoragePinStore;
   readonly reload: () => void;
   readonly wipeOpfs?: (() => Promise<WipeOpfsStorageResult>) | undefined;
 }): Promise<void> {
-  let opfsResult: WipeOpfsStorageResult = "unavailable";
   try {
-    opfsResult = await (deps.wipeOpfs ?? wipeOpfsStorage)();
+    await (deps.wipeOpfs ?? wipeOpfsStorage)();
   } catch {
-    opfsResult = "unavailable";
+    // Proceed so IndexedDB, native storage, and localStorage still clear.
   }
   try {
     await (deps.deleteIndexedDb ?? (() => wipeAllIndexedDbDatabases()))();
@@ -194,11 +169,7 @@ export async function executeStorageBootReset(deps: {
     // Ignore sessionStorage errors during emergency recovery.
   }
   try {
-    clearPinnedCapacitorStorageBackend(deps.pinStore);
     deps.clearLocalStorage();
-    if (opfsResult === "unavailable") {
-      deps.pinStore.setItem(WORKER_STORAGE_WIPE_KEY, "1");
-    }
   } catch {
     // Ignore WebView storage errors during emergency recovery.
   }
