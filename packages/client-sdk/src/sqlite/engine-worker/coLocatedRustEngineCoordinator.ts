@@ -28,6 +28,7 @@ import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProt
 import {
   CoLocatedRustPushEventHub,
   dirtySlicesForRustCommand,
+  pickCoLocatedPushHandlers,
 } from "./coLocatedRustPushHub";
 import {
   type CoLocatedRustEngineCommand,
@@ -96,13 +97,9 @@ class CoLocatedRustEngineCoordinatorImpl
     this.locks = options.locks ?? resolveDefaultLocks();
     this.queue = new CoLocatedRustCommandQueue(this.commandTimeoutMs);
     this.roleWaiters = new CoLocatedRustRoleWaiters(this.commandTimeoutMs);
-    this.pushHub = new CoLocatedRustPushEventHub({
-      ...(options.onInvalidateSlices
-        ? { onInvalidateSlices: options.onInvalidateSlices }
-        : {}),
-      ...(options.onSyncError ? { onSyncError: options.onSyncError } : {}),
-      ...(options.onSyncStatus ? { onSyncStatus: options.onSyncStatus } : {}),
-    });
+    this.pushHub = new CoLocatedRustPushEventHub(
+      pickCoLocatedPushHandlers(options),
+    );
     this.workerClient = new CoLocatedRustWorkerClient(
       options.openOptions,
       options.createWorker,
@@ -113,6 +110,7 @@ class CoLocatedRustEngineCoordinatorImpl
         }
       },
       {
+        onHttpMetric: (event) => this.pushHub.emitHttpMetric(event),
         onInvalidateSlices: (sliceKeys) =>
           this.broadcastAndEmitInvalidation(sliceKeys),
         onSyncError: (message) => this.pushHub.emitSyncError(message),

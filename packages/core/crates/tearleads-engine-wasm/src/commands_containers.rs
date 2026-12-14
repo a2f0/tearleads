@@ -63,7 +63,7 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
         }
         Ok(())
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({ "id": id }))
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let id = req_str(params, "id")?;
     let mut storage = HostStoragePort::new(host);
-    let found = get_container(&mut storage, id).map_err(|e| ("repo_error", e.to_string()))?;
+    let found = get_container(&mut storage, id).map_err(crate::cmd_errors::repo_err)?;
     let encoded = match found {
         Some(c) => Some(
             encode_container_summaries(
@@ -100,7 +100,7 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let org_filter = opt_str(params, "organizationId")?;
     let mut storage = HostStoragePort::new(host);
-    let all = list_all_containers(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let all = list_all_containers(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let filtered: Vec<ContainerRecord> = all
         .into_iter()
         .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
@@ -116,8 +116,8 @@ pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = req_str(params, "parentId")?;
     let mut storage = HostStoragePort::new(host);
-    let children = list_child_containers(&mut storage, parent_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let children =
+        list_child_containers(&mut storage, parent_id).map_err(crate::cmd_errors::repo_err)?;
     let items = encode_container_summaries(&mut storage, &children, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
@@ -148,15 +148,18 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let Some(arr) = params.get("ids").and_then(Value::as_array) else {
-        return Err(("invalid_params", "missing required 'ids' array".to_owned()));
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing required 'ids' array",
+        ));
     };
     let force = opt_bool(params, "force", false)?;
     let mut seed_ids = BTreeSet::new();
     for raw in arr {
         let Some(id) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "every entry in 'ids' must be a non-empty string".to_owned(),
+                "every entry in 'ids' must be a non-empty string",
             ));
         };
         seed_ids.insert(id.to_owned());
@@ -197,7 +200,7 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
         delete_containers_cascade(tx, &id_refs)?;
         Ok(ContainerDeleteOutcome::Deleted { present, all_ids })
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
 
     match outcome {
         ContainerDeleteOutcome::Paused { container_id } => Err((
@@ -251,7 +254,7 @@ pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     let limit = opt_limit(params, "limit", 50, 500)?;
     let mut storage = HostStoragePort::new(host);
     let ids = search_containers_hybrid(&mut storage, query, limit)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({ "containerIds": ids }))
 }
 
@@ -275,7 +278,7 @@ pub(crate) fn cmd_record_container_tombstone<H: EngineHostCallbacks>(
     let updated_at = opt_str(params, "updatedAt")?.unwrap_or(&now_iso);
     let mut storage = HostStoragePort::new(host);
     let tombstone = record_container_tombstone(&mut storage, container_id, reason, updated_at)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({
         "containerId": tombstone.container_id,
         "reason": match tombstone.reason {

@@ -24,6 +24,10 @@ export function createTransportSyncRunner(
     },
     {
       ...syncNetwork,
+      onHttpMetric: (event) => {
+        syncNetwork.onHttpMetric?.(event);
+        pushHub.emitHttpMetric(event);
+      },
       onInvalidateSlices: (sliceKeys) => {
         syncNetwork.onInvalidateSlices?.(sliceKeys);
         if (batcher.pendingSlices !== null) {
@@ -84,7 +88,9 @@ export function extractCommandSyncStatus(
 ): EngineWasmSyncStatus | null {
   if (result.kind === "syncStatus") return result.status;
   if (
-    (result.kind === "containerDeleted" || result.kind === "containerPurged") &&
+    (result.kind === "containerDeleted" ||
+      result.kind === "containerPurged" ||
+      result.kind === "documentPurged") &&
     result.result.mode === "remote"
   ) {
     return result.result.syncStatus;

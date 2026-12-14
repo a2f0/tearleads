@@ -4,6 +4,7 @@ import {
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
@@ -54,6 +55,13 @@ function extractPayloadDirtyHints(
       return { discarded: payload.discarded };
     case "localRootBootstrapped":
       return { created: payload.result.created };
+    case "systemContainerEnsured":
+      return {
+        created: payload.result.created,
+        intentEnqueued: payload.result.intentEnqueued,
+        metadataUpdated: payload.result.metadataUpdated,
+        promoted: payload.result.promoted,
+      };
     case "localSyncNoticeDismissed":
       return { dismissed: payload.result.dismissed };
     case "documentContentRestored":
@@ -109,6 +117,19 @@ function invokeSafely(fn: (() => void) | undefined): void {
   }
 }
 
+export function pickCoLocatedPushHandlers(
+  options: CoLocatedRustWorkerPushHandlers,
+): CoLocatedRustWorkerPushHandlers {
+  return {
+    ...(options.onHttpMetric ? { onHttpMetric: options.onHttpMetric } : {}),
+    ...(options.onInvalidateSlices
+      ? { onInvalidateSlices: options.onInvalidateSlices }
+      : {}),
+    ...(options.onSyncError ? { onSyncError: options.onSyncError } : {}),
+    ...(options.onSyncStatus ? { onSyncStatus: options.onSyncStatus } : {}),
+  };
+}
+
 export class CoLocatedRustPushEventHub {
   private readonly subscribers = new Set<CoLocatedRustWorkerPushHandlers>();
 
@@ -119,6 +140,19 @@ export class CoLocatedRustPushEventHub {
     return () => {
       this.subscribers.delete(handlers);
     };
+  }
+
+  emitHttpMetric(event: EngineHttpMetricEvent): void {
+    invokeSafely(
+      this.base.onHttpMetric
+        ? () => this.base.onHttpMetric?.(event)
+        : undefined,
+    );
+    for (const sub of this.subscribers) {
+      invokeSafely(
+        sub.onHttpMetric ? () => sub.onHttpMetric?.(event) : undefined,
+      );
+    }
   }
 
   emitInvalidation(sliceKeys: ReadonlyArray<string>): void {

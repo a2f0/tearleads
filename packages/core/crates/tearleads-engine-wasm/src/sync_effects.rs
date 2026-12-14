@@ -8,12 +8,9 @@ use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, StoragePort,
     WebSocketFrame, WebSocketPort, WebSocketState,
 };
-use tearleads_client::repos::intents::LocalIntentRecord;
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_engine::sync::containers::{
-    DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, SyncWatermarkWire,
-};
+use tearleads_engine::sync::containers::{DocumentLaneBatchEntry, ParentLaneBatchEntry};
 use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -22,33 +19,38 @@ use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use zeroize::Zeroizing;
 
 use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
+use crate::sync_intent_lanes::ReplayWorkItem;
 
-/// In-flight state for a step-driven multi-page container parent-lane crawl.
+/// One admitted container parent lane inside a batched parent-lane page request.
+#[derive(Debug)]
+pub(crate) struct ParentLaneAdmittedEntry {
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) root_crawl_id: Option<u64>,
+    pub(crate) started_refresh_epoch: u64,
+    pub(crate) entry: ParentLaneBatchEntry,
+}
+
+/// In-flight state for a step-driven batched multi-page container parent-lane crawl.
 #[derive(Debug)]
 pub(crate) struct ParentLanePageState {
     pub(crate) request_id: u64,
-    pub(crate) admitted_key: String,
-    pub(crate) admitted_token: u64,
-    pub(crate) parent_id: Option<String>,
-    pub(crate) lane_id: String,
-    pub(crate) watermark: Option<SyncWatermarkWire>,
-    pub(crate) revalidation_revision: String,
-    pub(crate) root_crawl_id: Option<u64>,
-    pub(crate) started_refresh_epoch: u64,
-    pub(crate) outcome: ParentLaneCrawlOutcome,
+    pub(crate) lanes: Vec<ParentLaneAdmittedEntry>,
 }
 
-/// In-flight state for a step-driven multi-page container document-lane crawl.
+/// One admitted container document lane inside a batched document-lane page request.
+#[derive(Debug)]
+pub(crate) struct DocumentLaneAdmittedEntry {
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) entry: DocumentLaneBatchEntry,
+}
+
+/// In-flight state for a step-driven batched multi-page container document-lane crawl.
 #[derive(Debug)]
 pub(crate) struct DocumentLanePageState {
     pub(crate) request_id: u64,
-    pub(crate) admitted_key: String,
-    pub(crate) admitted_token: u64,
-    pub(crate) container_id: String,
-    pub(crate) lane_id: String,
-    pub(crate) watermark: Option<SyncWatermarkWire>,
-    pub(crate) revalidation_revision: Option<String>,
-    pub(crate) outcome: DocumentLaneCrawlOutcome,
+    pub(crate) lanes: Vec<DocumentLaneAdmittedEntry>,
 }
 
 /// In-flight state for a step-driven single-document pull page (`POST /documents/{id}/sync`).
@@ -113,7 +115,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) request_id: u64,
     pub(crate) admitted_key: String,
     pub(crate) admitted_token: u64,
-    pub(crate) intent: LocalIntentRecord,
+    pub(crate) work: ReplayWorkItem,
     pub(crate) now_ms: u64,
     pub(crate) now_iso: String,
     pub(crate) completed: Vec<RecordedHttpStep>,
@@ -427,9 +429,9 @@ pub(crate) fn decode_http_response(
     let mut headers = Vec::new();
     if let Some(raw_headers) = params.get("headers") {
         let Some(arr) = raw_headers.as_array() else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "HTTP response 'headers' must be an array".to_owned(),
+                "HTTP response 'headers' must be an array",
             ));
         };
         for item in arr {
@@ -443,10 +445,9 @@ pub(crate) fn decode_http_response(
                         "HTTP header missing non-empty 'name'".to_owned(),
                     )
                 })?;
-            let value = item
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or_else(|| ("invalid_params", "HTTP header missing 'value'".to_owned()))?;
+            let value = item.get("value").and_then(Value::as_str).ok_or_else(|| {
+                crate::cmd_errors::err_msg("invalid_params", "HTTP header missing 'value'")
+            })?;
             headers.push(HttpHeader {
                 name: name.to_owned(),
                 value: value.to_owned(),
@@ -479,9 +480,9 @@ pub(crate) fn decode_http_response(
             bytes
         }
         Some(_) => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "HTTP response 'bodyBase64' must be string or null".to_owned(),
+                "HTTP response 'bodyBase64' must be string or null",
             ));
         }
     };

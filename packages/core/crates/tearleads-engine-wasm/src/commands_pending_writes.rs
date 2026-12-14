@@ -3,9 +3,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, delete_local_sync_notice, list_all_local_intents,
-};
+use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
+use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_limit, req_str};
@@ -21,7 +20,7 @@ fn count_sql_rows<H: EngineHostCallbacks>(
             sql: sql.to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(res
         .rows
         .first()
@@ -53,7 +52,7 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
                 ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
             )],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let count = res
         .rows
         .first()
@@ -137,7 +136,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: vec![SqlValue::Integer(lim_i64)],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(upd_res
         .rows
         .iter()
@@ -176,7 +175,7 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: vec![SqlValue::Integer(lim_i64)],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(att_res
         .rows
         .iter()
@@ -202,9 +201,12 @@ fn query_local_intents_json<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     limit: usize,
 ) -> Result<(Vec<Value>, usize), (&'static str, String)> {
-    let total = count_sql_rows(storage, r#"SELECT COUNT(*) AS cnt FROM "local_intents""#)?;
+    let total = count_sql_rows(
+        storage,
+        r#"SELECT COUNT(*) AS cnt FROM "local_intents" WHERE sync_status <> 'synced'"#,
+    )?;
     let intents =
-        list_all_local_intents(storage, limit).map_err(|e| ("repo_error", e.to_string()))?;
+        list_unsynced_local_intents(storage, limit).map_err(crate::cmd_errors::repo_err)?;
     let rows = intents
         .into_iter()
         .map(|r| {
@@ -248,7 +250,7 @@ fn query_orphaned_document_ids<H: EngineHostCallbacks>(
                 SqlValue::Integer(lim_i64),
             ],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(orphan_res
         .rows
         .iter()
@@ -272,7 +274,7 @@ fn query_recovery_folder_ids<H: EngineHostCallbacks>(
                 .to_owned(),
             bindings: vec![SqlValue::Integer(lim_i64)],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(recovery_res
         .rows
         .iter()
@@ -289,7 +291,7 @@ pub(crate) fn cmd_dismiss_local_sync_notice<H: EngineHostCallbacks>(
     let id = req_str(params, "id")?;
     let mut storage = HostStoragePort::new(host);
     let dismissed =
-        delete_local_sync_notice(&mut storage, id).map_err(|e| ("repo_error", e.to_string()))?;
+        delete_local_sync_notice(&mut storage, id).map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({
         "id": id,
         "dismissed": dismissed,

@@ -46,9 +46,9 @@ fn parse_opt_b64_secret(
 
 fn parse_memory_assets(params: &Value) -> Result<MemoryAssetSource, (&'static str, String)> {
     let Some(assets_obj) = params.get("assets").and_then(Value::as_object) else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "missing required 'assets' object mapping relative paths to base64 bytes".to_owned(),
+            "missing required 'assets' object mapping relative paths to base64 bytes",
         ));
     };
     if assets_obj.is_empty() || assets_obj.len() > MAX_SEED_ASSET_COUNT {

@@ -243,9 +243,11 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   expect(credsCmd?.method).toBe("syncInstallCredentials");
   if (credsCmd?.method === "syncInstallCredentials") {
     expect(credsCmd.credentials.author.organizationId).toBe("org-1");
-    expect(credsCmd.credentials.author.signerPublicKeyBase64).toBe(
-      bytesToBase64(signingKeyPair.signingPublicKey),
-    );
+    expect(
+      "signerPublicKeyBase64" in credsCmd.credentials.author
+        ? credsCmd.credentials.author.signerPublicKeyBase64
+        : null,
+    ).toBe(bytesToBase64(signingKeyPair.signingPublicKey));
     expect(
       credsCmd.credentials.callerKeys?.userSecretKeysByFingerprint?.[
         expectedKemFp

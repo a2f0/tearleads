@@ -181,6 +181,7 @@ export interface EngineWasmDocumentSummary {
   readonly localId: string;
   readonly documentId: string | null;
   readonly containerId?: string | null;
+  readonly organizationId?: string | null;
   readonly documentKind: string;
   readonly title: string;
   readonly icon?: string | null;

@@ -1,9 +1,44 @@
-import type { EngineWasmSyncMethods } from "@tearleads/core/engine-wasm";
+import type {
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResultPayload,
 } from "./coLocatedRustEngineProtocol";
-import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+import type {
+  ActiveRustSyncConfigKey,
+  CoLocatedRustSyncEffectRunner,
+} from "./coLocatedRustSyncRunner";
+
+export function normalizeActiveSyncConfig(config: {
+  readonly apiOrigin: string;
+  readonly appKind?: string | undefined;
+  readonly deviceId: string;
+  readonly userId: string;
+}): ActiveRustSyncConfigKey {
+  return {
+    apiOrigin: config.apiOrigin,
+    appKind: config.appKind ?? "documents",
+    deviceId: config.deviceId,
+    userId: config.userId,
+  };
+}
+
+export function needsActiveSyncSessionUpdate(
+  existing: EngineWasmSyncStatus,
+  syncRunner: CoLocatedRustSyncEffectRunner,
+  session: {
+    readonly token: string;
+    readonly loginWsTicket?: unknown;
+  },
+): boolean {
+  return (
+    !existing.authenticated ||
+    !syncRunner.matchesActiveSessionToken(session.token) ||
+    session.loginWsTicket !== undefined
+  );
+}
 
 type OmitSyncRequestId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
@@ -19,10 +54,69 @@ export type CoLocatedRustSyncCommandRequest = OmitSyncRequestId<
         | "syncInstallCredentials"
         | "syncNow"
         | "syncStatus"
-        | "syncLogout";
+        | "syncLogout"
+        | "syncSetOnline";
     }
   >
 >;
+
+type SyncStartRequest = Extract<
+  CoLocatedRustSyncCommandRequest,
+  { readonly method: "syncStart" }
+>;
+
+function tryReuseActiveRustSync(
+  engine: EngineWasmSyncMethods,
+  request: SyncStartRequest,
+  syncRunner: CoLocatedRustSyncEffectRunner,
+): boolean {
+  try {
+    const existing = engine.syncStatus();
+    if (existing.lifecycle !== "active") {
+      return false;
+    }
+    if (request.session !== undefined) {
+      if (needsActiveSyncSessionUpdate(existing, syncRunner, request.session)) {
+        engine.syncSetSession(request.session);
+        syncRunner.setActiveSessionToken(request.session.token);
+      }
+      if (request.initialCrawl !== false) {
+        engine.syncRequestCrawl();
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function handleRustSyncStart(
+  engine: EngineWasmSyncMethods,
+  request: SyncStartRequest,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): EngineWasmSyncStatus {
+  const normalizedConfig = normalizeActiveSyncConfig(request.config);
+  const reusedActive = syncRunner?.matchesActiveSyncConfig(normalizedConfig)
+    ? tryReuseActiveRustSync(engine, request, syncRunner)
+    : false;
+  if (!reusedActive) {
+    syncRunner?.stop();
+    engine.syncInit(request.config);
+    syncRunner?.setActiveSyncConfig(
+      normalizedConfig,
+      request.session?.token ?? null,
+    );
+    if (request.session !== undefined) {
+      engine.syncSetSession(request.session);
+      if (request.initialCrawl !== false) {
+        engine.syncRequestCrawl();
+      }
+    }
+  }
+  const status = engine.syncStep();
+  syncRunner?.applyStatus(status);
+  return status;
+}
 
 export function dispatchRustSyncCommand(
   engine: EngineWasmSyncMethods,
@@ -30,27 +124,21 @@ export function dispatchRustSyncCommand(
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): CoLocatedRustEngineResultPayload {
   switch (request.method) {
-    case "syncStart": {
-      syncRunner?.stop();
-      engine.syncInit(request.config);
-      if (request.session !== undefined) {
-        engine.syncSetSession(request.session);
-        if (request.initialCrawl !== false) {
-          engine.syncRequestCrawl();
-        }
-      }
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
+    case "syncStart":
+      return {
+        kind: "syncStatus",
+        status: handleRustSyncStart(engine, request, syncRunner),
+      };
     case "syncSetSession": {
       engine.syncSetSession(request.session);
+      syncRunner?.setActiveSessionToken(request.session.token);
       const status = engine.syncStep();
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
     case "syncInstallCredentials": {
-      engine.syncInstallCredentials(request.credentials);
+      const installStatus = engine.syncInstallCredentials(request.credentials);
+      syncRunner?.applyStatus(installStatus);
       const status = engine.syncStep();
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
@@ -71,8 +159,21 @@ export function dispatchRustSyncCommand(
     case "syncStatus":
       return { kind: "syncStatus", status: engine.syncStatus() };
     case "syncLogout": {
+      syncRunner?.clearActiveSyncConfig();
       syncRunner?.abortInFlightFetches();
-      const status = engine.syncLogout();
+      const status = engine.syncLogout(
+        request.revokeSession !== undefined
+          ? { revokeSession: request.revokeSession }
+          : undefined,
+      );
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncSetOnline": {
+      if (!request.online) {
+        syncRunner?.abortInFlightFetches();
+      }
+      const status = engine.syncSetOnline(request.online);
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }

@@ -7,6 +7,7 @@ import {
   decodeEnsureSystemContainer,
   decodeMoveContainer,
   decodePurgeContainer,
+  decodePurgeDocument,
   decodeRelinkDocument,
   decodeRestoreDocumentContent,
   decodeSeedLocalContinuity,
@@ -93,6 +94,15 @@ function buildMutationMethods<Async extends boolean>(
     purgeContainer: (containerId) =>
       invoke("purgeContainer", { containerId }, (raw) =>
         decodePurgeContainer(raw, "purgeContainer"),
+      ),
+    purgeDocument: (localId, documentId) =>
+      invoke(
+        "purgeDocument",
+        {
+          localId,
+          ...(documentId !== undefined ? { documentId } : {}),
+        },
+        decodePurgeDocument,
       ),
     relinkDocument: (params) =>
       invoke("relinkDocument", { ...params }, decodeRelinkDocument),

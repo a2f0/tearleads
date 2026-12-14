@@ -113,7 +113,27 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       });
       const ctr = host.getContainer("ctr-root-wasm");
       expect(ctr?.primaryDocumentId).toBe("srv-wasm-1");
-      expect(ctr?.syncState).toBe("pending");
+      expect(ctr?.syncState).toBe("local-only");
+
+      host.upsertContainer({
+        displayName: "Synced Folder",
+        effectiveAccessLevel: "admin",
+        id: "ctr-synced-wasm",
+        localCreatedAt: "2026-04-01T00:00:00.000Z",
+        localUpdatedAt: "2026-04-01T00:00:00.000Z",
+        metadataDocumentId: "meta-synced-wasm",
+        organizationId: "org-wasm",
+        parentId: "ctr-root-wasm",
+        rootLaneMember: true,
+        serverCreatedAt: "2026-04-01T00:00:00.000Z",
+        serverUpdatedAt: "2026-04-01T00:00:00.000Z",
+      });
+      expect(host.getContainer("ctr-synced-wasm")?.syncState).toBe("synced");
+      host.renameContainer({
+        containerId: "ctr-synced-wasm",
+        name: "Synced Folder Renamed",
+      });
+      expect(host.getContainer("ctr-synced-wasm")?.syncState).toBe("pending");
 
       const loaded = host.loadDocumentSummary("doc-wasm-1");
       expect(loaded?.containerId).toBe("ctr-root-wasm");

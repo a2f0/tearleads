@@ -73,6 +73,7 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
             **s,
             AuthWorkflowSpec::Login { .. }
                 | AuthWorkflowSpec::StartDevicePairing { .. }
+                | AuthWorkflowSpec::ExportPairingSession { .. }
                 | AuthWorkflowSpec::FinishDevicePairing { .. }
                 | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                 | AuthWorkflowSpec::TwoFactorSetup { .. }
@@ -124,6 +125,7 @@ const SENSITIVE_RESULT_KEYS: &[&str] = &[
     "token",
     "wsTicket",
     "pairingToken",
+    "pairingSessionHandoff",
     "containerKekBase64",
     "metadataDocumentDekBase64",
     "clientSecret",

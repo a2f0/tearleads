@@ -36,6 +36,7 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "listLocalIntents",
   "listLocalSyncNotices",
   "listSecurityIncidents",
+  "recordSecurityIncident",
   "getDeviceEnrollment",
   "listSliceRevisions",
   "getSliceSnapshot",
@@ -267,6 +268,34 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
   ["listLocalSyncNotices", () => true],
   ["listOrgSyncPauses", () => true],
   ["listSecurityIncidents", (obj) => isOptPosInt(prop(obj, "limit"))],
+  [
+    "recordSecurityIncident",
+    (obj) => {
+      const input = prop(obj, "input");
+      if (!isPlainRecord(input)) return false;
+      const optNullableStr = (v: unknown) =>
+        v === undefined || v === null || isNonEmptyString(v);
+      const hashes = prop(input, "evidenceHashes");
+      const hashesOk =
+        hashes === undefined ||
+        (isPlainRecord(hashes) &&
+          Object.entries(hashes).every(
+            ([k, v]) => k.length > 0 && typeof v === "string",
+          ));
+      return (
+        isNonEmptyString(prop(input, "code")) &&
+        isNonEmptyString(prop(input, "operation")) &&
+        isNonEmptyString(prop(input, "objectKind")) &&
+        optNullableStr(prop(input, "objectId")) &&
+        optNullableStr(prop(input, "organizationId")) &&
+        optNullableStr(prop(input, "trustDomain")) &&
+        isOptStr(prop(input, "detectedAt")) &&
+        isOptStr(prop(input, "lastDetectedAt")) &&
+        isOptPosInt(prop(input, "occurrenceCount")) &&
+        hashesOk
+      );
+    },
+  ],
   ["listSliceRevisions", () => true],
   [
     "openDocumentSession",

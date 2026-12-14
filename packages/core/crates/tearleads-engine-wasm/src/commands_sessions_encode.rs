@@ -1,6 +1,8 @@
 //! JSON response encoders for interactive document session, history, blame,
 //! and index backfill commands in `tearleads-engine-wasm`.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value, json};
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow};
 use tearleads_engine::editing::{
@@ -38,17 +40,26 @@ fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
         .collect()
 }
 
-fn encode_attachments(attachments: &[DocumentAttachment]) -> Vec<Value> {
+fn encode_attachments(
+    attachments: &[DocumentAttachment],
+    storage_keys: Option<&BTreeMap<String, String>>,
+) -> Vec<Value> {
     attachments
         .iter()
         .map(|a| {
-            json!({
-                "slotId": a.slot_id,
-                "name": a.name,
-                "mimeType": a.mime_type,
-                "byteLength": a.byte_length,
-                "contentSha256": a.content_sha256,
-            })
+            let mut obj = Map::new();
+            obj.insert("slotId".to_owned(), Value::String(a.slot_id.clone()));
+            obj.insert("name".to_owned(), Value::String(a.name.clone()));
+            obj.insert("mimeType".to_owned(), json!(a.mime_type));
+            obj.insert("byteLength".to_owned(), json!(a.byte_length));
+            obj.insert(
+                "contentSha256".to_owned(),
+                Value::String(a.content_sha256.clone()),
+            );
+            if let Some(key) = storage_keys.and_then(|map| map.get(&a.slot_id)) {
+                obj.insert("storageKey".to_owned(), Value::String(key.clone()));
+            }
+            Value::Object(obj)
         })
         .collect()
 }
@@ -67,7 +78,10 @@ fn encode_validation_issues(issues: &[DocumentFieldValidationIssue]) -> Vec<Valu
         .collect()
 }
 
-pub(crate) fn encode_session_snapshot(snap: &DocumentSessionSnapshot) -> Value {
+pub(crate) fn encode_session_snapshot(
+    snap: &DocumentSessionSnapshot,
+    storage_keys: &BTreeMap<String, String>,
+) -> Value {
     let mut fields = Map::new();
     for (k, v) in &snap.structured_fields {
         fields.insert(k.clone(), Value::String(v.clone()));
@@ -83,7 +97,7 @@ pub(crate) fn encode_session_snapshot(snap: &DocumentSessionSnapshot) -> Value {
         "text": snap.text,
         "structuredFields": fields,
         "rows": encode_rows(&snap.rows),
-        "attachments": encode_attachments(&snap.attachments),
+        "attachments": encode_attachments(&snap.attachments, Some(storage_keys)),
         "fieldValidationIssues": encode_validation_issues(&snap.field_validation_issues),
         "effectiveAccessLevel": snap.effective_access_level,
         "writeAccess": write_access_str(snap.write_access),
@@ -121,7 +135,7 @@ pub(crate) fn encode_history_view(view: &DocumentHistoryView) -> Value {
         "text": view.text,
         "structuredFields": view.structured_fields,
         "rows": encode_rows(&view.rows),
-        "attachments": encode_attachments(&view.attachments),
+        "attachments": encode_attachments(&view.attachments, None),
         "fieldValidationIssues": encode_validation_issues(&view.field_validation_issues),
     })
 }

@@ -43,6 +43,13 @@ pub(crate) fn parse_extended_org_workflow_spec(
             parse_org_group_spec(operation, params)
         }
         "createOrganization" => parse_create_org(params),
+        "provisionOrganization" => Ok(OrgWorkflowSpec::ProvisionOrganization {
+            user_id: req_str(params, "userId")?.to_owned(),
+            organization_profile_name: opt_str(params, "organizationProfileName")?
+                .map(str::to_owned),
+            roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
+            system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
+        }),
         "leaveOrganization" => parse_leave_org(params),
         "listUserOrganizations" => Ok(OrgWorkflowSpec::ListUserOrganizations),
         "revokeGrant" => {
@@ -62,7 +69,10 @@ pub(crate) fn parse_extended_org_workflow_spec(
         }
         "updateOrgProfile" => {
             if params.get("profileDocumentId").is_none() {
-                return Err(("invalid_params", "missing 'profileDocumentId'".to_owned()));
+                return Err(crate::cmd_errors::err_msg(
+                    "invalid_params",
+                    "missing 'profileDocumentId'",
+                ));
             }
             Ok(OrgWorkflowSpec::UpdateOrgProfile {
                 organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -71,7 +81,10 @@ pub(crate) fn parse_extended_org_workflow_spec(
         }
         "updateRosterEntry" => {
             if params.get("profileDocumentId").is_none() {
-                return Err(("invalid_params", "missing 'profileDocumentId'".to_owned()));
+                return Err(crate::cmd_errors::err_msg(
+                    "invalid_params",
+                    "missing 'profileDocumentId'",
+                ));
             }
             Ok(OrgWorkflowSpec::UpdateRosterEntry {
                 organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -96,31 +109,41 @@ pub(crate) fn parse_extended_org_workflow_spec(
             })
         }
         "loadPolicyHistory" => parse_load_policy_history(params),
-        "importVerifiedUser" => {
-            let prov_raw = opt_str(params, "provenance")?.unwrap_or("observed");
-            let provenance = IdentityPinProvenance::parse(prov_raw).ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("unsupported provenance '{prov_raw}'"),
-                )
-            })?;
-            Ok(OrgWorkflowSpec::ImportVerifiedUser {
-                user_id: req_str(params, "userId")?.to_owned(),
-                provenance,
-                expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
-                    .map(str::to_owned),
-                expected_encapsulation_key_fingerprint: opt_str(
-                    params,
-                    "expectedEncapsulationKeyFingerprint",
-                )?
-                .map(str::to_owned),
-            })
+        "importVerifiedUser" => parse_import_verified_user(params),
+        "rewrapPrincipalMemberEnvelopes" => {
+            crate::commands_remote_org_rewrap::parse_rewrap_envelopes_spec(params)
         }
         other => Err((
             "invalid_params",
             format!("unknown remoteOrgWorkflow operation '{other}'"),
         )),
     }
+}
+
+#[inline(never)]
+fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let prov_raw = opt_str(params, "provenance")?.unwrap_or("observed");
+    let provenance = IdentityPinProvenance::parse(prov_raw).ok_or_else(|| {
+        (
+            "invalid_params",
+            format!("unsupported provenance '{prov_raw}'"),
+        )
+    })?;
+    Ok(OrgWorkflowSpec::ImportVerifiedUser {
+        user_id: req_str(params, "userId")?.to_owned(),
+        provenance,
+        expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
+            .map(str::to_owned),
+        expected_encapsulation_key_fingerprint: opt_str(
+            params,
+            "expectedEncapsulationKeyFingerprint",
+        )?
+        .map(str::to_owned),
+        expected_bundle_fingerprint: opt_str(params, "expectedBundleFingerprint")?
+            .map(str::to_owned),
+        use_cached_pin: opt_bool(params, "useCachedPin", false)?,
+        pin_only: opt_bool(params, "pinOnly", false)?,
+    })
 }
 
 #[inline(never)]
@@ -197,7 +220,7 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
     let signers_arr = params
         .get("signers")
         .and_then(Value::as_array)
-        .ok_or_else(|| ("invalid_params", "missing 'signers' array".to_owned()))?;
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     let mut signers = Vec::with_capacity(signers_arr.len());
     for item in signers_arr {
         let pk_field = if item.get("signingPublicKeyBase64").is_some() {
@@ -231,9 +254,9 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
             .map(parse_head_ref)
             .collect::<Result<Vec<_>, _>>()?,
         Some(_) => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "'expectedReferences' must be an array".to_owned(),
+                "'expectedReferences' must be an array",
             ));
         }
     };

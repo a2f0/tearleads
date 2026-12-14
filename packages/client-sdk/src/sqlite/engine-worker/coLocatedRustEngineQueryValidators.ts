@@ -274,7 +274,8 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     "syncRequestDocumentSync",
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
-      isNonEmptyString(prop(obj, "documentId")),
+      isNonEmptyString(prop(obj, "documentId")) &&
+      isOptBool(prop(obj, "ifNeeded")),
   ],
   [
     "syncRequestAttachmentSync",

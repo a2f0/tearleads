@@ -229,6 +229,56 @@ export type EngineRemoteWorkflowClaimResult =
       readonly data: Readonly<Record<string, unknown>>;
     };
 
+export interface EngineBlobInfoSortInput {
+  readonly direction: "asc" | "desc";
+  readonly key: "byteLength" | "mimeType" | "updated";
+}
+
+export interface EngineBlobInfoInput {
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
+  readonly query?: string | undefined;
+  readonly sort?: EngineBlobInfoSortInput | undefined;
+}
+
+export interface EngineBlobInfoDocumentReference {
+  readonly attachmentKind: "local" | "pending";
+  readonly blobId: string | null;
+  readonly byteLength: number;
+  readonly containerId: string | null;
+  readonly createdAt: string | null;
+  readonly documentIcon: string | null;
+  readonly documentId: string | null;
+  readonly documentKind: string | null;
+  readonly documentTitle: string | null;
+  readonly localId: string;
+  readonly mimeType: string | null;
+  readonly name: string | null;
+  readonly slotId: string;
+  readonly storageKey: string;
+  readonly updatedAt: string | null;
+}
+
+export interface EngineBlobInfoItem {
+  readonly blobId: string | null;
+  readonly byteLength: number;
+  readonly createdAt: string | null;
+  readonly documentCount: number;
+  readonly key: string;
+  readonly mimeType: string | null;
+  readonly name: string | null;
+  readonly organizationId: string | null;
+  readonly referenceCount: number;
+  readonly references: ReadonlyArray<EngineBlobInfoDocumentReference>;
+  readonly storageKey: string;
+  readonly updatedAt: string | null;
+}
+
+export interface EngineBlobInfoListResult {
+  readonly rows: ReadonlyArray<EngineBlobInfoItem>;
+  readonly totalCount: number;
+}
+
 export interface EngineWorkflowMethods {
   beginBackupExport(
     options: EngineBackupStreamBeginExportOptions,
@@ -261,6 +311,7 @@ export interface EngineWorkflowMethods {
     expectedRevision: string,
   ): EngineDiscardRecoveryFolderResult;
   listPendingDownloads(): ReadonlyArray<EnginePendingDownloadItem>;
+  listBlobInfo(input?: EngineBlobInfoInput): EngineBlobInfoListResult;
   inspectDocumentBlame(
     params: EngineInspectDocumentBlameInput,
   ): EngineInspectDocumentBlameResult;
@@ -286,4 +337,11 @@ export interface EngineWorkflowMethods {
     workflowId: number,
     claimToken: string,
   ): EngineRemoteWorkflowClaimResult;
+  unwrapContainerKeks(params: {
+    readonly projection: Readonly<Record<string, unknown>>;
+    readonly callerKeys?: {
+      readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
+      readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+    };
+  }): { readonly keysByEpochId: Readonly<Record<string, string>> };
 }

@@ -484,6 +484,7 @@ export function dispatchRustEngineCommand(
     case "syncNow":
     case "syncStatus":
     case "syncLogout":
+    case "syncSetOnline":
       return dispatchRustSyncCommand(engine, request, syncRunner);
     default:
       return dispatchExtraEngineCommand(engine, request, syncRunner);

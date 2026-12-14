@@ -8,11 +8,13 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
 use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::auth::device_pairing::{
-    DevicePairingPollOutcome, approve_device_pairing, cancel_device_pairing, finish_device_pairing,
-    inspect_device_pairing, poll_device_pairing, start_device_pairing,
+    DevicePairingPollOutcome, InitiatorPairingSession, InitiatorPairingState,
+    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
+    poll_device_pairing, start_device_pairing,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
@@ -23,6 +25,9 @@ use crate::commands_remote_auth::AuthExecCtx;
 use crate::commands_remote_auth_login::{
     AuthRuntimeScratch, AuthSessionTransition, build_auth_options, insert_bounded,
     parse_optional_two_factor,
+};
+use crate::commands_remote_auth_pairing_handoff::{
+    encode_approved_pairing_handoff, parse_optional_pairing_handoff,
 };
 use crate::commands_remote_auth_parse::{
     AuthWorkflowSpec, OwnedDeviceActor, parse_descriptor, parse_device_actor,
@@ -45,13 +50,21 @@ pub(crate) fn parse_pairing_spec(
         "cancelDevicePairing" => Ok(AuthWorkflowSpec::CancelDevicePairing {
             pairing_id: req_str(params, "pairingId")?.to_owned(),
         }),
-        "finishDevicePairing" => Ok(AuthWorkflowSpec::FinishDevicePairing {
+        "exportPairingSession" => Ok(AuthWorkflowSpec::ExportPairingSession {
             pairing_id: req_str(params, "pairingId")?.to_owned(),
-            two_factor: parse_optional_two_factor(params)?,
-            two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-                .map(|s| Zeroizing::new(s.to_owned())),
-            install_session: opt_bool_tri(params, "installSession")?,
         }),
+        "finishDevicePairing" => {
+            let pairing_id = req_str(params, "pairingId")?.to_owned();
+            let handoff = parse_optional_pairing_handoff(params, &pairing_id)?.map(Box::new);
+            Ok(AuthWorkflowSpec::FinishDevicePairing {
+                pairing_id,
+                handoff,
+                two_factor: parse_optional_two_factor(params)?,
+                two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
+                    .map(|s| Zeroizing::new(s.to_owned())),
+                install_session: opt_bool_tri(params, "installSession")?,
+            })
+        }
         "inspectDevicePairing" => Ok(AuthWorkflowSpec::InspectDevicePairing {
             pairing_token: Zeroizing::new(req_str(params, "pairingToken")?.to_owned()),
         }),
@@ -99,8 +112,12 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
         AuthWorkflowSpec::CancelDevicePairing { pairing_id } => {
             exec_cancel_pairing(&api_origin, ctx, scratch, pairing_id)
         }
+        AuthWorkflowSpec::ExportPairingSession { pairing_id } => {
+            exec_export_pairing(scratch, pairing_id)
+        }
         AuthWorkflowSpec::FinishDevicePairing {
             pairing_id,
+            handoff,
             two_factor,
             two_factor_device_token,
             install_session,
@@ -108,6 +125,7 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
             ctx,
             scratch,
             pairing_id,
+            handoff.as_deref(),
             two_factor.as_ref(),
             two_factor_device_token.as_deref().map(String::as_str),
             *install_session,
@@ -199,6 +217,8 @@ fn exec_poll_pairing<H: EngineHostCallbacks>(
             "userId": payload.user_id,
             "rootSigningKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_signing_public_key)),
             "rootRecoveryKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_recovery_public_key)),
+            "rootSigningPublicKeyBase64": encode_canonical_base64(&payload.root_signing_public_key),
+            "rootEncapsulationPublicKeyBase64": encode_canonical_base64(&payload.root_recovery_public_key),
             "headStateHash": payload.head_state_hash,
             "expiresAt": payload.expires_at,
         }),
@@ -235,14 +255,47 @@ fn exec_cancel_pairing<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
+fn exec_export_pairing(
+    scratch: &mut AuthRuntimeScratch,
+    pairing_id: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let session = scratch.initiator_pairings.get(pairing_id).ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "no active initiator pairing session '{pairing_id}'"
+        ))
+    })?;
+    let handoff = encode_approved_pairing_handoff(session)?;
+    scratch.initiator_pairings.remove(pairing_id);
+    scratch.mutated_pairings = true;
+    Ok((
+        json!({
+            "pairingId": pairing_id,
+            "pairingSessionHandoff": handoff,
+        }),
+        Vec::new(),
+    ))
+}
+
+#[inline(never)]
 fn exec_finish_pairing<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     scratch: &mut AuthRuntimeScratch,
     pairing_id: &str,
+    handoff: Option<&InitiatorPairingSession>,
     two_factor: Option<&crate::commands_remote_auth_parse::OwnedTwoFactorInput>,
     two_factor_device_token: Option<&str>,
     install_session: Option<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    if !scratch.initiator_pairings.contains_key(pairing_id)
+        && let Some(imported) = handoff
+    {
+        insert_bounded(
+            &mut scratch.initiator_pairings,
+            pairing_id.to_owned(),
+            imported.clone(),
+        );
+        scratch.mutated_pairings = true;
+    }
     let session = scratch
         .initiator_pairings
         .get_mut(pairing_id)
@@ -251,6 +304,13 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
                 "no active initiator pairing session '{pairing_id}'"
             ))
         })?;
+    let (root_signing_pk_b64, root_encap_pk_b64) = match &session.state {
+        InitiatorPairingState::Approved(payload) | InitiatorPairingState::Finishing(payload) => (
+            Some(encode_canonical_base64(&payload.root_signing_public_key)),
+            Some(encode_canonical_base64(&payload.root_recovery_public_key)),
+        ),
+        _ => (None, None),
+    };
     let auth_opts = build_auth_options(None, None, two_factor, two_factor_device_token);
     // See `AuthRuntimeScratch` doc comment: under WASM tape replay, SQLite writes
     // issued before the final commit POST are persisted when the final HTTP step
@@ -266,6 +326,16 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
     )?;
     scratch.initiator_pairings.remove(pairing_id);
     scratch.mutated_pairings = true;
+    if let (Some(org_id), Some(root_id)) = (
+        finished.authenticated.organization_id.as_ref(),
+        finished.authenticated.root_container_id.as_ref(),
+    ) {
+        scratch.authenticated_root = Some((
+            finished.authenticated.session.user_id.clone(),
+            org_id.clone(),
+            root_id.clone(),
+        ));
+    }
     if install_session.unwrap_or(true) {
         scratch.session_transition =
             AuthSessionTransition::Install(Box::new(finished.authenticated.session.clone()));
@@ -285,6 +355,8 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             "wsTicket": ws_ticket,
             "organizationId": finished.authenticated.organization_id,
             "rootContainerId": finished.authenticated.root_container_id,
+            "rootSigningPublicKeyBase64": root_signing_pk_b64,
+            "rootEncapsulationPublicKeyBase64": root_encap_pk_b64,
             "isRoot": finished.authenticated.is_root,
             "twoFactorDeviceToken": finished.authenticated.two_factor_device_token,
             "chainVersion": finished.chain_version,
@@ -370,8 +442,13 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
     } else {
         None
     };
-    let borrowed_actor: DeviceMutationActor<'_> = match (actor, &enrolled_actor_owned) {
-        (Some(a), _) | (None, Some(a)) => a.borrow(),
+    let borrowed_actor: DeviceMutationActor<'_> = match (
+        actor.and_then(OwnedDeviceActor::borrow),
+        enrolled_actor_owned
+            .as_ref()
+            .and_then(OwnedDeviceActor::borrow),
+    ) {
+        (Some(a), _) | (None, Some(a)) => a,
         (None, None) => {
             return Err(SyncError::Protocol(
                 "missing pairing approver actor".to_owned(),

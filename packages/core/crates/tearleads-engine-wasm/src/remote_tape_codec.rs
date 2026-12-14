@@ -1,0 +1,191 @@
+//! Response encoders, slice-invalidation helpers, and JSON parameter codecs
+//! for step-driven remote workflows.
+
+use serde_json::{Value, json};
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::sync::SyncError;
+use zeroize::Zeroizing;
+
+/// Encodes a [`SyncError`] into a compact JSON error payload with optional
+/// HTTP `status`, structured `errorCode`, and `serverMayHaveCommitted: true`
+/// when a prior mutating request in the workflow may already have committed.
+#[inline(never)]
+pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committed: bool) -> Value {
+    let mut payload = match err {
+        SyncError::HttpStatus {
+            status,
+            code,
+            message,
+            ..
+        } => json!({
+            "error": message,
+            "status": status,
+            "errorCode": code,
+        }),
+        SyncError::TwoFactorRequired { code, message, .. } => json!({
+            "error": message,
+            "status": 403,
+            "errorCode": code,
+        }),
+        SyncError::PaymentRequired {
+            organization_id,
+            message,
+        } => json!({
+            "error": message,
+            "status": 402,
+            "errorCode": "payment_required",
+            "organizationId": organization_id,
+        }),
+        SyncError::AccountSuspended(message) => json!({
+            "error": message,
+            "status": 403,
+            "errorCode": "account_suspended",
+        }),
+        other => json!({ "error": other.to_string() }),
+    };
+    if server_may_have_committed && let Some(map) = payload.as_object_mut() {
+        map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
+    }
+    payload
+}
+
+/// Formats a finished remote workflow envelope for `lastWorkflowResult`.
+#[inline(never)]
+pub(crate) fn encode_remote_workflow_result(
+    kind: &'static str,
+    operation: &'static str,
+    request_id: Option<u64>,
+    ok: bool,
+    payload: Value,
+) -> Value {
+    encode_remote_workflow_result_flagged(kind, operation, request_id, ok, payload, false)
+}
+
+/// Formats a finished remote workflow envelope for `lastWorkflowResult`,
+/// optionally marking `sensitiveResultAvailable: true` when secret fields were
+/// stripped from broadcast status and stashed for one-shot caller claim.
+#[inline(never)]
+pub(crate) fn encode_remote_workflow_result_flagged(
+    kind: &'static str,
+    operation: &'static str,
+    request_id: Option<u64>,
+    ok: bool,
+    payload: Value,
+    sensitive_result_available: bool,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("kind".to_owned(), Value::String(kind.to_owned()));
+    map.insert("operation".to_owned(), Value::String(operation.to_owned()));
+    if let Some(id) = request_id {
+        map.insert("requestId".to_owned(), Value::from(id));
+    }
+    map.insert("ok".to_owned(), Value::Bool(ok));
+    if sensitive_result_available {
+        map.insert("sensitiveResultAvailable".to_owned(), Value::Bool(true));
+    }
+    if ok {
+        map.insert("data".to_owned(), payload);
+    } else if let Value::Object(err_fields) = payload {
+        for (k, v) in err_fields {
+            map.insert(k, v);
+        }
+    } else {
+        map.insert("error".to_owned(), payload);
+    }
+    Value::Object(map)
+}
+
+/// Encodes a terminal replay-divergence error workflow result, distinguishing
+/// pure-read/rejected divergences from those where a mutating server request
+/// may already have committed (`replay_diverged_outcome_unknown`).
+pub(crate) fn encode_diverged_result(
+    kind: &'static str,
+    operation: &'static str,
+    request_id: Option<u64>,
+    msg: &str,
+    server_may_have_committed: bool,
+) -> Value {
+    let code = if server_may_have_committed {
+        "replay_diverged_outcome_unknown"
+    } else {
+        "replay_diverged"
+    };
+    encode_remote_workflow_result(
+        kind,
+        operation,
+        request_id,
+        false,
+        json!({ "error": msg, "errorCode": code, "serverMayHaveCommitted": server_may_have_committed }),
+    )
+}
+
+/// Appends an `InvalidateSlices` host effect when `slice_keys` is non-empty.
+pub(crate) fn push_invalidation_effect(
+    effects: &mut Vec<tearleads_client::execution::HostEffect>,
+    slice_keys: &[&'static str],
+) {
+    if !slice_keys.is_empty() {
+        effects.push(tearleads_client::execution::HostEffect::InvalidateSlices {
+            slice_keys: slice_keys.iter().map(|s| (*s).to_owned()).collect(),
+        });
+    }
+}
+
+/// Decodes a required canonical-base64 byte field.
+#[inline(never)]
+pub(crate) fn req_b64_bytes(
+    params: &Value,
+    field: &str,
+) -> Result<Vec<u8>, (&'static str, String)> {
+    let raw = params
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ("invalid_params", format!("missing non-empty '{field}'")))?;
+    decode_canonical_base64(raw).ok_or_else(|| {
+        (
+            "invalid_params",
+            format!("'{field}' must be canonical base64"),
+        )
+    })
+}
+
+/// Decodes a required canonical-base64 secret into [`Zeroizing<Vec<u8>>`].
+#[inline(never)]
+pub(crate) fn req_b64_secret(
+    params: &Value,
+    field: &str,
+) -> Result<Zeroizing<Vec<u8>>, (&'static str, String)> {
+    req_b64_bytes(params, field).map(Zeroizing::new)
+}
+
+/// Decodes an optional positive `u32` parameter.
+#[inline(never)]
+pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                (
+                    "invalid_params",
+                    format!("'{field}' must be a non-negative 32-bit integer"),
+                )
+            }),
+    }
+}
+
+/// Decodes an optional `bool` parameter (`Option<bool>`).
+#[inline(never)]
+pub(crate) fn opt_bool_tri(
+    params: &Value,
+    field: &str,
+) -> Result<Option<bool>, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(("invalid_params", format!("'{field}' must be a boolean"))),
+    }
+}

@@ -5,6 +5,7 @@ export {
 export {
   getRuntimePeerSeed,
   recordPeerSeed,
+  rotateRuntimePeerSeed,
 } from "../../data/sync/crdtPeerSeed";
 export {
   type CompletedDownloadItem,

@@ -8,9 +8,9 @@ import {
 } from "@tearleads/core/engine-wasm";
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
-  extractHeaders,
+  type EngineHttpMetricEvent,
+  executeBoundedSyncHttpFetch,
   maxSyncHttpBodyBytesForRequest,
-  readBoundedResponseBody,
 } from "./coLocatedRustSyncHttp";
 
 export interface CoLocatedSyncWebSocketLike {
@@ -38,6 +38,7 @@ export interface CoLocatedSyncNetworkOptions {
   ) => ReturnType<typeof setTimeout>;
   readonly clearTimeoutImpl?: (id: ReturnType<typeof setTimeout>) => void;
   readonly httpTimeoutMs?: number;
+  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (error: Error) => void;
@@ -79,6 +80,13 @@ function defaultCreateWebSocket(url: string): CoLocatedSyncWebSocketLike {
  * `WebSocket`, and timers so the Dedicated Worker event loop stays completely
  * non-blocking for local SQLite UI queries while network I/O is in flight.
  */
+export interface ActiveRustSyncConfigKey {
+  readonly apiOrigin: string;
+  readonly appKind: string;
+  readonly deviceId: string;
+  readonly userId: string;
+}
+
 export class CoLocatedRustSyncEffectRunner {
   private readonly fetchImpl: (
     input: string,
@@ -93,6 +101,9 @@ export class CoLocatedRustSyncEffectRunner {
     id: ReturnType<typeof setTimeout>,
   ) => void;
   private readonly httpTimeoutMs: number;
+  private readonly onHttpMetric:
+    | ((event: EngineHttpMetricEvent) => void)
+    | undefined;
   private readonly onInvalidateSlices:
     | ((sliceKeys: ReadonlyArray<string>) => void)
     | undefined;
@@ -104,6 +115,8 @@ export class CoLocatedRustSyncEffectRunner {
   private generation = 0;
   private wsGeneration = 0;
   private syncActive = false;
+  private activeSyncConfig: ActiveRustSyncConfigKey | null = null;
+  private activeSessionToken: string | null = null;
   private activeSocket: CoLocatedSyncWebSocketLike | null = null;
   private readonly inFlightControllers = new Map<number, AbortController>();
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -124,6 +137,7 @@ export class CoLocatedRustSyncEffectRunner {
       options.httpTimeoutMs > 0
         ? options.httpTimeoutMs
         : DEFAULT_SYNC_HTTP_TIMEOUT_MS;
+    this.onHttpMetric = options.onHttpMetric;
     this.onInvalidateSlices = options.onInvalidateSlices;
     this.onSyncStatus = options.onSyncStatus;
     this.onSyncError = options.onSyncError;
@@ -151,6 +165,43 @@ export class CoLocatedRustSyncEffectRunner {
 
   isSyncActive(): boolean {
     return this.syncActive;
+  }
+
+  setActiveSyncConfig(
+    config: ActiveRustSyncConfigKey,
+    sessionToken: string | null,
+  ): void {
+    this.activeSyncConfig = {
+      apiOrigin: config.apiOrigin,
+      appKind: config.appKind,
+      deviceId: config.deviceId,
+      userId: config.userId,
+    };
+    this.activeSessionToken = sessionToken;
+  }
+
+  setActiveSessionToken(sessionToken: string | null): void {
+    this.activeSessionToken = sessionToken;
+  }
+
+  clearActiveSyncConfig(): void {
+    this.activeSyncConfig = null;
+    this.activeSessionToken = null;
+  }
+
+  matchesActiveSyncConfig(config: ActiveRustSyncConfigKey): boolean {
+    const current = this.activeSyncConfig;
+    return (
+      current !== null &&
+      current.apiOrigin === config.apiOrigin &&
+      current.appKind === config.appKind &&
+      current.deviceId === config.deviceId &&
+      current.userId === config.userId
+    );
+  }
+
+  matchesActiveSessionToken(token: string): boolean {
+    return this.activeSessionToken === token;
   }
 
   applyStatus(
@@ -203,6 +254,7 @@ export class CoLocatedRustSyncEffectRunner {
     this.generation += 1;
     this.wsGeneration += 1;
     this.syncActive = false;
+    this.clearActiveSyncConfig();
     this.abortInFlightFetches();
     for (const handle of this.timers.values()) {
       this.clearTimeoutImpl(handle);
@@ -292,42 +344,35 @@ export class CoLocatedRustSyncEffectRunner {
     gen: number,
     maxBodyBytes: number,
   ): Promise<void> {
-    let timedOut = false;
-    const timeoutHandle = this.setTimeoutImpl(() => {
-      timedOut = true;
-      controller.abort();
-    }, this.httpTimeoutMs);
-    try {
-      const response = await this.fetchImpl(url, init);
-      const rawBody = await readBoundedResponseBody(response, maxBodyBytes);
-      this.clearTimeoutImpl(timeoutHandle);
-      this.releaseController(requestId, controller);
-      if (this.generation !== gen) {
-        return;
-      }
-      const responseHeaders = extractHeaders(response.headers);
+    const outcome = await executeBoundedSyncHttpFetch({
+      clearTimeoutImpl: this.clearTimeoutImpl,
+      controller,
+      fetchImpl: this.fetchImpl,
+      httpTimeoutMs: this.httpTimeoutMs,
+      init,
+      maxBodyBytes,
+      onHttpMetric: this.onHttpMetric,
+      requestId,
+      setTimeoutImpl: this.setTimeoutImpl,
+      url,
+    });
+    this.releaseController(requestId, controller);
+    if (this.generation !== gen) {
+      return;
+    }
+    if (outcome.ok) {
       await this.deliverCallback(gen, (engine) =>
         engine.syncDeliverHttpResponse(requestId, {
-          body: rawBody,
-          headers: responseHeaders,
-          status: response.status,
+          body: outcome.body,
+          headers: outcome.headers,
+          status: outcome.status,
         }),
       );
-    } catch (error: unknown) {
-      this.clearTimeoutImpl(timeoutHandle);
-      this.releaseController(requestId, controller);
-      if (this.generation !== gen) {
-        return;
-      }
-      const message = timedOut
-        ? `HTTP request timed out after ${this.httpTimeoutMs}ms`
-        : error instanceof Error && error.message.length > 0
-          ? error.message
-          : String(error);
-      await this.deliverCallback(gen, (engine) =>
-        engine.syncDeliverHttpError(requestId, message),
-      );
+      return;
     }
+    await this.deliverCallback(gen, (engine) =>
+      engine.syncDeliverHttpError(requestId, outcome.message),
+    );
   }
 
   private connectSocket(url: string, gen: number): void {

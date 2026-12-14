@@ -267,3 +267,38 @@ export function getScopedPeerSeed(
   cache.set(scope, seed);
   return seed;
 }
+
+/**
+ * Rotate the persisted device & per-tab peer seeds for `scope` and evict
+ * cached seed promises. MUST be called whenever local SQLite state for `scope`
+ * is wiped (logout wipe, database reset, account switch purge) so a fresh
+ * database never reuses an old Loro `PeerID` from counter 0 and collides with
+ * operations the server already committed under that peer.
+ */
+export function rotateRuntimePeerSeed(
+  scope: string,
+  environment?: PeerSeedEnvironment,
+): void {
+  let resolvedEnvironment: PeerSeedEnvironment;
+  try {
+    resolvedEnvironment = environment ?? defaultPeerSeedEnvironment();
+  } catch {
+    return;
+  }
+  const deviceSeedKey = `tearleads.${scope}.device-seed`;
+  const sessionPeerSeedKey = `tearleads.${scope}.session-peer-seed`;
+  try {
+    resolvedEnvironment.deviceStorage.setItem(
+      deviceSeedKey,
+      crypto.randomUUID(),
+    );
+    resolvedEnvironment.sessionStorage.setItem(
+      sessionPeerSeedKey,
+      crypto.randomUUID(),
+    );
+  } catch {
+    // Best-effort rotation when Web Storage is unavailable.
+  }
+  seedCachesByEnvironment.get(resolvedEnvironment)?.delete(scope);
+  runtimeSeedsByEnvironment.get(resolvedEnvironment)?.owners.delete(scope);
+}

@@ -7,6 +7,7 @@ import {
   isCoLocatedRustEnginePushEvent,
 } from "./coLocatedRustEngineProtocol";
 import { isPlainRecord, prop } from "./coLocatedRustEngineValidators";
+import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
@@ -41,6 +42,7 @@ export interface CoLocatedRustDedicatedWorker {
 }
 
 export interface CoLocatedRustWorkerPushHandlers {
+  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (message: string) => void;
@@ -300,7 +302,9 @@ export class CoLocatedRustWorkerClient {
 
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
     try {
-      if (event.event === "invalidateSlices") {
+      if (event.event === "httpMetric") {
+        this.pushHandlers.onHttpMetric?.(event.metric);
+      } else if (event.event === "invalidateSlices") {
         this.pushHandlers.onInvalidateSlices?.(event.sliceKeys);
       } else if (event.event === "syncStatus") {
         this.pushHandlers.onSyncStatus?.(event.status);

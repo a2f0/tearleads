@@ -222,7 +222,7 @@ impl BackupStreamSessionStore {
         }
         let mut rand_bytes = [0_u8; 16];
         host.fill_random(&mut rand_bytes)
-            .map_err(|e| ("rng_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::rng_err)?;
         Ok(hex_lower(&rand_bytes))
     }
 

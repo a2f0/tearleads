@@ -110,12 +110,13 @@ fn parse_32_byte_secret(
     Ok(Zeroizing::new(arr))
 }
 
+#[inline(never)]
 pub(crate) fn parse_author(
     params: &Value,
 ) -> Result<ContainerMutationAuthor, (&'static str, String)> {
     let obj = params
         .get("author")
-        .ok_or_else(|| ("invalid_params", "missing 'author' object".to_owned()))?;
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
     Ok(ContainerMutationAuthor {
         organization_id: req_str(obj, "organizationId")?.to_owned(),
         signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
@@ -126,7 +127,7 @@ pub(crate) fn parse_author(
 }
 
 fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'static str, String)> {
-    let mut out = SecretBytesMap::new();
+    let mut out = tearleads_core::canonical::StringMap::new();
     let Some(map) = obj.get(field).and_then(Value::as_object) else {
         return Ok(out);
     };
@@ -148,6 +149,7 @@ fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'stati
     Ok(out)
 }
 
+#[inline(never)]
 pub(crate) fn parse_caller_keys(
     params: &Value,
 ) -> Result<CallerUnwrapKeys, (&'static str, String)> {
@@ -180,6 +182,7 @@ fn parse_string_vec(val: &Value, field: &str) -> Result<Vec<String>, (&'static s
     Ok(out)
 }
 
+#[inline(never)]
 pub(crate) fn parse_user_targets(
     params: &Value,
 ) -> Result<tearleads_core::canonical::StringMap<UserEncryptionTarget>, (&'static str, String)> {
@@ -213,6 +216,55 @@ pub(crate) fn parse_user_targets(
     Ok(map)
 }
 
+#[inline(never)]
+pub(crate) fn parse_group_policy_ref(
+    item: &Value,
+) -> Result<GroupPrincipalPolicyRef, (&'static str, String)> {
+    let principal_id = req_str(item, "principalId")?.to_owned();
+    let version = item.get("version").and_then(Value::as_u64).ok_or_else(|| {
+        crate::cmd_errors::err_msg("invalid_params", "groupPolicy missing version")
+    })?;
+    let key_epoch = item
+        .get("keyEpoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("invalid_params", "groupPolicy missing keyEpoch")
+        })?;
+    let mut historical_heads = Vec::new();
+    if let Some(hist) = item.get("historicalHeads").and_then(Value::as_array) {
+        for h in hist {
+            historical_heads.push(HistoricalGroupPrincipalHead {
+                version: h.get("version").and_then(Value::as_u64).ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "historicalHead missing version".to_owned(),
+                    )
+                })?,
+                key_epoch: h.get("keyEpoch").and_then(Value::as_u64).ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "historicalHead missing keyEpoch".to_owned(),
+                    )
+                })?,
+                state_hash: req_str(h, "stateHash")?.to_owned(),
+                key_fingerprint: req_str(h, "keyFingerprint")?.to_owned(),
+                member_user_ids: parse_string_vec(h, "memberUserIds")?,
+            });
+        }
+    }
+    Ok(GroupPrincipalPolicyRef {
+        principal_id,
+        version,
+        key_epoch,
+        state_hash: req_str(item, "stateHash")?.to_owned(),
+        key_fingerprint: req_str(item, "keyFingerprint")?.to_owned(),
+        encapsulation_public_key_b64: req_str(item, "encapsulationPublicKeyBase64")?.to_owned(),
+        member_user_ids: parse_string_vec(item, "memberUserIds")?,
+        historical_heads,
+    })
+}
+
+#[inline(never)]
 pub(crate) fn parse_group_policies(
     params: &Value,
 ) -> Result<tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>, (&'static str, String)> {
@@ -221,55 +273,13 @@ pub(crate) fn parse_group_policies(
         return Ok(map);
     };
     for item in arr {
-        let principal_id = req_str(item, "principalId")?.to_owned();
-        let version = item
-            .get("version")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| ("invalid_params", "groupPolicy missing version".to_owned()))?;
-        let key_epoch = item
-            .get("keyEpoch")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| ("invalid_params", "groupPolicy missing keyEpoch".to_owned()))?;
-        let mut historical_heads = Vec::new();
-        if let Some(hist) = item.get("historicalHeads").and_then(Value::as_array) {
-            for h in hist {
-                historical_heads.push(HistoricalGroupPrincipalHead {
-                    version: h.get("version").and_then(Value::as_u64).ok_or_else(|| {
-                        (
-                            "invalid_params",
-                            "historicalHead missing version".to_owned(),
-                        )
-                    })?,
-                    key_epoch: h.get("keyEpoch").and_then(Value::as_u64).ok_or_else(|| {
-                        (
-                            "invalid_params",
-                            "historicalHead missing keyEpoch".to_owned(),
-                        )
-                    })?,
-                    state_hash: req_str(h, "stateHash")?.to_owned(),
-                    key_fingerprint: req_str(h, "keyFingerprint")?.to_owned(),
-                    member_user_ids: parse_string_vec(h, "memberUserIds")?,
-                });
-            }
-        }
-        map.insert(
-            principal_id.clone(),
-            GroupPrincipalPolicyRef {
-                principal_id,
-                version,
-                key_epoch,
-                state_hash: req_str(item, "stateHash")?.to_owned(),
-                key_fingerprint: req_str(item, "keyFingerprint")?.to_owned(),
-                encapsulation_public_key_b64: req_str(item, "encapsulationPublicKeyBase64")?
-                    .to_owned(),
-                member_user_ids: parse_string_vec(item, "memberUserIds")?,
-                historical_heads,
-            },
-        );
+        let policy = parse_group_policy_ref(item)?;
+        map.insert(policy.principal_id.clone(), policy);
     }
     Ok(map)
 }
 
+#[inline(never)]
 pub(crate) fn parse_signer_public_keys(
     params: &Value,
 ) -> Result<tearleads_engine::sync::WriterKeyMap, (&'static str, String)> {
@@ -288,8 +298,9 @@ pub(crate) fn parse_signer_public_keys(
     Ok(map)
 }
 
+#[inline(never)]
 pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, String)> {
-    let mut map = KekMap::new();
+    let mut map = tearleads_core::canonical::StringMap::new();
     let Some(obj) = params.get("knownKeks").and_then(Value::as_object) else {
         return Ok(map);
     };
@@ -317,6 +328,7 @@ pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, 
     Ok(map)
 }
 
+#[inline(never)]
 fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, String)> {
     params
         .get(field)
@@ -325,6 +337,7 @@ fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, St
         .ok_or_else(|| ("invalid_params", format!("'{field}' must be a JSON object")))
 }
 
+#[inline(never)]
 fn parse_rekey_or_revoke_op(
     operation: &str,
     params: &Value,
@@ -392,9 +405,9 @@ pub(crate) fn parse_container_mutation_spec(
             }
         }
         "share" => {
-            let rec = params
-                .get("recipient")
-                .ok_or_else(|| ("invalid_params", "missing 'recipient' object".to_owned()))?;
+            let rec = params.get("recipient").ok_or_else(|| {
+                crate::cmd_errors::err_msg("invalid_params", "missing 'recipient' object")
+            })?;
             let recipient = match req_str(rec, "kind")? {
                 "user" => OwnedShareRecipient::User {
                     user_id: req_str(rec, "userId")?.to_owned(),
@@ -432,9 +445,9 @@ pub(crate) fn parse_container_mutation_spec(
             let has_projs = source_projection.is_some() && dest_projection.is_some();
             let has_ids = container_id.is_some() && destination_parent_id.is_some();
             if !has_projs && !has_ids {
-                return Err((
+                return Err(crate::cmd_errors::err_msg(
                     "invalid_params",
-                    "move requires (sourceProjection, destProjection) or (containerId, destinationParentId)".to_owned(),
+                    "move requires (sourceProjection, destProjection) or (containerId, destinationParentId)",
                 ));
             }
             ContainerMutationOp::Move {

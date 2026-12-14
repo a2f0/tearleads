@@ -1,0 +1,269 @@
+//! Credential installation, metadata-sync lane admission, and projection
+//! prefetch selection for live step-driven sync lanes on [`WasmSyncRuntime`].
+
+use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::list_document_container_links;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngineDeps};
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+
+use crate::host_bridge::{
+    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
+};
+use crate::sync_effects::{EffectWebSocketPort, StepHttpPort};
+use crate::sync_lanes::LaneStartOutcome;
+use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_state::DriverEvent;
+
+impl WasmSyncRuntime {
+    pub(crate) fn install_credentials<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut executor: DefaultSyncLaneExecutor,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let cold_start = self.executor.is_none();
+        // Cancel any mid-pass live sync op so it restarts cleanly under the new
+        // executor instead of mixing cached KEKs/rejected bindings across swaps.
+        if let Some((is_att, local_id, document_id)) = self.driver.cancel_inflight_live_sync() {
+            if is_att {
+                self.engine.request_attachment_sync(local_id, document_id);
+            } else {
+                self.engine.request_document_sync(local_id, document_id);
+            }
+        }
+        if let Some(prev) = self.executor.as_ref() {
+            executor.carry_over_caches_from(prev);
+        }
+        if let Some((uid, primed)) = self.primed_bootstrap.take()
+            && uid == executor.author().signer_user_id
+        {
+            primed.apply_to_executor(&mut executor);
+            primed.apply_to_held_citations(self.engine.held_citations_mut());
+        }
+        let org_id = executor.author().organization_id.clone();
+        self.executor = Some(executor);
+        let mut storage = HostStoragePort::new(host);
+        let mut rng = HostRng::new(host);
+        if !self.engine.is_tree_ready() {
+            let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
+            let mut http = StepHttpPort::capture();
+            let mut blobs = HostBlobStore::new(host);
+            let clock = FixedClock(host.now_ms());
+            let mut deps = SyncEngineDeps {
+                storage: &mut storage,
+                http: &mut http,
+                ws: &mut ws,
+                blob_store: &mut blobs,
+                crypto: &PureRustBulkCrypto,
+                clock: &clock,
+                rng: &mut rng,
+            };
+            let _ = self.engine.on_local_tree_hydrated(&mut deps);
+            let (ws_state, ws_effects) = ws.into_parts();
+            self.driver
+                .transition(DriverEvent::WsStateChanged(ws_state), effects);
+            effects.extend(ws_effects);
+        }
+        self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        for (local_id, document_id) in
+            std::mem::take(&mut self.pending_document_syncs).into_values_vec()
+        {
+            self.engine.request_document_sync(local_id, document_id);
+        }
+        for (container_id, document_id) in
+            std::mem::take(&mut self.pending_metadata_syncs).into_values_vec()
+        {
+            self.engine
+                .request_metadata_document_sync(container_id, document_id);
+        }
+        for (local_id, document_id) in
+            std::mem::take(&mut self.pending_attachment_syncs).into_values_vec()
+        {
+            self.engine.request_attachment_sync(local_id, document_id);
+        }
+        self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
+        if self.online
+            && !self.engine.realtime().is_acknowledged()
+            && !self.driver.ws_reauth_required()
+        {
+            self.pending_ack_discovery_recovery = true;
+        } else {
+            self.pending_ack_discovery_recovery = false;
+            self.enqueue_durable_discovery_syncs(&mut storage);
+        }
+        self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
+        self.engine.request_local_intents_replay();
+    }
+
+    pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        admitted: &AdmittedLane,
+        container_id: &str,
+        document_id: &str,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<LaneStartOutcome, (&'static str, String)> {
+        let mut storage = HostStoragePort::new(host);
+        if self
+            .engine
+            .is_container_org_blocked(&mut storage, container_id)
+            .map_err(crate::cmd_errors::sync_err)?
+        {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
+            self.engine
+                .scheduler_mut()
+                .settle_success(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if self.executor.is_some() {
+            return Ok(self.start_live_document_sync(
+                host,
+                now_ms,
+                admitted,
+                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
+                container_id,
+                document_id,
+                effects,
+            ));
+        }
+        self.pending_metadata_syncs.insert(
+            format!("{container_id}\0{document_id}"),
+            (container_id.to_owned(), document_id.to_owned()),
+        );
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["sync-queues".to_owned()],
+        });
+        self.engine
+            .scheduler_mut()
+            .settle_success(&admitted.key, admitted.token);
+        Ok(LaneStartOutcome::Settled)
+    }
+
+    fn warm_container_ids(&mut self) -> std::collections::BTreeSet<String> {
+        tearleads_core::canonical::collect_btree_set(
+            self.engine
+                .held_citations_mut()
+                .kek_levels
+                .values()
+                .filter_map(|lvl| lvl.get("containerId").and_then(serde_json::Value::as_str))
+                .map(str::to_owned),
+        )
+    }
+
+    fn has_warm_ancestor<H: EngineHostCallbacks>(
+        storage: &mut HostStoragePort<'_, H>,
+        warm_cids: &std::collections::BTreeSet<String>,
+        start: Option<&str>,
+    ) -> bool {
+        let mut cur = start.map(str::to_owned);
+        for _ in 0..16 {
+            let Some(cid) = cur else {
+                break;
+            };
+            if warm_cids.contains(&cid) {
+                return true;
+            }
+            cur = get_container(storage, &cid)
+                .ok()
+                .flatten()
+                .and_then(|c| c.parent_id);
+        }
+        false
+    }
+
+    pub(crate) fn select_doc_prefetch_ids<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        ready_lanes: &[(bool, String, String)],
+    ) -> Vec<String> {
+        if app_kind == CONTAINER_METADATA_APP_KIND
+            || self
+                .executor
+                .as_ref()
+                .is_some_and(|exec| exec.has_prefetched_doc_projection(document_id))
+        {
+            return Vec::new();
+        }
+        let warm_cids = self.warm_container_ids();
+        if warm_cids.is_empty() {
+            return Vec::new();
+        }
+        let mut storage = HostStoragePort::new(host);
+        let resolve_cid = |st: &mut HostStoragePort<'_, H>, is_meta: bool, lid: &str, did: &str| {
+            if is_meta {
+                Some(lid.to_owned())
+            } else {
+                list_document_container_links(st, did)
+                    .ok()
+                    .and_then(|links| links.into_iter().next())
+            }
+        };
+        let primary_cid = resolve_cid(&mut storage, false, local_id, document_id);
+        if !Self::has_warm_ancestor(&mut storage, &warm_cids, primary_cid.as_deref()) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (is_meta, lid, did) in ready_lanes {
+            if self
+                .executor
+                .as_ref()
+                .is_some_and(|exec| exec.has_prefetched_doc_projection(did))
+            {
+                continue;
+            }
+            let cand_cid = resolve_cid(&mut storage, *is_meta, lid, did);
+            if !Self::has_warm_ancestor(&mut storage, &warm_cids, cand_cid.as_deref()) {
+                continue;
+            }
+            out.push(did.clone());
+        }
+        out
+    }
+
+    pub(crate) fn select_meta_prefetch_targets<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        ready_lanes: &[(bool, String, String)],
+    ) -> Vec<(String, String)> {
+        if app_kind != CONTAINER_METADATA_APP_KIND
+            || self
+                .executor
+                .as_ref()
+                .is_some_and(|exec| exec.has_prefetched_doc_projection(document_id))
+        {
+            return Vec::new();
+        }
+        let warm_cids = self.warm_container_ids();
+        if warm_cids.is_empty() {
+            return Vec::new();
+        }
+        let mut storage = HostStoragePort::new(host);
+        if !Self::has_warm_ancestor(&mut storage, &warm_cids, Some(local_id)) {
+            return Vec::new();
+        }
+        ready_lanes
+            .iter()
+            .filter(|(is_meta, lid, did)| {
+                *is_meta
+                    && lid != local_id
+                    && !self
+                        .executor
+                        .as_ref()
+                        .is_some_and(|exec| exec.has_prefetched_doc_projection(did))
+                    && Self::has_warm_ancestor(&mut storage, &warm_cids, Some(lid.as_str()))
+            })
+            .map(|(_, lid, did)| (lid.clone(), did.clone()))
+            .collect()
+    }
+}

@@ -181,10 +181,7 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
     };
     let key = export_chunk_key(session_id, idx);
     let mut store = sess.blob_encryption.open_store(host)?;
-    let Some(mut bytes) = store
-        .read_blob(&key)
-        .map_err(|e| ("blob_error", e.to_string()))?
-    else {
+    let Some(mut bytes) = store.read_blob(&key).map_err(crate::cmd_errors::blob_err)? else {
         return Err((
             "backup_error",
             format!("staged backup export chunk {idx} is missing"),
@@ -307,7 +304,7 @@ fn verify_retry_restore_chunk<H: EngineHostCallbacks>(
     let mut store = sess.blob_encryption.open_store(host)?;
     let staged = store
         .read_blob(&restore_chunk_key(session_id, prev_idx))
-        .map_err(|e| ("blob_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::blob_err)?;
     if staged.as_deref() != Some(bytes) {
         return Err(invalid(format!(
             "retry of chunkIndex {prev_idx} does not match previously staged bytes"
@@ -429,8 +426,8 @@ pub(crate) fn cmd_finish_backup_restore<H: EngineHostCallbacks>(
         res.total_bytes_received,
     );
     let dyn_source: &dyn BlobByteSource = &source;
-    let hdr = read_backup_file_header_from_source(dyn_source)
-        .map_err(|e| ("backup_error", e.to_string()))?;
+    let hdr =
+        read_backup_file_header_from_source(dyn_source).map_err(crate::cmd_errors::backup_err)?;
     if !hdr.encrypted && !res.allow_unencrypted {
         return Err(invalid(
             "finishBackupRestore requires 'allowUnencrypted: true' to restore an unencrypted archive",
@@ -454,7 +451,7 @@ pub(crate) fn cmd_finish_backup_restore<H: EngineHostCallbacks>(
             now_iso: &now_iso,
         },
     )
-    .map_err(|e| ("backup_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::backup_err)?;
 
     if let Ok(session) = state.backup_sessions.take_restore(session_id) {
         cleanup_session_chunks(host, session_id, &session);

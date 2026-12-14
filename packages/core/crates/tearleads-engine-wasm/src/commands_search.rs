@@ -1,11 +1,12 @@
 //! Structured hybrid search (`searchDocuments`) for `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_client::repos::search::{search_containers_hybrid, search_documents_hybrid};
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_bool, opt_limit};
@@ -101,7 +102,7 @@ fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
             sql: format!(r#"SELECT COUNT(*) AS cnt FROM "document_projection" WHERE {where_sql}"#),
             bindings: bindings.clone(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let total_count = cnt_res
         .rows
         .first()
@@ -130,7 +131,7 @@ fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
             ),
             bindings: page_binds,
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let docs = page_res.rows.iter().filter_map(decode_proj_row).collect();
     Ok(Some(PagedDocRows { docs, total_count }))
 }
@@ -311,7 +312,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
                 ),
                 bindings,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &res.rows {
             let Some(proj) = decode_proj_row(row) else {
                 continue;
@@ -335,7 +336,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let candidate_doc_ids = search_documents_hybrid(storage, query, HYBRID_SEARCH_CANDIDATE_CAP)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     if candidate_doc_ids.is_empty() {
         return Ok(());
     }
@@ -371,8 +372,8 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
 fn load_projections_by_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
     ids: &[String],
-) -> Result<BTreeMap<String, DocumentProjectionRecord>, (&'static str, String)> {
-    let mut by_id = BTreeMap::new();
+) -> Result<StringMap<DocumentProjectionRecord>, (&'static str, String)> {
+    let mut by_id = StringMap::new();
     for chunk in ids.chunks(200) {
         let ph = sql_placeholders(chunk.len());
         let binds: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
@@ -385,7 +386,7 @@ fn load_projections_by_ids<S: StoragePort + ?Sized>(
                 ),
                 bindings: binds,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &res.rows {
             if let Some(proj) = decode_proj_row(row) {
                 by_id.insert(proj.local_id.clone(), proj);
@@ -411,7 +412,7 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
         }
     } else {
         search_containers_hybrid(storage, query, HYBRID_SEARCH_CANDIDATE_CAP)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
     };
     for cid in c_ids {
         if let Some(ref allowed) = scope.allowed_container_ids
@@ -451,28 +452,19 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
 #[inline(never)]
 fn apply_search_sort(params: &Value, items: &mut [SearchCandidate]) {
     let (key, asc) = parse_search_sort(params);
-    match key {
-        Some("modified") => items.sort_by(|a, b| {
-            if asc {
-                a.updated_at.cmp(&b.updated_at)
-            } else {
-                b.updated_at.cmp(&a.updated_at)
-            }
-        }),
-        Some("name") => items.sort_by(|a, b| {
-            if asc {
-                a.title_lower.cmp(&b.title_lower)
-            } else {
-                b.title_lower.cmp(&a.title_lower)
-            }
-        }),
-        Some("type") => items.sort_by(|a, b| {
-            let ord = a
+    if !matches!(key, Some("modified" | "name" | "type")) {
+        return;
+    }
+    tearleads_core::canonical::sort_stable_by(items, |a, b| {
+        let ord = match key {
+            Some("modified") => a.updated_at.cmp(&b.updated_at),
+            Some("name") => a.title_lower.cmp(&b.title_lower),
+            Some("type") => a
                 .kind
                 .cmp(&b.kind)
-                .then_with(|| a.title_lower.cmp(&b.title_lower));
-            if asc { ord } else { ord.reverse() }
-        }),
-        _ => {}
-    }
+                .then_with(|| a.title_lower.cmp(&b.title_lower)),
+            _ => std::cmp::Ordering::Equal,
+        };
+        if asc { ord } else { ord.reverse() }
+    });
 }

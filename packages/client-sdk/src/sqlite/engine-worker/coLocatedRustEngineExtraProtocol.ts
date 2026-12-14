@@ -15,6 +15,7 @@ import type {
   EngineOpenDocumentSessionInput,
   EngineOrgReadModelResult,
   EngineOrgSyncPausesResult,
+  EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
   EngineSliceId,
   EngineSliceParamsMap,
@@ -134,6 +135,11 @@ export type CoLocatedRustEngineExtraRequest =
     }
   | {
       readonly id: number;
+      readonly method: "recordSecurityIncident";
+      readonly input: EngineRecordSecurityIncidentInput;
+    }
+  | {
+      readonly id: number;
       readonly method: "getDeviceEnrollment";
       readonly identityTrustDomain: string;
       readonly userId: string;
@@ -234,6 +240,10 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "securityIncidents";
       readonly incidents: ReadonlyArray<EngineSecurityIncidentSummary>;
+    }
+  | {
+      readonly kind: "securityIncidentRecorded";
+      readonly incident: EngineSecurityIncidentSummary | null;
     }
   | {
       readonly kind: "deviceEnrollment";

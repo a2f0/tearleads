@@ -2,9 +2,16 @@
 //! sync-notice inspection, security incident listing, and device enrollment
 //! query commands for `tearleads-engine-wasm`.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
-use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
-use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
+use tearleads_client::repos::incidents::{
+    SecurityIncidentRecord, SecurityIncidentWrite, append_security_incident,
+    list_security_incidents,
+};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_all_local_intents, list_local_intents_by_lane_status_bounded, list_local_sync_notices,
@@ -17,12 +24,16 @@ use tearleads_client::repos::org_read_model::{
     load_org_directory_users, load_org_group_members, load_org_groups, load_org_read_model_state,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
+use tearleads_engine::seed::deterministic::derive_contacts_system_slot_v2;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 
 use crate::commands::{opt_limit, opt_str, req_str};
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
+#[inline(never)]
 fn encode_org_read_model_lanes(
     directory: Vec<tearleads_client::repos::org_read_model::OrgDirectoryUserRow>,
     groups: Vec<tearleads_client::repos::org_read_model::OrgGroupRow>,
@@ -42,6 +53,9 @@ fn encode_org_read_model_lanes(
                 "profileDocumentId": u.profile_document_id,
                 "joinedAt": u.joined_at,
                 "updatedAt": u.updated_at,
+                "disabledAt": u.disabled_at,
+                "disabledByUserId": u.disabled_by_user_id,
+                "leaveRequest": u.leave_request,
                 "twoFactorRequired": u.two_factor_required,
             })
         })
@@ -57,6 +71,7 @@ fn encode_org_read_model_lanes(
                 "stateHash": g.verified_state.as_ref().map(|v| v.state_hash.as_str()),
                 "stateVersion": g.verified_state.as_ref().map(|v| v.state_version),
                 "keyEpoch": g.verified_state.as_ref().map(|v| v.key_epoch),
+                "keyFingerprint": g.verified_state.as_ref().map(|v| v.key_fingerprint.as_str()),
                 "memberCount": g.verified_state.as_ref().map(|v| v.member_count),
                 "membersStateHash": g.members_state_hash,
             })
@@ -108,30 +123,28 @@ pub(crate) fn cmd_get_org_read_model<H: EngineHostCallbacks>(
     let requester_user_id = opt_str(params, "requesterUserId")?;
     let mut storage = HostStoragePort::new(host);
 
-    let state = load_org_read_model_state(&mut storage, org_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let state =
+        load_org_read_model_state(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
     let applied_cursor = if let Some(uid) = requester_user_id {
         load_applied_org_read_model_cursor(&mut storage, org_id, uid)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
     } else {
         None
     };
-    let directory = load_org_directory_users(&mut storage, org_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    let groups =
-        load_org_groups(&mut storage, org_id).map_err(|e| ("repo_error", e.to_string()))?;
-    let members = load_org_group_members(&mut storage, org_id, None)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    let grants = load_org_container_grants(&mut storage, org_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let directory =
+        load_org_directory_users(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
+    let groups = load_org_groups(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
+    let members =
+        load_org_group_members(&mut storage, org_id, None).map_err(crate::cmd_errors::repo_err)?;
+    let grants =
+        load_org_container_grants(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
     let data_usage = if let Some(uid) = requester_user_id {
         load_org_data_usage_snapshot(&mut storage, org_id, uid)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
     } else {
         None
     };
-    let pauses =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
 
     let state_json = state.map(|s| {
         json!({
@@ -181,8 +194,7 @@ pub(crate) fn cmd_list_org_sync_pauses<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let pauses =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let paused_ids: Vec<&str> = pauses.paused.iter().map(String::as_str).collect();
     Ok(json!({
         "pausedOrganizationIds": paused_ids,
@@ -210,7 +222,7 @@ pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
     } else {
         let mut rand_bytes = [0_u8; 16];
         host.fill_random(&mut rand_bytes)
-            .map_err(|e| ("rng_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::rng_err)?;
         format!("resume-{}", hex_lower(&rand_bytes))
     };
 
@@ -225,7 +237,12 @@ pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
             if !was_paused {
                 newly_paused.push(org_id.clone());
             }
-            current.resume_resets.remove(&org_id);
+            current.resume_resets = tearleads_core::canonical::collect_btree_map(
+                current
+                    .resume_resets
+                    .into_iter()
+                    .filter(|(k, _)| k != &org_id),
+            );
         } else {
             current.paused.remove(&org_id);
             if was_paused {
@@ -236,11 +253,16 @@ pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
         write_org_sync_pause_change(tx, &current.paused, &newly_paused, &newly_resumed)?;
         Ok(current)
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
 
     if let Some(ref mut sync) = state.sync {
         sync.engine
             .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
+        if !paused {
+            let mut rng = crate::host_bridge::HostRng::new(host);
+            sync.enqueue_durable_pending_syncs(&mut storage, &mut rng, false);
+            sync.engine.request_local_intents_replay();
+        }
     }
     Ok(json!({
         "organizationId": org_id,
@@ -287,14 +309,15 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
             let status = LocalIntentSyncStatus::parse(s)
                 .ok_or_else(|| ("invalid_params", format!("unsupported intent status '{s}'")))?;
             list_local_intents_by_lane_status_bounded(&mut storage, lane, status, limit)
-                .map_err(|e| ("repo_error", e.to_string()))?
+                .map_err(crate::cmd_errors::repo_err)?
         }
-        (None, None) => list_all_local_intents(&mut storage, limit)
-            .map_err(|e| ("repo_error", e.to_string()))?,
+        (None, None) => {
+            list_all_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?
+        }
         _ => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "specify both 'lane' and 'status', or neither".to_owned(),
+                "specify both 'lane' and 'status', or neither",
             ));
         }
     };
@@ -306,8 +329,7 @@ pub(crate) fn cmd_list_local_sync_notices<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let notices =
-        list_local_sync_notices(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let notices = list_local_sync_notices(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let items: Vec<Value> = notices
         .into_iter()
         .map(|n| {
@@ -325,6 +347,22 @@ pub(crate) fn cmd_list_local_sync_notices<H: EngineHostCallbacks>(
     Ok(json!({ "notices": items }))
 }
 
+fn encode_security_incident(i: &SecurityIncidentRecord) -> Value {
+    json!({
+        "id": i.id,
+        "trustDomain": i.trust_domain,
+        "code": i.code,
+        "operation": i.operation,
+        "objectKind": i.object_kind,
+        "objectId": i.object_id,
+        "organizationId": i.organization_id,
+        "evidenceHashesJson": i.evidence_hashes_json,
+        "detectedAt": i.detected_at,
+        "lastDetectedAt": i.last_detected_at,
+        "occurrenceCount": i.occurrence_count,
+    })
+}
+
 pub(crate) fn cmd_list_security_incidents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -332,26 +370,75 @@ pub(crate) fn cmd_list_security_incidents<H: EngineHostCallbacks>(
     let limit = opt_limit(params, "limit", 100, 1000)?;
     let mut storage = HostStoragePort::new(host);
     let incidents =
-        list_security_incidents(&mut storage, limit).map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = incidents
-        .into_iter()
-        .map(|i| {
-            json!({
-                "id": i.id,
-                "trustDomain": i.trust_domain,
-                "code": i.code,
-                "operation": i.operation,
-                "objectKind": i.object_kind,
-                "objectId": i.object_id,
-                "organizationId": i.organization_id,
-                "evidenceHashesJson": i.evidence_hashes_json,
-                "detectedAt": i.detected_at,
-                "lastDetectedAt": i.last_detected_at,
-                "occurrenceCount": i.occurrence_count,
-            })
-        })
-        .collect();
+        list_security_incidents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
+    let items: Vec<Value> = incidents.iter().map(encode_security_incident).collect();
     Ok(json!({ "incidents": items }))
+}
+
+pub(crate) fn cmd_record_security_incident<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let code = req_str(params, "code")?.to_owned();
+    let operation = req_str(params, "operation")?.to_owned();
+    let object_kind = req_str(params, "objectKind")?.to_owned();
+    let object_id = opt_str(params, "objectId")?.map(str::to_owned);
+    let organization_id = opt_str(params, "organizationId")?.map(str::to_owned);
+    let trust_domain = opt_str(params, "trustDomain")?.map(str::to_owned);
+    let mut evidence_hashes = BTreeMap::new();
+    if let Some(raw_hashes) = params.get("evidenceHashes")
+        && !raw_hashes.is_null()
+    {
+        let obj = raw_hashes.as_object().ok_or_else(|| {
+            (
+                "invalid_params",
+                "optional field 'evidenceHashes' must be an object".to_owned(),
+            )
+        })?;
+        for (k, v) in obj {
+            let val = v.as_str().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    format!("evidenceHashes['{k}'] must be a string"),
+                )
+            })?;
+            evidence_hashes.insert(k.clone(), val.to_owned());
+        }
+    }
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let detected_at = opt_str(params, "detectedAt")?.map_or_else(|| now_iso.clone(), str::to_owned);
+    let last_detected_at =
+        opt_str(params, "lastDetectedAt")?.map_or_else(|| detected_at.clone(), str::to_owned);
+    let occurrence_count = match params.get("occurrenceCount") {
+        None | Some(Value::Null) => 1_i64,
+        Some(raw) => raw.as_i64().ok_or_else(|| {
+            (
+                "invalid_params",
+                "optional field 'occurrenceCount' must be a positive integer".to_owned(),
+            )
+        })?,
+    };
+    let mut storage = HostStoragePort::new(host);
+    let persisted = append_security_incident(
+        &mut storage,
+        &SecurityIncidentWrite {
+            trust_domain,
+            code,
+            operation,
+            object_kind,
+            object_id,
+            organization_id,
+            evidence_hashes,
+            detected_at,
+            last_detected_at,
+            occurrence_count,
+        },
+    )
+    .map_err(|e| match e {
+        tearleads_client::repos::RepoError::InvalidInput(msg) => ("invalid_params", msg),
+        other => ("repo_error", other.to_string()),
+    })?;
+    Ok(json!({ "incident": persisted.as_ref().map(encode_security_incident) }))
 }
 
 pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
@@ -362,9 +449,21 @@ pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
     let user_id = req_str(params, "userId")?;
     let mut storage = HostStoragePort::new(host);
     let row = get_user_device_enrollment(&mut storage, trust_domain, user_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    // Return only public enrollment metadata; never expose private/secret keys over JSON.
+        .map_err(crate::cmd_errors::repo_err)?;
+    // Return only public enrollment metadata and one-way derived slot tags;
+    // never expose private/secret keys over JSON.
     let encoded = row.map(|e| {
+        let (key_epoch_count, contacts_system_slot_v2) =
+            if e.status == DeviceEnrollmentStatus::Enrolled {
+                let secrets = decode_key_epoch_secrets(&e.key_epoch_secrets).unwrap_or_default();
+                let slot_v2 = secrets.first().and_then(|epoch1| {
+                    let pair = derive_user_encryption_key_pair(epoch1).ok()?;
+                    derive_contacts_system_slot_v2(&pair.secret_key).ok()
+                });
+                (secrets.len(), slot_v2)
+            } else {
+                (0, None)
+            };
         json!({
             "identityTrustDomain": e.identity_trust_domain,
             "userId": e.user_id,
@@ -374,6 +473,8 @@ pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
             "encapsulationPublicKey": e.encapsulation_public_key,
             "chainVersion": e.chain_version,
             "chainStateHash": e.chain_state_hash,
+            "keyEpochCount": key_epoch_count,
+            "contactsSystemSlotV2": contacts_system_slot_v2,
             "updatedAt": e.updated_at,
         })
     });

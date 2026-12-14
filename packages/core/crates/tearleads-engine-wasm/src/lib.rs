@@ -9,10 +9,12 @@
 //! `postMessage`, zero `TransactionLease`, and zero `wasm-bindgen`.
 
 mod backup_stream_store;
+mod cmd_errors;
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
 pub mod commands;
 mod commands_backup;
 mod commands_backup_stream;
+mod commands_blob_info;
 mod commands_bootstrap;
 mod commands_calendar_queries;
 mod commands_container_delete_purge;
@@ -24,6 +26,7 @@ mod commands_doc_mutations;
 mod commands_doc_relink_restore;
 mod commands_documents;
 mod commands_org;
+mod commands_params;
 mod commands_pending_writes;
 mod commands_projection;
 mod commands_queries;
@@ -33,21 +36,33 @@ mod commands_remote_auth;
 mod commands_remote_auth_devices;
 mod commands_remote_auth_login;
 mod commands_remote_auth_pairing;
+mod commands_remote_auth_pairing_handoff;
 mod commands_remote_auth_parse;
+mod commands_remote_auth_scratch;
 mod commands_remote_containers;
 mod commands_remote_containers_parse;
+mod commands_remote_containers_rotate;
 mod commands_remote_dispatch;
 mod commands_remote_org;
+mod commands_remote_org_billing;
 mod commands_remote_org_groups;
 mod commands_remote_org_groups_parse;
+mod commands_remote_org_identity;
 mod commands_remote_org_local;
 mod commands_remote_org_mutations;
 mod commands_remote_org_parse;
+mod commands_remote_org_policy_persist;
+mod commands_remote_org_remat;
+mod commands_remote_org_remat_plan;
+mod commands_remote_org_rewrap;
 mod commands_remote_root;
+mod commands_remote_tape_step;
+mod commands_remote_verify_history;
 mod commands_search;
 mod commands_seed;
 mod commands_sessions;
 mod commands_sessions_encode;
+mod commands_sessions_history;
 mod commands_sessions_parse;
 mod commands_slices;
 mod commands_sync;
@@ -57,20 +72,27 @@ mod commands_thumbnails;
 pub mod host_bridge;
 mod remote_secrets;
 mod remote_tape;
+mod remote_tape_codec;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
 mod slice_dirty;
 mod sql_codec;
 mod sync_doc_lane;
+mod sync_durable_recovery;
 mod sync_effects;
+mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_select;
 mod sync_lanes;
+mod sync_parent_lane_finish;
 mod sync_realtime;
 mod sync_root_refresh;
+mod sync_root_refresh_runtime;
 mod sync_runtime;
+mod sync_runtime_events;
 mod sync_state;
 mod sync_step_lanes;
+mod sync_step_setup;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -91,6 +113,8 @@ mod tests_intent_replay_and_seed;
 #[cfg(test)]
 mod tests_intent_replay_extra;
 #[cfg(test)]
+mod tests_intent_replay_holds;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;
@@ -99,6 +123,8 @@ mod tests_live_sync_fixtures;
 #[cfg(test)]
 mod tests_mutations;
 #[cfg(test)]
+mod tests_mutations_container;
+#[cfg(test)]
 mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_projection;
@@ -106,6 +132,8 @@ mod tests_projection;
 mod tests_query_edge_cases;
 #[cfg(test)]
 mod tests_query_ops;
+#[cfg(test)]
+mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
@@ -120,6 +148,8 @@ mod tests_remote_claims;
 mod tests_remote_divergence;
 #[cfg(test)]
 mod tests_remote_mutations;
+#[cfg(test)]
+mod tests_remote_mutations_fixtures;
 #[cfg(test)]
 mod tests_remote_org_groups;
 #[cfg(test)]
@@ -146,6 +176,8 @@ mod tests_slices;
 mod tests_sync;
 #[cfg(test)]
 mod tests_sync_workflows;
+#[cfg(test)]
+mod tests_wave8b_runtime;
 #[cfg(test)]
 mod tests_workflows;
 

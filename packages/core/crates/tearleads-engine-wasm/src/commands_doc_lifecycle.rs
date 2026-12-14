@@ -72,10 +72,11 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             }
         }
         let candidate_keys: BTreeSet<String> = if purge_blobs {
-            let mut keys: BTreeSet<String> = list_attachment_blob_projections(tx, local_id)?
-                .into_iter()
-                .map(|row| row.storage_key)
-                .collect();
+            let mut keys: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+                list_attachment_blob_projections(tx, local_id)?
+                    .into_iter()
+                    .map(|row| row.storage_key),
+            );
             for pending in pending_atts {
                 keys.insert(pending.storage_key);
             }
@@ -97,7 +98,7 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             reclaimable,
         })
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
 
     let (deleted, server_doc_id, unreferenced_keys) = match outcome {
         DocDeleteOutcome::PendingWrites {
@@ -124,9 +125,9 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             lid == local_id || server_doc_id.as_deref().is_some_and(|sid| did == sid)
         };
         sync.pending_document_syncs
-            .retain(|item| !matches_doc(item));
+            .retain(|_, item| !matches_doc(item));
         sync.pending_attachment_syncs
-            .retain(|item| !matches_doc(item));
+            .retain(|_, item| !matches_doc(item));
         sync.engine
             .drop_document_lanes(local_id, server_doc_id.as_deref());
         sync.driver
@@ -164,17 +165,17 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "missing required 'containerIds' array".to_owned(),
+            "missing required 'containerIds' array",
         ));
     };
     let mut container_ids = Vec::with_capacity(arr.len());
     for raw in arr {
         let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "every containerId must be a non-empty string".to_owned(),
+                "every containerId must be a non-empty string",
             ));
         };
         if !container_ids.iter().any(|existing| existing == cid) {
@@ -183,8 +184,8 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     }
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
-    let Some(existing) = get_document(&mut storage, "documents", local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?
+    let Some(existing) =
+        get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
     else {
         return Err(("not_found", format!("document '{local_id}' not found")));
     };
@@ -197,18 +198,16 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
             format!("cannot relink terminally purged document '{local_id}'"),
         ));
     }
-    let pauses =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     if !pauses.paused.is_empty() {
         let existing_links = list_document_container_links(&mut storage, local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for cid in existing_links.iter().chain(container_ids.iter()) {
-            let blocked = match get_container(&mut storage, cid)
-                .map_err(|e| ("repo_error", e.to_string()))?
-            {
-                Some(c) => pauses.paused.contains(&c.organization_id),
-                None => true,
-            };
+            let blocked =
+                match get_container(&mut storage, cid).map_err(crate::cmd_errors::repo_err)? {
+                    Some(c) => pauses.paused.contains(&c.organization_id),
+                    None => true,
+                };
             if blocked {
                 return Err((
                     "org_sync_paused",
@@ -226,7 +225,7 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
         update_document_projection_container(tx, local_id, primary, &now_iso)?;
         Ok(())
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({
         "localId": local_id,
         "containerIds": container_ids,
@@ -240,7 +239,7 @@ pub(crate) fn cmd_list_document_container_links<H: EngineHostCallbacks>(
     let local_id = req_str(params, "localId")?;
     let mut storage = HostStoragePort::new(host);
     let links = list_document_container_links(&mut storage, local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({ "containerIds": links }))
 }
 
@@ -261,7 +260,7 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
         include_payloads,
         limit,
     )
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::repo_err)?;
     let items: Vec<Value> = updates
         .into_iter()
         .map(|u| {
@@ -306,7 +305,7 @@ pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
     let limit = opt_limit(params, "limit", 500, 5000)?;
     let mut storage = HostStoragePort::new(host);
     let contacts = list_contact_projections(&mut storage, container_id, limit)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let items: Vec<Value> = contacts
         .into_iter()
         .map(|c| {

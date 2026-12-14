@@ -75,7 +75,7 @@ export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
  * `scripts/buildEngineWasm.sh` (raised from 2,150,000B when linking
  * `tearleads-engine::seed` + device-first mutations + intent-replay lanes).
  */
-export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 2_250_000;
+export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 2_275_000;
 
 function roundPct(part: number, total: number): number {
   if (total <= 0) return 0;

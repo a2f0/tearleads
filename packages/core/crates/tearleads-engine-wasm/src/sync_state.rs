@@ -48,6 +48,7 @@ pub(crate) enum DriverEvent {
         now_ms: u64,
         desired_at_ms: Option<u64>,
     },
+    SuspendOffline,
     ResetForLogout,
 }
 
@@ -98,13 +99,37 @@ impl WasmSyncDriverState {
         matches!(
             &self.http,
             PendingHttpState::InFlight(PendingHttpOp::IntentReplay(op))
-                if op.intent.lane == lane && op.intent.subject_id == subject_id
+                if matches!(
+                    &op.work,
+                    crate::sync_intent_lanes::ReplayWorkItem::Intent(intent)
+                        if intent.lane == lane && intent.subject_id == subject_id
+                )
         )
     }
 
     #[must_use]
     pub(crate) fn pending_http_request_id(&self) -> Option<u64> {
         self.http.request_id()
+    }
+
+    #[must_use]
+    pub(crate) fn in_flight_document_sync(&self) -> Option<(&str, &str)> {
+        match &self.http {
+            PendingHttpState::InFlight(PendingHttpOp::DocumentSync(op)) if !op.cancelled => {
+                Some((&op.local_id, &op.document_id))
+            }
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn in_flight_attachment_sync(&self) -> Option<(&str, &str)> {
+        match &self.http {
+            PendingHttpState::InFlight(PendingHttpOp::AttachmentSync(op)) if !op.cancelled => {
+                Some((&op.local_id, &op.document_id))
+            }
+            _ => None,
+        }
     }
 
     #[must_use]
@@ -142,6 +167,10 @@ impl WasmSyncDriverState {
                 now_ms,
                 desired_at_ms,
             } => self.reconcile_timer(now_ms, desired_at_ms, effects),
+            DriverEvent::SuspendOffline => {
+                self.http = PendingHttpState::Idle;
+                self.reconcile_timer(0, None, effects);
+            }
             DriverEvent::ResetForLogout => {
                 self.http = PendingHttpState::Idle;
                 self.ws_reauth_required = false;

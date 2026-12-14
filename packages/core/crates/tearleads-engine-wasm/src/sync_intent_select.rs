@@ -2,10 +2,9 @@
 //! [`super::sync_intent_lanes`].
 
 use serde_json::{Value, json};
-use tearleads_client::backup::table::parse_iso_timestamp_ms;
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_all_containers};
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, record_local_intent_error_cas, record_local_intent_hold_cas,
 };
@@ -15,158 +14,184 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_link_set::replay_document_placement_intent;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome};
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::local_root_reconcile::{
+    reconcile_local_root_container, reconcile_local_system_container,
+};
 use tearleads_engine::sync::mutations::{
     ContainerCreateReplayOutcome, ContainerMoveReplayOutcome, replay_container_create_intent,
     replay_container_move_intent,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+pub(crate) use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
+use crate::sync_intent_lanes::ReplayWorkItem;
 
-const MAX_INTENT_SCAN: usize = 4_096;
+pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
 
-pub(crate) enum SelectedIntent {
-    Run(Box<LocalIntentRecord>),
-    WaitParentListing { parent_id: String },
-    None,
+struct IntentReplayCtx<'a, 'c, S, H, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    exec: &'a mut DefaultSyncLaneExecutor,
+    tx: &'a mut S,
+    client: &'a mut SyncHttpClient<'c, H, K>,
+    rng: &'a mut R,
+    held: &'a mut HeldProjectionCitations,
+    now_iso: &'a str,
 }
 
-fn select_create_intent<S: StoragePort + ?Sized>(
-    engine: &SyncEngine,
-    storage: &mut S,
-    waiting_parent: &mut Option<String>,
-) -> Result<Option<LocalIntentRecord>, SyncError> {
-    for intent in list_local_intents_by_lane_status_bounded(
-        storage,
-        LocalIntentLane::ContainerCreate,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    )? {
-        if let Some(ctr) = get_container(storage, &intent.subject_id)?
-            && engine.is_organization_sync_blocked(&ctr.organization_id)
-        {
-            continue;
-        }
-        match &intent.hold {
-            LocalIntentHold::Held { kind, .. }
-                if kind == "slot_taken" || kind == "path_too_deep" =>
-            {
-                continue;
+impl<S, H, K, R> IntentReplayCtx<'_, '_, S, H, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    fn promote_local_document(
+        &mut self,
+        app_kind: &str,
+        local_id: &str,
+        container_id: &str,
+        frozen_seed: Option<&tearleads_engine::sync::document_push::FrozenInitialSeed>,
+    ) -> Result<Value, SyncError> {
+        let out = self.exec.promote_local_document_with_frozen_seed(
+            self.tx,
+            self.client,
+            self.rng,
+            self.held,
+            app_kind,
+            local_id,
+            container_id,
+            frozen_seed,
+            self.now_iso,
+        )?;
+        Ok(match out {
+            LocalDocumentPromoteOutcome::Created {
+                local_id,
+                document_id,
+            } => {
+                let needs_sync = list_queued_history_updates(self.tx, app_kind, &local_id)
+                    .map_or(true, |q| !q.is_empty());
+                json!({
+                    "outcome": "settled",
+                    "createdDocumentLocalId": local_id,
+                    "createdDocumentId": document_id,
+                    "createdDocumentNeedsSync": needs_sync,
+                })
             }
-            LocalIntentHold::Held { kind, since } if kind == "awaiting_parent_listing" => {
-                let lane_id = format!("parent:{}", intent.target_container_id);
-                let checked = storage
-                    .exec(&SqlQuery {
-                        sql: r#"SELECT checked_at FROM "container_sync_watermarks"
-                                WHERE lane_kind = 'container_parent' AND lane_id = ?1 LIMIT 1"#
-                            .to_owned(),
-                        bindings: vec![SqlValue::Text(lane_id)],
-                    })?
-                    .rows
-                    .first()
-                    .and_then(|r| match r.columns.get("checked_at") {
-                        Some(SqlValue::Text(s)) => Some(s.clone()),
-                        _ => None,
-                    });
-                let checked_before_hold = checked.as_deref().is_none_or(|c| {
-                    match (parse_iso_timestamp_ms(c), parse_iso_timestamp_ms(since)) {
-                        (Some(cm), Some(sm)) => cm < sm,
-                        _ => c < since.as_str(),
+            LocalDocumentPromoteOutcome::AlreadyExists { container_id, .. } => json!({
+                "outcome": "already_exists",
+                "crawlDocumentContainerId": container_id,
+            }),
+            LocalDocumentPromoteOutcome::AlreadyAssigned {
+                local_id,
+                document_id: Some(document_id),
+            } => json!({
+                "outcome": "already_assigned",
+                "createdDocumentLocalId": local_id,
+                "createdDocumentId": document_id,
+            }),
+            LocalDocumentPromoteOutcome::AlreadyAssigned {
+                document_id: None, ..
+            } => json!({ "outcome": "skipped" }),
+        })
+    }
+
+    fn replay_local_intent(&mut self, intent: &LocalIntentRecord) -> Result<Value, SyncError> {
+        match intent.lane {
+            LocalIntentLane::ContainerCreate => {
+                let out = replay_container_create_intent(
+                    self.exec,
+                    self.tx,
+                    self.client,
+                    &PureRustBulkCrypto,
+                    self.rng,
+                    self.held,
+                    intent,
+                    self.now_iso,
+                )?;
+                Ok(match out {
+                    ContainerCreateReplayOutcome::Settled {
+                        container_id,
+                        metadata_document_id,
+                    } => {
+                        let needs_sync = list_queued_history_updates(
+                            self.tx,
+                            tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+                            &container_id,
+                        )
+                        .map_or(true, |q| !q.is_empty());
+                        if needs_sync {
+                            json!({
+                                "outcome": "settled",
+                                "metadataContainerId": container_id,
+                                "metadataDocumentId": metadata_document_id,
+                            })
+                        } else {
+                            json!({ "outcome": "settled" })
+                        }
                     }
-                });
-                if checked_before_hold {
-                    if waiting_parent.is_none() {
-                        *waiting_parent = Some(intent.target_container_id.clone());
-                    }
-                    continue;
-                }
+                    ContainerCreateReplayOutcome::SlotTaken {
+                        parent_container_id,
+                    } => json!({
+                        "outcome": "slot_taken",
+                        "slotTakenParentId": parent_container_id,
+                    }),
+                    ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
+                    ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),
+                })
             }
-            _ => {}
-        }
-        if get_container(storage, &intent.target_container_id)?
-            .is_some_and(|p| p.server_created_at.is_none())
-        {
-            continue;
-        }
-        return Ok(Some(intent));
-    }
-    Ok(None)
-}
-
-pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
-    engine: &SyncEngine,
-    host: &H,
-) -> Result<SelectedIntent, SyncError> {
-    let mut storage = HostStoragePort::new(host);
-    let mut waiting_parent: Option<String> = None;
-
-    if let Some(intent) = select_create_intent(engine, &mut storage, &mut waiting_parent)? {
-        return Ok(SelectedIntent::Run(Box::new(intent)));
-    }
-    for intent in list_local_intents_by_lane_status_bounded(
-        &mut storage,
-        LocalIntentLane::ContainerMove,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    )? {
-        if let Some(ctr) = get_container(&mut storage, &intent.subject_id)?
-            && (engine.is_organization_sync_blocked(&ctr.organization_id)
-                || ctr.server_created_at.is_none())
-        {
-            continue;
-        }
-        if get_container(&mut storage, &intent.target_container_id)?
-            .is_some_and(|dst| dst.server_created_at.is_none())
-        {
-            continue;
-        }
-        return Ok(SelectedIntent::Run(Box::new(intent)));
-    }
-    for intent in list_local_intents_by_lane_status_bounded(
-        &mut storage,
-        LocalIntentLane::DocumentPlacement,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    )? {
-        if let Some(dst) = get_container(&mut storage, &intent.target_container_id)?
-            && (engine.is_organization_sync_blocked(&dst.organization_id)
-                || dst.server_created_at.is_none())
-        {
-            continue;
-        }
-        let targets = list_intent_link_targets(&mut storage, std::slice::from_ref(&intent.id))?
-            .remove(&intent.id)
-            .unwrap_or_default();
-        let mut blocked_local = false;
-        for t in &targets {
-            if t.operation == IntentLinkOperation::Link
-                && get_container(&mut storage, &t.container_id)?
-                    .is_some_and(|c| c.server_created_at.is_none())
-            {
-                blocked_local = true;
-                break;
+            LocalIntentLane::ContainerMove => {
+                let out = replay_container_move_intent(
+                    self.exec,
+                    self.tx,
+                    self.client,
+                    &PureRustBulkCrypto,
+                    self.rng,
+                    self.held,
+                    intent,
+                    self.now_iso,
+                )?;
+                let tag = match out {
+                    ContainerMoveReplayOutcome::Settled => "settled",
+                    ContainerMoveReplayOutcome::Deferred => "deferred",
+                    ContainerMoveReplayOutcome::Reverted => "reverted",
+                    ContainerMoveReplayOutcome::Parked => "parked",
+                };
+                Ok(json!({ "outcome": tag }))
+            }
+            LocalIntentLane::DocumentPlacement => {
+                let settled = replay_document_placement_intent(
+                    self.exec,
+                    self.tx,
+                    self.client,
+                    &PureRustBulkCrypto,
+                    self.rng,
+                    self.held,
+                    intent,
+                    self.now_iso,
+                )?;
+                Ok(json!({ "outcome": if settled { "settled" } else { "parked" } }))
             }
         }
-        if !blocked_local {
-            return Ok(SelectedIntent::Run(Box::new(intent)));
-        }
     }
-    Ok(waiting_parent.map_or(SelectedIntent::None, |parent_id| {
-        SelectedIntent::WaitParentListing { parent_id }
-    }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_intent_replay_lane<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     tx: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    intent: &LocalIntentRecord,
+    app_kind: &str,
+    work: &ReplayWorkItem,
     now_iso: &str,
 ) -> Result<Value, SyncError>
 where
@@ -175,65 +200,67 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match intent.lane {
-        LocalIntentLane::ContainerCreate => replay_container_create_intent(
-            exec,
-            tx,
-            client,
-            &PureRustBulkCrypto,
-            rng,
-            held,
-            intent,
-            now_iso,
-        )
-        .map(|out| match out {
-            ContainerCreateReplayOutcome::Settled {
-                container_id,
-                metadata_document_id,
-            } => json!({
-                "outcome": "settled",
-                "metadataContainerId": container_id,
-                "metadataDocumentId": metadata_document_id,
-            }),
-            ContainerCreateReplayOutcome::SlotTaken {
-                parent_container_id,
-            } => json!({
-                "outcome": "slot_taken",
-                "slotTakenParentId": parent_container_id,
-            }),
-            ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
-            ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),
-        }),
-        LocalIntentLane::ContainerMove => replay_container_move_intent(
-            exec,
-            tx,
-            client,
-            &PureRustBulkCrypto,
-            rng,
-            held,
-            intent,
-            now_iso,
-        )
-        .map(|out| {
-            let tag = match out {
-                ContainerMoveReplayOutcome::Settled => "settled",
-                ContainerMoveReplayOutcome::Deferred => "deferred",
-                ContainerMoveReplayOutcome::Reverted => "reverted",
-                ContainerMoveReplayOutcome::Parked => "parked",
-            };
-            json!({ "outcome": tag })
-        }),
-        LocalIntentLane::DocumentPlacement => replay_document_placement_intent(
-            exec,
-            tx,
-            client,
-            &PureRustBulkCrypto,
-            rng,
-            held,
-            intent,
-            now_iso,
-        )
-        .map(|settled| json!({ "outcome": if settled { "settled" } else { "parked" } })),
+    let mut ctx = IntentReplayCtx {
+        exec,
+        tx,
+        client,
+        rng,
+        held,
+        now_iso,
+    };
+    match work {
+        ReplayWorkItem::ReconcileLocalRoot {
+            local_root_id,
+            remote_root_id,
+            remote_org_id,
+        } => match reconcile_local_root_container(
+            ctx.exec,
+            ctx.tx,
+            ctx.client,
+            ctx.held,
+            local_root_id,
+            remote_root_id,
+            remote_org_id,
+            ctx.now_iso,
+        ) {
+            Ok(()) => Ok(json!({ "outcome": "reconciled_local_root" })),
+            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
+                "outcome": "rejected_reconcile_target",
+                "rejectedTargetId": remote_root_id,
+            })),
+            Err(err) => Err(err),
+        },
+        ReplayWorkItem::ReconcileLocalSystemContainer {
+            local_container_id,
+            remote_container_id,
+            remote_root_id,
+            remote_org_id,
+            system_slot,
+        } => match reconcile_local_system_container(
+            ctx.exec,
+            ctx.tx,
+            ctx.client,
+            ctx.held,
+            local_container_id,
+            remote_container_id,
+            remote_root_id,
+            remote_org_id,
+            system_slot,
+            ctx.now_iso,
+        ) {
+            Ok(()) => Ok(json!({ "outcome": "reconciled_local_system" })),
+            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
+                "outcome": "rejected_reconcile_target",
+                "rejectedTargetId": remote_container_id,
+            })),
+            Err(err) => Err(err),
+        },
+        ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent),
+        ReplayWorkItem::CreateLocalDocument {
+            local_id,
+            container_id,
+            frozen_seed,
+        } => ctx.promote_local_document(app_kind, local_id, container_id, frozen_seed.as_ref()),
     }
 }
 
@@ -327,6 +354,7 @@ mod tests {
     use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
     use tearleads_client::repos::intents::{list_all_local_intents, upsert_local_intent};
 
+    use crate::host_bridge::HostStoragePort;
     use crate::test_host::NativeCallbackHost;
 
     fn make_ctr(id: &str, parent_id: &str, slot: &str, synced: bool, now: &str) -> ContainerRecord {

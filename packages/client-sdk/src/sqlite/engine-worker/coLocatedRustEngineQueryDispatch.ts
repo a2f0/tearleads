@@ -257,7 +257,11 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
     case "syncRequestDocumentSync":
       return finish(
         chain(
-          engine.syncRequestDocumentSync(request.localId, request.documentId),
+          engine.syncRequestDocumentSync(
+            request.localId,
+            request.documentId,
+            request.ifNeeded,
+          ),
           () => engine.syncStep(),
         ),
         wrapStatus,

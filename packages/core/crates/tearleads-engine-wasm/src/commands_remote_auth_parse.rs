@@ -6,6 +6,7 @@ use serde_json::Value;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use tearleads_engine::auth::device_management::{DeviceFieldUpdate, DeviceMutationActor};
+use tearleads_engine::auth::device_pairing::InitiatorPairingSession;
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use zeroize::Zeroizing;
@@ -21,21 +22,23 @@ pub(crate) enum OwnedDeviceActor {
         signing_secret_key: Zeroizing<Vec<u8>>,
         encapsulation_secret_key: Zeroizing<Vec<u8>>,
     },
+    EnrolledDevice,
 }
 
 impl OwnedDeviceActor {
-    pub(crate) fn borrow(&self) -> DeviceMutationActor<'_> {
+    pub(crate) fn borrow(&self) -> Option<DeviceMutationActor<'_>> {
         match self {
-            Self::Root(root) => DeviceMutationActor::Root(root),
+            Self::Root(root) => Some(DeviceMutationActor::Root(root)),
             Self::Device {
                 device_id,
                 signing_secret_key,
                 encapsulation_secret_key,
-            } => DeviceMutationActor::Device {
+            } => Some(DeviceMutationActor::Device {
                 device_id,
                 signing_secret_key,
                 encapsulation_secret_key,
-            },
+            }),
+            Self::EnrolledDevice => None,
         }
     }
 }
@@ -71,8 +74,12 @@ pub(crate) enum AuthWorkflowSpec {
     CancelDevicePairing {
         pairing_id: String,
     },
+    ExportPairingSession {
+        pairing_id: String,
+    },
     FinishDevicePairing {
         pairing_id: String,
+        handoff: Option<Box<InitiatorPairingSession>>,
         two_factor: Option<OwnedTwoFactorInput>,
         two_factor_device_token: Option<Zeroizing<String>>,
         install_session: Option<bool>,
@@ -114,6 +121,7 @@ pub(crate) enum AuthWorkflowSpec {
         root_signing_public_key: Vec<u8>,
         root_recovery_public_key: Vec<u8>,
         self_pin_root: bool,
+        use_cached_enrollment: bool,
     },
     EnrollDevice {
         user_id: String,
@@ -125,7 +133,7 @@ pub(crate) enum AuthWorkflowSpec {
         user_id: String,
         root_signing_public_key: Vec<u8>,
         root_recovery_public_key: Vec<u8>,
-        unwrap_secret_key: Zeroizing<Vec<u8>>,
+        unwrap_secret_key: Option<Zeroizing<Vec<u8>>>,
         current_device_id: Option<String>,
     },
     /// `renameDevice` (a label) or `updateDeviceDescriptor`.
@@ -183,6 +191,7 @@ impl AuthWorkflowSpec {
             Self::StartDevicePairing { .. }
                 | Self::PollDevicePairingStatus { .. }
                 | Self::CancelDevicePairing { .. }
+                | Self::ExportPairingSession { .. }
                 | Self::FinishDevicePairing { .. }
                 | Self::InspectDevicePairing { .. }
                 | Self::ApproveDevicePairing { .. }
@@ -196,6 +205,7 @@ impl AuthWorkflowSpec {
             Self::StartDevicePairing { .. } => "startDevicePairing",
             Self::PollDevicePairingStatus { .. } => "pollDevicePairingStatus",
             Self::CancelDevicePairing { .. } => "cancelDevicePairing",
+            Self::ExportPairingSession { .. } => "exportPairingSession",
             Self::FinishDevicePairing { .. } => "finishDevicePairing",
             Self::InspectDevicePairing { .. } => "inspectDevicePairing",
             Self::ApproveDevicePairing { .. } => "approveDevicePairing",
@@ -232,6 +242,7 @@ impl AuthWorkflowSpec {
                 | Self::StartDevicePairing { .. }
                 | Self::PollDevicePairingStatus { .. }
                 | Self::CancelDevicePairing { .. }
+                | Self::ExportPairingSession { .. }
                 | Self::FinishDevicePairing { .. }
                 | Self::RecoverWithSeedPhrase { .. }
         )
@@ -283,7 +294,7 @@ pub(crate) fn parse_device_actor(
 ) -> Result<OwnedDeviceActor, (&'static str, String)> {
     let actor = params
         .get("actor")
-        .ok_or_else(|| ("invalid_params", "missing 'actor' object".to_owned()))?;
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'actor' object"))?;
     match req_str(actor, "kind")? {
         "root" => Ok(OwnedDeviceActor::Root(parse_root_keys(actor)?)),
         "device" => Ok(OwnedDeviceActor::Device {
@@ -291,6 +302,7 @@ pub(crate) fn parse_device_actor(
             signing_secret_key: req_b64_secret(actor, "signingSecretKeyBase64")?,
             encapsulation_secret_key: req_b64_secret(actor, "encapsulationSecretKeyBase64")?,
         }),
+        "enrolledDevice" => Ok(OwnedDeviceActor::EnrolledDevice),
         other => Err(("invalid_params", format!("unknown actor kind '{other}'"))),
     }
 }
@@ -320,7 +332,7 @@ fn parse_two_factor_method(params: &Value) -> Result<TwoFactorMethod, (&'static 
     }
 }
 
-fn parse_system_containers(
+pub(crate) fn parse_system_containers(
     params: &Value,
 ) -> Result<Vec<ProvisionedSystemContainerSpec>, (&'static str, String)> {
     let Some(raw) = params.get("systemContainers") else {
@@ -357,6 +369,7 @@ pub(crate) fn parse_auth_workflow_spec(
         op @ ("startDevicePairing"
         | "pollDevicePairingStatus"
         | "cancelDevicePairing"
+        | "exportPairingSession"
         | "finishDevicePairing"
         | "inspectDevicePairing"
         | "approveDevicePairing") => {
@@ -382,6 +395,7 @@ pub(crate) fn parse_auth_workflow_spec(
             root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
             self_pin_root: opt_bool(params, "selfPinRoot", false)?,
+            use_cached_enrollment: opt_bool(params, "useCachedEnrollment", false)?,
         }),
         "enrollDevice" => Ok(AuthWorkflowSpec::EnrollDevice {
             user_id: req_str(params, "userId")?.to_owned(),
@@ -393,7 +407,11 @@ pub(crate) fn parse_auth_workflow_spec(
             user_id: req_str(params, "userId")?.to_owned(),
             root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            unwrap_secret_key: req_b64_secret(params, "unwrapSecretKeyBase64")?,
+            unwrap_secret_key: params
+                .get("unwrapSecretKeyBase64")
+                .filter(|v| !v.is_null())
+                .map(|_| req_b64_secret(params, "unwrapSecretKeyBase64"))
+                .transpose()?,
             current_device_id: opt_str(params, "currentDeviceId")?.map(str::to_owned),
         }),
         "renameDevice" => parse_device_field_update(
@@ -403,7 +421,10 @@ pub(crate) fn parse_auth_workflow_spec(
         "updateDeviceDescriptor" => {
             // Present and null clears; absent is refused, so a dropped field never clears.
             if params.get("descriptor").is_none() {
-                return Err(("invalid_params", "missing 'descriptor'".to_owned()));
+                return Err(crate::cmd_errors::err_msg(
+                    "invalid_params",
+                    "missing 'descriptor'",
+                ));
             }
             parse_device_field_update(
                 params,

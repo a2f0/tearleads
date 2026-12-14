@@ -11,6 +11,7 @@ import {
   decodeNotices,
   decodeOrgReadModel,
   decodeOrgSyncPauses,
+  decodeRecordedIncident,
 } from "./engineCommandDecoders";
 import type {
   EngineContainerTombstoneResult,
@@ -258,6 +259,7 @@ function createAsyncProjectionAndOrgMethods(
   | "listSecurityIncidents"
   | "migrateSchema"
   | "queryCalendar"
+  | "recordSecurityIncident"
   | "searchDocuments"
   | "setOrgSyncPause"
   | "version"
@@ -328,6 +330,11 @@ function createAsyncProjectionAndOrgMethods(
     async queryCalendar(startDate, endDate) {
       return decodeCalendarItems(
         await callJson("queryCalendar", { endDate, startDate }),
+      );
+    },
+    async recordSecurityIncident(input) {
+      return decodeRecordedIncident(
+        await callJson("recordSecurityIncident", { ...input }),
       );
     },
     async searchDocuments(query, limit) {

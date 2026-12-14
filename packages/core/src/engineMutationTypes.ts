@@ -101,6 +101,19 @@ export type EnginePurgeContainerResult =
       readonly syncStatus: EngineWasmSyncStatus;
     };
 
+export type EnginePurgeDocumentResult =
+  | {
+      readonly mode: "local";
+      readonly deleted: boolean;
+      readonly documentId: string;
+      readonly purgedAt: string;
+      readonly reclaimedBlobStorageKeys: ReadonlyArray<string>;
+    }
+  | {
+      readonly mode: "remote";
+      readonly syncStatus: EngineWasmSyncStatus;
+    };
+
 export interface EngineRelinkDocumentInput {
   readonly localId?: string;
   readonly documentId?: string;
@@ -270,6 +283,10 @@ export interface EngineMutationMethods {
   ): EngineDeleteContainerResult;
   purgeContainer(containerId: string): EnginePurgeContainerResult;
   emptyTrash(trashContainerId: string): EnginePurgeContainerResult;
+  purgeDocument(
+    localId: string,
+    documentId?: string,
+  ): EnginePurgeDocumentResult;
   relinkDocument(params: EngineRelinkDocumentInput): EngineRelinkDocumentResult;
   restoreDocumentContent(
     params: EngineRestoreDocumentContentInput,

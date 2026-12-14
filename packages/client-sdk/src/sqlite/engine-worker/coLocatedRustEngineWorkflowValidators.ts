@@ -13,6 +13,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listRecoveryFolders",
   "discardRecoveryFolder",
   "listPendingDownloads",
+  "listBlobInfo",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
   "getPolicyJournalStatus",
@@ -23,6 +24,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "remoteOrgWorkflow",
   "remoteRootAdmin",
   "takeRemoteWorkflowResult",
+  "unwrapContainerKeks",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -67,6 +69,7 @@ const SECRET_CONTAINER_OPS = new Set<string>([
 const SECRET_AUTH_OPS = new Set<string>([
   "login",
   "startDevicePairing",
+  "exportPairingSession",
   "finishDevicePairing",
   "recoverWithSeedPhrase",
   "twoFactorSetup",
@@ -110,6 +113,7 @@ const REMOTE_CONTAINER_OPS = new Set([
   "move",
   "rekey",
   "revoke",
+  "verifyDocumentHistory",
 ]);
 const REMOTE_AUTH_OPS = new Set([
   "login",
@@ -117,6 +121,7 @@ const REMOTE_AUTH_OPS = new Set([
   "startDevicePairing",
   "pollDevicePairingStatus",
   "cancelDevicePairing",
+  "exportPairingSession",
   "finishDevicePairing",
   "inspectDevicePairing",
   "approveDevicePairing",
@@ -144,6 +149,7 @@ const REMOTE_ORG_OPS = new Set([
   "billing",
   "policyJournalRecover",
   "createOrganization",
+  "provisionOrganization",
   "leaveOrganization",
   "listUserOrganizations",
   "createGroup",
@@ -156,6 +162,7 @@ const REMOTE_ORG_OPS = new Set([
   "setRosterTwoFactorRequired",
   "loadPolicyHistory",
   "importVerifiedUser",
+  "rewrapPrincipalMemberEnvelopes",
 ]);
 const REMOTE_ROOT_OPS = new Set([
   "listIdentities",
@@ -284,6 +291,31 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   ],
   ["listPendingDownloads", () => true],
   [
+    "listBlobInfo",
+    (obj) => {
+      const input = prop(obj, "input");
+      if (input === undefined) return true;
+      if (!isPlainRecord(input)) return false;
+      const query = prop(input, "query");
+      const sort = prop(input, "sort");
+      const validQuery = query === undefined || typeof query === "string";
+      const validSort =
+        sort === undefined ||
+        (isPlainRecord(sort) &&
+          (prop(sort, "direction") === "asc" ||
+            prop(sort, "direction") === "desc") &&
+          (prop(sort, "key") === "byteLength" ||
+            prop(sort, "key") === "mimeType" ||
+            prop(sort, "key") === "updated"));
+      return (
+        validQuery &&
+        validSort &&
+        isOptNonNegInt(prop(input, "limit")) &&
+        isOptNonNegInt(prop(input, "offset"))
+      );
+    },
+  ],
+  [
     "inspectDocumentBlame",
     (obj) => {
       const params = prop(obj, "params");
@@ -330,6 +362,13 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(params, "expectedRecordId")) &&
         typeof prop(params, "acknowledgeUnknownOutcome") === "boolean"
       );
+    },
+  ],
+  [
+    "unwrapContainerKeks",
+    (obj) => {
+      const params = prop(obj, "params");
+      return isPlainRecord(params) && isPlainRecord(prop(params, "projection"));
     },
   ],
   [

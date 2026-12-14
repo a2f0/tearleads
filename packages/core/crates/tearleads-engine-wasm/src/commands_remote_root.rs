@@ -109,6 +109,7 @@ impl RootAdminSpec {
     }
 }
 
+#[inline(never)]
 fn parse_orgs_query(params: &Value) -> Result<RootOrganizationsQuery, (&'static str, String)> {
     Ok(RootOrganizationsQuery {
         cursor: opt_str(params, "cursor")?.map(str::to_owned),
@@ -117,6 +118,7 @@ fn parse_orgs_query(params: &Value) -> Result<RootOrganizationsQuery, (&'static 
     })
 }
 
+#[inline(never)]
 fn parse_root_ops_and_audit_op(
     operation: &str,
     params: &Value,
@@ -199,7 +201,9 @@ pub(crate) fn parse_root_admin_spec(
     let is_root = params
         .get("isRoot")
         .and_then(Value::as_bool)
-        .ok_or_else(|| ("invalid_params", "'isRoot' must be a boolean".to_owned()))?;
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("invalid_params", "'isRoot' must be a boolean")
+        })?;
     let op = match req_str(params, "operation")? {
         "listIdentities" => RootAdminOp::ListIdentities(RootIdentitiesQuery {
             cursor: opt_str(params, "cursor")?.map(str::to_owned),

@@ -2,33 +2,59 @@
 //! FTS5/calendar/container index backfill command handlers for
 //! `tearleads-engine-wasm`.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
+use tearleads_client::repos::attachments::{
+    list_attachment_blob_projections, list_pending_attachments,
+};
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::{
-    ApplySessionEditRequest, DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND,
-    DocumentHistoryViewer, DocumentSessionCommitMode, DocumentSessionEdit,
-    MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions, compute_document_blame_report,
-    read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
+    ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
+    OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_doc_mutations::verify_attachment_blobs;
 use crate::commands_documents::{
     auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
 };
-use crate::commands_sessions_encode::{
-    encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
-    encode_history_stop, encode_history_view, encode_session_snapshot,
+use crate::commands_sessions_encode::encode_session_snapshot;
+pub(crate) use crate::commands_sessions_history::{
+    cmd_inspect_document_history, cmd_run_index_backfill_batch,
 };
 use crate::commands_sessions_parse::{
-    map_editing_error, parse_attribution_segments, parse_commit_mode,
-    parse_session_edit_with_attachments, parse_string_map,
+    map_editing_error, parse_commit_mode, parse_session_edit_with_attachments, parse_string_map,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+
+fn load_attachment_storage_keys<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    has_attachments: bool,
+) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    if !has_attachments {
+        return map;
+    }
+    if let Ok(projections) = list_attachment_blob_projections(storage, local_id) {
+        for proj in projections {
+            if proj.detached_at.is_none() {
+                let _ = map.insert(proj.slot_id, proj.storage_key);
+            }
+        }
+    }
+    if let Ok(pending) = list_pending_attachments(storage, local_id) {
+        for row in pending {
+            let _ = map.insert(row.slot_id, row.storage_key);
+        }
+    }
+    map
+}
 
 pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
     host: &H,
@@ -54,8 +80,8 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let existing = get_document(&mut storage, app_kind, local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let existing =
+        get_document(&mut storage, app_kind, local_id).map_err(crate::cmd_errors::repo_err)?;
     let existed_before = existing.is_some();
     let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
@@ -64,7 +90,18 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
     app_kind.clone_into(&mut options.app_kind);
     options.document_id = opt_str(params, "documentId")?.map(str::to_owned);
     options.container_id = opt_str(params, "containerId")?.map(str::to_owned);
-    options.organization_id = opt_str(params, "organizationId")?.map(str::to_owned);
+    let container_org_id = options
+        .container_id
+        .as_deref()
+        .and_then(|cid| {
+            tearleads_client::repos::containers::get_container(&mut storage, cid)
+                .ok()
+                .flatten()
+        })
+        .map(|c| c.organization_id)
+        .filter(|org| !org.is_empty());
+    options.organization_id =
+        container_org_id.or(opt_str(params, "organizationId")?.map(str::to_owned));
     if let Some(kind) = opt_str(params, "documentKind")? {
         kind.clone_into(&mut options.document_kind);
     }
@@ -85,7 +122,24 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
         .editing_sessions
         .open_session(&mut storage, &mut rng, &options)
         .map_err(|err| map_editing_error(&err))?;
-    let mut encoded = encode_session_snapshot(&snapshot);
+    if !options.defer_initial_update && snapshot.queued_update_id.is_some() {
+        let live_slot_ids: Vec<String> = snapshot
+            .attachments
+            .iter()
+            .map(|a| a.slot_id.clone())
+            .collect();
+        auto_enqueue_document_sync(
+            state,
+            &mut storage,
+            local_id,
+            snapshot.document_id.as_deref(),
+            &live_slot_ids,
+            false,
+        );
+    }
+    let storage_keys =
+        load_attachment_storage_keys(&mut storage, local_id, !snapshot.attachments.is_empty());
+    let mut encoded = encode_session_snapshot(&snapshot, &storage_keys);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("created".to_owned(), Value::Bool(!existed_before));
     }
@@ -160,7 +214,9 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             edit_att,
         );
     }
-    let mut encoded = encode_session_snapshot(&snap);
+    let storage_keys =
+        load_attachment_storage_keys(&mut storage, local_id, !snap.attachments.is_empty());
+    let mut encoded = encode_session_snapshot(&snap, &storage_keys);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("persisted".to_owned(), Value::Bool(persisted));
     }
@@ -242,7 +298,9 @@ fn apply_session_action<H: EngineHostCallbacks>(
             );
         }
     }
-    let mut encoded = encode_session_snapshot(&snap);
+    let storage_keys =
+        load_attachment_storage_keys(storage, local_id, !snap.attachments.is_empty());
+    let mut encoded = encode_session_snapshot(&snap, &storage_keys);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("persisted".to_owned(), Value::Bool(persisted));
     }
@@ -298,114 +356,6 @@ pub(crate) fn cmd_close_document_session(
         "closed": closed,
         "discardedUnsavedEdits": had_unsaved,
     }))
-}
-
-pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
-    let include_diff = opt_bool(params, "includeDiff", true)?;
-    let include_founding = opt_bool(params, "includeFoundingUpdate", false)?;
-    let segments = parse_attribution_segments(params)?;
-    let include_blame = opt_bool(params, "includeBlame", segments.is_some())?;
-    let stop_index = match params.get("stopIndex") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let n = raw.as_i64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-            Some(isize::try_from(n).map_err(|_| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' out of range".to_owned(),
-                )
-            })?)
-        }
-    };
-
-    let mut storage = HostStoragePort::new(host);
-    let Some(mut viewer) =
-        DocumentHistoryViewer::open_from_storage(&mut storage, app_kind, local_id)
-            .map_err(|err| map_editing_error(&err))?
-    else {
-        return Err((
-            "not_found",
-            format!("no persisted history found for document '{local_id}'"),
-        ));
-    };
-    let stop_count = viewer.stops().len();
-    let stops: Vec<Value> = viewer.stops().iter().map(encode_history_stop).collect();
-
-    let (view, diff) = if let Some(idx) = stop_index {
-        let v = viewer.view_at(idx).map_err(|err| map_editing_error(&err))?;
-        let d = if include_diff && idx >= 0 {
-            let u = usize::try_from(idx).unwrap_or(0);
-            Some(viewer.diff_at(u).map_err(|err| map_editing_error(&err))?)
-        } else {
-            None
-        };
-        (
-            Some(encode_history_view(&v)),
-            d.as_ref().map(encode_history_change),
-        )
-    } else {
-        (None, None)
-    };
-
-    let latest_index = isize::try_from(stop_count).unwrap_or(0) - 1;
-    let target_index = stop_index.unwrap_or(latest_index);
-    let founding_update = if include_founding {
-        read_local_founding_update_from_storage(&mut storage, app_kind, local_id)
-            .map_err(|err| map_editing_error(&err))?
-            .as_ref()
-            .map(encode_founding_update)
-    } else {
-        None
-    };
-
-    let blame = if include_blame {
-        let doc = viewer
-            .checkout_at(target_index)
-            .map_err(|err| map_editing_error(&err))?;
-        let segs = segments.as_deref().unwrap_or(&[]);
-        let report = compute_document_blame_report(doc, segs, MAX_BLAME_CHARACTER_COUNT)
-            .map_err(|err| map_editing_error(&err))?;
-        Some(encode_blame_report(&report))
-    } else {
-        None
-    };
-
-    Ok(json!({
-        "localId": local_id,
-        "stopCount": stop_count,
-        "stops": stops,
-        "view": view,
-        "diff": diff,
-        "foundingUpdate": founding_update,
-        "blame": blame,
-    }))
-}
-
-pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let read_only = opt_bool(params, "readOnly", false)?;
-    let after_cursor = opt_str(params, "afterDocumentLocalId")?;
-    let batch_limit = if read_only {
-        0
-    } else {
-        opt_limit(params, "batchLimit", DEFAULT_BACKFILL_BATCH_LIMIT, 500)?
-    };
-    let mut storage = HostStoragePort::new(host);
-    let result = run_index_backfill_batch_with_cursor(&mut storage, batch_limit, after_cursor)
-        .map_err(|err| map_editing_error(&err))?;
-    Ok(encode_backfill_result(&result))
 }
 
 pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {

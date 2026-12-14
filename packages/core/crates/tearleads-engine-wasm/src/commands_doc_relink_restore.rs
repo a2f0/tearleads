@@ -72,24 +72,24 @@ fn parse_restore_attachments(
             }
             Ok(Some(list))
         }
-        Some(_) => Err((
+        Some(_) => Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'content.attachments' must be an array".to_owned(),
+            "'content.attachments' must be an array",
         )),
     }
 }
 
 fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'static str, String)> {
     let Some(obj) = raw.as_object() else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'content' must be a JSON object".to_owned(),
+            "'content' must be a JSON object",
         ));
     };
     let Some(text) = obj.get("text").and_then(Value::as_str).map(str::to_owned) else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'content.text' must be a string".to_owned(),
+            "'content.text' must be a string",
         ));
     };
     let mut structured_fields = BTreeMap::new();
@@ -97,9 +97,9 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
         && !fields_raw.is_null()
     {
         let Some(fmap) = fields_raw.as_object() else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "'content.structuredFields' must be an object".to_owned(),
+                "'content.structuredFields' must be an object",
             ));
         };
         for (k, v) in fmap {
@@ -117,9 +117,9 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
         && !rows_raw.is_null()
     {
         let Some(arr) = rows_raw.as_array() else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "'content.rows' must be an array".to_owned(),
+                "'content.rows' must be an array",
             ));
         };
         for entry in arr {
@@ -156,9 +156,9 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
         Some(Value::String(s)) if s.trim().is_empty() => Some(None),
         Some(Value::String(s)) => Some(Some(s.clone())),
         Some(_) => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "'content.icon' must be a string or null".to_owned(),
+                "'content.icon' must be a string or null",
             ));
         }
     };
@@ -193,7 +193,7 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
         None => match local_id {
             Some(lid) => {
                 tearleads_client::repos::documents::get_document(&mut storage, "documents", lid)
-                    .map_err(|e| ("repo_error", e.to_string()))?
+                    .map_err(crate::cmd_errors::repo_err)?
                     .and_then(|d| d.document_id)
             }
             None => None,
@@ -264,9 +264,9 @@ pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
     let has_stop = params.get("stopIndex").is_some_and(|v| !v.is_null());
     let has_content = params.get("content").is_some_and(|v| !v.is_null());
     if has_stop == has_content {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'".to_owned(),
+            "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'",
         ));
     }
     let source = if has_stop {
@@ -292,7 +292,7 @@ pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = get_document(&mut storage, DOCUMENTS_APP_KIND, local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
 

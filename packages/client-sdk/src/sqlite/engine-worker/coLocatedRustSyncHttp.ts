@@ -4,6 +4,154 @@ export const MAX_SYNC_HTTP_BODY_BYTES = 16 * 1024 * 1024;
 export const MAX_SYNC_HTTP_BLOB_BODY_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_SYNC_HTTP_TIMEOUT_MS = 30_000;
 
+export type EngineHttpMetricEvent =
+  | {
+      readonly method: string;
+      readonly phase: "start";
+      readonly requestId: number;
+      readonly url: string;
+    }
+  | {
+      readonly method: string;
+      readonly outcome: "succeeded" | "failed" | "cancelled";
+      readonly phase: "finish";
+      readonly requestId: number;
+      readonly serverTiming?: string;
+      readonly status?: number;
+      readonly url: string;
+    };
+
+export function isEngineHttpMetricEvent(
+  value: unknown,
+): value is EngineHttpMetricEvent {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const phase = Reflect.get(value, "phase");
+  const requestId = Reflect.get(value, "requestId");
+  const method = Reflect.get(value, "method");
+  const url = Reflect.get(value, "url");
+  if (
+    typeof requestId !== "number" ||
+    !Number.isFinite(requestId) ||
+    typeof method !== "string" ||
+    typeof url !== "string"
+  ) {
+    return false;
+  }
+  if (phase === "start") {
+    return true;
+  }
+  if (phase === "finish") {
+    const outcome = Reflect.get(value, "outcome");
+    const status = Reflect.get(value, "status");
+    const serverTiming = Reflect.get(value, "serverTiming");
+    return (
+      (outcome === "succeeded" ||
+        outcome === "failed" ||
+        outcome === "cancelled") &&
+      (status === undefined ||
+        (typeof status === "number" && Number.isFinite(status))) &&
+      (serverTiming === undefined || typeof serverTiming === "string")
+    );
+  }
+  return false;
+}
+
+function emitHttpMetricSafely(
+  listener: ((event: EngineHttpMetricEvent) => void) | undefined,
+  event: EngineHttpMetricEvent,
+): void {
+  if (!listener) return;
+  try {
+    listener(event);
+  } catch {
+    // Telemetry listeners must never disrupt HTTP sync delivery.
+  }
+}
+
+export type SyncHttpFetchOutcome =
+  | {
+      readonly body: Uint8Array;
+      readonly headers: EngineWasmSyncHttpHeader[];
+      readonly ok: true;
+      readonly status: number;
+    }
+  | { readonly message: string; readonly ok: false };
+
+export async function executeBoundedSyncHttpFetch(input: {
+  readonly clearTimeoutImpl: (id: ReturnType<typeof setTimeout>) => void;
+  readonly controller: AbortController;
+  readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+  readonly httpTimeoutMs: number;
+  readonly init: RequestInit;
+  readonly maxBodyBytes: number;
+  readonly onHttpMetric: ((event: EngineHttpMetricEvent) => void) | undefined;
+  readonly requestId: number;
+  readonly setTimeoutImpl: (
+    callback: () => void,
+    delayMs: number,
+  ) => ReturnType<typeof setTimeout>;
+  readonly url: string;
+}): Promise<SyncHttpFetchOutcome> {
+  const method = (input.init.method ?? "GET").toUpperCase();
+  emitHttpMetricSafely(input.onHttpMetric, {
+    method,
+    phase: "start",
+    requestId: input.requestId,
+    url: input.url,
+  });
+  let timedOut = false;
+  const timeoutHandle = input.setTimeoutImpl(() => {
+    timedOut = true;
+    input.controller.abort();
+  }, input.httpTimeoutMs);
+  let metricFinished = false;
+  const finishMetric = (
+    outcome: "succeeded" | "failed" | "cancelled",
+    response?: Response,
+  ) => {
+    if (metricFinished) return;
+    metricFinished = true;
+    const serverTiming = response?.headers.get("server-timing") ?? undefined;
+    emitHttpMetricSafely(input.onHttpMetric, {
+      method,
+      outcome,
+      phase: "finish",
+      requestId: input.requestId,
+      ...(serverTiming ? { serverTiming } : {}),
+      ...(response ? { status: response.status } : {}),
+      url: input.url,
+    });
+  };
+  try {
+    const response = await input.fetchImpl(input.url, input.init);
+    const rawBody = await readBoundedResponseBody(response, input.maxBodyBytes);
+    input.clearTimeoutImpl(timeoutHandle);
+    finishMetric(
+      response.status >= 200 && response.status < 400 ? "succeeded" : "failed",
+      response,
+    );
+    return {
+      body: rawBody,
+      headers: extractHeaders(response.headers),
+      ok: true,
+      status: response.status,
+    };
+  } catch (error: unknown) {
+    input.clearTimeoutImpl(timeoutHandle);
+    finishMetric(
+      input.controller.signal.aborted && !timedOut ? "cancelled" : "failed",
+    );
+    const message = timedOut
+      ? `HTTP request timed out after ${input.httpTimeoutMs}ms`
+      : error instanceof Error && error.message.length > 0
+        ? error.message
+        : String(error);
+    return { message, ok: false };
+  }
+}
+
 export function maxSyncHttpBodyBytesForRequest(
   method: string,
   headers: ReadonlyArray<EngineWasmSyncHttpHeader>,
@@ -19,7 +167,7 @@ export function maxSyncHttpBodyBytesForRequest(
   return wantsJson ? MAX_SYNC_HTTP_BODY_BYTES : MAX_SYNC_HTTP_BLOB_BODY_BYTES;
 }
 
-export function extractHeaders(headers: Headers): EngineWasmSyncHttpHeader[] {
+function extractHeaders(headers: Headers): EngineWasmSyncHttpHeader[] {
   const out: EngineWasmSyncHttpHeader[] = [];
   headers.forEach((value, name) => {
     out.push({ name, value });
@@ -83,7 +231,7 @@ async function readStreamBounded(
   return combined;
 }
 
-export async function readBoundedResponseBody(
+async function readBoundedResponseBody(
   response: Response,
   maxBytes: number,
 ): Promise<Uint8Array> {

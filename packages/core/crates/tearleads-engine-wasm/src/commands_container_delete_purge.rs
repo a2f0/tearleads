@@ -5,13 +5,15 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
-    purge_container_tree_local, purge_container_tree_remote, purge_requires_remote_sync,
+    purge_container_tree_local, purge_container_tree_remote, purge_local_document_rows,
+    purge_requires_remote_sync,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
@@ -48,6 +50,10 @@ pub(crate) enum ContainerDeletePurgeSpec {
     EmptyTrash {
         trash_container_id: String,
     },
+    PurgeDocument {
+        local_id: String,
+        document_id: String,
+    },
 }
 
 impl ContainerDeletePurgeSpec {
@@ -56,8 +62,20 @@ impl ContainerDeletePurgeSpec {
             Self::Delete { .. } => "deleteContainer",
             Self::Purge { .. } => "purgeContainer",
             Self::EmptyTrash { .. } => "emptyTrash",
+            Self::PurgeDocument { .. } => "purgeDocument",
         }
     }
+}
+
+fn require_executor<'a>(
+    executor: Option<&'a mut DefaultSyncLaneExecutor>,
+    op: &str,
+) -> Result<&'a mut DefaultSyncLaneExecutor, SyncError> {
+    executor.ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "{op} requires installed sync credentials (call syncInstallCredentials)"
+        ))
+    })
 }
 
 /// Executes a tape-driven remote `deleteContainer`, `purgeContainer`, or `emptyTrash`.
@@ -92,13 +110,12 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 PURGE_INVALIDATION_SLICES.to_vec(),
             ))
         }
-        ContainerDeletePurgeSpec::Purge { container_id } => {
-            let exec = executor.ok_or_else(|| {
-                SyncError::Protocol(
-                    "purgeContainer requires installed sync credentials (call syncInstallCredentials)"
-                        .to_owned(),
-                )
-            })?;
+        ContainerDeletePurgeSpec::Purge { container_id }
+        | ContainerDeletePurgeSpec::EmptyTrash {
+            trash_container_id: container_id,
+        } => {
+            let keep_root = matches!(spec, ContainerDeletePurgeSpec::EmptyTrash { .. });
+            let exec = require_executor(executor, spec.operation_name())?;
             let out = purge_container_tree_remote(
                 exec,
                 storage,
@@ -107,7 +124,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 rng,
                 held,
                 container_id,
-                false,
+                keep_root,
                 now_iso,
             )?;
             Ok((
@@ -121,31 +138,29 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 PURGE_INVALIDATION_SLICES.to_vec(),
             ))
         }
-        ContainerDeletePurgeSpec::EmptyTrash { trash_container_id } => {
-            let exec = executor.ok_or_else(|| {
-                SyncError::Protocol(
-                    "emptyTrash requires installed sync credentials (call syncInstallCredentials)"
-                        .to_owned(),
-                )
-            })?;
-            let out = purge_container_tree_remote(
-                exec,
+        ContainerDeletePurgeSpec::PurgeDocument {
+            local_id,
+            document_id,
+        } => {
+            let exec = require_executor(executor, spec.operation_name())?;
+            let committed = exec.purge_document(
                 storage,
                 client,
-                &PureRustBulkCrypto,
                 rng,
                 held,
-                trash_container_id,
-                true,
+                "documents",
+                document_id,
                 now_iso,
             )?;
+            let evicted = tearleads_core::canonical::collect_btree_set([document_id.clone()]);
+            exec.evict_document_projections(&evicted);
+            purge_local_document_rows(storage, local_id)?;
             Ok((
                 json!({
                     "mode": "remote",
-                    "rootContainerId": out.root_container_id,
-                    "purgedDocumentCount": out.purged_document_count,
-                    "unlinkedDocumentCount": out.unlinked_document_count,
-                    "deletedContainerIds": out.deleted_container_ids,
+                    "documentId": document_id,
+                    "purgedAt": committed.purge_checkpoint.updated_at,
+                    "reclaimedBlobStorageKeys": committed.reclaimed_blob_storage_keys,
                 }),
                 PURGE_INVALIDATION_SLICES.to_vec(),
             ))
@@ -177,7 +192,51 @@ pub(crate) fn on_remote_container_delete_purge_committed(
     if !ids.is_empty() {
         rt.engine.drop_container_lanes(&ids);
     }
+    if let Some(did) = payload.get("documentId").and_then(Value::as_str)
+        && !did.is_empty()
+    {
+        rt.pending_document_syncs
+            .retain(|_, (_, doc_id)| doc_id != did);
+        rt.pending_attachment_syncs
+            .retain(|_, (_, doc_id)| doc_id != did);
+    }
     rt.primary_doc_cache_dirty = true;
+}
+
+fn start_delete_purge_tape<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    spec: ContainerDeletePurgeSpec,
+    require_creds: bool,
+    label: &str,
+    now_ms: u64,
+) -> Result<Value, (&'static str, String)> {
+    let rt = state.sync.as_mut().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            format!("remote {label} requires an initialized authenticated sync runtime"),
+        )
+    })?;
+    if require_creds && rt.executor.is_none() {
+        return Err((
+            "sync_credentials_missing",
+            format!(
+                "remote {label} requires installed sync credentials (call syncInstallCredentials)"
+            ),
+        ));
+    }
+    let status = rt.start_remote_tape(
+        host,
+        RemoteTapeSpec::ContainerDeletePurge(Box::new(spec)),
+        true,
+        now_ms,
+        format_epoch_ms_iso(now_ms),
+        None,
+    )?;
+    if rt.take_primary_doc_cache_dirty() {
+        state.primary_doc_cache.clear();
+    }
+    Ok(json!({ "mode": "remote", "syncStatus": status }))
 }
 
 #[inline(never)]
@@ -191,7 +250,7 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
     let container = {
         let mut storage = HostStoragePort::new(host);
         get_container(&mut storage, container_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_err(crate::cmd_errors::repo_err)?
             .ok_or_else(|| ("not_found", format!("container '{container_id}' not found")))?
     };
     if container.server_created_at.is_none() {
@@ -231,28 +290,17 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?;
     }
     let now_ms = host.now_ms();
-    let now_iso = format_epoch_ms_iso(now_ms);
-    let rt = state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "remote deleteContainer requires an initialized authenticated sync runtime".to_owned(),
-        )
-    })?;
-    let status = rt.start_remote_tape(
+    start_delete_purge_tape(
         host,
-        RemoteTapeSpec::ContainerDeletePurge(Box::new(ContainerDeletePurgeSpec::Delete {
+        state,
+        ContainerDeletePurgeSpec::Delete {
             container_id: container_id.to_owned(),
             required_ancestor_id,
-        })),
-        true,
+        },
+        false,
+        "deleteContainer",
         now_ms,
-        now_iso,
-        None,
-    )?;
-    if rt.take_primary_doc_cache_dirty() {
-        state.primary_doc_cache.clear();
-    }
-    Ok(json!({ "mode": "remote", "syncStatus": status }))
+    )
 }
 
 #[inline(never)]
@@ -321,7 +369,9 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?;
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
-            let ids: BTreeSet<String> = out.deleted_container_ids.iter().cloned().collect();
+            let ids = tearleads_core::canonical::collect_btree_set(
+                out.deleted_container_ids.iter().cloned(),
+            );
             rt.engine.drop_container_lanes(&ids);
         }
         return Ok(json!({
@@ -333,20 +383,6 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
         }));
     }
     let now_ms = host.now_ms();
-    let now_iso = format_epoch_ms_iso(now_ms);
-    let rt = state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "remote purge/emptyTrash requires an initialized authenticated sync runtime".to_owned(),
-        )
-    })?;
-    if rt.executor.is_none() {
-        return Err((
-            "sync_credentials_missing",
-            "remote purge/emptyTrash requires installed sync credentials (call syncInstallCredentials)"
-                .to_owned(),
-        ));
-    }
     let spec = if keep_root {
         ContainerDeletePurgeSpec::EmptyTrash {
             trash_container_id: root_id.to_owned(),
@@ -356,16 +392,66 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             container_id: root_id.to_owned(),
         }
     };
-    let status = rt.start_remote_tape(
-        host,
-        RemoteTapeSpec::ContainerDeletePurge(Box::new(spec)),
-        true,
-        now_ms,
-        now_iso,
-        None,
-    )?;
-    if rt.take_primary_doc_cache_dirty() {
-        state.primary_doc_cache.clear();
+    start_delete_purge_tape(host, state, spec, true, "purge/emptyTrash", now_ms)
+}
+
+#[inline(never)]
+pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let requested_doc_id = opt_str(params, "documentId")?;
+    let now_ms = host.now_ms();
+    let existing = {
+        let mut storage = HostStoragePort::new(host);
+        get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
+    };
+    if let (Some(stored_did), Some(req_did)) = (
+        existing.as_ref().and_then(|d| d.document_id.as_deref()),
+        requested_doc_id,
+    ) && stored_did != req_did
+    {
+        return Err((
+            "invalid_input",
+            format!(
+                "documentId '{req_did}' does not match stored documentId '{stored_did}' for '{local_id}'"
+            ),
+        ));
     }
-    Ok(json!({ "mode": "remote", "syncStatus": status }))
+    let effective_doc_id = existing
+        .as_ref()
+        .and_then(|d| d.document_id.as_deref())
+        .or(requested_doc_id)
+        .map(str::to_owned);
+    let Some(server_doc_id) = effective_doc_id else {
+        let deleted = if existing.is_some() {
+            let mut storage = HostStoragePort::new(host);
+            purge_local_document_rows(&mut storage, local_id)
+                .map_err(crate::cmd_errors::repo_err)?;
+            state.primary_doc_cache.clear();
+            true
+        } else {
+            false
+        };
+        return Ok(json!({
+            "mode": "local",
+            "deleted": deleted,
+            "documentId": local_id,
+            "purgedAt": format_epoch_ms_iso(now_ms),
+            "reclaimedBlobStorageKeys": [],
+        }));
+    };
+    start_delete_purge_tape(
+        host,
+        state,
+        ContainerDeletePurgeSpec::PurgeDocument {
+            local_id: local_id.to_owned(),
+            document_id: server_doc_id,
+        },
+        true,
+        "purgeDocument",
+        now_ms,
+    )
 }

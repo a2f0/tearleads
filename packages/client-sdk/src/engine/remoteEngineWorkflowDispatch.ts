@@ -191,6 +191,11 @@ async function dispatchAsyncProjectionAndRemoteCommand(
         items: await engine.listPendingDownloads(),
         kind: "pendingDownloads",
       };
+    case "listBlobInfo":
+      return {
+        kind: "blobInfoList",
+        result: await engine.listBlobInfo(command.input),
+      };
     case "inspectDocumentBlame":
       return {
         kind: "documentBlame",
@@ -220,6 +225,12 @@ async function dispatchAsyncProjectionAndRemoteCommand(
         discarded: (await engine.discardUnreadablePolicyJournal(command.params))
           .discarded,
         kind: "policyJournalDiscarded",
+      };
+    case "unwrapContainerKeks":
+      return {
+        keysByEpochId: (await engine.unwrapContainerKeks(command.params))
+          .keysByEpochId,
+        kind: "containerKeksUnwrapped",
       };
   }
 }

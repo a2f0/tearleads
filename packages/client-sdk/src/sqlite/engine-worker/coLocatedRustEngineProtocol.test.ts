@@ -95,6 +95,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       { containerId: "c1", id: 205, method: "syncNow" },
       { id: 21, method: "syncStatus" },
       { id: 22, method: "syncLogout" },
+      { id: 225, method: "syncSetOnline", online: false },
       { id: 23, method: "deleteBlob", storageKey: "blob-1" },
     ];
     for (const sample of validSamples) {

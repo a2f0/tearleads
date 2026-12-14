@@ -13,8 +13,14 @@ export interface DirtySliceSaveHints {
   readonly contactChanged?: boolean | undefined;
   readonly calendarItemCount?: number | undefined;
   readonly calendarChanged?: boolean | undefined;
-  /** For `openDocumentSession` / `bootstrapLocalRootContainer`: `true` iff a new row was persisted. */
+  /** For `openDocumentSession` / `bootstrapLocalRootContainer` / `ensureSystemContainer`: `true` iff a new row was persisted. */
   readonly created?: boolean | undefined;
+  /** For `ensureSystemContainer`: `true` iff a local-only folder was promoted. */
+  readonly promoted?: boolean | undefined;
+  /** For `ensureSystemContainer`: `true` iff a container-create intent was enqueued. */
+  readonly intentEnqueued?: boolean | undefined;
+  /** For `ensureSystemContainer`: `true` iff folder metadata was updated. */
+  readonly metadataUpdated?: boolean | undefined;
   /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
   readonly persisted?: boolean | undefined;
   /** For `runIndexBackfillBatch`: explicit override, or derived from processed/pruned counts. */
@@ -123,11 +129,11 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "documents",
   ],
   emptyTrash: CONTAINER_PURGE_SLICES,
-  ensureSystemContainer: CONTAINER_MUTATION_SLICES,
   finishBackupRestore: ALL_SLICE_AND_LEGACY_KEYS,
   migrateSchema: ALL_SLICE_AND_LEGACY_KEYS,
   moveContainer: CONTAINER_MUTATION_SLICES,
   purgeContainer: CONTAINER_PURGE_SLICES,
+  purgeDocument: CONTAINER_PURGE_SLICES,
   recordBlobThumbnail: ["explorer", "document-session"],
   recordContainerTombstone: [
     "explorer",
@@ -180,6 +186,8 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   syncRefreshRootLane: SYNC_RUNTIME_SLICES,
   syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
   syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
+  syncSetOnline: SYNC_RUNTIME_SLICES,
+  recordSecurityIncident: ["system-monitor"],
   syncSetSession: SYNC_RUNTIME_SLICES,
   syncStart: SYNC_RUNTIME_SLICES,
   upsertContainer: [
@@ -191,6 +199,17 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   ],
   writeBlob: ["blobs"],
 };
+
+function dirtySlicesForEnsureSystemContainer(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  const mutated =
+    saveHints?.created === true ||
+    saveHints?.promoted === true ||
+    saveHints?.intentEnqueued === true ||
+    saveHints?.metadataUpdated === true;
+  return mutated ? CONTAINER_MUTATION_SLICES : [];
+}
 
 function dirtySlicesForBackfill(
   saveHints?: DirtySliceSaveHints,
@@ -284,6 +303,8 @@ export function dirtyEngineSlicesForMethod(
       return saveHints?.persisted === false
         ? ["document-session"]
         : dirtySlicesForSaveDocument(saveHints);
+    case "ensureSystemContainer":
+      return dirtySlicesForEnsureSystemContainer(saveHints);
     case "runIndexBackfillBatch":
       return dirtySlicesForBackfill(saveHints);
     default:

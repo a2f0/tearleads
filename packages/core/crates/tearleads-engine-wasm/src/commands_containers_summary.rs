@@ -2,12 +2,13 @@
 //! ID-scoped chunked SQL queries, strict error propagation, and fingerprint-keyed
 //! caching of container-metadata Loro reads.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
@@ -75,9 +76,10 @@ struct ContainerMetaRow {
 
 struct ContainerBatchMeta {
     blocked_ids: BTreeSet<String>,
-    pending_ids: BTreeSet<String>,
-    tail_stats: BTreeMap<String, (u64, String)>,
-    meta_rows: BTreeMap<String, ContainerMetaRow>,
+    pending_intent_ids: BTreeSet<String>,
+    pending_meta_ids: BTreeSet<String>,
+    tail_stats: StringMap<(u64, String)>,
+    meta_rows: StringMap<ContainerMetaRow>,
 }
 
 #[inline(never)]
@@ -86,9 +88,10 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
     ids: &[String],
 ) -> Result<ContainerBatchMeta, (&'static str, String)> {
     let mut blocked_ids = BTreeSet::new();
-    let mut pending_ids = BTreeSet::new();
-    let mut tail_stats: BTreeMap<String, (u64, String)> = BTreeMap::new();
-    let mut meta_rows: BTreeMap<String, ContainerMetaRow> = BTreeMap::new();
+    let mut pending_intent_ids = BTreeSet::new();
+    let mut pending_meta_ids = BTreeSet::new();
+    let mut tail_stats: StringMap<(u64, String)> = StringMap::new();
+    let mut meta_rows: StringMap<ContainerMetaRow> = StringMap::new();
 
     for chunk in ids.chunks(200) {
         let ph = sql_placeholders(chunk.len());
@@ -103,7 +106,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
                 ),
                 bindings: bindings.clone(),
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &intents_res.rows {
             if let (Some(sid), Some(st)) = (sql_str(row, "subject_id"), sql_str(row, "sync_status"))
             {
@@ -112,7 +115,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
                         blocked_ids.insert(sid);
                     }
                     "pending" => {
-                        pending_ids.insert(sid);
+                        pending_intent_ids.insert(sid);
                     }
                     _ => {}
                 }
@@ -133,11 +136,11 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
                 ),
                 bindings: bindings.clone(),
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &updates_res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
                 if sql_u64(row, "queued_cnt") > 0 {
-                    pending_ids.insert(lid.clone());
+                    pending_meta_ids.insert(lid.clone());
                 }
                 let tail_cnt = sql_u64(row, "tail_cnt");
                 let max_id = sql_str(row, "max_id").unwrap_or_default();
@@ -158,7 +161,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
                 ),
                 bindings,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &docs_res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
                 meta_rows.insert(
@@ -176,7 +179,8 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
 
     Ok(ContainerBatchMeta {
         blocked_ids,
-        pending_ids,
+        pending_intent_ids,
+        pending_meta_ids,
         tail_stats,
         meta_rows,
     })
@@ -225,12 +229,22 @@ pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
             None
         };
         let has_meta_failure = meta.is_some_and(|m| m.sync_failure);
+        let has_remote_backing = c.server_created_at.is_some() || c.metadata_document_id.is_some();
         let sync_state = if batch.blocked_ids.contains(&c.id) || has_meta_failure {
             "blocked"
-        } else if batch.pending_ids.contains(&c.id) {
+        } else if !has_remote_backing {
+            // Unsynced containers without a queued structural intent remain
+            // "local-only" even when their local container-metadata CRDT has
+            // outbox rows (e.g. device-first system slots created with
+            // deferRemoteSync: true before auth promotion).
+            if batch.pending_intent_ids.contains(&c.id) {
+                "pending"
+            } else {
+                "local-only"
+            }
+        } else if batch.pending_intent_ids.contains(&c.id) || batch.pending_meta_ids.contains(&c.id)
+        {
             "pending"
-        } else if c.server_created_at.is_none() && c.metadata_document_id.is_none() {
-            "local-only"
         } else {
             "synced"
         };

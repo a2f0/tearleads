@@ -90,6 +90,9 @@ export interface EngineOrgDirectoryUserSummary {
   readonly profileDocumentId: string | null;
   readonly joinedAt: string | null;
   readonly updatedAt: string;
+  readonly disabledAt: string | null;
+  readonly disabledByUserId: string | null;
+  readonly leaveRequest: string | null;
   readonly twoFactorRequired: boolean;
 }
 
@@ -101,6 +104,7 @@ export interface EngineOrgGroupSummary {
   readonly stateHash: string | null;
   readonly stateVersion: number | null;
   readonly keyEpoch: number | null;
+  readonly keyFingerprint: string | null;
   readonly memberCount: number | null;
   readonly membersStateHash: string | null;
 }
@@ -161,6 +165,19 @@ export interface EngineLocalSyncNoticeSummary {
   readonly createdAt: string;
 }
 
+export interface EngineRecordSecurityIncidentInput {
+  readonly code: string;
+  readonly operation: string;
+  readonly objectKind: string;
+  readonly objectId?: string | null | undefined;
+  readonly organizationId?: string | null | undefined;
+  readonly trustDomain?: string | null | undefined;
+  readonly evidenceHashes?: Readonly<Record<string, string>> | undefined;
+  readonly detectedAt?: string | undefined;
+  readonly lastDetectedAt?: string | undefined;
+  readonly occurrenceCount?: number | undefined;
+}
+
 export interface EngineSecurityIncidentSummary {
   readonly id: string;
   readonly trustDomain: string | null;
@@ -184,6 +201,8 @@ export interface EngineDeviceEnrollmentSummary {
   readonly encapsulationPublicKey: string;
   readonly chainVersion: number;
   readonly chainStateHash: string;
+  readonly keyEpochCount?: number;
+  readonly contactsSystemSlotV2?: string | null;
   readonly updatedAt: string;
 }
 
@@ -271,6 +290,9 @@ export interface EngineDomainMethods
   listSecurityIncidents(
     limit?: number,
   ): ReadonlyArray<EngineSecurityIncidentSummary>;
+  recordSecurityIncident(
+    input: EngineRecordSecurityIncidentInput,
+  ): EngineSecurityIncidentSummary | null;
   getDeviceEnrollment(
     identityTrustDomain: string,
     userId: string,

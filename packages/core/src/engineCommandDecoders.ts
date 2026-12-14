@@ -125,6 +125,12 @@ function decodeOrgState(raw: unknown): EngineOrgStateSummary {
 function decodeOrgDirectoryUser(raw: unknown): EngineOrgDirectoryUserSummary {
   const u = asRecord(raw, "orgDirectoryUser");
   return {
+    disabledAt: optStringOrNull(u, "disabledAt", "orgDirectoryUser"),
+    disabledByUserId: optStringOrNull(
+      u,
+      "disabledByUserId",
+      "orgDirectoryUser",
+    ),
     encapsulationKeyFingerprint: optStringOrNull(
       u,
       "encapsulationKeyFingerprint",
@@ -136,6 +142,7 @@ function decodeOrgDirectoryUser(raw: unknown): EngineOrgDirectoryUserSummary {
       "orgDirectoryUser",
     ),
     joinedAt: optStringOrNull(u, "joinedAt", "orgDirectoryUser"),
+    leaveRequest: optStringOrNull(u, "leaveRequest", "orgDirectoryUser"),
     profileDocumentId: optStringOrNull(
       u,
       "profileDocumentId",
@@ -160,6 +167,7 @@ function decodeOrgGroup(raw: unknown): EngineOrgGroupSummary {
     groupId: reqString(g, "groupId", "orgGroup"),
     isBuiltin: reqBoolean(g, "isBuiltin", "orgGroup"),
     keyEpoch: optNumberOrNull(g, "keyEpoch", "orgGroup"),
+    keyFingerprint: optStringOrNull(g, "keyFingerprint", "orgGroup"),
     memberCount: optNumberOrNull(g, "memberCount", "orgGroup"),
     membersStateHash: optStringOrNull(g, "membersStateHash", "orgGroup"),
     name: reqString(g, "name", "orgGroup"),
@@ -319,27 +327,39 @@ export function decodeNotices(
   });
 }
 
+function decodeIncidentEntry(entry: unknown): EngineSecurityIncidentSummary {
+  const i = asRecord(entry, "incident");
+  return {
+    code: reqString(i, "code", "incident"),
+    detectedAt: reqString(i, "detectedAt", "incident"),
+    evidenceHashesJson: reqString(i, "evidenceHashesJson", "incident"),
+    id: reqString(i, "id", "incident"),
+    lastDetectedAt: reqString(i, "lastDetectedAt", "incident"),
+    objectId: optStringOrNull(i, "objectId", "incident"),
+    objectKind: reqString(i, "objectKind", "incident"),
+    occurrenceCount: reqNumber(i, "occurrenceCount", "incident"),
+    operation: reqString(i, "operation", "incident"),
+    organizationId: optStringOrNull(i, "organizationId", "incident"),
+    trustDomain: optStringOrNull(i, "trustDomain", "incident"),
+  };
+}
+
 export function decodeIncidents(
   res: Record<string, unknown>,
 ): ReadonlyArray<EngineSecurityIncidentSummary> {
   return asArray(prop(res, "incidents"), "listSecurityIncidents").map(
-    (entry) => {
-      const i = asRecord(entry, "incident");
-      return {
-        code: reqString(i, "code", "incident"),
-        detectedAt: reqString(i, "detectedAt", "incident"),
-        evidenceHashesJson: reqString(i, "evidenceHashesJson", "incident"),
-        id: reqString(i, "id", "incident"),
-        lastDetectedAt: reqString(i, "lastDetectedAt", "incident"),
-        objectId: optStringOrNull(i, "objectId", "incident"),
-        objectKind: reqString(i, "objectKind", "incident"),
-        occurrenceCount: reqNumber(i, "occurrenceCount", "incident"),
-        operation: reqString(i, "operation", "incident"),
-        organizationId: optStringOrNull(i, "organizationId", "incident"),
-        trustDomain: optStringOrNull(i, "trustDomain", "incident"),
-      };
-    },
+    decodeIncidentEntry,
   );
+}
+
+export function decodeRecordedIncident(
+  res: Record<string, unknown>,
+): EngineSecurityIncidentSummary | null {
+  const raw = prop(res, "incident");
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  return decodeIncidentEntry(raw);
 }
 
 export function decodeEnrollment(
@@ -350,9 +370,18 @@ export function decodeEnrollment(
     return null;
   }
   const e = asRecord(raw, "enrollment");
+  const keyEpochCountRaw = prop(e, "keyEpochCount");
+  const keyEpochCount =
+    typeof keyEpochCountRaw === "number" ? keyEpochCountRaw : undefined;
+  const contactsSlotRaw = prop(e, "contactsSystemSlotV2");
+  const contactsSystemSlotV2 =
+    typeof contactsSlotRaw === "string" || contactsSlotRaw === null
+      ? contactsSlotRaw
+      : undefined;
   return {
     chainStateHash: reqString(e, "chainStateHash", "enrollment"),
     chainVersion: reqNumber(e, "chainVersion", "enrollment"),
+    ...(contactsSystemSlotV2 !== undefined ? { contactsSystemSlotV2 } : {}),
     deviceId: reqString(e, "deviceId", "enrollment"),
     encapsulationPublicKey: reqString(
       e,
@@ -360,6 +389,7 @@ export function decodeEnrollment(
       "enrollment",
     ),
     identityTrustDomain: reqString(e, "identityTrustDomain", "enrollment"),
+    ...(keyEpochCount !== undefined ? { keyEpochCount } : {}),
     signingPublicKey: reqString(e, "signingPublicKey", "enrollment"),
     status: reqString(e, "status", "enrollment"),
     updatedAt: reqString(e, "updatedAt", "enrollment"),

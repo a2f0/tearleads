@@ -349,14 +349,23 @@ export async function loadDocumentInfo(input: {
   apiClient: DocumentInfoApi;
   attributionRequestKey?: string | undefined;
   execSql?: ExecSql | null;
+  localDocumentInfo?:
+    | {
+        readonly attachments: DocumentInfoAttachment[];
+        readonly contentSnapshot: string | null;
+        readonly local: DocumentInfoLocalDetails;
+      }
+    | undefined;
   localId: string;
   reportSecurityIncident: SecurityIncidentReporter;
   remoteInfoMode?: DocumentInfoRemoteMode | undefined;
 }): Promise<DocumentInfo> {
-  const { attachments, contentSnapshot, local } = await loadLocalDocumentInfo({
-    execSql: input.execSql ?? null,
-    localId: input.localId,
-  });
+  const { attachments, contentSnapshot, local } =
+    input.localDocumentInfo ??
+    (await loadLocalDocumentInfo({
+      execSql: input.execSql ?? null,
+      localId: input.localId,
+    }));
 
   if (
     !shouldLoadRemoteDocumentInfo({

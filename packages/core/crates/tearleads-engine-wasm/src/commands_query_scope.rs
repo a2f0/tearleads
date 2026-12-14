@@ -2,7 +2,7 @@
 //! for `searchDocuments`, `queryCalendar`, `listCalendarSources`, and document
 //! summary queries in `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
@@ -11,6 +11,7 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_bool, opt_str};
 
+#[inline(never)]
 pub(crate) fn sql_str(row: &SqlRow, key: &str) -> Option<String> {
     match row.columns.get(key) {
         Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
@@ -18,6 +19,7 @@ pub(crate) fn sql_str(row: &SqlRow, key: &str) -> Option<String> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn sql_raw_str(row: &SqlRow, key: &str) -> String {
     match row.columns.get(key) {
         Some(SqlValue::Text(s)) => s.clone(),
@@ -25,6 +27,7 @@ pub(crate) fn sql_raw_str(row: &SqlRow, key: &str) -> String {
     }
 }
 
+#[inline(never)]
 pub(crate) fn sql_u64(row: &SqlRow, key: &str) -> u64 {
     match row.columns.get(key) {
         Some(SqlValue::Integer(n)) => u64::try_from(*n).unwrap_or(0),
@@ -32,6 +35,7 @@ pub(crate) fn sql_u64(row: &SqlRow, key: &str) -> u64 {
     }
 }
 
+#[inline(never)]
 pub(crate) fn sql_placeholders_from(start: usize, len: usize) -> String {
     (start..start + len)
         .map(|i| format!("?{i}"))
@@ -88,7 +92,7 @@ pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
                     ),
                     bindings,
                 })
-                .map_err(|e| ("repo_error", e.to_string()))?;
+                .map_err(crate::cmd_errors::repo_err)?;
             Ok(res.rows.first().map_or(0, |r| sql_u64(r, "cnt")))
         };
     let Some(allowed) = allowed_containers else {
@@ -150,7 +154,7 @@ pub(crate) fn opt_offset(params: &Value) -> Result<usize, (&'static str, String)
 /// `listCalendarSources`.
 pub(crate) struct ScopeFilter {
     pub(crate) allowed_container_ids: Option<BTreeSet<String>>,
-    pub(crate) all_containers: BTreeMap<String, ContainerRecord>,
+    pub(crate) all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
 }
 
 struct ParsedScopeParams<'a> {
@@ -183,9 +187,9 @@ fn parse_scope_params(params: &Value) -> Result<ParsedScopeParams<'_>, (&'static
         Some(v) if v.is_object() => Some(v),
         Some(v) if v.is_string() => None,
         Some(_) => {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "optional field 'scope' must be a string or JSON object".to_owned(),
+                "optional field 'scope' must be a string or JSON object",
             ));
         }
     };
@@ -238,14 +242,15 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
     storage: &mut S,
     params: &Value,
 ) -> Result<ScopeFilter, (&'static str, String)> {
-    let all_vec = list_all_containers(storage).map_err(|e| ("repo_error", e.to_string()))?;
-    let all_containers: BTreeMap<String, ContainerRecord> =
-        all_vec.iter().map(|c| (c.id.clone(), c.clone())).collect();
+    let all_vec = list_all_containers(storage).map_err(crate::cmd_errors::repo_err)?;
+    let all_containers = tearleads_core::canonical::StringMap::from_pairs(
+        all_vec.iter().map(|c| (c.id.clone(), c.clone())),
+    );
     let parsed = parse_scope_params(params)?;
     if parsed.scope_kind == Some("folder") && parsed.folder_cid.is_none() {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "scope.kind 'folder' requires 'containerId'".to_owned(),
+            "scope.kind 'folder' requires 'containerId'",
         ));
     }
     let has_any_scope = parsed.scope_kind.is_some()
@@ -260,21 +265,19 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
         });
     }
 
-    let trash_roots: BTreeSet<String> = parsed
-        .trash_ids_list
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let visible_slot_set: Option<BTreeSet<String>> =
-        parsed.visible_slots.map(|v| v.into_iter().collect());
+    let trash_roots: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(parsed.trash_ids_list.unwrap_or_default());
+    let visible_slot_set: Option<BTreeSet<String>> = parsed
+        .visible_slots
+        .map(tearleads_core::canonical::collect_btree_set);
 
-    let mut children_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut children_by_parent: tearleads_core::canonical::StringMap<Vec<String>> =
+        tearleads_core::canonical::StringMap::new();
     for c in &all_vec {
-        if let Some(ref pid) = c.parent_id {
-            children_by_parent
-                .entry(pid.clone())
-                .or_default()
-                .push(c.id.clone());
+        if let Some(ref pid) = c.parent_id
+            && let Some(kids) = children_by_parent.get_or_insert_with(pid, Vec::new)
+        {
+            kids.push(c.id.clone());
         }
     }
 
@@ -329,7 +332,7 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
 
 fn build_excluded_containers(
     all_vec: &[ContainerRecord],
-    children_by_parent: &BTreeMap<String, Vec<String>>,
+    children_by_parent: &tearleads_core::canonical::StringMap<Vec<String>>,
     include_trash: bool,
     trash_roots: &BTreeSet<String>,
     visible_slot_set: Option<&BTreeSet<String>>,
@@ -361,7 +364,7 @@ fn build_excluded_containers(
 }
 
 fn collect_descendants(
-    children_by_parent: &BTreeMap<String, Vec<String>>,
+    children_by_parent: &tearleads_core::canonical::StringMap<Vec<String>>,
     mut stack: Vec<String>,
     excluded: Option<&BTreeSet<String>>,
     out: &mut BTreeSet<String>,

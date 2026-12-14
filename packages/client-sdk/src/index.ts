@@ -661,6 +661,7 @@ export type {
   AttachmentThumbnail,
   CreateRemoteDocumentRequest,
   CreateRemoteDocumentResult,
+  CreditedHistoryUpdate,
   DocumentBirthResult,
   DocumentCalendarBackfillOptions,
   DocumentPeerRebaseInstall,
@@ -720,6 +721,7 @@ export {
   unwrapContainerKekPath,
   unwrapDocumentContentKeyTarget,
   validateDocumentSyncUpdateImports,
+  verifyDocumentHistorySnapshots,
 } from "./workflows/documents";
 // Nominal identity constructors are available only through the testing subpath
 // for low-level runtime tests.
@@ -919,6 +921,7 @@ export {
   isSyncRefusalCode,
   parseSyncRefusalCode,
   requestAllDomainSyncLanes,
+  rotateRuntimePeerSeed,
   SYNC_ATTENTION_CATEGORIES,
   SYNC_REFUSAL_CODES,
   subscribeToDomainDownloadHistory,

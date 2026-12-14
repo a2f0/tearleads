@@ -1,4 +1,28 @@
+import type { EngineRemoteContainerMutationBaseInput } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
+
+export interface EngineRemoteGroupCommitRematInput
+  extends Omit<
+    EngineRemoteContainerMutationBaseInput,
+    "claimToken" | "nowIso"
+  > {
+  readonly groupGrants?: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
+  readonly groupKeyRotated?: boolean;
+  readonly revokedContainerId?: string | null;
+  readonly memberGroupId?: string | null;
+  readonly memberGrants?: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
+  readonly memberKeyRotated?: boolean;
+  readonly preCommitGroupPolicy?:
+    | NonNullable<
+        EngineRemoteContainerMutationBaseInput["groupPolicies"]
+      >[number]
+    | null;
+  readonly retirementPin?: {
+    readonly organizationId: string;
+    readonly principalId: string;
+    readonly policyStateHash: string;
+  } | null;
+}
 
 export interface EngineRemotePrincipalSignerInput {
   readonly userId: string;
@@ -139,6 +163,18 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      readonly operation: "provisionOrganization";
+      readonly userId: string;
+      readonly organizationProfileName?: string;
+      readonly rosterProfileNickname?: string;
+      readonly systemContainers?: ReadonlyArray<{
+        readonly slotNamespace: string;
+        readonly name: string;
+        readonly icon?: string;
+      }>;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
       readonly withdraw: true;
@@ -193,6 +229,7 @@ export type EngineRemoteOrgWorkflowInput = {
       >;
       readonly signer?: EngineRemotePrincipalSignerInput;
       readonly organizationPolicy?: Readonly<Record<string, unknown>>;
+      readonly rematerialize?: EngineRemoteGroupCommitRematInput;
       readonly nowIso?: string;
     })
   | (EngineRemoteJournalSubmissionInput & {
@@ -207,6 +244,7 @@ export type EngineRemoteOrgWorkflowInput = {
       >;
       readonly signer?: EngineRemotePrincipalSignerInput;
       readonly organizationPolicy?: Readonly<Record<string, unknown>>;
+      readonly rematerialize?: EngineRemoteGroupCommitRematInput;
       readonly nowIso?: string;
     })
   | {
@@ -260,6 +298,17 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly provenance?: "observed" | "link" | "self";
       readonly expectedSigningKeyFingerprint?: string;
       readonly expectedEncapsulationKeyFingerprint?: string;
+      readonly expectedBundleFingerprint?: string;
+      readonly useCachedPin?: boolean;
+      readonly pinOnly?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "rewrapPrincipalMemberEnvelopes";
+      readonly currentMemberEnvelopes: ReadonlyArray<EngineRemotePrincipalMemberEnvelopeInput>;
+      readonly expectedEncapsulationPublicKey: string;
+      readonly targets: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
+      readonly callerKeys?: EngineRemoteContainerMutationBaseInput["callerKeys"];
       readonly nowIso?: string;
     }
 );

@@ -11,26 +11,19 @@ use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth::parse_auth_workflow_spec;
-use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_containers::parse_container_mutation_spec;
-use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::commands_remote_dispatch::TapeStepInput;
 use crate::commands_remote_org::parse_org_workflow_spec;
 use crate::commands_remote_root::parse_root_admin_spec;
-use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
-};
-use crate::remote_secrets::{
-    RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
-    parse_claim_token_for_spec,
-};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
+use crate::remote_secrets::{RemoteResultMeta, parse_claim_token_for_spec};
 use crate::remote_tape::{
-    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_request, push_invalidation_effect,
-    run_in_remote_savepoint,
+    RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, TapeWorkflowOpState,
+    encode_diverged_result, http_request_digest, is_mutating_http_request,
+    push_invalidation_effect,
 };
 use crate::session_state::WasmEngineState;
-use crate::sync_effects::{PendingHttpOp, StepHttpPort, TapePhase};
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
@@ -74,6 +67,9 @@ pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    if opt_str(params, "operation")? == Some("verifyDocumentHistory") {
+        return require_sync(state)?.start_verify_document_history(host, params);
+    }
     let spec = RemoteTapeSpec::ContainerMutation(Box::new(parse_container_mutation_spec(params)?));
     start_tape_cmd(host, state, params, spec, true)
 }
@@ -110,8 +106,10 @@ pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
             now_iso,
         );
     }
-    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parse_org_workflow_spec(operation, params)?));
-    start_tape_cmd(host, state, params, spec, true)
+    let parsed = parse_org_workflow_spec(operation, params)?;
+    let req_sess = parsed.requires_session();
+    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parsed));
+    start_tape_cmd(host, state, params, spec, req_sess)
 }
 
 pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
@@ -130,12 +128,11 @@ impl WasmSyncRuntime {
     ) -> Result<(), (&'static str, String)> {
         self.engine
             .ensure_active()
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::sync_err)?;
         if requires_session && self.engine.session().is_none() {
             return Err((
                 "sync_unauthenticated",
-                "sync session is required before starting authenticated remote workflows"
-                    .to_owned(),
+                "sync session required for authenticated remote workflows".to_owned(),
             ));
         }
         if self.driver.is_http_in_flight() {
@@ -175,7 +172,9 @@ impl WasmSyncRuntime {
         let mut completed = Vec::new();
         let initial_held_citations = matches!(
             &spec,
-            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_)
+            RemoteTapeSpec::ContainerMutation(_)
+                | RemoteTapeSpec::ContainerDeletePurge(_)
+                | RemoteTapeSpec::OrgWorkflow(_)
         )
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
         let step_input = TapeStepInput {
@@ -284,208 +283,9 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::OrgReadModel(st) => {
                 self.deliver_org_read_model_page(host, *st, response, effects)
             }
-        }
-    }
-
-    fn deliver_tape_workflow<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        mut st: TapeWorkflowOpState,
-        response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        let kind = st.spec.workflow_kind();
-        let operation = st.spec.operation_name();
-        st.completed.push(RecordedHttpStep {
-            request_digest: st.pending_request_digest,
-            mutating: st.pending_request_mutating,
-            response,
-        });
-        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
-            let committed = st
-                .completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed);
-            return Some(encode_diverged_result(
-                kind,
-                operation,
-                Some(st.workflow_id),
-                "remote workflow aborted because active session user changed mid-flight",
-                committed,
-            ));
-        }
-        if st.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-            return Some(encode_step_limit_result(
-                kind,
-                operation,
-                st.workflow_id,
-                &st.completed,
-            ));
-        }
-        let step_input = TapeStepInput {
-            spec: &st.spec,
-            now_ms: st.now_ms,
-            now_iso: &st.now_iso,
-            initial_held: st.initial_held_citations.as_deref(),
-        };
-        match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
-            RemoteStepOutcome::Yield(next_request) => {
-                if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
-                    return Some(encode_step_limit_result(
-                        kind,
-                        operation,
-                        st.workflow_id,
-                        &st.completed,
-                    ));
-                }
-                st.request_id = self.driver.alloc_request_id();
-                st.pending_request_digest = http_request_digest(&next_request);
-                st.pending_request_mutating = is_mutating_http_request(&next_request);
-                self.schedule_remote_http(
-                    RemoteWorkflowOpState::Tape(Box::new(st)),
-                    next_request,
-                    effects,
-                );
-                None
-            }
-            RemoteStepOutcome::Diverged {
-                message,
-                server_may_have_committed,
-            } => Some(encode_diverged_result(
-                kind,
-                operation,
-                Some(st.workflow_id),
-                &message,
-                server_may_have_committed,
-            )),
-            RemoteStepOutcome::Finished {
-                ok,
-                payload,
-                invalidate_slices,
-            } => {
-                push_invalidation_effect(effects, &invalidate_slices);
-                Some(self.sensitive_workflow_results.finalize_result(
-                    || self.driver.alloc_request_id(),
-                    RemoteResultMeta {
-                        kind,
-                        operation,
-                        workflow_id: Some(st.workflow_id),
-                        claim_token_digest: st.claim_token_digest,
-                    },
-                    ok,
-                    payload,
-                ))
+            RemoteWorkflowOpState::VerifyDocumentHistory(st) => {
+                self.deliver_verify_document_history(host, *st, response, effects)
             }
         }
-    }
-
-    fn run_tape_step<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        input: &TapeStepInput<'_>,
-        completed: &mut Vec<RecordedHttpStep>,
-        rng_tape: &mut Zeroizing<Vec<u8>>,
-    ) -> RemoteStepOutcome {
-        let mut storage = HostStoragePort::new(host);
-        let clock = FixedClock(input.now_ms);
-        let api_origin = self.engine.config().api_origin.clone();
-        let session_snapshot = self.engine.session().cloned();
-        let mut held_scratch = input.initial_held.cloned().unwrap_or_default();
-        let mut auth_scratch = match input.spec {
-            RemoteTapeSpec::AuthWorkflow(spec) => Some(AuthRuntimeScratch::from_runtime(
-                self,
-                spec.uses_pairing_sessions(),
-            )),
-            _ => None,
-        };
-        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|s| {
-            s.response
-                .as_ref()
-                .ok()
-                .map(|r| Zeroizing::new(r.body.clone()))
-        });
-
-        let mut executor_scratch = self.executor.clone();
-        let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
-            let mut http = StepHttpPort::tape(std::mem::take(completed));
-            let mut rng = HostRng::with_tape(host, rng_tape);
-            let exec_res = dispatch_tape_spec(
-                tx,
-                &api_origin,
-                session_snapshot.as_ref(),
-                &mut http,
-                clock,
-                &mut rng,
-                &mut held_scratch,
-                executor_scratch.as_mut(),
-                auth_scratch.as_mut(),
-                input,
-                last_ok_body.as_deref().map(Vec::as_slice),
-            );
-            let (returned_completed, phase) = http.into_tape_parts();
-            let may_have_committed = returned_completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed);
-            let completed_len = returned_completed.len();
-            *completed = returned_completed;
-            match phase {
-                TapePhase::Captured(captured) => RemoteStepOutcome::Yield(captured),
-                TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
-                    Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
-                        ok: true,
-                        payload,
-                        invalidate_slices,
-                    },
-                    Err(err) => RemoteStepOutcome::Finished {
-                        ok: false,
-                        payload: encode_sync_error_payload(&err, may_have_committed),
-                        invalidate_slices: Vec::new(),
-                    },
-                },
-                TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
-                    message:
-                        "remote workflow aborted because local state changed between HTTP steps"
-                            .to_owned(),
-                    server_may_have_committed: may_have_committed,
-                },
-            }
-        });
-
-        let is_logout = matches!(
-            input.spec,
-            RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
-        );
-        match &mut step_result {
-            RemoteStepOutcome::Finished {
-                ok: true, payload, ..
-            } => {
-                if let Some(scratch) = auth_scratch {
-                    scratch.commit_to_runtime(self).apply_to_payload(payload);
-                }
-                if !is_logout && executor_scratch.is_some() {
-                    self.executor = executor_scratch;
-                }
-                if let Some(initial) = input.initial_held {
-                    let held = self.engine.held_citations_mut();
-                    apply_held_citations_delta(held, initial, held_scratch);
-                }
-                if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
-                    use crate::commands_container_delete_purge::on_remote_container_delete_purge_committed;
-                    on_remote_container_delete_purge_committed(self, payload);
-                }
-            }
-            RemoteStepOutcome::Finished {
-                ok: false,
-                invalidate_slices,
-                ..
-            } if is_logout => {
-                // Always clear local credentials on logout even when POST /auth/logout
-                // fails (network error, 5xx, etc.) so shared devices never remain signed in.
-                self.finalize_remote_logout();
-                *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
-            }
-            _ => {}
-        }
-        step_result
     }
 }

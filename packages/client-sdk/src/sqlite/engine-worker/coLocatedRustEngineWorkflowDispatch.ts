@@ -195,6 +195,11 @@ function dispatchProjectionAndRemoteCommand(
         items: engine.listPendingDownloads(),
         kind: "pendingDownloads",
       };
+    case "listBlobInfo":
+      return {
+        kind: "blobInfoList",
+        result: engine.listBlobInfo(request.input),
+      };
     case "inspectDocumentBlame":
       return {
         kind: "documentBlame",
@@ -223,6 +228,11 @@ function dispatchProjectionAndRemoteCommand(
         discarded: engine.discardUnreadablePolicyJournal(request.params)
           .discarded,
         kind: "policyJournalDiscarded",
+      };
+    case "unwrapContainerKeks":
+      return {
+        keysByEpochId: engine.unwrapContainerKeks(request.params).keysByEpochId,
+        kind: "containerKeksUnwrapped",
       };
   }
 }

@@ -3,38 +3,95 @@
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
 use serde_json::Value;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+};
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
-use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
+use tearleads_engine::auth::device_keys::GeneratedDeviceKeys;
+use tearleads_engine::sync::WriterKeyMap;
+use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::derive_record_peer_id;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::{
+    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
+};
 
 use crate::commands::req_str;
 use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
     parse_signer_public_keys, parse_user_targets,
 };
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
-pub(crate) fn cmd_sync_install_credentials(
-    state: &mut WasmEngineState,
+type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
+
+struct SelfEnrolledChainSeed {
+    device_id: String,
+    chain_version: u64,
+    chain_hash: String,
+    device_pk: Vec<u8>,
+}
+
+fn resolve_enrolled_author(
     params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let runtime = state.sync.as_mut().ok_or_else(|| {
+    enrolled: Option<&EnrolledDevice>,
+) -> Result<(ContainerMutationAuthor, bool), (&'static str, String)> {
+    let use_enrolled = params
+        .get("author")
+        .and_then(|a| a.get("useEnrolledDeviceSigner"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !use_enrolled {
+        return parse_author(params).map(|author| (author, false));
+    }
+    let obj = params
+        .get("author")
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
+    let organization_id = req_str(obj, "organizationId")?.to_owned();
+    let signer_user_id = req_str(obj, "signerUserId")?.to_owned();
+    let (row, keys) = enrolled.ok_or_else(|| {
         (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
+            "sync_error",
+            "useEnrolledDeviceSigner requested without an active enrolled device".to_owned(),
         )
     })?;
-    if runtime.engine.lifecycle() != SyncEngineLifecycle::Active {
-        return Err((
-            "sync_logged_out",
-            "cannot install sync credentials after logout".to_owned(),
-        ));
-    }
-    let author = parse_author(params)?;
+    let signer_device_id =
+        device_signer_name(&keys.device_id, &row.chain_state_hash).ok_or_else(|| {
+            (
+                "sync_error",
+                "enrolled device is missing a valid device signer name (deviceId/chainStateHash)"
+                    .to_owned(),
+            )
+        })?;
+    Ok((
+        ContainerMutationAuthor {
+            organization_id,
+            signer_user_id,
+            signer_device_id,
+            signer_public_key: keys.signing_public_key.clone(),
+            signer_secret_key: keys.signing_secret_key.clone(),
+        },
+        true,
+    ))
+}
+
+fn validate_sync_author(
+    author: &ContainerMutationAuthor,
+    cfg: &SyncEngineConfig,
+    use_enrolled_author: bool,
+    enrolled: Option<&EnrolledDevice>,
+) -> Result<(), (&'static str, String)> {
     if author.signer_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
         return Err((
             "invalid_params",
@@ -53,7 +110,6 @@ pub(crate) fn cmd_sync_install_credentials(
             ),
         ));
     }
-    let cfg = runtime.engine.config();
     if author.signer_user_id != cfg.user_id {
         return Err((
             "invalid_params",
@@ -63,7 +119,9 @@ pub(crate) fn cmd_sync_install_credentials(
             ),
         ));
     }
-    if author.signer_device_id != cfg.device_id {
+    let enrolled_device_matches =
+        use_enrolled_author && enrolled.is_some_and(|(_, keys)| keys.device_id == cfg.device_id);
+    if author.signer_device_id != cfg.device_id && !enrolled_device_matches {
         return Err((
             "invalid_params",
             format!(
@@ -72,16 +130,130 @@ pub(crate) fn cmd_sync_install_credentials(
             ),
         ));
     }
-    let caller_keys = parse_caller_keys(params)?;
-    let user_targets = parse_user_targets(params)?;
+    Ok(())
+}
+
+fn merge_enrolled_device_trust(
+    user_id: &str,
+    enrolled: EnrolledDevice,
+    caller_keys: &mut CallerUnwrapKeys,
+    user_targets: &mut StringMap<UserEncryptionTarget>,
+    signer_public_keys: &mut WriterKeyMap,
+) -> Option<SelfEnrolledChainSeed> {
+    let (row, keys) = enrolled;
+    let epoch_secrets = decode_key_epoch_secrets(&row.key_epoch_secrets).unwrap_or_default();
+    let mut latest_epoch: Option<(u32, Vec<u8>, String)> = None;
+    for (idx, secret) in epoch_secrets.iter().enumerate() {
+        if let Ok(pair) = derive_user_encryption_key_pair(secret) {
+            let fp = hex_lower(&sha256_bytes(&pair.public_key));
+            if !caller_keys
+                .user_secret_keys_by_fingerprint
+                .contains_key(&fp)
+            {
+                let _ = caller_keys
+                    .user_secret_keys_by_fingerprint
+                    .insert(fp.clone(), pair.secret_key);
+            }
+            if let Ok(epoch) = u32::try_from(idx + 1) {
+                latest_epoch = Some((epoch, pair.public_key, fp));
+            }
+        }
+    }
+    if let Some((epoch, pk, fp)) = latest_epoch
+        && !user_targets.contains_key(user_id)
+        && !row.chain_state_hash.is_empty()
+    {
+        let _ = user_targets.insert(
+            user_id.to_owned(),
+            UserEncryptionTarget {
+                user_id: user_id.to_owned(),
+                user_device_state_hash: row.chain_state_hash.clone(),
+                user_key_epoch: epoch,
+                public_key: pk,
+                key_fingerprint: fp,
+            },
+        );
+    }
+    let dev_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
+    if let Some(canonical_dev_signer) = device_signer_name(&keys.device_id, &row.chain_state_hash) {
+        let canon_id = WriterKeyIdentity::new(user_id, &canonical_dev_signer, &dev_fp);
+        if !signer_public_keys.contains_key(&canon_id) {
+            let _ = signer_public_keys.insert(canon_id, keys.signing_public_key.clone());
+        }
+    }
+    let seed = if row.chain_state_hash.is_empty() {
+        None
+    } else {
+        Some(SelfEnrolledChainSeed {
+            device_id: keys.device_id.clone(),
+            chain_version: u64::try_from(row.chain_version).unwrap_or(1).max(1),
+            chain_hash: row.chain_state_hash,
+            device_pk: keys.signing_public_key.clone(),
+        })
+    };
+    let dev_id = WriterKeyIdentity::new(user_id, &keys.device_id, &dev_fp);
+    if !signer_public_keys.contains_key(&dev_id) {
+        let _ = signer_public_keys.insert(dev_id, keys.signing_public_key);
+    }
+    seed
+}
+
+fn merge_root_pin_trust(
+    user_id: &str,
+    pin: &TrustedUserIdentityPin,
+    signer_public_keys: &mut WriterKeyMap,
+) -> Option<Vec<u8>> {
+    let root_pk = decode_canonical_base64(&pin.signing_public_key)?;
+    if root_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
+        return None;
+    }
+    let root_fp = &pin.signing_key_fingerprint;
+    let root_id = WriterKeyIdentity::new(user_id, "root", root_fp);
+    if !signer_public_keys.contains_key(&root_id) {
+        let _ = signer_public_keys.insert(root_id, root_pk.clone());
+    }
+    let sk_id = WriterKeyIdentity::new(user_id, &format!("signing-key:{root_fp}"), root_fp);
+    if !signer_public_keys.contains_key(&sk_id) {
+        let _ = signer_public_keys.insert(sk_id, root_pk.clone());
+    }
+    Some(root_pk)
+}
+
+pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let runtime = state.sync.as_mut().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            "sync runtime is not initialized; call syncInit first".to_owned(),
+        )
+    })?;
+    if runtime.engine.lifecycle() != SyncEngineLifecycle::Active {
+        return Err((
+            "sync_logged_out",
+            "cannot install sync credentials after logout".to_owned(),
+        ));
+    }
+    let cfg = runtime.engine.config().clone();
+    let mut storage = HostStoragePort::new(host);
+    let enrolled = match get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id) {
+        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
+            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+        }
+        _ => None,
+    };
+    let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
+        .ok()
+        .flatten();
+
+    let (author, use_enrolled_author) = resolve_enrolled_author(params, enrolled.as_ref())?;
+    validate_sync_author(&author, &cfg, use_enrolled_author, enrolled.as_ref())?;
+    let mut caller_keys = parse_caller_keys(params)?;
+    let mut user_targets = parse_user_targets(params)?;
     let group_policies = parse_group_policies(params)?;
     let mut signer_public_keys = parse_signer_public_keys(params)?;
-    let author_fp = hex_lower(&sha256_bytes(&author.signer_public_key));
-    let author_id =
-        WriterKeyIdentity::new(&author.signer_user_id, &author.signer_device_id, &author_fp);
-    if !signer_public_keys.contains_key(&author_id) {
-        let _ = signer_public_keys.insert(author_id, author.signer_public_key.clone());
-    }
     let known_keks = parse_known_keks(params)?;
     let runtime_peer_seed = req_str(params, "runtimePeerSeed")?;
     let peer_id = derive_record_peer_id(
@@ -90,7 +262,26 @@ pub(crate) fn cmd_sync_install_credentials(
         "__executor__",
         None,
     )
-    .map_err(|e| ("crdt_error", e.to_string()))?;
+    .map_err(crate::cmd_errors::crdt_err)?;
+
+    let self_enrolled_chain_seed = enrolled.and_then(|e| {
+        merge_enrolled_device_trust(
+            &cfg.user_id,
+            e,
+            &mut caller_keys,
+            &mut user_targets,
+            &mut signer_public_keys,
+        )
+    });
+    let root_signing_pk_for_seed = root_pin
+        .as_ref()
+        .and_then(|pin| merge_root_pin_trust(&cfg.user_id, pin, &mut signer_public_keys));
+    let author_fp = hex_lower(&sha256_bytes(&author.signer_public_key));
+    let author_id =
+        WriterKeyIdentity::new(&author.signer_user_id, &author.signer_device_id, &author_fp);
+    if !signer_public_keys.contains_key(&author_id) {
+        let _ = signer_public_keys.insert(author_id, author.signer_public_key.clone());
+    }
 
     let mut executor =
         DefaultSyncLaneExecutor::new(author, caller_keys, cfg.app_kind.clone(), peer_id);
@@ -109,7 +300,18 @@ pub(crate) fn cmd_sync_install_credentials(
     for (epoch_id, kek) in known_keks {
         let _ = executor.known_container_keks_mut().insert(epoch_id, kek);
     }
+    if let (Some(root_pk), Some(seed)) = (root_signing_pk_for_seed, self_enrolled_chain_seed) {
+        executor.seed_local_self_enrolled_device_chain(
+            &cfg.user_id,
+            &root_pk,
+            &seed.device_id,
+            seed.chain_version,
+            &seed.chain_hash,
+            &seed.device_pk,
+        );
+    }
 
-    runtime.install_credentials(executor);
-    Ok(runtime.status_json(&[]))
+    let mut effects = Vec::new();
+    runtime.install_credentials(host, executor, &mut effects);
+    Ok(runtime.status_json(&effects))
 }

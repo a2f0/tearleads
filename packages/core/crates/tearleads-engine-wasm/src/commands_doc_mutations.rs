@@ -109,7 +109,7 @@ pub(crate) fn apply_document_mutations(
     now_iso: &str,
 ) -> Result<(), (&'static str, String)> {
     if let Some(text) = params.get("text").and_then(Value::as_str) {
-        set_document_text(doc, text).map_err(|e| ("crdt_error", e.to_string()))?;
+        set_document_text(doc, text).map_err(crate::cmd_errors::crdt_err)?;
     }
     if let Some(fields_obj) = params.get("fields").and_then(Value::as_object) {
         let mut fields = tearleads_core::canonical::StringMap::new();
@@ -124,9 +124,9 @@ pub(crate) fn apply_document_mutations(
                     ));
                 }
             };
-            fields.insert(k.clone(), opt);
+            let _ = fields.insert(k.clone(), opt);
         }
-        write_structured_fields(doc, &fields).map_err(|e| ("crdt_error", e.to_string()))?;
+        write_structured_fields(doc, &fields).map_err(crate::cmd_errors::crdt_err)?;
     }
     if let Some(rows_arr) = params.get("rows").and_then(Value::as_array) {
         let attr = DocumentRowAttribution {
@@ -136,7 +136,10 @@ pub(crate) fn apply_document_mutations(
         for row in rows_arr {
             let row_id = req_str(row, "id")?;
             let Some(cells_obj) = row.get("fields").and_then(Value::as_object) else {
-                return Err(("invalid_params", "row missing 'fields' object".to_owned()));
+                return Err(crate::cmd_errors::err_msg(
+                    "invalid_params",
+                    "row missing 'fields' object",
+                ));
             };
             let mut cells = BTreeMap::new();
             for (k, v) in cells_obj {
@@ -148,8 +151,7 @@ pub(crate) fn apply_document_mutations(
                 };
                 cells.insert(k.clone(), s.to_owned());
             }
-            upsert_document_row(doc, row_id, &cells, &attr)
-                .map_err(|e| ("crdt_error", e.to_string()))?;
+            upsert_document_row(doc, row_id, &cells, &attr).map_err(crate::cmd_errors::crdt_err)?;
         }
     }
     if let Some(att_arr) = params.get("attachments").and_then(Value::as_array) {
@@ -163,7 +165,7 @@ pub(crate) fn apply_document_mutations(
                 content_sha256: req_str(a, "contentSha256")?.to_owned(),
             });
         }
-        add_document_attachments(doc, &atts).map_err(|e| ("crdt_error", e.to_string()))?;
+        add_document_attachments(doc, &atts).map_err(crate::cmd_errors::crdt_err)?;
     }
     Ok(())
 }
@@ -212,7 +214,7 @@ pub(crate) fn verify_attachment_blobs<H: EngineHostCallbacks>(
     for att in projections {
         let Some(mut plain) = blobs
             .read_blob(&att.storage_key)
-            .map_err(|e| ("blob_error", e.to_string()))?
+            .map_err(crate::cmd_errors::blob_err)?
         else {
             return Err((
                 "not_found",

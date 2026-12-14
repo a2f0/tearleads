@@ -232,6 +232,7 @@ impl<H: EngineHostCallbacks> RngPort for HostRng<'_, H> {
 
 /// Formats `ms` since Unix epoch into ISO-8601 `YYYY-MM-DDTHH:MM:SS.mmmZ`
 /// using pure integer civil-from-days arithmetic (no external crate or `unsafe`).
+#[inline(never)]
 #[must_use]
 pub(crate) fn format_epoch_ms_iso(ms: u64) -> String {
     let total_secs = ms / 1000;

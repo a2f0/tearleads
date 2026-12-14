@@ -109,7 +109,7 @@ pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = get_document(&mut storage, CONTAINER_METADATA_APP_KIND, container_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)?;
 
@@ -135,9 +135,9 @@ pub(crate) fn cmd_list_recovery_folders<H: EngineHostCallbacks>(
         None | Some(Value::Null) => None,
         Some(raw) => {
             let Some(arr) = raw.as_array() else {
-                return Err((
+                return Err(crate::cmd_errors::err_msg(
                     "invalid_params",
-                    "'accessibleOrganizationIds' must be an array of strings".to_owned(),
+                    "'accessibleOrganizationIds' must be an array of strings",
                 ));
             };
             let mut ids = Vec::with_capacity(arr.len());
@@ -275,9 +275,7 @@ pub(crate) fn count_recovery_folders<H: EngineHostCallbacks>(
             bindings: Vec::new(),
         },
     };
-    let res = storage
-        .exec(&query)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let res = storage.exec(&query).map_err(crate::cmd_errors::repo_err)?;
     let count = res
         .rows
         .first()

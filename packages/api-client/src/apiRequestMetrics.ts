@@ -208,7 +208,7 @@ export class ApiRequestMetrics {
 
   begin(
     identity: string | null,
-    operation: HttpOperation,
+    operation: Pick<HttpOperation, "method" | "path">,
   ): (outcome: Outcome, serverTiming?: ApiServerTiming | null) => void {
     const generation = this.generations.get(identity) ?? 0;
     const startedAt = this.now();

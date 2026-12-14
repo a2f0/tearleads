@@ -40,6 +40,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
             "documentId": p.document_id,
             "error": "sync logged out while request was in flight",
         })),
+        PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
         PendingHttpOp::RemoteWorkflow(r) => {
             let committed = r.server_may_have_committed();
             let code = if committed {
@@ -174,20 +175,36 @@ impl WasmSyncRuntime {
             RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
             RealtimeConnectionState::Closed => "closed",
         };
-        let pending_docs: Vec<Value> = self
+        let mut pending_docs: Vec<Value> = self
             .pending_document_syncs
-            .iter()
+            .values()
             .map(
                 |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
             )
             .collect();
-        let pending_atts: Vec<Value> = self
+        if let Some((local_id, document_id)) = self.driver.in_flight_document_sync()
+            && !self
+                .pending_document_syncs
+                .values()
+                .any(|(l, d)| l == local_id && d == document_id)
+        {
+            pending_docs.push(json!({ "localId": local_id, "documentId": document_id }));
+        }
+        let mut pending_atts: Vec<Value> = self
             .pending_attachment_syncs
-            .iter()
+            .values()
             .map(
                 |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
             )
             .collect();
+        if let Some((local_id, document_id)) = self.driver.in_flight_attachment_sync()
+            && !self
+                .pending_attachment_syncs
+                .values()
+                .any(|(l, d)| l == local_id && d == document_id)
+        {
+            pending_atts.push(json!({ "localId": local_id, "documentId": document_id }));
+        }
         json!({
             "lifecycle": lifecycle,
             "authenticated": self.engine.session().is_some(),

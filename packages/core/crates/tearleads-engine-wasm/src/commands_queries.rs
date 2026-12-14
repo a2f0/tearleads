@@ -1,11 +1,10 @@
 //! Enriched document summaries and cross-container listing (`listAllDocuments`,
 //! `loadDocumentSummary`) for `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
@@ -25,8 +24,8 @@ struct DocExtraMeta {
 fn load_doc_extra_meta<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_ids: &[String],
-) -> Result<BTreeMap<String, DocExtraMeta>, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+) -> Result<StringMap<DocExtraMeta>, (&'static str, String)> {
+    let mut map = StringMap::new();
     if local_ids.is_empty() {
         return Ok(map);
     }
@@ -47,7 +46,7 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
                 ),
                 bindings: bindings.clone(),
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &docs_res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
                 map.insert(
@@ -75,7 +74,7 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
                 ),
                 bindings,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         for row in &av_res.rows {
             if let (Some(lid), Some(storage_key)) =
                 (sql_str(row, "local_id"), sql_str(row, "storage_key"))
@@ -86,14 +85,14 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
                     "mimeType": sql_str(row, "mime_type"),
                     "byteLength": sql_u64(row, "byte_length"),
                 });
-                map.entry(lid)
-                    .or_insert_with(|| DocExtraMeta {
-                        created_at: None,
-                        effective_access_level: None,
-                        access_state_hash: None,
-                        avatar: None,
-                    })
-                    .avatar = Some(avatar);
+                if let Some(entry) = map.get_or_insert_with(&lid, || DocExtraMeta {
+                    created_at: None,
+                    effective_access_level: None,
+                    access_state_hash: None,
+                    avatar: None,
+                }) {
+                    entry.avatar = Some(avatar);
+                }
             }
         }
     }
@@ -120,6 +119,7 @@ pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
                 "localId": d.local_id,
                 "documentId": d.document_id,
                 "containerId": d.container_id,
+                "organizationId": d.organization_id,
                 "documentKind": d.document_kind,
                 "title": d.title,
                 "icon": d.icon,
@@ -219,7 +219,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
             ),
             bindings: bindings.clone(),
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let total_count = count_res.rows.first().map_or(0, |r| sql_u64(r, "total"));
 
     let lim_idx = bindings.len() + 1;
@@ -240,7 +240,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
             ),
             bindings,
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let projs: Vec<DocumentProjectionRecord> =
         rows_res.rows.iter().filter_map(decode_proj_row).collect();
     let documents = encode_rich_document_summaries(&mut storage, &projs)?;
@@ -277,7 +277,7 @@ pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
             ),
             bindings: vec![SqlValue::Text(local_id.to_owned())],
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let document = match res.rows.first().and_then(decode_proj_row) {
         Some(proj) => Some(
             encode_rich_document_summaries(&mut storage, std::slice::from_ref(&proj))?
@@ -358,7 +358,7 @@ pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
                 ),
                 bindings,
             })
-            .map_err(|e| ("repo_error", e.to_string()))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         let candidates = res
             .rows
             .iter()
@@ -404,7 +404,7 @@ pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
             ),
             bindings,
         })
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        .map_err(crate::cmd_errors::repo_err)?;
     let candidates: Vec<Value> = res.rows.iter().map(encode_identity_candidate_row).collect();
     Ok(json!({ "candidates": candidates }))
 }

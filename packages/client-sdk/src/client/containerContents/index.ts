@@ -292,28 +292,30 @@ class ContainerContentsService implements ContainerContents {
       apiClient: runtime.apiClient,
       containerProjection: cachedContainerProjection,
       execSql: readyExecSql(runtime),
-      loadOrganizationGroups: async () => {
-        if (
-          !organizationScope ||
-          !isActiveContainerInfoOrganizationScope(
+      loadOrganizationGroups:
+        input.loadOrganizationGroups ??
+        (async () => {
+          if (
+            !organizationScope ||
+            !isActiveContainerInfoOrganizationScope(
+              this.runtimeService.workflowInput(),
+              organizationScope,
+            )
+          ) {
+            return [];
+          }
+          // Organization groups are disposable presentation data. Container
+          // writer projections remain the authority for grants and access.
+          const projection = await this.organizationReadModels.loadLocal(
+            organizationScope.organizationId,
+          );
+          return isActiveContainerInfoOrganizationScope(
             this.runtimeService.workflowInput(),
             organizationScope,
           )
-        ) {
-          return [];
-        }
-        // Organization groups are disposable presentation data. Container
-        // writer projections remain the authority for grants and access.
-        const projection = await this.organizationReadModels.loadLocal(
-          organizationScope.organizationId,
-        );
-        return isActiveContainerInfoOrganizationScope(
-          this.runtimeService.workflowInput(),
-          organizationScope,
-        )
-          ? (projection?.groups ?? [])
-          : [];
-      },
+            ? (projection?.groups ?? [])
+            : [];
+        }),
       parentId: input.parentId ?? null,
     });
   }

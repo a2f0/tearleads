@@ -85,12 +85,30 @@ pub(crate) fn cmd_sync_init(
         .to_owned();
     let user_id = req_str(params, "userId")?.to_owned();
     let device_id = req_str(params, "deviceId")?.to_owned();
-    let runtime = WasmSyncRuntime::new(SyncEngineConfig {
+    let carried_root_binding = state
+        .sync
+        .as_ref()
+        .and_then(|prev| prev.session_root_binding.clone())
+        .filter(|(uid, _, _)| uid == &user_id);
+    let carried_ws_ticket = state
+        .sync
+        .as_ref()
+        .and_then(|prev| prev.pending_login_ws_ticket.clone())
+        .filter(|(uid, _, _)| uid == &user_id);
+    let carried_primed = state
+        .sync
+        .as_ref()
+        .and_then(|prev| prev.primed_bootstrap.clone())
+        .filter(|(uid, _)| uid == &user_id);
+    let mut runtime = WasmSyncRuntime::new(SyncEngineConfig {
         api_origin,
         app_kind,
         user_id,
         device_id,
     });
+    runtime.session_root_binding = carried_root_binding;
+    runtime.pending_login_ws_ticket = carried_ws_ticket;
+    runtime.primed_bootstrap = carried_primed;
     let status = runtime.status_json(&[]);
     state.sync = Some(runtime);
     Ok(status)
@@ -115,6 +133,20 @@ pub(crate) fn cmd_sync_set_session(
         }
     };
     let runtime = require_sync(state)?;
+    let login_ws_ticket = login_ws_ticket.or_else(|| {
+        let matches = runtime
+            .pending_login_ws_ticket
+            .as_ref()
+            .is_some_and(|(uid, tok, _)| uid == &user_id && tok == &token);
+        if matches {
+            runtime
+                .pending_login_ws_ticket
+                .take()
+                .map(|(_, _, ticket)| ticket)
+        } else {
+            None
+        }
+    });
     runtime.set_session(SessionContext {
         user_id,
         token,
@@ -131,9 +163,9 @@ pub(crate) fn cmd_sync_request_crawl(
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
     let container_id = opt_str(params, "containerId")?.map(str::to_owned);
     if parent_id.is_some() && container_id.is_some() {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "specify either 'parentId' or 'containerId', not both".to_owned(),
+            "specify either 'parentId' or 'containerId', not both",
         ));
     }
     let runtime = require_sync(state)?;
@@ -219,10 +251,9 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let text = params
-        .get("text")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ("invalid_params", "missing string field 'text'".to_owned()))?;
+    let text = params.get("text").and_then(Value::as_str).ok_or_else(|| {
+        crate::cmd_errors::err_msg("invalid_params", "missing string field 'text'")
+    })?;
     let (runtime, blob_enc) = split_sync(state)?;
     runtime.on_ws_frame(host, blob_enc, text)
 }
@@ -261,8 +292,28 @@ pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
 pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
+    params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    Ok(require_sync(state)?.logout(host))
+    let revoke_session = crate::commands::opt_bool(params, "revokeSession", true)?;
+    Ok(require_sync(state)?.logout_with_options(host, revoke_session))
+}
+
+pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let online = params
+        .get("online")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                "missing required boolean field 'online'".to_owned(),
+            )
+        })?;
+    let (runtime, blob_enc) = split_sync(state)?;
+    Ok(runtime.set_online(host, blob_enc, online))
 }
 
 pub(crate) fn cmd_sync_status(
@@ -271,14 +322,21 @@ pub(crate) fn cmd_sync_status(
     Ok(require_sync(state)?.status_json(&[]))
 }
 
-pub(crate) fn cmd_sync_request_document(
+pub(crate) fn cmd_sync_request_document<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?.to_owned();
     let document_id = req_str(params, "documentId")?.to_owned();
+    let if_needed = opt_bool(params, "ifNeeded", false)?;
     let runtime = require_sync(state)?;
-    runtime.request_document_sync(local_id, document_id);
+    if if_needed {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        runtime.request_document_sync_if_needed(&mut storage, local_id, document_id);
+    } else {
+        runtime.request_document_sync(local_id, document_id);
+    }
     Ok(runtime.status_json(&[]))
 }
 
@@ -352,23 +410,23 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "missing required 'containerIds' array".to_owned(),
+            "missing required 'containerIds' array",
         ));
     };
     if arr.is_empty() {
-        return Err((
+        return Err(crate::cmd_errors::err_msg(
             "invalid_params",
-            "'containerIds' must not be empty".to_owned(),
+            "'containerIds' must not be empty",
         ));
     }
     let mut container_ids = Vec::with_capacity(arr.len());
     for raw in arr {
         let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err((
+            return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
-                "every entry in 'containerIds' must be a non-empty string".to_owned(),
+                "every entry in 'containerIds' must be a non-empty string",
             ));
         };
         container_ids.push(cid.to_owned());

@@ -5,6 +5,7 @@ import {
   decodeAppendBackupRestoreChunk,
   decodeBeginBackupExport,
   decodeBeginBackupRestore,
+  decodeBlobInfoList,
   decodeDiscardRecoveryFolder,
   decodeFinishBackupExport,
   decodeInspectDocumentBlame,
@@ -15,6 +16,7 @@ import {
   decodeRecoveryFolders,
   decodeSetContainerPrimaryDocument,
   decodeTakeRemoteWorkflowResult,
+  decodeUnwrapContainerKeks,
 } from "./engineWorkflowDecoders";
 import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
 
@@ -144,6 +146,11 @@ export function createEngineWorkflowMethods(
         callJson("inspectDocumentBlame", { ...params }),
       );
     },
+    listBlobInfo(input) {
+      return decodeBlobInfoList(
+        callJson("listBlobInfo", input ? { ...input } : {}),
+      );
+    },
     listPendingDownloads() {
       return decodePendingDownloads(callJson("listPendingDownloads", {}));
     },
@@ -168,6 +175,11 @@ export function createEngineWorkflowMethods(
     takeRemoteWorkflowResult(workflowId, claimToken) {
       return decodeTakeRemoteWorkflowResult(
         callJson("takeRemoteWorkflowResult", { claimToken, workflowId }),
+      );
+    },
+    unwrapContainerKeks(params) {
+      return decodeUnwrapContainerKeks(
+        callJson("unwrapContainerKeks", { ...params }),
       );
     },
   };
@@ -269,6 +281,11 @@ export function createAsyncWorkflowMethods(
         await callJson("inspectDocumentBlame", { ...params }),
       );
     },
+    async listBlobInfo(input) {
+      return decodeBlobInfoList(
+        await callJson("listBlobInfo", input ? { ...input } : {}),
+      );
+    },
     async listPendingDownloads() {
       return decodePendingDownloads(await callJson("listPendingDownloads", {}));
     },
@@ -293,6 +310,11 @@ export function createAsyncWorkflowMethods(
     async takeRemoteWorkflowResult(workflowId, claimToken) {
       return decodeTakeRemoteWorkflowResult(
         await callJson("takeRemoteWorkflowResult", { claimToken, workflowId }),
+      );
+    },
+    async unwrapContainerKeks(params) {
+      return decodeUnwrapContainerKeks(
+        await callJson("unwrapContainerKeks", { ...params }),
       );
     },
   };
