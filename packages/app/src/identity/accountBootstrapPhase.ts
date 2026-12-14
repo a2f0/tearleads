@@ -86,12 +86,20 @@ export function resolveAccountBootstrapPhase(
     return "signed-in";
   }
   // The keyring lock screen owns this state; signed-out surfaces stay passive.
-  // A database that gave up booting stalls every later step (bootstrap waits
-  // on it, so registration never starts), so nothing is in flight either.
-  if (input.isLocked || input.databaseFailed) {
+  if (input.isLocked) {
     return "signed-out";
   }
-  if (input.onboardingPhase) return input.onboardingPhase;
+  // Active onboarding (creating/restoring keys, confirming recovery-key backup,
+  // or pairing) does not wait on the local database; a background database boot
+  // error or retry must not unmount onboarding out from under the user.
+  if (input.onboardingPhase) {
+    return input.onboardingPhase;
+  }
+  // A database that gave up booting stalls every later step (bootstrap waits
+  // on it, so registration never starts), so nothing is in flight either.
+  if (input.databaseFailed) {
+    return "signed-out";
+  }
   if (input.identityTransitionInFlight || !input.localIdentityRestoreSettled) {
     return "restoring-session";
   }

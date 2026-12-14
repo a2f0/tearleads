@@ -287,6 +287,19 @@ describe("resolveAccountBootstrapPhase", () => {
     expect(phaseOf({ databaseFailed: true, hasSigningKey: false })).toBe(
       "signed-out",
     );
+    // Active onboarding (such as confirming the newly generated recovery key
+    // backup) must stay mounted while a background database boot fails/retries;
+    // locking the keyring still preempts onboarding.
+    expect(
+      phaseOf({ databaseFailed: true, onboardingPhase: "confirming-backup" }),
+    ).toBe("confirming-backup");
+    expect(
+      phaseOf({
+        databaseFailed: true,
+        isLocked: true,
+        onboardingPhase: "confirming-backup",
+      }),
+    ).toBe("signed-out");
   });
 });
 
