@@ -128,6 +128,7 @@ function createEngineLocalProjectionView(
   };
   const listeners = new Set<() => void>();
   let unsubscribeStore: (() => void) | null = null;
+  let unsubscribeExplorerSlice: (() => void) | null = null;
   let loadGeneration = 0;
 
   const emit = () => {
@@ -166,13 +167,18 @@ function createEngineLocalProjectionView(
       emit();
       void refreshDocuments();
     });
+    unsubscribeExplorerSlice = client.subscribe("explorer", () => {
+      void refreshDocuments();
+    });
     void refreshDocuments();
   };
 
   const releaseIfUnused = () => {
-    if (listeners.size === 0 && unsubscribeStore) {
-      unsubscribeStore();
+    if (listeners.size === 0) {
+      unsubscribeStore?.();
       unsubscribeStore = null;
+      unsubscribeExplorerSlice?.();
+      unsubscribeExplorerSlice = null;
     }
   };
 

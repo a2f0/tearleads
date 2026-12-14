@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { FailingInitMockWorker } from "../../../test/helpers/mockWorker";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -107,7 +106,6 @@ test(
         createLocalKeyring,
         diagnostics: bootFailureDiagnostics.diagnostics,
         localIdentityNamespace: OFFLINE_NAMESPACE,
-        workerConstructor: FailingInitMockWorker,
       }).withOverrides({
         createEngineClient: async () => {
           throw new Error("simulated offline boot failure");

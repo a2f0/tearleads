@@ -10,7 +10,7 @@ import {
 } from "@tearleads/client-sdk";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { createMockApiClient } from "@tearleads/test-utils";
-import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../test/helpers/deferred";
 import {
   ensureContainerTables,
   ensureDocumentTables,

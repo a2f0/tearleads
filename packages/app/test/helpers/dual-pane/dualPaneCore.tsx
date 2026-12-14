@@ -135,7 +135,6 @@ export function renderDualPane({
   autoProvisionLeft = true,
   autoProvisionRight = true,
   children,
-  engineRuntimeMode,
   navigationMode = "windowed",
   rightPaneProvider: RightPaneProvider = PaneProvider,
   seedPeerIdentities = false,
@@ -143,7 +142,6 @@ export function renderDualPane({
   autoProvisionLeft?: boolean;
   autoProvisionRight?: boolean;
   children?: ReactNode;
-  engineRuntimeMode?: "legacy" | "rust-engine";
   navigationMode?: NavigationMode;
   rightPaneProvider?: typeof PaneProvider;
   seedPeerIdentities?: boolean;
@@ -171,10 +169,7 @@ export function renderDualPane({
     <AppLayoutTestProviders navigationMode={navigationMode}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
-          <PaneProvider
-            engineRuntimeMode={engineRuntimeMode}
-            hostConfig={leftHostConfig}
-          >
+          <PaneProvider hostConfig={leftHostConfig}>
             <AppTestRuntimeScopeProbe />
             {autoProvisionLeft && <PaneAutoProvisioner />}
             {children}
@@ -186,10 +181,7 @@ export function renderDualPane({
           </PaneProvider>
         </PaneSideProvider>
         <PaneSideProvider side="right">
-          <RightPaneProvider
-            engineRuntimeMode={engineRuntimeMode}
-            hostConfig={rightHostConfig}
-          >
+          <RightPaneProvider hostConfig={rightHostConfig}>
             <AppTestRuntimeScopeProbe />
             {autoProvisionRight && <PaneAutoProvisioner />}
             {children}

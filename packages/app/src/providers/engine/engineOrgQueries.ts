@@ -119,8 +119,25 @@ export async function setEngineOrgSyncPause(
   client: EngineClient,
   organizationId: string,
   paused: boolean,
+  options?: EngineOrgSessionOptions,
 ): Promise<OrganizationSyncPauseResult> {
   try {
+    let remoteMembership: OrganizationMembership | null = null;
+    if (options?.tearleads && options.apiBaseUrl) {
+      await ensureAuthenticatedEngineSyncSession(
+        client,
+        options.apiBaseUrl,
+        options.tearleads,
+      );
+      const data = await runEngineRemoteOrgWorkflow(client, {
+        operation: "updateOrganizationMembership",
+        organizationId,
+        syncPaused: paused,
+      });
+      remoteMembership = parseOrganizationMembership(
+        readRecordField(data, "membership"),
+      );
+    }
     const response = await client.dispatch({
       method: "setOrgSyncPause",
       organizationId,
@@ -141,14 +158,16 @@ export async function setEngineOrgSyncPause(
     const cached = cachedList?.find(
       (entry) => entry.organizationId === response.organizationId,
     );
-    const membership: OrganizationMembership = cached
-      ? { ...cached, syncPaused: response.paused }
-      : {
-          isPersonalOrganizationOwner: false,
-          leaveRequestedAt: null,
-          organizationId: response.organizationId,
-          syncPaused: response.paused,
-        };
+    const membership: OrganizationMembership =
+      remoteMembership ??
+      (cached
+        ? { ...cached, syncPaused: response.paused }
+        : {
+            isPersonalOrganizationOwner: false,
+            leaveRequestedAt: null,
+            organizationId: response.organizationId,
+            syncPaused: response.paused,
+          });
     if (cachedList && cached) {
       const updatedList = cachedList.map((entry) =>
         entry.organizationId === response.organizationId ? membership : entry,
@@ -162,7 +181,8 @@ export async function setEngineOrgSyncPause(
     };
   } catch (error: unknown) {
     return {
-      httpStatus: null,
+      httpStatus:
+        error instanceof EngineRemoteWorkflowError ? error.status : null,
       message: unknownErrorMessage(error),
       status: "failed",
     };

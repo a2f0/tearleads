@@ -463,3 +463,37 @@ test("useEngineLiveSync uses enrolled device signer on paired seedless installs"
   }
   view.unmount();
 });
+
+test("useEngineLiveSync cycles syncSetOnline false->true on subscribeConnectionRefresh when running online", async () => {
+  const { baseInput, dispatched } = makeLiveSyncFixture();
+  let triggerRefresh: (() => void) | null = null;
+  const view = render(
+    <LiveSyncHarness
+      input={{
+        ...baseInput,
+        subscribeConnectionRefresh: (listener) => {
+          triggerRefresh = listener;
+          return () => {
+            triggerRefresh = null;
+          };
+        },
+      }}
+    />,
+  );
+  await waitFor(() =>
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+    ]),
+  );
+  act(() => triggerRefresh?.());
+  await waitFor(() =>
+    expect(
+      dispatched
+        .filter((c) => c.method === "syncSetOnline")
+        .map((c) => (c.method === "syncSetOnline" ? c.online : null)),
+    ).toEqual([false, true]),
+  );
+  view.unmount();
+  expect(triggerRefresh).toBeNull();
+});

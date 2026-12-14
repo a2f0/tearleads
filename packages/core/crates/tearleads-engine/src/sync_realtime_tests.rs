@@ -152,6 +152,7 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
         .unwrap();
     assert_eq!(fx.outcome, RealtimeOutcomeKind::InitialAcknowledged);
     assert!(fx.crawl_root_lane);
+    assert!(fx.refresh_organization_memberships);
     assert!(rt.is_acknowledged());
     assert!(matches!(
         rt.catch_up_state(),

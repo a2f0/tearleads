@@ -468,3 +468,11 @@ export function useOptionalIdentitySigningFingerprint():
   const context = useContext(IdentityContext);
   return context ? context.signingFingerprint : undefined;
 }
+
+/**
+ * Returns whether an identity transition (import/switch/create/recovery) is
+ * currently in flight under `IdentityProvider`, or `false` outside one.
+ */
+export function useOptionalIdentityTransitionInFlight(): boolean {
+  return useContext(IdentityContext)?.identityTransitionInFlight ?? false;
+}

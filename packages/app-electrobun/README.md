@@ -67,9 +67,9 @@ Bun main process over `@tearleads/core/native`, authenticated by a per-launch
 token delivered exclusively through Electrobun's native `BrowserWindow` preload.
 The renderer wires [`createElectrobunHostConfig`](src/renderer/electrobunHostConfig.ts)
 directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
-and OS keychain wrapping with `releaseDatabaseOnPageHide: false` and without
-`reuseDatabaseWorker: true`, failing closed if the preload bridge config is
-missing instead of falling back to WebView workers.
+and OS keychain wrapping with `releaseDatabaseOnPageHide: false`, failing
+closed if the preload bridge config is missing instead of falling back to
+WebView workers.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
 `dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`), and

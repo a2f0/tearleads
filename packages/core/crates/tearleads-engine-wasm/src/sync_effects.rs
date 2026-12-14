@@ -5,13 +5,11 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{
-    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, StoragePort,
-    WebSocketFrame, WebSocketPort, WebSocketState,
+    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, WebSocketFrame,
+    WebSocketPort, WebSocketState,
 };
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::{DocumentLaneBatchEntry, ParentLaneBatchEntry};
-use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
@@ -128,7 +126,9 @@ pub(crate) struct IntentReplayOpState {
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
 #[derive(Debug)]
 pub(crate) enum PendingHttpOp {
-    MintWsTicket { request_id: u64 },
+    MintWsTicket {
+        request_id: u64,
+    },
     ParentLanePage(Box<ParentLanePageState>),
     DocumentLanePage(Box<DocumentLanePageState>),
     IntentReplay(Box<IntentReplayOpState>),
@@ -139,13 +139,21 @@ pub(crate) enum PendingHttpOp {
     ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
     DocumentAttachmentsList(Box<DocumentAttachmentsOpState>),
     RemoteWorkflow(Box<RemoteWorkflowOpState>),
-    Logout { request_id: u64 },
+    RefreshOrganizationMemberships {
+        request_id: u64,
+        session_user_id: Option<String>,
+    },
+    Logout {
+        request_id: u64,
+    },
 }
 
 impl PendingHttpOp {
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
-            Self::MintWsTicket { request_id } | Self::Logout { request_id } => *request_id,
+            Self::MintWsTicket { request_id }
+            | Self::RefreshOrganizationMemberships { request_id, .. }
+            | Self::Logout { request_id } => *request_id,
             Self::ParentLanePage(p) => p.request_id,
             Self::DocumentLanePage(d) => d.request_id,
             Self::IntentReplay(i) => i.request_id,
@@ -316,18 +324,6 @@ impl WebSocketPort for EffectWebSocketPort {
             code,
             reason: reason.map(str::to_owned),
         });
-    }
-}
-
-/// Loads `organization_sync_pauses` and `organization_sync_resume_resets` from
-/// SQLite into `engine`, marking pauses read-failed (fail-closed) on any SQL error.
-pub(crate) fn load_org_pauses_from_storage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    engine: &mut SyncEngine,
-) {
-    match read_org_sync_pause_state(storage) {
-        Ok(state) => engine.load_organization_pauses(state.paused, state.resume_resets),
-        Err(_) => engine.mark_organization_pauses_read_failed(),
     }
 }
 

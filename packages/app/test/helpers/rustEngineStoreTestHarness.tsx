@@ -22,8 +22,8 @@ export interface BootedRustEngineApp {
 }
 
 /**
- * Renders `<AppRuntimeProvider engineRuntimeMode="rust-engine">` backed by a
- * real compiled `tearleads_engine_wasm.wasm` instance, generates an identity,
+ * Renders `<AppRuntimeProvider>` backed by a real compiled
+ * `tearleads_engine_wasm.wasm` instance, generates an identity,
  * waits for `dbStatus === "ready"`, bootstraps a local root container in Rust
  * SQLite, and returns the live handles + cleanup function.
  */
@@ -83,7 +83,6 @@ export async function bootRealWasmAppRuntime(options: {
   const renderTree = (autoProvisionEnabled: boolean) => (
     <AppRuntimeProvider
       autoProvisionEnabled={autoProvisionEnabled}
-      engineRuntimeMode="rust-engine"
       hostConfig={hostConfig}
     >
       <BootProbe />

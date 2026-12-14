@@ -12,7 +12,7 @@ import {
   renderHook,
   waitFor,
 } from "@testing-library/react";
-import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../test/helpers/deferred";
 import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,

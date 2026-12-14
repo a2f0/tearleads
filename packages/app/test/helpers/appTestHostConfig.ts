@@ -1,4 +1,3 @@
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import type { AppHostConfigOptions } from "../../src/host/AppHostConfig";
 import {
   saveSystemMonitorMode,
@@ -6,7 +5,6 @@ import {
 } from "../../src/mini-apps/system-monitor/systemMonitorMode";
 import { createInMemoryEngineClientFactory } from "./inMemoryEngineClientFactory";
 import { resolveTestHostProfile } from "./manualIdentityProfile";
-import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "./testHostConfig";
 
@@ -22,11 +20,7 @@ export function pinWindowedSystemMonitors() {
 type TestAppHostConfigOptions = Partial<
   Pick<
     AppHostConfigOptions,
-    | "createEngineClient"
-    | "createSQLiteRuntime"
-    | "deleteEngineDatabase"
-    | "navigationMode"
-    | "profile"
+    "createEngineClient" | "deleteEngineDatabase" | "navigationMode" | "profile"
   >
 > & {
   // Keep the profile's identity autopilot on. Defaults to off so these smoke
@@ -52,10 +46,6 @@ export function createTestAppHostConfig({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: engineFactory.createEngineClient,
     createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-    createSQLiteRuntime: () =>
-      createSQLiteRuntime({
-        workerConstructor: MockWorker,
-      }),
     deleteEngineDatabase: engineFactory.deleteEngineDatabase,
     profile: resolvedProfile,
     // Existing full-app smoke tests exercise the windowed shell explicitly.

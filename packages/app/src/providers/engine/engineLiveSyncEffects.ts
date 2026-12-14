@@ -159,6 +159,51 @@ async function runInstallCredentialsEffect(
   }
 }
 
+function isRunningOnlineFor(
+  refs: LiveSyncRunnerRefs,
+  client: EngineClient,
+): boolean {
+  const current = refs.stateRef.current;
+  return (
+    isRunnerActiveFor(refs, client) &&
+    current.status === "active" &&
+    current.online
+  );
+}
+
+/**
+ * Forces a fresh realtime WebSocket connection on host connection-refresh
+ * events (e.g., mobile resume from background or network handoff) by toggling
+ * the Rust engine's online state inside the client workflow queue so any
+ * in-flight remote mutation completes first.
+ */
+export async function runLiveSyncConnectionRefresh(
+  client: EngineClient,
+  refs: LiveSyncRunnerRefs,
+): Promise<void> {
+  if (!isRunningOnlineFor(refs, client)) {
+    return;
+  }
+  try {
+    await enqueueClientWorkflow(client, async () => {
+      if (!isRunningOnlineFor(refs, client)) {
+        return;
+      }
+      await client.dispatch({ method: "syncSetOnline", online: false });
+      if (!isRunningOnlineFor(refs, client)) {
+        return;
+      }
+      await client.dispatch({ method: "syncSetOnline", online: true });
+    });
+  } catch (error: unknown) {
+    logNonTeardownSyncError(
+      refs,
+      "Failed to refresh Rust engine sync connection",
+      error,
+    );
+  }
+}
+
 export async function runLiveSyncEffect(
   client: EngineClient,
   effect: EngineLiveSyncEffect,

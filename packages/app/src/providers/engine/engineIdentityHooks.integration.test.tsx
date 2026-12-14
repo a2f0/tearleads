@@ -103,11 +103,7 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
   }
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );

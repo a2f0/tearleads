@@ -56,7 +56,7 @@ test(
       createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace: namespace,
       promptAccountName: true,
-    }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+    }).withOverrides(storage.hostOverrides());
 
     // Hold /auth/verify during first launch so the page unmounts after
     // POST /auth/register committed and persisted the signed-out session.

@@ -1,10 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, waitFor } from "@testing-library/react";
-import { renderDatabaseProvider } from "../../../test/helpers/databaseProviderTestHarness";
-import { createRestartSensitiveSQLiteRuntimeFactory } from "../../../test/helpers/databaseRuntimeFactories";
-
-const TEST_SIGNING_FINGERPRINT =
-  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  type EngineHostContextValue,
+  EngineProvider,
+  useOptionalEngineHost,
+} from "../engine/EngineProvider";
+import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
+import { useDatabase } from "./DatabaseProvider";
 
 function dispatchPersistedPageShow(): void {
   const event = new Event("pageshow");
@@ -12,12 +16,48 @@ function dispatchPersistedPageShow(): void {
   window.dispatchEvent(event);
 }
 
+function renderEnginePageHideHarness(options?: {
+  readonly releaseDatabaseOnPageHide?: boolean;
+}) {
+  const fake = createFakeEngineClient();
+  const captured: {
+    db: ReturnType<typeof useDatabase> | null;
+    host: EngineHostContextValue | null;
+  } = { db: null, host: null };
+
+  function Probe() {
+    captured.db = useDatabase();
+    captured.host = useOptionalEngineHost();
+    return null;
+  }
+
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "http://localhost:3001",
+    createEngineClient: async () => fake.client,
+    releaseDatabaseOnPageHide: options?.releaseDatabaseOnPageHide,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <EngineProvider>
+        <Probe />
+      </EngineProvider>
+    </AppHostConfigProvider>,
+  );
+
+  return { captured, fake, view };
+}
+
 afterEach(() => {
   cleanup();
 });
 
 test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide termination while reloading on bfcache restore", async () => {
-  const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   let reloadCount = 0;
   const originalReload = window.location.reload;
   Object.defineProperty(window.location, "reload", {
@@ -28,32 +68,31 @@ test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide te
     writable: true,
   });
 
-  const view = renderDatabaseProvider({
-    createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
+  const { captured, fake, view } = renderEnginePageHideHarness({
     releaseDatabaseOnPageHide: false,
   });
 
   try {
-    await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
+      await captured.host?.open({
+        dbName: "/app-identity-test.db",
+        key: "test",
+        persistence: "memory",
+        scopeKey: "test",
+      });
     });
     await waitFor(() => {
-      expect(view.getControls().status).toBe("ready");
+      expect(captured.db?.status).toBe("ready");
     });
 
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
 
-    expect(runtimeFactory.getStats()).toEqual({
-      closeCount: 0,
-      createCount: 1,
-      initCount: 1,
-      terminateCount: 0,
-    });
+    expect(fake.terminated()).toBe(false);
+    expect(fake.closed()).toBe(false);
     expect(reloadCount).toBe(0);
-    expect(view.getControls().status).toBe("ready");
+    expect(captured.db?.status).toBe("ready");
 
     act(() => {
       dispatchPersistedPageShow();
@@ -65,16 +104,11 @@ test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide te
       value: originalReload,
       writable: true,
     });
-    await act(async () => {
-      view.unmount();
-      runtimeFactory.releaseClose();
-      await Promise.resolve();
-    });
+    view.unmount();
   }
 });
 
 test("browser OPFS hosts keep default pagehide termination and bfcache reload active", async () => {
-  const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   let reloadCount = 0;
   const originalReload = window.location.reload;
   Object.defineProperty(window.location, "reload", {
@@ -85,17 +119,19 @@ test("browser OPFS hosts keep default pagehide termination and bfcache reload ac
     writable: true,
   });
 
-  const view = renderDatabaseProvider({
-    createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
-  });
+  const { captured, fake, view } = renderEnginePageHideHarness();
 
   try {
-    await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
+      await captured.host?.open({
+        dbName: "/app-identity-test.db",
+        key: "test",
+        persistence: "memory",
+        scopeKey: "test",
+      });
     });
     await waitFor(() => {
-      expect(view.getControls().status).toBe("ready");
+      expect(captured.db?.status).toBe("ready");
     });
 
     act(() => {
@@ -103,12 +139,7 @@ test("browser OPFS hosts keep default pagehide termination and bfcache reload ac
       dispatchPersistedPageShow();
     });
 
-    expect(runtimeFactory.getStats()).toEqual({
-      closeCount: 0,
-      createCount: 1,
-      initCount: 1,
-      terminateCount: 1,
-    });
+    expect(fake.terminated()).toBe(true);
     expect(reloadCount).toBe(1);
   } finally {
     Object.defineProperty(window.location, "reload", {
@@ -116,10 +147,6 @@ test("browser OPFS hosts keep default pagehide termination and bfcache reload ac
       value: originalReload,
       writable: true,
     });
-    await act(async () => {
-      view.unmount();
-      runtimeFactory.releaseClose();
-      await Promise.resolve();
-    });
+    view.unmount();
   }
 });

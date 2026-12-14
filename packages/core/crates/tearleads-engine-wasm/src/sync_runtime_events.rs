@@ -188,7 +188,10 @@ impl WasmSyncRuntime {
             slices.push("documents".to_owned());
         }
         if rt_effects.refresh_organization_memberships {
-            slices.push("org-manager".to_owned());
+            self.engine
+                .realtime_mut()
+                .set_applied_memberships_revision(None);
+            self.memberships.refresh_pending = true;
         }
         if !slices.is_empty() {
             effects.push(HostEffect::InvalidateSlices { slice_keys: slices });
@@ -240,6 +243,7 @@ impl WasmSyncRuntime {
         self.pending_org_read_model_syncs.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
+        self.memberships.clear();
     }
 
     pub(crate) fn set_online<H: EngineHostCallbacks>(
@@ -320,6 +324,10 @@ impl WasmSyncRuntime {
                     .settle_success(&op.admitted_key, op.admitted_token);
                 self.engine
                     .request_attachment_sync(op.local_id, op.document_id);
+                None
+            }
+            PendingHttpOp::RefreshOrganizationMemberships { .. } => {
+                self.memberships.refresh_pending = true;
                 None
             }
             PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. } => None,

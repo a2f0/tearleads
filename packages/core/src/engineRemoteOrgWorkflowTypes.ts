@@ -197,6 +197,12 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly operation: "listUserOrganizations";
       readonly nowIso?: string;
     }
+  | {
+      readonly operation: "updateOrganizationMembership";
+      readonly organizationId: string;
+      readonly syncPaused: boolean;
+      readonly nowIso?: string;
+    }
   | (EngineRemoteJournalSubmissionInput & {
       readonly operation: "createGroup";
       readonly request?: Readonly<Record<string, unknown>>;

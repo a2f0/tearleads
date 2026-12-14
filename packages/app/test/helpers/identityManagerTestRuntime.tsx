@@ -1,5 +1,4 @@
 import type { Tearleads } from "@tearleads/client-sdk";
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { cleanup } from "@testing-library/react";
 import { type PropsWithChildren, useEffect } from "react";
 import {
@@ -14,7 +13,6 @@ import {
   createInMemoryEngineClientFactory,
 } from "./inMemoryEngineClientFactory";
 import { withManualIdentity } from "./manualIdentityProfile";
-import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "./testHostConfig";
 
@@ -33,10 +31,6 @@ export function createIdentityManagerHostConfig(
   const base = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: engineFactory.createEngineClient,
-    createSQLiteRuntime: () =>
-      createSQLiteRuntime({
-        workerConstructor: MockWorker,
-      }),
     deleteEngineDatabase: engineFactory.deleteEngineDatabase,
     profile: withManualIdentity(APP_HOST_PROFILES.app),
     storagePersistence: {
@@ -49,7 +43,7 @@ export function createIdentityManagerHostConfig(
   // A host-supplied keyring marks the keychain host-managed, which disables PIN
   // locking outright (canManagePinCode, LocalKeyringLockProvider.tsx), so PIN
   // tests must opt into the browser-managed keychain instead. Every other test
-  // needs a keyring: without one the SQLite cipher-key resolver refuses to boot
+  // needs a keyring: without one the Rust engine key resolver refuses to boot
   // (by design — no development-key fallback), leaving the database permanently
   // in "error" and the assertions running against a degraded app.
   return options.browserManagedKeyring
@@ -84,21 +78,15 @@ function TearleadsProbe({
 
 export function IdentityManagerTestRuntime({
   children,
-  engineRuntimeMode,
   hostConfig,
   onTearleadsReady,
 }: PropsWithChildren<{
-  engineRuntimeMode?: "legacy" | "rust-engine";
   hostConfig: AppHostConfig;
   onTearleadsReady: (tearleads: Tearleads) => void;
 }>) {
   return (
     <DeveloperModeProvider>
-      <AppRuntimeProvider
-        autoProvisionEnabled={false}
-        engineRuntimeMode={engineRuntimeMode}
-        hostConfig={hostConfig}
-      >
+      <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
         <TearleadsProbe onReady={onTearleadsReady} />
         {children}
       </AppRuntimeProvider>

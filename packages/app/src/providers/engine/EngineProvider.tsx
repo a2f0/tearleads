@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import {
   type EngineProviderEvent,
@@ -28,38 +27,15 @@ import {
   INITIAL_LIFECYCLE_SNAPSHOT,
   sameLifecycleSnapshot,
 } from "./engineProviderTeardown";
+import type { EngineHostContextValue } from "./engineProviderTypes";
+import { RustEngineDatabaseOverlay } from "./RustEngineDatabaseOverlay";
 import {
   type EngineProviderRefs,
   useEngineDeleteActions,
   useEngineOpenAction,
 } from "./useEngineProviderActions";
 
-export type {
-  EngineHostSnapshot,
-  EngineLifecycleControls,
-  EngineLifecycleSnapshot,
-};
-
-export interface EngineHostContextValue {
-  readonly available: boolean;
-  readonly client: EngineClient | null;
-  readonly close: () => Promise<void>;
-  readonly deleteDatabase: (current?: () => boolean) => Promise<void>;
-  readonly getHostSnapshot: () => EngineHostSnapshot;
-  readonly lifecycleSnapshot: EngineLifecycleSnapshot;
-  readonly open: (options: CreateEngineClientOptions) => Promise<EngineClient>;
-  readonly publishLifecycle: (
-    snapshot: EngineLifecycleSnapshot,
-    controls: EngineLifecycleControls,
-  ) => void;
-  readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
-  readonly reopenLifecycle: () => void;
-  readonly retryLifecycle: () => void;
-  readonly state: EngineProviderState;
-  readonly subscribeHostState: (listener: () => void) => () => void;
-  readonly terminateNow: () => void;
-  readonly waitingForAnotherTab: boolean;
-}
+export type { EngineHostContextValue, EngineHostSnapshot };
 
 const EngineHostContext = createContext<EngineHostContextValue | null>(null);
 
@@ -230,7 +206,8 @@ function useEngineCloseAndCleanup(input: {
  * runtime tree, consuming {@link AppHostConfigOptions.createEngineClient} and
  * {@link AppHostConfigOptions.deleteEngineDatabase}, tagging every async open
  * and delete with a monotonic request id so stale opens close cleanly on
- * supersede or unmount.
+ * supersede or unmount, and exposing `DatabaseContext` + runtime infra overlay
+ * directly to descendants.
  */
 export function EngineProvider({ children }: PropsWithChildren) {
   const {
@@ -299,7 +276,9 @@ export function EngineProvider({ children }: PropsWithChildren) {
 
   return (
     <EngineHostContext.Provider value={value}>
-      {children}
+      <RustEngineDatabaseOverlay engineHost={value}>
+        {children}
+      </RustEngineDatabaseOverlay>
     </EngineHostContext.Provider>
   );
 }

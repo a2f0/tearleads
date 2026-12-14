@@ -62,12 +62,11 @@ over HTTP after that acknowledgement (see
 A parent refresh still reveals that something changed and when the notification
 arrived. This contract minimizes event details; it does not hide traffic timing.
 
-SDK hosts must forward `resync_required` into `tearleads.events` with a fresh
-local event `id` and the frame's `containerIds` before starting HTTP refreshes.
-The app binding does this in
-[`resyncContainerAccess`](../../../packages/app/src/providers/sdk/containerAccessResync.ts).
-Refreshing HTTP caches alone does not invalidate projections held by open
-document stores.
+The Rust realtime coordinator handles `resync_required` in
+[`realtime_hints.rs`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)
+by evicting cached projections for the affected `containerIds` and scheduling a
+forced refresh before subsequent reads. Refreshing HTTP caches alone does not
+invalidate projections held by open document sessions.
 
 A generic parent hint invalidates the parent's entire known subtree, including
 unaffected siblings. It also refreshes the root lane to cover moves that occurred

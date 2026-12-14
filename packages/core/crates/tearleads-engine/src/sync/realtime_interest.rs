@@ -132,6 +132,7 @@ pub(super) fn encode_container_decl(
     kind: ContainerDeclKind,
     decl_id: &str,
     bounded: &[String],
+    organization_memberships_revision: Option<&str>,
 ) -> Result<String, SyncError> {
     let decl = match kind {
         ContainerDeclKind::Add => WsClientDeclaration::KnownContainersAdd {
@@ -145,6 +146,7 @@ pub(super) fn encode_container_decl(
         ContainerDeclKind::Initial => WsClientDeclaration::KnownContainers {
             container_ids: bounded.to_vec(),
             declaration_id: Some(decl_id.to_owned()),
+            organization_memberships_revision: organization_memberships_revision.map(str::to_owned),
         },
     };
     decl.to_json_text()

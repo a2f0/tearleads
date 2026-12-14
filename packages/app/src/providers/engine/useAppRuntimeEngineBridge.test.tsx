@@ -15,7 +15,6 @@ import {
   useOptionalEngineHost,
 } from "./EngineProvider";
 import {
-  type AppEngineRuntimeMode,
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,
 } from "./useAppRuntimeEngineBridge";
@@ -95,7 +94,6 @@ interface BridgeHarnessProps {
   ) => Promise<void>;
   readonly createLocalKeyring?: LocalKeyringFactory | undefined;
   readonly isLocked: boolean;
-  readonly mode: AppEngineRuntimeMode;
   readonly persistence?: "memory" | "opfs-sahpool";
   readonly restoreSession?: (
     client: EngineClient,
@@ -134,7 +132,6 @@ test("useAppRuntimeEngineBridge drives open, switch, lock, retry, and reuses one
       isLocked: props.isLocked,
       localIdentityNamespace: "pane-left",
       logError: () => {},
-      mode: props.mode,
       persistence: props.persistence ?? "memory",
       restoreSession: props.restoreSession,
       sessionRestoreSettled: props.sessionRestoreSettled,
@@ -173,32 +170,18 @@ test("useAppRuntimeEngineBridge drives open, switch, lock, retry, and reuses one
       bootstrapSystem: () => bootstrapDeferred.promise,
       createLocalKeyring: keyringTracker.factory,
       isLocked: false,
-      mode: "rust-engine",
       restoreSession: () => restoreDeferred.promise,
       sessionRestoreSettled: false,
       signingFingerprint: "fp-alice",
       ...overrides,
     });
 
-  // 1. Legacy mode NEVER opens the Rust engine.
-  const view = render(
-    renderTree({
-      createLocalKeyring: keyringTracker.factory,
-      isLocked: false,
-      mode: "legacy",
-      sessionRestoreSettled: true,
-      signingFingerprint: "fp-alice",
-    }),
-  );
-  expect(openCalls).toHaveLength(0);
-  expect(captured.lifecycle?.mode).toBe("legacy");
-
-  // 2. Opting into rust-engine mode while locked stays locked with 0 opens.
-  view.rerender(renderRust({ isLocked: true }));
+  // 1. Starting locked stays locked with 0 opens.
+  const view = render(renderRust({ isLocked: true }));
   expect(captured.lifecycle?.state.status).toBe("locked");
   expect(openCalls).toHaveLength(0);
 
-  // 3. Unlock with fp-alice -> opening_engine -> EngineProvider.open().
+  // 2. Unlock with fp-alice -> opening_engine -> EngineProvider.open().
   view.rerender(renderRust({ isLocked: false }));
   await waitFor(() => {
     expect(openCalls).toHaveLength(1);
@@ -289,7 +272,6 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
       isLocked: props.isLocked,
       localIdentityNamespace: null,
       logError: () => {},
-      mode: props.mode,
       persistence: props.persistence ?? "opfs-sahpool",
       sessionRestoreSettled: props.sessionRestoreSettled,
       signingFingerprint: props.signingFingerprint,
@@ -321,7 +303,6 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
     mount({
       createLocalKeyring: undefined,
       isLocked: false,
-      mode: "rust-engine",
       persistence: "opfs-sahpool",
       sessionRestoreSettled: true,
       signingFingerprint: "fp-no-keyring",
@@ -339,7 +320,6 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
     mount({
       createLocalKeyring: keyring,
       isLocked: false,
-      mode: "rust-engine",
       persistence: "memory",
       sessionRestoreSettled: true,
       signingFingerprint: "fp-wait",
@@ -353,7 +333,6 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
     mount({
       createLocalKeyring: keyring,
       isLocked: false,
-      mode: "rust-engine",
       persistence: "memory",
       sessionRestoreSettled: true,
       signingFingerprint: "fp-wait",
@@ -372,7 +351,6 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
       },
       createLocalKeyring: keyring,
       isLocked: false,
-      mode: "rust-engine",
       persistence: "memory",
       sessionRestoreSettled: true,
       signingFingerprint: "fp-fail",
@@ -446,7 +424,6 @@ test("useAppRuntimeEngineBridge handles delayed client commit and logs close() r
           message instanceof Error ? message.message : String(message),
         );
       },
-      mode: "rust-engine",
       persistence: "memory",
       restoreSession: async () => {
         restoreRuns += 1;

@@ -19,6 +19,7 @@ export function createSelfContactIdentitySource(
   view: Pick<LocalProjectionView, "getSnapshot" | "subscribe">,
   authority: number,
   engineClient: EngineClient | null = null,
+  isEngineCurrent?: (() => boolean) | undefined,
 ): SelfContactIdentitySource {
   const runtime = sdk.documents.workflowRuntime(null);
   const fingerprint = runtime.crypto.signingFingerprint ?? "";
@@ -36,7 +37,8 @@ export function createSelfContactIdentitySource(
     availability,
     isCurrent: () =>
       availability !== "unavailable" &&
-      isDocumentsAuthorityCurrent(sdk, authority),
+      isDocumentsAuthorityCurrent(sdk, authority) &&
+      (isEngineCurrent?.() ?? true),
     load: () =>
       engineClient
         ? loadCurrentSelfContactIdentityFromEngine(engineClient, fingerprint)

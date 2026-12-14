@@ -310,7 +310,7 @@ local application.
 - A reconnect drops cached
   [writer projections](../glossary/sync.md#writer-projection) and installs and
   acknowledges the current interest set
-  ([`packages/app/src/providers/sdk/serverEventsBinding.ts`](../../packages/app/src/providers/sdk/serverEventsBinding.ts)).
+  ([`packages/core/crates/tearleads-engine/src/sync/realtime.rs`](../../packages/core/crates/tearleads-engine/src/sync/realtime.rs)).
   The acknowledgement advances the connection generation, and the SDK then
   re-lists the tree and each document lane whose container that listing was
   served ([which lanes a catch-up lists](./document-listing-coverage.md#which-lanes-a-catch-up-lists)),
