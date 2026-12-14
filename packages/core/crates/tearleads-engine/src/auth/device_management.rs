@@ -236,7 +236,7 @@ where
     let head_secret = recovered
         .secrets_by_epoch
         .get(&recovered.head_key_epoch)
-        .ok_or_else(|| SyncError::Crypto("missing head key epoch secret".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("missing head key epoch secret"))?;
     let mut out = Vec::with_capacity(snap.head_state.devices.len());
     for entry in &snap.head_state.devices {
         // Any active peer device may write a label or descriptor, so an entry
@@ -282,7 +282,7 @@ where
         root_recovery_public_key,
         now_iso,
     )?
-    .ok_or_else(|| SyncError::Protocol("user has no committed device chain yet".to_owned()))
+    .ok_or_else(|| SyncError::protocol("user has no committed device chain yet"))
 }
 
 pub(crate) fn enforce_actor_headroom(
@@ -294,8 +294,8 @@ pub(crate) fn enforce_actor_headroom(
     if matches!(actor, DeviceMutationActor::Device { .. })
         && requires_root_for_device_chain_mutation(chain, rotates_key_epoch, adds_device)?
     {
-        return Err(SyncError::Protocol(
-            "device chain headroom requires the root identity key for this transition".to_owned(),
+        return Err(SyncError::protocol(
+            "device chain headroom requires the root identity key for this transition",
         ));
     }
     Ok(())

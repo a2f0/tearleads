@@ -1,7 +1,7 @@
 //! Resumable removed-attachment-slot detach reconciliation sub-machine
 //! ([`DetachRemovedSlotsStep`]) for [`super::step_attach::AttachmentSyncStepMachine`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 use serde_json::{Map, Value};
@@ -11,6 +11,7 @@ use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::encode_version_vector;
@@ -39,9 +40,9 @@ struct DetachWorkState {
     cursor: Option<String>,
     initial_org: String,
     access: AttachmentAccessMaterial,
-    slot_states: BTreeMap<String, RemovedSlotDetachState>,
+    slot_states: StringMap<RemovedSlotDetachState>,
     sighting_writes: Vec<(String, RemovedSlotSightingWrite)>,
-    active_by_slot: BTreeMap<String, BlobAttachmentSummaryWire>,
+    active_by_slot: StringMap<BlobAttachmentSummaryWire>,
     queue: VecDeque<String>,
     current: Option<(
         String,
@@ -133,10 +134,8 @@ impl DetachRemovedSlotsStep {
                             return Err(err);
                         }
                     };
-                    state.active_by_slot = bindings
-                        .into_iter()
-                        .map(|b| (b.slot_id.clone(), b))
-                        .collect();
+                    state.active_by_slot =
+                        StringMap::from_pairs(bindings.into_iter().map(|b| (b.slot_id.clone(), b)));
                     state.queue = state.slot_states.keys().cloned().collect();
                     self.phase = DetachPhase::DriveSlots(state);
                 }
@@ -177,8 +176,8 @@ impl DetachRemovedSlotsStep {
         let Some((slot_id, cur_state, binding, access_refreshes)) = state.current.take() else {
             deps.exec
                 .restore_removed_slot_states(&self.document_id, state.slot_states);
-            return Err(SyncError::Protocol(
-                "missing active detach slot on post response".to_owned(),
+            return Err(SyncError::protocol(
+                "missing active detach slot on post response",
             ));
         };
         match decode_step_json_response(raw) {
@@ -320,10 +319,8 @@ impl DetachRemovedSlotsStep {
             .take_removed_slot_states(&self.document_id)
             .unwrap_or_default();
         for slot_id in persisted_slots {
-            if !live_slot_ids.iter().any(|s| s == &slot_id) {
-                let _ = slot_states
-                    .entry(slot_id)
-                    .or_insert(RemovedSlotDetachState::Seen);
+            if !live_slot_ids.iter().any(|s| s == &slot_id) && !slot_states.contains_key(&slot_id) {
+                let _ = slot_states.insert(slot_id, RemovedSlotDetachState::Seen);
             }
         }
         if slot_states.is_empty() {
@@ -347,7 +344,7 @@ impl DetachRemovedSlotsStep {
             access: self.access.clone(),
             slot_states,
             sighting_writes: Vec::new(),
-            active_by_slot: BTreeMap::new(),
+            active_by_slot: StringMap::new(),
             queue: VecDeque::new(),
             current: None,
         }));
@@ -413,14 +410,14 @@ impl DetachRemovedSlotsStep {
         state: &mut DetachWorkState,
     ) -> Result<HttpRequest, SyncError> {
         if state.access.organization_id != state.initial_org {
-            return Err(SyncError::Crypto(
-                "detach document organization changed across projection refresh".to_owned(),
+            return Err(SyncError::crypto(
+                "detach document organization changed across projection refresh",
             ));
         }
         let (slot_id, _, binding, _) = state
             .current
             .as_ref()
-            .ok_or_else(|| SyncError::Protocol("missing active detach slot".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("missing active detach slot"))?;
         let event_id = random_uuid_v4(deps.rng)?;
         let author = deps.exec.author();
         let signer = AttachmentEventSigner {

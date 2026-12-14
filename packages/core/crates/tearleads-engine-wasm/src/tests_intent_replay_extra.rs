@@ -216,12 +216,10 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
         200,
         &wrap_container_projection_batch(&f2_fix.projection, f2),
     );
-    let (r3, _, _, _) = find_http_effect(&s3).expect("attachments");
-    let s4 = deliver_http_json(&host, &mut state, r3, 200, &json!([]));
-    let (r4, m4, url4, _) = find_http_effect(&s4).expect("POST /link");
-    assert_eq!(m4, "POST");
-    assert!(url4.contains(&format!("/documents/{doc_id}/link")));
-    let s5 = deliver_http_json(&host, &mut state, r4, 200, &json!({ "ok": true }));
+    let (r3, m3, url3, _) = find_http_effect(&s3).expect("POST /link");
+    assert_eq!(m3, "POST");
+    assert!(url3.contains(&format!("/documents/{doc_id}/link")));
+    let s5 = deliver_http_json(&host, &mut state, r3, 200, &json!({ "ok": true }));
     if let Some((_, _, next_url, _)) = find_http_effect(&s5) {
         assert!(
             !next_url.contains("/link") && !next_url.contains("/unlink"),

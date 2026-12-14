@@ -23,6 +23,7 @@ pub mod org_grants;
 pub mod org_leave;
 /// Organization read-model v6 reconciler, committed-delta application, and snapshot reads.
 pub mod org_read_model;
+mod org_read_model_apply;
 mod org_read_model_machine;
 mod org_read_model_parse;
 /// Purged personal-organization replacement authorization signing, verification, and pinning.
@@ -33,8 +34,10 @@ pub mod org_usage;
 pub mod pending_blobs;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
+mod policy_history_bundle;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
+mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;
 mod policy_history_walk;

@@ -98,7 +98,7 @@ pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     mutation_ctx: &ContainerMutationContext<'_>,
     container_projections: &mut BTreeMap<String, Value>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     member: &RegisteredSeedMember,
     contact_id: &str,
     ctx: &mut RosterProvisioningContext<'_>,
@@ -147,7 +147,7 @@ pub(super) fn grant_folder_groups_with_policy_commit<S, H, HA, K, C, R>(
     folder_id: &str,
     folder_projection: &mut Value,
     grants: &[SeedFolderGrant],
-    group_policies_by_name: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     existing_grants: &[OrgContainerGrantRow],
     roster_ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<usize, SeedError>

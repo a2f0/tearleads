@@ -33,7 +33,7 @@ struct ContainerExecEnv<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     rng: &'a mut HostRng<'r, H>,
     held: &'a mut HeldProjectionCitations,
     ctx: &'a ContainerMutationContext<'a>,
-    known_keks: &'a mut std::collections::BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &'a mut tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
 }
 
 /// Executes a tape-driven container mutation against concrete ports.

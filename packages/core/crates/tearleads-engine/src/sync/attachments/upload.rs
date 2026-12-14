@@ -1,13 +1,13 @@
 //! Resumable multipart attachment staging + atomic binding promotion
 //! (`AttachmentBindAccessState.tla`, `AttachmentBindDocumentVersion.tla`).
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, commit_bound_attachment_projection,
 };
+use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::documents::get_document;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -44,7 +44,7 @@ pub struct AttachmentAccessMaterial {
     /// Verified container wrap targets for this document's linked containers.
     pub wrap_targets: Vec<BlobContentKeyTargetRef>,
     /// Verified ML-KEM-1024 container public keys keyed by `containerKeyEpochId`.
-    pub container_public_keys_by_epoch_id: BTreeMap<String, Vec<u8>>,
+    pub container_public_keys_by_epoch_id: tearleads_core::canonical::StringMap<Vec<u8>>,
 }
 
 impl std::fmt::Debug for AttachmentAccessMaterial {
@@ -175,9 +175,7 @@ where
         blob_store
             .read_blob(&input.pending.storage_key)
             .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
-            .ok_or_else(|| {
-                SyncError::Protocol("local pending attachment blob missing".to_owned())
-            })?,
+            .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
     );
     let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
     let Some(identity) =
@@ -290,8 +288,8 @@ where
 
     for access_refreshes in 0..=MAX_ACCESS_STATE_REFRESHES {
         if access.organization_id != staged_org_id {
-            return Err(SyncError::Crypto(
-                "attachment organization changed across projection refresh".to_owned(),
+            return Err(SyncError::crypto(
+                "attachment organization changed across projection refresh",
             ));
         }
         let event_id = random_uuid_v4(rng)?;
@@ -363,9 +361,7 @@ where
             }
         }
     }
-    Err(SyncError::Protocol(
-        "unreachable attachment bind loop end".to_owned(),
-    ))
+    Err(SyncError::protocol("unreachable attachment bind loop end"))
 }
 
 pub(crate) fn persist_bound_attachment<S: StoragePort + ?Sized>(
@@ -390,5 +386,22 @@ pub(crate) fn persist_bound_attachment<S: StoragePort + ?Sized>(
             detached_at: None,
         },
     )?;
+    if promoted
+        && let Some(doc) = get_document(
+            storage,
+            crate::editing::DOCUMENTS_APP_KIND,
+            &pending.local_id,
+        )?
+        && let Some(doc_id) = doc.document_id.as_deref().filter(|id| !id.is_empty())
+    {
+        let _ = record_attachment_slots(
+            storage,
+            crate::editing::DOCUMENTS_APP_KIND,
+            &pending.local_id,
+            doc_id,
+            std::slice::from_ref(&pending.slot_id),
+            now_iso,
+        )?;
+    }
     Ok(promoted)
 }

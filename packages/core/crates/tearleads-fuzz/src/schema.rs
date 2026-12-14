@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 use tearleads_client::schema::{
     LOCAL_SCHEMA_LATEST_VERSION, SchemaError, all_tables, assert_restorable_local_schema_ledger,
@@ -22,7 +20,7 @@ pub(crate) fn check_parse_and_restorable_local_schema_ledger(raw: &[(i64, String
         .iter()
         .take(40)
         .map(|(ver, name, kind)| {
-            let mut columns = BTreeMap::new();
+            let mut columns = tearleads_core::canonical::StringMap::new();
             let v = match kind % 4 {
                 0 => SqlValue::Integer(*ver),
                 1 => SqlValue::Text(ver.to_string()),

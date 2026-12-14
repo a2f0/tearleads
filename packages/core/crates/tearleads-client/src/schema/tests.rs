@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -247,7 +247,7 @@ fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
     assert!(assert_restorable_local_schema_ledger(&[]).is_ok());
 
     let row = |version: i64, name: &str| {
-        let mut columns = BTreeMap::new();
+        let mut columns = tearleads_core::canonical::StringMap::new();
         columns.insert("version".to_owned(), SqlValue::Integer(version));
         columns.insert("name".to_owned(), SqlValue::Text(name.to_owned()));
         SqlRow { columns }
@@ -280,7 +280,7 @@ fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
         Err(SchemaError::Refused(msg)) if msg.contains("does not match this app")
     ));
 
-    let mut malformed = BTreeMap::new();
+    let mut malformed = tearleads_core::canonical::StringMap::new();
     malformed.insert("version".to_owned(), SqlValue::Text("one".to_owned()));
     malformed.insert("name".to_owned(), SqlValue::Text("baseline".to_owned()));
     assert!(parse_local_schema_ledger_rows(&[SqlRow { columns: malformed }]).is_none());

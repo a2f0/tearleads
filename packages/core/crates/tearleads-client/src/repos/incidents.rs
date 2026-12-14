@@ -86,8 +86,8 @@ pub fn serialize_canonical_evidence_hashes(
     let mut entries = Vec::with_capacity(evidence_hashes.len());
     for (k, v) in evidence_hashes {
         if k.is_empty() {
-            return Err(RepoError::InvalidInput(
-                "security incident evidence hash key must not be empty".to_owned(),
+            return Err(RepoError::invalid_input(
+                "security incident evidence hash key must not be empty",
             ));
         }
         entries.push((Cow::Borrowed(k.as_str()), CanonicalJson::from(v.as_str())));
@@ -115,8 +115,8 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
     incident: &SecurityIncidentWrite,
 ) -> Result<Option<SecurityIncidentRecord>, RepoError> {
     if incident.occurrence_count < 1 || incident.occurrence_count > MAX_SAFE_OCCURRENCE_COUNT {
-        return Err(RepoError::InvalidInput(
-            "security incident occurrence_count must be in 1..=9007199254740991".to_owned(),
+        return Err(RepoError::invalid_input(
+            "security incident occurrence_count must be in 1..=9007199254740991",
         ));
     }
     let evidence_hashes_json = serialize_canonical_evidence_hashes(&incident.evidence_hashes)?;

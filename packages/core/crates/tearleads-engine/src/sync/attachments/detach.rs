@@ -63,10 +63,9 @@ where
     FAccess: FnMut(&mut SyncHttpClient<'_, H, K>) -> Result<AttachmentAccessMaterial, SyncError>,
 {
     let active_bindings = list_document_attachments(client, document_id)?;
-    let active_by_slot: BTreeMap<&str, &BlobAttachmentSummaryWire> = active_bindings
-        .iter()
-        .map(|b| (b.slot_id.as_str(), b))
-        .collect();
+    let active_by_slot = tearleads_core::canonical::StringMap::from_pairs(
+        active_bindings.iter().map(|b| (b.slot_id.clone(), b)),
+    );
     let mut report = DetachReconcileReport::default();
     let mut staged_states = slot_states.clone();
     let slot_ids: Vec<String> = staged_states.keys().cloned().collect();
@@ -163,8 +162,8 @@ where
 {
     for access_refreshes in 0..=MAX_ACCESS_STATE_REFRESHES {
         if access.organization_id != initial_org {
-            return Err(SyncError::Crypto(
-                "detach document organization changed across projection refresh".to_owned(),
+            return Err(SyncError::crypto(
+                "detach document organization changed across projection refresh",
             ));
         }
         let event_id = random_uuid_v4(rng)?;
@@ -222,7 +221,5 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "unreachable detach retry loop end".to_owned(),
-    ))
+    Err(SyncError::protocol("unreachable detach retry loop end"))
 }

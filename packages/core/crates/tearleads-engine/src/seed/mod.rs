@@ -29,6 +29,7 @@ pub mod verify;
 
 mod container_metadata;
 mod container_metadata_pull;
+mod container_metadata_pull_keys;
 mod container_metadata_retry;
 mod document_create_plan;
 mod document_local_helpers;

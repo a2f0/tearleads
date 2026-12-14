@@ -155,8 +155,8 @@ where
             ..
         } if req.expected_reference.is_none() => {
             if !is_sha256_hex(state_hash) {
-                return Err(SyncError::Protocol(
-                    "stored principal policy checkpoint state_hash is invalid hex".to_owned(),
+                return Err(SyncError::protocol(
+                    "stored principal policy checkpoint state_hash is invalid hex",
                 ));
             }
             (
@@ -179,8 +179,8 @@ where
     let resp = client.get_json(&path, true)?;
     if resp.get("unchanged").and_then(Value::as_bool) == Some(true) {
         if !sent_conditional {
-            return Err(SyncError::Protocol(
-                "server returned unchanged: true for an unconditional policy request".to_owned(),
+            return Err(SyncError::protocol(
+                "server returned unchanged: true for an unconditional policy request",
             ));
         }
         let PrincipalPolicyPin::Pinned {
@@ -189,18 +189,19 @@ where
             ..
         } = &existing_cp.pin
         else {
-            return Err(SyncError::Protocol(
-                "server returned unchanged: true without an existing local policy pin".to_owned(),
+            return Err(SyncError::protocol(
+                "server returned unchanged: true without an existing local policy pin",
             ));
         };
-        let head = resp.get("head").and_then(Value::as_object).ok_or_else(|| {
-            SyncError::Protocol("unchanged policy response missing head".to_owned())
-        })?;
+        let head = resp
+            .get("head")
+            .and_then(Value::as_object)
+            .ok_or_else(|| SyncError::protocol("unchanged policy response missing head"))?;
         let srv_ver = head.get("version").and_then(Value::as_u64);
         let srv_hash = head.get("stateHash").and_then(Value::as_str);
         if srv_ver != u64::try_from(*version).ok() || srv_hash != Some(state_hash.as_str()) {
-            return Err(SyncError::Protocol(
-                "unchanged policy response head disagreed with local checkpoint".to_owned(),
+            return Err(SyncError::protocol(
+                "unchanged policy response head disagreed with local checkpoint",
             ));
         }
         return Ok(PrincipalPolicySyncOutcome::Unchanged {
@@ -217,7 +218,7 @@ where
     )?;
 
     let ver_i64 = i64::try_from(head.version)
-        .map_err(|_| SyncError::Protocol("principal policy version exceeds i64".to_owned()))?;
+        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
     let checkpoint = advance_principal_policy_checkpoint(
         storage,
         req.principal_type,
@@ -262,8 +263,8 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
         || !is_sha256_hex(state_hash)
         || !is_sha256_hex(expected_member_envelopes_root)
     {
-        return Err(SyncError::Protocol(
-            "member-envelopes requires epoch >= 1 and 64-char lowercase hex hashes".to_owned(),
+        return Err(SyncError::protocol(
+            "member-envelopes requires epoch >= 1 and 64-char lowercase hex hashes",
         ));
     }
     let path = format!(
@@ -294,23 +295,21 @@ pub(super) fn verify_principal_member_envelopes_response(
         || resp.get("epoch").and_then(Value::as_u64) != Some(expected_key_epoch)
         || resp.get("stateHash").and_then(Value::as_str) != Some(state_hash)
     {
-        return Err(SyncError::Protocol(
-            "member-envelopes response metadata disagreed with verified policy head".to_owned(),
+        return Err(SyncError::protocol(
+            "member-envelopes response metadata disagreed with verified policy head",
         ));
     }
     let envelopes = resp
         .get("envelopes")
         .filter(|v| v.is_array())
-        .ok_or_else(|| {
-            SyncError::Protocol("member-envelopes response missing envelopes array".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("member-envelopes response missing envelopes array"))?;
     let envs_art = artifact_from_json(envelopes)?;
     let computed_root = read_artifact(Some(&envs_art), "envelopes", |val| {
         principal_member_envelopes_root(val).map(|digest| hex_lower(&digest))
     })??;
     if computed_root != expected_member_envelopes_root {
-        return Err(SyncError::Crypto(
-            "member-envelopes response root disagreed with verified policy state".to_owned(),
+        return Err(SyncError::crypto(
+            "member-envelopes response root disagreed with verified policy state",
         ));
     }
     Ok(())

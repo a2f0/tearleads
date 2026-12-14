@@ -174,16 +174,16 @@ impl PrincipalHeadRef {
         let version = req_u64(obj, "version", ctx)?;
         let key_epoch = req_u64(obj, "keyEpoch", ctx)?;
         if version < 1 || key_epoch < 1 {
-            return Err(SyncError::Protocol(
-                "principal head version and keyEpoch must be >= 1".to_owned(),
+            return Err(SyncError::protocol(
+                "principal head version and keyEpoch must be >= 1",
             ));
         }
         let state_hash = req_non_empty_str(obj, "stateHash", ctx)?;
         let key_fingerprint = req_non_empty_str(obj, "keyFingerprint", ctx)?;
         if !crate::sync::is_sha256_hex(&state_hash) || !crate::sync::is_sha256_hex(&key_fingerprint)
         {
-            return Err(SyncError::Protocol(
-                "principal head stateHash and keyFingerprint must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "principal head stateHash and keyFingerprint must be 64-hex",
             ));
         }
         Ok(Self {
@@ -270,8 +270,8 @@ pub fn build_projection_member(
     encapsulation_public_key: &[u8],
 ) -> Result<PrincipalProjectionEntry, SyncError> {
     if identity_trust_domain.is_empty() || user_id.is_empty() {
-        return Err(SyncError::Protocol(
-            "identity_trust_domain and user_id must be non-empty".to_owned(),
+        return Err(SyncError::protocol(
+            "identity_trust_domain and user_id must be non-empty",
         ));
     }
     if role != "admin" && role != "member" {
@@ -302,8 +302,8 @@ pub fn encode_organization_authority_descriptor(
         || descriptor.member_group_id.is_empty()
         || descriptor.admin_group_id == descriptor.member_group_id
     {
-        return Err(SyncError::Protocol(
-            "invalid organization authority descriptor identifiers".to_owned(),
+        return Err(SyncError::protocol(
+            "invalid organization authority descriptor identifiers",
         ));
     }
     let mut sorted = descriptor.group_heads.clone();
@@ -313,16 +313,16 @@ pub fn encode_organization_authority_descriptor(
     let mut seen = BTreeSet::new();
     for h in &sorted {
         if h.principal_type != "group" || !seen.insert(h.principal_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "organization authority descriptor has invalid or duplicate group heads".to_owned(),
+            return Err(SyncError::protocol(
+                "organization authority descriptor has invalid or duplicate group heads",
             ));
         }
     }
     if !seen.contains(descriptor.admin_group_id.as_str())
         || !seen.contains(descriptor.member_group_id.as_str())
     {
-        return Err(SyncError::Protocol(
-            "organization authority descriptor must include Admins and Members heads".to_owned(),
+        return Err(SyncError::protocol(
+            "organization authority descriptor must include Admins and Members heads",
         ));
     }
     let encoded = serde_json::to_string(&json!({
@@ -344,24 +344,23 @@ pub fn parse_organization_authority_descriptor(
     ciphertext: &str,
 ) -> Result<OrganizationAuthorityDescriptor, SyncError> {
     let raw = decode_canonical_base64(ciphertext).ok_or_else(|| {
-        SyncError::Protocol("organization authority descriptor is not valid base64".to_owned())
+        SyncError::protocol("organization authority descriptor is not valid base64")
     })?;
-    let val: Value = serde_json::from_slice(&raw).map_err(|_| {
-        SyncError::Protocol("organization authority descriptor is invalid JSON".to_owned())
-    })?;
+    let val: Value = serde_json::from_slice(&raw)
+        .map_err(|_| SyncError::protocol("organization authority descriptor is invalid JSON"))?;
     let ctx = "org_authority_descriptor";
     let obj = req_obj(&val, ctx)?;
     if obj.len() != 5 || req_u64(obj, "version", ctx)? != 2 {
-        return Err(SyncError::Protocol(
-            "organization authority descriptor must be v2 with exact keys".to_owned(),
+        return Err(SyncError::protocol(
+            "organization authority descriptor must be v2 with exact keys",
         ));
     }
     let organization_id = req_non_empty_str(obj, "organizationId", ctx)?;
     let admin_group_id = req_non_empty_str(obj, "adminGroupId", ctx)?;
     let member_group_id = req_non_empty_str(obj, "memberGroupId", ctx)?;
     if admin_group_id == member_group_id {
-        return Err(SyncError::Protocol(
-            "adminGroupId and memberGroupId must differ".to_owned(),
+        return Err(SyncError::protocol(
+            "adminGroupId and memberGroupId must differ",
         ));
     }
     let arr = req_array(obj, "groupHeads", ctx)?;
@@ -370,21 +369,21 @@ pub fn parse_organization_authority_descriptor(
     for item in arr {
         let head_obj = req_obj(item, "org_authority_descriptor.head")?;
         if head_obj.len() != 6 {
-            return Err(SyncError::Protocol(
-                "organization authority descriptor group head must have exact keys".to_owned(),
+            return Err(SyncError::protocol(
+                "organization authority descriptor group head must have exact keys",
             ));
         }
         let head = PrincipalHeadRef::from_json(item)?;
         if head.principal_type != "group" || !seen.insert(head.principal_id.clone()) {
-            return Err(SyncError::Protocol(
-                "invalid or duplicate group head in organization descriptor".to_owned(),
+            return Err(SyncError::protocol(
+                "invalid or duplicate group head in organization descriptor",
             ));
         }
         heads.push(head);
     }
     if !seen.contains(&admin_group_id) || !seen.contains(&member_group_id) {
-        return Err(SyncError::Protocol(
-            "organization authority descriptor missing Admins or Members head".to_owned(),
+        return Err(SyncError::protocol(
+            "organization authority descriptor missing Admins or Members head",
         ));
     }
     tearleads_core::canonical::sort_stable_by(&mut heads, |a, b| {

@@ -80,26 +80,26 @@ impl OrganizationLeaveRequest {
         let obj = req_obj(value, ctx)?;
         let mh_val = obj
             .get("membersHead")
-            .ok_or_else(|| SyncError::Protocol("leave request missing membersHead".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("leave request missing membersHead"))?;
         let mh = req_obj(mh_val, "organization_leave_request.membersHead")?;
         let fp = req_non_empty_str(obj, "signerKeyFingerprint", ctx)?;
         if !is_sha256_hex(&fp) {
-            return Err(SyncError::Protocol(
-                "leave request signerKeyFingerprint must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "leave request signerKeyFingerprint must be 64-hex",
             ));
         }
         let version = req_u64(mh, "version", ctx)?;
         let key_epoch = req_u64(mh, "keyEpoch", ctx)?;
         if version < 1 || key_epoch < 1 {
-            return Err(SyncError::Protocol(
-                "leave request membersHead version and keyEpoch must be >= 1".to_owned(),
+            return Err(SyncError::protocol(
+                "leave request membersHead version and keyEpoch must be >= 1",
             ));
         }
         let mh_state_hash = req_non_empty_str(mh, "stateHash", ctx)?;
         let mh_key_fp = req_non_empty_str(mh, "keyFingerprint", ctx)?;
         if !is_sha256_hex(&mh_state_hash) || !is_sha256_hex(&mh_key_fp) {
-            return Err(SyncError::Protocol(
-                "leave request membersHead stateHash and keyFingerprint must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "leave request membersHead stateHash and keyFingerprint must be 64-hex",
             ));
         }
         Ok(Self {
@@ -182,29 +182,24 @@ pub fn verify_organization_leave_request(
     trusted_signing_public_key: &[u8],
 ) -> Result<(), SyncError> {
     if request.organization_id != expected_organization_id {
-        return Err(SyncError::Protocol(
-            "leave request organizationId mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("leave request organizationId mismatch"));
     }
     if request.user_id != expected_user_id {
-        return Err(SyncError::Protocol(
-            "leave request userId mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("leave request userId mismatch"));
     }
     if request.members_head.principal_id != expected_members_group_id {
-        return Err(SyncError::Protocol(
-            "leave request membersHead principalId mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "leave request membersHead principalId mismatch",
         ));
     }
     let expected_fp = hex_lower(&sha256_bytes(trusted_signing_public_key));
     if request.signer_key_fingerprint != expected_fp {
-        return Err(SyncError::Protocol(
-            "leave request signerKeyFingerprint mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "leave request signerKeyFingerprint mismatch",
         ));
     }
-    let sig = decode_canonical_base64(&request.signature).ok_or_else(|| {
-        SyncError::Protocol("leave request signature is not canonical base64".to_owned())
-    })?;
+    let sig = decode_canonical_base64(&request.signature)
+        .ok_or_else(|| SyncError::protocol("leave request signature is not canonical base64"))?;
     let art = artifact_from_json(&request.to_json())?;
     let frame = read_artifact(
         Some(&art),
@@ -212,8 +207,8 @@ pub fn verify_organization_leave_request(
         organization_leave_request_frame,
     )??;
     if !ml_dsa87_verify(&sig, &frame, trusted_signing_public_key, &[]) {
-        return Err(SyncError::Protocol(
-            "organization leave request signature is invalid".to_owned(),
+        return Err(SyncError::protocol(
+            "organization leave request signature is invalid",
         ));
     }
     Ok(())

@@ -28,21 +28,21 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
 ) -> Result<Vec<ContainerParentLaneResult>, SyncError> {
     validate_lane_batch_bounds(lanes.len(), lanes.iter().map(|l| l.limit))?;
     let mut req_lanes = Vec::with_capacity(lanes.len());
-    let mut ids_only_by_lane = BTreeSet::new();
-    let mut seen_req = BTreeSet::new();
+    let mut ids_only_by_lane: BTreeSet<String> = BTreeSet::new();
+    let mut seen_req: BTreeSet<String> = BTreeSet::new();
     for lane in lanes {
-        if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "parent lane request has empty or duplicate laneId".to_owned(),
+        if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.clone()) {
+            return Err(SyncError::protocol(
+                "parent lane request has empty or duplicate laneId",
             ));
         }
         if lane.ids_only {
             if lane.parent_id.is_some() {
-                return Err(SyncError::Protocol(
-                    "idsOnly is only valid on the root parent lane".to_owned(),
+                return Err(SyncError::protocol(
+                    "idsOnly is only valid on the root parent lane",
                 ));
             }
-            ids_only_by_lane.insert(lane.lane_id.as_str());
+            ids_only_by_lane.insert(lane.lane_id.clone());
         }
         let mut obj = Map::new();
         obj.insert("laneId".to_owned(), Value::String(lane.lane_id.clone()));
@@ -76,7 +76,7 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
         .get("results")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_READ_LANES)
-        .ok_or_else(|| SyncError::Protocol("parent-lanes response missing results".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("parent-lanes response missing results"))?;
     let mut seen_resp = BTreeSet::new();
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
@@ -98,27 +98,27 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
             });
         } else if let Some(ids_page) = entry.get("idsPage") {
             if !ids_only_by_lane.contains(lane_id.as_str()) {
-                return Err(SyncError::Protocol(
-                    "received idsPage for non-idsOnly parent lane".to_owned(),
+                return Err(SyncError::protocol(
+                    "received idsPage for non-idsOnly parent lane",
                 ));
             }
             out.push(parse_parent_ids_page(lane_id, ids_page)?);
         } else if let Some(page) = entry.get("page") {
             if ids_only_by_lane.contains(lane_id.as_str()) {
-                return Err(SyncError::Protocol(
-                    "received full page for idsOnly parent lane".to_owned(),
+                return Err(SyncError::protocol(
+                    "received full page for idsOnly parent lane",
                 ));
             }
             out.push(parse_parent_full_page(lane_id, page)?);
         } else {
-            return Err(SyncError::Protocol(
-                "parent-lane result missing page, idsPage, and failure".to_owned(),
+            return Err(SyncError::protocol(
+                "parent-lane result missing page, idsPage, and failure",
             ));
         }
     }
     if seen_resp.len() != seen_req.len() {
-        return Err(SyncError::Protocol(
-            "parent-lanes response omitted one or more requested lanes".to_owned(),
+        return Err(SyncError::protocol(
+            "parent-lanes response omitted one or more requested lanes",
         ));
     }
     Ok(out)
@@ -136,22 +136,22 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
 ) -> Result<Vec<ContainerDocumentLaneResult>, SyncError> {
     validate_lane_batch_bounds(lanes.len(), lanes.iter().map(|l| l.limit))?;
     let mut req_lanes = Vec::with_capacity(lanes.len());
-    let mut heads_only_lanes = BTreeSet::new();
-    let mut seen_req = BTreeSet::new();
-    let mut seen_containers = BTreeSet::new();
+    let mut heads_only_lanes: BTreeSet<String> = BTreeSet::new();
+    let mut seen_req: BTreeSet<String> = BTreeSet::new();
+    let mut seen_containers: BTreeSet<String> = BTreeSet::new();
     for lane in lanes {
-        if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "document lane request has empty or duplicate laneId".to_owned(),
+        if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.clone()) {
+            return Err(SyncError::protocol(
+                "document lane request has empty or duplicate laneId",
             ));
         }
-        if lane.container_id.is_empty() || !seen_containers.insert(lane.container_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "document lane request has empty or duplicate containerId".to_owned(),
+        if lane.container_id.is_empty() || !seen_containers.insert(lane.container_id.clone()) {
+            return Err(SyncError::protocol(
+                "document lane request has empty or duplicate containerId",
             ));
         }
         if lane.heads_only {
-            heads_only_lanes.insert(lane.lane_id.as_str());
+            heads_only_lanes.insert(lane.lane_id.clone());
         }
         let mut obj = Map::new();
         obj.insert("laneId".to_owned(), Value::String(lane.lane_id.clone()));
@@ -191,7 +191,7 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
         .get("results")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_READ_LANES)
-        .ok_or_else(|| SyncError::Protocol("document-lanes response missing results".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document-lanes response missing results"))?;
     let mut seen_resp = BTreeSet::new();
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
@@ -215,14 +215,14 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
             let is_heads = heads_only_lanes.contains(lane_id.as_str());
             out.push(parse_document_page(lane_id, page, is_heads)?);
         } else {
-            return Err(SyncError::Protocol(
-                "document-lane result missing page and failure".to_owned(),
+            return Err(SyncError::protocol(
+                "document-lane result missing page and failure",
             ));
         }
     }
     if seen_resp.len() != seen_req.len() {
-        return Err(SyncError::Protocol(
-            "document-lanes response omitted one or more requested lanes".to_owned(),
+        return Err(SyncError::protocol(
+            "document-lanes response omitted one or more requested lanes",
         ));
     }
     Ok(out)
@@ -260,9 +260,9 @@ fn parse_lane_failure(val: &Value) -> Result<ContainerLaneFailure, SyncError> {
         .get("status")
         .and_then(Value::as_u64)
         .filter(|s| matches!(s, 403 | 404 | 409))
-        .ok_or_else(|| SyncError::Protocol("lane failure has invalid status".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("lane failure has invalid status"))?;
     let status = u16::try_from(status_u64)
-        .map_err(|_| SyncError::Protocol("lane failure status overflow".to_owned()))?;
+        .map_err(|_| SyncError::protocol("lane failure status overflow"))?;
     let error = req_str(val, "error", "lane failure")?.to_owned();
     let code = val.get("code").and_then(Value::as_str).map(str::to_owned);
     Ok(ContainerLaneFailure {
@@ -279,7 +279,7 @@ fn parse_parent_ids_page(
     let raw_items = page
         .get("items")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("idsPage missing items".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("idsPage missing items"))?;
     let mut items = Vec::with_capacity(raw_items.len());
     for item in raw_items {
         items.push(ContainerParentIdItemWire {
@@ -306,15 +306,15 @@ fn parse_parent_full_page(
     let raw_items = page
         .get("items")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("parent page missing items".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("parent page missing items"))?;
     let mut items = Vec::with_capacity(raw_items.len());
     for item in raw_items {
         let restoration_id = opt_str(item, "restorationId")?;
         if let Some(ref rid) = restoration_id
             && !is_sha256_hex(rid)
         {
-            return Err(SyncError::Protocol(
-                "container summary restorationId is not valid sha256 hex".to_owned(),
+            return Err(SyncError::protocol(
+                "container summary restorationId is not valid sha256 hex",
             ));
         }
         items.push(ContainerSummaryWire {
@@ -327,6 +327,16 @@ fn parse_parent_full_page(
                 .to_owned(),
             system_slot: opt_str(item, "systemSlot")?,
             restoration_id,
+            // Conservative default so older servers without this flag still crawl children.
+            has_child_containers: item
+                .get("hasChildContainers")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            metadata_update_count: item
+                .get("metadataUpdateCount")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
             created_at: req_str(item, "createdAt", "container summary")?.to_owned(),
             updated_at: req_str(item, "updatedAt", "container summary")?.to_owned(),
         });
@@ -334,7 +344,7 @@ fn parse_parent_full_page(
     let raw_tombs = page
         .get("tombstones")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("parent page missing tombstones".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("parent page missing tombstones"))?;
     let mut tombstones = Vec::with_capacity(raw_tombs.len());
     for tomb in raw_tombs {
         let raw_reason = req_str(tomb, "reason", "container tombstone")?;
@@ -365,16 +375,16 @@ fn parse_document_page(
     let raw_items = page
         .get("items")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("document lane page missing items".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document lane page missing items"))?;
     let raw_heads = page.get("heads");
     if expect_heads_only && (!raw_items.is_empty() || raw_heads.is_none()) {
-        return Err(SyncError::Protocol(
-            "headsOnly document lane must return heads and empty items".to_owned(),
+        return Err(SyncError::protocol(
+            "headsOnly document lane must return heads and empty items",
         ));
     }
     if !expect_heads_only && raw_heads.is_some() {
-        return Err(SyncError::Protocol(
-            "non-headsOnly document lane must not return heads".to_owned(),
+        return Err(SyncError::protocol(
+            "non-headsOnly document lane must not return heads",
         ));
     }
     let mut items = Vec::with_capacity(raw_items.len());
@@ -382,14 +392,12 @@ fn parse_document_page(
         let linked = item
             .get("linkedContainerIds")
             .and_then(Value::as_array)
-            .ok_or_else(|| {
-                SyncError::Protocol("doc summary missing linkedContainerIds".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("doc summary missing linkedContainerIds"))?
             .iter()
             .map(|v| {
-                v.as_str().map(str::to_owned).ok_or_else(|| {
-                    SyncError::Protocol("linkedContainerIds entry must be string".to_owned())
-                })
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| SyncError::protocol("linkedContainerIds entry must be string"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         items.push(ContainerDocumentSummaryWire {
@@ -407,9 +415,9 @@ fn parse_document_page(
     }
     let heads = match raw_heads {
         Some(val) => {
-            let arr = val.as_array().ok_or_else(|| {
-                SyncError::Protocol("document lane heads must be array".to_owned())
-            })?;
+            let arr = val
+                .as_array()
+                .ok_or_else(|| SyncError::protocol("document lane heads must be array"))?;
             let mut out = Vec::with_capacity(arr.len());
             for h in arr {
                 out.push(ContainerDocumentHeadWire {
@@ -427,7 +435,7 @@ fn parse_document_page(
     let raw_tombs = page
         .get("tombstones")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("document lane page missing tombstones".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document lane page missing tombstones"))?;
     let mut tombstones = Vec::with_capacity(raw_tombs.len());
     for t in raw_tombs {
         tombstones.push(ContainerDocumentTombstoneWire {
@@ -446,6 +454,7 @@ fn parse_document_page(
     })
 }
 
+#[inline(never)]
 fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
     val.get(field)
         .and_then(Value::as_str)
@@ -453,6 +462,7 @@ fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, Sync
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
+#[inline(never)]
 fn opt_str(val: &Value, field: &str) -> Result<Option<String>, SyncError> {
     match val.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -463,12 +473,14 @@ fn opt_str(val: &Value, field: &str) -> Result<Option<String>, SyncError> {
     }
 }
 
+#[inline(never)]
 fn req_bool(val: &Value, field: &str, label: &str) -> Result<bool, SyncError> {
     val.get(field)
         .and_then(Value::as_bool)
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
+#[inline(never)]
 fn req_positive_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncError> {
     val.get(field)
         .and_then(Value::as_i64)
@@ -476,6 +488,7 @@ fn req_positive_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncEr
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing positive integer {field}")))
 }
 
+#[inline(never)]
 fn req_non_negative_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncError> {
     val.get(field)
         .and_then(Value::as_i64)

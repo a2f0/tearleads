@@ -1,7 +1,5 @@
 //! Verified attachment hydration for [`crate::online_sync`].
 
-use std::collections::BTreeMap;
-
 use loro::PeerID;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -188,7 +186,7 @@ where
         })
         .collect();
     let projections = list_attachment_blob_projections(store.db_mut(), input.local_id)?;
-    let held_slots: BTreeMap<String, (String, Option<String>)> = projections
+    let held_slots: tearleads_core::canonical::StringMap<(String, Option<String>)> = projections
         .into_iter()
         .map(|p| (p.slot_id, (p.storage_key, p.blob_id)))
         .collect();

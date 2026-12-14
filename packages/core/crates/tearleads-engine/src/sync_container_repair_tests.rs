@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_core::verification::KeyingVerificationCode;
 
@@ -38,10 +38,10 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     user_targets.insert("bob".to_owned(), bob.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
@@ -50,7 +50,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(4_000);
 
@@ -95,7 +95,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         &user_targets,
         &group_policies,
         &signer_keys,
-        &BTreeMap::new(),
+        &StringMap::new(),
         leaf_stale,
     );
 }
@@ -150,7 +150,7 @@ fn build_stale_three_level_tree(
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
 ) -> (Value, Value) {
     let crypto = &PureRustBulkCrypto;
-    let empty_keks = BTreeMap::new();
+    let empty_keks = StringMap::new();
     let mid = build_child_container_create_plan(
         crypto,
         rng,
@@ -225,17 +225,17 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     clock: &FixedClock,
     alice: &UserActor,
     bob: &UserActor,
-    user_targets: &BTreeMap<String, crate::sync::mutations::UserEncryptionTarget>,
-    group_policies: &BTreeMap<String, crate::sync::mutations::GroupPrincipalPolicyRef>,
-    signer_keys: &BTreeMap<crate::sync::document_sync_wire::WriterKeyIdentity, Vec<u8>>,
-    alice_keks: &BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    user_targets: &StringMap<crate::sync::mutations::UserEncryptionTarget>,
+    group_policies: &StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
+    signer_keys: &crate::sync::WriterKeyMap,
+    alice_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
     leaf_stale: Value,
 ) {
     let crypto = &PureRustBulkCrypto;
     // Inaccessible stale ancestor refusal: Bob cannot access/rekey ctr-mid -> ContainerKekRepairInaccessible!
     let bob_keys = bob.caller_keys();
     let bob_ctx = make_ctx(bob, &bob_keys, user_targets, group_policies, signer_keys);
-    let mut bob_held_keks = BTreeMap::new();
+    let mut bob_held_keks = StringMap::new();
     let mut http_403 = DynamicMockHttp::new(|_| {
         status_resp(
             403,
@@ -434,7 +434,7 @@ fn trusted_non_writer_document_link_refused() {
             "targets": [],
         },
     });
-    let err = verify_document_writer_projection(&forged_proj, &signer_keys, &BTreeMap::new())
+    let err = verify_document_writer_projection(&forged_proj, &signer_keys, &StringMap::new())
         .unwrap_err();
     assert!(
         matches!(

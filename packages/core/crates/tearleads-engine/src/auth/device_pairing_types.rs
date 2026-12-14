@@ -55,6 +55,21 @@ pub enum InitiatorPairingState {
     Cancelled,
 }
 
+impl InitiatorPairingState {
+    /// Short state label for diagnostics without formatting approval payloads.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Pending => "Pending",
+            Self::Approved(_) => "Approved",
+            Self::Finishing(_) => "Finishing",
+            Self::Finished => "Finished",
+            Self::Expired => "Expired",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+}
+
 /// Typed events driving [`transition_initiator_pairing`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InitiatorPairingEvent {
@@ -70,6 +85,21 @@ pub enum InitiatorPairingEvent {
     FinishFailed,
     /// Caller requested cancellation of an unfinished session.
     Cancel,
+}
+
+impl InitiatorPairingEvent {
+    /// Short event label for diagnostics without formatting approval payloads.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::ObserveApproved(_) => "ObserveApproved",
+            Self::Expire => "Expire",
+            Self::BeginFinish => "BeginFinish",
+            Self::FinishSucceeded => "FinishSucceeded",
+            Self::FinishFailed => "FinishFailed",
+            Self::Cancel => "Cancel",
+        }
+    }
 }
 
 /// Pure transition function for [`InitiatorPairingState`].
@@ -101,7 +131,9 @@ pub fn transition_initiator_pairing(
             InitiatorPairingEvent::Cancel,
         ) => Ok(InitiatorPairingState::Cancelled),
         (state, event) => Err(SyncError::Protocol(format!(
-            "illegal initiator pairing transition: event {event:?} in state {state:?}"
+            "illegal initiator pairing transition: event {} in state {}",
+            event.kind_name(),
+            state.kind_name()
         ))),
     }
 }

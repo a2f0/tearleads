@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{
     HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
@@ -376,8 +374,8 @@ fn next_state_fields_for_event(
     }
 }
 
-pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> BTreeMap<WriterKeyIdentity, Vec<u8>> {
-    let mut map = BTreeMap::new();
+pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> crate::sync::WriterKeyMap {
+    let mut map = crate::sync::WriterKeyMap::new();
     for actor in actors {
         let id = WriterKeyIdentity::new(
             &actor.author.signer_user_id,
@@ -392,9 +390,9 @@ pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> BTreeMap<WriterKeyIdenti
 pub(crate) fn make_ctx<'a>(
     actor: &'a UserActor,
     caller_keys: &'a CallerUnwrapKeys,
-    user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
-    group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
-    signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    signer_public_keys: &'a crate::sync::WriterKeyMap,
 ) -> ContainerMutationContext<'a> {
     ContainerMutationContext {
         author: &actor.author,

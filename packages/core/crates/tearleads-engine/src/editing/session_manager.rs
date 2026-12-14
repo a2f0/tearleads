@@ -4,9 +4,14 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
+use tearleads_client::repos::attachments::{
+    AttachmentBlobProjectionRecord, list_pending_attachments,
+};
+use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_core::canonical::StringMap;
+
+use crate::crdt::document_shape::list_document_attachments;
 
 use crate::materializer::ProjectionSliceChanges;
 
@@ -308,14 +313,35 @@ impl DocumentSessionManager {
         req: &ApplySessionEditRequest<'_>,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
         let session = self.get_writable_refreshed(storage, req.local_id)?;
+        let mut removed_slots = Vec::new();
+        collect_removed_attachment_slots(req.edit, &mut removed_slots);
+        let previously_live_removed: Vec<String> =
+            if !removed_slots.is_empty() && session.document_id().is_some() {
+                let pending_slot_ids = tearleads_core::canonical::collect_btree_set(
+                    list_pending_attachments(storage, req.local_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|p| p.slot_id),
+                );
+                let live_before = tearleads_core::canonical::collect_btree_set(
+                    list_document_attachments(&session.doc)
+                        .into_iter()
+                        .map(|s| s.slot_id),
+                );
+                removed_slots
+                    .iter()
+                    .filter(|s| live_before.contains(*s) && !pending_slot_ids.contains(*s))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let outcome = apply_edit_to_doc(&mut session.doc, req.edit)?;
         for att in req.attachment_projections {
             session
                 .pending_attachment_projections
                 .insert(att.slot_id.clone(), att.clone());
         }
-        let mut removed_slots = Vec::new();
-        collect_removed_attachment_slots(req.edit, &mut removed_slots);
         for slot_id in &removed_slots {
             session.pending_attachment_projections.remove(slot_id);
         }
@@ -341,6 +367,19 @@ impl DocumentSessionManager {
                 session.persist_dirty_delta(storage, rng, false, req.now_iso)?
             }
         };
+        if !previously_live_removed.is_empty()
+            && !matches!(req.commit_mode, DocumentSessionCommitMode::StageOnly)
+            && let Some(doc_id) = session.document_id().filter(|id| !id.is_empty())
+        {
+            let _ = record_attachment_slots(
+                storage,
+                session.app_kind(),
+                req.local_id,
+                doc_id,
+                &previously_live_removed,
+                req.now_iso,
+            )?;
+        }
 
         Ok(session.snapshot(queued_update_id, slice_changes))
     }

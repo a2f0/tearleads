@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
@@ -43,9 +43,9 @@ fn rekey_override_lineage_and_move_replay_depth_guards() {
     let root_b = make_root_plan(&mut rng, "org-1", "ctr-root-b", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -54,7 +54,7 @@ fn rekey_override_lineage_and_move_replay_depth_guards() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(3_000);
 
@@ -88,7 +88,7 @@ fn verify_rekey_override_lineage(
     clock: &FixedClock,
     root_a: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> crate::sync::mutations::RotatedContainerResult {
     let crypto = &PureRustBulkCrypto;
     let s1 = root_a.head.state.clone();
@@ -200,7 +200,7 @@ fn verify_move_replay_and_depth_guard(
     parent_proj: &Value,
     root_b_proj: &Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     let child = build_child_container_create_plan(
@@ -318,9 +318,9 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     let other_org_root = make_root_plan(&mut rng, "org-other", "ctr-other-org", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,

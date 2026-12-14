@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -12,7 +12,10 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, save_user_device_enrollment,
 };
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+};
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
 };
@@ -21,12 +24,15 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
+use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::device_enrollment::{RootKeyMaterial, build_enrollment_row, self_pin_root_identity};
 use super::device_keys::{AuthoredDeviceStateBundle, GeneratedDeviceKeys};
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::BuiltPrincipalPolicy;
+use crate::crdt::create_document;
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 
@@ -56,6 +62,41 @@ pub(super) struct RegistrationPersistInput<'a> {
     pub(super) committed_update_ids: &'a BTreeSet<String>,
     pub(super) commit_lsn: Option<&'a str>,
     pub(super) now_iso: &'a str,
+}
+
+pub(super) struct OrgBootstrapPersistInput<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
+    pub(super) containers: &'a [SeededContainerPersistence<'a>],
+    pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
+    pub(super) committed_update_ids: &'a BTreeSet<String>,
+    pub(super) commit_lsn: Option<&'a str>,
+    pub(super) now_iso: &'a str,
+    pub(super) adopt_local_tree: bool,
+}
+
+/// Atomically persists the verified organization bootstrap rows (policies,
+/// containers, metadata/profile documents, history checkpoints, and projections)
+/// inside a single SQLite `SAVEPOINT` for `POST /organizations`.
+pub(super) fn persist_organization_bootstrap<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &OrgBootstrapPersistInput<'_>,
+) -> Result<(), SyncError> {
+    let mut inner_err: Option<SyncError> = None;
+    let sp_res = run_in_savepoint(storage, "persist_org_bootstrap", |tx| {
+        if let Err(err) = persist_organization_bootstrap_rows(tx, input) {
+            inner_err = Some(err);
+            return Err(tearleads_client::repos::RepoError::Conflict(
+                "organization bootstrap persistence aborted".to_owned(),
+            ));
+        }
+        Ok(())
+    });
+    if let Some(err) = inner_err {
+        return Err(err);
+    }
+    sp_res?;
+    Ok(())
 }
 
 /// Atomically persists the verified registration bootstrap inside a single
@@ -127,6 +168,25 @@ fn persist_inner<S: StoragePort + ?Sized>(
     )?;
     let _ = save_user_device_enrollment(tx, &enrollment_row, false)?;
 
+    persist_organization_bootstrap_rows(
+        tx,
+        &OrgBootstrapPersistInput {
+            organization_id: input.organization_id,
+            policies: input.policies,
+            containers: input.containers,
+            profile_docs: input.profile_docs,
+            committed_update_ids: input.committed_update_ids,
+            commit_lsn: input.commit_lsn,
+            now_iso: input.now_iso,
+            adopt_local_tree: true,
+        },
+    )
+}
+
+fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &OrgBootstrapPersistInput<'_>,
+) -> Result<(), SyncError> {
     persist_principal_policies(tx, input)?;
     persist_containers(tx, input)?;
     persist_profile_documents(tx, input)?;
@@ -135,7 +195,7 @@ fn persist_inner<S: StoragePort + ?Sized>(
 
 fn persist_principal_policies<S: StoragePort + ?Sized>(
     tx: &mut S,
-    input: &RegistrationPersistInput<'_>,
+    input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
     for policy in input.policies {
         let _ = pin_principal_policy_owner(
@@ -181,7 +241,7 @@ fn persist_principal_policies<S: StoragePort + ?Sized>(
 
 fn persist_containers<S: StoragePort + ?Sized>(
     tx: &mut S,
-    input: &RegistrationPersistInput<'_>,
+    input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
     for entry in input.containers {
         let _ = advance_access_manifest_checkpoint(
@@ -234,12 +294,60 @@ fn persist_containers<S: StoragePort + ?Sized>(
             input.now_iso,
         )?;
     }
+    if input.adopt_local_tree
+        && let Some(root) = input
+            .containers
+            .iter()
+            .find(|entry| entry.plan.parent_container_id.is_none())
+    {
+        adopt_pre_registration_local_tree(tx, &root.plan.container_id, input.organization_id)?;
+    }
+    Ok(())
+}
+
+fn adopt_pre_registration_local_tree<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    root_container_id: &str,
+    organization_id: &str,
+) -> Result<(), SyncError> {
+    if organization_id.is_empty() {
+        return Ok(());
+    }
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"WITH RECURSIVE tree(id) AS (
+                  SELECT ?1
+                  UNION ALL
+                  SELECT c.id FROM "containers" c
+                  JOIN tree t ON c.parent_id = t.id
+                  WHERE c.organization_id = '' AND c.server_created_at IS NULL
+                )
+                UPDATE "containers"
+                SET organization_id = ?2
+                WHERE organization_id = ''
+                  AND server_created_at IS NULL
+                  AND id IN (SELECT id FROM tree)"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(root_container_id.to_owned()),
+            SqlValue::Text(organization_id.to_owned()),
+        ],
+    })?;
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"UPDATE "document_projection"
+                SET organization_id = ?1
+                WHERE organization_id = ''
+                  AND container_id IN (
+                    SELECT id FROM "containers" WHERE organization_id = ?1
+                  )"#
+        .to_owned(),
+        bindings: vec![SqlValue::Text(organization_id.to_owned())],
+    })?;
     Ok(())
 }
 
 fn persist_profile_documents<S: StoragePort + ?Sized>(
     tx: &mut S,
-    input: &RegistrationPersistInput<'_>,
+    input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
     for profile in input.profile_docs {
         let _ = advance_access_manifest_checkpoint(
@@ -260,6 +368,28 @@ fn persist_profile_documents<S: StoragePort + ?Sized>(
             profile.doc,
             input.committed_update_ids,
             input.commit_lsn,
+            input.now_iso,
+        )?;
+        let loro = create_document(profile.local_id.as_bytes())?;
+        let _ = loro.import(&profile.doc.initial_update).map_err(|err| {
+            SyncError::Protocol(format!("seeded profile Loro import failed: {err}"))
+        })?;
+        let _ = materialize_document_projections(
+            tx,
+            &loro,
+            &DocumentMaterializationInput {
+                local_id: profile.local_id,
+                document_id: Some(&profile.doc.document_id),
+                container_id: Some(&profile.doc.container_id),
+                organization_id: Some(input.organization_id),
+                icon: None,
+                updated_at: input.now_iso,
+            },
+        )?;
+        replace_document_container_links(
+            tx,
+            profile.local_id,
+            &[profile.doc.container_id.as_str()],
             input.now_iso,
         )?;
     }
@@ -298,6 +428,20 @@ fn persist_seeded_doc_row<S: StoragePort + ?Sized>(
             updated_at: now_iso.to_owned(),
         },
     )?;
+    if !doc.initial_update.is_empty() {
+        let _ = save_history_checkpoint_cas(
+            tx,
+            &DocumentHistoryCheckpoint {
+                app_kind: app_kind.to_owned(),
+                local_id: local_id.to_owned(),
+                snapshot: encode_canonical_base64(&doc.initial_update),
+                end_version_vector: doc.snapshot_end_version.clone(),
+                revision: doc.seed_update_id.clone(),
+                updated_at: now_iso.to_owned(),
+            },
+            None,
+        )?;
+    }
     if committed_seed {
         record_committed_seed_progress(
             tx,

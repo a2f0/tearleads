@@ -2,8 +2,6 @@
 //! attachment summary (with `writeAuthorization.targets` refill), and download
 //! descriptor responses.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value};
 
 use super::super::{SyncError, is_sha256_hex};
@@ -17,7 +15,7 @@ pub(super) fn parse_attachment_summary(
 ) -> Result<BlobAttachmentSummaryWire, SyncError> {
     let obj = entry
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("attachment summary must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("attachment summary must be object"))?;
     let blob_kek_targets = req_val(obj, "blobKekTargets")?;
     let mut write_auth = req_val(obj, "writeAuthorization")?;
     refill_write_authorization_targets(&mut write_auth, &blob_kek_targets)?;
@@ -26,9 +24,7 @@ pub(super) fn parse_attachment_summary(
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("contentKeyBundle missing contentKeyEpoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyEpoch"))?;
     Ok(BlobAttachmentSummaryWire {
         binding_id: req_str(obj, "bindingId")?.to_owned(),
         blob_id: req_str(obj, "blobId")?.to_owned(),
@@ -44,7 +40,7 @@ pub(super) fn parse_attachment_summary(
         write_authorization: write_auth,
         content_key_bundle: ckb,
         content_key_epoch: u32::try_from(ep_u64)
-            .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?,
+            .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?,
     })
 }
 
@@ -54,7 +50,7 @@ fn refill_write_authorization_targets(
 ) -> Result<(), SyncError> {
     let wa_obj = write_auth
         .as_object_mut()
-        .ok_or_else(|| SyncError::Protocol("writeAuthorization must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("writeAuthorization must be object"))?;
     if wa_obj.contains_key("targets") {
         return Ok(());
     }
@@ -81,19 +77,17 @@ pub(crate) fn parse_multipart_stage(
 ) -> Result<MultipartStageStatusWire, SyncError> {
     let obj = val
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("multipart stage response must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("multipart stage response must be object"))?;
     let sha256 = req_str(obj, "sha256")?.to_owned();
     if !is_sha256_hex(&sha256) {
-        return Err(SyncError::Protocol(
-            "multipart stage sha256 invalid".to_owned(),
-        ));
+        return Err(SyncError::protocol("multipart stage sha256 invalid"));
     }
     let completed = match obj.get("completed").and_then(Value::as_bool) {
         Some(b) => b,
         None if !require_completed => false,
         None => {
-            return Err(SyncError::Protocol(
-                "multipart stage status missing completed".to_owned(),
+            return Err(SyncError::protocol(
+                "multipart stage status missing completed",
             ));
         }
     };
@@ -102,21 +96,29 @@ pub(crate) fn parse_multipart_stage(
         for p in arr {
             let po = p
                 .as_object()
-                .ok_or_else(|| SyncError::Protocol("uploadedPart must be object".to_owned()))?;
+                .ok_or_else(|| SyncError::protocol("uploadedPart must be object"))?;
             uploaded_parts.push(MultipartUploadedPartWire {
                 part_number: u32::try_from(req_u64(po, "partNumber")?)
-                    .map_err(|_| SyncError::Protocol("partNumber overflow".to_owned()))?,
+                    .map_err(|_| SyncError::protocol("partNumber overflow"))?,
                 byte_length: usize::try_from(req_u64(po, "byteLength")?)
-                    .map_err(|_| SyncError::Protocol("byteLength overflow".to_owned()))?,
+                    .map_err(|_| SyncError::protocol("byteLength overflow"))?,
                 etag: req_str(po, "etag")?.to_owned(),
             });
         }
     }
-    let mut initial_part_grants = BTreeMap::new();
+    let mut initial_part_grants = Vec::new();
     if let Some(arr) = obj.get("partUploads").and_then(Value::as_array) {
         for g in arr {
             let grant = parse_part_grant(g)?;
-            initial_part_grants.insert(grant.part_number, grant);
+            if let Some(slot) = initial_part_grants.iter_mut().find(
+                |existing: &&mut MultipartPartUploadGrantWire| {
+                    existing.part_number == grant.part_number
+                },
+            ) {
+                *slot = grant;
+            } else {
+                initial_part_grants.push(grant);
+            }
         }
     }
     Ok(MultipartStageStatusWire {
@@ -135,21 +137,21 @@ pub(crate) fn parse_multipart_stage(
 pub(crate) fn parse_part_grant(val: &Value) -> Result<MultipartPartUploadGrantWire, SyncError> {
     let obj = val
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("part upload grant must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("part upload grant must be object"))?;
     let src = obj
         .get("source")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("part upload grant missing source".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("part upload grant missing source"))?;
     if req_str(src, "kind")? != "signed-url" {
-        return Err(SyncError::Protocol(
-            "part upload source kind must be signed-url".to_owned(),
+        return Err(SyncError::protocol(
+            "part upload source kind must be signed-url",
         ));
     }
     Ok(MultipartPartUploadGrantWire {
         part_number: u32::try_from(req_u64(obj, "partNumber")?)
-            .map_err(|_| SyncError::Protocol("partNumber overflow".to_owned()))?,
+            .map_err(|_| SyncError::protocol("partNumber overflow"))?,
         byte_length: usize::try_from(req_u64(obj, "byteLength")?)
-            .map_err(|_| SyncError::Protocol("byteLength overflow".to_owned()))?,
+            .map_err(|_| SyncError::protocol("byteLength overflow"))?,
         content_md5: req_str(obj, "contentMd5")?.to_owned(),
         signed_url: req_str(src, "url")?.to_owned(),
         expires_at: req_str(src, "expiresAt")?.to_owned(),
@@ -162,23 +164,19 @@ pub(crate) fn parse_download_descriptor(
 ) -> Result<BlobDownloadDescriptorWire, SyncError> {
     let obj = val
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("download descriptor must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("download descriptor must be object"))?;
     let blob_id = req_str(obj, "blobId")?;
     if blob_id != expected_blob_id {
-        return Err(SyncError::Protocol(
-            "download descriptor blobId mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("download descriptor blobId mismatch"));
     }
     let sha256 = req_str(obj, "sha256")?.to_owned();
     if !is_sha256_hex(&sha256) {
-        return Err(SyncError::Protocol(
-            "download descriptor sha256 invalid".to_owned(),
-        ));
+        return Err(SyncError::protocol("download descriptor sha256 invalid"));
     }
     let src = obj
         .get("source")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("download descriptor missing source".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("download descriptor missing source"))?;
     let source = match req_str(src, "kind")? {
         "signed-url" => BlobDownloadSourceWire::SignedUrl {
             url: req_str(src, "url")?.to_owned(),
@@ -199,12 +197,14 @@ pub(crate) fn parse_download_descriptor(
     })
 }
 
+#[inline(never)]
 pub(super) fn req_val(obj: &Map<String, Value>, key: &str) -> Result<Value, SyncError> {
     obj.get(key)
         .cloned()
         .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing {key}")))
 }
 
+#[inline(never)]
 pub(super) fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
     obj.get(key)
         .and_then(Value::as_str)
@@ -212,6 +212,7 @@ pub(super) fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a 
         .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing {key}")))
 }
 
+#[inline(never)]
 fn req_u64(obj: &Map<String, Value>, key: &str) -> Result<u64, SyncError> {
     obj.get(key)
         .and_then(Value::as_u64)

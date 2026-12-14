@@ -7,29 +7,31 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
-use super::document_sync_wire::{
-    DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
-};
+use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
+use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
-use super::executor_peer_collect::collect_missing_update_signer_users;
 use super::executor_peer_warmup::PeerChainWarmupStep;
-use super::step_doc_pull_dek::{
-    DekRecoveryNeed, DekRecoveryState, MAX_PULL_PAGES_PER_SYNC, PullPageContext,
-    apply_pulled_page_and_next_frontier, begin_dek_recovery, build_pull_page_request,
-    continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
+use super::step_doc_pull_apply::{
+    PrimaryBatchOutcome, build_batch_pull_body, decode_batch_pull_results,
 };
+use super::step_doc_pull_dek::{
+    DekRecoveryState, PullPageContext, begin_dek_recovery, build_pull_page_request,
+};
+use super::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
+use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep};
 use super::step_projection::FetchVerifiedProjectionStep;
 
-enum PullPhase {
+pub(super) enum PullPhase {
     StartFirstPull {
         stale_attempt: u32,
     },
@@ -37,6 +39,12 @@ enum PullPhase {
         stale_attempt: u32,
         frontier: DocumentPullFrontier,
         sent_cursor: Option<String>,
+    },
+    AwaitBatchPull {
+        stale_attempt: u32,
+        frontier: DocumentPullFrontier,
+        sent_cursor: Option<String>,
+        expected_extras: StringMap<(Option<String>, u32)>,
     },
     RefreshStaleProjection {
         next_stale_attempt: u32,
@@ -68,17 +76,18 @@ enum PullPhase {
 
 /// Resumable sub-machine pulling and applying all remaining pages for one document.
 pub(super) struct DrainPullPagesStep {
-    app_kind: String,
-    local_id: String,
-    document_id: String,
-    doc_projection: Value,
-    phase: PullPhase,
+    pub(super) app_kind: String,
+    pub(super) local_id: String,
+    pub(super) document_id: String,
+    pub(super) doc_projection: Value,
+    extra_pull_targets: Vec<(String, String, String)>,
+    pub(super) verify: Option<Box<VerifyScratchState>>,
+    pub(super) phase: PullPhase,
 }
 
 impl fmt::Debug for DrainPullPagesStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DrainPullPagesStep")
-            .field("app_kind", &self.app_kind)
             .field("local_id", &self.local_id)
             .field("document_id", &self.document_id)
             .finish_non_exhaustive()
@@ -87,19 +96,79 @@ impl fmt::Debug for DrainPullPagesStep {
 
 impl DrainPullPagesStep {
     #[must_use]
-    pub(super) fn pull_all(
+    fn with_verify(
         app_kind: String,
         local_id: String,
         document_id: String,
         doc_projection: Value,
+        extra_pull_targets: Vec<(String, String, String)>,
+        verify: Option<Box<VerifyScratchState>>,
     ) -> Self {
         Self {
             app_kind,
             local_id,
             document_id,
             doc_projection,
+            extra_pull_targets,
+            verify,
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
         }
+    }
+
+    #[must_use]
+    pub(super) fn pull_all(
+        app_kind: String,
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+    ) -> Self {
+        Self::with_verify(
+            app_kind,
+            local_id,
+            document_id,
+            doc_projection,
+            Vec::new(),
+            None,
+        )
+    }
+
+    #[must_use]
+    pub(super) fn pull_all_with_batch(
+        app_kind: String,
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+        extra_pull_targets: Vec<(String, String, String)>,
+    ) -> Self {
+        Self::with_verify(
+            app_kind,
+            local_id,
+            document_id,
+            doc_projection,
+            extra_pull_targets,
+            None,
+        )
+    }
+
+    #[must_use]
+    pub(super) fn verify_raw(
+        app_kind: String,
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+    ) -> Self {
+        Self::with_verify(
+            app_kind,
+            local_id,
+            document_id,
+            doc_projection,
+            Vec::new(),
+            Some(Box::default()),
+        )
+    }
+
+    pub(super) fn take_verify_scratch(&mut self) -> Option<Box<VerifyScratchState>> {
+        self.verify.take()
     }
 
     #[must_use]
@@ -117,6 +186,8 @@ impl DrainPullPagesStep {
             local_id,
             document_id,
             doc_projection,
+            extra_pull_targets: Vec::new(),
+            verify: None,
             phase: PullPhase::PreparePage(Box::new(PullPageContext {
                 base_frontier,
                 sent_cursor,
@@ -140,8 +211,9 @@ impl DrainPullPagesStep {
                 PullPhase::StartFirstPull { stale_attempt: 0 },
             ) {
                 PullPhase::StartFirstPull { stale_attempt } => {
-                    let req = self.start_first_pull(deps, stale_attempt)?;
-                    return Ok(SyncStepProgress::NeedHttp(req));
+                    if let Some(req) = self.start_first_pull(deps, stale_attempt)? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
                 }
                 PullPhase::AwaitFirstPull {
                     stale_attempt,
@@ -150,6 +222,22 @@ impl DrainPullPagesStep {
                 } => {
                     let raw = require_incoming_response(incoming.take(), "pull_first_page")?;
                     self.handle_first_pull_response(stale_attempt, frontier, sent_cursor, raw)?;
+                }
+                PullPhase::AwaitBatchPull {
+                    stale_attempt,
+                    frontier,
+                    sent_cursor,
+                    expected_extras,
+                } => {
+                    let raw = require_incoming_response(incoming.take(), "pull_batch_page")?;
+                    self.handle_batch_pull_response(
+                        deps,
+                        stale_attempt,
+                        frontier,
+                        sent_cursor,
+                        &expected_extras,
+                        raw,
+                    )?;
                 }
                 PullPhase::RefreshStaleProjection {
                     next_stale_attempt,
@@ -169,59 +257,64 @@ impl DrainPullPagesStep {
                         };
                     }
                 },
-                PullPhase::PreparePage(page) => {
-                    if let Some(done) = self.prepare_page(deps, page, warmed_users)? {
-                        return Ok(done);
-                    }
-                }
-                PullPhase::WarmPagePeers { page, mut warmup } => {
-                    match warmup.step(deps, incoming.take(), warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
-                            self.phase = PullPhase::WarmPagePeers { page, warmup };
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        SyncStepProgress::Done(()) => {
-                            let need = begin_dek_recovery(
-                                deps,
-                                &self.document_id,
-                                &self.doc_projection,
-                                *page,
-                            )?;
-                            if let Some(done) = self.dispatch_dek_need(deps, need)? {
-                                return Ok(done);
-                            }
-                        }
-                    }
-                }
-                PullPhase::HydrateKeksForCurrentDek { state, sub } => {
+                page_phase => {
                     if let Some(done) =
-                        self.step_hydrate_current_keks(deps, state, sub, incoming.take())?
+                        self.step_page_phase(deps, page_phase, incoming.take(), warmed_users)?
                     {
                         return Ok(done);
                     }
                 }
-                PullPhase::HydrateKeksForDekLog { state, sub } => {
-                    if let Some(req) =
-                        self.step_hydrate_log_keks(deps, state, sub, incoming.take())?
-                    {
-                        return Ok(SyncStepProgress::NeedHttp(req));
+            }
+        }
+    }
+
+    fn step_page_phase<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        phase: PullPhase,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+        match phase {
+            PullPhase::PreparePage(page) => self.prepare_page(deps, page, warmed_users),
+            PullPhase::WarmPagePeers { page, mut warmup } => {
+                match warmup.step(deps, incoming, warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = PullPhase::WarmPagePeers { page, warmup };
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(()) => {
+                        let need = begin_dek_recovery(
+                            deps,
+                            &self.document_id,
+                            &self.doc_projection,
+                            *page,
+                        )?;
+                        self.dispatch_dek_need(deps, need)
                     }
                 }
-                PullPhase::FetchDekLog { state, sub } => {
-                    if let Some(done) =
-                        self.step_fetch_dek_log(deps, state, sub, incoming.take())?
-                    {
-                        return Ok(done);
-                    }
-                }
-                PullPhase::AwaitNextPage {
-                    base_frontier,
-                    next_frontier,
-                    page_count,
-                } => {
-                    let raw = require_incoming_response(incoming.take(), "pull_next_page")?;
-                    self.handle_next_page_response(base_frontier, &next_frontier, page_count, raw)?;
-                }
+            }
+            PullPhase::HydrateKeksForCurrentDek { state, sub } => {
+                self.step_hydrate_current_keks(deps, state, sub, incoming)
+            }
+            PullPhase::HydrateKeksForDekLog { state, sub } => Ok(self
+                .step_hydrate_log_keks(deps, state, sub, incoming)?
+                .map(SyncStepProgress::NeedHttp)),
+            PullPhase::FetchDekLog { state, sub } => {
+                self.step_fetch_dek_log(deps, state, sub, incoming)
+            }
+            PullPhase::AwaitNextPage {
+                base_frontier,
+                next_frontier,
+                page_count,
+            } => {
+                let raw = require_incoming_response(incoming, "pull_next_page")?;
+                self.handle_next_page_response(base_frontier, &next_frontier, page_count, raw)?;
+                Ok(None)
+            }
+            other => {
+                self.phase = other;
+                Ok(None)
             }
         }
     }
@@ -230,64 +323,130 @@ impl DrainPullPagesStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
-    ) -> Result<tearleads_client::ports::HttpRequest, SyncError> {
-        let doc_peer_id =
-            deps.exec
-                .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
-        let (frontier, sent_cursor) = build_current_frontier(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &self.doc_projection,
-            doc_peer_id,
-        )?;
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let (frontier, sent_cursor) = if self.verify.is_some() {
+            (
+                build_raw_pull_frontier(&self.document_id, &self.doc_projection)?,
+                None,
+            )
+        } else {
+            let doc_peer_id =
+                deps.exec
+                    .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
+            build_current_frontier(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                &self.doc_projection,
+                doc_peer_id,
+            )?
+        };
+        if stale_attempt == 0 && self.verify.is_none() {
+            if let Some(cached) = deps.exec.take_prefetched_doc_pull(
+                &self.document_id,
+                sent_cursor.as_deref(),
+                frontier.content_key_epoch,
+            ) {
+                self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
+                    base_frontier: frontier,
+                    sent_cursor,
+                    response: cached,
+                    is_first_page: true,
+                    page_count: 0,
+                }));
+                return Ok(None);
+            }
+            let extra_targets = std::mem::take(&mut self.extra_pull_targets);
+            if !extra_targets.is_empty() {
+                let mut batch_frontiers = vec![frontier.clone()];
+                let mut expected_extras = StringMap::new();
+                for (ak, lid, did) in extra_targets {
+                    if batch_frontiers.len() >= MAX_DOCUMENT_PULL_BATCH_ITEMS {
+                        break;
+                    }
+                    if did == self.document_id
+                        || expected_extras.contains_key(&did)
+                        || deps.exec.has_prefetched_doc_pull(&did)
+                    {
+                        continue;
+                    }
+                    let Some(extra_proj) = deps.exec.get_prefetched_doc_projection(&did).cloned()
+                    else {
+                        continue;
+                    };
+                    if list_queued_history_updates(deps.storage, &ak, &lid)
+                        .map_or(true, |q| !q.is_empty())
+                    {
+                        continue;
+                    }
+                    let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid)
+                    else {
+                        continue;
+                    };
+                    let Ok((extra_frontier, extra_cursor)) = build_current_frontier(
+                        deps.storage,
+                        &ak,
+                        &lid,
+                        &did,
+                        &extra_proj,
+                        extra_peer_id,
+                    ) else {
+                        continue;
+                    };
+                    let _ = expected_extras
+                        .insert(did, (extra_cursor, extra_frontier.content_key_epoch));
+                    batch_frontiers.push(extra_frontier);
+                }
+                if !expected_extras.is_empty() {
+                    let body = build_batch_pull_body(&batch_frontiers)?;
+                    let req = deps.env.build_json_request(
+                        HttpMethod::Post,
+                        "/documents/pulls/query",
+                        Some(&body),
+                        true,
+                    )?;
+                    self.phase = PullPhase::AwaitBatchPull {
+                        stale_attempt,
+                        frontier,
+                        sent_cursor,
+                        expected_extras,
+                    };
+                    return Ok(Some(req));
+                }
+            }
+        }
         let req = build_pull_page_request(deps, &frontier)?;
         self.phase = PullPhase::AwaitFirstPull {
             stale_attempt,
             frontier,
             sent_cursor,
         };
-        Ok(req)
+        Ok(Some(req))
     }
 
-    fn handle_next_page_response(
+    fn handle_batch_pull_response<P: StepPorts>(
         &mut self,
-        base_frontier: DocumentPullFrontier,
-        next_frontier: &DocumentPullFrontier,
-        page_count: u32,
-        raw: Result<HttpResponse, PortError>,
-    ) -> Result<(), SyncError> {
-        let resp_val = decode_step_json_response(raw)?;
-        let response = parse_document_sync_response(
-            &resp_val,
-            &next_frontier.document_id,
-            next_frontier.content_key_epoch,
-        )?;
-        self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
-            base_frontier,
-            sent_cursor: None,
-            response,
-            is_first_page: false,
-            page_count,
-        }));
-        Ok(())
-    }
-
-    fn handle_first_pull_response(
-        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
         frontier: DocumentPullFrontier,
         sent_cursor: Option<String>,
+        expected_extras: &StringMap<(Option<String>, u32)>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<(), SyncError> {
-        match decode_step_json_response(raw) {
-            Ok(resp_val) => {
-                let response = parse_document_sync_response(
-                    &resp_val,
-                    &frontier.document_id,
-                    frontier.content_key_epoch,
-                )?;
+        let resp_val = decode_step_json_response(raw)?;
+        let (primary_outcome, cached_extras) = decode_batch_pull_results(
+            &resp_val,
+            &frontier.document_id,
+            frontier.content_key_epoch,
+            expected_extras,
+        )?;
+        for (did, cursor, epoch, resp) in cached_extras {
+            deps.exec
+                .insert_prefetched_doc_pull(did, cursor, epoch, resp);
+        }
+        match primary_outcome {
+            PrimaryBatchOutcome::Sync(response) => {
                 self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
                     base_frontier: frontier,
                     sent_cursor,
@@ -297,13 +456,11 @@ impl DrainPullPagesStep {
                 }));
                 Ok(())
             }
-            Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(ref code),
-                ..
-            }) if code == "document_sync_state_stale"
-                && stale_attempt < MAX_STATE_STALE_RETRIES =>
-            {
+            PrimaryBatchOutcome::Deferred => {
+                self.phase = PullPhase::StartFirstPull { stale_attempt };
+                Ok(())
+            }
+            PrimaryBatchOutcome::Stale if stale_attempt < MAX_STATE_STALE_RETRIES => {
                 self.phase = PullPhase::RefreshStaleProjection {
                     next_stale_attempt: stale_attempt.saturating_add(1),
                     sub: Box::new(FetchVerifiedProjectionStep::document(
@@ -312,188 +469,13 @@ impl DrainPullPagesStep {
                 };
                 Ok(())
             }
-            Err(err) => Err(err),
+            PrimaryBatchOutcome::Stale => Err(SyncError::HttpStatus {
+                status: 409,
+                code: Some("document_sync_state_stale".to_owned()),
+                message: "document sync state stale".to_owned(),
+                retry_after_ms: None,
+                body: None,
+            }),
         }
-    }
-
-    fn prepare_page<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        page: Box<PullPageContext>,
-        warmed_users: &BTreeSet<String>,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        if page.page_count >= MAX_PULL_PAGES_PER_SYNC {
-            return Err(SyncError::Protocol(format!(
-                "document pull exceeded {MAX_PULL_PAGES_PER_SYNC} pages for {}",
-                self.document_id
-            )));
-        }
-        let missing = collect_missing_update_signer_users(
-            &page.response.updates,
-            &page.response.content_key_bundles,
-            deps.exec.signer_public_keys(),
-        );
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users);
-        if !warmup.is_empty() {
-            self.phase = PullPhase::WarmPagePeers { page, warmup };
-            return Ok(None);
-        }
-        let need = begin_dek_recovery(deps, &self.document_id, &self.doc_projection, *page)?;
-        self.dispatch_dek_need(deps, need)
-    }
-
-    fn step_hydrate_current_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<DekRecoveryState>,
-        mut sub: Box<HydrateContainerKeksStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        match sub.step(deps, incoming) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = PullPhase::HydrateKeksForCurrentDek { state, sub };
-                return Ok(Some(SyncStepProgress::NeedHttp(req)));
-            }
-            Ok(SyncStepProgress::Done(())) => {}
-            Err(err) => state.kek_log_err = Some(err),
-        }
-        state.hydrated_kek_logs = true;
-        let need = continue_dek_after_current_kek_logs(
-            deps,
-            &self.document_id,
-            &self.doc_projection,
-            *state,
-        )?;
-        self.dispatch_dek_need(deps, need)
-    }
-
-    fn step_hydrate_log_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<DekRecoveryState>,
-        mut sub: Box<HydrateContainerKeksStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<tearleads_client::ports::HttpRequest>, SyncError> {
-        match sub.step(deps, incoming) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = PullPhase::HydrateKeksForDekLog { state, sub };
-                return Ok(Some(req));
-            }
-            Ok(SyncStepProgress::Done(())) => {}
-            Err(err) => state.kek_log_err = Some(err),
-        }
-        state.hydrated_kek_logs = true;
-        let fetch = KeyLogFetchStep::new(
-            KeyLogKind::DocumentDek,
-            self.document_id.clone(),
-            None,
-            Some(state.current_epoch),
-        )?;
-        self.phase = PullPhase::FetchDekLog {
-            state,
-            sub: Box::new(fetch),
-        };
-        Ok(None)
-    }
-
-    fn step_fetch_dek_log<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        state: Box<DekRecoveryState>,
-        mut sub: Box<KeyLogFetchStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        match sub.step(deps, incoming)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = PullPhase::FetchDekLog { state, sub };
-                Ok(Some(SyncStepProgress::NeedHttp(req)))
-            }
-            SyncStepProgress::Done(log_epochs) => {
-                let (page, recovered_deks) = finalize_dek_log_recovery(
-                    deps,
-                    &self.document_id,
-                    &self.doc_projection,
-                    *state,
-                    &log_epochs,
-                )?;
-                self.apply_and_step(deps, page, &recovered_deks)
-            }
-        }
-    }
-
-    fn dispatch_dek_need<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        need: DekRecoveryNeed,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        match need {
-            DekRecoveryNeed::NeedCurrentKekLogs(state) => {
-                self.phase = PullPhase::HydrateKeksForCurrentDek {
-                    state,
-                    sub: Box::new(HydrateContainerKeksStep::new(
-                        self.doc_projection.clone(),
-                        true,
-                        true,
-                    )),
-                };
-                Ok(None)
-            }
-            DekRecoveryNeed::NeedHistoricalKekLogs(state) => {
-                self.phase = PullPhase::HydrateKeksForDekLog {
-                    state,
-                    sub: Box::new(HydrateContainerKeksStep::new(
-                        self.doc_projection.clone(),
-                        true,
-                        true,
-                    )),
-                };
-                Ok(None)
-            }
-            DekRecoveryNeed::NeedDekLog(state) => {
-                let fetch = KeyLogFetchStep::new(
-                    KeyLogKind::DocumentDek,
-                    self.document_id.clone(),
-                    None,
-                    Some(state.current_epoch),
-                )?;
-                self.phase = PullPhase::FetchDekLog {
-                    state,
-                    sub: Box::new(fetch),
-                };
-                Ok(None)
-            }
-            DekRecoveryNeed::Ready { page, deks } => self.apply_and_step(deps, *page, &deks),
-        }
-    }
-
-    #[inline(never)]
-    fn apply_and_step<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        page: PullPageContext,
-        recovered_deks: &super::projections_logs::RecoveredDocumentDeks,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        if let Some((base_frontier, next_frontier, page_count)) =
-            apply_pulled_page_and_next_frontier(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &self.doc_projection,
-                page,
-                recovered_deks,
-            )?
-        {
-            let req = build_pull_page_request(deps, &next_frontier)?;
-            self.phase = PullPhase::AwaitNextPage {
-                base_frontier,
-                next_frontier,
-                page_count,
-            };
-            return Ok(Some(SyncStepProgress::NeedHttp(req)));
-        }
-        Ok(Some(SyncStepProgress::Done(std::mem::take(
-            &mut self.doc_projection,
-        ))))
     }
 }

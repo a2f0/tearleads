@@ -11,36 +11,53 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
 };
+use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 
-use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::{
     ReferencedGroupTarget, collect_projection_group_refs, resolve_policy_signers_for_bundle,
 };
 use super::executor_principals::{
-    StagedGroupPolicyWarmup, StagedPolicyCheckpoint, extract_projection_user_ids, group_epoch_id,
+    StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id,
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
     unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::{
-    verify_principal_member_envelopes_response, verify_principal_policy_bundle_json,
+    ExpectedPrincipalHead, verify_principal_member_envelopes_response,
+    verify_principal_policy_bundle_json,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use super::{SyncError, is_sha256_hex, validate_path_segment};
+use super::{SyncError, validate_path_segment};
 
-enum PolicyWarmupSubPhase {
+pub(super) struct PendingChildPolicy {
+    pub(super) target: ReferencedGroupTarget,
+    pub(super) existing_cp: PrincipalPolicyCheckpoint,
+    pub(super) bundle: Value,
+    pub(super) ext_pid: String,
+}
+
+pub(super) enum BundleTargetKind {
+    Referenced(ReferencedGroupTarget),
+    ExternalAuthority {
+        principal_id: String,
+        organization_id: String,
+    },
+}
+
+pub(super) enum PolicyWarmupSubPhase {
     NextTarget,
     AwaitPolicyBundle {
-        target: ReferencedGroupTarget,
+        kind: BundleTargetKind,
         existing_cp: PrincipalPolicyCheckpoint,
     },
     WarmBundlePeers {
-        target: ReferencedGroupTarget,
+        kind: BundleTargetKind,
         existing_cp: PrincipalPolicyCheckpoint,
         bundle: Value,
         warmup: PeerChainWarmupStep,
@@ -60,11 +77,13 @@ enum PolicyWarmupSubPhase {
 /// projection without mutating SQLite checkpoints until the citing projection verifies.
 pub(super) struct GroupPolicyWarmupStep {
     targets: VecDeque<ReferencedGroupTarget>,
-    seen: BTreeSet<(String, u64, String)>,
-    working_policies: BTreeMap<String, GroupPrincipalPolicyRef>,
-    working_caller: CallerUnwrapKeys,
-    staged: StagedGroupPolicyWarmup,
-    sub: PolicyWarmupSubPhase,
+    seen: BTreeSet<String>,
+    pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub(super) working_caller: CallerUnwrapKeys,
+    pub(super) external_authorities: BTreeMap<String, Value>,
+    pub(super) pending_child: Option<Box<PendingChildPolicy>>,
+    pub(super) staged: StagedGroupPolicyWarmup,
+    pub(super) sub: PolicyWarmupSubPhase,
 }
 
 impl fmt::Debug for GroupPolicyWarmupStep {
@@ -75,19 +94,61 @@ impl fmt::Debug for GroupPolicyWarmupStep {
     }
 }
 
+#[inline(never)]
+pub(super) fn verify_group_bundle_core(
+    bundle: &Value,
+    exec: &DefaultSyncLaneExecutor,
+    ext_auth: Option<&Value>,
+    expected_head: Option<&ExpectedPrincipalHead>,
+    existing_cp: &PrincipalPolicyCheckpoint,
+    author_uid: &str,
+    working_caller: &mut CallerUnwrapKeys,
+) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
+    let signers = resolve_policy_signers_for_bundle(
+        bundle,
+        exec.signer_public_keys(),
+        exec.trusted_chain_histories(),
+    )?;
+    let head = verify_principal_policy_bundle_json(
+        bundle,
+        &signers,
+        ext_auth,
+        expected_head,
+        existing_cp,
+    )?;
+    let ver_i64 = i64::try_from(head.version)
+        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
+    let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
+    unwrap_current_group_kem_key(bundle, &policy_ref, author_uid, working_caller)?;
+    Ok((ver_i64, head.state_hash, policy_ref))
+}
+
 impl GroupPolicyWarmupStep {
+    #[cfg(test)]
     #[must_use]
     pub(super) fn for_projection<P: StepPorts>(
         deps: &StepRuntimeDeps<'_, P>,
         projection: &Value,
     ) -> Self {
+        Self::for_projections(deps, &[projection])
+    }
+
+    #[must_use]
+    pub(super) fn for_projections<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        projections: &[&Value],
+    ) -> Self {
         let mut targets = Vec::new();
-        collect_projection_group_refs(projection, &mut targets);
+        for projection in projections {
+            collect_projection_group_refs(projection, &mut targets);
+        }
         Self {
             targets: targets.into_iter().collect(),
             seen: BTreeSet::new(),
             working_policies: deps.exec.group_policies().clone(),
             working_caller: deps.exec.caller_keys().clone(),
+            external_authorities: BTreeMap::new(),
+            pending_child: None,
             staged: StagedGroupPolicyWarmup::default(),
             sub: PolicyWarmupSubPhase::NextTarget,
         }
@@ -111,15 +172,12 @@ impl GroupPolicyWarmupStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                PolicyWarmupSubPhase::AwaitPolicyBundle {
-                    target,
-                    existing_cp,
-                } => {
+                PolicyWarmupSubPhase::AwaitPolicyBundle { kind, existing_cp } => {
                     let raw = require_incoming_response(incoming.take(), "group_policy_bundle")?;
                     if let Some(req) = self.handle_policy_bundle_response(
                         deps,
                         &author_uid,
-                        target,
+                        kind,
                         existing_cp,
                         raw,
                         warmed_users,
@@ -128,14 +186,14 @@ impl GroupPolicyWarmupStep {
                     }
                 }
                 PolicyWarmupSubPhase::WarmBundlePeers {
-                    target,
+                    kind,
                     existing_cp,
                     bundle,
                     mut warmup,
                 } => match warmup.step(deps, incoming.take(), warmed_users)? {
                     SyncStepProgress::NeedHttp(req) => {
                         self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
-                            target,
+                            kind,
                             existing_cp,
                             bundle,
                             warmup,
@@ -143,13 +201,9 @@ impl GroupPolicyWarmupStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(()) => {
-                        if let Some(req) = self.finish_bundle_verify(
-                            deps,
-                            &author_uid,
-                            target,
-                            &existing_cp,
-                            &bundle,
-                        )? {
+                        if let Some(req) =
+                            self.finish_bundle_verify(deps, &author_uid, kind, existing_cp, bundle)?
+                        {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                     }
@@ -187,7 +241,13 @@ impl GroupPolicyWarmupStep {
                             .group_secret_keys_by_epoch_id
                             .insert(epoch_id, sk);
                     }
-                    self.record_staged(&target, ver_i64, head_state_hash, policy_ref);
+                    self.record_staged_group(
+                        &target.head.principal_id,
+                        &target.organization_id,
+                        ver_i64,
+                        head_state_hash,
+                        policy_ref,
+                    );
                 }
             }
         }
@@ -213,16 +273,60 @@ impl GroupPolicyWarmupStep {
         std::mem::take(&mut self.staged)
     }
 
+    fn load_group_checkpoint<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        pid: &str,
+        org_id: &str,
+    ) -> Result<PrincipalPolicyCheckpoint, SyncError> {
+        validate_path_segment(pid, "principalId")?;
+        match get_principal_policy_checkpoint(deps.storage, "group", pid)? {
+            Some(cp) => {
+                if cp.organization_id != org_id {
+                    return Err(RepoError::OwnershipMismatch {
+                        scope: format!("principal_policy:group/{pid}"),
+                        expected_org: cp.organization_id,
+                        actual_org: org_id.to_owned(),
+                    }
+                    .into());
+                }
+                Ok(cp)
+            }
+            None => Ok(PrincipalPolicyCheckpoint {
+                principal_type: "group".to_owned(),
+                principal_id: pid.to_owned(),
+                organization_id: org_id.to_owned(),
+                pin: PrincipalPolicyPin::OwnerOnly,
+            }),
+        }
+    }
+
+    pub(super) fn begin_group_fetch<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        pid: &str,
+        org_id: &str,
+        kind: BundleTargetKind,
+    ) -> Result<HttpRequest, SyncError> {
+        let existing_cp = Self::load_group_checkpoint(deps, pid, org_id)?;
+        let req = deps.env.build_json_request(
+            HttpMethod::Get,
+            &format!("/principals/group/{pid}/policy"),
+            None,
+            true,
+        )?;
+        self.sub = PolicyWarmupSubPhase::AwaitPolicyBundle { kind, existing_cp };
+        Ok(req)
+    }
+
     fn start_next_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         author_uid: &str,
         target: ReferencedGroupTarget,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let dedup = (
-            target.head.principal_id.clone(),
-            target.head.version,
-            target.head.state_hash.clone(),
+        let dedup = format!(
+            "{}\0{}\0{}",
+            target.head.principal_id, target.head.version, target.head.state_hash
         );
         if !self.seen.insert(dedup)
             || policy_satisfies_target(
@@ -234,193 +338,83 @@ impl GroupPolicyWarmupStep {
         {
             return Ok(None);
         }
-        let pid = &target.head.principal_id;
-        validate_path_segment(pid, "principalId")?;
-        let existing_cp = match get_principal_policy_checkpoint(deps.storage, "group", pid)? {
-            Some(cp) => {
-                if cp.organization_id != target.organization_id {
-                    return Err(RepoError::OwnershipMismatch {
-                        scope: format!("principal_policy:group/{pid}"),
-                        expected_org: cp.organization_id,
-                        actual_org: target.organization_id.clone(),
-                    }
-                    .into());
-                }
-                cp
+        let pid = target.head.principal_id.clone();
+        let org_id = target.organization_id.clone();
+        if let Some(local_bundle) =
+            Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
+        {
+            let existing_cp = Self::load_group_checkpoint(deps, &pid, &org_id)?;
+            if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
+                &local_bundle,
+                deps.exec,
+                None,
+                Some(&target.head),
+                &existing_cp,
+                author_uid,
+                &mut self.working_caller,
+            ) && (policy_ref.key_epoch == target.head.key_epoch
+                || !extract_projection_user_ids(local_bundle.get("currentProjection"))
+                    .iter()
+                    .any(|uid| uid == author_uid)
+                || self
+                    .working_caller
+                    .group_secret_keys_by_epoch_id
+                    .contains_key(&group_epoch_id(
+                        &pid,
+                        target.head.key_epoch,
+                        &target.head.state_hash,
+                    )))
+            {
+                self.record_staged_group(&pid, &org_id, ver_i64, head_state_hash, policy_ref);
+                return Ok(None);
             }
-            None => PrincipalPolicyCheckpoint {
-                principal_type: "group".to_owned(),
-                principal_id: pid.clone(),
-                organization_id: target.organization_id.clone(),
-                pin: PrincipalPolicyPin::OwnerOnly,
-            },
-        };
-        let req = deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/principals/group/{pid}/policy"),
-            None,
-            true,
-        )?;
-        self.sub = PolicyWarmupSubPhase::AwaitPolicyBundle {
-            target,
-            existing_cp,
-        };
-        Ok(Some(req))
+        }
+        Ok(Some(self.begin_group_fetch(
+            deps,
+            &pid,
+            &org_id,
+            BundleTargetKind::Referenced(target),
+        )?))
     }
 
-    fn handle_policy_bundle_response<P: StepPorts>(
-        &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
-        author_uid: &str,
-        target: ReferencedGroupTarget,
-        existing_cp: PrincipalPolicyCheckpoint,
-        raw: Result<HttpResponse, PortError>,
-        warmed_users: &BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let bundle = decode_step_json_response(raw)?;
-        if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
-            return Err(SyncError::Protocol(
-                "server returned unchanged: true for an unconditional group policy request"
-                    .to_owned(),
-            ));
-        }
-        let missing = collect_missing_policy_bundle_signer_users(
-            &bundle,
-            deps.exec.signer_public_keys(),
-            deps.exec.trusted_chain_histories(),
-        );
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users);
-        if !warmup.is_empty() {
-            self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
-                target,
-                existing_cp,
-                bundle,
-                warmup,
-            };
+    fn try_load_local_group_bundle<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        pid: &str,
+        expected_state_hash: &str,
+    ) -> Result<Option<Value>, SyncError> {
+        let Some(stored) = get_current_principal_policy_bundle(deps.storage, "group", pid)? else {
+            return Ok(None);
+        };
+        if stored.state_hash != expected_state_hash {
             return Ok(None);
         }
-        self.finish_bundle_verify(deps, author_uid, target, &existing_cp, &bundle)
+        let (
+            Ok(current_state),
+            Ok(current_payload),
+            Ok(current_projection),
+            Ok(current_grants),
+            Ok(current_envelopes),
+            Ok(previous_states),
+        ) = (
+            serde_json::from_str::<Value>(&stored.current_state_json),
+            serde_json::from_str::<Value>(&stored.current_payload_json),
+            serde_json::from_str::<Value>(&stored.current_projection_json),
+            serde_json::from_str::<Value>(&stored.current_grants_json),
+            serde_json::from_str::<Value>(&stored.current_member_envelopes_json),
+            serde_json::from_str::<Value>(&stored.previous_states_json),
+        )
+        else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::json!({
+            "principalType": "group",
+            "principalId": pid,
+            "currentState": current_state,
+            "currentPayload": current_payload,
+            "currentProjection": current_projection,
+            "currentGrants": current_grants,
+            "currentMemberEnvelopes": current_envelopes,
+            "previousStates": previous_states,
+        })))
     }
-
-    #[inline(never)]
-    fn finish_bundle_verify<P: StepPorts>(
-        &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
-        author_uid: &str,
-        target: ReferencedGroupTarget,
-        existing_cp: &PrincipalPolicyCheckpoint,
-        bundle: &Value,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let signers = resolve_policy_signers_for_bundle(
-            bundle,
-            deps.exec.signer_public_keys(),
-            deps.exec.trusted_chain_histories(),
-        )?;
-        let head = verify_principal_policy_bundle_json(
-            bundle,
-            &signers,
-            None,
-            Some(&target.head),
-            existing_cp,
-        )?;
-        let ver_i64 = i64::try_from(head.version)
-            .map_err(|_| SyncError::Protocol("principal policy version exceeds i64".to_owned()))?;
-        let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
-        unwrap_current_group_kem_key(bundle, &policy_ref, author_uid, &mut self.working_caller)?;
-
-        if target.head.state_hash != policy_ref.state_hash
-            || target.head.key_epoch != policy_ref.key_epoch
-        {
-            let epoch_id = group_epoch_id(
-                &target.head.principal_id,
-                target.head.key_epoch,
-                &target.head.state_hash,
-            );
-            if !self
-                .working_caller
-                .group_secret_keys_by_epoch_id
-                .contains_key(&epoch_id)
-                && let Some((expected_root, enc_pk_b64)) =
-                    find_historical_envelope_target(bundle, &target.head.state_hash, author_uid)
-            {
-                if target.head.key_epoch < 1
-                    || !is_sha256_hex(&target.head.state_hash)
-                    || !is_sha256_hex(&expected_root)
-                {
-                    return Err(SyncError::Protocol(
-                        "member-envelopes requires epoch >= 1 and 64-char lowercase hex hashes"
-                            .to_owned(),
-                    ));
-                }
-                let path = format!(
-                    "/principals/group/{}/policy/member-envelopes?stateHash={}",
-                    target.head.principal_id, target.head.state_hash
-                );
-                let req = deps
-                    .env
-                    .build_json_request(HttpMethod::Get, &path, None, true)?;
-                self.sub = PolicyWarmupSubPhase::AwaitHistoricalEnvelopes {
-                    target,
-                    ver_i64,
-                    head_state_hash: head.state_hash,
-                    policy_ref,
-                    epoch_id,
-                    enc_pk_b64,
-                    expected_root,
-                };
-                return Ok(Some(req));
-            }
-        }
-        self.record_staged(&target, ver_i64, head.state_hash, policy_ref);
-        Ok(None)
-    }
-
-    fn record_staged(
-        &mut self,
-        target: &ReferencedGroupTarget,
-        ver_i64: i64,
-        head_state_hash: String,
-        policy_ref: GroupPrincipalPolicyRef,
-    ) {
-        self.staged.checkpoints.push(StagedPolicyCheckpoint {
-            principal_id: target.head.principal_id.clone(),
-            organization_id: target.organization_id.clone(),
-            version: ver_i64,
-            state_hash: head_state_hash,
-        });
-        let _ = self
-            .working_policies
-            .insert(policy_ref.principal_id.clone(), policy_ref.clone());
-        let _ = self
-            .staged
-            .policies
-            .insert(policy_ref.principal_id.clone(), policy_ref);
-    }
-}
-
-fn find_historical_envelope_target(
-    bundle: &Value,
-    state_hash: &str,
-    author_uid: &str,
-) -> Option<(String, String)> {
-    let entry = bundle
-        .get("previousStates")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|e| {
-            e.get("state")
-                .and_then(|s| s.get("stateHash"))
-                .and_then(Value::as_str)
-                == Some(state_hash)
-        })?;
-    if !extract_projection_user_ids(entry.get("projection"))
-        .iter()
-        .any(|u| u == author_uid)
-    {
-        return None;
-    }
-    let st = entry.get("state")?;
-    let root = st.get("memberEnvelopesRoot").and_then(Value::as_str)?;
-    let enc_pk = st.get("encapsulationPublicKey").and_then(Value::as_str)?;
-    Some((root.to_owned(), enc_pk.to_owned()))
 }

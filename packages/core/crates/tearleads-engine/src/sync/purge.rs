@@ -60,8 +60,8 @@ pub fn fetch_document_purge_proof<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let path = match checkpoint_manifest_hash {
         Some(hash) => {
             if !is_sha256_hex(hash) {
-                return Err(SyncError::Protocol(
-                    "documentCheckpointManifestHash must be 64-char lowercase hex".to_owned(),
+                return Err(SyncError::protocol(
+                    "documentCheckpointManifestHash must be 64-char lowercase hex",
                 ));
             }
             format!("/documents/{document_id}/purge?documentCheckpointManifestHash={hash}")
@@ -99,57 +99,51 @@ fn extract_purge_proof<'a>(
     expected_document_id: &str,
     expected_organization_id: &str,
 ) -> Result<ExtractedPurgeProof<'a>, SyncError> {
-    let proof_obj = proof.as_object().ok_or_else(|| {
-        SyncError::Protocol("document purge proof must be a JSON object".to_owned())
-    })?;
+    let proof_obj = proof
+        .as_object()
+        .ok_or_else(|| SyncError::protocol("document purge proof must be a JSON object"))?;
     if proof_obj.get("documentId").and_then(Value::as_str) != Some(expected_document_id) {
-        return Err(SyncError::Protocol(
-            "document purge proof targets the wrong document".to_owned(),
+        return Err(SyncError::protocol(
+            "document purge proof targets the wrong document",
         ));
     }
     let purge_event_bundle = proof_obj
         .get("purgeEvent")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("document purge proof missing purgeEvent".to_owned()))?;
-    let raw_event = purge_event_bundle.get("event").ok_or_else(|| {
-        SyncError::Protocol("document purge proof missing purgeEvent.event".to_owned())
-    })?;
-    let raw_body = purge_event_bundle.get("body").ok_or_else(|| {
-        SyncError::Protocol("document purge proof missing purgeEvent.body".to_owned())
-    })?;
+        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent"))?;
+    let raw_event = purge_event_bundle
+        .get("event")
+        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent.event"))?;
+    let raw_body = purge_event_bundle
+        .get("body")
+        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent.body"))?;
     let doc_manifest = proof_obj
         .get("documentManifest")
         .and_then(Value::as_object)
-        .ok_or_else(|| {
-            SyncError::Protocol("document purge proof missing documentManifest".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("document purge proof missing documentManifest"))?;
     let doc_manifest_hash = doc_manifest
         .get("manifestHash")
         .and_then(Value::as_str)
         .filter(|h| is_sha256_hex(h))
         .ok_or_else(|| {
-            SyncError::Protocol(
-                "document purge proof documentManifest missing valid manifestHash".to_owned(),
-            )
+            SyncError::protocol("document purge proof documentManifest missing valid manifestHash")
         })?;
     let doc_state = doc_manifest
         .get("state")
         .and_then(Value::as_object)
         .ok_or_else(|| {
-            SyncError::Protocol("document purge proof documentManifest missing state".to_owned())
+            SyncError::protocol("document purge proof documentManifest missing state")
         })?;
     if doc_state.get("organizationId").and_then(Value::as_str) != Some(expected_organization_id) {
-        return Err(SyncError::Protocol(
-            "document purge proof belongs to another organization".to_owned(),
+        return Err(SyncError::protocol(
+            "document purge proof belongs to another organization",
         ));
     }
     let doc_epoch = doc_state
         .get("epoch")
         .and_then(Value::as_i64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("document purge proof missing positive state.epoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("document purge proof missing positive state.epoch"))?;
     Ok(ExtractedPurgeProof {
         proof_obj,
         raw_event,

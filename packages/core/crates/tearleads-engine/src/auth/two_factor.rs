@@ -170,8 +170,8 @@ where
             .and_then(Value::as_str)
             .filter(|c| is_sha256_hex(c))
             .ok_or_else(|| {
-                SyncError::Protocol(
-                    "POST /auth/challenge returned invalid challenge hex for 2FA setup".to_owned(),
+                SyncError::protocol(
+                    "POST /auth/challenge returned invalid challenge hex for 2FA setup",
                 )
             })?;
         let signing_bytes = two_factor_setup_signing_bytes(&api_origin, challenge, &root_fp)?;
@@ -186,8 +186,8 @@ where
                 let secret = req_str(&resp, "secret", "two-factor setup")?.to_owned();
                 let setup_challenge = req_str(&resp, "setupChallenge", "two-factor setup")?;
                 if !is_sha256_hex(setup_challenge) {
-                    return Err(SyncError::Protocol(
-                        "two-factor setup returned non-canonical setupChallenge".to_owned(),
+                    return Err(SyncError::protocol(
+                        "two-factor setup returned non-canonical setupChallenge",
                     ));
                 }
                 return Ok(TwoFactorSetup {
@@ -204,8 +204,8 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "two-factor setup exhausted challenge retry".to_owned(),
+    Err(SyncError::protocol(
+        "two-factor setup exhausted challenge retry",
     ))
 }
 
@@ -230,13 +230,13 @@ where
     R: RngPort + ?Sized,
 {
     if totp_code.trim().is_empty() {
-        return Err(SyncError::Protocol(
-            "two-factor enable requires a non-empty TOTP code".to_owned(),
+        return Err(SyncError::protocol(
+            "two-factor enable requires a non-empty TOTP code",
         ));
     }
     if !is_sha256_hex(setup_challenge) {
-        return Err(SyncError::Protocol(
-            "two-factor enable requires a 64-hex setupChallenge".to_owned(),
+        return Err(SyncError::protocol(
+            "two-factor enable requires a 64-hex setupChallenge",
         ));
     }
     let root_fp = validate_root_signing_public_key(root_signing_public_key)?;
@@ -255,9 +255,7 @@ where
         .get("enabled")
         .and_then(Value::as_bool)
         .filter(|&v| v)
-        .ok_or_else(|| {
-            SyncError::Protocol("two-factor enable did not return enabled: true".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("two-factor enable did not return enabled: true"))?;
     let recovery_codes = parse_recovery_codes(&resp, "two-factor enable")?;
     let device_token = opt_str(&resp, "deviceToken").map(Zeroizing::new);
     Ok(TwoFactorEnableResult {
@@ -282,8 +280,8 @@ where
     K: ClockPort + ?Sized,
 {
     if code.trim().is_empty() {
-        return Err(SyncError::Protocol(
-            "two-factor disable requires a non-empty verification code".to_owned(),
+        return Err(SyncError::protocol(
+            "two-factor disable requires a non-empty verification code",
         ));
     }
     let body = json!({
@@ -308,8 +306,8 @@ where
     K: ClockPort + ?Sized,
 {
     if code.trim().is_empty() {
-        return Err(SyncError::Protocol(
-            "recovery-code regeneration requires a non-empty verification code".to_owned(),
+        return Err(SyncError::protocol(
+            "recovery-code regeneration requires a non-empty verification code",
         ));
     }
     let body = json!({

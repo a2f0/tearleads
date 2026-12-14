@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
@@ -182,8 +180,8 @@ pub(crate) fn share_container_with_writer(
         },
         &owner.author,
         &owner.caller_keys(),
-        &BTreeMap::new(),
-        &BTreeMap::new(),
+        &tearleads_core::canonical::StringMap::new(),
+        &tearleads_core::canonical::StringMap::new(),
         signed_at,
     )
     .unwrap();

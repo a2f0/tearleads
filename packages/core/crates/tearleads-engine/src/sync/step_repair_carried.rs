@@ -42,8 +42,8 @@ pub(super) fn validate_descendant_ids(required_ids: &[String]) -> Result<Vec<Str
     let mut unique = Vec::with_capacity(required_ids.len());
     for id in required_ids {
         if id.is_empty() {
-            return Err(SyncError::Protocol(
-                "requiredContainerIds contains empty container ID".to_owned(),
+            return Err(SyncError::protocol(
+                "requiredContainerIds contains empty container ID",
             ));
         }
         if seen.insert(id.clone()) {
@@ -65,7 +65,7 @@ pub(super) fn plan_carried_rekeys_local<P: StepPorts>(
     let primary_org_id = &primary_plan.head.organization_id;
     let ctx = deps.exec.mutation_context(deps.env.now_iso);
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
-    let mut known_keks: BTreeMap<String, Zeroizing<[u8; 32]>> =
+    let mut known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>> =
         deps.exec.known_container_keks().clone();
     let _ = known_keks.insert(
         primary_plan.container_key_epoch_id.clone(),
@@ -182,8 +182,16 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
     stale_level_id: String,
     inaccessible_policy: InaccessiblePolicy,
 ) -> Result<Option<(String, ContainerRotationPlan, HttpRequest)>, SyncError> {
+    let stale_org_id = stale_proj
+        .get("organizationId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let plan_res = {
-        let (ctx, known_keks) = deps.exec.split_mutation_context_mut(deps.env.now_iso);
+        let author = deps.exec.author_for_organization(&stale_org_id);
+        let (ctx, known_keks) = deps
+            .exec
+            .split_mutation_context_with_author_mut(&author, deps.env.now_iso);
         build_container_rekey_plan(
             deps.crypto,
             deps.rng,

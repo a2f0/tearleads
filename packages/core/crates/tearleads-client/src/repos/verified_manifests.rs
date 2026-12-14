@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_core::canonical::StringMap;
+
 use crate::ports::{SqlValue, StoragePort};
 
 pub use super::verified_manifests_queries::{
@@ -137,37 +139,36 @@ fn evict_excess_verified_manifests<S: StoragePort + ?Sized>(
 
 fn dedupe_and_collapse_bundles(
     bundles: &[VerifiedAccessManifestBundle],
-) -> Result<BTreeMap<&str, &VerifiedAccessManifestBundle>, RepoError> {
-    let mut by_hash: BTreeMap<&str, &VerifiedAccessManifestBundle> = BTreeMap::new();
+) -> Result<StringMap<&VerifiedAccessManifestBundle>, RepoError> {
+    let mut by_hash: StringMap<&VerifiedAccessManifestBundle> = StringMap::new();
     for bundle in bundles {
         if bundle.manifest_hash.is_empty()
             || bundle.organization_id.is_empty()
             || bundle.object_kind.is_empty()
             || bundle.object_id.is_empty()
         {
-            return Err(RepoError::InvalidInput(
-                "verified manifest bundle requires non-empty identifiers".to_owned(),
+            return Err(RepoError::invalid_input(
+                "verified manifest bundle requires non-empty identifiers",
             ));
         }
-        by_hash.insert(bundle.manifest_hash.as_str(), bundle);
+        let _ = by_hash.insert(bundle.manifest_hash.clone(), bundle);
     }
-    let mut winning_kek_per_container: BTreeMap<&str, (i64, usize, &str)> = BTreeMap::new();
+    let mut winning_kek_per_container: StringMap<(i64, usize, &str)> = StringMap::new();
     for (idx, bundle) in bundles.iter().enumerate() {
         if bundle.object_kind == KEK_LEVEL_OBJECT_KIND {
             // One KEK level per container: keep highest epoch, last seen on a tie
             // (matches TS `verifiedManifestBundleRows`, enforced at the write boundary).
             let candidate = (bundle.epoch, idx, bundle.manifest_hash.as_str());
-            winning_kek_per_container
-                .entry(bundle.object_id.as_str())
-                .and_modify(|best| {
-                    if (candidate.0, candidate.1) >= (best.0, best.1) {
-                        *best = candidate;
-                    }
-                })
-                .or_insert(candidate);
+            if let Some(best) = winning_kek_per_container.get_mut(&bundle.object_id) {
+                if (candidate.0, candidate.1) >= (best.0, best.1) {
+                    *best = candidate;
+                }
+            } else {
+                let _ = winning_kek_per_container.insert(bundle.object_id.clone(), candidate);
+            }
         }
     }
-    by_hash.retain(|&hash, bundle| {
+    by_hash.retain(|hash, bundle| {
         bundle.object_kind != KEK_LEVEL_OBJECT_KIND
             || winning_kek_per_container
                 .get(bundle.object_id.as_str())
@@ -191,20 +192,20 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
         return Ok(());
     }
     if verified_at.is_empty() || max_bundles == 0 {
-        return Err(RepoError::InvalidInput(
-            "verified_at must be non-empty and max_bundles must be positive".to_owned(),
+        return Err(RepoError::invalid_input(
+            "verified_at must be non-empty and max_bundles must be positive",
         ));
     }
     let deduped = dedupe_and_collapse_bundles(bundles)?;
 
     run_in_savepoint(storage, "write_verified_manifests", |tx| {
-        let hashes: Vec<&str> = deduped.keys().copied().collect();
+        let hashes: Vec<&str> = deduped.keys().map(String::as_str).collect();
         let existing_digests = load_existing_bundle_digests(tx, &hashes)?;
 
         let mut inserted_any = false;
         let mut superseded_kek_levels: Vec<(&str, &str)> = Vec::new();
-        for (hash, bundle) in &deduped {
-            match existing_digests.get(*hash) {
+        for (hash, &bundle) in &deduped {
+            match existing_digests.get(hash.as_str()) {
                 Some(stored_digest) if stored_digest == &bundle.bundle_digest => {
                     // Touch-first: keep existing JSON payload untouched, only bump verified_at.
                     let _ = exec_sql(
@@ -214,7 +215,7 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
                            WHERE manifest_hash = ?2"#,
                         vec![
                             SqlValue::Text(verified_at.to_owned()),
-                            SqlValue::Text((*hash).to_owned()),
+                            SqlValue::Text(hash.clone()),
                         ],
                     )?;
                 }

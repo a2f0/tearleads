@@ -6,10 +6,21 @@ use crate::ports::{SqlValue, StoragePort};
 use super::container_hierarchy::validate_container_reparent;
 use super::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord, SELECT_INTENT_COLS, decode_local_intent, record_local_sync_notice,
+    LocalSyncNoticeRecord, SELECT_INTENT_COLS, decode_local_intent, query_local_intents_bounded,
+    record_local_sync_notice,
 };
 use super::search::delete_container_search_entry;
 use super::{RepoError, exec_sql, opt_text, opt_text_bind, run_in_savepoint};
+
+/// Lists unsynced (`sync_status <> 'synced'`) `local_intents` in FIFO order.
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_unsynced_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    query_local_intents_bounded(storage, "WHERE sync_status <> 'synced'", limit)
+}
 
 /// Parameters for CAS error/refusal recording on one `local_intents` row.
 #[derive(Debug, Clone)]

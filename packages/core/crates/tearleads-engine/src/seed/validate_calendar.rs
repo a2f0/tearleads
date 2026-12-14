@@ -1,6 +1,6 @@
 //! Continuity calendar schema validator matching `validateSeedCalendars.ts`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::persistence::calendar::is_valid_calendar_clock_time;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
@@ -169,13 +169,13 @@ fn is_valid_iana_time_zone_compat(value: &str) -> bool {
     if trimmed.is_empty() || !trimmed.is_ascii() {
         return false;
     }
-    let mut fields = BTreeMap::new();
-    fields.insert(
+    let mut fields = tearleads_core::canonical::StringMap::new();
+    let _ = fields.insert(
         "calendarName".to_owned(),
         RawFieldValue::String("Check".to_owned()),
     );
-    fields.insert("color".to_owned(), RawFieldValue::String("blue".to_owned()));
-    fields.insert(
+    let _ = fields.insert("color".to_owned(), RawFieldValue::String("blue".to_owned()));
+    let _ = fields.insert(
         "timeZone".to_owned(),
         RawFieldValue::String(trimmed.to_owned()),
     );

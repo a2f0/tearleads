@@ -1,7 +1,7 @@
 //! Local subtree inspection, local-only container deletion, and local-only
 //! subtree purge helpers backing [`super::delete_container`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_hierarchy::cleanup_intents_for_deleted_container;
@@ -75,19 +75,20 @@ pub fn collect_subtree_containers_leaf_first<S: StoragePort + ?Sized>(
     keep_root: bool,
 ) -> Result<(ContainerRecord, Vec<ContainerRecord>), SyncError> {
     let all = list_all_containers(storage)?;
-    let by_id: BTreeMap<String, ContainerRecord> =
-        all.into_iter().map(|c| (c.id.clone(), c)).collect();
+    let by_id = tearleads_core::canonical::StringMap::from_pairs(
+        all.into_iter().map(|c| (c.id.clone(), c)),
+    );
     let root = by_id
         .get(root_id)
         .cloned()
         .ok_or_else(|| SyncError::Protocol(format!("container '{root_id}' not found")))?;
-    let mut children_by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut children_by_parent: tearleads_core::canonical::StringMap<Vec<&str>> =
+        tearleads_core::canonical::StringMap::new();
     for rec in by_id.values() {
-        if let Some(ref pid) = rec.parent_id {
-            children_by_parent
-                .entry(pid.as_str())
-                .or_default()
-                .push(rec.id.as_str());
+        if let Some(ref pid) = rec.parent_id
+            && let Some(kids) = children_by_parent.get_or_insert_default(pid)
+        {
+            kids.push(rec.id.as_str());
         }
     }
     let mut visited = BTreeSet::new();
@@ -101,7 +102,7 @@ pub fn collect_subtree_containers_leaf_first<S: StoragePort + ?Sized>(
         order_top_down.push(cid.clone());
         if let Some(kids) = children_by_parent.get(cid.as_str()) {
             let mut sorted_kids = kids.clone();
-            sorted_kids.sort_unstable();
+            tearleads_core::canonical::sort_stable(&mut sorted_kids);
             for kid in sorted_kids {
                 queue.push_back(kid.to_owned());
             }
@@ -126,7 +127,8 @@ pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
     if scope_container_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut found: tearleads_core::canonical::StringMap<Option<String>> =
+        tearleads_core::canonical::StringMap::new();
     for cid in scope_container_ids {
         let res = storage.exec(&SqlQuery {
             sql: r#"SELECT DISTINCT d.local_id, d.document_id
@@ -150,10 +152,13 @@ pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
                 Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
                 _ => None,
             };
-            found.entry(local_id.clone()).or_insert(doc_id);
+            if !found.contains_key(local_id) {
+                let _ = found.insert(local_id.clone(), doc_id);
+            }
         }
     }
     Ok(found
+        .into_sorted_vec()
         .into_iter()
         .map(|(local_id, document_id)| AffectedDocumentRow {
             local_id,
@@ -162,7 +167,12 @@ pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
         .collect())
 }
 
-pub(super) fn purge_local_document_rows<S: StoragePort + ?Sized>(
+/// Removes all local rows and projections for `local_id` while preserving
+/// immutable `document_purge_checkpoints` and `access_manifest_checkpoints`.
+///
+/// # Errors
+/// Returns [`SyncError`] on SQLite failure.
+pub fn purge_local_document_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), SyncError> {
@@ -183,6 +193,11 @@ pub(super) fn teardown_container_local<S: StoragePort + ?Sized>(
         let _ = delete_container_search_entry(tx, container_id)?;
         cleanup_intents_for_deleted_container(tx, container_id)?;
         delete_containers_cascade(tx, &[container_id])?;
+        let _ = delete_document_local_records(
+            tx,
+            crate::editing::CONTAINER_METADATA_APP_KIND,
+            container_id,
+        )?;
         if let Some(fence) = tombstone_fence {
             record_container_tombstone(tx, container_id, TombstoneReason::Deleted, fence)?;
         }
@@ -261,7 +276,8 @@ pub(super) fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
             "cannot purge root container '{root_id}'"
         )));
     }
-    let mut doc_scope: BTreeSet<String> = to_delete.iter().map(|c| c.id.clone()).collect();
+    let mut doc_scope =
+        tearleads_core::canonical::collect_btree_set(to_delete.iter().map(|c| c.id.clone()));
     doc_scope.insert(root_id.to_owned());
     let docs = collect_documents_in_containers(storage, &doc_scope)?;
     Ok(PurgeScope {
@@ -304,8 +320,8 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
     if to_delete.iter().any(|c| c.server_created_at.is_some())
         || docs.iter().any(|d| d.document_id.is_some())
     {
-        return Err(SyncError::Protocol(
-            "subtree contains synced items and requires remote purge".to_owned(),
+        return Err(SyncError::protocol(
+            "subtree contains synced items and requires remote purge",
         ));
     }
     let mut purged_document_count = 0_usize;

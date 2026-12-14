@@ -1,55 +1,45 @@
 //! Container author access verification (`assertContainerAuthorAccess` parity)
 //! and signed-lineage historical epoch collection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_core::keying::container::grants::{
-    ContainerPath, require_container_path_user_access,
-};
+use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::{
-    KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, read_artifacts,
+    JsString, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, read_artifacts,
 };
 
 use super::super::{SyncError, artifact_from_json};
 use super::author::GroupPrincipalPolicyRef;
 
-/// Verifies that `author_user_id` holds at least `minimum_access` (`Write` or
-/// `Admin`) on the verified container path in `projection`, matching
-/// `assertContainerAuthorAccess` (`authorAccess.ts`) via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError::Keying`] (`ObjectMismatch`) on cross-org paths,
-/// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
-/// [`SyncError::Protocol`] if the projection is malformed.
-pub fn assert_author_access_on_projection(
+fn build_author_path_evidence(
     projection: &Value,
     author_user_id: &str,
     author_organization_id: &str,
-    minimum_access: ContainerAccessLevel,
     group_policies: &[GroupPrincipalPolicyRef],
-) -> Result<(), SyncError> {
+) -> Result<Vec<Value>, SyncError> {
     let path = projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
-        .ok_or_else(|| SyncError::Protocol("projection missing non-empty path".to_owned()))?;
-    let mut member_by_group: BTreeMap<&str, bool> = BTreeMap::new();
+        .ok_or_else(|| SyncError::protocol("projection missing non-empty path"))?;
+    let mut member_by_group: tearleads_core::canonical::StringMap<bool> =
+        tearleads_core::canonical::StringMap::new();
     for pol in group_policies {
         let is_member = pol.member_user_ids.iter().any(|u| u == author_user_id);
-        let _ = member_by_group.insert(pol.principal_id.as_str(), is_member);
+        let _ = member_by_group.insert(pol.principal_id.clone(), is_member);
     }
 
     let mut path_evidence = Vec::with_capacity(path.len());
     for bundle in path {
         let state = bundle
             .get("state")
-            .ok_or_else(|| SyncError::Protocol("path bundle missing state".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("path bundle missing state"))?;
         let mh = bundle
             .get("manifestHash")
             .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("path bundle missing manifestHash".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("path bundle missing manifestHash"))?;
         if state.get("organizationId").and_then(Value::as_str) != Some(author_organization_id) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
@@ -77,24 +67,58 @@ pub fn assert_author_access_on_projection(
             "principals": principals,
         }));
     }
+    Ok(path_evidence)
+}
 
+/// Verifies that `author_user_id` holds at least `minimum_access` (`Write` or
+/// `Admin`) on the verified container path in `projection`, returning the
+/// resolved [`ContainerAccessLevel`].
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`ObjectMismatch`) on cross-org paths,
+/// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
+/// [`SyncError::Protocol`] if the projection is malformed.
+pub fn resolve_author_access_on_projection(
+    projection: &Value,
+    author_user_id: &str,
+    author_organization_id: &str,
+    minimum_access: ContainerAccessLevel,
+    group_policies: &[GroupPrincipalPolicyRef],
+) -> Result<ContainerAccessLevel, SyncError> {
+    let path_evidence = build_author_path_evidence(
+        projection,
+        author_user_id,
+        author_organization_id,
+        group_policies,
+    )?;
     let path_art = artifact_from_json(&Value::Array(path_evidence))?;
     let user_art = artifact_from_json(&Value::String(author_user_id.to_owned()))?;
     let res = read_artifacts(
         [(Some(&path_art), "path"), (Some(&user_art), "userId")],
         |[path_v, user_v]| {
             let parsed = ContainerPath::read(path_v)?;
-            require_container_path_user_access(
+            let access = container_path_access(
                 parsed.entries(),
-                "container mutation",
-                minimum_access,
                 user_v,
+                Some("container mutation"),
+                Some(minimum_access),
                 None,
-            )
+            )?;
+            let resolved = match access
+                .level
+                .and_then(JsValue::as_string)
+                .and_then(JsString::well_formed)
+            {
+                Some("admin") => ContainerAccessLevel::Admin,
+                Some("write") => ContainerAccessLevel::Write,
+                Some("read") => ContainerAccessLevel::Read,
+                _ => minimum_access,
+            };
+            Ok::<_, KeyingRefusal>(resolved)
         },
     )?;
     match res {
-        Ok(()) => Ok(()),
+        Ok(level) => Ok(level),
         Err(refusal)
             if matches!(
                 refusal.kind,
@@ -105,6 +129,31 @@ pub fn assert_author_access_on_projection(
         }
         Err(refusal) => Err(SyncError::Keying(refusal)),
     }
+}
+
+/// Verifies that `author_user_id` holds at least `minimum_access` (`Write` or
+/// `Admin`) on the verified container path in `projection`, matching
+/// `assertContainerAuthorAccess` (`authorAccess.ts`) via `tearleads-core`.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`ObjectMismatch`) on cross-org paths,
+/// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
+/// [`SyncError::Protocol`] if the projection is malformed.
+pub fn assert_author_access_on_projection(
+    projection: &Value,
+    author_user_id: &str,
+    author_organization_id: &str,
+    minimum_access: ContainerAccessLevel,
+    group_policies: &[GroupPrincipalPolicyRef],
+) -> Result<(), SyncError> {
+    let _ = resolve_author_access_on_projection(
+        projection,
+        author_user_id,
+        author_organization_id,
+        minimum_access,
+        group_policies,
+    )?;
+    Ok(())
 }
 
 /// Collects all distinct historical `containerKeyEpochId` values named by

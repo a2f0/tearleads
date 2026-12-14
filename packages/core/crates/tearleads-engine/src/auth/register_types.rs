@@ -13,6 +13,7 @@ use super::device_keys::{GeneratedDeviceKeys, UserDeviceDescriptor};
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::{BuiltPrincipalPolicy, RegistrationAuthorContext};
+use super::register_priming::PrimedBootstrapProjections;
 use super::req_str;
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -90,6 +91,9 @@ pub struct RegisteredIdentity {
     pub commit_lsn_mode: String,
     /// All committed seed update IDs acknowledged by the server.
     pub committed_update_ids: Vec<String>,
+    /// Locally authored container/document writer projections and KEKs to prime
+    /// into the live sync executor.
+    pub primed: PrimedBootstrapProjections,
 }
 
 impl std::fmt::Debug for RegisteredIdentity {
@@ -115,6 +119,7 @@ impl std::fmt::Debug for RegisteredIdentity {
             .field("commit_lsn", &self.commit_lsn)
             .field("commit_lsn_mode", &self.commit_lsn_mode)
             .field("committed_update_ids", &self.committed_update_ids)
+            .field("primed", &self.primed)
             .finish()
     }
 }
@@ -156,8 +161,8 @@ pub(super) fn validate_registration_inputs(input: &RegisterUserInput<'_>) -> Res
     if input.root_keys.recovery_public_key.len() != ML_KEM1024_PUBLIC_KEY_BYTES
         || !ml_kem1024_is_valid_public_key(&input.root_keys.recovery_public_key)
     {
-        return Err(SyncError::Crypto(
-            "root recovery public key is not a valid ML-KEM-1024 public key".to_owned(),
+        return Err(SyncError::crypto(
+            "root recovery public key is not a valid ML-KEM-1024 public key",
         ));
     }
     if input.accepted_legal_terms_version.is_empty()
@@ -192,15 +197,15 @@ pub(super) fn validate_registration_response(
         || resp_root_meta != expected_root_container_id
         || resp_org_meta != expected_org_meta_container_id
     {
-        return Err(SyncError::Protocol(
-            "POST /auth/register acknowledgement IDs disagreed with submitted bootstrap".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/register acknowledgement IDs disagreed with submitted bootstrap",
         ));
     }
     let root_bundle_digest = req_str(resp, "rootBundleDigest", "POST /auth/register")?.to_owned();
     let challenge = req_str(resp, "challenge", "POST /auth/register")?.to_owned();
     if !is_sha256_hex(&challenge) {
-        return Err(SyncError::Protocol(
-            "POST /auth/register returned non-canonical login challenge".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/register returned non-canonical login challenge",
         ));
     }
     let commit_lsn_mode = req_str(resp, "commitLsnMode", "POST /auth/register")?.to_owned();
@@ -213,16 +218,16 @@ pub(super) fn validate_registration_response(
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if is_valid_non_zero_wal_lsn(s) => Some(s.clone()),
         Some(_) => {
-            return Err(SyncError::Protocol(
-                "POST /auth/register returned invalid commitLsn".to_owned(),
+            return Err(SyncError::protocol(
+                "POST /auth/register returned invalid commitLsn",
             ));
         }
     };
     if (commit_lsn_mode == "tracked" && commit_lsn.is_none())
         || (commit_lsn_mode == "untracked" && commit_lsn.is_some())
     {
-        return Err(SyncError::Protocol(
-            "POST /auth/register commitLsn disagrees with commitLsnMode".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/register commitLsn disagrees with commitLsnMode",
         ));
     }
     let mut committed_update_ids = Vec::new();
@@ -248,10 +253,9 @@ pub(super) fn validate_registration_response(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn assemble_registration_request_body(
+pub(super) fn assemble_org_provisioning_body_fields(
+    req: &mut serde_json::Map<String, Value>,
     ctx: &RegistrationAuthorContext<'_>,
-    accepted_legal_terms_version: &str,
-    genesis_device_bundle: &Value,
     admin_policy: &BuiltPrincipalPolicy,
     member_policy: &BuiltPrincipalPolicy,
     org_policy: &BuiltPrincipalPolicy,
@@ -270,8 +274,7 @@ pub(super) fn assemble_registration_request_body(
         BuiltSeededDocument,
         &ProvisionedSystemContainerSpec,
     )],
-) -> Value {
-    let mut req = serde_json::Map::new();
+) {
     req.insert("userId".to_owned(), Value::String(ctx.user_id.to_owned()));
     req.insert(
         "organizationId".to_owned(),
@@ -280,22 +283,6 @@ pub(super) fn assemble_registration_request_body(
     req.insert(
         "rootContainerId".to_owned(),
         Value::String(root_container.container_id.clone()),
-    );
-    req.insert(
-        "signingPublicKey".to_owned(),
-        Value::String(encode_canonical_base64(&ctx.root_keys.signing_public_key)),
-    );
-    req.insert(
-        "encapsulationPublicKey".to_owned(),
-        Value::String(encode_canonical_base64(&ctx.root_keys.recovery_public_key)),
-    );
-    req.insert(
-        "acceptedLegalTermsVersion".to_owned(),
-        Value::String(accepted_legal_terms_version.to_owned()),
-    );
-    req.insert(
-        "initialUserDeviceState".to_owned(),
-        genesis_device_bundle.clone(),
     );
     req.insert(
         "initialAdminGroup".to_owned(),
@@ -352,6 +339,67 @@ pub(super) fn assemble_registration_request_body(
             .collect();
         req.insert("initialSystemContainers".to_owned(), Value::Array(items));
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assemble_registration_request_body(
+    ctx: &RegistrationAuthorContext<'_>,
+    accepted_legal_terms_version: &str,
+    genesis_device_bundle: &Value,
+    admin_policy: &BuiltPrincipalPolicy,
+    member_policy: &BuiltPrincipalPolicy,
+    org_policy: &BuiltPrincipalPolicy,
+    root_container: &BuiltContainerPlan,
+    root_meta_doc: &BuiltSeededDocument,
+    org_meta_slot: &str,
+    org_meta_container: &BuiltContainerPlan,
+    org_meta_doc: &BuiltSeededDocument,
+    org_profile_doc: &BuiltSeededDocument,
+    roster_slot: &str,
+    roster_container: &BuiltContainerPlan,
+    roster_meta_doc: &BuiltSeededDocument,
+    roster_profile_doc: &BuiltSeededDocument,
+    custom_containers: &[(
+        BuiltContainerPlan,
+        BuiltSeededDocument,
+        &ProvisionedSystemContainerSpec,
+    )],
+) -> Value {
+    let mut req = serde_json::Map::new();
+    assemble_org_provisioning_body_fields(
+        &mut req,
+        ctx,
+        admin_policy,
+        member_policy,
+        org_policy,
+        root_container,
+        root_meta_doc,
+        org_meta_slot,
+        org_meta_container,
+        org_meta_doc,
+        org_profile_doc,
+        roster_slot,
+        roster_container,
+        roster_meta_doc,
+        roster_profile_doc,
+        custom_containers,
+    );
+    req.insert(
+        "signingPublicKey".to_owned(),
+        Value::String(encode_canonical_base64(ctx.root_signing_public_key)),
+    );
+    req.insert(
+        "encapsulationPublicKey".to_owned(),
+        Value::String(encode_canonical_base64(ctx.root_recovery_public_key)),
+    );
+    req.insert(
+        "acceptedLegalTermsVersion".to_owned(),
+        Value::String(accepted_legal_terms_version.to_owned()),
+    );
+    req.insert(
+        "initialUserDeviceState".to_owned(),
+        genesis_device_bundle.clone(),
+    );
     Value::Object(req)
 }
 

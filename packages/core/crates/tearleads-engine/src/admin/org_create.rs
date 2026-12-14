@@ -136,8 +136,8 @@ where
     };
     let durable = load_or_save_org_provisioning_attempt(storage, &candidate)?;
     if durable.user_id != req.user_id {
-        return Err(SyncError::Protocol(
-            "stored organization provisioning attempt belongs to another user".to_owned(),
+        return Err(SyncError::protocol(
+            "stored organization provisioning attempt belongs to another user",
         ));
     }
     let durable_body: Value = serde_json::from_str(&durable.serialized_artifacts).map_err(|e| {
@@ -191,8 +191,8 @@ where
         }
         OrganizationCreationStatus::Pending => match http_result {
             Err(err) => Err(err),
-            Ok(_) => Err(SyncError::Protocol(
-                "unexpected pending state after ok create-organization response".to_owned(),
+            Ok(_) => Err(SyncError::protocol(
+                "unexpected pending state after ok create-organization response",
             )),
         },
         OrganizationCreationStatus::Received => {
@@ -214,8 +214,8 @@ fn handle_received_organization_creation<S: StoragePort + ?Sized>(
             .replacement_signer_public_key
             .as_deref()
             .ok_or_else(|| {
-                SyncError::Protocol(
-                    "replacement_signer_public_key is required to verify replacement".to_owned(),
+                SyncError::protocol(
+                    "replacement_signer_public_key is required to verify replacement",
                 )
             })?;
         let verified = verify_organization_replacement_response(
@@ -231,8 +231,8 @@ fn handle_received_organization_creation<S: StoragePort + ?Sized>(
     if adopted_replacement
         && (req.replaces_organization_id.is_none() || response.user_id != req.user_id)
     {
-        return Err(SyncError::Protocol(
-            "organization provisioning returned an unexpected organization".to_owned(),
+        return Err(SyncError::protocol(
+            "organization provisioning returned an unexpected organization",
         ));
     }
     if req.replaces_organization_id.is_none() && !req.native_subscription_restore {
@@ -270,13 +270,11 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let stored =
-        get_org_provisioning_attempt(storage, replaced_organization_id)?.ok_or_else(|| {
-            SyncError::Protocol("organization replacement attempt is unavailable".to_owned())
-        })?;
+    let stored = get_org_provisioning_attempt(storage, replaced_organization_id)?
+        .ok_or_else(|| SyncError::protocol("organization replacement attempt is unavailable"))?;
     if stored.user_id != user_id {
-        return Err(SyncError::Protocol(
-            "stored organization replacement attempt belongs to another user".to_owned(),
+        return Err(SyncError::protocol(
+            "stored organization replacement attempt belongs to another user",
         ));
     }
     let mut body: Value = serde_json::from_str(&stored.serialized_artifacts).map_err(|e| {
@@ -284,7 +282,7 @@ where
     })?;
     validate_attempt_body(&body, &stored)?;
     let obj = body.as_object_mut().ok_or_else(|| {
-        SyncError::Protocol("stored replacement attempt body must be a JSON object".to_owned())
+        SyncError::protocol("stored replacement attempt body must be a JSON object")
     })?;
     obj.insert("finalizeReplacement".to_owned(), Value::Bool(true));
     obj.insert(
@@ -324,8 +322,8 @@ pub fn remove_native_restore_provisioning_attempt<S: StoragePort + ?Sized>(
         return Ok(true);
     };
     if stored.user_id != user_id || stored.organization_id != organization_id {
-        return Err(SyncError::Protocol(
-            "stored native restore provisioning attempt is inconsistent".to_owned(),
+        return Err(SyncError::protocol(
+            "stored native restore provisioning attempt is inconsistent",
         ));
     }
     Ok(delete_org_provisioning_attempt(
@@ -363,8 +361,8 @@ fn validate_attempt_body(
         || root_id != attempt.root_container_id
         || user_id != attempt.user_id
     {
-        return Err(SyncError::Protocol(
-            "stored organization provisioning attempt is inconsistent".to_owned(),
+        return Err(SyncError::protocol(
+            "stored organization provisioning attempt is inconsistent",
         ));
     }
     Ok(())
@@ -377,8 +375,8 @@ fn parse_create_organization_response(
     let root = req_obj(value, ctx)?;
     let root_bundle_digest = req_non_empty_str(root, "rootBundleDigest", ctx)?;
     if !is_sha256_hex(&root_bundle_digest) {
-        return Err(SyncError::Protocol(
-            "create_organization_response rootBundleDigest must be 64-char hex".to_owned(),
+        return Err(SyncError::protocol(
+            "create_organization_response rootBundleDigest must be 64-char hex",
         ));
     }
     let replacement_authorization = match root.get("replacementAuthorization") {

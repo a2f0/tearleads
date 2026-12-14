@@ -18,9 +18,7 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_engine::sync::attachments::{AttachmentAccessMaterial, BlobContentKeyTargetRef};
 use tearleads_engine::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
-use tearleads_engine::sync::document_sync_wire::{
-    DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
-};
+use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
@@ -55,7 +53,7 @@ pub struct ClusterTrustPlane {
     /// Document target hashes keyed by `document_id`.
     pub doc_target_hashes: BTreeMap<String, String>,
     /// Registered writer ML-DSA-87 public keys across all simulated devices.
-    pub writer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    pub writer_public_keys: tearleads_engine::sync::WriterKeyMap,
     /// Direct container grant entries (all participating simulated users hold admin).
     pub direct_grants: Vec<Value>,
 }
@@ -172,7 +170,7 @@ impl ClusterTrustPlane {
             doc_manifest_hashes: BTreeMap::new(),
             doc_manifest_states: BTreeMap::new(),
             doc_target_hashes: BTreeMap::new(),
-            writer_public_keys: BTreeMap::new(),
+            writer_public_keys: tearleads_engine::sync::WriterKeyMap::new(),
             direct_grants,
         })
     }
@@ -189,7 +187,7 @@ impl ClusterTrustPlane {
     ) -> Result<(), SimError> {
         let mut dek = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *dek)?;
-        let mut by_epoch = BTreeMap::new();
+        let mut by_epoch = tearleads_engine::sync::device_chain::EpochSecretMap::new();
         by_epoch.insert(1_u32, dek);
         self.doc_deks
             .insert(document_id.to_owned(), RecoveredDocumentDeks { by_epoch });
@@ -285,7 +283,7 @@ impl ClusterTrustPlane {
             principal_policies: None,
             historical: false,
             floor_manifest_hashes: Vec::new(),
-            container_event_dependencies: BTreeMap::new(),
+            container_event_dependencies: tearleads_core::canonical::StringMap::new(),
         })
     }
 
@@ -296,7 +294,7 @@ impl ClusterTrustPlane {
         document_id: &str,
     ) -> Option<AttachmentAccessMaterial> {
         let manifest_hash = self.doc_manifest_hashes.get(document_id)?;
-        let mut pks = BTreeMap::new();
+        let mut pks = tearleads_core::canonical::StringMap::new();
         pks.insert(
             self.container_key_epoch_id.clone(),
             self.container_kem_public_key.clone(),

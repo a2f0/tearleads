@@ -315,11 +315,12 @@ pub fn has_remote_backed_container_membership_growth(
     home_organization_id: Option<&str>,
     active_container_id: Option<&str>,
 ) -> bool {
-    let prev_ids: BTreeSet<&str> = previous
-        .iter()
-        .filter(|n| is_reconcilable_container_node(n, home_organization_id))
-        .map(|n| n.id.as_str())
-        .collect();
+    let prev_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        previous
+            .iter()
+            .filter(|n| is_reconcilable_container_node(n, home_organization_id))
+            .map(|n| n.id.clone()),
+    );
     if next.iter().any(|n| {
         is_reconcilable_container_node(n, home_organization_id) && !prev_ids.contains(n.id.as_str())
     }) {

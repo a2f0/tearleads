@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
 use tearleads_client::repos::RepoError;
@@ -11,6 +9,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::verdicts::{
     list_final_void_update_ids, record_committed_seed_progress,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
@@ -198,7 +197,7 @@ fn write_auth_impersonation_readonly_and_missing_auth_refuse() {
     let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
     let write_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "write");
     let readonly_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "read");
-    let empty_auths = BTreeMap::new();
+    let empty_auths = StringMap::new();
     let good_resp = single_page_resp("doc-sec", "0/1", vec![u_good]);
 
     // Writer impersonation: key belongs to bob-readonly while writeHeader names writer-1!

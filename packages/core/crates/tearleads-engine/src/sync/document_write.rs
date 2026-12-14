@@ -1,8 +1,6 @@
 //! `WriteHeader` ML-DSA-87 signing and document creation (`POST /documents`)
 //! acknowledgement validation.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
@@ -126,7 +124,7 @@ pub fn sign_write_header<R: RngPort + ?Sized>(
     let mut signed_obj = unsigned_json
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("unsigned header must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("unsigned header must be object"))?;
     signed_obj.insert("signature".to_owned(), Value::String(sig_b64));
     let header_json = Value::Object(signed_obj);
     let signed_art = artifact_from_json(&header_json)?;
@@ -214,11 +212,9 @@ where
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("document create ack missing contentKeyEpoch".to_owned())
-        })?;
-    let content_key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document create ack missing contentKeyEpoch"))?;
+    let content_key_epoch =
+        u32::try_from(ep_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
 
     if id != expected.expected_document_id
         || content_key_epoch != expected.expected_content_key_epoch
@@ -228,8 +224,8 @@ where
         || manifest_hash != expected.expected_manifest_hash
         || target_hash != expected.expected_target_hash
     {
-        return Err(SyncError::Crypto(
-            "document create acknowledgement disagreed with signed plan".to_owned(),
+        return Err(SyncError::crypto(
+            "document create acknowledgement disagreed with signed plan",
         ));
     }
 
@@ -237,8 +233,8 @@ where
         if let Some(seed) = resp.get("initialSync").and_then(Value::as_object) {
             validate_initial_sync_ack(storage, seed, &id, expected, local_scope)?
         } else if expected.expected_seed_update_id.is_some() {
-            return Err(SyncError::Protocol(
-                "document create ack missing expected initialSync".to_owned(),
+            return Err(SyncError::protocol(
+                "document create ack missing expected initialSync",
             ));
         } else {
             (None, None)
@@ -257,19 +253,16 @@ where
     })
 }
 
-fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
-    storage: &mut S,
+pub(crate) fn verify_initial_sync_ack_json(
     seed: &serde_json::Map<String, Value>,
-    document_id: &str,
     expected: &DocumentCreatePlanExpectation<'_>,
-    local_scope: Option<(&str, &str, &str)>,
 ) -> Result<(Option<String>, Option<String>), SyncError> {
     let accepted_arr = seed
         .get("acceptedOutgoingUpdateIds")
         .and_then(Value::as_array)
         .ok_or_else(|| {
-            SyncError::Protocol(
-                "document create initialSync missing acceptedOutgoingUpdateIds array".to_owned(),
+            SyncError::protocol(
+                "document create initialSync missing acceptedOutgoingUpdateIds array",
             )
         })?;
     let mut accepted_ids = Vec::with_capacity(accepted_arr.len());
@@ -292,8 +285,8 @@ fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
         Some(want.to_owned())
     } else {
         if !accepted_ids.is_empty() {
-            return Err(SyncError::Protocol(
-                "document create initialSync acknowledged unexpected seed update IDs".to_owned(),
+            return Err(SyncError::protocol(
+                "document create initialSync acknowledged unexpected seed update IDs",
             ));
         }
         None
@@ -302,11 +295,22 @@ fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if is_valid_wal_lsn(s) => Some(s.clone()),
         Some(_) => {
-            return Err(SyncError::Protocol(
-                "document create initialSync commitLsn is not a valid WAL LSN".to_owned(),
+            return Err(SyncError::protocol(
+                "document create initialSync commitLsn is not a valid WAL LSN",
             ));
         }
     };
+    Ok((accepted_id, lsn))
+}
+
+fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    seed: &serde_json::Map<String, Value>,
+    document_id: &str,
+    expected: &DocumentCreatePlanExpectation<'_>,
+    local_scope: Option<(&str, &str, &str)>,
+) -> Result<(Option<String>, Option<String>), SyncError> {
+    let (accepted_id, lsn) = verify_initial_sync_ack_json(seed, expected)?;
     if let (Some(seed_uid), Some((app_kind, local_id, frontier_vv))) =
         (accepted_id.as_deref(), local_scope)
     {
@@ -356,8 +360,8 @@ fn assert_write_header_binds_update_record(
             .and_then(Value::as_u64)
             != Some(u64::from(update.access_epoch))
     {
-        return Err(SyncError::Crypto(
-            "writeHeader does not bind update record hashes/epoch".to_owned(),
+        return Err(SyncError::crypto(
+            "writeHeader does not bind update record hashes/epoch",
         ));
     }
     Ok(())
@@ -366,8 +370,10 @@ fn assert_write_header_binds_update_record(
 pub(super) fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
-    writer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    document_authorizations: &BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+    writer_public_keys: &super::WriterKeyMap,
+    document_authorizations: &tearleads_core::canonical::StringMap<
+        DocumentWriteAuthorizationEvidence,
+    >,
 ) -> Result<(), SyncError> {
     assert_write_header_binds_update_record(update)?;
     let writer_user_id = update
@@ -375,20 +381,18 @@ pub(super) fn verify_update_write_header(
         .get("writerUserId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol("writeHeader missing writerUserId".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("writeHeader missing writerUserId"))?;
     let writer_device_id = update
         .write_header
         .get("writerDeviceId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol("writeHeader missing writerDeviceId".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("writeHeader missing writerDeviceId"))?;
     let fp = update
         .write_header
         .get("writerKeyFingerprint")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("writeHeader missing writerKeyFingerprint".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("writeHeader missing writerKeyFingerprint"))?;
     if update.author_fingerprint != fp {
         return Err(SyncError::Crypto(
             "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
@@ -405,14 +409,14 @@ pub(super) fn verify_update_write_header(
         .write_header
         .get("accessManifestHash")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol("writeHeader missing accessManifestHash".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("writeHeader missing accessManifestHash"))?;
     let target_hash = update
         .write_header
         .get("targetHash")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol("writeHeader missing targetHash".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("writeHeader missing targetHash"))?;
     let doc_auth = document_authorizations
-        .get(&(manifest_hash.to_owned(), target_hash.to_owned()))
+        .get(&format!("{manifest_hash}\0{target_hash}"))
         .ok_or_else(|| {
             SyncError::Crypto(format!(
                 "missing verified documentAuthorization for writeHeader ({manifest_hash}, {target_hash})"
@@ -480,6 +484,7 @@ pub fn random_uuid_v4<R: RngPort + ?Sized>(rng: &mut R) -> Result<String, SyncEr
     ))
 }
 
+#[inline(never)]
 fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
     val.get(field)
         .and_then(Value::as_str)

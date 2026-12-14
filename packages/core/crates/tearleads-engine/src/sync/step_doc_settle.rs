@@ -3,23 +3,20 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::list_queued_history_updates;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::document_push::DocumentPushOutcome;
+use super::document_queue_merge::coalesce_queued_local_updates;
 use super::document_stale_heal::is_content_key_bundle_stale;
 use super::document_stale_heal_support::{
     collect_document_container_keks, req_field, try_recover_inline_dek_history,
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
-use super::document_write::random_uuid_v4;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
-use super::executor_doc_purge::{
-    build_current_frontier, read_bundle_epoch, record_sync_failure, sync_document_access_metadata,
-};
+use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch, record_sync_failure};
 use super::mutations::ancestor_repair::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
@@ -34,7 +31,6 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
-use super::tail_settlement::compact_deferred_tail_cas;
 
 const MAX_DOCUMENT_SYNC_PASSES: u32 = 16;
 const MAX_PEER_REBASE_RETRIES: u32 = 3;
@@ -108,6 +104,18 @@ impl DocumentSyncStepMachine {
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
+        let queued = if queued.len() >= 2 {
+            coalesce_queued_local_updates(
+                deps.storage,
+                deps.rng,
+                &self.app_kind,
+                &self.local_id,
+                doc_peer_id,
+                queued,
+            )?
+        } else {
+            queued
+        };
         let (base_frontier, sent_cursor) = build_current_frontier(
             deps.storage,
             &self.app_kind,
@@ -117,15 +125,35 @@ impl DocumentSyncStepMachine {
             doc_peer_id,
         )?;
         if is_content_key_bundle_stale(&proj)? {
-            return self.enter_stale_heal_push(
+            self.enter_stale_heal_push(
                 deps,
                 proj,
                 base_frontier,
                 sent_cursor,
                 queued,
                 after_409_repair,
-            );
+            )
+        } else {
+            self.enter_current_dek_push(
+                deps,
+                proj,
+                base_frontier,
+                sent_cursor,
+                queued,
+                after_409_repair,
+            )
         }
+    }
+
+    fn enter_current_dek_push<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        proj: Value,
+        base_frontier: super::document_sync_wire::DocumentPullFrontier,
+        sent_cursor: Option<String>,
+        queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
+        after_409_repair: bool,
+    ) -> Result<Option<HttpRequest>, SyncError> {
         let collected = collect_document_container_keks(
             deps.crypto,
             &proj,
@@ -135,9 +163,9 @@ impl DocumentSyncStepMachine {
         for (k, v) in collected {
             let _ = deps.exec.known_container_keks_mut().insert(k, v);
         }
-        let bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-            SyncError::Protocol("doc projection missing contentKeyBundle".to_owned())
-        })?;
+        let bundle = proj
+            .get("contentKeyBundle")
+            .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
         let epoch = read_bundle_epoch(&proj)?;
         let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
         if unwrap_document_dek_from_targets(
@@ -199,9 +227,9 @@ impl DocumentSyncStepMachine {
             queued,
             after_409_repair,
         )?;
-        let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-            SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-        })?;
+        let stale_bundle = proj
+            .get("contentKeyBundle")
+            .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
         if let Some(ref prior_dek) = state.direct_prior
             && let Some(inline) = try_recover_inline_dek_history(
                 deps.crypto,
@@ -344,6 +372,7 @@ impl DocumentSyncStepMachine {
             DocumentPushOutcome::Conflict(DocumentSyncConflictKind::DescendantRekeysRequired)
                 if !meta.after_409_repair =>
             {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
                 self.enter_refresh(ProjectionRefreshKind::After409DescendantRepair);
                 Ok(())
             }
@@ -375,11 +404,13 @@ impl DocumentSyncStepMachine {
             DocumentPushOutcome::StateStale { .. }
                 if self.budget.stale_retries < MAX_STATE_STALE_RETRIES =>
             {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
                 self.budget.stale_retries = self.budget.stale_retries.saturating_add(1);
                 self.enter_refresh(ProjectionRefreshKind::StateStale);
                 Ok(())
             }
             DocumentPushOutcome::ContentKeyEpochAhead if !self.budget.epoch_ahead_retried => {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
                 self.budget.epoch_ahead_retried = true;
                 self.enter_refresh(ProjectionRefreshKind::EpochAhead {
                     old_epoch: meta.push_frontier.content_key_epoch,
@@ -389,76 +420,38 @@ impl DocumentSyncStepMachine {
             DocumentPushOutcome::Conflict(DocumentSyncConflictKind::Conflict)
                 if self.budget.conflict_retries < MAX_CONFLICT_RETRIES =>
             {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
                 self.budget.conflict_retries = self.budget.conflict_retries.saturating_add(1);
                 self.enter_refresh(ProjectionRefreshKind::ConflictThenPull);
                 Ok(())
             }
             other => Err(SyncError::Protocol(format!(
-                "document sync push stopped with unrecoverable outcome: {other:?}"
+                "document sync push stopped with unrecoverable outcome: {}",
+                other.kind_name()
             ))),
         }
     }
 
-    #[inline(never)]
-    pub(super) fn finalize_sync<P: StepPorts>(
-        &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<(), SyncError> {
-        let proj = self.current_projection()?;
-        sync_document_access_metadata(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            proj,
-            deps.env.now_iso,
-        )?;
-        let new_rev = random_uuid_v4(deps.rng)?;
-        let doc_peer_id =
-            deps.exec
-                .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
-        let _ = compact_deferred_tail_cas(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            doc_peer_id,
-            &new_rev,
-            deps.env.now_iso,
-        )?;
-        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            let _ = crate::editing::refresh_container_projection_from_metadata(
-                deps.storage,
-                &self.local_id,
-                doc_peer_id,
-                deps.env.now_iso,
-            )
-            .map_err(|err| SyncError::Protocol(err.to_string()))?;
-        }
-        let _ = set_document_sync_failure(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &DocumentSyncFailure::None,
-            deps.env.now_iso,
-        )?;
-        deps.exec.stats_mut().incr_document_sync();
-        Ok(())
-    }
-
     fn take_projection(&mut self) -> Result<Value, SyncError> {
-        self.doc_projection.take().ok_or_else(|| {
-            SyncError::Protocol("document sync missing verified projection".to_owned())
-        })
+        self.doc_projection
+            .take()
+            .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))
     }
 
     fn enter_pull_all(&mut self, after: PullFinishAction) -> Result<(), SyncError> {
         let proj = self.take_projection()?;
+        let extra_targets = if matches!(after, PullFinishAction::FinalizeSync) {
+            std::mem::take(&mut self.extra_pull_targets)
+        } else {
+            Vec::new()
+        };
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::pull_all(
+            sub: Box::new(DrainPullPagesStep::pull_all_with_batch(
                 self.app_kind.clone(),
                 self.local_id.clone(),
                 self.document_id.clone(),
                 proj,
+                extra_targets,
             )),
             after,
         };

@@ -3,10 +3,10 @@
 //! and budget rule directly to `tearleads-core`'s
 //! [`verify_container_access_manifest`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_core::canonical::canonicalize_json;
+use tearleads_core::canonical::{StringMap, canonicalize_json};
 use tearleads_core::keying::container::access::{Cited, ReferencedPrincipalKey};
 use tearleads_core::keying::container::grants::{
     ContainerAccessManifestInput, verify_container_access_manifest,
@@ -19,7 +19,6 @@ use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::document_sync_types::WriterKeyIdentity;
 
 /// Total memoized verification step ceiling derived from server
 /// `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) across full `MAX_CONTAINER_PATH_LENGTH`
@@ -41,16 +40,16 @@ pub(super) struct VerifiedContainerNode {
 
 /// Memo cache keyed by `manifestHash` shared across all path levels and across
 /// all paths in a document projection so no manifest bundle is verified twice.
-pub(super) type VerificationMemo = BTreeMap<String, VerifiedContainerNode>;
+pub(super) type VerificationMemo = StringMap<VerifiedContainerNode>;
 
 /// Iteratively verifies `target_hash` and every required predecessor / cited
 /// parent manifest in `bundles_by_hash` using `tearleads-core`, memoizing
 /// results by `manifestHash` and enforcing cycle and work-budget ceilings.
 pub(super) fn verify_container_bundle_memoized(
     target_hash: &str,
-    bundles_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<VerifiedContainerNode, SyncError> {
     let mut stack: Vec<(String, bool)> = vec![(target_hash.to_owned(), false)];
@@ -60,8 +59,8 @@ pub(super) fn verify_container_bundle_memoized(
     while let Some((mh, expanded)) = stack.pop() {
         steps = steps.saturating_add(1);
         if steps > MAX_VERIFICATION_STEPS {
-            return Err(SyncError::Crypto(
-                "container manifest verification exceeded maximum work budget".to_owned(),
+            return Err(SyncError::crypto(
+                "container manifest verification exceeded maximum work budget",
             ));
         }
         let bundle = bundles_by_hash.get(&mh).copied().ok_or_else(|| {
@@ -149,18 +148,19 @@ fn missing_prev_parent_hash(bundle: &Value, memo: &VerificationMemo) -> Option<S
     (!memo.contains_key(pmh)).then(|| pmh.to_owned())
 }
 
+#[inline(never)]
 fn verify_single_bundle_with_core(
     bundle: &Value,
     expected_hash: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &VerificationMemo,
 ) -> Result<VerifiedContainerNode, SyncError> {
     let (raw_event, raw_body, raw_manifest, claimed_hash, claimed_state, event_hash) =
         verify_signed_access_bundle_event(bundle, "container", signer_public_keys)?;
     if claimed_hash != expected_hash {
-        return Err(SyncError::Crypto(
-            "container bundle manifestHash disagrees with lookup hash".to_owned(),
+        return Err(SyncError::crypto(
+            "container bundle manifestHash disagrees with lookup hash",
         ));
     }
     let signer_user_id = req_str(raw_event, "signerUserId", "container event")?;
@@ -196,8 +196,8 @@ fn verify_single_bundle_with_core(
     let derived_state: Value = serde_json::from_str(&derived_state_str)
         .map_err(|err| SyncError::Protocol(format!("failed to parse verified state: {err}")))?;
     if derived_state != *claimed_state {
-        return Err(SyncError::Crypto(
-            "served container bundle state disagrees with tearleads-core derived state".to_owned(),
+        return Err(SyncError::crypto(
+            "served container bundle state disagrees with tearleads-core derived state",
         ));
     }
 
@@ -224,6 +224,7 @@ fn verify_single_bundle_with_core(
     })
 }
 
+#[inline(never)]
 fn build_core_path_inputs(
     event_type: &str,
     raw_body: &Value,
@@ -268,6 +269,7 @@ fn build_core_path_inputs(
     ))
 }
 
+#[inline(never)]
 fn collect_ancestor_path_entries(
     leaf_parent_hash: &str,
     memo: &VerificationMemo,
@@ -277,8 +279,8 @@ fn collect_ancestor_path_entries(
     let mut cursor = Some(leaf_parent_hash);
     while let Some(mh) = cursor {
         if !seen.insert(mh.to_owned()) || chain.len() >= MAX_HISTORY_CHAIN_STEPS {
-            return Err(SyncError::Crypto(
-                "ancestor manifest parent chain cycle or depth limit exceeded".to_owned(),
+            return Err(SyncError::crypto(
+                "ancestor manifest parent chain cycle or depth limit exceeded",
             ));
         }
         let node = memo
@@ -311,7 +313,7 @@ pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
 fn build_create_body_members(
     raw_body: &Value,
     signer_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Value {
     let Some(heads) = raw_body
         .get("referencedPrincipalHeads")
@@ -334,6 +336,7 @@ fn build_create_body_members(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn invoke_core_container_verifier(
     raw_body: &Value,
     ev_ev: &Value,
@@ -419,8 +422,8 @@ fn invoke_core_container_verifier(
         },
     )??;
     if verified_hash != expected_hash {
-        return Err(SyncError::Crypto(
-            "verified container manifestHash mismatch".to_owned(),
+        return Err(SyncError::crypto(
+            "verified container manifestHash mismatch",
         ));
     }
     Ok(state_str)
@@ -439,7 +442,7 @@ fn compute_verified_key_epoch(
             .ok_or_else(|| SyncError::Crypto(format!("{event_type} missing predecessor")))?
             .key_epoch
             .checked_add(1)
-            .ok_or_else(|| SyncError::Protocol("container key epoch overflow".to_owned())),
+            .ok_or_else(|| SyncError::protocol("container key epoch overflow")),
         other => Err(SyncError::Crypto(format!(
             "unsupported container eventType {other}"
         ))),

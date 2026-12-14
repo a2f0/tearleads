@@ -5,12 +5,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -213,8 +212,8 @@ fn build_group_granted_container_projection(
         },
         &alice.author,
         &alice.caller_keys(),
-        &BTreeMap::new(),
-        &BTreeMap::new(),
+        &StringMap::new(),
+        &StringMap::new(),
         now_iso,
     )
     .unwrap();

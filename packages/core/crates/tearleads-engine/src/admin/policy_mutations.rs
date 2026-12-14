@@ -70,8 +70,8 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
             )));
         }
         if target.user_key_epoch < 1 || !is_sha256_hex(&target.user_device_state_hash) {
-            return Err(SyncError::Protocol(
-                "invalid member encryption target epoch or device state hash".to_owned(),
+            return Err(SyncError::protocol(
+                "invalid member encryption target epoch or device state hash",
             ));
         }
         let mut seed = Zeroizing::new([0_u8; 32]);
@@ -87,7 +87,7 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
         })
         .collect();
     let wrapped = wrap_dek(principal_secret_key, &recipients)
-        .map_err(|e| SyncError::Crypto(format!("failed to wrap principal secret key: {e:?}")))?;
+        .map_err(|e| SyncError::Crypto(format!("failed to wrap principal secret key: {e}")))?;
     Ok(ordered
         .into_iter()
         .zip(wrapped)
@@ -115,11 +115,10 @@ pub fn unwrap_principal_secret_with_key(
 ) -> Result<Zeroizing<Vec<u8>>, SyncError> {
     let mut decoded = Vec::with_capacity(envelopes.len());
     for env in envelopes {
-        let ct = decode_canonical_base64(&env.kem_cipher_text).ok_or_else(|| {
-            SyncError::Crypto("invalid base64 in envelope kemCipherText".to_owned())
-        })?;
+        let ct = decode_canonical_base64(&env.kem_cipher_text)
+            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope kemCipherText"))?;
         let wk = decode_canonical_base64(&env.wrapped_key)
-            .ok_or_else(|| SyncError::Crypto("invalid base64 in envelope wrappedKey".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope wrappedKey"))?;
         decoded.push((env.member_key_fingerprint.as_str(), ct, wk));
     }
     let refs: Vec<WrappedDekRef<'_>> = decoded
@@ -131,7 +130,7 @@ pub fn unwrap_principal_secret_with_key(
         })
         .collect();
     let secret = unwrap_dek(refs, member_secret_key)
-        .map_err(|e| SyncError::Crypto(format!("failed to unwrap principal secret key: {e:?}")))?;
+        .map_err(|e| SyncError::Crypto(format!("failed to unwrap principal secret key: {e}")))?;
     if !principal_secret_matches_public_key(&secret, expected_public_key_b64) {
         return Err(SyncError::Crypto(
             "unwrapped principal secret key does not match signed encapsulationPublicKey"
@@ -238,8 +237,8 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     rng.fill_bytes(&mut *hedge)?;
     let sig = ml_dsa87_sign(&frame, signer.signing_secret_key, &*hedge, &[], false)?;
     if !ml_dsa87_verify(&sig, &frame, signer.signing_public_key, &[]) {
-        return Err(SyncError::Crypto(
-            "principal policy signing keypair mismatch".to_owned(),
+        return Err(SyncError::crypto(
+            "principal policy signing keypair mismatch",
         ));
     }
     if let Some(obj) = state_val.as_object_mut() {
@@ -365,7 +364,7 @@ pub fn compute_authored_policy_head(policy_request: &Value) -> Result<PrincipalH
     let obj = req_obj(policy_request, "authored_policy_request")?;
     let state = obj
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("authored policy request missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("authored policy request missing state"))?;
     let st_obj = req_obj(state, "authored_policy_request.state")?;
     let st_art = artifact_from_json(state)?;
     let state_hash = read_artifact(Some(&st_art), "state", |val| {
@@ -394,14 +393,14 @@ pub fn assert_principal_policy_mutation_receipt(
     let ctx = "principal_policy_mutation_response";
     let root = req_obj(response_json, ctx)?;
     let created_at = req_str(root, "createdAt", ctx)?;
-    let head =
-        PrincipalHeadRef::from_json(root.get("head").ok_or_else(|| {
-            SyncError::Protocol("policy mutation response missing head".to_owned())
-        })?)?;
+    let head = PrincipalHeadRef::from_json(
+        root.get("head")
+            .ok_or_else(|| SyncError::protocol("policy mutation response missing head"))?,
+    )?;
     let container_mutations = req_array(root, "containerMutations", ctx)?.to_vec();
     if head != expected {
-        return Err(SyncError::Protocol(
-            "principal policy mutation receipt head disagreed with authored request".to_owned(),
+        return Err(SyncError::protocol(
+            "principal policy mutation receipt head disagreed with authored request",
         ));
     }
     Ok(PrincipalPolicyMutationAck {
@@ -414,10 +413,10 @@ pub fn assert_principal_policy_mutation_receipt(
 fn collect_unique_user_ids<'a>(
     ids: impl IntoIterator<Item = &'a str>,
     label: &str,
-) -> Result<BTreeSet<&'a str>, SyncError> {
+) -> Result<BTreeSet<String>, SyncError> {
     let mut set = BTreeSet::new();
     for id in ids {
-        if !set.insert(id) {
+        if !set.insert(id.to_owned()) {
             return Err(SyncError::Protocol(format!(
                 "duplicate userId '{id}' in {label}"
             )));
@@ -439,8 +438,8 @@ pub(super) fn assert_targets_match_projection(
         "member encryption targets",
     )?;
     if proj_ids != target_ids {
-        return Err(SyncError::Protocol(
-            "member encryption targets must match principal projection users 1:1".to_owned(),
+        return Err(SyncError::protocol(
+            "member encryption targets must match principal projection users 1:1",
         ));
     }
     Ok(())
@@ -459,8 +458,8 @@ fn assert_envelopes_match_projection(
         "member key envelopes",
     )?;
     if proj_ids != env_ids {
-        return Err(SyncError::Protocol(
-            "member key envelopes must match principal projection users 1:1".to_owned(),
+        return Err(SyncError::protocol(
+            "member key envelopes must match principal projection users 1:1",
         ));
     }
     Ok(())

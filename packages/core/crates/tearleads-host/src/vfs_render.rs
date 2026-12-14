@@ -203,7 +203,7 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
 fn render_env_bytes(
     kind: &str,
     rows: &[DocumentRow],
-    fields: &BTreeMap<String, RawFieldValue>,
+    fields: &tearleads_core::canonical::StringMap<RawFieldValue>,
     text: &str,
 ) -> Vec<u8> {
     if kind == "env_file" && !rows.is_empty() {
@@ -276,7 +276,7 @@ fn format_env_value(value: &str) -> String {
     escaped
 }
 
-fn raw_fields_to_json(raw: BTreeMap<String, RawFieldValue>) -> Value {
+fn raw_fields_to_json(raw: tearleads_core::canonical::StringMap<RawFieldValue>) -> Value {
     let mut map = Map::new();
     for (k, v) in raw {
         let jv = match v {

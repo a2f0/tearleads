@@ -133,8 +133,8 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
     if input.admin_projection.is_empty() || input.admin_projection.iter().any(|m| m.role != "admin")
     {
-        return Err(SyncError::Protocol(
-            "organization policy must mirror a non-empty Admins projection".to_owned(),
+        return Err(SyncError::protocol(
+            "organization policy must mirror a non-empty Admins projection",
         ));
     }
     assert_targets_match_projection(input.admin_projection, input.admin_targets)?;

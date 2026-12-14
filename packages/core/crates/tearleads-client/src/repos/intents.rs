@@ -270,28 +270,33 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_all_local_intents<S: StoragePort + ?Sized>(
+pub(super) fn query_local_intents_bounded<S: StoragePort + ?Sized>(
     storage: &mut S,
+    where_clause: &str,
     limit: usize,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     if limit == 0 {
         return Ok(Vec::new());
     }
     let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
-               ORDER BY created_at ASC, id ASC
-               LIMIT ?1"#
-        ),
-        vec![SqlValue::Integer(lim)],
-    )?;
-    res.rows.iter().map(decode_local_intent).collect()
+    let sql = format!(
+        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
+    );
+    exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?
+        .rows
+        .iter()
+        .map(decode_local_intent)
+        .collect()
+}
+
+/// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_all_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    query_local_intents_bounded(storage, "", limit)
 }
 
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.
@@ -482,17 +487,12 @@ pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
 }
 
 /// Deletes a `local_sync_notices` row by id; returns `true` if removed.
-///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn delete_local_sync_notice<S: StoragePort + ?Sized>(
     storage: &mut S,
     id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#,
-        vec![SqlValue::Text(id.to_owned())],
-    )?;
-    Ok(res.rows_affected > 0)
+    let sql = r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#;
+    Ok(exec_sql(storage, sql, vec![SqlValue::Text(id.to_owned())])?.rows_affected > 0)
 }

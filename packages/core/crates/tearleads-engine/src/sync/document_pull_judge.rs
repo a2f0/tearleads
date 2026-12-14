@@ -8,11 +8,11 @@
 //! supported by `tearleads-client::repos::verdicts` for host-level trap /
 //! panic-recovery callers (e.g. WASM host runtime failures).
 
-use std::collections::BTreeMap;
-
 use loro::{LoroDoc, PeerID};
 use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_client::repos::verdicts::{
     DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict,
 };
@@ -20,15 +20,17 @@ use zeroize::Zeroizing;
 
 use crate::crdt::{
     EngineCrdtError, create_document_with_peer_id, encode_version_vector, get_import_blob_metadata,
-    import_snapshot, import_update_slice, satisfies_version_vector, version_vectors_equal,
+    import_snapshot, import_update_slice, merge_version_vectors, satisfies_version_vector,
+    version_vectors_equal,
 };
 
 use super::SyncError;
 use super::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
+use super::document_pull::ApplyPulledPageInput;
 use super::document_sync_wire::{
-    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
 };
 use super::document_write::verify_update_write_header;
 use super::projections_logs::RecoveredDocumentDeks;
@@ -58,10 +60,10 @@ pub(super) struct JudgePageContext<'a> {
     pub(super) own_held_counter: i32,
     pub(super) base_snapshot: &'a [u8],
     pub(super) deks: &'a RecoveredDocumentDeks,
-    pub(super) writer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    pub(super) writer_public_keys: &'a super::WriterKeyMap,
     pub(super) document_authorizations:
-        &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
-    pub(super) known_final_voids: &'a BTreeMap<String, DocumentVoidStage>,
+        &'a tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>,
+    pub(super) known_final_voids: &'a tearleads_core::canonical::StringMap<DocumentVoidStage>,
     pub(super) rebuild_budget_bytes: usize,
 }
 
@@ -395,4 +397,72 @@ fn judge_decrypted_update_on_scratch(
             preempted_own_peer: false,
         }),
     }
+}
+
+pub(super) fn build_updated_document_row(
+    existing: Option<DocumentRecord>,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    final_frontier: &str,
+    accepted_end_vvs: &[&str],
+    no_deferred: bool,
+) -> Result<DocumentRecord, RepoError> {
+    let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
+        app_kind: input.app_kind.to_owned(),
+        local_id: input.local_id.to_owned(),
+        document_id: Some(response.document_id.clone()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "read".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: input.now_iso.to_owned(),
+    });
+    doc_row.document_id = Some(response.document_id.clone());
+    if response.commit_lsn_tracked
+        && let Some(ref lsn) = response.commit_lsn
+    {
+        doc_row.last_commit_lsn = Some(lsn.clone());
+    }
+    doc_row.pull_continuation = if no_deferred {
+        response.pull_page.next_cursor.clone()
+    } else {
+        None
+    };
+    doc_row.snapshot_end_version = if doc_row.snapshot_end_version.is_empty() {
+        final_frontier.to_owned()
+    } else {
+        merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
+            |err| RepoError::CorruptRow {
+                table: "documents",
+                column: "snapshot_end_version",
+                detail: err.to_string(),
+            },
+        )?
+    };
+    // Raise `committed_version` strictly from accepted remote update spans,
+    // NEVER from `final_frontier` (which includes unsent local queued ops).
+    if !accepted_end_vvs.is_empty() {
+        let mut all_vvs = Vec::with_capacity(accepted_end_vvs.len() + 1);
+        if let Some(prev) = doc_row.committed_version.as_deref() {
+            all_vvs.push(prev);
+        }
+        all_vvs.extend_from_slice(accepted_end_vvs);
+        let merged = merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
+            table: "documents",
+            column: "committed_version",
+            detail: err.to_string(),
+        })?;
+        doc_row.committed_version = Some(merged);
+    }
+    input.now_iso.clone_into(&mut doc_row.updated_at);
+    Ok(doc_row)
 }

@@ -1,7 +1,7 @@
 //! Strict Continuity schema v8 specification validator matching
 //! `validateSeedSpec.ts` and `validateSeedFolders.ts` rule-for-rule.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
@@ -86,15 +86,15 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
     }
 
     let contact_list = contacts.and_then(OrderedJson::as_array).unwrap_or(&[]);
-    let mut seen_contact_ids = BTreeSet::new();
-    let mut named_contact_ids = BTreeSet::new();
+    let mut seen_contact_ids: BTreeSet<String> = BTreeSet::new();
+    let mut named_contact_ids: BTreeSet<String> = BTreeSet::new();
     for contact in contact_list {
         let Some(id) = contact.get("id").and_then(OrderedJson::as_str) else {
             return Err(SeedError::InvalidSpec(
                 "Invalid seed contact ids or groups".to_owned(),
             ));
         };
-        if !seen_contact_ids.insert(id) {
+        if !seen_contact_ids.insert(id.to_owned()) {
             return Err(SeedError::InvalidSpec(
                 "Invalid seed contact ids or groups".to_owned(),
             ));
@@ -108,7 +108,7 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
             .and_then(|f| f.get("lastName"))
             .is_some_and(is_non_empty_string);
         if first_ok && last_ok {
-            named_contact_ids.insert(id);
+            named_contact_ids.insert(id.to_owned());
         }
     }
 
@@ -226,14 +226,14 @@ fn valid_seed_file(val: &OrderedJson) -> bool {
     fields_ok && attachments_ok && rows_ok && text_ok
 }
 
-fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &BTreeSet<&str>) -> bool {
+fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &BTreeSet<String>) -> bool {
     let Some(groups_val) = groups else {
         return true;
     };
     let Some(arr) = groups_val.as_array() else {
         return false;
     };
-    let mut seen_names = BTreeSet::new();
+    let mut seen_names: BTreeSet<String> = BTreeSet::new();
     for item in arr {
         if item.as_object().is_none() {
             return false;
@@ -242,18 +242,22 @@ fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &BTreeSet<&str>
             return false;
         };
         let lower = name.trim().to_ascii_lowercase();
-        if lower.is_empty() || lower == "admins" || lower == "members" || !seen_names.insert(name) {
+        if lower.is_empty()
+            || lower == "admins"
+            || lower == "members"
+            || !seen_names.insert(name.to_owned())
+        {
             return false;
         }
         let Some(members) = item.get("members").and_then(OrderedJson::as_array) else {
             return false;
         };
-        let mut seen_members = BTreeSet::new();
+        let mut seen_members: BTreeSet<String> = BTreeSet::new();
         for member in members {
             let Some(cid) = member.as_str() else {
                 return false;
             };
-            if !seen_members.insert(cid) || !named_contact_ids.contains(cid) {
+            if !seen_members.insert(cid.to_owned()) || !named_contact_ids.contains(cid) {
                 return false;
             }
         }
@@ -262,25 +266,25 @@ fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &BTreeSet<&str>
 }
 
 fn valid_seed_folders(folders: Option<&OrderedJson>, groups: &[OrderedJson]) -> bool {
-    let mut group_names = BTreeSet::new();
+    let mut group_names: BTreeSet<String> = BTreeSet::new();
     for g in groups {
         if let Some(name) = g.get("name").and_then(OrderedJson::as_str) {
-            group_names.insert(name);
+            group_names.insert(name.to_owned());
         }
     }
     valid_folder_level(folders, groups, &group_names, &BTreeSet::new())
 }
 
-fn folder_writers<'a>(grants: &[OrderedJson], groups: &'a [OrderedJson]) -> BTreeSet<&'a str> {
-    let mut writing_groups = BTreeSet::new();
+fn folder_writers(grants: &[OrderedJson], groups: &[OrderedJson]) -> BTreeSet<String> {
+    let mut writing_groups: BTreeSet<String> = BTreeSet::new();
     for grant in grants {
         if grant.get("access").and_then(OrderedJson::as_str) == Some("write")
             && let Some(gname) = grant.get("group").and_then(OrderedJson::as_str)
         {
-            writing_groups.insert(gname);
+            writing_groups.insert(gname.to_owned());
         }
     }
-    let mut authors = BTreeSet::new();
+    let mut authors: BTreeSet<String> = BTreeSet::new();
     for group in groups {
         if let Some(name) = group.get("name").and_then(OrderedJson::as_str)
             && writing_groups.contains(name)
@@ -288,7 +292,7 @@ fn folder_writers<'a>(grants: &[OrderedJson], groups: &'a [OrderedJson]) -> BTre
         {
             for member in members {
                 if let Some(cid) = member.as_str() {
-                    authors.insert(cid);
+                    authors.insert(cid.to_owned());
                 }
             }
         }
@@ -296,14 +300,14 @@ fn folder_writers<'a>(grants: &[OrderedJson], groups: &'a [OrderedJson]) -> BTre
     authors
 }
 
-fn valid_grants(grants: Option<&OrderedJson>, group_names: &BTreeSet<&str>) -> bool {
+fn valid_grants(grants: Option<&OrderedJson>, group_names: &BTreeSet<String>) -> bool {
     let Some(val) = grants else {
         return true;
     };
     let Some(arr) = val.as_array() else {
         return false;
     };
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for grant in arr {
         let Some(group) = grant.get("group").and_then(OrderedJson::as_str) else {
             return false;
@@ -313,7 +317,7 @@ fn valid_grants(grants: Option<&OrderedJson>, group_names: &BTreeSet<&str>) -> b
         };
         if !group_names.contains(group)
             || !matches!(access, "read" | "write")
-            || !seen.insert(group)
+            || !seen.insert(group.to_owned())
         {
             return false;
         }
@@ -321,7 +325,7 @@ fn valid_grants(grants: Option<&OrderedJson>, group_names: &BTreeSet<&str>) -> b
     true
 }
 
-fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> bool {
+fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &BTreeSet<String>) -> bool {
     optional_array(notes, |note| {
         if note.as_object().is_none() || !note.get("text").is_some_and(is_non_empty_string) {
             return false;
@@ -332,7 +336,7 @@ fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> 
         let Some(adds) = adds_val.as_array() else {
             return false;
         };
-        let mut added = BTreeSet::new();
+        let mut added: BTreeSet<String> = BTreeSet::new();
         for addition in adds {
             let Some(author) = addition.get("author").and_then(OrderedJson::as_str) else {
                 return false;
@@ -340,7 +344,10 @@ fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> 
             let Some(line) = addition.get("text").and_then(OrderedJson::as_str) else {
                 return false;
             };
-            if !added.insert(author) || !authors.contains(author) || line.trim().is_empty() {
+            if !added.insert(author.to_owned())
+                || !authors.contains(author)
+                || line.trim().is_empty()
+            {
                 return false;
             }
         }
@@ -348,9 +355,9 @@ fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> 
     })
 }
 
-fn take_fresh_fields<'a>(
-    held: &mut BTreeMap<&'a str, BTreeSet<&'a str>>,
-    fields_opt: Option<&'a OrderedJson>,
+fn take_fresh_fields(
+    held: &mut tearleads_core::canonical::StringMap<BTreeSet<String>>,
+    fields_opt: Option<&OrderedJson>,
 ) -> bool {
     let Some(entries) = fields_opt.and_then(OrderedJson::as_object) else {
         return true;
@@ -359,7 +366,10 @@ fn take_fresh_fields<'a>(
         let Some(s) = v.as_str() else {
             return false;
         };
-        if !held.entry(k.as_str()).or_default().insert(s) {
+        if !held
+            .get_or_insert_default(k)
+            .is_some_and(|set| set.insert(s.to_owned()))
+        {
             return false;
         }
     }
@@ -367,14 +377,15 @@ fn take_fresh_fields<'a>(
 }
 
 fn fresh_field_values(owner_fields: Option<&OrderedJson>, additions: &[OrderedJson]) -> bool {
-    let mut held: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut held: tearleads_core::canonical::StringMap<BTreeSet<String>> =
+        tearleads_core::canonical::StringMap::new();
     take_fresh_fields(&mut held, owner_fields)
         && additions
             .iter()
             .all(|add| take_fresh_fields(&mut held, add.get("fields")))
 }
 
-fn valid_folder_files(files: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> bool {
+fn valid_folder_files(files: Option<&OrderedJson>, authors: &BTreeSet<String>) -> bool {
     optional_array(files, |file| {
         if !valid_seed_file(file) {
             return false;
@@ -414,11 +425,11 @@ fn valid_folder_files(files: Option<&OrderedJson>, authors: &BTreeSet<&str>) -> 
     })
 }
 
-fn valid_folder_level<'a>(
+fn valid_folder_level(
     folders: Option<&OrderedJson>,
-    groups: &'a [OrderedJson],
-    group_names: &BTreeSet<&str>,
-    inherited_authors: &BTreeSet<&'a str>,
+    groups: &[OrderedJson],
+    group_names: &BTreeSet<String>,
+    inherited_authors: &BTreeSet<String>,
 ) -> bool {
     let Some(val) = folders else {
         return true;
@@ -426,7 +437,7 @@ fn valid_folder_level<'a>(
     let Some(arr) = val.as_array() else {
         return false;
     };
-    let mut seen_names = BTreeSet::new();
+    let mut seen_names: BTreeSet<String> = BTreeSet::new();
     for folder in arr {
         if folder.as_object().is_none() {
             return false;
@@ -437,7 +448,7 @@ fn valid_folder_level<'a>(
         if name.is_empty()
             || name.trim() != name
             || name.contains('/')
-            || !seen_names.insert(name)
+            || !seen_names.insert(name.to_owned())
             || !valid_grants(folder.get("grants"), group_names)
         {
             return false;

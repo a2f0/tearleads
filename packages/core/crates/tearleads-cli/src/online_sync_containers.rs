@@ -333,10 +333,11 @@ where
         )?;
         for (hist_ep, hist_kek) in recovered.by_epoch {
             let hist_id = compute_container_kek_material_id(container_id, hist_ep, &hist_kek)?;
-            let _ = keys
-                .container_keks_by_epoch_id
-                .entry(hist_id)
-                .or_insert_with(|| (container_id.to_owned(), hist_kek));
+            if !keys.container_keks_by_epoch_id.contains_key(&hist_id) {
+                let _ = keys
+                    .container_keks_by_epoch_id
+                    .insert(hist_id, (container_id.to_owned(), hist_kek));
+            }
         }
     }
     Ok(())

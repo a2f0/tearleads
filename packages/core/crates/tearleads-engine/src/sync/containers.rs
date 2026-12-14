@@ -27,7 +27,11 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use super::SyncError;
-use super::containers_apply::{apply_document_lane_page, apply_parent_lane_page};
+use super::containers_apply::apply_parent_lane_page;
+pub use super::containers_docs::{
+    DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
+    step_container_document_lanes_batch,
+};
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
 };
@@ -41,7 +45,7 @@ pub use super::containers_wire::{
 };
 use super::http::SyncHttpClient;
 
-fn quarantine_authoritative_404<S: StoragePort + ?Sized>(
+pub(super) fn quarantine_authoritative_404<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
     now_iso: &str,
@@ -96,8 +100,8 @@ where
         }],
     )?;
     let Some(first) = results.into_iter().next() else {
-        return Err(SyncError::Protocol(
-            "parent-lanes query returned empty results".to_owned(),
+        return Err(SyncError::protocol(
+            "parent-lanes query returned empty results",
         ));
     };
     outcome.pages_fetched += 1;
@@ -124,8 +128,8 @@ where
                 next_watermark: None,
             })
         }
-        ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::Protocol(
-            "unexpected idsPage during full parent-lane crawl".to_owned(),
+        ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::protocol(
+            "unexpected idsPage during full parent-lane crawl",
         )),
         ContainerParentLaneResult::Page {
             lane_id: resp_lane,
@@ -152,13 +156,13 @@ where
             )?;
             if applied && has_more {
                 let Some(ref next) = next_watermark else {
-                    return Err(SyncError::Protocol(
-                        "parent lane returned hasMore: true without nextWatermark".to_owned(),
+                    return Err(SyncError::protocol(
+                        "parent lane returned hasMore: true without nextWatermark",
                     ));
                 };
                 if watermark == Some(next) {
-                    return Err(SyncError::Protocol(
-                        "parent lane watermark failed to advance across pages".to_owned(),
+                    return Err(SyncError::protocol(
+                        "parent lane watermark failed to advance across pages",
                     ));
                 }
             }
@@ -226,176 +230,138 @@ where
     )))
 }
 
-/// Fetches and atomically applies one page of a container document listing lane
-/// (`POST /containers/documents/query`).
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
-/// or repository error.
-#[allow(clippy::too_many_arguments)]
-pub fn step_container_document_lane_page<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    app_kind: &str,
-    lane_id: &str,
-    watermark: Option<&SyncWatermarkWire>,
-    revalidation_revision: Option<&str>,
-    now_iso: &str,
-    outcome: &mut DocumentLaneCrawlOutcome,
-) -> Result<ContainerLanePageStep, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-    let results = query_container_document_lanes(
-        client,
-        &[ContainerDocumentLaneRequest {
-            lane_id: lane_id.to_owned(),
-            container_id: container_id.to_owned(),
-            watermark: watermark.cloned(),
-            limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
-            heads_only: false,
-        }],
-        None,
-    )?;
-    let Some(first) = results.into_iter().next() else {
-        return Err(SyncError::Protocol(
-            "document-lanes query returned empty results".to_owned(),
-        ));
-    };
-    outcome.pages_fetched += 1;
+/// Input state for one container parent lane in [`step_container_parent_lanes_batch`].
+#[derive(Debug, Clone)]
+pub struct ParentLaneBatchEntry {
+    /// Parent container ID (`None` for root lane).
+    pub parent_id: Option<String>,
+    /// Stable wire `laneId` (`"root"` or `"parent:<id>"`).
+    pub lane_id: String,
+    /// Current persisted watermark, if any.
+    pub watermark: Option<SyncWatermarkWire>,
+    /// Active revalidation revision recorded for discovered children.
+    pub revalidation_revision: String,
+    /// Accumulated crawl outcome across pages.
+    pub outcome: ParentLaneCrawlOutcome,
+}
 
-    match first {
-        ContainerDocumentLaneResult::Failure {
-            lane_id: resp_lane,
-            failure,
-        } => {
-            if resp_lane != lane_id {
-                return Err(SyncError::Protocol(format!(
-                    "document-lane response laneId {resp_lane} != requested {lane_id}"
-                )));
+fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    entry: &mut ParentLaneBatchEntry,
+    res: ContainerParentLaneResult,
+    now_iso: &str,
+) -> Result<ContainerLanePageStep, SyncError> {
+    entry.outcome.pages_fetched += 1;
+    let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
+    match res {
+        ContainerParentLaneResult::Failure { failure, .. } => {
+            if failure.is_authoritative_not_found()
+                && let Some(ref pid) = entry.parent_id
+            {
+                quarantine_authoritative_404(storage, pid, now_iso)?;
             }
-            if failure.is_authoritative_not_found() {
-                quarantine_authoritative_404(storage, container_id, now_iso)?;
-            }
-            outcome.lane_failure = Some(failure);
+            entry.outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
                 applied: false,
                 has_more: false,
                 next_watermark: None,
             })
         }
-        ContainerDocumentLaneResult::Page {
-            lane_id: resp_lane,
+        ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::protocol(
+            "unexpected idsPage during full parent-lane crawl",
+        )),
+        ContainerParentLaneResult::Page {
             items,
             tombstones,
             has_more,
             next_watermark,
             ..
         } => {
-            if resp_lane != lane_id {
-                return Err(SyncError::Protocol(format!(
-                    "document-lane response laneId {resp_lane} != requested {lane_id}"
-                )));
-            }
-            let settle_rev = (!has_more).then_some(revalidation_revision).flatten();
-            let applied = apply_document_lane_page(
+            let applied = apply_parent_lane_page(
                 storage,
-                container_id,
                 &lane_key,
-                app_kind,
+                entry.parent_id.as_deref(),
                 &items,
                 &tombstones,
                 next_watermark.as_ref(),
-                settle_rev,
+                &entry.revalidation_revision,
                 now_iso,
-                outcome,
+                &mut entry.outcome,
             )?;
             if applied && has_more {
-                let Some(ref next) = next_watermark else {
-                    return Err(SyncError::Protocol(
-                        "document lane returned hasMore: true without nextWatermark".to_owned(),
-                    ));
-                };
-                if watermark == Some(next) {
-                    return Err(SyncError::Protocol(
-                        "document lane watermark failed to advance across pages".to_owned(),
-                    ));
+                match next_watermark.as_ref() {
+                    None => Err(SyncError::protocol(
+                        "parent lane returned hasMore: true without nextWatermark",
+                    )),
+                    Some(next) if entry.watermark.as_ref() == Some(next) => Err(
+                        SyncError::protocol("parent lane watermark failed to advance across pages"),
+                    ),
+                    Some(_) => Ok(ContainerLanePageStep {
+                        applied,
+                        has_more: true,
+                        next_watermark,
+                    }),
                 }
+            } else {
+                Ok(ContainerLanePageStep {
+                    applied,
+                    has_more: false,
+                    next_watermark,
+                })
             }
-            Ok(ContainerLanePageStep {
-                applied,
-                has_more: applied && has_more,
-                next_watermark,
-            })
         }
     }
 }
 
-/// Crawls one container's document listing lane to exhaustion from its persisted
-/// watermark, upserting discovered document heads, applying unlink tombstones,
-/// advancing the lane watermark, and settling `revalidation_revision` via CAS
-/// upon completion (`DiscoveryLaneResumption.tla`: `SettledLaneIsApplied`).
-///
-/// Caller contract: `app_kind` is the single local document-store scope key
-/// (matching `documents.app_kind`, e.g. `"workspace"` or `"note"`) under which
-/// all documents discovered on `container_id`'s lane are indexed; callers using
-/// distinct app scopes per container must pass that container's consistent
-/// `app_kind`.
-///
-/// Refuses without issuing HTTP requests if `container_id` currently has an
-/// uncleared hydration tombstone fence.
+/// Fetches and atomically applies one batched page for 1..=32 container parent
+/// lanes in a single `POST /containers/parent-lanes/query` call.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, protocol violation, pagination overflow,
-/// or repository error.
-pub fn crawl_container_document_lane<S, H, K>(
+/// Returns [`SyncError`] on HTTP/transport failure or empty batch input.
+pub fn step_container_parent_lanes_batch<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    app_kind: &str,
-    revalidation_revision: Option<&str>,
     now_iso: &str,
-) -> Result<DocumentLaneCrawlOutcome, SyncError>
+    entries: &mut [ParentLaneBatchEntry],
+) -> Result<Vec<Result<ContainerLanePageStep, SyncError>>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if get_container_tombstone(storage, container_id)?.is_some_and(|t| !t.cleared) {
-        return Ok(DocumentLaneCrawlOutcome::default());
+    let lane_count = u32::try_from(entries.len()).unwrap_or(1).max(1);
+    let per_lane_limit =
+        (MAX_CONTAINER_READ_BATCH_LIMIT / lane_count).clamp(1, DEFAULT_CONTAINER_READ_LANE_LIMIT);
+    let requests: Vec<ContainerParentLaneRequest> = entries
+        .iter()
+        .map(|entry| ContainerParentLaneRequest {
+            lane_id: entry.lane_id.clone(),
+            parent_id: entry.parent_id.clone(),
+            watermark: entry.watermark.clone(),
+            limit: Some(per_lane_limit),
+            ids_only: false,
+        })
+        .collect();
+    let results = query_container_parent_lanes(client, &requests)?;
+    let mut by_lane = tearleads_core::canonical::StringMap::new();
+    for res in results {
+        let key = match &res {
+            ContainerParentLaneResult::Failure { lane_id, .. }
+            | ContainerParentLaneResult::IdsPage { lane_id, .. }
+            | ContainerParentLaneResult::Page { lane_id, .. } => lane_id.clone(),
+        };
+        let _ = by_lane.insert(key, res);
     }
-    let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-    let mut watermark =
-        get_container_sync_watermark(storage, &lane_key)?.map(|wm| SyncWatermarkWire {
-            id: wm.watermark_id,
-            updated_at: wm.watermark_updated_at,
-        });
-    let lane_id = format!("docs:{container_id}");
-    let mut outcome = DocumentLaneCrawlOutcome::default();
-
-    for _ in 0..MAX_LANE_CRAWL_PAGES {
-        let step = step_container_document_lane_page(
-            storage,
-            client,
-            container_id,
-            app_kind,
-            &lane_id,
-            watermark.as_ref(),
-            revalidation_revision,
-            now_iso,
-            &mut outcome,
-        )?;
-        if !step.has_more {
-            return Ok(outcome);
-        }
-        watermark = step.next_watermark;
+    let mut steps = Vec::with_capacity(entries.len());
+    for entry in entries.iter_mut() {
+        let Some(res) = by_lane.remove(&entry.lane_id) else {
+            steps.push(Err(SyncError::Protocol(format!(
+                "parent-lanes query omitted laneId {}",
+                entry.lane_id
+            ))));
+            continue;
+        };
+        steps.push(apply_parent_lane_batch_result(storage, entry, res, now_iso));
     }
-
-    Err(SyncError::Protocol(format!(
-        "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
-    )))
+    Ok(steps)
 }

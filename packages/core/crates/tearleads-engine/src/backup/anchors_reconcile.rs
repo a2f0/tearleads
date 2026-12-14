@@ -1,7 +1,7 @@
 //! All-7 monotonic security-anchor backup merge orchestration, post-restore
 //! document purge reconciliation, and external-content FTS5 rebuild helpers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tearleads_client::backup::BackupError;
 use tearleads_client::backup::anchors::{
@@ -256,10 +256,9 @@ pub(super) fn rebuild_all_fts5_tables<S: StoragePort + ?Sized>(
     // tables, and `migrate_local_schema` returns early when the restored
     // database is already at the latest migration version.
     let initial_tables = list_user_tables(tx)?;
-    let existing_lower: BTreeSet<String> = initial_tables
-        .iter()
-        .map(|t| t.name.to_ascii_lowercase())
-        .collect();
+    let existing_lower = tearleads_core::canonical::collect_btree_set(
+        initial_tables.iter().map(|t| t.name.to_ascii_lowercase()),
+    );
     for fts in fts5_tables() {
         let Some(backing) = fts5_backing_content_table(fts.create_sql) else {
             continue;

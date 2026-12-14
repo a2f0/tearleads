@@ -112,12 +112,12 @@ pub struct AdmittedLane {
 }
 
 #[derive(Debug, Clone)]
-struct ScheduledLane {
-    kind: SyncLaneKind,
-    run: SyncLaneRun,
-    request: SyncLaneRequest,
+pub(super) struct ScheduledLane {
+    pub(super) kind: SyncLaneKind,
+    pub(super) run: SyncLaneRun,
+    pub(super) request: SyncLaneRequest,
     priority: f64,
-    last_run_order: u64,
+    pub(super) last_run_order: u64,
     registration_index: u64,
     consecutive_failures: u32,
     backoff_until_ms: Option<u64>,
@@ -132,11 +132,11 @@ impl ScheduledLane {
 /// Deterministic coordinator lane scheduler wrapping `select_coordinator_lane`.
 #[derive(Debug, Default, Clone)]
 pub struct SyncLaneScheduler {
-    lanes: StringMap<ScheduledLane>,
+    pub(super) lanes: StringMap<ScheduledLane>,
     next_registration_index: u64,
-    next_run_order: u64,
-    next_token: u64,
-    disposed: bool,
+    pub(super) next_run_order: u64,
+    pub(super) next_token: u64,
+    pub(super) disposed: bool,
 }
 
 impl SyncLaneScheduler {

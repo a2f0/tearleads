@@ -1,8 +1,6 @@
 //! Sealed device field updates (label or descriptor) over
 //! `PUT /auth/device-state`, matching `deviceFieldUpdate.ts`.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::limits::MAX_USER_DEVICE_LABEL_BYTES;
 
@@ -115,14 +113,14 @@ where
     R: RngPort + ?Sized,
 {
     let update = update.normalized()?;
-    let mut labels = BTreeMap::new();
-    let mut descriptors = BTreeMap::new();
+    let mut labels = tearleads_core::canonical::StringMap::new();
+    let mut descriptors = tearleads_core::canonical::StringMap::new();
     match &update {
         DeviceFieldUpdate::Label(label) => {
-            labels.insert(target_device_id.to_owned(), label.clone());
+            let _ = labels.insert(target_device_id.to_owned(), label.clone());
         }
         DeviceFieldUpdate::Descriptor(descriptor) => {
-            descriptors.insert(target_device_id.to_owned(), descriptor.clone());
+            let _ = descriptors.insert(target_device_id.to_owned(), descriptor.clone());
         }
     }
 
@@ -185,7 +183,7 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "device field update exceeded maximum conflict retry attempts".to_owned(),
+    Err(SyncError::protocol(
+        "device field update exceeded maximum conflict retry attempts",
     ))
 }

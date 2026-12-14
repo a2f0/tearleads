@@ -6,11 +6,12 @@ use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+use super::policy_history_bundle::try_load_cached_principal_history;
+use super::policy_history_persist::{FinalizeHistoryContext, finalize_verified_history};
 pub use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_history_walk::{
-    FinalizeHistoryContext, HistoryWalkState, WalkPageContext, checkpoint_to_json,
-    extract_state_hash, finalize_verified_history, parse_policy_page, validate_principal_kind,
-    walk_and_verify_page,
+    HistoryWalkState, WalkPageContext, checkpoint_to_json, extract_state_hash, parse_policy_page,
+    validate_principal_kind, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::wire::push_query_param;
@@ -83,6 +84,18 @@ pub struct VerifiedPrincipalHistorySummary {
     pub scope_id: String,
     /// Verified final head reference.
     pub head: PrincipalHeadRef,
+    /// Verified ML-KEM-1024 encapsulation public key from `currentState`.
+    pub encapsulation_public_key: String,
+    /// Verified member user IDs from `currentProjection`.
+    pub member_user_ids: Vec<String>,
+    /// Verified current policy bundle (`currentState`, `currentProjection`,
+    /// `currentGrants`, `currentPayload`, `currentMemberEnvelopes`) when
+    /// payload and member envelopes were included on the final page.
+    pub current_bundle: Option<Value>,
+    /// Verified `{ head, projection }` states across the full policy history
+    /// (for supplying as `externalAuthority.states` when verifying groups
+    /// authorized by this principal).
+    pub authority_states: Vec<Value>,
     /// Verified Merkle index root hash (64-hex lowercase).
     pub index_root_hash: String,
     /// Total verified entries (`== head.version`).
@@ -113,9 +126,7 @@ where
     if let Some(hash) = req.pinned_state_hash
         && !is_sha256_hex(hash)
     {
-        return Err(SyncError::Protocol(
-            "pinned stateHash must be 64-hex".to_owned(),
-        ));
+        return Err(SyncError::protocol("pinned stateHash must be 64-hex"));
     }
     let checkpoint = pin_principal_policy_owner(
         storage,
@@ -123,6 +134,14 @@ where
         req.principal_id,
         req.organization_id,
     )?;
+    if let Some(pin) = req.pinned_state_hash
+        && req.expected_references.is_empty()
+        && req.stage_id.is_none()
+        && let Some(cached) =
+            try_load_cached_principal_history(storage, req.principal_type, req.principal_id, pin)?
+    {
+        return Ok(cached);
+    }
     let cp_json = checkpoint_to_json(&checkpoint.pin);
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
@@ -156,8 +175,8 @@ where
         match slice.next_after_version {
             Some(next) if next > after_version => after_version = next,
             Some(_) => {
-                return Err(SyncError::Protocol(
-                    "principal history cursor did not advance".to_owned(),
+                return Err(SyncError::protocol(
+                    "principal history cursor did not advance",
                 ));
             }
             None => {
@@ -169,6 +188,10 @@ where
                         principal_type: req.principal_type,
                         principal_id: req.principal_id,
                         current_state: &slice.current_state,
+                        current_projection: &slice.current_projection,
+                        current_grants: &slice.current_grants,
+                        current_payload: slice.current_payload.as_ref(),
+                        current_member_envelopes: slice.current_member_envelopes.as_ref(),
                         existing_pin: &checkpoint.pin,
                         now_iso: req.now_iso,
                         now_epoch_ms: req.now_epoch_ms,
@@ -178,8 +201,8 @@ where
             }
         }
     }
-    Err(SyncError::Protocol(
-        "principal policy history exceeded maximum page cap".to_owned(),
+    Err(SyncError::protocol(
+        "principal policy history exceeded maximum page cap",
     ))
 }
 
@@ -203,8 +226,8 @@ where
     validate_principal_kind(req.principal_type)?;
     validate_path_segment(req.principal_id, "principalId")?;
     if req.grant.is_empty() || req.grant.len() > 4096 {
-        return Err(SyncError::Protocol(
-            "projection history grant must be 1..=4096 bytes".to_owned(),
+        return Err(SyncError::protocol(
+            "projection history grant must be 1..=4096 bytes",
         ));
     }
     let known_hash = req
@@ -248,8 +271,8 @@ where
         match slice.next_after_version {
             Some(next) if next > after_version => after_version = next,
             Some(_) => {
-                return Err(SyncError::Protocol(
-                    "projection history cursor did not advance".to_owned(),
+                return Err(SyncError::protocol(
+                    "projection history cursor did not advance",
                 ));
             }
             None => {
@@ -261,6 +284,10 @@ where
                         principal_type: req.principal_type,
                         principal_id: req.principal_id,
                         current_state: &slice.current_state,
+                        current_projection: &slice.current_projection,
+                        current_grants: &slice.current_grants,
+                        current_payload: slice.current_payload.as_ref(),
+                        current_member_envelopes: slice.current_member_envelopes.as_ref(),
                         existing_pin: &checkpoint.pin,
                         now_iso: req.now_iso,
                         now_epoch_ms: req.now_epoch_ms,
@@ -270,8 +297,8 @@ where
             }
         }
     }
-    Err(SyncError::Protocol(
-        "projection policy history exceeded maximum page cap".to_owned(),
+    Err(SyncError::protocol(
+        "projection policy history exceeded maximum page cap",
     ))
 }
 

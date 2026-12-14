@@ -182,8 +182,8 @@ fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Res
         .transpose()?
         .unwrap_or(0);
     if valid != 1 {
-        return Err(RepoError::InvalidInput(
-            "pending document discovery input_json must be valid JSON".to_owned(),
+        return Err(RepoError::invalid_input(
+            "pending document discovery input_json must be valid JSON",
         ));
     }
     Ok(())

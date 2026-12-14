@@ -1,8 +1,6 @@
 //! Online seeded folder hierarchy creation, group-grant commits, and folder
 //! document upload orchestration for [`super::runner_online`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
@@ -40,7 +38,7 @@ pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
     assets: &LoadedContinuityAssets,
     folders: &[ContinuityFolder],
     parent_id: &str,
-    group_policies_by_name: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     mut roster_opt: Option<&mut (
         &mut AdminHttpClient<'_, HA, K>,
         &mut RosterProvisioningContext<'_>,
@@ -168,7 +166,7 @@ fn apply_online_folder_grants<S, H, HA, K, C, R>(
     folder: &ContinuityFolder,
     folder_id: &str,
     folder_projection: &mut Value,
-    group_policies_by_name: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     roster_ctx: &mut RosterProvisioningContext<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,

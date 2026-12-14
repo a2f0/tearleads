@@ -1,7 +1,7 @@
 //! Loro runtime health, read-window drain gate, orphan window judgement, and
 //! single-update document isolation state machines (`#3194`).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use super::same_js_number;
 
@@ -263,7 +263,7 @@ pub fn transition_loro_isolation(
     pull_completed: bool,
 ) -> LoroIsolation {
     if is_orphan_isolated {
-        let mut seen = HashSet::new();
+        let mut seen = BTreeSet::new();
         let mut suspects = Vec::new();
         if let LoroIsolation::Isolating {
             document_id,
@@ -301,7 +301,7 @@ pub fn transition_loro_isolation(
         if document_id != event_document_id || pull_completed {
             return LoroIsolation::Free;
         }
-        let passed: HashSet<&str> = event_update_ids.iter().map(String::as_str).collect();
+        let passed: BTreeSet<&str> = event_update_ids.iter().map(String::as_str).collect();
         let remaining: Vec<String> = suspects
             .into_iter()
             .filter(|id| !passed.contains(id.as_str()))

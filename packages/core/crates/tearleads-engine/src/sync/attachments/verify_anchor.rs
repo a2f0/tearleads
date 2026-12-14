@@ -30,11 +30,15 @@ pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
     let anchored_doc_hash = document_manifest
         .get("manifestHash")
         .and_then(Value::as_str);
-    let anchored_containers: BTreeSet<&str> = document_manifest
+    let anchored_containers: BTreeSet<String> = document_manifest
         .get("state")
         .and_then(|s| s.get("linkedContainerIds"))
         .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .map(|arr| {
+            tearleads_core::canonical::collect_btree_set(
+                arr.iter().filter_map(Value::as_str).map(str::to_owned),
+            )
+        })
         .unwrap_or_default();
     let has_anchored_manifest = anchored_doc_hash == Some(document_manifest_hash)
         && anchored_doc_hash.is_some_and(|h| {
@@ -66,10 +70,11 @@ pub(super) fn assert_write_header_deps_anchored(
     write_header: &Value,
     anchored_targets: &[&BlobContentKeyTargetRef],
 ) -> Result<(), SyncError> {
-    let anchored_leaf_hashes: BTreeSet<&str> = anchored_targets
-        .iter()
-        .map(|t| t.container_manifest_hash.as_str())
-        .collect();
+    let anchored_leaf_hashes: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        anchored_targets
+            .iter()
+            .map(|t| t.container_manifest_hash.clone()),
+    );
     let mut allowed_hashes = anchored_leaf_hashes.clone();
     let containers = doc_auth_json
         .get("containers")
@@ -96,7 +101,7 @@ pub(super) fn assert_write_header_deps_anchored(
                         .and_then(|c| c.get("manifestHash"))
                         .and_then(Value::as_str)
                     {
-                        allowed_hashes.insert(h);
+                        allowed_hashes.insert(h.to_owned());
                     }
                 }
             }
@@ -112,8 +117,8 @@ pub(super) fn assert_write_header_deps_anchored(
             .iter()
             .all(|d| d.as_str().is_some_and(|h| allowed_hashes.contains(h)))
     {
-        return Err(SyncError::Crypto(
-            "attachment blob writeHeader cites an unanchored container manifest".to_owned(),
+        return Err(SyncError::crypto(
+            "attachment blob writeHeader cites an unanchored container manifest",
         ));
     }
     Ok(())
@@ -160,11 +165,11 @@ pub(crate) fn verify_self_authored_adopted_binding(
         Ok::<_, tearleads_core::keying::KeyingRefusal>((hdr.signing_bytes()?, sig))
     })??;
     let sig_bytes = decode_canonical_base64(&sig_b64).ok_or_else(|| {
-        SyncError::Crypto("adopted attachment writeHeader signature invalid base64".to_owned())
+        SyncError::crypto("adopted attachment writeHeader signature invalid base64")
     })?;
     if !ml_dsa87_verify(&sig_bytes, &signing_bytes, signer_public_key, &[]) {
-        return Err(SyncError::Crypto(
-            "adopted attachment writeHeader ML-DSA-87 signature invalid".to_owned(),
+        return Err(SyncError::crypto(
+            "adopted attachment writeHeader ML-DSA-87 signature invalid",
         ));
     }
     verify_self_authored_binding_event(
@@ -188,31 +193,30 @@ fn verify_self_authored_binding_event(
     let ev_obj = active
         .binding_event
         .get("event")
-        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing event".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("adopted bindingEvent missing event"))?;
     let body_val = active
         .binding_event
         .get("body")
-        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing body".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("adopted bindingEvent missing body"))?;
     let claimed_hash = active
         .binding_event
         .get("eventHash")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing eventHash".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("adopted bindingEvent missing eventHash"))?;
     let body_matches = body_val.get("eventType").and_then(Value::as_str) == Some("attachment.bind")
         && body_val.get("bindingId").and_then(Value::as_str) == Some(active.binding_id.as_str())
         && body_val.get("blobId").and_then(Value::as_str) == Some(plan.blob_id.as_str())
         && body_val.get("documentId").and_then(Value::as_str) == Some(document_id)
         && body_val.get("slotId").and_then(Value::as_str) == Some(slot_id);
     if !body_matches {
-        return Err(SyncError::Crypto(
-            "adopted bindingEvent body did not match slot, document, blob, or bindingId".to_owned(),
+        return Err(SyncError::crypto(
+            "adopted bindingEvent body did not match slot, document, blob, or bindingId",
         ));
     }
-    let body_raw = serde_json::to_string(body_val).map_err(|_| {
-        SyncError::Crypto("failed to serialize adopted bindingEvent body".to_owned())
-    })?;
+    let body_raw = serde_json::to_string(body_val)
+        .map_err(|_| SyncError::crypto("failed to serialize adopted bindingEvent body"))?;
     let body_canon = parse_canonical_json(&body_raw)
-        .map_err(|_| SyncError::Crypto("invalid canonical adopted bindingEvent body".to_owned()))?;
+        .map_err(|_| SyncError::crypto("invalid canonical adopted bindingEvent body"))?;
     let expected_body_hash = hex_lower(&access_event_body_hash(&body_canon));
     let ev_art = artifact_from_json(ev_obj)?;
     let (ev_signing_bytes, ev_sig_b64) = read_artifact(Some(&ev_art), "bindingEvent", |val| {
@@ -250,12 +254,11 @@ fn verify_self_authored_binding_event(
             sig,
         ))
     })??;
-    let ev_sig = decode_canonical_base64(&ev_sig_b64).ok_or_else(|| {
-        SyncError::Crypto("adopted bindingEvent signature invalid base64".to_owned())
-    })?;
+    let ev_sig = decode_canonical_base64(&ev_sig_b64)
+        .ok_or_else(|| SyncError::crypto("adopted bindingEvent signature invalid base64"))?;
     if !ml_dsa87_verify(&ev_sig, &ev_signing_bytes, signer_public_key, &[]) {
-        return Err(SyncError::Crypto(
-            "adopted bindingEvent ML-DSA-87 signature invalid".to_owned(),
+        return Err(SyncError::crypto(
+            "adopted bindingEvent ML-DSA-87 signature invalid",
         ));
     }
     Ok(())

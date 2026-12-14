@@ -13,7 +13,9 @@
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -48,7 +50,8 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
     if removals.is_empty() {
         return Ok(Vec::new());
     }
-    let explicit_roots: BTreeSet<&str> = removals.iter().map(|&(id, _)| id).collect();
+    let explicit_roots: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
@@ -118,7 +121,7 @@ fn record_quarantine_tombstones_and_markers<S: StoragePort + ?Sized>(
     tx: &mut S,
     entries: &[(String, Option<String>, &str)],
 ) -> Result<(), RepoError> {
-    let mut gen_by_id: BTreeMap<String, i64> = BTreeMap::new();
+    let mut gen_by_id: StringMap<i64> = StringMap::new();
     for (cid, _, updated_at) in entries {
         let tomb = record_container_tombstone(tx, cid, TombstoneReason::AccessRevoked, updated_at)?;
         let _ = gen_by_id.insert(cid.clone(), tomb.generation);

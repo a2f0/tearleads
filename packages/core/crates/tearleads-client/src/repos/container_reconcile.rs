@@ -109,12 +109,11 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
         return Ok(0);
     }
     run_in_savepoint(storage, "hold_doc_tombstones", |tx| {
-        let doc_ids: Vec<&str> = entries
-            .iter()
-            .map(|e| e.document_id.as_str())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let doc_ids: Vec<String> = tearleads_core::canonical::collect_btree_set(
+            entries.iter().map(|e| e.document_id.clone()),
+        )
+        .into_iter()
+        .collect();
         let mut protected = BTreeSet::new();
         for chunk in doc_ids.chunks(SQLITE_IN_BATCH_SIZE) {
             let placeholders = in_placeholders(2, chunk.len());
@@ -123,7 +122,7 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
                 LocalIntentLane::DocumentPlacement.as_str().to_owned(),
             ));
             for id in chunk {
-                bindings.push(SqlValue::Text((*id).to_owned()));
+                bindings.push(SqlValue::Text(id.clone()));
             }
             let protected_res = exec_sql(
                 tx,
@@ -401,8 +400,8 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
         || entry.revision.is_empty()
         || entry.advertised_update_count < 0
     {
-        return Err(RepoError::InvalidInput(
-            "invalid container metadata revalidation entry".to_owned(),
+        return Err(RepoError::invalid_input(
+            "invalid container metadata revalidation entry",
         ));
     }
     let _ = exec_sql(

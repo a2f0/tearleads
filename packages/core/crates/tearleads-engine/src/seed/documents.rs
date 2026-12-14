@@ -2,8 +2,6 @@
 //! prepared attachment intents, deterministic `continuitySeedTag`, and
 //! idempotent note/file collaborative addition diffs.
 
-use std::collections::BTreeSet;
-
 use crate::crdt::document_shape::DocumentAttachment;
 
 use super::SeedError;
@@ -138,7 +136,7 @@ fn slot_definitions_for_kind(kind: &str) -> Option<&'static [SlotDefinition]> {
 fn resolve_seed_slot(
     kind: &str,
     slot: &str,
-    used: &mut BTreeSet<&'static str>,
+    used: &mut Vec<&'static str>,
 ) -> Result<SlotDefinition, SeedError> {
     let slots = slot_definitions_for_kind(kind).unwrap_or(&[]);
     let resolved = if kind == "drivers_license" {
@@ -155,12 +153,12 @@ fn resolve_seed_slot(
             "Unknown or duplicate {kind} attachment slot: {slot}"
         )));
     };
-    if used.contains(definition.slot_id) && !definition.multiple {
+    if used.contains(&definition.slot_id) && !definition.multiple {
         return Err(SeedError::InvalidSpec(format!(
             "Unknown or duplicate {kind} attachment slot: {slot}"
         )));
     }
-    used.insert(definition.slot_id);
+    used.push(definition.slot_id);
     Ok(definition)
 }
 
@@ -311,7 +309,7 @@ pub fn seed_file_rows(
 /// Returns [`SeedError::InvalidSpec`] on missing, unknown, or duplicate slots
 /// or invalid tracker timestamps.
 pub fn seed_file_document(file: &SeedFile, key: &str) -> Result<SeedDocument, SeedError> {
-    let mut used = BTreeSet::new();
+    let mut used: Vec<&'static str> = Vec::new();
     let mut attachments = Vec::with_capacity(file.attachments.len());
     for att in &file.attachments {
         if let Some(ref slot) = att.slot {

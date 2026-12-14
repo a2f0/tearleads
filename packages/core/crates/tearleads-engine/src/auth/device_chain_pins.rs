@@ -51,8 +51,8 @@ pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
     if root_recovery_public_key.len() != ML_KEM1024_PUBLIC_KEY_BYTES
         || !ml_kem1024_is_valid_public_key(root_recovery_public_key)
     {
-        return Err(SyncError::Crypto(
-            "root recovery public key is not a valid ML-KEM-1024 public key".to_owned(),
+        return Err(SyncError::crypto(
+            "root recovery public key is not a valid ML-KEM-1024 public key",
         ));
     }
     let pin = TrustedUserIdentityPin {
@@ -122,8 +122,8 @@ pub(super) fn verify_server_head_agreement(
     if let Some(sh) = server_head_hash
         && sh != head_hash
     {
-        return Err(SyncError::Protocol(
-            "device-states server head stateHash disagreed with verified head hash".to_owned(),
+        return Err(SyncError::protocol(
+            "device-states server head stateHash disagreed with verified head hash",
         ));
     }
     Ok(())
@@ -148,9 +148,8 @@ pub(super) fn verify_against_stored_checkpoint(
         }
         .into());
     }
-    let cp_idx = usize::try_from(cp.version - 1).map_err(|_| {
-        SyncError::Protocol("stored device chain checkpoint version invalid".to_owned())
-    })?;
+    let cp_idx = usize::try_from(cp.version - 1)
+        .map_err(|_| SyncError::protocol("stored device chain checkpoint version invalid"))?;
     let observed = state_hashes.get(cp_idx).map(|h| hex_lower(h));
     if observed.as_deref() != Some(cp.state_hash.as_str()) {
         return Err(RepoError::EquivocationDetected {

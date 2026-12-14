@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
@@ -9,6 +7,7 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
     save_user_device_enrollment,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::auth::device_enrollment::{
@@ -171,7 +170,7 @@ fn build_forkable_two_step_chain(
     uid: &str,
     root: &RootKeyMaterial,
 ) -> (Value, Value, Value, Value, String) {
-    let empty_labels = BTreeMap::new();
+    let empty_labels = StringMap::new();
     let secret1 = [0x44_u8; 32];
     let (dev1, dev2, dev2_fork, dev3_fork) = (
         generate_user_device_keys(rng).unwrap(),
@@ -197,7 +196,7 @@ fn build_forkable_two_step_chain(
             add_devices: &[spec1],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_descriptors: &StringMap::new(),
             key_epoch_secrets: &[secret1],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,
@@ -217,7 +216,7 @@ fn build_forkable_two_step_chain(
         devices: vec![chain_device_for(&b1, &dev1)],
         key_epoch_fingerprints: vec![b1.head_state.user_encryption_key_fingerprint.clone()],
     };
-    let mut pks = BTreeMap::from([(
+    let mut pks = StringMap::from([(
         dev1.device_id.clone(),
         crate::auth::device_keys::DevicePublicKeys {
             signing_public_key: dev1.signing_public_key.clone(),
@@ -269,7 +268,7 @@ fn author_v2_link(
     secret1: &[u8; 32],
     dev: &crate::auth::device_keys::GeneratedDeviceKeys,
 ) -> crate::auth::device_keys::AuthoredDeviceStateBundle {
-    let empty_labels = BTreeMap::new();
+    let empty_labels = StringMap::new();
     let spec = AuthoredDeviceSpec {
         device_id: &dev.device_id,
         signing_public_key: &dev.signing_public_key,
@@ -292,7 +291,7 @@ fn author_v2_link(
             add_devices: &[spec],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_descriptors: &StringMap::new(),
             key_epoch_secrets: &[*secret1],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,

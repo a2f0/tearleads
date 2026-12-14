@@ -1,7 +1,7 @@
 //! Typed SQLite backup table/row model, field validators, ISO-8601 timestamp
 //! checks, row projection, and security-anchor index merge logic.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_core::canonical::CanonicalJson;
 
@@ -73,7 +73,7 @@ pub struct BackupIndex {
 /// Insertion-ordered map keyed by canonical scope key.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScopeRowMap {
-    index_by_key: HashMap<String, usize>,
+    index_by_key: BTreeMap<String, usize>,
     entries: Vec<(String, BackupRow)>,
 }
 
@@ -138,7 +138,7 @@ pub fn merge_security_anchor_indexes(
     current_table_names: &[String],
     restored: &[BackupIndex],
 ) -> Vec<BackupIndex> {
-    let current_lower: HashSet<String> = current_table_names
+    let current_lower: BTreeSet<String> = current_table_names
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
@@ -383,8 +383,8 @@ pub(crate) fn validate_backup_table_columns(
             "{label} backup table name is invalid"
         )));
     }
-    let exact: HashSet<&str> = table.columns.iter().map(String::as_str).collect();
-    let folded: HashSet<String> = table
+    let exact: BTreeSet<&str> = table.columns.iter().map(String::as_str).collect();
+    let folded: BTreeSet<String> = table
         .columns
         .iter()
         .map(|column| column.to_ascii_lowercase())

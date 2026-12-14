@@ -1,8 +1,6 @@
 //! Outgoing document push preparation, stale-heal DEK sealing, and HTTP push
 //! response settlement helpers for [`super::step_doc::DocumentSyncStepMachine`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::DocumentHistoryUpdate;
@@ -47,7 +45,7 @@ pub(super) struct StaleHealDekFetchState {
     pub(super) stale_epoch: u32,
     pub(super) stale_commitment: String,
     pub(super) direct_prior: Option<Zeroizing<[u8; 32]>>,
-    pub(super) collected_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub(super) collected_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
 pub(super) fn init_stale_heal_state<P: StepPorts>(
@@ -62,15 +60,15 @@ pub(super) fn init_stale_heal_state<P: StepPorts>(
     let doc_state = proj
         .get("documentManifest")
         .and_then(|m| m.get("state"))
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
     let organization_id =
         req_field(doc_state, "organizationId", "documentManifest.state")?.to_owned();
-    let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-    })?;
-    let kek_targets = proj.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-    })?;
+    let stale_bundle = proj
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    let kek_targets = proj
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
     let stale_epoch = read_bundle_epoch(proj)?;
     let stale_commitment =
         req_field(stale_bundle, "contentKeyCommitment", "contentKeyBundle")?.to_owned();
@@ -178,7 +176,7 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
     }
     let bundle = proj
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let epoch = read_bundle_epoch(proj)?;
     let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     let dek = unwrap_document_dek_from_targets(
@@ -188,7 +186,7 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
         bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?
-    .ok_or_else(|| SyncError::Crypto("unable to unwrap current document DEK".to_owned()))?;
+    .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
     encrypt_and_build_push_request(
         deps,
         app_kind,

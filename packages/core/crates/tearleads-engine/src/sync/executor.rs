@@ -4,9 +4,10 @@
 //! upload/bind/detach/hydration, document creation, and document purge against
 //! real Tearleads APIs over target-neutral I/O ports.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::StringMap;
@@ -16,10 +17,11 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::device_chain::SyncedUserDeviceChain;
-use super::document_sync_types::WriterKeyIdentity;
+use super::document_sync_types::{DocumentSyncResponseWire, WriterKeyIdentity};
 use super::executor_chains::{
     TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
 };
+pub use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use super::executor_types::{
     CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
@@ -34,21 +36,26 @@ use super::mutations::wraps::CallerUnwrapKeys;
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
 /// trust plane.
+#[derive(Clone)]
 pub struct DefaultSyncLaneExecutor {
-    author: ContainerMutationAuthor,
-    caller_keys: CallerUnwrapKeys,
+    pub(super) author: ContainerMutationAuthor,
+    pub(super) caller_keys: CallerUnwrapKeys,
     default_app_kind: String,
     peer_id: u64,
     runtime_peer_seed: Option<Zeroizing<String>>,
-    signer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    trusted_chain_histories: BTreeMap<String, TrustedUserChainHistory>,
-    trusted_user_chains: StringMap<UserDeviceChain>,
-    user_targets: BTreeMap<String, UserEncryptionTarget>,
-    group_policies: BTreeMap<String, GroupPrincipalPolicyRef>,
-    known_container_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
-    recovered_kek_log_epochs: BTreeMap<String, u32>,
-    removed_slot_states: StringMap<BTreeMap<String, RemovedSlotDetachState>>,
-    rejected_served_bindings: BTreeSet<(String, String, String)>,
+    pub(super) signer_public_keys: super::WriterKeyMap,
+    pub(super) trusted_chain_histories: StringMap<TrustedUserChainHistory>,
+    pub(super) trusted_user_chains: StringMap<UserDeviceChain>,
+    user_targets: StringMap<UserEncryptionTarget>,
+    pub(super) group_policies: StringMap<GroupPrincipalPolicyRef>,
+    pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
+    recovered_kek_log_epochs: StringMap<u32>,
+    removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
+    rejected_served_bindings: BTreeSet<String>,
+    pub(super) prefetched_doc_projections: StringMap<Value>,
+    pub(super) verified_doc_projections: StringMap<Value>,
+    pub(super) verified_container_projections: StringMap<Value>,
+    pub(super) prefetched_doc_pulls: StringMap<(Option<String>, u32, DocumentSyncResponseWire)>,
     stats: SyncExecutorStats,
 }
 
@@ -76,7 +83,7 @@ impl DefaultSyncLaneExecutor {
         default_app_kind: impl Into<String>,
         peer_id: u64,
     ) -> Self {
-        let mut signer_public_keys = BTreeMap::new();
+        let mut signer_public_keys = super::WriterKeyMap::new();
         let own_fp = author.signer_key_fingerprint();
         let _ = signer_public_keys.insert(
             WriterKeyIdentity::new(&author.signer_user_id, &author.signer_device_id, &own_fp),
@@ -89,14 +96,18 @@ impl DefaultSyncLaneExecutor {
             peer_id,
             runtime_peer_seed: None,
             signer_public_keys,
-            trusted_chain_histories: BTreeMap::new(),
+            trusted_chain_histories: StringMap::new(),
             trusted_user_chains: StringMap::new(),
-            user_targets: BTreeMap::new(),
-            group_policies: BTreeMap::new(),
-            known_container_keks: BTreeMap::new(),
-            recovered_kek_log_epochs: BTreeMap::new(),
+            user_targets: StringMap::new(),
+            group_policies: StringMap::new(),
+            known_container_keks: StringMap::new(),
+            recovered_kek_log_epochs: StringMap::new(),
             removed_slot_states: StringMap::new(),
             rejected_served_bindings: BTreeSet::new(),
+            prefetched_doc_projections: StringMap::new(),
+            verified_doc_projections: StringMap::new(),
+            verified_container_projections: StringMap::new(),
+            prefetched_doc_pulls: StringMap::new(),
             stats: SyncExecutorStats::default(),
         }
     }
@@ -190,11 +201,50 @@ impl DefaultSyncLaneExecutor {
             .insert(policy.principal_id.clone(), policy);
     }
 
+    /// Merges a verified [`GroupPrincipalPolicyRef`] while preserving verified
+    /// historical heads across versions (keeping the highest version as head).
+    pub fn merge_group_policy(&mut self, incoming: GroupPrincipalPolicyRef) {
+        let pid = incoming.principal_id.clone();
+        let Some(existing_slot) = self.group_policies.get_mut(&pid) else {
+            let _ = self.group_policies.insert(pid, incoming);
+            return;
+        };
+        let existing = existing_slot.clone();
+        let (mut primary, secondary) = if incoming.version >= existing.version {
+            (incoming, existing)
+        } else {
+            (existing, incoming)
+        };
+        let mut seen = tearleads_core::canonical::collect_btree_set([primary.state_hash.clone()]);
+        let mut merged_hist = Vec::new();
+        for h in primary.historical_heads {
+            if seen.insert(h.state_hash.clone()) {
+                merged_hist.push(h);
+            }
+        }
+        if seen.insert(secondary.state_hash.clone()) {
+            merged_hist.push(super::mutations::author::HistoricalGroupPrincipalHead {
+                version: secondary.version,
+                key_epoch: secondary.key_epoch,
+                state_hash: secondary.state_hash,
+                key_fingerprint: secondary.key_fingerprint,
+                member_user_ids: secondary.member_user_ids,
+            });
+        }
+        for h in secondary.historical_heads {
+            if seen.insert(h.state_hash.clone()) {
+                merged_hist.push(h);
+            }
+        }
+        primary.historical_heads = merged_hist;
+        *existing_slot = primary;
+    }
+
     /// Tracks removed attachment slots for detach reconciliation on `document_id`.
     pub fn set_removed_slot_states(
         &mut self,
         document_id: impl Into<String>,
-        states: BTreeMap<String, RemovedSlotDetachState>,
+        states: StringMap<RemovedSlotDetachState>,
     ) {
         let _ = self.removed_slot_states.insert(document_id.into(), states);
     }
@@ -209,6 +259,11 @@ impl DefaultSyncLaneExecutor {
     #[must_use]
     pub const fn caller_keys(&self) -> &CallerUnwrapKeys {
         &self.caller_keys
+    }
+
+    /// Mutable access to caller ML-KEM-1024 unwrap keys (for warming group keys).
+    pub const fn caller_keys_mut(&mut self) -> &mut CallerUnwrapKeys {
+        &mut self.caller_keys
     }
 
     /// Default document `app_kind` used during attachment sync reconstruction.
@@ -269,7 +324,7 @@ impl DefaultSyncLaneExecutor {
 
     /// Trusted signer public key map.
     #[must_use]
-    pub const fn signer_public_keys(&self) -> &BTreeMap<WriterKeyIdentity, Vec<u8>> {
+    pub const fn signer_public_keys(&self) -> &super::WriterKeyMap {
         &self.signer_public_keys
     }
 
@@ -278,9 +333,9 @@ impl DefaultSyncLaneExecutor {
         &mut self,
     ) -> (
         &str,
-        &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-        &BTreeMap<String, TrustedUserChainHistory>,
-        &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+        &super::WriterKeyMap,
+        &StringMap<TrustedUserChainHistory>,
+        &mut StringMap<GroupPrincipalPolicyRef>,
         &mut CallerUnwrapKeys,
     ) {
         (
@@ -298,27 +353,25 @@ impl DefaultSyncLaneExecutor {
         self.trusted_user_chains.get(user_id)
     }
 
-    pub(super) const fn trusted_chain_histories(
-        &self,
-    ) -> &BTreeMap<String, TrustedUserChainHistory> {
+    pub(super) const fn trusted_chain_histories(&self) -> &StringMap<TrustedUserChainHistory> {
         &self.trusted_chain_histories
     }
 
     /// Verified group principal policy directory.
     #[must_use]
-    pub const fn group_policies(&self) -> &BTreeMap<String, GroupPrincipalPolicyRef> {
+    pub const fn group_policies(&self) -> &StringMap<GroupPrincipalPolicyRef> {
         &self.group_policies
     }
 
     /// Cached unwrapped container KEKs keyed by `containerKeyEpochId`.
     #[must_use]
-    pub const fn known_container_keks(&self) -> &BTreeMap<String, Zeroizing<[u8; 32]>> {
+    pub const fn known_container_keks(&self) -> &StringMap<Zeroizing<[u8; 32]>> {
         &self.known_container_keks
     }
 
     /// Mutable access to cached unwrapped container KEKs.
     #[must_use]
-    pub fn known_container_keks_mut(&mut self) -> &mut BTreeMap<String, Zeroizing<[u8; 32]>> {
+    pub fn known_container_keks_mut(&mut self) -> &mut StringMap<Zeroizing<[u8; 32]>> {
         &mut self.known_container_keks
     }
 
@@ -341,16 +394,25 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
-    pub(super) fn split_mutation_context_mut<'a>(
+    pub(super) fn author_for_organization(&self, organization_id: &str) -> ContainerMutationAuthor {
+        let mut author = self.author.clone();
+        if !organization_id.is_empty() {
+            organization_id.clone_into(&mut author.organization_id);
+        }
+        author
+    }
+
+    pub(super) fn split_mutation_context_with_author_mut<'a>(
         &'a mut self,
+        author: &'a ContainerMutationAuthor,
         now_iso: &'a str,
     ) -> (
         ContainerMutationContext<'a>,
-        &'a mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+        &'a mut StringMap<Zeroizing<[u8; 32]>>,
     ) {
         (
             ContainerMutationContext {
-                author: &self.author,
+                author,
                 caller_keys: &self.caller_keys,
                 user_targets: &self.user_targets,
                 group_policies: &self.group_policies,
@@ -370,27 +432,25 @@ impl DefaultSyncLaneExecutor {
     pub(super) fn take_removed_slot_states(
         &mut self,
         document_id: &str,
-    ) -> Option<BTreeMap<String, RemovedSlotDetachState>> {
+    ) -> Option<StringMap<RemovedSlotDetachState>> {
         self.removed_slot_states.remove(document_id)
     }
 
     pub(super) fn restore_removed_slot_states(
         &mut self,
         document_id: &str,
-        states: BTreeMap<String, RemovedSlotDetachState>,
+        states: StringMap<RemovedSlotDetachState>,
     ) {
         let _ = self
             .removed_slot_states
             .insert(document_id.to_owned(), states);
     }
 
-    pub(super) fn rejected_served_bindings_mut(
-        &mut self,
-    ) -> &mut BTreeSet<(String, String, String)> {
+    pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut BTreeSet<String> {
         &mut self.rejected_served_bindings
     }
 
-    pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut BTreeMap<String, u32> {
+    pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
         &mut self.recovered_kek_log_epochs
     }
 

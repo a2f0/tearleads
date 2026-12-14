@@ -207,9 +207,7 @@ pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<St
     let mut ids = Vec::with_capacity(arr.len());
     for entry in arr {
         let id = entry.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            SyncError::Protocol(
-                "requiredContainerIds contains empty or non-string entry".to_owned(),
-            )
+            SyncError::protocol("requiredContainerIds contains empty or non-string entry")
         })?;
         ids.push(id.to_owned());
     }

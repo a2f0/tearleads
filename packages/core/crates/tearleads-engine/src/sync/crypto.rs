@@ -29,6 +29,7 @@ const KEYRING_FORMAT_VERSION: u32 = 1;
 const KEYRING_HEADER_BYTES: usize = 8;
 const KEYRING_ENTRY_BYTES: usize = 64;
 
+#[inline(never)]
 pub(super) fn canonical_obj<'a>(
     entries: Vec<(&'a str, CanonicalJson<'a>)>,
 ) -> Result<CanonicalObject<'a>, SyncError> {
@@ -40,6 +41,7 @@ pub(super) fn canonical_obj<'a>(
         .map_err(|err| SyncError::Crypto(format!("invalid canonical object: {err}")))
 }
 
+#[inline(never)]
 pub(super) fn canonical_domain_bytes(
     domain: &str,
     payload: CanonicalObject<'_>,
@@ -53,6 +55,7 @@ pub(super) fn canonical_domain_bytes(
         .into_bytes())
 }
 
+#[inline(never)]
 pub(super) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
     if val > MAX_SAFE_JS_INTEGER {
         return Err(SyncError::Crypto(format!(
@@ -131,7 +134,7 @@ pub(super) fn hkdf_32(
     let arr: [u8; 32] = raw
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("HKDF-SHA256 did not return 32 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("HKDF-SHA256 did not return 32 bytes"))?;
     Ok(Zeroizing::new(arr))
 }
 
@@ -141,18 +144,18 @@ fn assert_auth_context(
     fingerprint: &str,
 ) -> Result<(), SyncError> {
     if canonical_auth_origin(api_origin)? != api_origin {
-        return Err(SyncError::Protocol(
-            "Authentication origin must be canonical".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin must be canonical",
         ));
     }
     if !is_sha256_hex(fingerprint) {
-        return Err(SyncError::Protocol(
-            "Authentication fingerprint must be a SHA-256 hex string".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication fingerprint must be a SHA-256 hex string",
         ));
     }
     if !is_sha256_hex(challenge_hex) {
-        return Err(SyncError::Protocol(
-            "Authentication challenge must be canonical hex".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication challenge must be canonical hex",
         ));
     }
     Ok(())
@@ -377,15 +380,15 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     predecessor_secrets: &[[u8; 32]],
 ) -> Result<SealedUserKeyringWire, SyncError> {
     if predecessor_secrets.is_empty() {
-        return Err(SyncError::Crypto(
-            "sealed user keyring requires at least 1 predecessor key epoch".to_owned(),
+        return Err(SyncError::crypto(
+            "sealed user keyring requires at least 1 predecessor key epoch",
         ));
     }
     let pred_count = u32::try_from(predecessor_secrets.len())
-        .map_err(|_| SyncError::Crypto("too many user keyring entries".to_owned()))?;
+        .map_err(|_| SyncError::crypto("too many user keyring entries"))?;
     let key_epoch = pred_count
         .checked_add(1)
-        .ok_or_else(|| SyncError::Crypto("user key epoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("user key epoch overflow"))?;
     let current_fp = compute_user_encryption_key_fingerprint(current_secret)?;
 
     let mut plaintext = Zeroizing::new(Vec::with_capacity(
@@ -393,20 +396,22 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     ));
     plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
     plaintext.extend_from_slice(&pred_count.to_be_bytes());
-    let mut seen_hashes = BTreeSet::new();
-    seen_hashes.insert(sha256_bytes(current_secret));
-    let mut seen_fps = BTreeSet::new();
+    let mut seen_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + predecessor_secrets.len());
+    seen_hashes.push(sha256_bytes(current_secret));
+    let mut seen_fps: BTreeSet<String> = BTreeSet::new();
     seen_fps.insert(current_fp.clone());
     for secret in predecessor_secrets {
-        if !seen_hashes.insert(sha256_bytes(secret)) {
-            return Err(SyncError::Crypto(
-                "user keyring entry reuses a key epoch secret".to_owned(),
+        let hash = sha256_bytes(secret);
+        if seen_hashes.contains(&hash) {
+            return Err(SyncError::crypto(
+                "user keyring entry reuses a key epoch secret",
             ));
         }
+        seen_hashes.push(hash);
         let fp = compute_user_encryption_key_fingerprint(secret)?;
         if !seen_fps.insert(fp.clone()) {
-            return Err(SyncError::Crypto(
-                "user keyring entry reuses a key epoch fingerprint".to_owned(),
+            return Err(SyncError::crypto(
+                "user keyring entry reuses a key epoch fingerprint",
             ));
         }
         let fp_bytes = decode_sha256_hex(&fp)?;
@@ -445,21 +450,20 @@ pub fn open_user_keyring<C: BulkCryptoPort + ?Sized>(
         || keyring.sealing_suite != USER_KEYRING_SEAL_SUITE
         || keyring.key_epoch < 2
     {
-        return Err(SyncError::Crypto(
-            "sealed user keyring header metadata is invalid".to_owned(),
+        return Err(SyncError::crypto(
+            "sealed user keyring header metadata is invalid",
         ));
     }
     let current_fp = compute_user_encryption_key_fingerprint(current_secret)?;
     if current_fp != keyring.user_encryption_key_fingerprint {
-        return Err(SyncError::Crypto(
-            "sealed user keyring is not sealed under this key epoch secret".to_owned(),
+        return Err(SyncError::crypto(
+            "sealed user keyring is not sealed under this key epoch secret",
         ));
     }
     let iv = decode_canonical_base64(&keyring.iv)
-        .ok_or_else(|| SyncError::Crypto("sealed user keyring IV is invalid base64".to_owned()))?;
-    let ciphertext = decode_canonical_base64(&keyring.sealed).ok_or_else(|| {
-        SyncError::Crypto("sealed user keyring ciphertext is invalid base64".to_owned())
-    })?;
+        .ok_or_else(|| SyncError::crypto("sealed user keyring IV is invalid base64"))?;
+    let ciphertext = decode_canonical_base64(&keyring.sealed)
+        .ok_or_else(|| SyncError::crypto("sealed user keyring ciphertext is invalid base64"))?;
     let seal_key = derive_user_keyring_seal_key(current_secret)?;
     let aad = user_keyring_aad(
         &keyring.user_id,
@@ -484,8 +488,8 @@ pub fn open_user_keyring<C: BulkCryptoPort + ?Sized>(
                 "user keyring entry {idx} repeats a key epoch"
             )));
         }
-        let epoch_u32 = u32::try_from(idx + 1)
-            .map_err(|_| SyncError::Crypto("user keyring epoch overflow".to_owned()))?;
+        let epoch_u32 =
+            u32::try_from(idx + 1).map_err(|_| SyncError::crypto("user keyring epoch overflow"))?;
         entries.push(OpenedUserKeyringEntry {
             key_epoch: epoch_u32,
             user_encryption_key_fingerprint: fp_hex,

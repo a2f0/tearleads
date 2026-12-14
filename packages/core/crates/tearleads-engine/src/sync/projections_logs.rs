@@ -6,7 +6,6 @@
 //! `formal/tla/document-sync/DocumentKeyringReachability.tla`
 //! (`WrapBackstopPreservesRetainedRecovery`, `NoBadKeyAccepted`).
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::Value;
@@ -24,13 +23,14 @@ use super::crypto_kek::{
     open_container_kek_keyring, open_container_kek_predecessor_bridge,
     unwrap_container_kek_parent_wrap,
 };
+use super::device_keys::EpochSecretMap;
 
 /// Recovered historical container KEKs indexed by positive epoch number.
 /// Redacts every secret byte in [`fmt::Debug`].
 #[derive(Clone, Default)]
 pub struct RecoveredContainerKeks {
     /// Epoch -> 32-byte zeroizing container KEK.
-    pub by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    pub by_epoch: EpochSecretMap,
 }
 
 impl fmt::Debug for RecoveredContainerKeks {
@@ -47,7 +47,7 @@ impl fmt::Debug for RecoveredContainerKeks {
 #[derive(Clone, Default)]
 pub struct RecoveredDocumentDeks {
     /// Epoch -> 32-byte zeroizing document DEK.
-    pub by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    pub by_epoch: EpochSecretMap,
 }
 
 impl fmt::Debug for RecoveredDocumentDeks {
@@ -77,13 +77,13 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
     current_kek: &[u8; 32],
     current_keyring: Option<&Value>,
     log_epochs: &[Value],
-    parent_keks_by_epoch_id: &BTreeMap<String, (String, Zeroizing<[u8; 32]>)>,
+    parent_keks_by_epoch_id: &tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)>,
 ) -> Result<RecoveredContainerKeks, SyncError> {
     if compute_container_kek_material_id(container_id, current_epoch, current_kek)?
         != current_epoch_id
     {
-        return Err(SyncError::Crypto(
-            "current container KEK does not match containerKeyEpochId".to_owned(),
+        return Err(SyncError::crypto(
+            "current container KEK does not match containerKeyEpochId",
         ));
     }
     let mut recovered = RecoveredContainerKeks::default();
@@ -110,26 +110,29 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
                 entry.key_epoch,
                 &entry.key_material,
             )?;
-            let matches_log = by_ep.get(&entry.key_epoch).is_none_or(|log_ep| {
-                log_ep.get("containerKeyEpochId").and_then(Value::as_str)
-                    == Some(computed_id.as_str())
-            });
-            if computed_id == entry.container_key_epoch_id && matches_log {
+            let matches_log = by_ep
+                .iter()
+                .find(|&&(ep, _)| ep == entry.key_epoch)
+                .is_none_or(|&(_, log_ep)| {
+                    log_ep.get("containerKeyEpochId").and_then(Value::as_str)
+                        == Some(computed_id.as_str())
+                });
+            if computed_id == entry.container_key_epoch_id
+                && matches_log
+                && !recovered.by_epoch.contains_key(&entry.key_epoch)
+            {
                 let _ = recovered
                     .by_epoch
-                    .entry(entry.key_epoch)
-                    .or_insert(entry.key_material);
+                    .insert(entry.key_epoch, entry.key_material);
             }
         }
     }
 
-    for (&ep, entry) in by_ep.iter().rev() {
+    for &(ep, entry) in by_ep.iter().rev() {
         let epoch_id = entry
             .get("containerKeyEpochId")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("KEK log epoch missing containerKeyEpochId".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("KEK log epoch missing containerKeyEpochId"))?;
         if !recovered.by_epoch.contains_key(&ep)
             && let Some(unwrapped) = try_unwrap_container_kek_backstop(
                 container_id,
@@ -199,13 +202,13 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
     current_commitment: &str,
     current_keyring: Option<&Value>,
     log_epochs: &[Value],
-    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<RecoveredDocumentDeks, SyncError> {
     if derive_document_content_key_commitment(document_id, current_epoch, current_dek)?
         != current_commitment
     {
-        return Err(SyncError::Crypto(
-            "current document DEK does not match contentKeyCommitment".to_owned(),
+        return Err(SyncError::crypto(
+            "current document DEK does not match contentKeyCommitment",
         ));
     }
     let mut recovered = RecoveredDocumentDeks::default();
@@ -233,13 +236,11 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         &mut recovered,
     )?;
 
-    for (&ep, entry) in by_ep.iter().rev() {
+    for &(ep, entry) in by_ep.iter().rev() {
         let commitment = entry
             .get("contentKeyCommitment")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("DEK log epoch missing contentKeyCommitment".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("DEK log epoch missing contentKeyCommitment"))?;
         if !recovered.by_epoch.contains_key(&ep)
             && let Some(unwrapped) = unwrap_document_dek_from_targets(
                 document_id,
@@ -294,7 +295,7 @@ fn try_unwrap_container_kek_backstop(
     key_epoch: u32,
     expected_epoch_id: &str,
     entry: &Value,
-    parent_keks_by_epoch_id: &BTreeMap<String, (String, Zeroizing<[u8; 32]>)>,
+    parent_keks_by_epoch_id: &tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
     let Some(parent_ep_id) = entry
         .get("parentContainerKeyEpochId")
@@ -351,12 +352,17 @@ fn index_and_check_log_epochs<'a>(
     current_epoch: u32,
     current_id: &str,
     label: &str,
-) -> Result<BTreeMap<u32, &'a Value>, SyncError> {
-    let mut by_ep = BTreeMap::new();
+) -> Result<Vec<(u32, &'a Value)>, SyncError> {
+    let mut by_ep: Vec<(u32, &'a Value)> = Vec::with_capacity(log_epochs.len());
     for entry in log_epochs {
         let ep = parse_u32_field(entry, epoch_field, label)?;
-        let _ = by_ep.insert(ep, entry);
+        if let Some(slot) = by_ep.iter_mut().find(|(e, _)| *e == ep) {
+            slot.1 = entry;
+        } else {
+            by_ep.push((ep, entry));
+        }
     }
+    tearleads_core::canonical::sort_stable_by_key(&mut by_ep, |&(ep, _)| ep);
     assert_log_epoch_matches(
         &by_ep,
         current_epoch,
@@ -368,13 +374,13 @@ fn index_and_check_log_epochs<'a>(
 }
 
 fn assert_log_epoch_matches(
-    by_ep: &BTreeMap<u32, &Value>,
+    by_ep: &[(u32, &Value)],
     epoch: u32,
     field: &str,
     expected: &str,
     context: &str,
 ) -> Result<(), SyncError> {
-    if let Some(entry) = by_ep.get(&epoch)
+    if let Some(&(_, entry)) = by_ep.iter().find(|&&(ep, _)| ep == epoch)
         && entry.get(field).and_then(Value::as_str) != Some(expected)
     {
         return Err(SyncError::Crypto(format!("{context} {epoch}")));
@@ -398,7 +404,7 @@ fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     current_commitment: &str,
     current_dek: &[u8; 32],
     current_keyring: Option<&Value>,
-    by_ep: &BTreeMap<u32, &Value>,
+    by_ep: &[(u32, &Value)],
     recovered: &mut RecoveredDocumentDeks,
 ) -> Result<(), SyncError> {
     let Some(kr) = current_keyring.filter(|v| !v.is_null()) else {
@@ -427,14 +433,20 @@ fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
             entry.content_key_epoch,
             &entry.key_material,
         )?;
-        let matches_log = by_ep.get(&entry.content_key_epoch).is_none_or(|log_ep| {
-            log_ep.get("contentKeyCommitment").and_then(Value::as_str) == Some(computed.as_str())
-        });
-        if computed == entry.content_key_commitment && matches_log {
+        let matches_log = by_ep
+            .iter()
+            .find(|&&(ep, _)| ep == entry.content_key_epoch)
+            .is_none_or(|&(_, log_ep)| {
+                log_ep.get("contentKeyCommitment").and_then(Value::as_str)
+                    == Some(computed.as_str())
+            });
+        if computed == entry.content_key_commitment
+            && matches_log
+            && !recovered.by_epoch.contains_key(&entry.content_key_epoch)
+        {
             let _ = recovered
                 .by_epoch
-                .entry(entry.content_key_epoch)
-                .or_insert(entry.key_material);
+                .insert(entry.content_key_epoch, entry.key_material);
         }
     }
     Ok(())

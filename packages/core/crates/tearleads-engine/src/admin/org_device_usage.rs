@@ -1,8 +1,6 @@
 //! On-device SQLite organization data-usage measurement
 //! (`measure_organization_device_data_usage`), mirroring `deviceDataUsage.ts`.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::org_usage::{
@@ -174,7 +172,7 @@ pub fn measure_organization_device_data_usage<S: StoragePort + ?Sized>(
         sql: DEVICE_DATA_USAGE_SQL.to_owned(),
         bindings: vec![SqlValue::Text(organization_id.to_owned())],
     })?;
-    let mut by_cat: BTreeMap<OrganizationDocumentUsageCategory, (u64, u64)> = BTreeMap::new();
+    let mut by_cat: [(u64, u64); 4] = [(0, 0); 4];
     let mut blobs = OrganizationBlobDataUsage {
         blob_count: 0,
         byte_length: 0,
@@ -183,8 +181,8 @@ pub fn measure_organization_device_data_usage<S: StoragePort + ?Sized>(
         let kind = match row.columns.get("kind") {
             Some(SqlValue::Text(s)) => s.as_str(),
             _ => {
-                return Err(SyncError::Protocol(
-                    "device data usage returned invalid kind column".to_owned(),
+                return Err(SyncError::protocol(
+                    "device data usage returned invalid kind column",
                 ));
             }
         };
@@ -199,15 +197,17 @@ pub fn measure_organization_device_data_usage<S: StoragePort + ?Sized>(
             let raw_cat = match row.columns.get("category") {
                 Some(SqlValue::Text(s)) => s.as_str(),
                 _ => {
-                    return Err(SyncError::Protocol(
-                        "device data usage returned invalid category column".to_owned(),
+                    return Err(SyncError::protocol(
+                        "device data usage returned invalid category column",
                     ));
                 }
             };
             let category = OrganizationDocumentUsageCategory::parse(raw_cat).ok_or_else(|| {
                 SyncError::Protocol(format!("device data usage unknown category '{raw_cat}'"))
             })?;
-            by_cat.insert(category, (byte_length, item_count));
+            if let Some(slot) = by_cat.get_mut(category as usize) {
+                *slot = (byte_length, item_count);
+            }
         } else {
             return Err(SyncError::Protocol(format!(
                 "device data usage unknown kind '{kind}'"
@@ -218,7 +218,8 @@ pub fn measure_organization_device_data_usage<S: StoragePort + ?Sized>(
     let mut doc_bytes = 0_u64;
     let mut doc_count = 0_u64;
     for category in ALL_DOCUMENT_USAGE_CATEGORIES {
-        let (byte_length, document_count) = by_cat.get(&category).copied().unwrap_or((0, 0));
+        let (byte_length, document_count) =
+            by_cat.get(category as usize).copied().unwrap_or((0, 0));
         doc_bytes = doc_bytes.saturating_add(byte_length);
         doc_count = doc_count.saturating_add(document_count);
         breakdown.push(OrganizationDeviceDocumentUsageCategoryBreakdown {

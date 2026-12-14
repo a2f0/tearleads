@@ -172,8 +172,8 @@ impl UserDeviceDescriptor {
                 || os.len() > MAX_DESCRIPTOR_OS_BYTES
                 || os.chars().any(is_refused_os_char))
         {
-            return Err(SyncError::Protocol(
-                "user device descriptor os must be 1..=64 UTF-8 bytes of trimmed text without control or format chars".to_owned(),
+            return Err(SyncError::protocol(
+                "user device descriptor os must be 1..=64 UTF-8 bytes of trimmed text without control or format chars",
             ));
         }
         let os_val = match &self.os {
@@ -268,7 +268,7 @@ pub fn open_user_device_label<C: BulkCryptoPort + ?Sized>(
         encrypted_label,
         MAX_USER_DEVICE_LABEL_BYTES,
     )?;
-    String::from_utf8(pt).map_err(|_| SyncError::Crypto("opened device label is not UTF-8".into()))
+    String::from_utf8(pt).map_err(|_| SyncError::crypto("opened device label is not UTF-8"))
 }
 
 /// Seals a [`UserDeviceDescriptor`] under the user key epoch.
@@ -310,7 +310,7 @@ pub fn open_user_device_descriptor<C: BulkCryptoPort + ?Sized>(
         MAX_USER_DEVICE_DESCRIPTOR_BYTES,
     )?;
     UserDeviceDescriptor::decode_canonical(&pt)
-        .ok_or_else(|| SyncError::Crypto("opened user device descriptor is not canonical".into()))
+        .ok_or_else(|| SyncError::crypto("opened user device descriptor is not canonical"))
 }
 
 /// Seals a [`UserDeviceDescriptor`] under a 32-hex pairing nonce for `POST /auth/device-pairing`.
@@ -350,15 +350,15 @@ pub fn open_device_pairing_descriptor<C: BulkCryptoPort + ?Sized>(
         MAX_USER_DEVICE_DESCRIPTOR_BYTES,
     )?;
     UserDeviceDescriptor::decode_canonical(&pt)
-        .ok_or_else(|| SyncError::Crypto("opened pairing descriptor is not canonical".into()))
+        .ok_or_else(|| SyncError::crypto("opened pairing descriptor is not canonical"))
 }
 
 fn derive_pairing_descriptor_key(
     pairing_nonce_hex: &str,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     if pairing_nonce_hex.len() != 32 {
-        return Err(SyncError::Crypto(
-            "pairing nonce must be 32 lowercase hex characters".to_owned(),
+        return Err(SyncError::crypto(
+            "pairing nonce must be 32 lowercase hex characters",
         ));
     }
     let nonce_bytes = Zeroizing::new(decode_lower_hex(pairing_nonce_hex)?);
@@ -410,17 +410,17 @@ fn open_device_field<C: BulkCryptoPort + ?Sized>(
     max_plaintext_bytes: usize,
 ) -> Result<Vec<u8>, SyncError> {
     let bytes = decode_canonical_base64(sealed_b64)
-        .ok_or_else(|| SyncError::Crypto("sealed device field is not canonical base64".into()))?;
+        .ok_or_else(|| SyncError::crypto("sealed device field is not canonical base64"))?;
     if bytes.len() <= SEALED_OVERHEAD_BYTES
         || bytes.len() > SEALED_OVERHEAD_BYTES + max_plaintext_bytes
     {
-        return Err(SyncError::Crypto(
-            "sealed device field length out of bounds".to_owned(),
+        return Err(SyncError::crypto(
+            "sealed device field length out of bounds",
         ));
     }
     let (Some(iv), Some(ct)) = (bytes.get(..AES_GCM_IV_BYTES), bytes.get(AES_GCM_IV_BYTES..))
     else {
-        return Err(SyncError::Crypto("truncated sealed device field".into()));
+        return Err(SyncError::crypto("truncated sealed device field"));
     };
     Ok(crypto.aes_256_gcm_open(key, iv, aad, ct)?)
 }
@@ -445,12 +445,12 @@ pub fn decode_key_epoch_secrets(raw_json: &str) -> Result<Vec<Zeroizing<[u8; 32]
         .map_err(|err| SyncError::Crypto(format!("invalid key_epoch_secrets JSON: {err}")))?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let bytes = decode_canonical_base64(&item).ok_or_else(|| {
-            SyncError::Crypto("key_epoch_secrets entry invalid base64".to_owned())
-        })?;
-        let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-            SyncError::Crypto("key_epoch_secrets entry must be 32 bytes".to_owned())
-        })?;
+        let bytes = decode_canonical_base64(&item)
+            .ok_or_else(|| SyncError::crypto("key_epoch_secrets entry invalid base64"))?;
+        let arr: [u8; 32] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| SyncError::crypto("key_epoch_secrets entry must be 32 bytes"))?;
         out.push(Zeroizing::new(arr));
     }
     Ok(out)

@@ -1,7 +1,5 @@
 //! Verified user device-state bundle authoring (`authorUserDeviceState`).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::compare_canonical_strings;
@@ -98,10 +96,11 @@ pub struct AuthorDeviceStateInput<'a> {
     /// Active device IDs to remove in this transition.
     pub remove_device_ids: &'a [&'a str],
     /// Optional label updates for kept active devices (`Some(label)` sets, `None` clears).
-    pub update_device_labels: &'a BTreeMap<String, Option<String>>,
+    pub update_device_labels: &'a tearleads_core::canonical::StringMap<Option<String>>,
     /// Optional descriptor updates for kept active devices, like
     /// `update_device_labels`: any active device may rewrite or clear another's.
-    pub update_device_descriptors: &'a BTreeMap<String, Option<UserDeviceDescriptor>>,
+    pub update_device_descriptors:
+        &'a tearleads_core::canonical::StringMap<Option<UserDeviceDescriptor>>,
     /// All key epoch secrets `1..=target_epoch` (oldest first); appending rotates epoch.
     pub key_epoch_secrets: &'a [[u8; 32]],
     /// Root or active device signing key.
@@ -118,7 +117,7 @@ pub struct PreviousChainContext<'a> {
     /// Verified previous head `UserDeviceState` (carries sealed labels/descriptors).
     pub head_state: &'a UserDeviceState,
     /// Active device public keys keyed by `device_id`.
-    pub device_public_keys: &'a BTreeMap<String, DevicePublicKeys>,
+    pub device_public_keys: &'a tearleads_core::canonical::StringMap<DevicePublicKeys>,
 }
 
 /// Self-verified authored `CommitUserDeviceStateRequest` ready for `PUT /auth/device-state`
@@ -156,12 +155,12 @@ where
     R: RngPort + ?Sized,
 {
     let Some(current_secret) = input.key_epoch_secrets.last() else {
-        return Err(SyncError::Crypto(
-            "authoring a user device state requires at least one key epoch secret".to_owned(),
+        return Err(SyncError::crypto(
+            "authoring a user device state requires at least one key epoch secret",
         ));
     };
     let target_epoch = u32::try_from(input.key_epoch_secrets.len())
-        .map_err(|_| SyncError::Crypto("key epoch count exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::crypto("key epoch count exceeds u32"))?;
     assert_previous_epoch_secrets(input.previous.as_ref(), input.key_epoch_secrets)?;
 
     let user_enc_pair = derive_user_encryption_key_pair(current_secret)?;
@@ -202,9 +201,9 @@ where
     let (version, prev_state_hash, same_epoch) = match input.previous.as_ref() {
         Some(prev) => {
             let prev_ver = u32::try_from(f64_to_u64(prev.chain.head_version)?)
-                .map_err(|_| SyncError::Protocol("previous chain version exceeds u32".into()))?;
+                .map_err(|_| SyncError::protocol("previous chain version exceeds u32"))?;
             let prev_epoch = u32::try_from(f64_to_u64(prev.chain.head_key_epoch)?)
-                .map_err(|_| SyncError::Protocol("previous key epoch exceeds u32".into()))?;
+                .map_err(|_| SyncError::protocol("previous key epoch exceeds u32"))?;
             (
                 prev_ver + 1,
                 prev.chain.head_state_hash.clone(),
@@ -341,7 +340,7 @@ fn resolve_signer<'a>(
                         .find(|d| d.device_id == device_id)
                 })
                 .ok_or_else(|| {
-                    SyncError::Protocol("signing device is not active in the chain head".into())
+                    SyncError::protocol("signing device is not active in the chain head")
                 })?;
             Ok(ResolvedSigner {
                 kind: SignerKind::Device,
@@ -406,7 +405,7 @@ fn self_verify_authored_bundle(
     let mut obligations = Obligations::new();
     let link_val = bundle_json
         .get("link")
-        .ok_or_else(|| SyncError::Protocol("authored bundle missing link".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("authored bundle missing link"))?;
     let link_art = artifact_from_json(link_val)?;
     read_artifact(Some(&link_art), "link", |v| {
         run.advance(v, &mut obligations)
@@ -416,11 +415,11 @@ fn self_verify_authored_bundle(
     let head = advance
         .head
         .as_ref()
-        .ok_or_else(|| SyncError::Protocol("self-verified advance missing head".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("self-verified advance missing head"))?;
     let envs_art = artifact_from_json(
         bundle_json
             .get("keyEnvelopes")
-            .ok_or_else(|| SyncError::Protocol("authored bundle missing keyEnvelopes".into()))?,
+            .ok_or_else(|| SyncError::protocol("authored bundle missing keyEnvelopes"))?,
     )?;
     read_artifact(Some(&envs_art), "keyEnvelopes", |v| {
         user_key_envelopes_matching_state(head, v)

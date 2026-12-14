@@ -5,11 +5,9 @@
 //! `editAttributionBlame.ts`, `documentCharacterBlame.ts`, and
 //! `documentFieldBlame.ts`.
 
-use std::collections::BTreeMap;
-
 use loro::cursor::Side;
 use loro::{LoroDoc, PeerID};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use crate::crdt::document_shape::{
     DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_TEXT_KEY, list_document_rows, read_document_kind,
@@ -24,19 +22,21 @@ pub use super::blame_types::{
 use super::error::EditingError;
 
 struct OpIdResolver<'a> {
-    by_peer: BTreeMap<&'a str, Vec<&'a DocumentAttributionInterval>>,
+    by_peer: StringMap<Vec<&'a DocumentAttributionInterval>>,
 }
 
 impl<'a> OpIdResolver<'a> {
     fn new(segments: &'a [DocumentAttributionInterval]) -> Self {
-        let mut by_peer: BTreeMap<&'a str, Vec<&'a DocumentAttributionInterval>> = BTreeMap::new();
+        let mut by_peer: StringMap<Vec<&'a DocumentAttributionInterval>> = StringMap::new();
         for seg in segments {
             if seg.end_counter <= seg.start_counter {
                 continue;
             }
-            by_peer.entry(seg.peer_id.as_str()).or_default().push(seg);
+            if let Some(list) = by_peer.get_or_insert_with(&seg.peer_id, Vec::new) {
+                list.push(seg);
+            }
         }
-        for list in by_peer.values_mut() {
+        for list in by_peer.values_mut_unordered() {
             tearleads_core::canonical::sort_stable_by_key(list, |seg| {
                 (seg.start_counter, seg.end_counter)
             });
@@ -88,7 +88,7 @@ pub fn resolve_op_id_attribution(
 pub fn summarize_document_contributors(
     segments: &[DocumentAttributionInterval],
 ) -> Vec<DocumentContributor> {
-    let mut by_writer: BTreeMap<(String, String), DocumentContributor> = BTreeMap::new();
+    let mut by_writer: StringMap<DocumentContributor> = StringMap::new();
     for seg in segments {
         let diff = i64::from(seg.end_counter) - i64::from(seg.start_counter);
         let Ok(op_count) = u64::try_from(diff) else {
@@ -97,20 +97,21 @@ pub fn summarize_document_contributors(
         if op_count == 0 {
             continue;
         }
-        let key = (
-            seg.writer_user_id.clone(),
-            seg.writer_key_fingerprint.clone(),
-        );
-        by_writer
-            .entry(key)
-            .and_modify(|entry| entry.op_count = entry.op_count.saturating_add(op_count))
-            .or_insert_with(|| DocumentContributor {
-                writer_user_id: seg.writer_user_id.clone(),
-                writer_key_fingerprint: seg.writer_key_fingerprint.clone(),
-                op_count,
-            });
+        let key = format!("{}\0{}", seg.writer_user_id, seg.writer_key_fingerprint);
+        if let Some(entry) = by_writer.get_mut(&key) {
+            entry.op_count = entry.op_count.saturating_add(op_count);
+        } else {
+            let _ = by_writer.insert(
+                key,
+                DocumentContributor {
+                    writer_user_id: seg.writer_user_id.clone(),
+                    writer_key_fingerprint: seg.writer_key_fingerprint.clone(),
+                    op_count,
+                },
+            );
+        }
     }
-    let mut contributors: Vec<DocumentContributor> = by_writer.into_values().collect();
+    let mut contributors: Vec<DocumentContributor> = by_writer.into_values_vec();
     tearleads_core::canonical::sort_stable_by(&mut contributors, |left, right| {
         right
             .op_count
@@ -131,15 +132,16 @@ pub fn summarize_document_contributors(
 #[must_use]
 pub fn writer_by_peer_id(
     segments: &[DocumentAttributionInterval],
-) -> BTreeMap<String, Option<PeerWriterAttribution>> {
-    let mut by_peer: BTreeMap<String, Option<PeerWriterAttribution>> = BTreeMap::new();
+) -> tearleads_core::canonical::StringMap<Option<PeerWriterAttribution>> {
+    let mut by_peer: tearleads_core::canonical::StringMap<Option<PeerWriterAttribution>> =
+        tearleads_core::canonical::StringMap::new();
     for seg in segments {
         if seg.end_counter <= seg.start_counter {
             continue;
         }
         match by_peer.get_mut(&seg.peer_id) {
             None => {
-                by_peer.insert(
+                let _ = by_peer.insert(
                     seg.peer_id.clone(),
                     Some(PeerWriterAttribution {
                         writer_user_id: seg.writer_user_id.clone(),
@@ -151,7 +153,7 @@ pub fn writer_by_peer_id(
                 if existing.writer_user_id != seg.writer_user_id
                     || existing.writer_key_fingerprint != seg.writer_key_fingerprint =>
             {
-                by_peer.insert(seg.peer_id.clone(), None);
+                let _ = by_peer.insert(seg.peer_id.clone(), None);
             }
             Some(_) => {}
         }
@@ -224,7 +226,7 @@ pub fn summarize_document_blame(
     segments: &[DocumentAttributionInterval],
 ) -> DocumentTextBlameSummary {
     let resolver = OpIdResolver::new(segments);
-    let mut by_writer: BTreeMap<(String, String), DocumentCharacterBlame> = BTreeMap::new();
+    let mut by_writer: StringMap<DocumentCharacterBlame> = StringMap::new();
     let mut blame_ranges: Vec<DocumentBlameRange> = Vec::new();
     let mut unattributed_character_count = 0_usize;
 
@@ -234,18 +236,22 @@ pub fn summarize_document_blame(
             .get(idx)
             .and_then(|op| resolver.resolve(&op.peer_id, op.counter));
         if let Some(ref resolved) = attr {
-            let key = (
-                resolved.writer_user_id.clone(),
-                resolved.writer_key_fingerprint.clone(),
+            let key = format!(
+                "{}\0{}",
+                resolved.writer_user_id, resolved.writer_key_fingerprint
             );
-            by_writer
-                .entry(key)
-                .and_modify(|e| e.character_count += 1)
-                .or_insert_with(|| DocumentCharacterBlame {
-                    writer_user_id: resolved.writer_user_id.clone(),
-                    writer_key_fingerprint: resolved.writer_key_fingerprint.clone(),
-                    character_count: 1,
-                });
+            if let Some(entry) = by_writer.get_mut(&key) {
+                entry.character_count += 1;
+            } else {
+                let _ = by_writer.insert(
+                    key,
+                    DocumentCharacterBlame {
+                        writer_user_id: resolved.writer_user_id.clone(),
+                        writer_key_fingerprint: resolved.writer_key_fingerprint.clone(),
+                        character_count: 1,
+                    },
+                );
+            }
         } else {
             unattributed_character_count += 1;
         }
@@ -274,7 +280,7 @@ pub fn summarize_document_blame(
         }
     }
 
-    let mut writers: Vec<DocumentCharacterBlame> = by_writer.into_values().collect();
+    let mut writers: Vec<DocumentCharacterBlame> = by_writer.into_values_vec();
     tearleads_core::canonical::sort_stable_by(&mut writers, |left, right| {
         right
             .character_count
@@ -355,6 +361,7 @@ pub fn compute_document_blame_report(
         .map(|row| {
             let cell_editors: Vec<FieldEditor> = row
                 .field_editors
+                .into_sorted_vec()
                 .into_iter()
                 .map(|(key, peer)| FieldEditor {
                     key,

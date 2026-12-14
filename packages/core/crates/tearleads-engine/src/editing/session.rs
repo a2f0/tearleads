@@ -97,6 +97,14 @@ impl DocumentSession {
         self.container_id.as_deref()
     }
 
+    pub(super) fn app_kind(&self) -> &str {
+        &self.app_kind
+    }
+
+    pub(super) fn document_id(&self) -> Option<&str> {
+        self.record.document_id.as_deref()
+    }
+
     /// Returns the explicit write-authorization state for this session.
     #[must_use]
     pub fn write_access(&self) -> DocumentSessionWriteAccess {

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::history::get_history_checkpoint;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
@@ -352,9 +353,9 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
     SeedReadOnlyCollaboratorResult,
 ) {
     let crypto = PureRustBulkCrypto;
-    let empty_groups = BTreeMap::new();
+    let empty_groups = StringMap::new();
     let owner_keys = owner.caller_keys();
-    let owner_targets = BTreeMap::from([("user-owner".to_owned(), owner.target.clone())]);
+    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
     let owner_signers = signer_keys_for(&[owner]);
     let owner_ctx = make_ctx(
         owner,
@@ -377,12 +378,12 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
             signing_private_key: &[21_u8; 32],
             guide_text: None,
             mutation_ctx: owner_ctx,
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
         },
     )
     .unwrap();
     let collab_keys = collab.caller_keys();
-    let collab_targets = BTreeMap::from([
+    let collab_targets = StringMap::from([
         ("user-collab".to_owned(), collab.target.clone()),
         ("user-owner".to_owned(), owner.target.clone()),
     ]);
@@ -394,7 +395,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
         &empty_groups,
         &collab_signers,
     );
-    let mut collaborator_known_keks = BTreeMap::new();
+    let mut collaborator_known_keks = StringMap::new();
     let collab_res = seed_read_only_collaborator_refusal_share(
         collab_db,
         client,

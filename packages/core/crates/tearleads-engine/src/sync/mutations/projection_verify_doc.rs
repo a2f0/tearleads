@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::super::SyncError;
-use super::super::document_sync_types::WriterKeyIdentity;
-use super::super::projections_verify::verify_signed_document_content_key_bundle;
+use super::super::projections_verify::verify_signed_document_content_key_bundle_with_opening;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
@@ -29,13 +28,13 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 /// signature fails verification.
 pub fn verify_document_writer_projection(
     doc_projection: &Value,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
-    let doc_manifest = doc_projection.get("documentManifest").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentManifest".to_owned())
-    })?;
+    let doc_manifest = doc_projection
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
     let doc_history = doc_projection
         .get("documentManifestHistory")
         .and_then(Value::as_array)
@@ -45,9 +44,7 @@ pub fn verify_document_writer_projection(
         .and_then(|s| s.get("organizationId"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("documentManifest missing state.organizationId".to_owned())
-        })?
+        .ok_or_else(|| SyncError::protocol("documentManifest missing state.organizationId"))?
         .to_owned();
 
     let mut memo = VerificationMemo::new();
@@ -76,7 +73,7 @@ pub fn verify_document_writer_projection(
         &mut memo,
     )?;
 
-    verify_document_manifest_chain_with_core(
+    let verified_doc_hashes = verify_document_manifest_chain_with_core(
         doc_manifest,
         document_id,
         &doc_org_id,
@@ -86,13 +83,13 @@ pub fn verify_document_writer_projection(
         group_policies,
         &mut memo,
     )?;
+    let verified_head_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
     if let Some(kek_targets) = doc_projection
         .get("documentKekTargets")
         .filter(|v| !v.is_null())
     {
-        let verified_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
         let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
-        if cited_mh != verified_mh {
+        if cited_mh != verified_head_mh {
             return Err(SyncError::Crypto(
                 "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
                     .to_owned(),
@@ -103,22 +100,24 @@ pub fn verify_document_writer_projection(
         doc_projection,
         document_id,
         &doc_org_id,
+        &verified_doc_hashes,
         signer_public_keys,
     )
 }
 
 #[allow(clippy::type_complexity)]
+#[inline(never)]
 fn verify_authorizing_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<
     (
         BTreeSet<String>,
         BTreeMap<String, String>,
-        BTreeMap<String, &'a Value>,
+        tearleads_core::canonical::StringMap<&'a Value>,
     ),
     SyncError,
 > {
@@ -132,7 +131,7 @@ fn verify_authorizing_paths<'a>(
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
         .ok_or_else(|| {
-            SyncError::Protocol("document projection missing authorizingContainerPaths".to_owned())
+            SyncError::protocol("document projection missing authorizingContainerPaths")
         })?;
     let mut seen_containers = BTreeSet::new();
     let mut cited_hashes: BTreeMap<String, String> = BTreeMap::new();
@@ -147,7 +146,7 @@ fn verify_authorizing_paths<'a>(
         let path_arr = auth
             .get("path")
             .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
         for node in path_arr {
             if let Some(mh) = node.get("manifestHash").and_then(Value::as_str) {
                 let _ = history_by_hash.insert(mh.to_owned(), node);
@@ -174,8 +173,8 @@ fn verify_authorizing_paths<'a>(
             .and_then(Value::as_str)
             != Some(doc_org_id)
         {
-            return Err(SyncError::Crypto(
-                "authorizing container path organization disagrees with document".to_owned(),
+            return Err(SyncError::crypto(
+                "authorizing container path organization disagrees with document",
             ));
         }
         if let Some(cid) = leaf_state
@@ -203,14 +202,15 @@ fn verify_authorizing_paths<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn verify_public_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
     mut seen_containers: BTreeSet<String>,
     mut cited_hashes: BTreeMap<String, String>,
-    history_by_hash: &mut BTreeMap<String, &'a Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let Some(public_paths) = doc_projection
@@ -248,11 +248,12 @@ fn verify_public_paths<'a>(
     Ok(())
 }
 
+#[inline(never)]
 fn verify_dependency_container_paths<'a>(
     doc_projection: &'a Value,
-    history_by_hash: &mut BTreeMap<String, &'a Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let Some(dep_paths) = doc_projection
@@ -272,7 +273,7 @@ fn verify_dependency_container_paths<'a>(
     }
     for path_val in dep_paths {
         let path = path_val.as_array().ok_or_else(|| {
-            SyncError::Protocol("documentManifestContainerPaths entry must be array".to_owned())
+            SyncError::protocol("documentManifestContainerPaths entry must be array")
         })?;
         if !path.is_empty() {
             let _ = verify_container_manifest_path(
@@ -287,36 +288,59 @@ fn verify_dependency_container_paths<'a>(
     Ok(())
 }
 
+#[inline(never)]
 fn verify_document_content_key_bundle_in_projection(
     doc_projection: &Value,
     document_id: &str,
     doc_org_id: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    verified_doc_manifest_hashes: &BTreeSet<String>,
+    signer_public_keys: &super::super::WriterKeyMap,
 ) -> Result<(), SyncError> {
-    let ckb = doc_projection.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-    })?;
+    let ckb = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
     if req_str(ckb, "documentId", "contentKeyBundle")? != document_id {
+        return Err(SyncError::crypto(
+            "contentKeyBundle documentId disagrees with document projection",
+        ));
+    }
+    let ckb_mh = req_str(ckb, "linkSetManifestHash", "contentKeyBundle")?;
+    if !verified_doc_manifest_hashes.contains(ckb_mh) {
         return Err(SyncError::Crypto(
-            "contentKeyBundle documentId disagrees with document projection".to_owned(),
+            "contentKeyBundle linkSetManifestHash is not in verified document manifest chain"
+                .to_owned(),
         ));
     }
     let signed_bundle = ckb
         .get("signedBundle")
-        .ok_or_else(|| SyncError::Protocol("contentKeyBundle missing signedBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
+    let opening_mh = req_str(signed_bundle, "linkSetManifestHash", "signedBundle")?;
+    if !verified_doc_manifest_hashes.contains(opening_mh) {
+        return Err(SyncError::Crypto(
+            "contentKeyBundle signedBundle.linkSetManifestHash is not in verified document manifest chain"
+                .to_owned(),
+        ));
+    }
     let ckb_signer_pk = resolve_signer_pk(signed_bundle, signer_public_keys)?;
-    let _ = verify_signed_document_content_key_bundle(ckb, ckb_signer_pk, doc_org_id, false)?;
+    let _ = verify_signed_document_content_key_bundle_with_opening(
+        ckb,
+        ckb_signer_pk,
+        doc_org_id,
+        Some(opening_mh),
+        false,
+    )?;
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn verify_linked_container_public_path(
     entry: &Value,
     expected_org_id: &str,
     cited_hashes: &mut BTreeMap<String, String>,
-    bundles_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
@@ -325,8 +349,8 @@ fn verify_linked_container_public_path(
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .ok_or_else(|| {
-            SyncError::Protocol(
-                "linkedContainerPublicPaths entry missing positive containerKeyEpoch".to_owned(),
+            SyncError::protocol(
+                "linkedContainerPublicPaths entry missing positive containerKeyEpoch",
             )
         })?;
     let path = entry
@@ -334,7 +358,7 @@ fn verify_linked_container_public_path(
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_PATH_LENGTH)
         .ok_or_else(|| {
-            SyncError::Protocol("linkedContainerPublicPaths entry missing valid path".to_owned())
+            SyncError::protocol("linkedContainerPublicPaths entry missing valid path")
         })?;
     let verified_path = verify_container_manifest_path(
         path,
@@ -361,7 +385,7 @@ fn verify_linked_container_public_path(
     }
     let leaf = verified_path
         .last()
-        .ok_or_else(|| SyncError::Protocol("empty verified public path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("empty verified public path"))?;
     if leaf.container_id != cid {
         return Err(SyncError::Crypto(format!(
             "linkedContainerPublicPaths leaf containerId disagrees with {cid}"

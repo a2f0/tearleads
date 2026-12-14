@@ -16,13 +16,12 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::validate_path_segment;
 use super::delete_container_local::{
-    AffectedDocumentRow, PurgeScope, collect_validated_purge_scope, purge_local_document_rows,
-    teardown_container_local,
+    AffectedDocumentRow, PurgeScope, collect_validated_purge_scope, teardown_container_local,
 };
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
-    purge_container_tree_local, purge_requires_remote_sync,
+    purge_container_tree_local, purge_local_document_rows, purge_requires_remote_sync,
 };
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
@@ -96,9 +95,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let linked: BTreeSet<String> = list_document_container_links(storage, server_doc_id)?
-        .into_iter()
-        .collect();
+    let linked = tearleads_core::canonical::collect_btree_set(list_document_container_links(
+        storage,
+        server_doc_id,
+    )?);
     let outside: Vec<String> = linked.difference(doc_scope).cloned().collect();
     let inside: Vec<String> = linked.intersection(doc_scope).cloned().collect();
     let to_unlink = if outside.is_empty() {

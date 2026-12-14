@@ -1,8 +1,6 @@
 //! Container KEK / document DEK recovery and verified container projection
 //! checkpointing for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
@@ -75,12 +73,12 @@ where
         .get("path")
         .and_then(Value::as_array)
         .and_then(|a| a.last())
-        .ok_or_else(|| SyncError::Protocol("verified projection missing leaf".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("verified projection missing leaf"))?;
     let leaf_k = projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|a| a.last())
-        .ok_or_else(|| SyncError::Protocol("verified projection missing leaf KEK".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("verified projection missing leaf KEK"))?;
     let leaf_manifest_hash = req_field(leaf_m, "manifestHash", "leaf manifest")?.to_owned();
     let leaf_key_epoch_id = req_field(leaf_k, "containerKeyEpochId", "leaf KEK")?.to_owned();
     Ok(VerifiedContainerProjection {
@@ -98,7 +96,7 @@ pub(super) fn unwrap_and_cache_container_keks<H, K, C>(
     crypto: &C,
     projection: &Value,
     caller_keys: &CallerUnwrapKeys,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     recover_history_from_log: bool,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError>
 where
@@ -115,29 +113,26 @@ where
         .get("containerKeks")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("container projection missing containerKeks".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("container projection missing containerKeks"))?;
     let leaf_kek_level = keks_arr
         .last()
-        .ok_or_else(|| SyncError::Protocol("container projection missing leaf KEK".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
     let cid = req_field(leaf_kek_level, "containerId", "leaf containerKek")?;
     let leaf_ep_id = req_field(leaf_kek_level, "containerKeyEpochId", "leaf containerKek")?;
     let leaf_ep_u64 = leaf_kek_level
         .get("containerKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("leaf containerKek missing containerKeyEpoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("leaf containerKek missing containerKeyEpoch"))?;
     let leaf_ep = u32::try_from(leaf_ep_u64)
-        .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
     let leaf_kek = known_keks.get(leaf_ep_id).cloned().ok_or_else(|| {
         SyncError::Crypto(format!("failed to unwrap leaf KEK for container {cid}"))
     })?;
 
     if recover_history_from_log && leaf_ep > 1 {
-        let mut parent_keks: BTreeMap<String, (String, Zeroizing<[u8; 32]>)> = BTreeMap::new();
+        let mut parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)> =
+            tearleads_core::canonical::StringMap::new();
         for anc in keks_arr.iter().take(keks_arr.len().saturating_sub(1)) {
             if let (Some(anc_cid), Some(anc_ep_id)) = (
                 anc.get("containerId").and_then(Value::as_str),
@@ -174,7 +169,7 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
     current_epoch: u32,
     current_comm: &str,
     current_dek: &[u8; 32],
-    by_epoch: &mut BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    by_epoch: &mut super::device_keys::EpochSecretMap,
 ) -> Result<(), SyncError> {
     if current_epoch > 1
         && let Some(kr) = bundle.get("sealedKeyring").filter(|v| !v.is_null())
@@ -199,8 +194,8 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
                 &entry.key_material,
             )?;
             if expected != entry.content_key_commitment {
-                return Err(SyncError::Crypto(
-                    "document DEK keyring commitment mismatch".to_owned(),
+                return Err(SyncError::crypto(
+                    "document DEK keyring commitment mismatch",
                 ));
             }
             let _ = by_epoch.insert(entry.content_key_epoch, entry.key_material);
@@ -219,7 +214,7 @@ fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
         .ok_or_else(|| {
-            SyncError::Protocol("verified container projection missing non-empty path".to_owned())
+            SyncError::protocol("verified container projection missing non-empty path")
         })?;
     let mut checkpoints = Vec::with_capacity(path.len());
     let mut bundle_rows = Vec::with_capacity(path.len());
@@ -227,11 +222,11 @@ fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(
         let mh = req_field(bundle, "manifestHash", "container path bundle")?;
         let state = bundle
             .get("state")
-            .ok_or_else(|| SyncError::Protocol("container path bundle missing state".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
         let cid = req_field(state, "containerId", "container path bundle.state")?;
         let org_id = req_field(state, "organizationId", "container path bundle.state")?;
         let epoch = state.get("epoch").and_then(Value::as_i64).ok_or_else(|| {
-            SyncError::Protocol("container path bundle.state missing integer epoch".to_owned())
+            SyncError::protocol("container path bundle.state missing integer epoch")
         })?;
         let served = to_served_access_manifest_bundle(bundle)?;
         let digest = compute_access_manifest_bundle_digest(&served)?;
@@ -274,13 +269,13 @@ pub(super) fn build_attachment_access_material(
     let organization_id = extract_doc_org_id(doc_projection)?;
     let doc_manifest = doc_projection
         .get("documentManifest")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing documentManifest".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
     let doc_state = doc_manifest
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
-    })?;
+        .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
+    let kek_targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
     let document_manifest_hash =
         verified_link_set_manifest_hash(doc_projection, kek_targets)?.to_owned();
     let authorizing_container_path_refs = build_authorizing_path_refs(doc_projection)?;
@@ -289,7 +284,7 @@ pub(super) fn build_attachment_access_material(
     let verified_targets = resolve_verified_wrap_targets(doc_projection, doc_state, kek_targets)?;
 
     let mut wrap_targets = Vec::with_capacity(verified_targets.len());
-    let mut container_public_keys_by_epoch_id = BTreeMap::new();
+    let mut container_public_keys_by_epoch_id = tearleads_core::canonical::StringMap::new();
     for t in verified_targets {
         let pk_bytes = decode_canonical_base64(&t.key_public_key).ok_or_else(|| {
             SyncError::Crypto(format!(

@@ -264,8 +264,8 @@ pub fn seal_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized, R: RngPo
         input.successor_dek,
     )?;
     if *round_tripped != *input.predecessor_dek {
-        return Err(SyncError::Crypto(
-            "document DEK predecessor bridge failed local round-trip verification".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK predecessor bridge failed local round-trip verification",
         ));
     }
     Ok(wire)
@@ -294,7 +294,7 @@ pub fn seal_document_dek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
         )));
     }
     let expected_count = usize::try_from(content_key_epoch - 1)
-        .map_err(|_| SyncError::Crypto("document DEK keyring count overflow".to_owned()))?;
+        .map_err(|_| SyncError::crypto("document DEK keyring count overflow"))?;
     if entries.len() != expected_count {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -373,21 +373,21 @@ fn encode_validated_dek_entries(
             entries
                 .len()
                 .checked_mul(SEALED_DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES)
-                .ok_or_else(|| SyncError::Crypto("DEK keyring size overflow".to_owned()))?,
+                .ok_or_else(|| SyncError::crypto("DEK keyring size overflow"))?,
         )
-        .ok_or_else(|| SyncError::Crypto("DEK keyring size overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("DEK keyring size overflow"))?;
     let mut plaintext = Zeroizing::new(Vec::with_capacity(plaintext_len));
     plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
     plaintext.extend_from_slice(&(content_key_epoch - 1).to_be_bytes());
 
-    let mut seen_material = BTreeSet::new();
-    let _ = seen_material.insert(sha256_bytes(successor_dek));
-    let mut seen_commitments = BTreeSet::new();
+    let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
+    seen_material.push(sha256_bytes(successor_dek));
+    let mut seen_commitments: BTreeSet<String> = BTreeSet::new();
     let _ = seen_commitments.insert(successor_commitment.to_owned());
 
     for (idx, entry) in entries.iter().enumerate() {
-        let expected_ep = u32::try_from(idx + 1)
-            .map_err(|_| SyncError::Crypto("DEK keyring epoch overflow".to_owned()))?;
+        let expected_ep =
+            u32::try_from(idx + 1).map_err(|_| SyncError::crypto("DEK keyring epoch overflow"))?;
         if entry.content_key_epoch != expected_ep {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::InvalidShape,
@@ -406,7 +406,8 @@ fn encode_validated_dek_entries(
                 format!("document DEK keyring entry {idx} fails commitment verification"),
             )));
         }
-        if !seen_material.insert(sha256_bytes(&*entry.key_material))
+        let mat_hash = sha256_bytes(&*entry.key_material);
+        if seen_material.contains(&mat_hash)
             || !seen_commitments.insert(entry.content_key_commitment.clone())
         {
             return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -414,6 +415,7 @@ fn encode_validated_dek_entries(
                 format!("document DEK keyring entry {idx} reuses key material or commitment"),
             )));
         }
+        seen_material.push(mat_hash);
         let comm_bytes = decode_sha256_hex(&entry.content_key_commitment)?;
         plaintext.extend_from_slice(&comm_bytes);
         plaintext.extend_from_slice(&*entry.key_material);
@@ -446,8 +448,8 @@ fn verify_sealed_dek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
         successor_dek,
     )?;
     if reopened.len() != entries.len() {
-        return Err(SyncError::Crypto(
-            "document DEK keyring failed local round-trip length check".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK keyring failed local round-trip length check",
         ));
     }
     for (got, want) in reopened.iter().zip(entries.iter()) {
@@ -455,8 +457,8 @@ fn verify_sealed_dek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
             || got.content_key_commitment != want.content_key_commitment
             || *got.key_material != *want.key_material
         {
-            return Err(SyncError::Crypto(
-                "document DEK keyring failed local round-trip verification".to_owned(),
+            return Err(SyncError::crypto(
+                "document DEK keyring failed local round-trip verification",
             ));
         }
     }

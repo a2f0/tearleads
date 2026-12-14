@@ -105,8 +105,8 @@ pub(crate) fn validate_pending_blob_deletions_query(
     if let Some(cursor) = query.cursor.as_deref()
         && (cursor.is_empty() || cursor.len() > 512)
     {
-        return Err(SyncError::Protocol(
-            "pending blob deletions cursor must be 1..=512 bytes".to_owned(),
+        return Err(SyncError::protocol(
+            "pending blob deletions cursor must be 1..=512 bytes",
         ));
     }
     if let Some(limit) = query.limit

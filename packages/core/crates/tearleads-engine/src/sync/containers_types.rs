@@ -118,6 +118,10 @@ pub struct ContainerSummaryWire {
     pub system_slot: Option<String>,
     /// Optional 64-hex `restorationId` proving restored access past a tombstone.
     pub restoration_id: Option<String>,
+    /// Server hint indicating whether this container has accessible child containers.
+    pub has_child_containers: bool,
+    /// Server-advertised metadata document update count (`0` when absent or empty).
+    pub metadata_update_count: i64,
     /// Server creation timestamp.
     pub created_at: String,
     /// Server update timestamp.
@@ -269,6 +273,11 @@ pub const MAX_LANE_CRAWL_PAGES: usize = 1024;
 pub struct ParentLaneCrawlOutcome {
     /// Containers hydrated or updated locally.
     pub hydrated_container_ids: Vec<String>,
+    /// Hydrated containers reported by the server as having child containers.
+    pub child_crawl_container_ids: Vec<String>,
+    /// Hydrated `(container_id, metadata_document_id)` pairs whose metadata
+    /// document update count is ahead of local processed progress.
+    pub metadata_sync_container_ids: Vec<(String, String)>,
     /// Containers skipped due to an active tombstone fence.
     pub fenced_container_ids: Vec<String>,
     /// Containers tombstoned and cascaded locally.

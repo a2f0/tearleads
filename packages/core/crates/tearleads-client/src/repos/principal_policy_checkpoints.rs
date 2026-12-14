@@ -154,8 +154,8 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
             PrincipalPolicyCheckpointDecision::InvalidVersion
             | PrincipalPolicyCheckpointDecision::Rollback { .. }
             | PrincipalPolicyCheckpointDecision::Equivocation { .. } => {
-                return Err(RepoError::InvalidInput(
-                    "unexpected versioned checkpoint decision for owner-only pin".to_owned(),
+                return Err(RepoError::invalid_input(
+                    "unexpected versioned checkpoint decision for owner-only pin",
                 ));
             }
         }
@@ -196,8 +196,8 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
     updated_at: &str,
 ) -> Result<PrincipalPolicyCheckpoint, RepoError> {
     if version < 1 {
-        return Err(RepoError::InvalidInput(
-            "principal policy checkpoint version must be >= 1".to_owned(),
+        return Err(RepoError::invalid_input(
+            "principal policy checkpoint version must be >= 1",
         ));
     }
     let scope = format!("principal_policy:{principal_type}/{principal_id}");
@@ -217,8 +217,8 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
         );
         match decision {
             PrincipalPolicyCheckpointDecision::InvalidVersion => {
-                return Err(RepoError::InvalidInput(
-                    "principal policy checkpoint version must be >= 1".to_owned(),
+                return Err(RepoError::invalid_input(
+                    "principal policy checkpoint version must be >= 1",
                 ));
             }
             PrincipalPolicyCheckpointDecision::OwnershipMismatch => {

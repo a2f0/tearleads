@@ -8,8 +8,6 @@
 //! normalize to `"i"` (matching Tearleads' 76-table schema and `.tbu` JSON
 //! numeric semantics).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -151,9 +149,9 @@ pub(crate) fn decode_sql_response(bytes: &[u8]) -> Result<SqlQueryResult, PortEr
                 columns.len()
             )));
         }
-        let mut row_map = BTreeMap::new();
+        let mut row_map = tearleads_core::canonical::StringMap::new();
         for (col_name, cell) in columns.iter().zip(cells.iter()) {
-            row_map.insert(col_name.clone(), decode_sql_value(cell)?);
+            let _ = row_map.insert(col_name.clone(), decode_sql_value(cell)?);
         }
         rows.push(SqlRow { columns: row_map });
     }

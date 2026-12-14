@@ -270,8 +270,8 @@ pub(crate) fn assert_bind_ack_matches(
         || ack.event_hash != env.event_hash
         || ack.write_header_hash != env.write_header_hash
     {
-        return Err(SyncError::Crypto(
-            "blob attachment bind ack did not match signed request".to_owned(),
+        return Err(SyncError::crypto(
+            "blob attachment bind ack did not match signed request",
         ));
     }
     Ok(())

@@ -2,8 +2,6 @@
 //! local snapshot reads, and pending blob deletions listing
 //! (`GET /organizations/{id}/blobs/pending-deletion`).
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::org_ops::{
@@ -143,7 +141,7 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
     let organization_id = req_non_empty_str(root, "organizationId", ctx)?;
     let blobs_obj = req_obj(
         root.get("blobs")
-            .ok_or_else(|| SyncError::Protocol("org_data_usage missing blobs".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("org_data_usage missing blobs"))?,
         "org_data_usage.blobs",
     )?;
     let blobs = OrganizationBlobDataUsage {
@@ -152,7 +150,7 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
     };
     let docs_obj = req_obj(
         root.get("documents")
-            .ok_or_else(|| SyncError::Protocol("org_data_usage missing documents".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("org_data_usage missing documents"))?,
         "org_data_usage.documents",
     )?;
     let breakdown_arr = req_array(docs_obj, "breakdown", "org_data_usage.documents")?;
@@ -162,7 +160,7 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
             ALL_DOCUMENT_USAGE_CATEGORIES.len()
         )));
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = [false; 4];
     let mut breakdown = Vec::with_capacity(breakdown_arr.len());
     let mut sum_bytes = 0_u128;
     let mut sum_docs = 0_u128;
@@ -173,11 +171,17 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
         let category = OrganizationDocumentUsageCategory::parse(&raw_cat).ok_or_else(|| {
             SyncError::Protocol(format!("unknown document usage category '{raw_cat}'"))
         })?;
-        if !seen.insert(category) {
+        let Some(slot) = seen.get_mut(category as usize) else {
+            return Err(SyncError::Protocol(format!(
+                "unknown document usage category '{raw_cat}'"
+            )));
+        };
+        if *slot {
             return Err(SyncError::Protocol(format!(
                 "duplicate document usage category '{raw_cat}'"
             )));
         }
+        *slot = true;
         let byte_length = req_u64(entry, "byteLength", "org_data_usage.breakdown")?;
         let document_count = req_u64(entry, "documentCount", "org_data_usage.breakdown")?;
         let update_count = req_u64(entry, "updateCount", "org_data_usage.breakdown")?;
@@ -198,14 +202,14 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
         || u128::from(doc_count) != sum_docs
         || u128::from(update_count) != sum_updates
     {
-        return Err(SyncError::Protocol(
-            "organization document usage totals do not match breakdown sums".to_owned(),
+        return Err(SyncError::protocol(
+            "organization document usage totals do not match breakdown sums",
         ));
     }
     let total_byte_length = req_u64(root, "totalByteLength", ctx)?;
     if u128::from(total_byte_length) != u128::from(doc_bytes) + u128::from(blobs.byte_length) {
-        return Err(SyncError::Protocol(
-            "organization totalByteLength does not equal documents + blobs byteLength".to_owned(),
+        return Err(SyncError::protocol(
+            "organization totalByteLength does not equal documents + blobs byteLength",
         ));
     }
     Ok(OrganizationDataUsage {

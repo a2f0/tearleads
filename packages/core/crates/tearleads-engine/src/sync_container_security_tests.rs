@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
@@ -12,7 +11,7 @@ use crate::sync::SyncError;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
-use crate::sync::document_sync_wire::WriterKeyIdentity;
+use crate::sync::document_sync_wire::WriterKeyMap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
     ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
@@ -42,7 +41,7 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let caller_keys = alice.caller_keys();
-    let known_keks = BTreeMap::new();
+    let known_keks = StringMap::new();
     let clock = FixedClock(8_000);
     let now = "2026-04-01T00:00:00.000Z";
 
@@ -107,11 +106,11 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         &caller_keys,
         &known_keks,
         &signer_keys,
-        &BTreeMap::new(),
+        &StringMap::new(),
         now,
     )
     .unwrap();
-    let mut bob_keks = BTreeMap::new();
+    let mut bob_keks = StringMap::new();
     bob_keks.insert(
         other.container_key_epoch_id.clone(),
         other.container_kek.clone(),
@@ -144,13 +143,13 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     alice: &UserActor,
     root: &ContainerCreatePlan,
     honest_proj: &Value,
-    signer_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signer_keys: &WriterKeyMap,
     now: &str,
 ) {
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
-    let empty_keks = BTreeMap::new();
-    let no_groups = BTreeMap::new();
+    let empty_keks = StringMap::new();
+    let no_groups = StringMap::new();
 
     // 1. Server swaps linkedContainerPublicPaths containerKeyPublicKey (even recomputing manifestHash!).
     let mut forged = honest_proj.clone();
@@ -230,7 +229,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     ));
 
     // 4. Mismatched known_keks propagates SyncError::Crypto (never silently swallowed).
-    let mut bad_keks = BTreeMap::new();
+    let mut bad_keks = StringMap::new();
     bad_keks.insert(
         root.container_key_epoch_id.clone(),
         Zeroizing::new([0xFF_u8; 32]),
@@ -274,8 +273,8 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -284,7 +283,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(9_000);
     let forged_root = forge_container_public_key(&root.writer_projection);
@@ -375,7 +374,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     root: &ContainerCreatePlan,
     forged_root: Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &StringMap<Zeroizing<[u8; 32]>>,
 ) {
     let crypto = PureRustBulkCrypto;
     let primary = build_container_rekey_plan(

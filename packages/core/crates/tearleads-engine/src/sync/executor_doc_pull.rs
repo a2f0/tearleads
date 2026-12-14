@@ -3,8 +3,6 @@
 //! authorization verification, and transactional projection materialization
 //! for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::BTreeSet;
-
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::{get_document, upsert_document};
@@ -154,14 +152,15 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
     let queued_bounds = collect_queued_range_bounds(&queued);
     let prev_rev = recon.checkpoint.as_ref().map(|c| c.revision.clone());
-    let consumed_row_ids: Vec<String> = recon
-        .tail_rows
-        .iter()
-        .chain(&queued)
-        .map(|row| row.id.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let consumed_row_ids: Vec<String> = tearleads_core::canonical::collect_btree_set(
+        recon
+            .tail_rows
+            .iter()
+            .chain(&queued)
+            .map(|row| row.id.clone()),
+    )
+    .into_iter()
+    .collect();
     let (new_salt, new_peer) = sample_fresh_peer_salt(
         rng,
         &recon.doc,
@@ -310,8 +309,8 @@ fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
             return Ok((salt, candidate));
         }
     }
-    Err(SyncError::Protocol(
-        "failed to sample unused Loro peer salt".to_owned(),
+    Err(SyncError::protocol(
+        "failed to sample unused Loro peer salt",
     ))
 }
 

@@ -1,8 +1,6 @@
 //! Thin CLI wrapper over [`tearleads_engine::sync::cited_paths`] for
 //! [`crate::online_sync_docs`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::cited_paths::{
@@ -30,11 +28,12 @@ pub(crate) fn resolve_document_event_paths(
     verified_paths: &[Vec<Value>],
     floors: &CitedPathFloors<'_>,
 ) -> Result<ResolvedDocumentEventPaths, CliError> {
-    let mut entries_by_hash: BTreeMap<&str, &Value> = BTreeMap::new();
+    let mut entries_by_hash: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     for path in verified_paths {
         for entry in path {
             if let Some(mh) = entry.get("manifestHash").and_then(Value::as_str) {
-                let _ = entries_by_hash.insert(mh, entry);
+                let _ = entries_by_hash.insert(mh.to_owned(), entry);
             }
         }
     }
@@ -71,10 +70,11 @@ pub(crate) fn build_doc_auth_evidence(
     doc_manifest_history: &[Value],
     doc_kek_targets: &Value,
     verified_paths: &[Vec<Value>],
-    container_event_dependencies: BTreeMap<String, Vec<String>>,
+    container_event_dependencies: tearleads_core::canonical::StringMap<Vec<String>>,
     principal_policies: Option<Value>,
 ) -> Result<DocumentWriteAuthorizationEvidence, CliError> {
-    let mut doc_by_hash: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut doc_by_hash: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     if let Some(mh) = doc_manifest.get("manifestHash").and_then(Value::as_str) {
         let _ = doc_by_hash.insert(mh.to_owned(), doc_manifest);
     }

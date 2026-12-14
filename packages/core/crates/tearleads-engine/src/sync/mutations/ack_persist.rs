@@ -161,6 +161,7 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
                 updated_at: now_iso.to_owned(),
             },
         )?;
+        let existing = get_container(tx, &container_plan.container_id)?;
         upsert_container(
             tx,
             &ContainerRecord {
@@ -169,11 +170,13 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
                 parent_id: container_plan.parent_id.clone(),
                 metadata_document_id: Some(container_plan.metadata_document_id.clone()),
                 system_slot: container_plan.system_slot.clone(),
-                display_name: None,
-                icon: None,
+                display_name: existing.as_ref().and_then(|c| c.display_name.clone()),
+                icon: existing.as_ref().and_then(|c| c.icon.clone()),
                 effective_access_level: container_plan.effective_access_level.clone(),
                 root_lane_member: container_plan.parent_id.is_none(),
-                local_created_at: now_iso.to_owned(),
+                local_created_at: existing
+                    .as_ref()
+                    .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
                 local_updated_at: now_iso.to_owned(),
                 server_created_at: Some(ack.container.created_at.clone()),
                 server_updated_at: Some(ack.container.updated_at.clone()),
@@ -199,14 +202,13 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
     now_iso: &str,
 ) -> Result<bool, SyncError> {
     let bundle_row = build_verified_manifest_bundle_row(plan, &ack.bundle_digest, now_iso)?;
-    let epoch_i64 = i64::try_from(plan.epoch)
-        .map_err(|_| SyncError::Protocol("recite epoch exceeds i64".to_owned()))?;
+    let epoch_i64 =
+        i64::try_from(plan.epoch).map_err(|_| SyncError::protocol("recite epoch exceeds i64"))?;
     let checked_pins: Vec<(&str, &str, i64, &str)> = expected_path_pins
         .iter()
         .map(|&(org_id, ctr_id, exp_epoch, exp_hash)| {
-            let exp_i64 = i64::try_from(exp_epoch).map_err(|_| {
-                SyncError::Protocol("expected recite pin epoch exceeds i64".to_owned())
-            })?;
+            let exp_i64 = i64::try_from(exp_epoch)
+                .map_err(|_| SyncError::protocol("expected recite pin epoch exceeds i64"))?;
             Ok((org_id, ctr_id, exp_i64, exp_hash))
         })
         .collect::<Result<Vec<_>, SyncError>>()?;
@@ -234,11 +236,9 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
     Ok(advanced)
 }
 
-fn build_verified_manifest_bundle_row(
+pub(super) fn served_bundle_from_plan_head(
     plan: &ContainerMutationPlanHead,
-    ack_bundle_digest: &str,
-    now_iso: &str,
-) -> Result<VerifiedAccessManifestBundle, SyncError> {
+) -> Result<Value, SyncError> {
     let full = json!({
         "event": {
             "body": plan.body,
@@ -249,7 +249,15 @@ fn build_verified_manifest_bundle_row(
         "manifestHash": plan.manifest_hash,
         "state": plan.state,
     });
-    let served = to_served_access_manifest_bundle(&full)?;
+    to_served_access_manifest_bundle(&full)
+}
+
+fn build_verified_manifest_bundle_row(
+    plan: &ContainerMutationPlanHead,
+    ack_bundle_digest: &str,
+    now_iso: &str,
+) -> Result<VerifiedAccessManifestBundle, SyncError> {
+    let served = served_bundle_from_plan_head(plan)?;
     let local_digest = compute_access_manifest_bundle_digest(&served)?;
     if local_digest != ack_bundle_digest {
         return Err(SyncError::Crypto(
@@ -257,8 +265,8 @@ fn build_verified_manifest_bundle_row(
                 .to_owned(),
         ));
     }
-    let epoch_i64 = i64::try_from(plan.epoch)
-        .map_err(|_| SyncError::Protocol("manifest epoch exceeds i64".to_owned()))?;
+    let epoch_i64 =
+        i64::try_from(plan.epoch).map_err(|_| SyncError::protocol("manifest epoch exceeds i64"))?;
     let bundle_json = serde_json::to_string(&served)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize served bundle: {err}")))?;
     Ok(VerifiedAccessManifestBundle {
@@ -310,8 +318,8 @@ fn build_verified_kek_level_row(
         "wraps": sorted_wraps,
     });
     let digest = compute_container_kek_level_digest(&level)?;
-    let epoch_i64 = i64::try_from(plan.epoch)
-        .map_err(|_| SyncError::Protocol("manifest epoch exceeds i64".to_owned()))?;
+    let epoch_i64 =
+        i64::try_from(plan.epoch).map_err(|_| SyncError::protocol("manifest epoch exceeds i64"))?;
     let level_json = serde_json::to_string(&level)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize KEK level: {err}")))?;
     Ok(Some(VerifiedAccessManifestBundle {

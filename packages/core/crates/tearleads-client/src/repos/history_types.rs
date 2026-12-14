@@ -131,8 +131,8 @@ pub(crate) fn encode_update_state(
             rekey_count,
         } => {
             if *rekey_count < 0 {
-                return Err(RepoError::InvalidInput(
-                    "history update rekey_count must be >= 0".to_owned(),
+                return Err(RepoError::invalid_input(
+                    "history update rekey_count must be >= 0",
                 ));
             }
             Ok(EncodedUpdateState {
@@ -168,8 +168,8 @@ pub(crate) fn encode_update_state(
             rekey_count,
         } => {
             if update_id.is_empty() || *rekey_count < 0 {
-                return Err(RepoError::InvalidInput(
-                    "outbox update requires non-empty update_id and rekey_count >= 0".to_owned(),
+                return Err(RepoError::invalid_input(
+                    "outbox update requires non-empty update_id and rekey_count >= 0",
                 ));
             }
             Ok(EncodedUpdateState {

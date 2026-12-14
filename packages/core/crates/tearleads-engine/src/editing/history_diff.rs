@@ -169,11 +169,13 @@ fn changed_keys(
 }
 
 fn compare_rows(before: &[DocumentRow], after: &[DocumentRow]) -> DocumentHistoryRowsChange {
-    let mut before_by_id: BTreeMap<&str, &DocumentRow> = BTreeMap::new();
+    let mut before_by_id: tearleads_core::canonical::StringMap<&DocumentRow> =
+        tearleads_core::canonical::StringMap::new();
     for row in before {
-        before_by_id.insert(row.id.as_str(), row);
+        before_by_id.insert(row.id.clone(), row);
     }
-    let after_ids: BTreeSet<&str> = after.iter().map(|r| r.id.as_str()).collect();
+    let after_ids: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(after.iter().map(|r| r.id.clone()));
     let mut added = Vec::new();
     let mut changed = Vec::new();
     for row in after {
@@ -213,11 +215,13 @@ fn compare_attachments(
     before: &[DocumentAttachment],
     after: &[DocumentAttachment],
 ) -> DocumentHistoryAttachmentsChange {
-    let mut before_by_slot: BTreeMap<&str, &DocumentAttachment> = BTreeMap::new();
+    let mut before_by_slot: tearleads_core::canonical::StringMap<&DocumentAttachment> =
+        tearleads_core::canonical::StringMap::new();
     for att in before {
-        before_by_slot.insert(att.slot_id.as_str(), att);
+        before_by_slot.insert(att.slot_id.clone(), att);
     }
-    let after_slots: BTreeSet<&str> = after.iter().map(|a| a.slot_id.as_str()).collect();
+    let after_slots: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(after.iter().map(|a| a.slot_id.clone()));
     let mut added = Vec::new();
     let mut replaced = Vec::new();
     for att in after {

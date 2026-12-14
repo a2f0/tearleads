@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -133,7 +132,7 @@ impl AttachmentTestFixture {
         doc_manifest_hash: &str,
         ctr_manifest_hash: &str,
     ) -> AttachmentAccessMaterial {
-        let mut pks = BTreeMap::new();
+        let mut pks = tearleads_core::canonical::StringMap::new();
         pks.insert("cke-1".to_owned(), self.kem_pk.clone());
         AttachmentAccessMaterial {
             organization_id: "org-1".to_owned(),
@@ -325,7 +324,7 @@ pub(crate) fn build_signed_attachment_summary_json(
         "blobKeyTargetHash": target_hash,
     }))
     .unwrap();
-    let mut pks = BTreeMap::new();
+    let mut pks = tearleads_core::canonical::StringMap::new();
     pks.insert("cke-1".to_owned(), fx.kem_pk.clone());
     let wrapped =
         wrap_blob_content_key_targets(rng, blob_id, 1, content_key, &targets, &pks).unwrap();

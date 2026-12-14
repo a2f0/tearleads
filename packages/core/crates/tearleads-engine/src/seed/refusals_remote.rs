@@ -1,8 +1,6 @@
 //! Remote API sync-refusal fixture seeders (`seedSyncRefusalsRemote.ts` and
 //! `seedSyncRefusalsCollaborator.ts` parity).
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
@@ -46,7 +44,7 @@ pub struct SeedSyncRefusalsRemoteInput<'a> {
     /// Container mutation context.
     pub mutation_ctx: ContainerMutationContext<'a>,
     /// Known container KEKs indexed by `containerKeyEpochId`.
-    pub known_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
 impl std::fmt::Debug for SeedSyncRefusalsRemoteInput<'_> {
@@ -300,7 +298,7 @@ pub fn seed_read_only_collaborator_refusal_share<S, H, K, C, R, M>(
     collab_root_projection: &Value,
     collab_signing_private_key: &[u8],
     collab_mutation_ctx: &ContainerMutationContext<'_>,
-    collab_known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collab_known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<SeedReadOnlyCollaboratorResult, SeedError>
 where
     S: StoragePort + ?Sized,

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::create_document;
@@ -19,7 +20,7 @@ fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
     let env_doc = create_document(b"redact-env-file").unwrap();
     initialize_document_kind(&env_doc, "env_file").unwrap();
     set_document_text(&env_doc, "ENV_RAW_BODY_SECRET_TOKEN").unwrap();
-    let mut env_fields = BTreeMap::new();
+    let mut env_fields = StringMap::new();
     env_fields.insert("fileName".to_owned(), Some(".env.staging".to_owned()));
     write_structured_fields(&env_doc, &env_fields).unwrap();
     let mut env_row = BTreeMap::new();
@@ -72,7 +73,7 @@ fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
 fn assert_passcode_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentRowAttribution) {
     let pass_doc = create_document(b"redact-passcode").unwrap();
     initialize_document_kind(&pass_doc, "passcode").unwrap();
-    let mut pass_fields = BTreeMap::new();
+    let mut pass_fields = StringMap::new();
     pass_fields.insert("title".to_owned(), Some("Vault Entry".to_owned()));
     pass_fields.insert(
         "password".to_owned(),
@@ -169,7 +170,7 @@ fn sync_secret_and_credential_types_redact_debug_output() {
     use crate::sync::crypto::{KemKeyPair, OpenedUserKeyringEntry};
     use crate::sync::crypto_dek::OpenedDocumentDekEntry;
     use crate::sync::crypto_kek::OpenedContainerKekEntry;
-    use crate::sync::device_chain::RecoveredUserKeyEpochs;
+    use crate::sync::device_chain::{EpochSecretMap, RecoveredUserKeyEpochs};
     use crate::sync::http::{LoginWsTicket, SessionContext};
 
     let kem = KemKeyPair {
@@ -191,7 +192,7 @@ fn sync_secret_and_credential_types_redact_debug_output() {
         content_key_commitment: "b".repeat(64),
         key_material: Zeroizing::new([0xbe_u8; 32]),
     };
-    let mut epochs = BTreeMap::new();
+    let mut epochs = EpochSecretMap::new();
     epochs.insert(1, Zeroizing::new([0xef_u8; 32]));
     let recovered = RecoveredUserKeyEpochs {
         head_key_epoch: 1,
@@ -251,12 +252,14 @@ fn sync_secret_and_credential_types_redact_debug_output() {
 fn sync_recovery_and_push_types_redact_debug_output() {
     use zeroize::Zeroizing;
 
-    let mut kek_epochs = BTreeMap::new();
+    use crate::sync::device_chain::EpochSecretMap;
+
+    let mut kek_epochs = EpochSecretMap::new();
     kek_epochs.insert(1, Zeroizing::new([0x5a_u8; 32]));
     let container_keks = crate::sync::projections_logs::RecoveredContainerKeks {
         by_epoch: kek_epochs,
     };
-    let mut dek_epochs = BTreeMap::new();
+    let mut dek_epochs = EpochSecretMap::new();
     dek_epochs.insert(1, Zeroizing::new([0x6b_u8; 32]));
     let doc_deks = crate::sync::projections_logs::RecoveredDocumentDeks {
         by_epoch: dek_epochs,
@@ -313,7 +316,7 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         MultipartPartUploadGrantWire, prepare_blob_encryption,
     };
     use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
-    use crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
+    use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyMap};
     use crate::sync::http::SessionContext;
     use tearleads_client::repos::attachments::PendingAttachmentRecord;
 
@@ -354,7 +357,7 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
             authorizing_container_path_refs: serde_json::json!([]),
             authorizing_container_manifest_hashes: Vec::new(),
             wrap_targets: Vec::new(),
-            container_public_keys_by_epoch_id: BTreeMap::new(),
+            container_public_keys_by_epoch_id: StringMap::new(),
         },
         signer,
         carried_document_sync: None,
@@ -370,9 +373,9 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         &[],
         false,
     );
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new([0x7f_u8; 32]));
-    let (mut rejected, pks, held) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
+    let (mut rejected, pks, held) = (BTreeSet::new(), WriterKeyMap::new(), StringMap::new());
     let hydrate_in = HydrateAttachmentsInput {
         local_id: "loc-1",
         document_id: "doc-1",

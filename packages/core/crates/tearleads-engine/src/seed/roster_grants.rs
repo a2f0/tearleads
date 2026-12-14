@@ -235,11 +235,12 @@ pub(super) fn build_next_org_authority_descriptor(
     }
     // Preserve every group head from the verified organization directory (even
     // custom groups omitted from `existing_custom_groups` or sharing a display name).
-    let mut heads_by_id: BTreeMap<String, PrincipalHeadRef> = current
-        .group_heads
-        .into_iter()
-        .map(|h| (h.principal_id.clone(), h))
-        .collect();
+    let mut heads_by_id = tearleads_core::canonical::collect_btree_map(
+        current
+            .group_heads
+            .into_iter()
+            .map(|h| (h.principal_id.clone(), h)),
+    );
     heads_by_id.insert(
         ctx.admin_group_head.principal_id.clone(),
         ctx.admin_group_head.clone(),
@@ -270,8 +271,8 @@ pub(super) fn extract_encapsulation_public_key(request_json: &Value) -> Result<S
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| {
-            SeedError::Sync(crate::sync::SyncError::Protocol(
-                "signed group policy missing non-empty state.encapsulationPublicKey".to_owned(),
+            SeedError::Sync(crate::sync::SyncError::protocol(
+                "signed group policy missing non-empty state.encapsulationPublicKey",
             ))
         })
 }
@@ -283,8 +284,8 @@ pub(super) fn extract_member_envelopes(
         .get("memberEnvelopes")
         .and_then(Value::as_array)
         .ok_or_else(|| {
-            SeedError::Sync(crate::sync::SyncError::Protocol(
-                "signed policy request missing memberEnvelopes array".to_owned(),
+            SeedError::Sync(crate::sync::SyncError::protocol(
+                "signed policy request missing memberEnvelopes array",
             ))
         })?;
     let mut out = Vec::with_capacity(items.len());
@@ -300,8 +301,8 @@ pub(super) fn extract_member_envelopes(
             })
         })()
         .ok_or_else(|| {
-            SeedError::Sync(crate::sync::SyncError::Protocol(
-                "signed policy request contains malformed memberEnvelope".to_owned(),
+            SeedError::Sync(crate::sync::SyncError::protocol(
+                "signed policy request contains malformed memberEnvelope",
             ))
         })?;
         out.push(env);
@@ -370,10 +371,10 @@ pub fn grant_folder_groups<S, H, K, C, R>(
     folder_id: &str,
     folder_projection: &mut Value,
     grants: &[SeedFolderGrant],
-    group_policies_by_name: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies_by_name: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     existing_grants: &[OrgContainerGrantRow],
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<usize, SeedError>
 where
     S: StoragePort + ?Sized,

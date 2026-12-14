@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -36,9 +35,9 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -47,7 +46,7 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(5_000);
 
@@ -142,7 +141,7 @@ fn build_three_level_children(
     crate::sync::mutations::ContainerCreatePlan,
 ) {
     let crypto = &PureRustBulkCrypto;
-    let empty_keks = BTreeMap::new();
+    let empty_keks = StringMap::new();
     let mid = build_child_container_create_plan(
         crypto,
         rng,
@@ -191,7 +190,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     mid_proj: &Value,
     leaf_proj: &Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     // Cap enforcement: MAX_ROTATION_CONTAINER_REKEYS + 1 -> ContainerCarriedRekeyLimit!
@@ -316,8 +315,8 @@ fn descendant_409_parser_and_share_target_mismatch_refused() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::new();
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -326,7 +325,7 @@ fn descendant_409_parser_and_share_target_mismatch_refused() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(15_000);
     let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
@@ -362,8 +361,8 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -372,7 +371,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(16_000);
     let root_v2 = build_container_rekey_plan(
@@ -493,7 +492,7 @@ fn assert_swapped_link_set_manifest_hash_refused(
     assert!(matches!(
         plan_stale_document_content_key_heal(
             &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author, ctx.caller_keys,
-            &BTreeMap::new(), ctx.signer_public_keys, ctx.group_policies, ctx.now_iso,
+            &StringMap::new(), ctx.signer_public_keys, ctx.group_policies, ctx.now_iso,
         ),
         Err(SyncError::Crypto(msg)) if msg.contains("linkSetManifestHash")
     ));

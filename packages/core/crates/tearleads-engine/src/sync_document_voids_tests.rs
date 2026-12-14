@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
@@ -10,6 +8,7 @@ use tearleads_client::repos::verdicts::{
     DocumentVoidStage, get_document_sync_progress, list_final_void_update_ids,
     list_recorded_import_voids,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -25,12 +24,14 @@ use crate::sync::crypto_records::{
     DocumentUpdateRecordMeta, compute_document_content_record_ciphertext_hash,
     encrypt_document_loro_update,
 };
+use crate::sync::device_chain::EpochSecretMap;
 use crate::sync::document_pull::{
-    ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page,
+    ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, document_authorization_key,
+    judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
-    DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -121,7 +122,7 @@ pub(crate) fn build_encrypted_wire_update(
 }
 
 pub(crate) fn make_single_dek(dek: [u8; 32]) -> RecoveredDocumentDeks {
-    let mut map = BTreeMap::new();
+    let mut map = EpochSecretMap::new();
     map.insert(1, Zeroizing::new(dek));
     RecoveredDocumentDeks { by_epoch: map }
 }
@@ -138,7 +139,7 @@ pub(crate) fn make_doc_auths(
     org_id: &str,
     writer_user_id: &str,
     access_level: &str,
-) -> BTreeMap<(String, String), DocumentWriteAuthorizationEvidence> {
+) -> StringMap<DocumentWriteAuthorizationEvidence> {
     let manifest_hash = "3".repeat(64);
     let target_hash = "5".repeat(64);
     let container_hash = "1".repeat(64);
@@ -156,17 +157,13 @@ pub(crate) fn make_doc_auths(
         })],
         false,
     );
-    let mut map = BTreeMap::new();
-    map.insert((manifest_hash, target_hash), ev);
+    let mut map = StringMap::new();
+    map.insert(document_authorization_key(&manifest_hash, &target_hash), ev);
     map
 }
 
-pub(crate) fn make_writer_keys(
-    user_id: &str,
-    device_id: &str,
-    pub_k: Vec<u8>,
-) -> BTreeMap<WriterKeyIdentity, Vec<u8>> {
-    let mut map = BTreeMap::new();
+pub(crate) fn make_writer_keys(user_id: &str, device_id: &str, pub_k: Vec<u8>) -> WriterKeyMap {
+    let mut map = WriterKeyMap::new();
     let fp = hex_lower(&sha256_bytes(&pub_k));
     map.insert(WriterKeyIdentity::new(user_id, device_id, &fp), pub_k);
     map
@@ -175,8 +172,8 @@ pub(crate) fn make_writer_keys(
 pub(crate) fn make_apply_input<'a>(
     local_id: &'a str,
     deks: &'a RecoveredDocumentDeks,
-    writer_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    doc_auths: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+    writer_keys: &'a WriterKeyMap,
+    doc_auths: &'a StringMap<DocumentWriteAuthorizationEvidence>,
     rebuild_budget_bytes: Option<usize>,
     now_iso: &'a str,
 ) -> ApplyPulledPageInput<'a> {

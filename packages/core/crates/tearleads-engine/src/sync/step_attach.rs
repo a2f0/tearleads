@@ -116,6 +116,18 @@ impl AttachmentSyncStepMachine {
                 self.document_id
             )));
         }
+        if let Some(proj) = deps
+            .exec
+            .get_verified_doc_projection(&self.document_id)
+            .cloned()
+        {
+            let sub = Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
+            self.phase = AttachPhase::HydrateInitialKeks {
+                doc_projection: proj,
+                sub,
+            };
+            return Ok(None);
+        }
         self.phase = AttachPhase::FetchInitialProjection(Box::new(
             FetchVerifiedProjectionStep::document(self.document_id.clone()),
         ));

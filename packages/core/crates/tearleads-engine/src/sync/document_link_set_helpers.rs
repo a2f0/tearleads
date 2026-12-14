@@ -2,10 +2,13 @@
 //! attachment blob rewraps, local ack persistence, and `document.placement`
 //! local-intent replay.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::attachments::{
+    list_attachment_blob_projections, list_pending_attachments,
+};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, replace_document_container_links, upsert_document,
@@ -33,14 +36,14 @@ pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, Sync
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::Protocol("container projection missing path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
     let mut refs = Vec::with_capacity(path.len());
     for bundle in path {
         let cid = bundle
             .get("state")
             .and_then(|s| s.get("containerId"))
             .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("path bundle missing containerId".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
         let mh = req_field(bundle, "manifestHash", "path bundle")?;
         refs.push(json!({ "containerId": cid, "manifestHash": mh }));
     }
@@ -55,9 +58,7 @@ pub(super) fn authorizing_path_refs_for_link_set(
     let paths = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
     let mut all_refs = Vec::new();
     let mut flat_hashes = BTreeSet::new();
     for auth in paths {
@@ -77,8 +78,8 @@ pub(super) fn authorizing_path_refs_for_link_set(
         all_refs.push(Value::Array(refs));
     }
     if all_refs.is_empty() {
-        return Err(SyncError::Protocol(
-            "document link-set authorizing paths are missing".to_owned(),
+        return Err(SyncError::protocol(
+            "document link-set authorizing paths are missing",
         ));
     }
     Ok((all_refs, flat_hashes.into_iter().collect()))
@@ -91,19 +92,15 @@ pub(super) fn target_wrap_from_container_projection(
         .get("path")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
-        .ok_or_else(|| {
-            SyncError::Protocol("container projection missing leaf bundle".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
     let leaf_kek = container_projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
-        .ok_or_else(|| {
-            SyncError::Protocol("container projection missing leaf containerKek".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
     let state = leaf_bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("container leaf bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
     let id = req_field(state, "containerId", "container leaf state")?.to_owned();
     let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
     let key_public_key =
@@ -114,10 +111,10 @@ pub(super) fn target_wrap_from_container_projection(
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .ok_or_else(|| {
-            SyncError::Protocol("container leaf kek missing positive containerKeyEpoch".to_owned())
+            SyncError::protocol("container leaf kek missing positive containerKeyEpoch")
         })?;
     let key_epoch = u32::try_from(key_epoch_u64)
-        .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
     Ok(VerifiedDocWrapTarget {
         id,
         manifest_hash,
@@ -127,23 +124,38 @@ pub(super) fn target_wrap_from_container_projection(
     })
 }
 
-pub(super) fn prepare_blob_rewraps<H, K, R>(
+pub(super) fn prepare_blob_rewraps<S, H, K, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     document_id: &str,
     next_targets: &[VerifiedDocWrapTarget],
-    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    force_list_attachments: bool,
 ) -> Result<Vec<Value>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    if !force_list_attachments
+        && let Some(row) = find_document_by_server_id(storage, "documents", document_id)?
+        && !row.snapshot_end_version.is_empty()
+        && list_attachment_blob_projections(storage, &row.local_id)?.is_empty()
+        && list_pending_attachments(storage, &row.local_id)?.is_empty()
+        && (row.local_id == document_id
+            || (list_attachment_blob_projections(storage, document_id)?.is_empty()
+                && list_pending_attachments(storage, document_id)?.is_empty()))
+    {
+        return Ok(Vec::new());
+    }
     let bindings = list_document_attachments(client, document_id)?;
     if bindings.is_empty() {
         return Ok(Vec::new());
     }
-    let mut by_blob: BTreeMap<String, (u32, Vec<Value>)> = BTreeMap::new();
+    let mut by_blob: tearleads_core::canonical::StringMap<(u32, Vec<Value>)> =
+        tearleads_core::canonical::StringMap::new();
     for binding in &bindings {
         let mut target_envelopes = Vec::with_capacity(next_targets.len());
         let mut missing_targets = Vec::new();
@@ -169,7 +181,7 @@ where
                 collected_keks,
             )?;
             let mut target_refs = Vec::with_capacity(missing_targets.len());
-            let mut pk_map = BTreeMap::new();
+            let mut pk_map = tearleads_core::canonical::StringMap::new();
             for t in missing_targets {
                 let pk_bytes = decode_canonical_base64(&t.key_public_key)
                     .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES)
@@ -179,7 +191,7 @@ where
                             t.id
                         ))
                     })?;
-                pk_map.insert(t.id.clone(), pk_bytes);
+                let _ = pk_map.insert(t.id.clone(), pk_bytes);
                 target_refs.push(BlobContentKeyTargetRef {
                     binding_id: binding.binding_id.clone(),
                     document_id: document_id.to_owned(),
@@ -199,18 +211,20 @@ where
             )?;
             target_envelopes.extend(wrapped);
         }
-        let entry = by_blob
-            .entry(binding.blob_id.clone())
-            .or_insert_with(|| (binding.content_key_epoch, Vec::new()));
-        if entry.0 != binding.content_key_epoch {
-            return Err(SyncError::Protocol(format!(
-                "attachment blob {} contentKeyEpoch changed during relink",
-                binding.blob_id
-            )));
+        if let Some(entry) =
+            by_blob.get_or_insert_with(&binding.blob_id, || (binding.content_key_epoch, Vec::new()))
+        {
+            if entry.0 != binding.content_key_epoch {
+                return Err(SyncError::Protocol(format!(
+                    "attachment blob {} contentKeyEpoch changed during relink",
+                    binding.blob_id
+                )));
+            }
+            entry.1.extend(target_envelopes);
         }
-        entry.1.extend(target_envelopes);
     }
     Ok(by_blob
+        .into_sorted_vec()
         .into_iter()
         .map(|(blob_id, (epoch, targets))| {
             json!({
@@ -320,16 +334,18 @@ where
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    let mut links: BTreeSet<String> = targets
-        .iter()
-        .filter(|t| t.operation == IntentLinkOperation::Link)
-        .map(|t| t.container_id.clone())
-        .collect();
-    let mut unlinks: BTreeSet<String> = targets
-        .iter()
-        .filter(|t| t.operation == IntentLinkOperation::Unlink)
-        .map(|t| t.container_id.clone())
-        .collect();
+    let mut links = tearleads_core::canonical::collect_btree_set(
+        targets
+            .iter()
+            .filter(|t| t.operation == IntentLinkOperation::Link)
+            .map(|t| t.container_id.clone()),
+    );
+    let mut unlinks = tearleads_core::canonical::collect_btree_set(
+        targets
+            .iter()
+            .filter(|t| t.operation == IntentLinkOperation::Unlink)
+            .map(|t| t.container_id.clone()),
+    );
     if links.is_empty() && unlinks.is_empty() {
         links.insert(intent.target_container_id.clone());
         if let Some(ref src) = intent.source_container_id

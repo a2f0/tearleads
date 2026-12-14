@@ -48,9 +48,9 @@ pub(super) fn parse_kek_keyring_wire(val: &Value) -> Result<ContainerKekKeyringW
     let version = u32::try_from(
         val.get("version")
             .and_then(Value::as_u64)
-            .ok_or_else(|| SyncError::Protocol("container keyring missing version".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("container keyring missing version"))?,
     )
-    .map_err(|_| SyncError::Protocol("container keyring version exceeds u32".to_owned()))?;
+    .map_err(|_| SyncError::protocol("container keyring version exceeds u32"))?;
     Ok(ContainerKekKeyringWire {
         version,
         sealing_suite: req_str(val, "sealingSuite", "container keyring")?.to_owned(),
@@ -73,7 +73,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
     let next_key_epoch = leaf
         .key_epoch
         .checked_add(1)
-        .ok_or_else(|| SyncError::Protocol("container key epoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container key epoch overflow"))?;
     let mut next_kek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *next_kek)?;
     let next_pair = derive_container_kek_wrapping_key_pair(leaf.container_id, &next_kek)?;
@@ -180,10 +180,10 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     manifest_hash: &str,
     next_kek: &[u8; 32],
     parent_target: Option<(&Value, &Value)>,
-    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     direct_grants: &[Value],
-    user_targets: &BTreeMap<String, UserEncryptionTarget>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<RotationRecipientWraps, SyncError> {
     let mut wraps = Vec::new();
     let mut user_recipient_keys = Vec::new();
@@ -271,7 +271,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
 pub(super) fn refresh_principal_heads(
     prev_state: &Value,
     direct_grants: &[Value],
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Vec<Value> {
     let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(prev_heads) = prev_state
@@ -297,7 +297,7 @@ pub(super) fn refresh_principal_heads(
 
 pub(super) fn refresh_user_device_heads(
     direct_grants: &[Value],
-    user_targets: &BTreeMap<String, UserEncryptionTarget>,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
 ) -> Result<Vec<Value>, SyncError> {
     let mut out = Vec::new();
     for grant in direct_grants {

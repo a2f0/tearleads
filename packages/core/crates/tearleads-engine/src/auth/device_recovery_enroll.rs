@@ -2,8 +2,6 @@
 //! 3-attempt optimistic concurrency retry loop, active local enrollment adoption,
 //! crash-safe pending key persistence, and optional revocation of other devices.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
@@ -80,8 +78,8 @@ where
             return Ok(state);
         }
     }
-    Err(SyncError::Protocol(
-        "seed-phrase recovery exceeded maximum conflict retry attempts".to_owned(),
+    Err(SyncError::protocol(
+        "seed-phrase recovery exceeded maximum conflict retry attempts",
     ))
 }
 
@@ -255,7 +253,7 @@ where
         std::slice::from_ref(&add_spec)
     };
     let remove_refs: Vec<&str> = remove_device_ids.iter().map(String::as_str).collect();
-    let empty_labels = BTreeMap::new();
+    let empty_labels = tearleads_core::canonical::StringMap::new();
     let authored = author_user_device_state(
         crypto,
         rng,
@@ -267,7 +265,7 @@ where
             add_devices: add_slice,
             remove_device_ids: &remove_refs,
             update_device_labels: &empty_labels,
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
             key_epoch_secrets: raw_secrets,
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_keys.signing_secret_key,
@@ -327,9 +325,9 @@ fn adopt_active_local_device(
         return Ok(None);
     }
     let version = u32::try_from(s.checkpoint.version)
-        .map_err(|_| SyncError::Protocol("checkpoint version out of u32 range".to_owned()))?;
+        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
     let key_epoch = u32::try_from(prior_secrets.len().max(1))
-        .map_err(|_| SyncError::Protocol("key epoch out of u32 range".to_owned()))?;
+        .map_err(|_| SyncError::protocol("key epoch out of u32 range"))?;
     Ok(Some(EnrolledRecoveryState {
         device_keys: decode_enrollment_keys(row)?,
         key_epoch_secrets: prior_secrets.to_vec(),

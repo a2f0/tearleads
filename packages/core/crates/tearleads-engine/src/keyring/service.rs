@@ -1,13 +1,12 @@
 //! [`LocalKeyring`], [`LocalKeyringSession`], and deterministic in-memory
 //! implementations of [`WrappingKeyPort`] and [`KeyringManifestStorePort`].
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, CreateManifestResult, KeyringManifestStorePort,
     LocalKeyringManifest, LocalKeyringScope, LocalSecretContext, PortError, RngPort,
     WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
@@ -280,7 +279,7 @@ where
 /// Process-local in-memory [`KeyringManifestStorePort`] for deterministic tests.
 #[derive(Debug, Default, Clone)]
 pub struct MemoryKeyringManifestStore {
-    manifests_by_scope_key: BTreeMap<String, LocalKeyringManifest>,
+    manifests_by_scope_key: StringMap<LocalKeyringManifest>,
 }
 
 impl MemoryKeyringManifestStore {
@@ -320,7 +319,7 @@ impl KeyringManifestStorePort for MemoryKeyringManifestStore {
 /// `createMemoryWrappingKeyKeystore` (`provider = "memory"`, `keyId = "memory:<hash>"`).
 pub struct MemoryWrappingKeyPort<B, R, C> {
     provider: String,
-    keys_by_id: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    keys_by_id: StringMap<Zeroizing<[u8; 32]>>,
     bulk_crypto: B,
     rng: R,
     clock: C,
@@ -347,7 +346,7 @@ impl<B, R, C> MemoryWrappingKeyPort<B, R, C> {
     pub fn with_provider(provider: impl Into<String>, bulk_crypto: B, rng: R, clock: C) -> Self {
         Self {
             provider: provider.into(),
-            keys_by_id: BTreeMap::new(),
+            keys_by_id: StringMap::new(),
             bulk_crypto,
             rng,
             clock,

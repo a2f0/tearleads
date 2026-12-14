@@ -58,11 +58,11 @@ pub(crate) fn parse_string_map(
 fn parse_nullable_string_map(
     raw: Option<&Value>,
     field: &str,
-) -> Result<BTreeMap<String, Option<String>>, (&'static str, String)> {
+) -> Result<tearleads_core::canonical::StringMap<Option<String>>, (&'static str, String)> {
     let Some(obj) = raw.and_then(Value::as_object) else {
         return Err(("invalid_params", format!("'{field}' must be an object")));
     };
-    let mut out = BTreeMap::new();
+    let mut out = tearleads_core::canonical::StringMap::new();
     for (k, v) in obj {
         let opt = match v {
             Value::Null => None,

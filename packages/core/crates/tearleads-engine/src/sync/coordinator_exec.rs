@@ -2,7 +2,7 @@
 //! destination verification for [`super::coordinator::SyncEngine`].
 
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
@@ -31,7 +31,6 @@ use super::projections::{
     query_container_writer_projections, verify_container_manifest_bundle,
 };
 use super::projections_wire::DecodedContainerProjectionItem;
-use super::realtime::RealtimeEffects;
 
 impl SyncEngine {
     /// Authenticates via ML-DSA-87 challenge-response and binds the session.
@@ -191,8 +190,8 @@ impl SyncEngine {
         };
         let summary = verify_container_manifest_bundle(deps.storage, &ctx)?;
         if summary.container_id != container_id {
-            return Err(SyncError::Crypto(
-                "verified restoration manifest containerId mismatch".to_owned(),
+            return Err(SyncError::crypto(
+                "verified restoration manifest containerId mismatch",
             ));
         }
         Ok(summary)
@@ -416,62 +415,6 @@ impl SyncEngine {
             }
         }
         Ok(true)
-    }
-
-    /// Handles one incoming realtime WebSocket frame and routes invalidation hints.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
-    pub fn on_ws_frame<S, H, W, B, C, K, R>(
-        &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
-        frame: &WebSocketFrame,
-    ) -> Result<RealtimeEffects, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        W: WebSocketPort + ?Sized,
-        B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
-        self.ensure_active()?;
-        let ready = self.is_tree_ready();
-        let storage = &mut *deps.storage;
-        let effects = self
-            .realtime_mut()
-            .on_ws_frame_with_nodes(deps.ws, frame, ready, || load_interest_nodes(storage))?;
-        self.apply_realtime_effects(storage, &effects)?;
-        Ok(effects)
-    }
-
-    pub(super) fn apply_realtime_effects<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        effects: &RealtimeEffects,
-    ) -> Result<(), SyncError> {
-        if effects.crawl_root_lane {
-            self.request_container_crawl(None);
-        }
-        if !effects.evict_writer_projection_container_ids.is_empty() {
-            // Coarse full-cache eviction is safe and avoids stale transitive citations.
-            let citations = self.held_citations_mut();
-            citations.bundles.clear();
-            citations.kek_levels.clear();
-        }
-        for cid in &effects.reconcile_container_ids {
-            self.request_container_crawl(Some(cid.clone()));
-            self.request_document_lane_crawl(cid.clone());
-        }
-        let app_kind = self.config().app_kind.clone();
-        for doc_id in &effects.sync_document_ids {
-            if let Some(doc) = find_document_by_server_id(storage, &app_kind, doc_id)? {
-                self.request_document_sync(doc.local_id, doc_id.clone());
-            }
-        }
-        self.record_purge_hints(&effects.purge_hint_document_ids);
-        Ok(())
     }
 
     pub(super) fn pause_gate_fast_path(&self) -> Option<bool> {

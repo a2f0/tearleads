@@ -1,7 +1,5 @@
 //! Local SQLite sync-refusal and recovery fixture seeder (`seedSyncRefusalsLocal.ts` parity).
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{ClockPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
@@ -164,8 +162,8 @@ fn seed_outbound_refusals<S: StoragePort + ?Sized>(
     organization_id: &str,
     key: &[u8],
     ts: &str,
-) -> Result<BTreeMap<&'static str, String>, SeedError> {
-    let mut outbound_ids = BTreeMap::new();
+) -> Result<tearleads_core::canonical::StringMap<String>, SeedError> {
+    let mut outbound_ids = tearleads_core::canonical::StringMap::new();
     for spec in OUTBOUND_DOCUMENT_REFUSALS {
         let local_id = create_offline_loro_note(
             storage,
@@ -186,7 +184,7 @@ fn seed_outbound_refusals<S: StoragePort + ?Sized>(
             key,
             ts,
         )?;
-        outbound_ids.insert(spec.code, local_id);
+        let _ = outbound_ids.insert(spec.code.to_owned(), local_id);
     }
     Ok(outbound_ids)
 }
@@ -196,8 +194,8 @@ fn seed_refused_document_moves<S: StoragePort + ?Sized>(
     input: &SeedSyncRefusalsLocalInput<'_>,
     key: &[u8],
     ts: &str,
-) -> Result<BTreeMap<&'static str, String>, SeedError> {
-    let mut move_ids = BTreeMap::new();
+) -> Result<tearleads_core::canonical::StringMap<String>, SeedError> {
+    let mut move_ids = tearleads_core::canonical::StringMap::new();
     for spec in REFUSED_DOCUMENT_MOVES {
         let remote_doc_id = derive_seed_uuid(
             key,
@@ -250,7 +248,7 @@ fn seed_refused_document_moves<S: StoragePort + ?Sized>(
                 updated_at: ts.to_owned(),
             },
         )?;
-        move_ids.insert(spec.failure_code, local_id);
+        let _ = move_ids.insert(spec.failure_code.to_owned(), local_id);
     }
     Ok(move_ids)
 }

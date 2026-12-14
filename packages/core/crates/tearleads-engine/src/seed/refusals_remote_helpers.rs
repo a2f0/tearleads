@@ -1,7 +1,5 @@
 //! Idempotent container/note/grant helpers for remote sync-refusal seeding.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{get_container, list_child_containers};
@@ -123,7 +121,7 @@ pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
     desired_name: &str,
     allow_moved_on_409: bool,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -238,7 +236,7 @@ pub(super) fn ensure_remote_refusal_note<S, H, K, C, R>(
     root_id: &str,
     signing_private_key: &[u8],
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     ts: &str,
 ) -> Result<String, SeedError>
 where

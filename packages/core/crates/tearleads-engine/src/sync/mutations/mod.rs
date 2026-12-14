@@ -14,13 +14,15 @@ pub mod author;
 pub mod carried_rekeys;
 /// `container.create` local-intent replay with `#3950` adoption and `#3946` slot holds.
 pub mod create_adoption;
+mod create_adoption_verify;
 /// Remote and local container deletion, subtree purge, and Trash emptying.
 pub mod delete_container;
 mod delete_container_local;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;
-mod plan_helpers;
+mod plan_create_assemble;
+pub(crate) mod plan_helpers;
 mod plan_kek_rotate;
 mod plan_metadata_doc;
 mod plan_move_recite;
@@ -36,6 +38,7 @@ mod projection_verify_doc_chain;
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
 pub mod workflows;
+mod workflows_create;
 /// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
 pub mod workflows_move_recite;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
@@ -72,7 +75,7 @@ pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
     is_trash_container, purge_container_tree_local, purge_container_tree_remote,
-    purge_requires_remote_sync,
+    purge_local_document_rows, purge_requires_remote_sync,
 };
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
@@ -87,12 +90,14 @@ pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
 #[cfg(test)]
 pub(crate) use self::plan_move_recite::build_container_move_plan;
 pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
-pub(crate) use self::plan_rekey::build_container_rekey_plan;
 pub use self::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
+    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
+    speculative_projection_from_rotation_plan,
 };
-pub(crate) use self::plan_share::build_container_share_plan;
-pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
+pub use self::plan_revoke::build_container_revoke_plan;
+pub use self::plan_share::{
+    ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
+};
 pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 pub use self::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
@@ -113,7 +118,7 @@ pub use self::workflows::{
 };
 pub use self::workflows_move_recite::{
     MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    replay_move_container,
+    recite_held_pinned_descendants, replay_move_container,
 };
 pub use self::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection,

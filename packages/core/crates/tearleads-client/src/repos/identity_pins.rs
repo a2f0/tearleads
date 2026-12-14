@@ -342,8 +342,8 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
     candidate: &UserDeviceChainCheckpoint,
 ) -> Result<UserDeviceChainCheckpoint, RepoError> {
     if candidate.version < 1 {
-        return Err(RepoError::InvalidInput(
-            "user device chain checkpoint version must be >= 1".to_owned(),
+        return Err(RepoError::invalid_input(
+            "user device chain checkpoint version must be >= 1",
         ));
     }
     let scope = format!(

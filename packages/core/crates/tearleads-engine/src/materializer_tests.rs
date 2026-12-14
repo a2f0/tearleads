@@ -7,6 +7,7 @@ use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::create_document;
@@ -25,7 +26,7 @@ use crate::projectors::{
 };
 use crate::test_support::TempTestDir;
 
-fn fields_from(pairs: &[(&str, &str)]) -> BTreeMap<String, RawFieldValue> {
+fn fields_from(pairs: &[(&str, &str)]) -> StringMap<RawFieldValue> {
     pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), RawFieldValue::String((*v).to_owned())))
@@ -35,7 +36,7 @@ fn fields_from(pairs: &[(&str, &str)]) -> BTreeMap<String, RawFieldValue> {
 #[test]
 fn all_26_registered_document_kinds_project_titles_and_fallbacks() {
     assert_eq!(ALL_REGISTERED_DOCUMENT_KINDS.len(), 26);
-    let empty = BTreeMap::new();
+    let empty = StringMap::new();
     for &kind in ALL_REGISTERED_DOCUMENT_KINDS {
         let state = project_document_state(kind, "", &empty, &[]);
         assert_eq!(state.document_kind, kind);
@@ -134,7 +135,7 @@ fn all_26_registered_document_kinds_project_titles_and_fallbacks() {
 fn seed_contact_doc() -> loro::LoroDoc {
     let doc = create_document(b"mat-contact").unwrap();
     initialize_document_kind(&doc, "contact").unwrap();
-    let mut patch = BTreeMap::new();
+    let mut patch = StringMap::new();
     patch.insert("firstName".to_owned(), Some("Grace".to_owned()));
     patch.insert("lastName".to_owned(), Some("Hopper".to_owned()));
     patch.insert("birthday".to_owned(), Some("1906-12-09".to_owned()));
@@ -163,7 +164,7 @@ fn seed_contact_doc() -> loro::LoroDoc {
 fn seed_calendar_doc() -> loro::LoroDoc {
     let doc = create_document(b"mat-calendar").unwrap();
     initialize_document_kind(&doc, "calendar").unwrap();
-    let mut patch = BTreeMap::new();
+    let mut patch = StringMap::new();
     patch.insert("calendarName".to_owned(), Some("Eng Releases".to_owned()));
     patch.insert("color".to_owned(), Some("teal".to_owned()));
     patch.insert("timeZone".to_owned(), Some("America/New_York".to_owned()));
@@ -416,7 +417,7 @@ fn materializer_rolls_back_all_projection_tables_atomically_on_mid_write_failure
     // and inject a storage failure on the final `contact_projection` upsert.
     let ada_doc = create_document(b"mat-ada-rollback").unwrap();
     initialize_document_kind(&ada_doc, "contact").unwrap();
-    let mut patch = BTreeMap::new();
+    let mut patch = StringMap::new();
     patch.insert("firstName".to_owned(), Some("Ada".to_owned()));
     patch.insert("lastName".to_owned(), Some("Lovelace".to_owned()));
     patch.insert("birthday".to_owned(), Some("1815-12-10".to_owned()));

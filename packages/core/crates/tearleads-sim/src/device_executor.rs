@@ -50,7 +50,7 @@ pub struct SimLaneExecutor {
     /// Removed slots tracked for detach reconciliation (`doc_id -> (slot_id -> state)`).
     pub removed_slot_states: BTreeMap<String, BTreeMap<String, RemovedSlotDetachState>>,
     /// Rejected served attachment bindings (`AttachmentContentIdentity.tla`).
-    pub rejected_served_bindings: BTreeSet<(String, String, String)>,
+    pub rejected_served_bindings: BTreeSet<String>,
     /// Counter of document sync passes completed.
     pub document_syncs_run: u64,
     /// Counter of attachment sync passes completed.
@@ -192,8 +192,14 @@ where
         let Some(doc_auth) = self.trust.doc_authorization_evidence(document_id) else {
             return Err(SyncError::Crypto("missing doc auth evidence".to_owned()));
         };
-        let mut auths = BTreeMap::new();
-        auths.insert((manifest_hash.clone(), target_hash.clone()), doc_auth);
+        let mut auths = tearleads_core::canonical::StringMap::new();
+        auths.insert(
+            tearleads_engine::sync::document_pull::document_authorization_key(
+                &manifest_hash,
+                &target_hash,
+            ),
+            doc_auth,
+        );
 
         let recon_vv = reconstruct_document_from_storage(storage, app_kind, local_id, self.peer_id)
             .map(|r| encode_version_vector(&r.doc))
@@ -344,11 +350,11 @@ where
 
         if let Some(slots) = self.attachment_intents.get(document_id) {
             let projections = list_attachment_blob_projections(storage, local_id)?;
-            let held: BTreeMap<String, (String, Option<String>)> = projections
+            let held: tearleads_core::canonical::StringMap<(String, Option<String>)> = projections
                 .into_iter()
                 .map(|p| (p.slot_id, (p.storage_key, p.blob_id)))
                 .collect();
-            let mut keks = BTreeMap::new();
+            let mut keks = tearleads_core::canonical::StringMap::new();
             keks.insert(
                 self.trust.container_key_epoch_id.clone(),
                 self.trust.container_kek.clone(),

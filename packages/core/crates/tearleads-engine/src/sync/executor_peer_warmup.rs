@@ -253,18 +253,35 @@ impl PeerChainWarmupStep {
     }
 }
 
+/// Pre-registers root ML-DSA-87 signing keys for any candidate `user_id`
+/// already pinned in `trusted_user_identity_pins`, avoiding an unnecessary
+/// `GET /auth/device-states/{userId}` round trip when cited signatures were
+/// authored by the user's root key rather than an enrolled device.
+pub(super) fn warm_pinned_root_signers_from_storage<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    candidates: &[String],
+) -> Result<(), SyncError> {
+    for uid in candidates {
+        if let Some(pin) = get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, uid)?
+            && let Ok((root_sig, _)) = decode_pin_public_keys(&pin)
+        {
+            let _ = register_root_signer_keys(deps.exec, uid, &root_sig);
+        }
+    }
+    Ok(())
+}
+
 fn decode_pin_public_keys(pin: &TrustedUserIdentityPin) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
-    let signing_pk = decode_canonical_base64(&pin.signing_public_key).ok_or_else(|| {
-        SyncError::Crypto("pinned signing_public_key is not canonical base64".to_owned())
-    })?;
+    let signing_pk = decode_canonical_base64(&pin.signing_public_key)
+        .ok_or_else(|| SyncError::crypto("pinned signing_public_key is not canonical base64"))?;
     let recovery_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
-        SyncError::Crypto("pinned encapsulation_public_key is not canonical base64".to_owned())
+        SyncError::crypto("pinned encapsulation_public_key is not canonical base64")
     })?;
     if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES
         || recovery_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES
     {
-        return Err(SyncError::Crypto(
-            "pinned user identity keys have invalid lengths".to_owned(),
+        return Err(SyncError::crypto(
+            "pinned user identity keys have invalid lengths",
         ));
     }
     Ok((signing_pk, recovery_pk))

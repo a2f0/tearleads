@@ -1,7 +1,7 @@
 //! Verified attachment blob hydration (`hydrate.ts` parity, enforcing
 //! `AttachmentContentIdentity.tla` and `AttachmentKeyReachability.tla`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::blobs::BlobStorePort;
 
-use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use super::super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::super::http::SyncHttpClient;
 use super::super::{SyncError, hex_lower};
 use super::envelope::decrypt_blob_v2_bytes;
@@ -64,15 +64,15 @@ pub struct HydrateAttachmentsInput<'a> {
     /// Attachment slots currently referenced by the document's Loro content.
     pub slots: &'a [DocumentAttachmentSlotIntent],
     /// Local storage keys already held by slot (`slot_id -> (storage_key, Option<blob_id>)`).
-    pub held_slots: &'a BTreeMap<String, (String, Option<String>)>,
+    pub held_slots: &'a tearleads_core::canonical::StringMap<(String, Option<String>)>,
     /// Verified document write authorization evidence (containers + link-set manifest).
     pub document_authorization: &'a DocumentWriteAuthorizationEvidence,
     /// Trusted ML-DSA-87 public keys for verifying binding events & write headers.
-    pub signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    pub signer_public_keys: &'a super::super::WriterKeyMap,
     /// Unwrapped container KEKs keyed by `containerKeyEpochId`.
-    pub container_keks_by_epoch_id: &'a BTreeMap<String, Zeroizing<[u8; 32]>>,
-    /// Set of `(slot_id, binding_id, content_sha256)` previously rejected to protect a held copy.
-    pub rejected_served_bindings: &'a mut BTreeSet<(String, String, String)>,
+    pub container_keks_by_epoch_id: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    /// Set of rejected `"{slot_id}\0{binding_id}\0{content_sha256}"` keys protecting a held copy.
+    pub rejected_served_bindings: &'a mut BTreeSet<String>,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
 }
@@ -179,18 +179,18 @@ where
         .and_then(Value::as_str)
         != Some(actual_ct_sha.as_str())
     {
-        return Err(SyncError::Crypto(
-            "attachment writeHeader ciphertextHash does not match downloaded blob".to_owned(),
+        return Err(SyncError::crypto(
+            "attachment writeHeader ciphertextHash does not match downloaded blob",
         ));
     }
     let plaintext = decrypt_verified_binding_bytes(crypto, binding, input, &encrypted_bytes)?;
     let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
     let intent_mismatch = content_sha256 != slot.content_sha256;
     if intent_mismatch && input.held_slots.contains_key(&slot.slot_id) {
-        input.rejected_served_bindings.insert((
-            slot.slot_id.clone(),
-            binding.binding_id.clone(),
-            slot.content_sha256.clone(),
+        input.rejected_served_bindings.insert(rejected_binding_key(
+            &slot.slot_id,
+            &binding.binding_id,
+            &slot.content_sha256,
         ));
         return Ok(None);
     }
@@ -269,7 +269,7 @@ pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
         .content_key_bundle
         .get("targets")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Crypto("contentKeyBundle missing targets".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("contentKeyBundle missing targets"))?;
     let blob_dek = unwrap_blob_content_key_from_targets(
         &binding.blob_id,
         binding.content_key_epoch,
@@ -288,19 +288,27 @@ pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
     )
 }
 
+pub(crate) fn rejected_binding_key(
+    slot_id: &str,
+    binding_id: &str,
+    content_sha256: &str,
+) -> String {
+    format!("{slot_id}\0{binding_id}\0{content_sha256}")
+}
+
 pub(crate) fn should_hydrate_slot(
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
-    held_slots: &BTreeMap<String, (String, Option<String>)>,
-    rejected: &BTreeSet<(String, String, String)>,
+    held_slots: &tearleads_core::canonical::StringMap<(String, Option<String>)>,
+    rejected: &BTreeSet<String>,
 ) -> bool {
     let Some((_, held_blob_id)) = held_slots.get(&slot.slot_id) else {
         return true;
     };
-    if rejected.contains(&(
-        slot.slot_id.clone(),
-        binding.binding_id.clone(),
-        slot.content_sha256.clone(),
+    if rejected.contains(&rejected_binding_key(
+        &slot.slot_id,
+        &binding.binding_id,
+        &slot.content_sha256,
     )) {
         return false;
     }

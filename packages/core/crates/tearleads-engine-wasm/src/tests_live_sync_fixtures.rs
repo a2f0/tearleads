@@ -225,7 +225,7 @@ fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projectio
     else {
         panic!("unexpected fixture batch item: {:?}", batch.results[0]);
     };
-    let mut signers = std::collections::BTreeMap::new();
+    let mut signers = tearleads_engine::sync::WriterKeyMap::new();
     signers.insert(
         WriterKeyIdentity::new(
             &actor.author.signer_user_id,
@@ -234,8 +234,12 @@ fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projectio
         ),
         actor.author.signer_public_key.clone(),
     );
-    verify_document_writer_projection(decoded_proj, &signers, &std::collections::BTreeMap::new())
-        .expect("fixture verify_document_writer_projection must succeed");
+    verify_document_writer_projection(
+        decoded_proj,
+        &signers,
+        &tearleads_core::canonical::StringMap::new(),
+    )
+    .expect("fixture verify_document_writer_projection must succeed");
 }
 
 struct DocProjectionParts {

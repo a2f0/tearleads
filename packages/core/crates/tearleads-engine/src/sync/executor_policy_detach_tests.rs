@@ -5,15 +5,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_client::subsystems::documents::RemovedSlotSightingWrite;
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{
@@ -25,6 +23,7 @@ use zeroize::Zeroizing;
 
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::device_chain::SyncedUserDeviceChain;
+use super::document_pull::document_authorization_key;
 use super::document_sync_types::DocumentSyncUpdateWire;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_attach_detach::persist_detach_sighting_writes;
@@ -300,12 +299,12 @@ fn historical_authorization_builder_refills_targets_from_content_key_bundles() {
         &doc_proj,
         &[hist_bundle],
         &[update],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap();
-    let hist_key = (hist_doc_mh, expected_target_hash);
+    let hist_key = document_authorization_key(&hist_doc_mh, &expected_target_hash);
     assert!(map.contains_key(&hist_key));
-    assert!(map[&hist_key].historical);
+    assert!(map.get(&hist_key).unwrap().historical);
 }
 
 #[test]

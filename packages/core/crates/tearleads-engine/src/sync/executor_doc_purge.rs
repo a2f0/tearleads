@@ -12,6 +12,7 @@ use crate::crdt::encode_version_vector;
 
 use super::SyncError;
 use super::document_pull::read_sendable_processed_cursor;
+use super::document_stale_heal::is_content_key_bundle_stale;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{req_field, verified_link_set_manifest_hash};
 use super::document_sync_types::WriterKeyIdentity;
@@ -52,6 +53,51 @@ pub(super) fn record_sync_failure<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Resolves `(expected_link_set_manifest_hash, expected_target_hash)` for a
+/// read-only pull against `doc_projection`. When the projection's
+/// `contentKeyBundle` is stale relative to `documentKekTargets` (e.g. a linked
+/// container rotated its KEK after the document's last write), the API permits
+/// read-only pulls bound to the latest stored bundle's verified
+/// `(linkSetManifestHash, targetHash)` pair so readers are not bricked behind
+/// key-wrapping staleness.
+pub(super) fn pull_frontier_expectations(
+    doc_projection: &Value,
+) -> Result<(String, String), SyncError> {
+    if is_content_key_bundle_stale(doc_projection)? {
+        let bundle = doc_projection
+            .get("contentKeyBundle")
+            .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+        let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+        let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
+        let head_mh = doc_projection
+            .get("documentManifest")
+            .and_then(|m| m.get("manifestHash"))
+            .and_then(Value::as_str);
+        let in_history = doc_projection
+            .get("documentManifestHistory")
+            .and_then(Value::as_array)
+            .is_some_and(|history| {
+                history.iter().any(|entry| {
+                    entry.get("manifestHash").and_then(Value::as_str) == Some(bundle_ls)
+                })
+            });
+        if head_mh != Some(bundle_ls) && !in_history {
+            return Err(SyncError::Crypto(
+                "stale contentKeyBundle linkSetManifestHash missing from verified document manifest history"
+                    .to_owned(),
+            ));
+        }
+        return Ok((bundle_ls.to_owned(), bundle_th.to_owned()));
+    }
+    let kek_targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
+    let expected_ls = verified_link_set_manifest_hash(doc_projection, kek_targets)?.to_owned();
+    let expected_th =
+        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?.to_owned();
+    Ok((expected_ls, expected_th))
+}
+
 /// Builds the current [`DocumentPullFrontier`] and optional sendable cursor.
 pub(super) fn build_current_frontier<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -71,12 +117,7 @@ pub(super) fn build_current_frontier<S: StoragePort + ?Sized>(
         Some(vv) => read_sendable_processed_cursor(storage, app_kind, local_id, document_id, vv)?,
         None => None,
     };
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
-    })?;
-    let expected_ls = verified_link_set_manifest_hash(doc_projection, kek_targets)?.to_owned();
-    let expected_th =
-        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?.to_owned();
+    let (expected_ls, expected_th) = pull_frontier_expectations(doc_projection)?;
     let content_key_epoch = read_bundle_epoch(doc_projection)?;
     let min_lsn = get_document(storage, app_kind, local_id)?.and_then(|d| d.last_commit_lsn);
     Ok((
@@ -103,11 +144,9 @@ pub(super) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .ok_or_else(|| {
-            SyncError::Protocol(
-                "doc projection contentKeyBundle missing contentKeyEpoch".to_owned(),
-            )
+            SyncError::protocol("doc projection contentKeyBundle missing contentKeyEpoch")
         })?;
-    u32::try_from(ep_u64).map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))
+    u32::try_from(ep_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))
 }
 
 /// Persists updated verified `access_epoch`, `access_state_hash`, and container links.
@@ -181,7 +220,7 @@ where
         extract_purge_plan_inputs(&doc_projection)?;
     let ctr_mh = auth_hashes
         .last()
-        .ok_or_else(|| SyncError::Protocol("empty authorizing path for purge".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("empty authorizing path for purge"))?;
     let body = json!({
         "authorizingContainerManifestHashes": auth_hashes,
         "containerId": cid,
@@ -234,7 +273,7 @@ fn extract_purge_plan_inputs(
     let org_id = extract_doc_org_id(doc_projection)?;
     let doc_manifest = doc_projection
         .get("documentManifest")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing documentManifest".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
     let doc_mh = req_field(doc_manifest, "manifestHash", "documentManifest")?.to_owned();
     let linked = doc_manifest
         .get("state")
@@ -242,12 +281,12 @@ fn extract_purge_plan_inputs(
         .and_then(Value::as_array)
         .filter(|a| a.len() == 1)
         .ok_or_else(|| {
-            SyncError::Protocol("document purge requires exactly one linked container".to_owned())
+            SyncError::protocol("document purge requires exactly one linked container")
         })?;
     let cid = linked
         .first()
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol("invalid linked container id".to_owned()))?
+        .ok_or_else(|| SyncError::protocol("invalid linked container id"))?
         .to_owned();
     let matched_entry = doc_projection
         .get("authorizingContainerPaths")
@@ -263,22 +302,18 @@ fn extract_purge_plan_inputs(
                     == Some(cid.as_str())
             })
         })
-        .ok_or_else(|| {
-            SyncError::Protocol("document purge authorizing path unavailable".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("document purge authorizing path unavailable"))?;
     let auth_path_arr = matched_entry
         .get("path")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("document purge authorizing path unavailable".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("document purge authorizing path unavailable"))?;
     let mut auth_hashes = Vec::with_capacity(auth_path_arr.len());
     let mut path_refs = Vec::with_capacity(auth_path_arr.len());
     for node in auth_path_arr {
         let mh = req_field(node, "manifestHash", "purge auth path bundle")?;
         let node_cid = req_field(
             node.get("state")
-                .ok_or_else(|| SyncError::Protocol("node missing state".to_owned()))?,
+                .ok_or_else(|| SyncError::protocol("node missing state"))?,
             "containerId",
             "purge auth path state",
         )?;
@@ -311,7 +346,7 @@ where
     let raw_event = proof
         .get("purgeEvent")
         .and_then(|p| p.get("event"))
-        .ok_or_else(|| SyncError::Protocol("purge proof missing purgeEvent.event".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
     let uid = req_field(raw_event, "signerUserId", "purge event")?;
     let did = req_field(raw_event, "signerDeviceId", "purge event")?;
     let fp = req_field(raw_event, "signerKeyFingerprint", "purge event")?;

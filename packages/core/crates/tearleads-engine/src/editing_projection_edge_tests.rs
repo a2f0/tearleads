@@ -2,8 +2,6 @@
 //! `LocalProjectionCoordinator` stale-link pruning, and `list_recovery_folders`
 //! organization scoping.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
@@ -13,6 +11,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_history_updates, save_history_checkpoint_cas,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
@@ -284,7 +283,7 @@ fn apply_reconciled_prunes_stale_links_when_documents_drop_out_of_delta() {
             summary("l-a", "srv-a", "c-1"),
             summary("l-shared", "srv-shared", "c-1"),
         ],
-        linked_container_ids_by_document_id: BTreeMap::from([
+        linked_container_ids_by_document_id: StringMap::from([
             ("srv-a".to_owned(), vec!["c-1".to_owned()]),
             (
                 "srv-shared".to_owned(),
@@ -296,7 +295,7 @@ fn apply_reconciled_prunes_stale_links_when_documents_drop_out_of_delta() {
     assert!(coord.apply_reconciled(ContainerProjectionDelta {
         container_id: "c-2".to_owned(),
         document_summaries: vec![summary("l-shared", "srv-shared", "c-2")],
-        linked_container_ids_by_document_id: BTreeMap::from([(
+        linked_container_ids_by_document_id: StringMap::from([(
             "srv-shared".to_owned(),
             vec!["c-1".to_owned(), "c-2".to_owned()],
         )]),
@@ -308,7 +307,7 @@ fn apply_reconciled_prunes_stale_links_when_documents_drop_out_of_delta() {
     assert!(coord.apply_reconciled(ContainerProjectionDelta {
         container_id: "c-1".to_owned(),
         document_summaries: Vec::new(),
-        linked_container_ids_by_document_id: BTreeMap::new(),
+        linked_container_ids_by_document_id: StringMap::new(),
         captured_revision: rev,
     }));
     let snap = coord.snapshot();

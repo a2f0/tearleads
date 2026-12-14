@@ -40,7 +40,7 @@ where
     pub(super) held: &'a mut HeldProjectionCitations,
     pub(super) mutation_ctx: &'a ContainerMutationContext<'m>,
     pub(super) container_projections: &'a mut BTreeMap<String, Value>,
-    pub(super) known_keks: &'a mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub(super) known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
 struct PlannedRematMutation {
@@ -130,10 +130,10 @@ where
 }
 
 fn merge_group_policies(
-    base: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    base: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     ctx: &RosterProvisioningContext<'_>,
     next_policy_ref: &GroupPrincipalPolicyRef,
-) -> BTreeMap<String, GroupPrincipalPolicyRef> {
+) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
     let mut merged = base.clone();
     let _ = merged.insert(
         ctx.member_group_policy.head.principal_id.clone(),
@@ -157,7 +157,7 @@ fn plan_rematerialization_batch<S, H, K, C, R>(
     prev_key_epoch: u64,
     next_policy_ref: &GroupPrincipalPolicyRef,
     grants: &[PrincipalGrantEntry],
-    merged_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    merged_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(Vec<PlannedRematMutation>, Vec<Value>), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -197,7 +197,9 @@ where
             proj,
         ));
     }
-    targets.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
+        a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+    });
 
     let mut temp_keks = remat.known_keks.clone();
     let mut authored_paths: Vec<Value> = Vec::with_capacity(targets.len());
@@ -268,17 +270,17 @@ fn speculative_share_projection(
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
-        .ok_or_else(|| SyncError::Protocol("projection missing leaf containerKek".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection missing leaf containerKek"))?;
     let ep_u64 = prev_kek
         .get("containerKeyEpoch")
         .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol("leaf KEK missing containerKeyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpoch"))?;
     let key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::Protocol("leaf containerKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("leaf containerKeyEpoch exceeds u32"))?;
     let key_epoch_id = prev_kek
         .get("containerKeyEpochId")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol("leaf KEK missing containerKeyEpochId".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpochId"))?;
     let mut spec = speculative_projection_from_rotation_plan(
         previous_projection,
         head,
@@ -302,7 +304,7 @@ fn acknowledge_rematerialized_mutations<S, H, K>(
     remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
     response: &Value,
     planned: &[PlannedRematMutation],
-    merged_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    merged_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,

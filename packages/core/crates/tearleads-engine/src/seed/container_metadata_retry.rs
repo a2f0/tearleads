@@ -1,7 +1,5 @@
 //! Idempotent container metadata retry and local `containers` upsert helpers.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
@@ -48,7 +46,7 @@ pub(super) fn ensure_container_metadata_committed<S, H, K, C, R>(
     display_name: &str,
     icon: Option<&str>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -162,7 +160,7 @@ fn flush_queued_container_metadata<S, H, K, C, R>(
     display_name: &str,
     icon: Option<&str>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -232,7 +230,7 @@ fn push_and_require_settled<S, H, K, C, R>(
     doc_projection: Value,
     local_vv: Option<String>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<bool, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -265,7 +263,8 @@ where
             ..
         } if settled_count >= 1 => Ok(!response.updates.is_empty()),
         other => Err(SeedError::Sync(SyncError::Protocol(format!(
-            "failed to retry container metadata display name for {container_id}: {other:?}"
+            "failed to retry container metadata display name for {container_id}: {}",
+            other.kind_name()
         )))),
     }
 }
@@ -282,24 +281,20 @@ fn build_frontier_from_doc_projection(
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
             .ok_or_else(|| {
-                SeedError::Sync(SyncError::Protocol(
-                    "doc projection missing positive contentKeyEpoch".to_owned(),
+                SeedError::Sync(SyncError::protocol(
+                    "doc projection missing positive contentKeyEpoch",
                 ))
             })?,
     )
-    .map_err(|_| {
-        SeedError::Sync(SyncError::Protocol(
-            "contentKeyEpoch exceeds u32".to_owned(),
-        ))
-    })?;
+    .map_err(|_| SeedError::Sync(SyncError::protocol("contentKeyEpoch exceeds u32")))?;
     let manifest_hash = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("manifestHash"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "doc projection missing documentManifest.manifestHash".to_owned(),
+            SeedError::Sync(SyncError::protocol(
+                "doc projection missing documentManifest.manifestHash",
             ))
         })?
         .to_owned();
@@ -309,8 +304,8 @@ fn build_frontier_from_doc_projection(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "doc projection missing documentKekTargets.documentKeyTargetHash".to_owned(),
+            SeedError::Sync(SyncError::protocol(
+                "doc projection missing documentKekTargets.documentKeyTargetHash",
             ))
         })?
         .to_owned();
@@ -335,7 +330,7 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     display_name: &str,
     icon: Option<&str>,
     actor_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SeedError> {
     if let Some(mut ctr) = get_container(storage, container_id)? {
@@ -400,7 +395,7 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
 pub(super) fn derive_effective_access_level(
     writer_projection: &Value,
     actor_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> String {
     let mut best_rank = 0_u8;
     if let Some(path) = writer_projection.get("path").and_then(Value::as_array) {

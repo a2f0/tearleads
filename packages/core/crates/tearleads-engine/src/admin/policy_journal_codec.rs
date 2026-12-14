@@ -69,8 +69,8 @@ pub fn seal_principal_mutation<R: RngPort + ?Sized>(
     let serialized_request = canonicalize_json(&raw)
         .map_err(|e| SyncError::Protocol(format!("failed to canonicalize mutation JSON: {e}")))?;
     if hex_lower(&sha256_bytes(signing_public_key)) != scope.signing_fingerprint {
-        return Err(SyncError::Crypto(
-            "principal mutation journal signing key differs from scope".to_owned(),
+        return Err(SyncError::crypto(
+            "principal mutation journal signing key differs from scope",
         ));
     }
     let bytes = signed_journal_bytes(scope, &serialized_request)?;
@@ -161,8 +161,8 @@ pub fn assert_authored_principal_operation_receipt(
                 }
                 (None, None) => {}
                 _ => {
-                    return Err(SyncError::Protocol(
-                        "principal mutation receipt memberPolicy presence differs".to_owned(),
+                    return Err(SyncError::protocol(
+                        "principal mutation receipt memberPolicy presence differs",
                     ));
                 }
             }
@@ -171,27 +171,24 @@ pub fn assert_authored_principal_operation_receipt(
         AuthoredPrincipalMutation::GroupCreate { group_id, request } => {
             let req = req_obj(request, "group_create_request")?;
             let init_policy = req.get("initialGroupPolicy").ok_or_else(|| {
-                SyncError::Protocol("group-create request missing initialGroupPolicy".to_owned())
+                SyncError::protocol("group-create request missing initialGroupPolicy")
             })?;
             let org_policy = req.get("organizationPolicy").ok_or_else(|| {
-                SyncError::Protocol("group-create request missing organizationPolicy".to_owned())
+                SyncError::protocol("group-create request missing organizationPolicy")
             })?;
             let expected_group = compute_authored_policy_head(init_policy)?;
             let group_resp = req_obj(
-                resp.get("group").ok_or_else(|| {
-                    SyncError::Protocol("group-create receipt missing group".to_owned())
-                })?,
+                resp.get("group")
+                    .ok_or_else(|| SyncError::protocol("group-create receipt missing group"))?,
                 "group_create_receipt.group",
             )?;
             if req_non_empty_str(group_resp, "groupId", "group_create_receipt.group")? != *group_id
             {
-                return Err(SyncError::Protocol(
-                    "group-create receipt groupId differs".to_owned(),
-                ));
+                return Err(SyncError::protocol("group-create receipt groupId differs"));
             }
             let cur_state = req_obj(
                 group_resp.get("currentState").ok_or_else(|| {
-                    SyncError::Protocol("group-create receipt missing currentState".to_owned())
+                    SyncError::protocol("group-create receipt missing currentState")
                 })?,
                 "group_create_receipt.group.currentState",
             )?;
@@ -203,7 +200,7 @@ pub fn assert_authored_principal_operation_receipt(
                 ));
             }
             let resp_org = resp.get("organizationPolicy").ok_or_else(|| {
-                SyncError::Protocol("group-create receipt missing organizationPolicy".to_owned())
+                SyncError::protocol("group-create receipt missing organizationPolicy")
             })?;
             let _ = assert_principal_policy_mutation_receipt(org_policy, resp_org)?;
             Ok(())
@@ -211,7 +208,7 @@ pub fn assert_authored_principal_operation_receipt(
         AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
             let req = req_obj(request, "group_delete_request")?;
             let org_policy = req.get("organizationPolicy").ok_or_else(|| {
-                SyncError::Protocol("group-delete request missing organizationPolicy".to_owned())
+                SyncError::protocol("group-delete request missing organizationPolicy")
             })?;
             let expected_org = compute_authored_policy_head(org_policy)?;
             if !req_bool(resp, "deleted", "group_delete_receipt")?
@@ -219,12 +216,10 @@ pub fn assert_authored_principal_operation_receipt(
                 || req_non_empty_str(resp, "organizationId", "group_delete_receipt")?
                     != expected_org.principal_id
             {
-                return Err(SyncError::Protocol(
-                    "group-delete receipt target differs".to_owned(),
-                ));
+                return Err(SyncError::protocol("group-delete receipt target differs"));
             }
             let resp_org = resp.get("organizationPolicy").ok_or_else(|| {
-                SyncError::Protocol("group-delete receipt missing organizationPolicy".to_owned())
+                SyncError::protocol("group-delete receipt missing organizationPolicy")
             })?;
             let _ = assert_principal_policy_mutation_receipt(org_policy, resp_org)?;
             Ok(())
@@ -245,8 +240,8 @@ fn scope_json(scope: &PrincipalMutationJournalScope) -> Result<String, SyncError
         parts.push(ds.fingerprint.as_str());
     }
     if parts.iter().any(|s| s.is_empty()) {
-        return Err(SyncError::Protocol(
-            "principal mutation journal requires a complete scope".to_owned(),
+        return Err(SyncError::protocol(
+            "principal mutation journal requires a complete scope",
         ));
     }
     serde_json::to_string(&parts)
@@ -271,20 +266,18 @@ fn parse_authored_mutation(
     let kind = req_str(obj, "kind", "journal_mutation")?;
     let group_id = req_non_empty_str(obj, "groupId", "journal_mutation")?;
     if !is_uuid_v4(&group_id) {
-        return Err(SyncError::Protocol(
-            "principal mutation journal group target is not a valid UUID v4".to_owned(),
+        return Err(SyncError::protocol(
+            "principal mutation journal group target is not a valid UUID v4",
         ));
     }
     let body = obj
         .get("request")
-        .ok_or_else(|| SyncError::Protocol("journal mutation missing request".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("journal mutation missing request"))?;
     let req_map = req_obj(body, "journal_mutation.request")?;
     match kind.as_str() {
         "group-create" => {
             if req_non_empty_str(req_map, "groupId", "group_create")? != group_id {
-                return Err(SyncError::Protocol(
-                    "group creation journal target differs".to_owned(),
-                ));
+                return Err(SyncError::protocol("group creation journal target differs"));
             }
             assert_policy_state_scope(
                 req_map.get("initialGroupPolicy"),
@@ -321,13 +314,11 @@ fn parse_authored_mutation(
                 let m_state = member_policy
                     .get("state")
                     .and_then(Value::as_object)
-                    .ok_or_else(|| {
-                        SyncError::Protocol("memberPolicy missing state object".to_owned())
-                    })?;
+                    .ok_or_else(|| SyncError::protocol("memberPolicy missing state object"))?;
                 let m_id = req_non_empty_str(m_state, "principalId", "memberPolicy.state")?;
                 if m_id == group_id {
-                    return Err(SyncError::Protocol(
-                        "principal mutation journal Members target is duplicated".to_owned(),
+                    return Err(SyncError::protocol(
+                        "principal mutation journal Members target is duplicated",
                     ));
                 }
                 assert_policy_state_scope(Some(member_policy), "group", &m_id, scope)?;
@@ -357,11 +348,11 @@ fn assert_policy_state_scope(
 ) -> Result<(), SyncError> {
     let policy = policy_val
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("journal policy section missing".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("journal policy section missing"))?;
     let state = policy
         .get("state")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("journal policy missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("journal policy missing state"))?;
     let p_type = req_str(state, "principalType", "policy.state")?;
     let p_id = req_non_empty_str(state, "principalId", "policy.state")?;
     let signer_uid = req_non_empty_str(state, "signerUserId", "policy.state")?;
@@ -379,8 +370,8 @@ fn assert_policy_state_scope(
         || signer_uid != scope.user_id
         || !signer_matches
     {
-        return Err(SyncError::Protocol(
-            "principal mutation journal target or signer differs".to_owned(),
+        return Err(SyncError::protocol(
+            "principal mutation journal target or signer differs",
         ));
     }
     Ok(())

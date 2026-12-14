@@ -2,33 +2,29 @@
 //! ([`HydrateAttachmentsStep`]) with historical container KEK recovery,
 //! on-demand peer chain warming, binding/header verification, and blob download.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, list_attachment_blob_projections,
-    upsert_attachment_blob_projection,
-};
-use tearleads_core::hash::sha256_bytes;
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
     AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
-    parse_document_attachments_list, parse_download_descriptor, should_hydrate_slot,
-    verify_attachment_binding_and_write_header,
+    DocumentAttachmentSlotIntent, parse_document_attachments_list, parse_download_descriptor,
+    rejected_binding_key, should_hydrate_slot, verify_attachment_binding_and_write_header,
 };
 use super::document_stale_heal_support::req_field;
 use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
-use super::executor_peer_warmup::PeerChainWarmupStep;
+use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::step_attach_hydrate_download::{
-    BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, advance_blob_download,
-    start_blob_download,
+    BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
+    advance_blob_download, persist_hydrated_attachment_slot, start_blob_download,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -36,12 +32,12 @@ use super::step_http::{
 };
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::tail_settlement::reconstruct_document_from_storage;
-use super::{SyncError, hex_lower, validate_path_segment};
+use super::{SyncError, validate_path_segment};
 
 struct HydrateWorkState {
     organization_id: String,
     slots: Vec<DocumentAttachmentSlotIntent>,
-    held_slots: BTreeMap<String, (String, Option<String>)>,
+    held_slots: StringMap<(String, Option<String>)>,
     doc_auth: DocumentWriteAuthorizationEvidence,
     pending_slots: VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
 }
@@ -241,7 +237,20 @@ impl HydrateAttachmentsStep {
                 Ok(Some(req))
             }
             BlobDownloadStep::Done(ciphertext) => {
-                self.finish_hydrate_slot(deps, &state, &slot, &binding, &ciphertext)?;
+                persist_hydrated_attachment_slot(
+                    deps,
+                    &HydrateSlotTarget {
+                        local_id: &self.local_id,
+                        document_id: &self.document_id,
+                        organization_id: &state.organization_id,
+                        slots: &state.slots,
+                        held_slots: &state.held_slots,
+                        doc_auth: &state.doc_auth,
+                    },
+                    &slot,
+                    &binding,
+                    &ciphertext,
+                )?;
                 self.phase = HydratePhase::DriveSlots(state);
                 Ok(None)
             }
@@ -250,15 +259,20 @@ impl HydrateAttachmentsStep {
 
     fn drive_next_slot<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
         mut state: Box<HydrateWorkState>,
         warmed_users: &BTreeSet<String>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
             return Ok(Some(SyncStepProgress::Done(())));
         };
-        let missing =
+        let mut missing =
             collect_missing_attachment_signer_users(&binding, deps.exec.signer_public_keys());
+        if !missing.is_empty() {
+            warm_pinned_root_signers_from_storage(deps, &missing)?;
+            missing =
+                collect_missing_attachment_signer_users(&binding, deps.exec.signer_public_keys());
+        }
         let warmup = PeerChainWarmupStep::new(missing, warmed_users);
         if !warmup.is_empty() {
             self.phase = HydratePhase::WarmSlotPeers {
@@ -296,6 +310,34 @@ impl HydrateAttachmentsStep {
         if doc_attachments.is_empty() {
             return Ok(false);
         }
+        let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
+        let mut all_held = deps.blob_store.is_some();
+        if all_held {
+            let blob_store = deps
+                .blob_store
+                .as_deref_mut()
+                .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
+            for att in &doc_attachments {
+                let held = projections.iter().find(|p| {
+                    p.slot_id == att.slot_id
+                        && p.detached_at.is_none()
+                        && !p.storage_key.is_empty()
+                        && p.blob_id.as_deref().is_some_and(|b| !b.is_empty())
+                        && p.content_sha256 == att.content_sha256
+                });
+                let Some(proj) = held else {
+                    all_held = false;
+                    break;
+                };
+                if !matches!(blob_store.open_byte_source(&proj.storage_key), Ok(Some(_))) {
+                    all_held = false;
+                    break;
+                }
+            }
+        }
+        if all_held {
+            return Ok(false);
+        }
         let slots = doc_attachments
             .into_iter()
             .map(|a| DocumentAttachmentSlotIntent {
@@ -324,7 +366,7 @@ impl HydrateAttachmentsStep {
     ) -> Result<(), SyncError> {
         let resp = decode_step_json_response(raw)?;
         let bindings = parse_document_attachments_list(&resp)?;
-        let mut held_slots: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+        let mut held_slots: StringMap<(String, Option<String>)> = StringMap::new();
         for p in list_attachment_blob_projections(deps.storage, &self.local_id)? {
             let _ = held_slots.insert(p.slot_id, (p.storage_key, p.blob_id));
         }
@@ -332,7 +374,7 @@ impl HydrateAttachmentsStep {
             .doc_projection
             .get("documentManifest")
             .and_then(|m| m.get("state"))
-            .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
         let organization_id =
             req_field(state_obj, "organizationId", "documentManifest.state")?.to_owned();
         let doc_auth =
@@ -374,7 +416,8 @@ impl HydrateAttachmentsStep {
             Ok(started) => started,
             Err(SyncError::BlobExceedsHydrationLimit { .. }) => {
                 // Skip oversized slot so later slots hydrate without starving.
-                let key = (slot.slot_id, binding.binding_id, slot.content_sha256);
+                let key =
+                    rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
                 let _ = deps.exec.rejected_served_bindings_mut().insert(key);
                 self.phase = HydratePhase::DriveSlots(state);
                 return Ok(None);
@@ -422,71 +465,5 @@ impl HydrateAttachmentsStep {
             None,
             true,
         )
-    }
-
-    fn finish_hydrate_slot<P: StepPorts>(
-        &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        state: &HydrateWorkState,
-        slot: &DocumentAttachmentSlotIntent,
-        binding: &BlobAttachmentSummaryWire,
-        ciphertext: &[u8],
-    ) -> Result<(), SyncError> {
-        let signers = deps.exec.signer_public_keys().clone();
-        let keks = deps.exec.known_container_keks().clone();
-        let input = HydrateAttachmentsInput {
-            local_id: &self.local_id,
-            document_id: &self.document_id,
-            organization_id: &state.organization_id,
-            slots: &state.slots,
-            held_slots: &state.held_slots,
-            document_authorization: &state.doc_auth,
-            signer_public_keys: &signers,
-            container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
-            now_iso: deps.env.now_iso,
-        };
-        let plaintext = decrypt_verified_binding_bytes(deps.crypto, binding, &input, ciphertext)?;
-        let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
-        if content_sha256 != slot.content_sha256 && state.held_slots.contains_key(&slot.slot_id) {
-            deps.exec.rejected_served_bindings_mut().insert((
-                slot.slot_id.clone(),
-                binding.binding_id.clone(),
-                slot.content_sha256.clone(),
-            ));
-            return Ok(());
-        }
-        let storage_key = format!("blob-{}", binding.blob_id);
-        let old_key = state.held_slots.get(&slot.slot_id).map(|(k, _)| k.as_str());
-        let blob_store = deps
-            .blob_store
-            .as_deref_mut()
-            .ok_or_else(|| SyncError::Protocol("attachment sync missing blob store".to_owned()))?;
-        blob_store
-            .write_blob(&storage_key, &plaintext)
-            .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
-        if let Err(err) = upsert_attachment_blob_projection(
-            deps.storage,
-            &AttachmentBlobProjectionRecord {
-                local_id: self.local_id.clone(),
-                slot_id: slot.slot_id.clone(),
-                blob_id: Some(binding.blob_id.clone()),
-                storage_key: storage_key.clone(),
-                mime_type: slot.mime_type.clone(),
-                byte_length: i64::try_from(plaintext.len()).unwrap_or(i64::MAX),
-                content_sha256,
-                updated_at: deps.env.now_iso.to_owned(),
-                detached_at: None,
-            },
-        ) {
-            if old_key != Some(storage_key.as_str()) {
-                let _ = blob_store.delete_blob(&storage_key);
-            }
-            return Err(err.into());
-        }
-        if let Some(old_storage_key) = old_key.filter(|&k| k != storage_key) {
-            let _ = blob_store.delete_blob(old_storage_key);
-        }
-        Ok(())
     }
 }

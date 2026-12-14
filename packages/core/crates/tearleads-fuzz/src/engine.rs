@@ -53,7 +53,7 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
         .for_each(|(kind_idx, text, pairs)| {
             let kind = ALL_REGISTERED_DOCUMENT_KINDS
                 [usize::from(*kind_idx) % ALL_REGISTERED_DOCUMENT_KINDS.len()];
-            let mut raw = BTreeMap::new();
+            let mut raw = tearleads_core::canonical::StringMap::new();
             for (k, v) in pairs.iter().take(12) {
                 raw.insert(k.clone(), RawFieldValue::String(v.clone()));
             }

@@ -222,7 +222,8 @@ pub(super) fn parse_durable_revision(result: &SqlBatchQueryResult) -> Result<u64
             u64::try_from(*val).map_err(|_| "engine_meta revision overflow".to_owned())
         }
         other => Err(format!(
-            "engine_meta int_value expected non-negative INTEGER, got {other:?}"
+            "engine_meta int_value expected non-negative INTEGER, got {}",
+            SqlValue::kind_name(other)
         )),
     }
 }
@@ -251,7 +252,8 @@ pub(super) fn parse_checkpoint_rows(
             Some(SqlValue::Text(text)) => text.clone(),
             other => {
                 return Err(format!(
-                    "row {row_idx} column checkpoint_key expected TEXT, got {other:?}"
+                    "row {row_idx} column checkpoint_key expected TEXT, got {}",
+                    SqlValue::kind_name(other)
                 ));
             }
         };
@@ -259,7 +261,8 @@ pub(super) fn parse_checkpoint_rows(
             Some(SqlValue::Text(text)) => text.clone(),
             other => {
                 return Err(format!(
-                    "row {row_idx} column value_text expected TEXT, got {other:?}"
+                    "row {row_idx} column value_text expected TEXT, got {}",
+                    SqlValue::kind_name(other)
                 ));
             }
         };
@@ -267,7 +270,8 @@ pub(super) fn parse_checkpoint_rows(
             Some(SqlValue::Integer(val)) => *val,
             other => {
                 return Err(format!(
-                    "row {row_idx} column version expected INTEGER, got {other:?}"
+                    "row {row_idx} column version expected INTEGER, got {}",
+                    SqlValue::kind_name(other)
                 ));
             }
         };
@@ -275,7 +279,8 @@ pub(super) fn parse_checkpoint_rows(
             Some(SqlValue::Integer(val)) => *val,
             other => {
                 return Err(format!(
-                    "row {row_idx} column updated_at_ms expected INTEGER, got {other:?}"
+                    "row {row_idx} column updated_at_ms expected INTEGER, got {}",
+                    SqlValue::kind_name(other)
                 ));
             }
         };

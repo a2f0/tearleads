@@ -1,8 +1,6 @@
 //! Blob content-key target/access-manifest hashing and ML-KEM-1024 container
 //! public-key wrapping & unwrapping (`wrapBlobContentKey` / `unwrapBlobContentKey`).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::CanonicalJson;
@@ -126,7 +124,7 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
     content_key_epoch: u32,
     blob_dek: &[u8; 32],
     targets: &[BlobContentKeyTargetRef],
-    container_public_keys_by_epoch_id: &BTreeMap<String, Vec<u8>>,
+    container_public_keys_by_epoch_id: &tearleads_core::canonical::StringMap<Vec<u8>>,
 ) -> Result<Vec<Value>, SyncError> {
     let mut wrapped_targets = Vec::with_capacity(targets.len());
     for target in targets {
@@ -139,8 +137,8 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
                 ))
             })?;
         if pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(pk) {
-            return Err(SyncError::Crypto(
-                "blob wrap container public key is not a valid ML-KEM-1024 key".to_owned(),
+            return Err(SyncError::crypto(
+                "blob wrap container public key is not a valid ML-KEM-1024 key",
             ));
         }
         let pk_fp = hex_lower(&sha256_bytes(pk));
@@ -183,7 +181,7 @@ pub fn unwrap_blob_content_key_from_targets(
     expected_binding_id: &str,
     expected_document_id: &str,
     targets: &[Value],
-    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     let mut unwrapped_key: Option<Zeroizing<[u8; 32]>> = None;
     let mut saw_matching_binding = false;
@@ -210,8 +208,8 @@ pub fn unwrap_blob_content_key_from_targets(
         };
         if let Some(ref existing) = unwrapped_key {
             if **existing != *candidate {
-                return Err(SyncError::Crypto(
-                    "blob content-key targets unwrap to conflicting keys".to_owned(),
+                return Err(SyncError::crypto(
+                    "blob content-key targets unwrap to conflicting keys",
                 ));
             }
         } else {
@@ -219,12 +217,11 @@ pub fn unwrap_blob_content_key_from_targets(
         }
     }
     if !saw_matching_binding {
-        return Err(SyncError::Crypto(
-            "blob content-key bundle is missing attachment target".to_owned(),
+        return Err(SyncError::crypto(
+            "blob content-key bundle is missing attachment target",
         ));
     }
-    unwrapped_key
-        .ok_or_else(|| SyncError::Crypto("blob content key could not be unwrapped".to_owned()))
+    unwrapped_key.ok_or_else(|| SyncError::crypto("blob content key could not be unwrapped"))
 }
 
 fn unwrap_single_blob_target(
@@ -238,25 +235,23 @@ fn unwrap_single_blob_target(
     let wk_b64 = entry
         .get("wrappedKey")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto("blob target missing wrappedKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob target missing wrappedKey"))?;
     let meta = entry
         .get("wrappingMetadata")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Crypto("blob target missing wrappingMetadata".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob target missing wrappingMetadata"))?;
     if meta.get("suite").and_then(Value::as_str) != Some(BLOB_CONTENT_KEY_KEM_WRAP_SUITE) {
-        return Err(SyncError::Crypto("unexpected blob wrap suite".to_owned()));
+        return Err(SyncError::crypto("unexpected blob wrap suite"));
     }
     let kem_b64 = meta
         .get("kemCipherText")
         .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto("blob target missing kemCipherText".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob target missing kemCipherText"))?;
     let (Some(wk), Some(kem_ct)) = (
         decode_canonical_base64(wk_b64),
         decode_canonical_base64(kem_b64),
     ) else {
-        return Err(SyncError::Crypto(
-            "invalid base64 in blob content-key wrap".to_owned(),
-        ));
+        return Err(SyncError::crypto("invalid base64 in blob content-key wrap"));
     };
     let kp = derive_container_kek_wrapping_key_pair(container_id, kek)?;
     let pk_fp = hex_lower(&sha256_bytes(&kp.public_key));
@@ -270,13 +265,13 @@ fn unwrap_single_blob_target(
     let Some(opened) = unwrap_content_key(&kp.secret_key, &kem_ct, &wk, &aad)
         .map_err(|e| SyncError::Crypto(format!("blob content-key unwrap error: {e}")))?
     else {
-        return Err(SyncError::Crypto(
-            "blob content-key wrap failed AEAD authentication".to_owned(),
+        return Err(SyncError::crypto(
+            "blob content-key wrap failed AEAD authentication",
         ));
     };
     let arr: [u8; 32] = opened
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("unwrapped blob DEK is not 32 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("unwrapped blob DEK is not 32 bytes"))?;
     Ok(Zeroizing::new(arr))
 }

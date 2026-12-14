@@ -4,15 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::{
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, hydrate_document_attachments,
-    prepare_blob_encryption, reconcile_removed_attachment_slots,
+    prepare_blob_encryption, reconcile_removed_attachment_slots, rejected_binding_key,
 };
-use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::document_sync_wire::{
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+};
 use crate::sync::hex_lower;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{
@@ -77,7 +80,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         })],
         false,
     );
-    let mut signer_pks = BTreeMap::new();
+    let mut signer_pks = WriterKeyMap::new();
     signer_pks.insert(
         WriterKeyIdentity {
             writer_user_id: "user-test".to_owned(),
@@ -86,7 +89,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         },
         fx.dsa_pk.clone(),
     );
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
 
     // 1. Empty slot with matching intent hydrates via signed-url (no Bearer on signed URL!).
@@ -125,7 +128,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
                 content_sha256: actual_sha,
                 max_encrypted_bytes: None,
             }],
-            held_slots: &BTreeMap::new(),
+            held_slots: &StringMap::new(),
             document_authorization: &doc_auth,
             signer_public_keys: &signer_pks,
             container_keks_by_epoch_id: &keks,
@@ -177,7 +180,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
                 content_sha256: "e".repeat(64),
                 max_encrypted_bytes: None,
             }],
-            held_slots: &BTreeMap::new(),
+            held_slots: &StringMap::new(),
             document_authorization: &doc_auth,
             signer_public_keys: &signer_pks,
             container_keks_by_epoch_id: &keks,
@@ -190,7 +193,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     assert!(res_em[0].intent_mismatch);
 
     // 3. HELD slot with differing intent MUST protect held bytes and record rejected binding.
-    let mut held_slots = BTreeMap::new();
+    let mut held_slots = StringMap::new();
     store
         .write_blob("blob/held-good", b"locally held canonical copy")
         .unwrap();
@@ -233,7 +236,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         store.read_blob("blob/held-good").unwrap().unwrap(),
         b"locally held canonical copy"
     );
-    assert!(rejected.contains(&("slot-1".to_owned(), "bind-h-1".to_owned(), "f".repeat(64),)));
+    assert!(rejected.contains(&rejected_binding_key("slot-1", "bind-h-1", &"f".repeat(64))));
 
     // 4. Replacing a held slot with a matching new blob deletes the orphaned old blob.
     let mut http3 = ScriptedHttp::new(vec![

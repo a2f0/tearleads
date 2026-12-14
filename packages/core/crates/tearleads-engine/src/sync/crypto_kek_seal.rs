@@ -138,11 +138,12 @@ pub fn assert_override_matches_signed_lineage(
     entries: &[ContainerKekKeyringEntryInput],
     signed_epoch_ids: &BTreeSet<String>,
 ) -> Result<(), SyncError> {
-    let entry_ids: BTreeSet<&str> = entries
-        .iter()
-        .map(|entry| entry.container_key_epoch_id.as_str())
-        .collect();
-    for &epoch_id in &entry_ids {
+    let entry_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        entries
+            .iter()
+            .map(|entry| entry.container_key_epoch_id.clone()),
+    );
+    for epoch_id in &entry_ids {
         if !signed_epoch_ids.contains(epoch_id) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
@@ -151,7 +152,7 @@ pub fn assert_override_matches_signed_lineage(
         }
     }
     for epoch_id in signed_epoch_ids {
-        if !entry_ids.contains(epoch_id.as_str()) {
+        if !entry_ids.contains(epoch_id) {
             return Err(SyncError::ContainerKeyringOverrideStale);
         }
     }
@@ -181,7 +182,7 @@ pub fn seal_container_kek_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         )));
     }
     let expected_entries = usize::try_from(key_epoch - 1)
-        .map_err(|_| SyncError::Crypto("container KEK keyring entry count overflow".to_owned()))?;
+        .map_err(|_| SyncError::crypto("container KEK keyring entry count overflow"))?;
     if entries.len() != expected_entries {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -232,21 +233,21 @@ fn encode_validated_kek_entries(
             entries
                 .len()
                 .checked_mul(SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES)
-                .ok_or_else(|| SyncError::Crypto("keyring size overflow".to_owned()))?,
+                .ok_or_else(|| SyncError::crypto("keyring size overflow"))?,
         )
-        .ok_or_else(|| SyncError::Crypto("keyring size overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("keyring size overflow"))?;
     let mut plaintext = Zeroizing::new(Vec::with_capacity(plaintext_len));
     plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
     plaintext.extend_from_slice(&(key_epoch - 1).to_be_bytes());
 
-    let mut seen_material = BTreeSet::new();
-    let _ = seen_material.insert(sha256_bytes(successor_kek));
-    let mut seen_epoch_ids = BTreeSet::new();
+    let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
+    seen_material.push(sha256_bytes(successor_kek));
+    let mut seen_epoch_ids: BTreeSet<String> = BTreeSet::new();
     let _ = seen_epoch_ids.insert(successor_epoch_id.to_owned());
 
     for (idx, entry) in entries.iter().enumerate() {
         let ep = u32::try_from(idx + 1)
-            .map_err(|_| SyncError::Crypto("container KEK epoch overflow".to_owned()))?;
+            .map_err(|_| SyncError::crypto("container KEK epoch overflow"))?;
         if !is_container_kek_material_id(&entry.container_key_epoch_id) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::InvalidShape,
@@ -261,7 +262,8 @@ fn encode_validated_kek_entries(
                 format!("container KEK keyring entry {idx} does not match committed epoch id"),
             )));
         }
-        if !seen_material.insert(sha256_bytes(&*entry.key_material))
+        let mat_hash = sha256_bytes(&*entry.key_material);
+        if seen_material.contains(&mat_hash)
             || !seen_epoch_ids.insert(entry.container_key_epoch_id.clone())
         {
             return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -269,10 +271,11 @@ fn encode_validated_kek_entries(
                 format!("container KEK keyring entry {idx} reuses key material or epoch id"),
             )));
         }
+        seen_material.push(mat_hash);
         let hex_part = entry
             .container_key_epoch_id
             .strip_prefix(CONTAINER_KEK_MATERIAL_ID_PREFIX)
-            .ok_or_else(|| SyncError::Crypto("invalid container KEK material id".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("invalid container KEK material id"))?;
         let digest_bytes = decode_sha256_hex(hex_part)?;
         plaintext.extend_from_slice(&digest_bytes);
         plaintext.extend_from_slice(&*entry.key_material);
@@ -293,16 +296,16 @@ fn verify_sealed_kek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
     })??;
     let reopened = open_container_kek_keyring(crypto, wire, key_epoch, successor_kek)?;
     if reopened.len() != entries.len() {
-        return Err(SyncError::Crypto(
-            "container KEK keyring failed local round-trip length check".to_owned(),
+        return Err(SyncError::crypto(
+            "container KEK keyring failed local round-trip length check",
         ));
     }
     for (reopened_entry, expected_entry) in reopened.iter().zip(entries.iter()) {
         if reopened_entry.container_key_epoch_id != expected_entry.container_key_epoch_id
             || *reopened_entry.key_material != *expected_entry.key_material
         {
-            return Err(SyncError::Crypto(
-                "container KEK keyring failed local round-trip verification".to_owned(),
+            return Err(SyncError::crypto(
+                "container KEK keyring failed local round-trip verification",
             ));
         }
     }
@@ -427,8 +430,8 @@ pub fn seal_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized, R: RngP
         input.successor_kek,
     )?;
     if *round_tripped != *input.predecessor_kek {
-        return Err(SyncError::Crypto(
-            "container KEK predecessor bridge failed local round-trip verification".to_owned(),
+        return Err(SyncError::crypto(
+            "container KEK predecessor bridge failed local round-trip verification",
         ));
     }
     Ok(wire)

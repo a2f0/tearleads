@@ -10,11 +10,13 @@ use crate::blobs::BlobStorePort;
 use super::SyncError;
 use super::coordinator_types::SyncLaneExecutor;
 use super::executor::{
-    CreatedDocumentResult, DefaultSyncLaneExecutor, VerifiedContainerProjection,
+    CreatedDocumentResult, DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome,
+    VerifiedContainerProjection,
 };
 use super::executor_attach::execute_attachment_sync;
 use super::executor_doc::execute_document_sync;
 use super::executor_doc_ops::create_document_in_container;
+use super::executor_doc_promote::promote_local_document_in_container;
 use super::executor_doc_purge::{
     fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
 };
@@ -89,6 +91,83 @@ impl DefaultSyncLaneExecutor {
             local_id,
             container_id,
             initial_doc,
+            now_iso,
+        )
+    }
+
+    /// Promotes an existing local-only document (`documents.document_id IS NULL`)
+    /// into `container_id` via `POST /documents` using `recovery_document_id` or
+    /// `derive_stable_document_id(local_id)`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn promote_local_document<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        container_id: &str,
+        now_iso: &str,
+    ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
+        promote_local_document_in_container(
+            self,
+            storage,
+            client,
+            rng,
+            held_citations,
+            app_kind,
+            local_id,
+            container_id,
+            None,
+            now_iso,
+        )
+    }
+
+    /// Promotes an existing local-only document using a pre-captured initial
+    /// seed snapshot (used by tape-replayed WASM intent execution so concurrent
+    /// user edits during an in-flight `POST /documents` cannot diverge replay).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn promote_local_document_with_frozen_seed<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        container_id: &str,
+        frozen_seed: Option<&super::document_push::FrozenInitialSeed>,
+        now_iso: &str,
+    ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
+        promote_local_document_in_container(
+            self,
+            storage,
+            client,
+            rng,
+            held_citations,
+            app_kind,
+            local_id,
+            container_id,
+            Some(super::document_push_seed::FrozenSeedOverride::from_option(
+                frozen_seed,
+            )),
             now_iso,
         )
     }

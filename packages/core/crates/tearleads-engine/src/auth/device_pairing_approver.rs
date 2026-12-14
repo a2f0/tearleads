@@ -2,8 +2,6 @@
 //! (`GET /auth/device-pairing/{pairingId}`, `PUT /auth/device-state`,
 //! `POST /auth/device-pairing/{pairingId}/complete`).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
@@ -114,13 +112,13 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let parsed = parse_device_pairing_token(raw_token)
-        .ok_or_else(|| SyncError::Protocol("invalid device pairing token format".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("invalid device pairing token format"))?;
     let path = format!("/auth/device-pairing/{}", *parsed.pairing_id);
     let resp = client.get_json(&path, true)?;
     let resp_id = req_str(&resp, "pairingId", "device-pairing inspect")?;
     if resp_id != *parsed.pairing_id {
-        return Err(SyncError::Protocol(
-            "GET /auth/device-pairing returned mismatched pairingId".to_owned(),
+        return Err(SyncError::protocol(
+            "GET /auth/device-pairing returned mismatched pairingId",
         ));
     }
     let device_id = req_str(&resp, "deviceId", "device-pairing inspect")?.to_owned();
@@ -141,8 +139,8 @@ where
         device_pairing_request(val, &mut obligations)
     })??;
     if !shape_ok {
-        return Err(SyncError::Crypto(
-            "device pairing request keys or signature failed validation".to_owned(),
+        return Err(SyncError::crypto(
+            "device pairing request keys or signature failed validation",
         ));
     }
     verify_obligations(&obligations)?;
@@ -160,19 +158,17 @@ where
         device_pairing_commitment,
     )??);
     if computed_commitment != *parsed.commitment_hex {
-        return Err(SyncError::Crypto(
-            "device pairing server keys do not match out-of-band token commitment".to_owned(),
+        return Err(SyncError::crypto(
+            "device pairing server keys do not match out-of-band token commitment",
         ));
     }
 
     let signing_public_key = decode_canonical_base64(signing_pk_b64)
         .filter(|b| b.len() == ML_DSA87_PUBLIC_KEY_BYTES)
-        .ok_or_else(|| SyncError::Crypto("invalid pairing device signingPublicKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid pairing device signingPublicKey"))?;
     let encapsulation_public_key = decode_canonical_base64(enc_pk_b64)
         .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES && ml_kem1024_is_valid_public_key(b))
-        .ok_or_else(|| {
-            SyncError::Crypto("invalid pairing device encapsulationPublicKey".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::crypto("invalid pairing device encapsulationPublicKey"))?;
 
     let descriptor = match opt_str(&resp, "sealedDescriptor") {
         Some(sealed) => Some(open_device_pairing_descriptor(
@@ -278,8 +274,8 @@ where
     });
     let resp = client.post_json(&complete_path, Some(&complete_body), true)?;
     if resp.get("status").and_then(Value::as_str) != Some("completed") {
-        return Err(SyncError::Protocol(
-            "POST /auth/device-pairing/{id}/complete did not return status: completed".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/device-pairing/{id}/complete did not return status: completed",
         ));
     }
 
@@ -341,8 +337,8 @@ where
             .find(|d| d.device_id == candidate.device_id)
         {
             if !existing.active {
-                return Err(SyncError::Protocol(
-                    "pairing candidate device was already removed from device chain".to_owned(),
+                return Err(SyncError::protocol(
+                    "pairing candidate device was already removed from device chain",
                 ));
             }
             let expected_sign_fp = hex_lower(&sha256_bytes(&candidate.signing_public_key));
@@ -362,7 +358,7 @@ where
             };
             let raw = copy_zeroized_secrets(&secrets);
             let version = u32::try_from(snap.checkpoint.version).map_err(|_| {
-                SyncError::Protocol("device chain checkpoint version out of u32 range".to_owned())
+                SyncError::protocol("device chain checkpoint version out of u32 range")
             })?;
             return Ok(CommittedPairingHead {
                 version,
@@ -385,7 +381,7 @@ where
             label,
             descriptor: candidate.descriptor.as_ref(),
         };
-        let empty_labels = BTreeMap::new();
+        let empty_labels = tearleads_core::canonical::StringMap::new();
         let authored = author_user_device_state(
             crypto,
             rng,
@@ -397,7 +393,7 @@ where
                 add_devices: &[add_spec],
                 remove_device_ids: &[],
                 update_device_labels: &empty_labels,
-                update_device_descriptors: &BTreeMap::new(),
+                update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
                 signer: actor.as_signer(),
                 signed_at: now_iso,
@@ -419,7 +415,7 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "approve device pairing exceeded maximum conflict retry attempts".to_owned(),
+    Err(SyncError::protocol(
+        "approve device pairing exceeded maximum conflict retry attempts",
     ))
 }

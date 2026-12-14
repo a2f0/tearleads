@@ -3,10 +3,13 @@
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
 use serde_json::Value;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id;
+use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::hex_lower;
 
 use crate::commands::req_str;
 use crate::commands_remote_containers_parse::{
@@ -72,7 +75,13 @@ pub(crate) fn cmd_sync_install_credentials(
     let caller_keys = parse_caller_keys(params)?;
     let user_targets = parse_user_targets(params)?;
     let group_policies = parse_group_policies(params)?;
-    let signer_public_keys = parse_signer_public_keys(params)?;
+    let mut signer_public_keys = parse_signer_public_keys(params)?;
+    let author_fp = hex_lower(&sha256_bytes(&author.signer_public_key));
+    let author_id =
+        WriterKeyIdentity::new(&author.signer_user_id, &author.signer_device_id, &author_fp);
+    if !signer_public_keys.contains_key(&author_id) {
+        let _ = signer_public_keys.insert(author_id, author.signer_public_key.clone());
+    }
     let known_keks = parse_known_keks(params)?;
     let runtime_peer_seed = req_str(params, "runtimePeerSeed")?;
     let peer_id = derive_record_peer_id(
@@ -86,10 +95,10 @@ pub(crate) fn cmd_sync_install_credentials(
     let mut executor =
         DefaultSyncLaneExecutor::new(author, caller_keys, cfg.app_kind.clone(), peer_id);
     executor.set_runtime_peer_seed(Some(runtime_peer_seed.to_owned()));
-    for target in user_targets.into_values() {
+    for target in user_targets.into_values_vec() {
         executor.register_user_target(target);
     }
-    for policy in group_policies.into_values() {
+    for policy in group_policies.into_values_vec() {
         executor.register_group_policy(policy);
     }
     for (identity, pk) in signer_public_keys {

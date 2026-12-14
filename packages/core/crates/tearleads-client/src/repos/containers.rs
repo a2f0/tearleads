@@ -82,7 +82,7 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
         )?;
         if let Some(row) = existing.rows.first() {
             let stored_org = req_text(row, "containers", "organization_id")?;
-            if stored_org != record.organization_id {
+            if !stored_org.is_empty() && stored_org != record.organization_id {
                 return Err(RepoError::OwnershipMismatch {
                     scope: format!("container:{}", record.id),
                     expected_org: stored_org,
@@ -98,6 +98,10 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
                  local_created_at, local_updated_at, server_created_at, server_updated_at
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                ON CONFLICT (id) DO UPDATE SET
+                 organization_id = CASE
+                   WHEN containers.organization_id = '' THEN excluded.organization_id
+                   ELSE containers.organization_id
+                 END,
                  parent_id = excluded.parent_id,
                  metadata_document_id = excluded.metadata_document_id,
                  system_slot = excluded.system_slot,

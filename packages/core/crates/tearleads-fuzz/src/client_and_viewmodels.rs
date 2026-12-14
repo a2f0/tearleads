@@ -2,8 +2,6 @@
 //! fractional base-62 to-do order keys, `CatchUpCoordination` sync state
 //! machine invariants, and `ViewModelSession` slice revision isolation.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::persistence::search::{fold_search_text, parse_hybrid_search_query};
 use tearleads_client::persistence::snippets::{
     build_document_search_snippet, build_windowed_search_segments, highlight_search_text,
@@ -227,7 +225,7 @@ fn apply_fuzzed_listed(
     gen_guess: u64,
     cid: String,
 ) -> CatchUpState {
-    let mut gens = BTreeMap::new();
+    let mut gens = tearleads_core::canonical::StringMap::new();
     if gen_guess > 0 {
         gens.insert(cid.clone(), gen_guess);
     }
@@ -301,7 +299,7 @@ fn step_catch_up(
         }
         5 => {
             let (cur_w, cur_ack, snap_gens) = match state {
-                CatchUpState::Idle => (wait_id, 1, BTreeMap::new()),
+                CatchUpState::Idle => (wait_id, 1, tearleads_core::canonical::StringMap::new()),
                 CatchUpState::AwaitingCrawl(p) | CatchUpState::AwaitingTurn(p) => (
                     p.listings.wait_id,
                     p.listings.acknowledgements,

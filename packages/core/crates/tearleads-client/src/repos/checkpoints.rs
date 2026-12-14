@@ -77,8 +77,8 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     candidate: &AccessManifestCheckpoint,
 ) -> Result<AccessManifestCheckpoint, RepoError> {
     if candidate.epoch < 1 {
-        return Err(RepoError::InvalidInput(
-            "access manifest checkpoint epoch must be >= 1".to_owned(),
+        return Err(RepoError::invalid_input(
+            "access manifest checkpoint epoch must be >= 1",
         ));
     }
     let scope = format!(
@@ -100,8 +100,8 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
             &candidate.manifest_hash,
         ) {
             AccessManifestCheckpointDecision::InvalidEpoch => {
-                return Err(RepoError::InvalidInput(
-                    "access manifest checkpoint epoch must be >= 1".to_owned(),
+                return Err(RepoError::invalid_input(
+                    "access manifest checkpoint epoch must be >= 1",
                 ));
             }
             AccessManifestCheckpointDecision::Rollback {

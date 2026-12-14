@@ -10,7 +10,7 @@
     clippy::too_many_lines
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
@@ -39,7 +39,7 @@ use crate::test_support::{
 
 use super::attachments::{
     MultipartStageStatusWire, VerifiedDocumentBindVersion, build_signed_bind_envelope,
-    prepare_blob_encryption,
+    prepare_blob_encryption, rejected_binding_key,
 };
 use super::crypto_blobs::md5_base64;
 use super::crypto_kek::compute_container_kek_material_id;
@@ -224,16 +224,16 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
             completed: false,
             expires_at: "2026-04-08T00:00:00.000Z".to_owned(),
             uploaded_parts: Vec::new(),
-            initial_part_grants: BTreeMap::new(),
+            initial_part_grants: Vec::new(),
         }),
         plan,
         initial_ver: VerifiedDocumentBindVersion {
             document_version_vector: String::new(),
             processed_through_update_id: None,
         },
-        prepared_first_parts: BTreeMap::new(),
+        prepared_first_parts: Vec::new(),
         last_encrypted_chunk: None,
-        uploaded_by_num: BTreeMap::new(),
+        uploaded_by_num: Vec::new(),
         next_part_idx: 0,
         binding_id: Some(bind_id.to_owned()),
         access,
@@ -483,10 +483,10 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     assert!(projs.iter().any(|p| p.slot_id == "slot-small"));
     assert!(!projs.iter().any(|p| p.slot_id == "slot-big"));
     let rej = exec.rejected_served_bindings_mut();
-    assert!(rej.contains(&("slot-big".to_owned(), "bind-big".to_owned(), sha_big)));
-    assert!(rej.contains(&(
-        "slot-held".to_owned(),
-        "bind-held-new".to_owned(),
-        sha_held_expected
+    assert!(rej.contains(&rejected_binding_key("slot-big", "bind-big", &sha_big)));
+    assert!(rej.contains(&rejected_binding_key(
+        "slot-held",
+        "bind-held-new",
+        &sha_held_expected
     )));
 }

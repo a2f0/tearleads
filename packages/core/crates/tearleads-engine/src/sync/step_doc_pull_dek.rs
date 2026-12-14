@@ -1,8 +1,6 @@
 //! Pull-page DEK unwrapping, page application, and frontier request builder
 //! helpers for [`super::step_doc_pull::DrainPullPagesStep`].
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest};
 use zeroize::Zeroizing;
@@ -10,6 +8,7 @@ use zeroize::Zeroizing;
 use crate::materializer::DocumentMaterializationInput;
 
 use super::crypto_dek::unwrap_document_dek_from_targets;
+use super::device_keys::EpochSecretMap;
 use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{collect_document_container_keks, req_field};
@@ -36,7 +35,7 @@ pub(super) struct DekRecoveryState {
     pub(super) current_epoch: u32,
     pub(super) current_comm: String,
     pub(super) current_dek: Option<Zeroizing<[u8; 32]>>,
-    pub(super) by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    pub(super) by_epoch: EpochSecretMap,
     pub(super) hydrated_kek_logs: bool,
     pub(super) kek_log_err: Option<SyncError>,
 }
@@ -68,15 +67,15 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     }
     let bundle = doc_projection
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let current_epoch = u32::try_from(
         bundle
             .get("contentKeyEpoch")
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::Protocol("bundle missing contentKeyEpoch".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("bundle missing contentKeyEpoch"))?,
     )
-    .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
+    .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let current_comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?.to_owned();
     let current_dek = unwrap_document_dek_from_targets(
         document_id,
@@ -90,7 +89,7 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
         current_epoch,
         current_comm,
         current_dek,
-        by_epoch: BTreeMap::new(),
+        by_epoch: EpochSecretMap::new(),
         hydrated_kek_logs: false,
         kek_log_err: None,
     };
@@ -108,7 +107,7 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
 ) -> Result<DekRecoveryNeed, SyncError> {
     let bundle = doc_projection
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
@@ -142,7 +141,7 @@ fn finish_inline_dek_check<P: StepPorts>(
     })?;
     let bundle = doc_projection
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let _ = state
         .by_epoch
         .insert(state.current_epoch, current_dek.clone());
@@ -192,10 +191,10 @@ pub(super) fn finalize_dek_log_recovery<P: StepPorts>(
     } = state;
     let bundle = doc_projection
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let current_dek = current_dek
         .as_ref()
-        .ok_or_else(|| SyncError::Crypto("missing current document DEK".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("missing current document DEK"))?;
     let recovered = recover_document_dek_epochs(
         deps.crypto,
         document_id,
@@ -269,7 +268,8 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
                 None
             },
             rebuild_budget_bytes: None,
-            projection_metadata: Some(&proj_meta),
+            projection_metadata: (app_kind != crate::editing::CONTAINER_METADATA_APP_KIND)
+                .then_some(&proj_meta),
             now_iso: deps.env.now_iso,
         },
     )?;

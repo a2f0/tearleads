@@ -364,6 +364,11 @@ fn held_bundle_count(state: &mut WasmEngineState) -> usize {
         .len()
 }
 
+fn has_held_bundle(state: &mut WasmEngineState, hash: &str) -> bool {
+    let held = state.sync.as_mut().unwrap().engine.held_citations_mut();
+    held.bundles.contains_key(hash)
+}
+
 fn insert_held_bundle(state: &mut WasmEngineState, hash: &str) {
     state
         .sync
@@ -470,7 +475,8 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     assert_eq!(wf["ok"], true);
     assert_eq!(wf["data"]["ack"]["manifestEpoch"], 2);
     // stale_hash evicted while concurrent_hash inserted mid-flight is preserved!
-    assert_eq!(held_bundle_count(&mut state), 1);
+    assert!(!has_held_bundle(&mut state, &stale_hash));
+    assert!(has_held_bundle(&mut state, &concurrent_hash));
 
     // Bob unwraps the shared container KEK and recovers the exact root KEK.
     let bob_wrap = body3["wraps"]

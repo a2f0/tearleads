@@ -19,7 +19,9 @@ use tearleads_core::keying::device::progress::{
 };
 use tearleads_core::keying::{Obligations, read_artifact};
 
-pub use super::device_keys::{RecoveredUserKeyEpochs, fetch_and_open_user_device_keys};
+pub use super::device_keys::{
+    EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
+};
 use super::http::SyncHttpClient;
 use super::{
     SyncError, artifact_from_json, f64_to_u64, hex_lower, validate_path_segment, verify_obligations,
@@ -160,12 +162,12 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
         &advance,
     )?;
 
-    let head_ver_i64 = i64::try_from(f64_to_u64(final_chain.head_version)?).map_err(|_| {
-        SyncError::Protocol("device chain head version out of i64 range".to_owned())
-    })?;
-    let head_hash = final_chain.head_state_hash.clone().ok_or_else(|| {
-        SyncError::Protocol("verified device chain missing head state hash".to_owned())
-    })?;
+    let head_ver_i64 = i64::try_from(f64_to_u64(final_chain.head_version)?)
+        .map_err(|_| SyncError::protocol("device chain head version out of i64 range"))?;
+    let head_hash = final_chain
+        .head_state_hash
+        .clone()
+        .ok_or_else(|| SyncError::protocol("verified device chain missing head state hash"))?;
 
     if let Some(srv_ver) = pages.server_head_version
         && i64::try_from(srv_ver).ok() != Some(head_ver_i64)
@@ -177,8 +179,8 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
     if let Some(srv_hash) = pages.server_head_hash
         && srv_hash != head_hash
     {
-        return Err(SyncError::Protocol(
-            "device-states server head stateHash disagreed with verified head hash".to_owned(),
+        return Err(SyncError::protocol(
+            "device-states server head stateHash disagreed with verified head hash",
         ));
     }
 
@@ -302,12 +304,11 @@ fn verify_chain_extends_checkpoint(
         }
         .into());
     }
-    let cp_ver_u64 = u64::try_from(cp.version).map_err(|_| {
-        SyncError::Protocol("stored device chain checkpoint version < 0".to_owned())
-    })?;
+    let cp_ver_u64 = u64::try_from(cp.version)
+        .map_err(|_| SyncError::protocol("stored device chain checkpoint version < 0"))?;
     if cp_ver_u64 > start_version {
         let offset = usize::try_from(cp_ver_u64 - start_version - 1)
-            .map_err(|_| SyncError::Protocol("checkpoint offset out of usize range".to_owned()))?;
+            .map_err(|_| SyncError::protocol("checkpoint offset out of usize range"))?;
         let observed = advance_state_hashes.get(offset).map(|h| hex_lower(h));
         if observed.as_deref() != Some(cp.state_hash.as_str()) {
             return Err(RepoError::EquivocationDetected {
@@ -365,9 +366,10 @@ pub(crate) fn parse_device_chain_page(
         .and_then(|h| h.get("stateHash"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let links = resp.get("links").and_then(Value::as_array).ok_or_else(|| {
-        SyncError::Protocol("device-states response missing links array".to_owned())
-    })?;
+    let links = resp
+        .get("links")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
     if links.is_empty() {
         return Ok((after_version, server_head_version, server_head_hash, true));
     }
@@ -378,11 +380,11 @@ pub(crate) fn parse_device_chain_page(
             .and_then(|s| s.get("version"))
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                SyncError::Protocol("device-states link missing integer state.version".to_owned())
+                SyncError::protocol("device-states link missing integer state.version")
             })?;
         if link_ver <= last_ver_in_page {
-            return Err(SyncError::Protocol(
-                "device-states page links did not advance strictly in version order".to_owned(),
+            return Err(SyncError::protocol(
+                "device-states page links did not advance strictly in version order",
             ));
         }
         last_ver_in_page = link_ver;
@@ -457,7 +459,7 @@ fn apply_advance_to_chain(
     }
     for added in &advance.added_devices {
         let pk_bytes = decode_canonical_base64(&added.signing_public_key).ok_or_else(|| {
-            SyncError::Crypto("verified added device signing_public_key invalid base64".to_owned())
+            SyncError::crypto("verified added device signing_public_key invalid base64")
         })?;
         chain.devices.push(ChainDevice {
             device_id: added.device_id.clone(),

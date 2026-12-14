@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use loro::{ExportMode, LoroDoc};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -300,7 +301,7 @@ fn unwrap_test_doc_dek(
     root_kek_epoch_id: &str,
     root_kek: &[u8; 32],
 ) -> Zeroizing<[u8; 32]> {
-    let keks = BTreeMap::from([(root_kek_epoch_id.to_owned(), Zeroizing::new(*root_kek))]);
+    let keks = StringMap::from([(root_kek_epoch_id.to_owned(), Zeroizing::new(*root_kek))]);
     let bundle = &doc_proj["contentKeyBundle"];
     let commitment = bundle["contentKeyCommitment"].as_str().unwrap();
     let targets = bundle["targets"].as_array();

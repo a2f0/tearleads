@@ -49,20 +49,20 @@ pub fn parse_org_read_model_page(
     };
     let has_more = req_bool(root, "hasMore", ctx)?;
     if mode == OrgReadModelMode::Snapshot && has_more {
-        return Err(SyncError::Protocol(
-            "snapshot read-model page cannot set hasMore = true".to_owned(),
+        return Err(SyncError::protocol(
+            "snapshot read-model page cannot set hasMore = true",
         ));
     }
     let next_cursor = req_non_empty_str(root, "nextCursor", ctx)?;
     let current_user = req_obj(
         root.get("currentUser")
-            .ok_or_else(|| SyncError::Protocol("read-model missing currentUser".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("read-model missing currentUser"))?,
         "org_read_model.currentUser",
     )?;
     let is_org_admin = req_bool(current_user, "isOrgAdmin", "org_read_model.currentUser")?;
     let lanes = req_obj(
         root.get("lanes")
-            .ok_or_else(|| SyncError::Protocol("read-model missing lanes".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("read-model missing lanes"))?,
         "org_read_model.lanes",
     )?;
 
@@ -100,8 +100,8 @@ pub fn parse_org_read_model_page(
             || grants.is_none()
             || organization_policy.is_none())
     {
-        return Err(SyncError::Protocol(
-            "snapshot read-model response must include all five lanes".to_owned(),
+        return Err(SyncError::protocol(
+            "snapshot read-model response must include all five lanes",
         ));
     }
 
@@ -122,6 +122,7 @@ pub fn parse_org_read_model_page(
     })
 }
 
+#[inline(never)]
 fn parse_directory_lane(
     val: &Value,
     expected_org_id: &str,
@@ -129,8 +130,8 @@ fn parse_directory_lane(
     let ctx = "org_read_model.directory";
     let obj = req_obj(val, ctx)?;
     if req_str(obj, "organizationId", ctx)? != expected_org_id {
-        return Err(SyncError::Protocol(
-            "directory lane organizationId mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "directory lane organizationId mismatch",
         ));
     }
     let profile_document_id = opt_str(obj, "profileDocumentId", ctx)?;
@@ -148,8 +149,8 @@ fn parse_directory_lane(
                 SyncError::Protocol(format!("failed to serialize leaveRequest: {e}"))
             })?),
             Some(_) => {
-                return Err(SyncError::Protocol(
-                    "directory user leaveRequest must be an object or null".to_owned(),
+                return Err(SyncError::protocol(
+                    "directory user leaveRequest must be an object or null",
                 ));
             }
         };
@@ -202,6 +203,7 @@ fn parse_verified_state(
     })
 }
 
+#[inline(never)]
 fn parse_groups_lane(
     val: &Value,
     expected_org_id: &str,
@@ -209,9 +211,7 @@ fn parse_groups_lane(
     let ctx = "org_read_model.groups";
     let obj = req_obj(val, ctx)?;
     if req_str(obj, "organizationId", ctx)? != expected_org_id {
-        return Err(SyncError::Protocol(
-            "groups lane organizationId mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("groups lane organizationId mismatch"));
     }
     let member_group_id = req_non_empty_str(obj, "memberGroupId", ctx)?;
     let arr = req_array(obj, "groups", ctx)?;
@@ -219,9 +219,7 @@ fn parse_groups_lane(
     for (idx, item) in arr.iter().enumerate() {
         let g = req_obj(item, "org_read_model.groups.item")?;
         if req_str(g, "organizationId", ctx)? != expected_org_id {
-            return Err(SyncError::Protocol(
-                "group summary organizationId mismatch".to_owned(),
-            ));
+            return Err(SyncError::protocol("group summary organizationId mismatch"));
         }
         let verified_state = match g.get("currentState") {
             None | Some(Value::Null) => None,
@@ -231,13 +229,24 @@ fn parse_groups_lane(
                 "org_read_model.groups.currentState",
             )?),
         };
+        let group_id = req_non_empty_str(g, "groupId", ctx)?;
+        let is_builtin = req_bool(g, "isBuiltin", ctx)?;
+        let name = if is_builtin {
+            if group_id == member_group_id {
+                "Members".to_owned()
+            } else {
+                "Admins".to_owned()
+            }
+        } else {
+            String::new()
+        };
         rows.push(OrgGroupRow {
             organization_id: expected_org_id.to_owned(),
-            group_id: req_non_empty_str(g, "groupId", ctx)?,
+            group_id,
             sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
-            name: String::new(),
+            name,
             created_at: req_str(g, "createdAt", ctx)?,
-            is_builtin: req_bool(g, "isBuiltin", ctx)?,
+            is_builtin,
             verified_state,
             members_state_hash: None,
         });
@@ -245,6 +254,7 @@ fn parse_groups_lane(
     Ok((member_group_id, rows))
 }
 
+#[inline(never)]
 fn parse_memberships_lane(
     val: &Value,
     expected_org_id: &str,
@@ -253,15 +263,15 @@ fn parse_memberships_lane(
     let ctx = "org_read_model.groupMemberships";
     let obj = req_obj(val, ctx)?;
     if req_str(obj, "organizationId", ctx)? != expected_org_id {
-        return Err(SyncError::Protocol(
-            "groupMemberships lane organizationId mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "groupMemberships lane organizationId mismatch",
         ));
     }
     let groups_arr = req_array(obj, "groups", ctx)?;
     let deleted_arr = req_array(obj, "deletedGroupIds", ctx)?;
     if mode == OrgReadModelMode::Snapshot && !deleted_arr.is_empty() {
-        return Err(SyncError::Protocol(
-            "snapshot groupMemberships cannot list deletedGroupIds".to_owned(),
+        return Err(SyncError::protocol(
+            "snapshot groupMemberships cannot list deletedGroupIds",
         ));
     }
     let mut seen_groups = BTreeSet::new();
@@ -311,9 +321,7 @@ fn parse_memberships_lane(
         let gid = item
             .as_str()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol("deletedGroupIds must contain non-empty strings".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("deletedGroupIds must contain non-empty strings"))?
             .to_owned();
         if seen_groups.contains(&gid) || !seen_deleted.insert(gid.clone()) {
             return Err(SyncError::Protocol(format!(
@@ -325,6 +333,7 @@ fn parse_memberships_lane(
     Ok((replaced, deleted))
 }
 
+#[inline(never)]
 fn parse_grants_lane(
     val: &Value,
     expected_org_id: &str,
@@ -332,12 +341,10 @@ fn parse_grants_lane(
     let ctx = "org_read_model.grants";
     let obj = req_obj(val, ctx)?;
     if req_str(obj, "organizationId", ctx)? != expected_org_id {
-        return Err(SyncError::Protocol(
-            "grants lane organizationId mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("grants lane organizationId mismatch"));
     }
     let arr = req_array(obj, "grants", ctx)?;
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut rows = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
         let g = req_obj(item, "org_read_model.grants.item")?;
@@ -369,9 +376,9 @@ fn parse_grants_lane(
                 )));
             }
         };
-        if !seen.insert((subject_type, subject_id, container_id.clone())) {
-            return Err(SyncError::Protocol(
-                "duplicate container grant in read model".to_owned(),
+        if !seen.insert(format!("{subject_type}\0{subject_id}\0{container_id}")) {
+            return Err(SyncError::protocol(
+                "duplicate container grant in read model",
             ));
         }
         let access_level = req_str(g, "accessLevel", ctx)?;
@@ -383,8 +390,8 @@ fn parse_grants_lane(
         let depth = req_i64(g, "depth", ctx)?;
         let epoch = req_i64(g, "metadataAccessEpoch", ctx)?;
         if depth < 0 || epoch < 1 {
-            return Err(SyncError::Protocol(
-                "invalid grant depth or metadataAccessEpoch".to_owned(),
+            return Err(SyncError::protocol(
+                "invalid grant depth or metadataAccessEpoch",
             ));
         }
         rows.push(OrgContainerGrantRow {
@@ -406,6 +413,7 @@ fn parse_grants_lane(
     Ok(rows)
 }
 
+#[inline(never)]
 fn parse_org_policy_lane(
     val: &Value,
     expected_org_id: &str,
@@ -413,12 +421,12 @@ fn parse_org_policy_lane(
     let ctx = "org_read_model.organizationPolicy";
     let obj = req_obj(val, ctx)?;
     if req_str(obj, "organizationId", ctx)? != expected_org_id {
-        return Err(SyncError::Protocol(
-            "organizationPolicy lane organizationId mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "organizationPolicy lane organizationId mismatch",
         ));
     }
     let st = obj
         .get("currentState")
-        .ok_or_else(|| SyncError::Protocol("organizationPolicy missing currentState".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("organizationPolicy missing currentState"))?;
     parse_verified_state(st, true, "org_read_model.organizationPolicy.currentState")
 }

@@ -94,15 +94,11 @@ pub fn canonical_local_schema_steps() -> Vec<LocalSchemaStep> {
 /// Returns [`SchemaError::InvalidInput`] if `savepoint_name` is not lowercase
 /// ASCII `snake_case`, or propagates any [`SchemaError`] from `operation` or
 /// SQLite savepoint commands.
-pub fn with_savepoint<S, T, F>(
+#[inline(never)]
+fn begin_schema_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     savepoint_name: &str,
-    operation: F,
-) -> Result<T, SchemaError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SchemaError>,
-{
+) -> Result<(), SchemaError> {
     if savepoint_name.is_empty()
         || !savepoint_name
             .bytes()
@@ -112,15 +108,44 @@ where
             "invalid SQLite savepoint name: {savepoint_name}"
         )));
     }
-    exec_plain(storage, &format!("SAVEPOINT {savepoint_name}"))?;
+    exec_plain(storage, &format!("SAVEPOINT {savepoint_name}"))
+}
+
+#[inline(never)]
+fn release_schema_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+) -> Result<(), SchemaError> {
+    if let Err(release_err) = exec_plain(storage, &format!("RELEASE SAVEPOINT {savepoint_name}")) {
+        let _ = rollback_and_release_savepoint(storage, savepoint_name);
+        return Err(release_err);
+    }
+    Ok(())
+}
+
+/// Runs `operation` inside a named SQLite `SAVEPOINT`, rolling back and
+/// releasing the savepoint if `operation` returns an error or `RELEASE` fails.
+///
+/// Works identically standalone (implicit transaction) or nested inside an
+/// outer `BEGIN ... COMMIT` transaction (such as a `.tbu` backup restore).
+///
+/// # Errors
+/// Returns [`SchemaError::InvalidInput`] if `savepoint_name` is not lowercase
+/// ASCII `snake_case`, or propagates any [`SchemaError`] from `operation` or
+/// SQLite savepoint commands.
+pub fn with_savepoint<S, T, F>(
+    storage: &mut S,
+    savepoint_name: &str,
+    operation: F,
+) -> Result<T, SchemaError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SchemaError>,
+{
+    begin_schema_savepoint(storage, savepoint_name)?;
     match operation(storage) {
         Ok(value) => {
-            if let Err(release_err) =
-                exec_plain(storage, &format!("RELEASE SAVEPOINT {savepoint_name}"))
-            {
-                let _ = rollback_and_release_savepoint(storage, savepoint_name);
-                return Err(release_err);
-            }
+            release_schema_savepoint(storage, savepoint_name)?;
             Ok(value)
         }
         Err(err) => {
@@ -130,6 +155,7 @@ where
     }
 }
 
+#[inline(never)]
 fn rollback_and_release_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     savepoint_name: &str,
@@ -399,16 +425,15 @@ fn run_pending_versions<S: StoragePort + ?Sized>(
 
 #[cfg(test)]
 mod count_tests {
-    use std::collections::BTreeMap;
 
     use super::*;
 
     #[test]
     fn read_non_negative_count_clamps_negative_and_handles_missing_values() {
-        let mut columns = BTreeMap::new();
-        columns.insert("neg".to_owned(), SqlValue::Integer(-5));
-        columns.insert("pos".to_owned(), SqlValue::Integer(7));
-        columns.insert("text".to_owned(), SqlValue::Text("3".to_owned()));
+        let mut columns = tearleads_core::canonical::StringMap::new();
+        let _ = columns.insert("neg".to_owned(), SqlValue::Integer(-5));
+        let _ = columns.insert("pos".to_owned(), SqlValue::Integer(7));
+        let _ = columns.insert("text".to_owned(), SqlValue::Text("3".to_owned()));
         let row = SqlRow { columns };
         assert_eq!(read_non_negative_count(&row, "neg"), 0);
         assert_eq!(read_non_negative_count(&row, "pos"), 7);

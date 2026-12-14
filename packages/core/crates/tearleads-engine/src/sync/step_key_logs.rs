@@ -1,7 +1,7 @@
 //! Resumable key-log pagination (`KeyLogFetchStep`) and container KEK
 //! path/history hydration (`HydrateContainerKeksStep`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use serde_json::Value;
@@ -139,7 +139,7 @@ struct PendingKekPathRecovery {
     leaf_ep_id: String,
     leaf_kek: Zeroizing<[u8; 32]>,
     leaf_keyring: Option<Value>,
-    parent_keks: BTreeMap<String, (String, Zeroizing<[u8; 32]>)>,
+    parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)>,
     record_recovered_epoch: bool,
 }
 
@@ -366,12 +366,10 @@ impl HydrateContainerKeksStep {
             .get("containerKeks")
             .and_then(Value::as_array)
             .filter(|a| !a.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol("container projection missing containerKeks".to_owned())
-            })?;
-        let leaf_kek_level = keks_arr.last().ok_or_else(|| {
-            SyncError::Protocol("container projection missing leaf KEK".to_owned())
-        })?;
+            .ok_or_else(|| SyncError::protocol("container projection missing containerKeks"))?;
+        let leaf_kek_level = keks_arr
+            .last()
+            .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
         let cid = req_field(leaf_kek_level, "containerId", "leaf containerKek")?.to_owned();
         let leaf_ep_id =
             req_field(leaf_kek_level, "containerKeyEpochId", "leaf containerKek")?.to_owned();
@@ -381,10 +379,10 @@ impl HydrateContainerKeksStep {
                 .and_then(Value::as_u64)
                 .filter(|&e| e >= 1)
                 .ok_or_else(|| {
-                    SyncError::Protocol("leaf containerKek missing containerKeyEpoch".to_owned())
+                    SyncError::protocol("leaf containerKek missing containerKeyEpoch")
                 })?,
         )
-        .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
         let leaf_kek = deps
             .exec
             .known_container_keks()
@@ -396,7 +394,8 @@ impl HydrateContainerKeksStep {
         if !need_log || leaf_ep <= 1 {
             return Ok(None);
         }
-        let mut parent_keks: BTreeMap<String, (String, Zeroizing<[u8; 32]>)> = BTreeMap::new();
+        let mut parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)> =
+            tearleads_core::canonical::StringMap::new();
         for anc in keks_arr.iter().take(keks_arr.len().saturating_sub(1)) {
             if let (Some(anc_cid), Some(anc_ep_id)) = (
                 anc.get("containerId").and_then(Value::as_str),

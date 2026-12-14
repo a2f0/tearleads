@@ -2,8 +2,6 @@
 //! (`moveContainer`, `cancelContainerMove`, `discardBlockedContainerCreate`)
 //! plus shared hierarchy validation and intent-builder helpers.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_hierarchy::{
     ancestor_chain_len as repo_ancestor_chain_len, is_ancestor_or_self, subtree_max_height,
@@ -50,7 +48,7 @@ pub struct CancelContainerMoveResult {
 }
 
 pub(super) fn ancestor_chain_len(
-    by_id: &BTreeMap<String, ContainerRecord>,
+    by_id: &tearleads_core::canonical::StringMap<ContainerRecord>,
     start_id: &str,
 ) -> Result<usize, EditingError> {
     Ok(repo_ancestor_chain_len(by_id, start_id)?)
@@ -192,8 +190,9 @@ pub fn move_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     now_iso: &str,
 ) -> Result<MoveContainerResult, EditingError> {
     let all = list_all_containers(storage)?;
-    let by_id: BTreeMap<String, ContainerRecord> =
-        all.into_iter().map(|c| (c.id.clone(), c)).collect();
+    let by_id = tearleads_core::canonical::StringMap::from_pairs(
+        all.into_iter().map(|c| (c.id.clone(), c)),
+    );
     let container = by_id
         .get(container_id)
         .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))?;

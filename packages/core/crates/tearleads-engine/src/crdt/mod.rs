@@ -6,8 +6,14 @@ mod attachments_rows;
 /// Structured Tearleads document shape (`text`, `metadata`, `fields`, `content`
 /// attachments, and `rows` list) over [`loro::LoroDoc`].
 pub mod document_shape;
+mod version_vectors;
 
-use std::collections::BTreeMap;
+pub use self::version_vectors::{
+    VersionVectorSpan, decode_version_vector, empty_version_vector, encode_encoded_version_vector,
+    encode_version_vector, encode_version_vector_counters, export_updates_in_range,
+    list_version_vector_spans, merge_version_vectors, minimum_version_vectors,
+    satisfies_version_vector, version_vectors_equal,
+};
 
 use loro::{EncodedBlobMode, ExportMode, LoroDoc, LoroError, PeerID, VersionVector};
 use sha2::{Digest, Sha256};
@@ -49,17 +55,6 @@ pub struct DecodedImportBlobMeta {
     pub partial_end_version_vector: String,
     /// Base64 dependency version vector derived from `start_frontiers`.
     pub dependency_version_vector: String,
-}
-
-/// A contiguous per-peer counter span `(start_counter..end_counter]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VersionVectorSpan {
-    /// Decimal peer identifier.
-    pub peer_id: String,
-    /// Inclusive start counter.
-    pub start_counter: i32,
-    /// Exclusive end counter.
-    pub end_counter: i32,
 }
 
 /// Errors returned by Tearleads' Loro CRDT runtime.
@@ -174,153 +169,6 @@ pub fn create_document_with_peer_id(peer_id: PeerID) -> Result<LoroDoc, EngineCr
     doc.set_peer_id(peer_id)?;
     configure_change_timestamps(&doc);
     Ok(doc)
-}
-
-/// Encodes a [`VersionVector`] to base64 matching `encodeEncodedVersionVector`.
-#[must_use]
-pub fn encode_encoded_version_vector(vv: &VersionVector) -> String {
-    encode_base64(&vv.encode())
-}
-
-/// Encodes `doc.oplog_vv()` to base64 matching `encodeVersionVector`.
-#[must_use]
-pub fn encode_version_vector(doc: &LoroDoc) -> String {
-    encode_encoded_version_vector(&doc.oplog_vv())
-}
-
-/// Encodes the empty [`VersionVector`] to base64 matching `emptyVersionVector`.
-#[must_use]
-pub fn empty_version_vector() -> String {
-    encode_encoded_version_vector(&VersionVector::new())
-}
-
-/// Decodes an optional base64 [`VersionVector`] (`None` or `""` decodes to empty).
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] on invalid base64 or wire bytes.
-pub fn decode_version_vector(encoded: Option<&str>) -> Result<VersionVector, EngineCrdtError> {
-    let Some(text) = encoded.filter(|s| !s.is_empty()) else {
-        return Ok(VersionVector::new());
-    };
-    let bytes = decode_base64(text)?;
-    VersionVector::decode(&bytes)
-        .map_err(|err| EngineCrdtError::InvalidVersionVector(err.to_string()))
-}
-
-/// Returns `true` when `left` and `right` represent the exact same peer counters.
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if either input fails to decode.
-pub fn version_vectors_equal(
-    left: Option<&str>,
-    right: Option<&str>,
-) -> Result<bool, EngineCrdtError> {
-    Ok(decode_version_vector(left)? == decode_version_vector(right)?)
-}
-
-/// Returns `true` when `encoded_vv` covers every `(peer, counter)` in `required_vv`.
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if either input fails to decode.
-pub fn satisfies_version_vector(
-    encoded_vv: Option<&str>,
-    required_vv: &str,
-) -> Result<bool, EngineCrdtError> {
-    let vv = decode_version_vector(encoded_vv)?;
-    let req = decode_version_vector(Some(required_vv))?;
-    Ok(vv.includes_vv(&req))
-}
-
-/// Computes the element-wise maximum (join) across all version vectors in `encoded_vvs`.
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if any vector is malformed or
-/// contains a negative counter.
-pub fn merge_version_vectors(encoded_vvs: &[&str]) -> Result<String, EngineCrdtError> {
-    let mut merged = VersionVector::new();
-    for encoded in encoded_vvs {
-        let vv = decode_version_vector(Some(encoded))?;
-        for (&peer, &counter) in vv.iter() {
-            if counter < 0 {
-                return Err(EngineCrdtError::InvalidVersionVector(format!(
-                    "negative version vector counter {counter} for peer {peer}"
-                )));
-            }
-        }
-        merged.merge(&vv);
-    }
-    Ok(encode_encoded_version_vector(&merged))
-}
-
-/// Encodes per-peer counters into the canonical base64 version-vector wire format.
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if any peer ID is non-numeric or
-/// counter is negative.
-pub fn encode_version_vector_counters(
-    counters: &BTreeMap<String, i32>,
-) -> Result<String, EngineCrdtError> {
-    let mut vv = VersionVector::new();
-    for (peer_str, &counter) in counters {
-        if peer_str.is_empty() || !peer_str.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(EngineCrdtError::InvalidVersionVector(format!(
-                "version vector peer id must be numeric: {peer_str}"
-            )));
-        }
-        if counter < 0 {
-            return Err(EngineCrdtError::InvalidVersionVector(format!(
-                "version vector counter must be non-negative: {counter}"
-            )));
-        }
-        let peer: PeerID = peer_str.parse().map_err(|_| {
-            EngineCrdtError::InvalidVersionVector(format!("peer id out of u64 range: {peer_str}"))
-        })?;
-        if counter > 0 {
-            vv.insert(peer, counter);
-        }
-    }
-    Ok(encode_encoded_version_vector(&vv))
-}
-
-/// Lists non-empty per-peer counter spans between `partial_start_vv` and `partial_end_vv`.
-///
-/// Spans are sorted lexicographically by decimal `peer_id` string to match
-/// `packages/loro/src/document.ts` (`left.peerId.localeCompare(right.peerId)`).
-///
-/// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if decoding fails or `end < start`.
-pub fn list_version_vector_spans(
-    partial_start_vv: &str,
-    partial_end_vv: &str,
-) -> Result<Vec<VersionVectorSpan>, EngineCrdtError> {
-    let start = decode_version_vector(Some(partial_start_vv))?;
-    let end = decode_version_vector(Some(partial_end_vv))?;
-    for (&peer, &start_counter) in start.iter() {
-        let end_counter = end.get(&peer).copied().unwrap_or(0);
-        if start_counter < 0 || end_counter < 0 || start_counter > end_counter {
-            return Err(EngineCrdtError::InvalidVersionVector(
-                "version vector end must cover start".to_owned(),
-            ));
-        }
-    }
-    let mut spans = Vec::new();
-    for (&peer, &end_counter) in end.iter() {
-        let start_counter = start.get(&peer).copied().unwrap_or(0);
-        if end_counter < 0 {
-            return Err(EngineCrdtError::InvalidVersionVector(
-                "version vector counter outside supported range".to_owned(),
-            ));
-        }
-        if end_counter > start_counter {
-            spans.push(VersionVectorSpan {
-                peer_id: peer.to_string(),
-                start_counter,
-                end_counter,
-            });
-        }
-    }
-    tearleads_core::canonical::sort_stable_by(&mut spans, |a, b| a.peer_id.cmp(&b.peer_id));
-    Ok(spans)
 }
 
 /// Decodes and validates a Loro import blob's metadata with checksum verification,

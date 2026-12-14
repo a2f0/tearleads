@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -49,7 +48,7 @@ fn rekey_once(
     alice: &UserActor,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
 ) -> crate::sync::mutations::ContainerRotationPlan {
-    let empty_keks = BTreeMap::new();
+    let empty_keks = StringMap::new();
     build_container_rekey_plan(
         &PureRustBulkCrypto,
         rng,
@@ -195,11 +194,11 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([
+    let user_targets = StringMap::from([
         ("alice".to_owned(), alice.target.clone()),
         ("bob".to_owned(), bob.target.clone()),
     ]);
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
@@ -208,7 +207,7 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(11_000);
 
@@ -337,9 +336,9 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -348,7 +347,7 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(14_000);
 

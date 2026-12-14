@@ -2,8 +2,6 @@
 //! `OutgoingQueueMerge` settlement, bounded `409` rekeying, and structured
 //! `409`/`400`/`404` conflict classification.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::{get_document, upsert_document};
@@ -20,6 +18,11 @@ use zeroize::Zeroizing;
 use crate::crdt::{decode_base64, get_import_blob_metadata, merge_version_vectors};
 
 use super::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
+pub use super::document_push_seed::{FrozenInitialSeed, snapshot_initial_seed_for_local_doc};
+pub(crate) use super::document_push_seed::{
+    InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
+    settle_committed_initial_seed_update,
+};
 use super::document_sync_wire::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
@@ -148,8 +151,8 @@ where
 {
     validate_path_segment(&req.frontier.document_id, "documentId")?;
     if req.frontier.pull_cursor.is_some() {
-        return Err(SyncError::Protocol(
-            "continued pulls with pullCursor must be read-only".to_owned(),
+        return Err(SyncError::protocol(
+            "continued pulls with pullCursor must be read-only",
         ));
     }
 
@@ -306,8 +309,8 @@ pub(super) fn build_push_body(
     let body_bytes = serde_json::to_vec(&body_val)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize push body: {e}")))?;
     if body_bytes.len() > MAX_DOCUMENT_SYNC_REQUEST_BYTES {
-        return Err(SyncError::Protocol(
-            "serialized outgoing document sync request exceeds 16 MiB ceiling".to_owned(),
+        return Err(SyncError::protocol(
+            "serialized outgoing document sync request exceeds 16 MiB ceiling",
         ));
     }
     Ok(body_val)
@@ -325,7 +328,8 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
         &req.frontier.document_id,
         req.frontier.content_key_epoch,
     )?;
-    let sent_set: BTreeSet<&str> = sent_meta.iter().map(|(id, _, _)| id.as_str()).collect();
+    let sent_set: std::collections::BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(sent_meta.iter().map(|(id, _, _)| id.clone()));
     for acc_id in &response.accepted_outgoing_update_ids {
         if !sent_set.contains(acc_id.as_str()) {
             return Err(SyncError::Protocol(format!(

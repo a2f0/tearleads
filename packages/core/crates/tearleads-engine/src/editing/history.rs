@@ -5,7 +5,7 @@
 //! `packages/client-sdk/src/workflows/documents/history/documentHistory.ts`.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 use std::ops::ControlFlow;
 
 use loro::{ChangeMeta, Frontiers, ID, LoroDoc, PeerID, VersionVector};
@@ -91,23 +91,34 @@ struct TimelineNode {
     unmet_dependencies: usize,
 }
 
-fn collect_all_changes(doc: &LoroDoc) -> Result<BTreeMap<PeerID, Vec<ChangeMeta>>, EditingError> {
+fn collect_all_changes(doc: &LoroDoc) -> Result<Vec<(PeerID, Vec<ChangeMeta>)>, EditingError> {
     let frontiers = doc.oplog_frontiers();
     if frontiers.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(Vec::new());
     }
     let ids: Vec<ID> = frontiers.iter().collect();
-    let mut by_peer: BTreeMap<PeerID, Vec<ChangeMeta>> = BTreeMap::new();
-    let mut seen: BTreeSet<(PeerID, i32)> = BTreeSet::new();
+    let mut all: Vec<ChangeMeta> = Vec::new();
     doc.travel_change_ancestors(&ids, &mut |meta| {
-        if seen.insert((meta.id.peer, meta.id.counter)) {
-            by_peer.entry(meta.id.peer).or_default().push(meta);
-        }
+        all.push(meta);
         ControlFlow::Continue(())
     })
     .map_err(|err| EditingError::Crdt(EngineCrdtError::Loro(err.to_string())))?;
-    for changes in by_peer.values_mut() {
-        tearleads_core::canonical::sort_stable_by_key(changes, |c| c.id.counter);
+    tearleads_core::canonical::sort_stable_by_key(&mut all, |c| (c.id.peer, c.id.counter));
+    let mut by_peer: Vec<(PeerID, Vec<ChangeMeta>)> = Vec::new();
+    for meta in all {
+        if let Some((last_peer, list)) = by_peer.last_mut()
+            && *last_peer == meta.id.peer
+        {
+            if list
+                .last()
+                .is_some_and(|prev| prev.id.counter == meta.id.counter)
+            {
+                continue;
+            }
+            list.push(meta);
+        } else {
+            by_peer.push((meta.id.peer, vec![meta]));
+        }
     }
     Ok(by_peer)
 }
@@ -129,14 +140,14 @@ fn find_change_node(peer_nodes: &[(usize, i32, i32)], counter: i32) -> Option<us
     None
 }
 
-type PeerNodeMap = BTreeMap<PeerID, Vec<(usize, i32, i32)>>;
+type PeerNodeMap = Vec<(PeerID, Vec<(usize, i32, i32)>)>;
 
 fn build_timeline_graph(
-    changes_by_peer: BTreeMap<PeerID, Vec<ChangeMeta>>,
+    changes_by_peer: Vec<(PeerID, Vec<ChangeMeta>)>,
 ) -> (Vec<TimelineNode>, Vec<Frontiers>, PeerNodeMap) {
     let mut nodes: Vec<TimelineNode> = Vec::new();
     let mut declared_deps: Vec<Frontiers> = Vec::new();
-    let mut peer_index: PeerNodeMap = BTreeMap::new();
+    let mut peer_index: PeerNodeMap = Vec::with_capacity(changes_by_peer.len());
     for (peer_id, changes) in changes_by_peer {
         let mut pnodes = Vec::with_capacity(changes.len());
         for change in changes {
@@ -161,7 +172,7 @@ fn build_timeline_graph(
             });
             declared_deps.push(change.deps);
         }
-        peer_index.insert(peer_id, pnodes);
+        peer_index.push((peer_id, pnodes));
     }
     (nodes, declared_deps, peer_index)
 }
@@ -171,21 +182,23 @@ fn link_timeline_dependencies(
     declared_deps: &[Frontiers],
     peer_index: &PeerNodeMap,
 ) {
-    for pnodes in peer_index.values() {
+    for (_, pnodes) in peer_index {
         for (pos, &(node_idx, _, _)) in pnodes.iter().enumerate() {
-            let mut deps = BTreeSet::new();
+            let mut deps: Vec<usize> = Vec::new();
             if pos > 0
                 && let Some(&(prev_idx, _, _)) = pnodes.get(pos - 1)
             {
-                deps.insert(prev_idx);
+                deps.push(prev_idx);
             }
             if let Some(frontiers) = declared_deps.get(node_idx) {
                 for dep_id in frontiers.iter() {
-                    if let Some(holder_list) = peer_index.get(&dep_id.peer)
+                    if let Ok(pidx) = peer_index.binary_search_by_key(&dep_id.peer, |&(p, _)| p)
+                        && let Some((_, holder_list)) = peer_index.get(pidx)
                         && let Some(holder_idx) = find_change_node(holder_list, dep_id.counter)
                         && holder_idx != node_idx
+                        && !deps.contains(&holder_idx)
                     {
-                        deps.insert(holder_idx);
+                        deps.push(holder_idx);
                     }
                 }
             }
@@ -299,8 +312,7 @@ pub struct DocumentHistoryViewer {
     stops: Vec<DocumentHistoryStop>,
     cursor_index: isize,
     cursor_vv: VersionVector,
-    cache_order: VecDeque<isize>,
-    cache_views: BTreeMap<isize, DocumentHistoryView>,
+    cache_views: Vec<(isize, DocumentHistoryView)>,
 }
 
 impl std::fmt::Debug for DocumentHistoryViewer {
@@ -326,8 +338,7 @@ impl DocumentHistoryViewer {
             stops,
             cursor_index: -1,
             cursor_vv: VersionVector::new(),
-            cache_order: VecDeque::with_capacity(VIEW_CACHE_SIZE + 1),
-            cache_views: BTreeMap::new(),
+            cache_views: Vec::with_capacity(VIEW_CACHE_SIZE + 1),
         })
     }
 
@@ -425,9 +436,10 @@ impl DocumentHistoryViewer {
     /// Returns [`EditingError::HistoryStopOutOfRange`] or [`EditingError::Crdt`].
     pub fn view_at(&mut self, index: isize) -> Result<DocumentHistoryView, EditingError> {
         self.validate_index(index, -1)?;
-        if let Some(cached) = self.cache_views.get(&index).cloned() {
-            self.cache_order.retain(|&k| k != index);
-            self.cache_order.push_back(index);
+        if let Some(pos) = self.cache_views.iter().position(|(k, _)| *k == index) {
+            let entry = self.cache_views.remove(pos);
+            let cached = entry.1.clone();
+            self.cache_views.push(entry);
             return Ok(cached);
         }
         let frontiers = self.frontiers_at(index)?;
@@ -436,12 +448,9 @@ impl DocumentHistoryViewer {
             .map_err(EngineCrdtError::from)?;
         self.doc.detach();
         let view = read_document_history_view(&self.doc);
-        self.cache_order.push_back(index);
-        self.cache_views.insert(index, view.clone());
-        while self.cache_order.len() > VIEW_CACHE_SIZE {
-            if let Some(oldest) = self.cache_order.pop_front() {
-                self.cache_views.remove(&oldest);
-            }
+        self.cache_views.push((index, view.clone()));
+        while self.cache_views.len() > VIEW_CACHE_SIZE {
+            let _ = self.cache_views.remove(0);
         }
         Ok(view)
     }

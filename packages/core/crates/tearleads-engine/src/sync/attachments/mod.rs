@@ -16,7 +16,9 @@ mod wire_http;
 mod wire_parse;
 mod wire_types;
 
-pub(crate) use self::hydrate::{decrypt_verified_binding_bytes, should_hydrate_slot};
+pub(crate) use self::hydrate::{
+    decrypt_verified_binding_bytes, rejected_binding_key, should_hydrate_slot,
+};
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
     PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,

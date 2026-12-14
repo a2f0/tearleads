@@ -2,42 +2,40 @@
 //! `POST /documents/{id}/sync`), sendable processed-cursor resolution,
 //! durable tail persistence, and atomic projection materialization.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use loro::PeerID;
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_remote_history_updates_idempotent,
 };
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, DocumentVoidStage, PullPageKind, PullPagePosition,
-    RecordedDocumentVoid, get_document_sync_progress, list_recorded_import_voids,
-    record_document_sync_verdicts,
+    DocumentSyncVerdictInput, PullPageKind, PullPagePosition, RecordedDocumentVoid,
+    get_document_sync_progress, list_recorded_import_voids, record_document_sync_verdicts,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
+use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
-    encode_base64, encode_version_vector, export_full_history_snapshot, merge_version_vectors,
-    satisfies_version_vector,
+    encode_base64, encode_version_vector, export_full_history_snapshot, satisfies_version_vector,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
-    JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
+    JudgePageContext, JudgedPullPage, build_updated_document_row, judge_pulled_updates_on_scratch,
 };
 pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
     MAX_DOCUMENT_PULL_BATCH_ITEMS, parse_document_sync_response, parse_pull_item_failure,
 };
-pub use super::document_sync_wire::{DocumentPullItemFailure, WriterKeyIdentity};
+pub use super::document_sync_wire::{DocumentPullItemFailure, WriterKeyIdentity, WriterKeyMap};
 use super::http::SyncHttpClient;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -92,16 +90,17 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             "document pulls batch size must be 1..={MAX_DOCUMENT_PULL_BATCH_ITEMS}"
         )));
     }
-    let mut planned_epochs = BTreeMap::new();
+    let mut planned_epochs: tearleads_core::canonical::StringMap<u32> =
+        tearleads_core::canonical::StringMap::new();
     let mut req_items = Vec::with_capacity(items.len());
     for item in items {
         if item.document_id.is_empty()
             || planned_epochs
-                .insert(item.document_id.as_str(), item.content_key_epoch)
+                .insert(item.document_id.clone(), item.content_key_epoch)
                 .is_some()
         {
-            return Err(SyncError::Protocol(
-                "document pulls batch has empty or duplicate documentId".to_owned(),
+            return Err(SyncError::protocol(
+                "document pulls batch has empty or duplicate documentId",
             ));
         }
         let mut obj = Map::new();
@@ -122,7 +121,7 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         .get("results")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
-        .ok_or_else(|| SyncError::Protocol("document pulls response missing results".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document pulls response missing results"))?;
 
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(raw_results.len());
@@ -131,9 +130,7 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             .get("documentId")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol("document pull result missing documentId".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("document pull result missing documentId"))?
             .to_owned();
         if !seen.insert(doc_id.clone()) {
             return Err(SyncError::Protocol(format!(
@@ -161,14 +158,14 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 failure: parse_pull_item_failure(fail_val)?,
             });
         } else {
-            return Err(SyncError::Protocol(
-                "document pull result missing sync, deferred, and failure".to_owned(),
+            return Err(SyncError::protocol(
+                "document pull result missing sync, deferred, and failure",
             ));
         }
     }
     if seen.len() != planned_epochs.len() {
-        return Err(SyncError::Protocol(
-            "document pulls response omitted requested documentIds".to_owned(),
+        return Err(SyncError::protocol(
+            "document pulls response omitted requested documentIds",
         ));
     }
     Ok(out)
@@ -191,6 +188,12 @@ pub fn pull_document_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     parse_document_sync_response(&resp, &frontier.document_id, frontier.content_key_epoch)
 }
 
+/// Canonical lookup key for [`ApplyPulledPageInput::document_authorizations`].
+#[must_use]
+pub fn document_authorization_key(manifest_hash: &str, target_hash: &str) -> String {
+    format!("{manifest_hash}\0{target_hash}")
+}
+
 /// Parameters for [`judge_and_apply_pulled_document_page`].
 pub struct ApplyPulledPageInput<'a> {
     /// Local document `app_kind`.
@@ -205,11 +208,12 @@ pub struct ApplyPulledPageInput<'a> {
     pub deks: &'a RecoveredDocumentDeks,
     /// Required map of `(writerUserId, writerDeviceId, writerKeyFingerprint) -> raw ML-DSA-87 public key`
     /// for mandatory identity-bound `WriteHeader` signature verification on every served update.
-    pub writer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    pub writer_public_keys: &'a WriterKeyMap,
     /// Required map of `(accessManifestHash, targetHash) -> DocumentWriteAuthorizationEvidence`
     /// proving each update's writer held write/admin access through committed
     /// container paths (`assert_document_authorization`).
-    pub document_authorizations: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+    pub document_authorizations:
+        &'a tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>,
     /// True if this page started the pull (`pullCursor` was `None`).
     pub is_first_page: bool,
     /// Processed cursor sent in this page's pull request, if any.
@@ -272,18 +276,17 @@ where
         .get(&input.own_peer_id)
         .copied()
         .unwrap_or(0);
-    let known_final_voids: BTreeMap<String, DocumentVoidStage> =
-        tearleads_core::canonical::collect_btree_map(
-            list_recorded_import_voids(
-                storage,
-                input.app_kind,
-                input.local_id,
-                DOCUMENT_VERDICT_JUDGE,
-            )?
-            .into_iter()
-            .filter(RecordedDocumentVoid::is_final)
-            .map(|v| (v.update_id, v.stage)),
-        );
+    let known_final_voids = tearleads_core::canonical::StringMap::from_pairs(
+        list_recorded_import_voids(
+            storage,
+            input.app_kind,
+            input.local_id,
+            DOCUMENT_VERDICT_JUDGE,
+        )?
+        .into_iter()
+        .filter(RecordedDocumentVoid::is_final)
+        .map(|v| (v.update_id, v.stage)),
+    );
 
     let judged = judge_pulled_updates_on_scratch(
         crypto,
@@ -307,6 +310,50 @@ where
     commit_pulled_page_to_storage(storage, response, input, &judged)
 }
 
+fn build_remote_tail_rows(
+    input: &ApplyPulledPageInput<'_>,
+    judged: &JudgedPullPage,
+) -> Vec<DocumentHistoryUpdate> {
+    judged
+        .accepted
+        .iter()
+        .map(|u| DocumentHistoryUpdate {
+            id: format!("remote:{}", u.id),
+            app_kind: input.app_kind.to_owned(),
+            local_id: input.local_id.to_owned(),
+            update_data: encode_base64(&u.plaintext),
+            created_at: u.created_at.clone(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        })
+        .collect()
+}
+
+fn build_pull_page_position(
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    has_deferred: bool,
+) -> PullPagePosition {
+    let kind = if has_deferred {
+        PullPageKind::Held
+    } else {
+        match (input.is_first_page, response.pull_page.has_more) {
+            (true, false) => PullPageKind::Single,
+            (true, true) => PullPageKind::First,
+            (false, false) => PullPageKind::Last,
+            (false, true) => PullPageKind::Middle,
+        }
+    };
+    PullPagePosition {
+        kind,
+        sent_cursor: input.sent_processed_cursor.map(str::to_owned),
+        through_update_count: response.pull_page.through_update_count,
+        through_update_id: response.pull_page.through_update_id.clone(),
+    }
+}
+
 fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     response: &DocumentSyncResponseWire,
@@ -327,22 +374,8 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         .map(|p| p.update_id.clone())
         .collect();
     let has_incomplete = response.pull_page.has_more || !judged.deferred_ids.is_empty();
-
-    let tail_rows: Vec<DocumentHistoryUpdate> = judged
-        .accepted
-        .iter()
-        .map(|u| DocumentHistoryUpdate {
-            id: format!("remote:{}", u.id),
-            app_kind: input.app_kind.to_owned(),
-            local_id: input.local_id.to_owned(),
-            update_data: encode_base64(&u.plaintext),
-            created_at: u.created_at.clone(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        })
-        .collect();
+    let tail_rows = build_remote_tail_rows(input, judged);
+    let pull_pos = build_pull_page_position(response, input, !judged.deferred_ids.is_empty());
 
     run_in_savepoint(storage, "apply_pulled_page", |tx| {
         let existing = get_document(tx, input.app_kind, input.local_id)?;
@@ -364,23 +397,20 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             judged.deferred_ids.is_empty(),
         )?;
         let _ = upsert_document(tx, &doc_row)?;
-
-        let page_kind = if judged.deferred_ids.is_empty() {
-            match (input.is_first_page, response.pull_page.has_more) {
-                (true, false) => PullPageKind::Single,
-                (true, true) => PullPageKind::First,
-                (false, false) => PullPageKind::Last,
-                (false, true) => PullPageKind::Middle,
-            }
-        } else {
-            PullPageKind::Held
-        };
-        let pull_pos = PullPagePosition {
-            kind: page_kind,
-            sent_cursor: input.sent_processed_cursor.map(str::to_owned),
-            through_update_count: response.pull_page.through_update_count,
-            through_update_id: response.pull_page.through_update_id.clone(),
-        };
+        let pulled_slots: Vec<String> = list_document_attachments(&judged.scratch)
+            .into_iter()
+            .map(|slot| slot.slot_id)
+            .collect();
+        if !pulled_slots.is_empty() {
+            let _ = record_attachment_slots(
+                tx,
+                input.app_kind,
+                input.local_id,
+                &response.document_id,
+                &pulled_slots,
+                input.now_iso,
+            )?;
+        }
         let _ = record_document_sync_verdicts(
             tx,
             &DocumentSyncVerdictInput {
@@ -409,72 +439,4 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         frontier_version_vector: final_frontier,
         has_more: has_incomplete,
     })
-}
-
-fn build_updated_document_row(
-    existing: Option<DocumentRecord>,
-    response: &DocumentSyncResponseWire,
-    input: &ApplyPulledPageInput<'_>,
-    final_frontier: &str,
-    accepted_end_vvs: &[&str],
-    no_deferred: bool,
-) -> Result<DocumentRecord, RepoError> {
-    let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
-        app_kind: input.app_kind.to_owned(),
-        local_id: input.local_id.to_owned(),
-        document_id: Some(response.document_id.clone()),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "read".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: input.now_iso.to_owned(),
-    });
-    doc_row.document_id = Some(response.document_id.clone());
-    if response.commit_lsn_tracked
-        && let Some(ref lsn) = response.commit_lsn
-    {
-        doc_row.last_commit_lsn = Some(lsn.clone());
-    }
-    doc_row.pull_continuation = if no_deferred {
-        response.pull_page.next_cursor.clone()
-    } else {
-        None
-    };
-    doc_row.snapshot_end_version = if doc_row.snapshot_end_version.is_empty() {
-        final_frontier.to_owned()
-    } else {
-        merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
-            |err| RepoError::CorruptRow {
-                table: "documents",
-                column: "snapshot_end_version",
-                detail: err.to_string(),
-            },
-        )?
-    };
-    // Raise `committed_version` strictly from accepted remote update spans,
-    // NEVER from `final_frontier` (which includes unsent local queued ops).
-    if !accepted_end_vvs.is_empty() {
-        let mut all_vvs = Vec::with_capacity(accepted_end_vvs.len() + 1);
-        if let Some(prev) = doc_row.committed_version.as_deref() {
-            all_vvs.push(prev);
-        }
-        all_vvs.extend_from_slice(accepted_end_vvs);
-        let merged = merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
-            table: "documents",
-            column: "committed_version",
-            detail: err.to_string(),
-        })?;
-        doc_row.committed_version = Some(merged);
-    }
-    input.now_iso.clone_into(&mut doc_row.updated_at);
-    Ok(doc_row)
 }

@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -24,24 +25,20 @@ pub struct CitedPathFloors<'a> {
     pub floor_by_container_id: Option<&'a BTreeMap<String, Value>>,
     /// Map from verified container `manifestHash` to that container event's
     /// signed `dependencyManifestHashes` for ancestor non-regression checks.
-    pub container_event_dependencies: Option<&'a BTreeMap<String, Vec<String>>>,
+    pub container_event_dependencies: Option<&'a StringMap<Vec<String>>>,
 }
 
 /// Returns `true` iff `head` equals `floor` or descends from `floor` through
 /// verified `state.previousManifestHash` links in `entries_by_hash`
 /// (`descendsFrom` in `containerAncestorCitations.ts`).
 #[must_use]
-pub fn descends_from(
-    entries_by_hash: &BTreeMap<&str, &Value>,
-    head: &Value,
-    floor: &Value,
-) -> bool {
+pub fn descends_from(entries_by_hash: &StringMap<&Value>, head: &Value, floor: &Value) -> bool {
     let Some(floor_mh) = floor.get("manifestHash").and_then(Value::as_str) else {
         return false;
     };
     let floor_epoch = floor.pointer("/state/epoch").and_then(Value::as_u64);
     let mut current = Some(head);
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     while let Some(node) = current {
         let Some(mh) = node.get("manifestHash").and_then(Value::as_str) else {
             return false;
@@ -49,7 +46,7 @@ pub fn descends_from(
         if mh == floor_mh {
             return true;
         }
-        if !seen.insert(mh) || seen.len() >= MAX_LINEAGE_STEPS {
+        if !seen.insert(mh.to_owned()) || seen.len() >= MAX_LINEAGE_STEPS {
             return false;
         }
         if let (Some(cur_ep), Some(min_ep)) = (
@@ -72,12 +69,12 @@ pub fn descends_from(
 /// every cited container head must descend from both `floor_by_container_id`
 /// and every manifest in `floor_manifest_hashes`.
 pub(super) fn assert_container_heads_descend_from_floors(
-    cited_by_container_id: &BTreeMap<&str, &Value>,
-    entries_by_hash: &BTreeMap<&str, &Value>,
+    cited_by_container_id: &StringMap<&Value>,
+    entries_by_hash: &StringMap<&Value>,
     floors: &CitedPathFloors<'_>,
 ) -> Result<(), SyncError> {
     if let Some(floor_map) = floors.floor_by_container_id {
-        for (&cid, &cited_head) in cited_by_container_id {
+        for (cid, &cited_head) in cited_by_container_id {
             if let Some(floor) = floor_map.get(cid)
                 && !descends_from(entries_by_hash, cited_head, floor)
             {
@@ -130,8 +127,8 @@ pub(super) fn assert_container_heads_descend_from_floors(
 /// or by that cited child's own signed citations.
 pub(super) fn assert_cited_ancestors_do_not_regress(
     path: &[Value],
-    entries_by_hash: &BTreeMap<&str, &Value>,
-    container_event_deps: Option<&BTreeMap<String, Vec<String>>>,
+    entries_by_hash: &StringMap<&Value>,
+    container_event_deps: Option<&StringMap<Vec<String>>>,
 ) -> Result<(), SyncError> {
     let Some(leaf) = path.last() else {
         return Ok(());
@@ -184,7 +181,7 @@ pub(super) fn assert_cited_ancestors_do_not_regress(
 fn verified_cited_head<'a>(
     cited_hashes: &[String],
     container_id: &str,
-    entries_by_hash: &BTreeMap<&str, &'a Value>,
+    entries_by_hash: &StringMap<&'a Value>,
 ) -> Result<Option<&'a Value>, SyncError> {
     let mut found: Option<&'a Value> = None;
     for mh in cited_hashes {
@@ -215,13 +212,13 @@ fn verified_cited_head<'a>(
 /// predecessor hash is missing from `doc_by_hash`.
 pub fn collect_document_manifest_floor_hashes(
     head: &Value,
-    doc_by_hash: &BTreeMap<String, &Value>,
+    doc_by_hash: &StringMap<&Value>,
 ) -> Result<Vec<String>, SyncError> {
     let mut floors: BTreeSet<String> = BTreeSet::new();
-    let mut visited: BTreeSet<&str> = BTreeSet::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut current = head;
     while let Some(mh) = current.get("manifestHash").and_then(Value::as_str) {
-        if !visited.insert(mh) || visited.len() >= MAX_LINEAGE_STEPS {
+        if !visited.insert(mh.to_owned()) || visited.len() >= MAX_LINEAGE_STEPS {
             break;
         }
         if let Some(deps) = current
@@ -258,9 +255,9 @@ pub fn collect_document_manifest_floor_hashes(
 /// container bundle in `ctr_by_hash`.
 #[must_use]
 pub fn collect_container_event_dependencies(
-    ctr_by_hash: &BTreeMap<String, &Value>,
-) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
+    ctr_by_hash: &StringMap<&Value>,
+) -> StringMap<Vec<String>> {
+    let mut out = StringMap::new();
     for (mh, bundle) in ctr_by_hash {
         if let Some(deps) = bundle
             .pointer("/event/event/dependencyManifestHashes")
@@ -297,7 +294,7 @@ pub fn collect_document_chain_genesis_first<'a>(
     history: &'a [Value],
 ) -> Result<Vec<&'a Value>, SyncError> {
     let head_hash = req_field(head, "manifestHash", "document manifest")?;
-    let mut by_hash: BTreeMap<&str, &Value> = BTreeMap::new();
+    let mut by_hash: StringMap<&Value> = StringMap::new();
     for bundle in history {
         let mh = req_field(bundle, "manifestHash", "document manifest history")?;
         if mh == head_hash {
@@ -306,7 +303,7 @@ pub fn collect_document_chain_genesis_first<'a>(
                 "document manifest history repeats the current head",
             )));
         }
-        if by_hash.insert(mh, bundle).is_some() {
+        if by_hash.insert(mh.to_owned(), bundle).is_some() {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::DuplicateEntry,
                 "document manifest history contains duplicate manifestHash",
@@ -315,13 +312,13 @@ pub fn collect_document_chain_genesis_first<'a>(
     }
 
     let mut chain = Vec::with_capacity(history.len() + 1);
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut current = head;
     loop {
         let mh = req_field(current, "manifestHash", "document manifest")?;
-        if !seen.insert(mh) || chain.len() >= MAX_LINEAGE_STEPS {
-            return Err(SyncError::Crypto(
-                "document manifest history chain cycle or depth limit exceeded".to_owned(),
+        if !seen.insert(mh.to_owned()) || chain.len() >= MAX_LINEAGE_STEPS {
+            return Err(SyncError::crypto(
+                "document manifest history chain cycle or depth limit exceeded",
             ));
         }
         chain.push(current);
@@ -341,8 +338,8 @@ pub fn collect_document_chain_genesis_first<'a>(
         }
     }
     if chain.len() != history.len() + 1 {
-        return Err(SyncError::Crypto(
-            "document manifest history contains unreferenced bundle".to_owned(),
+        return Err(SyncError::crypto(
+            "document manifest history contains unreferenced bundle",
         ));
     }
     chain.reverse();

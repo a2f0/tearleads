@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use loro::{CommitOptions, LoroDoc};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, initialize_document_kind,
@@ -90,7 +91,7 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
     initialize_document_kind(&doc1, "contact")?;
     write_structured_fields(
         &doc1,
-        &BTreeMap::from([("firstName".to_owned(), Some("Ada".to_owned()))]),
+        &StringMap::from([("firstName".to_owned(), Some("Ada".to_owned()))]),
     )?;
     let attr = DocumentRowAttribution {
         user_id: "u1".to_owned(),
@@ -119,7 +120,7 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
     import_updates(&doc2, &[u1.as_slice()])?;
     write_structured_fields(
         &doc2,
-        &BTreeMap::from([("firstName".to_owned(), Some("Grace".to_owned()))]),
+        &StringMap::from([("firstName".to_owned(), Some("Grace".to_owned()))]),
     )?;
     upsert_document_row(
         &doc2,
@@ -267,7 +268,7 @@ fn build_multi_peer_blame_fixture()
     set_document_text(&doc_a, "Hi 👋 ")?;
     write_structured_fields(
         &doc_a,
-        &BTreeMap::from([("title".to_owned(), Some("List".to_owned()))]),
+        &StringMap::from([("title".to_owned(), Some("List".to_owned()))]),
     )?;
     upsert_document_row(
         &doc_a,
@@ -287,7 +288,7 @@ fn build_multi_peer_blame_fixture()
     doc_b.get_text("text").insert(4, "Bob")?;
     write_structured_fields(
         &doc_b,
-        &BTreeMap::from([("subtitle".to_owned(), Some("Team".to_owned()))]),
+        &StringMap::from([("subtitle".to_owned(), Some("Team".to_owned()))]),
     )?;
     upsert_document_row(
         &doc_b,
@@ -305,7 +306,7 @@ fn build_multi_peer_blame_fixture()
     import_updates(&doc_c, &[export_all_updates(&doc_b)?.as_slice()])?;
     write_structured_fields(
         &doc_c,
-        &BTreeMap::from([("ambiguous".to_owned(), Some("x".to_owned()))]),
+        &StringMap::from([("ambiguous".to_owned(), Some("x".to_owned()))]),
     )?;
     doc_c.commit();
 

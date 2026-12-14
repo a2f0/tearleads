@@ -1,7 +1,7 @@
 //! Monotonic security-anchor restore merges for trusted identity pins,
 //! organization founders, and principal grant retirements.
 
-use std::collections::HashMap;
+use tearleads_core::canonical::StringMap;
 
 use super::BackupError;
 use super::table::{
@@ -159,20 +159,20 @@ pub fn merge_trusted_identity_pins(
         }
     }
 
-    let mut user_by_signing_key: HashMap<(String, String), String> = HashMap::new();
+    let mut user_by_signing_key: StringMap<String> = StringMap::new();
     for row in current_rows.values() {
         let domain = require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)?;
         let signing_key = require_hash(row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
         let user_id = require_string(row, "user_id", IDENTITY_PIN_LABEL)?;
-        let composite = (domain.to_owned(), signing_key.to_owned());
-        if let Some(bound) = user_by_signing_key.get(&composite)
+        let composite = format!("{domain}\0{signing_key}");
+        if let Some(bound) = user_by_signing_key.get(composite.as_str())
             && bound != user_id
         {
             return Err(BackupError::invalid(format!(
                 "Backup conflicts with a trusted identity pin (user_id) in {domain}"
             )));
         }
-        user_by_signing_key.insert(composite, user_id.to_owned());
+        let _ = user_by_signing_key.insert(composite, user_id.to_owned());
     }
 
     Ok(Some(BackupTable {

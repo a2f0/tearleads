@@ -474,8 +474,8 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     )
     .unwrap();
     assert_eq!(keys.head_key_epoch, 2);
-    assert_eq!(*keys.secrets_by_epoch[&1], fx.ep1_secret);
-    assert_eq!(*keys.secrets_by_epoch[&2], fx.ep2_secret);
+    assert_eq!(**keys.secrets_by_epoch.get(&1).unwrap(), fx.ep1_secret);
+    assert_eq!(**keys.secrets_by_epoch.get(&2).unwrap(), fx.ep2_secret);
 
     let forged_err = sync_once(&mut conn, &mut client, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(

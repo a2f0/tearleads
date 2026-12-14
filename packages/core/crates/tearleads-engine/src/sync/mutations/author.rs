@@ -1,7 +1,6 @@
 //! Access event ML-DSA-87 signing and canonical container/document manifest
 //! derivation backed by `tearleads-core`.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -208,7 +207,7 @@ impl GroupPrincipalPolicyRef {
 /// `membershipAt: "referenced"` so past container and document manifests verify
 /// against the exact group membership at the version each manifest cites.
 pub(crate) fn build_referenced_principal_policies_json(
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Value {
     let policies: Vec<Value> = group_policies
         .values()
@@ -340,7 +339,7 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
     let mut signed_obj = unsigned
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("unsigned access event must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("unsigned access event must be object"))?;
     signed_obj.insert(
         "signature".to_owned(),
         Value::String(encode_canonical_base64(&sig)),

@@ -12,6 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tearleads_core::canonical::StringMap;
+
 /// State of reading a scope's persisted organization sync pauses from storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrganizationSyncPauseRead {
@@ -91,7 +93,7 @@ pub enum OrganizationSyncPauseEntry {
 }
 
 /// Map of organization IDs to their disjoint pause/resume-owed state.
-pub type OrganizationSyncPauseMap = BTreeMap<String, OrganizationSyncPauseEntry>;
+pub type OrganizationSyncPauseMap = StringMap<OrganizationSyncPauseEntry>;
 
 /// Event driving [`transition_org_sync_pause_map`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +130,7 @@ pub fn transition_org_sync_pause_map(
             paused,
             resume_resets,
         } => {
-            let mut next = BTreeMap::new();
+            let mut next = StringMap::new();
             for (org_id, nonce) in resume_resets {
                 if !paused.contains(org_id) {
                     next.insert(
@@ -205,7 +207,7 @@ mod tests {
         resets.insert("org-b".to_owned(), "nonce-1".to_owned());
 
         let loaded = transition_org_sync_pause_map(
-            &BTreeMap::new(),
+            &OrganizationSyncPauseMap::new(),
             &OrganizationSyncPauseEvent::Loaded {
                 paused,
                 resume_resets: resets,

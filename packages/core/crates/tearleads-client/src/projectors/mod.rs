@@ -290,7 +290,7 @@ pub fn project_document_state_entries(
 pub fn project_document_state(
     kind: &str,
     text: &str,
-    raw_fields: &BTreeMap<String, RawFieldValue>,
+    raw_fields: &tearleads_core::canonical::StringMap<RawFieldValue>,
     rows: &[ProjectorRow],
 ) -> ProjectedDocumentState {
     let entries: Vec<(String, RawFieldValue)> = raw_fields

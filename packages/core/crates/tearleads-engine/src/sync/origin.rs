@@ -38,21 +38,21 @@ pub fn canonical_auth_origin(raw: &str) -> Result<String, SyncError> {
                 after,
             )
         } else {
-            return Err(SyncError::Protocol(
-                "Authentication origin must use http or https".to_owned(),
+            return Err(SyncError::protocol(
+                "Authentication origin must use http or https",
             ));
         }
     } else {
-        return Err(SyncError::Protocol(
-            "Authentication origin must be an absolute URL".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin must be an absolute URL",
         ));
     };
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace)
     {
-        return Err(SyncError::Protocol(
-            "Authentication origin has an invalid authority".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin has an invalid authority",
         ));
     }
 
@@ -76,24 +76,22 @@ pub fn canonical_auth_origin(raw: &str) -> Result<String, SyncError> {
 fn split_host_port(authority: &str) -> Result<(&str, Option<u16>), SyncError> {
     if let Some(after_open) = authority.strip_prefix('[') {
         let Some((ipv6, tail)) = after_open.split_once(']') else {
-            return Err(SyncError::Protocol(
-                "Authentication origin IPv6 host is unclosed".to_owned(),
+            return Err(SyncError::protocol(
+                "Authentication origin IPv6 host is unclosed",
             ));
         };
         if ipv6.is_empty() {
-            return Err(SyncError::Protocol(
-                "Authentication origin host is empty".to_owned(),
-            ));
+            return Err(SyncError::protocol("Authentication origin host is empty"));
         }
-        let host = authority.get(..=ipv6.len() + 1).ok_or_else(|| {
-            SyncError::Protocol("Authentication origin host slice error".to_owned())
-        })?;
+        let host = authority
+            .get(..=ipv6.len() + 1)
+            .ok_or_else(|| SyncError::protocol("Authentication origin host slice error"))?;
         if tail.is_empty() {
             return Ok((host, None));
         }
         let Some(port_str) = tail.strip_prefix(':') else {
-            return Err(SyncError::Protocol(
-                "Authentication origin authority has unexpected suffix".to_owned(),
+            return Err(SyncError::protocol(
+                "Authentication origin authority has unexpected suffix",
             ));
         };
         let port = parse_port(port_str)?;
@@ -101,17 +99,13 @@ fn split_host_port(authority: &str) -> Result<(&str, Option<u16>), SyncError> {
     }
     if let Some((host, port_str)) = authority.rsplit_once(':') {
         if host.is_empty() || host.contains(':') {
-            return Err(SyncError::Protocol(
-                "Authentication origin host is invalid".to_owned(),
-            ));
+            return Err(SyncError::protocol("Authentication origin host is invalid"));
         }
         let port = parse_port(port_str)?;
         Ok((host, Some(port)))
     } else {
         if authority.is_empty() {
-            return Err(SyncError::Protocol(
-                "Authentication origin host is empty".to_owned(),
-            ));
+            return Err(SyncError::protocol("Authentication origin host is empty"));
         }
         Ok((authority, None))
     }
@@ -123,8 +117,8 @@ fn validate_host(host: &str) -> Result<(), SyncError> {
             || !ipv6.contains(':')
             || !ipv6.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
         {
-            return Err(SyncError::Protocol(
-                "Authentication origin IPv6 host contains invalid characters".to_owned(),
+            return Err(SyncError::protocol(
+                "Authentication origin IPv6 host contains invalid characters",
             ));
         }
         return Ok(());
@@ -139,8 +133,8 @@ fn validate_host(host: &str) -> Result<(), SyncError> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
     {
-        return Err(SyncError::Protocol(
-            "Authentication origin host contains invalid characters".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin host contains invalid characters",
         ));
     }
     Ok(())
@@ -148,16 +142,16 @@ fn validate_host(host: &str) -> Result<(), SyncError> {
 
 fn parse_port(port_str: &str) -> Result<u16, SyncError> {
     if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(SyncError::Protocol(
-            "Authentication origin port must be numeric".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin port must be numeric",
         ));
     }
     let port: u16 = port_str
         .parse()
-        .map_err(|_| SyncError::Protocol("Authentication origin port out of range".to_owned()))?;
+        .map_err(|_| SyncError::protocol("Authentication origin port out of range"))?;
     if port == 0 {
-        return Err(SyncError::Protocol(
-            "Authentication origin port must be >= 1".to_owned(),
+        return Err(SyncError::protocol(
+            "Authentication origin port must be >= 1",
         ));
     }
     Ok(port)

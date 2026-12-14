@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::ports::{HttpPort, HttpRequest, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
@@ -10,6 +8,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -17,7 +16,9 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlob
 use crate::crdt::document_shape::write_structured_fields;
 use crate::crdt::{decode_base64, encode_base64, export_full_history_snapshot, import_snapshot};
 use crate::sync::attachments::prepare_blob_encryption;
-use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::document_sync_wire::{
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+};
 use crate::sync::hex_lower;
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, status_resp};
 use crate::test_support::{
@@ -88,7 +89,7 @@ fn assert_field_and_blob_and_placement_tampers_fail<S, B, A>(
         .unwrap();
     let tampered = loro::LoroDoc::new();
     import_snapshot(&tampered, &decode_base64(&contact_cp.snapshot).unwrap()).unwrap();
-    let mut patch = BTreeMap::new();
+    let mut patch = StringMap::new();
     patch.insert("firstName".to_owned(), Some("Tampered".to_owned()));
     write_structured_fields(&tampered, &patch).unwrap();
     let orig_snap = contact_cp.snapshot.clone();
@@ -336,12 +337,12 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
         })],
         false,
     );
-    let mut signers = BTreeMap::new();
+    let mut signers = WriterKeyMap::new();
     signers.insert(
         WriterKeyIdentity::new("user-test", "dev-test", &fx.dsa_fp),
         fx.dsa_pk.clone(),
     );
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
 
     let verified_bytes = verify_document_attachments_online(

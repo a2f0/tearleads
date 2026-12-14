@@ -64,15 +64,15 @@ pub struct ContainerSharePlan {
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     projection: &Value,
     recipient: &ContainerShareRecipient<'_>,
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ContainerSharePlan, SyncError> {
     let leaf = read_projection_leaf(projection)?;
@@ -274,7 +274,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
     let next_epoch = leaf
         .epoch
         .checked_add(1)
-        .ok_or_else(|| SyncError::Protocol("manifest epoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1,
         "containerId": leaf.container_id,
@@ -299,7 +299,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
 fn assemble_share_plan(
     leaf: &ProjectionLeaf<'_>,
     spec: &ShareRecipientSpec<'_>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     next_epoch: u64,
     body: Value,
     signed: SignedAccessEventResult,
@@ -327,7 +327,7 @@ fn assemble_share_plan(
         .kek
         .get("keyEpoch")
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("leaf KEK missing keyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("leaf KEK missing keyEpoch"))?;
     let previous_keyring = leaf.kek.get("keyring").filter(|v| !v.is_null()).cloned();
     let parent_kek_ref = leaf.parent_kek.map(parent_kek_ref_from_level).transpose()?;
     let history_refs =
@@ -376,14 +376,15 @@ fn collect_share_user_recipient_keys(
     state: &Value,
     new_user_recipient_key: Option<&Value>,
 ) -> Result<Vec<Value>, SyncError> {
-    let direct_user_ids: BTreeSet<&str> = state
-        .get("directGrants")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|g| g.get("subjectType").and_then(Value::as_str) == Some("user"))
-        .filter_map(|g| g.get("subjectId").and_then(Value::as_str))
-        .collect();
+    let direct_user_ids = tearleads_core::canonical::collect_btree_set(
+        state
+            .get("directGrants")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|g| g.get("subjectType").and_then(Value::as_str) == Some("user"))
+            .filter_map(|g| g.get("subjectId").and_then(Value::as_str)),
+    );
     let mut by_user: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(heads) = state
         .get("referencedUserDeviceHeads")
@@ -401,10 +402,10 @@ fn collect_share_user_recipient_keys(
                 .and_then(Value::as_u64)
                 .filter(|&e| e >= 1)
                 .ok_or_else(|| {
-                    SyncError::Protocol("referencedUserDeviceHead missing userKeyEpoch".to_owned())
+                    SyncError::protocol("referencedUserDeviceHead missing userKeyEpoch")
                 })?;
             let ep = u32::try_from(ep_u64)
-                .map_err(|_| SyncError::Protocol("userKeyEpoch exceeds u32".to_owned()))?;
+                .map_err(|_| SyncError::protocol("userKeyEpoch exceeds u32"))?;
             let rec_ep_id = derive_user_recipient_key_epoch_id(uid, ep, state_hash);
             let _ = by_user.insert(
                 uid.to_owned(),

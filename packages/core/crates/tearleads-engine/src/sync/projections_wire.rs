@@ -29,13 +29,11 @@ fn build_bundle_map(
     let bundles_obj = resp
         .get("bundles")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("projection batch missing bundles object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection batch missing bundles object"))?;
     let omitted = resp
         .get("omittedBundles")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("projection batch missing omittedBundles array".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("projection batch missing omittedBundles array"))?;
 
     let mut by_hash = BTreeMap::new();
     for (hash, served) in bundles_obj {
@@ -46,19 +44,19 @@ fn build_bundle_map(
         }
         let completed = complete_served_access_manifest_bundle(served)?;
         if completed.get("manifestHash").and_then(Value::as_str) != Some(hash.as_str()) {
-            return Err(SyncError::Protocol(
-                "served bundle manifestHash disagrees with bundles map key".to_owned(),
+            return Err(SyncError::protocol(
+                "served bundle manifestHash disagrees with bundles map key",
             ));
         }
         let _ = by_hash.insert(hash.clone(), completed);
     }
     for entry in omitted {
-        let hash = entry.as_str().ok_or_else(|| {
-            SyncError::Protocol("omittedBundles entry must be a string".to_owned())
-        })?;
+        let hash = entry
+            .as_str()
+            .ok_or_else(|| SyncError::protocol("omittedBundles entry must be a string"))?;
         if by_hash.contains_key(hash) {
-            return Err(SyncError::Protocol(
-                "omittedBundles overlaps served bundles".to_owned(),
+            return Err(SyncError::protocol(
+                "omittedBundles overlaps served bundles",
             ));
         }
         let held_bundle = held.bundles.get(hash).ok_or_else(|| {
@@ -79,9 +77,9 @@ fn build_bundle_map(
 }
 
 fn resolve_bundle(by_hash: &BTreeMap<String, Value>, val: &Value) -> Result<Value, SyncError> {
-    let hash = val.as_str().ok_or_else(|| {
-        SyncError::Protocol("manifest reference must be a hash string".to_owned())
-    })?;
+    let hash = val
+        .as_str()
+        .ok_or_else(|| SyncError::protocol("manifest reference must be a hash string"))?;
     by_hash
         .get(hash)
         .cloned()
@@ -113,7 +111,7 @@ fn decode_policy_evidence(
         .get("policyEvidenceByOrganization")
         .and_then(Value::as_object)
         .ok_or_else(|| {
-            SyncError::Protocol("projection batch missing policyEvidenceByOrganization".to_owned())
+            SyncError::protocol("projection batch missing policyEvidenceByOrganization")
         })?;
     let raw = map.get(org_id).and_then(Value::as_object).ok_or_else(|| {
         SyncError::Protocol(format!(
@@ -125,7 +123,7 @@ fn decode_policy_evidence(
         let mut filled = Vec::with_capacity(payloads.len());
         for entry in payloads {
             let entry_obj = entry.as_object().ok_or_else(|| {
-                SyncError::Protocol("organizationPayloads entry must be an object".to_owned())
+                SyncError::protocol("organizationPayloads entry must be an object")
             })?;
             let mut copy = entry_obj.clone();
             if matches!(entry_obj.get("payload"), Some(Value::Null) | None) {
@@ -134,8 +132,8 @@ fn decode_policy_evidence(
                     .and_then(|r| r.get("stateHash"))
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        SyncError::Protocol(
-                            "omitted organizationPayload missing reference.stateHash".to_owned(),
+                        SyncError::protocol(
+                            "omitted organizationPayload missing reference.stateHash",
                         )
                     })?;
                 let held_payload = held.directories.get(state_hash).ok_or_else(|| {
@@ -161,34 +159,30 @@ fn decode_keying_path(
 ) -> Result<Value, SyncError> {
     let obj = path_wire
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("container keying path must be an object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container keying path must be an object"))?;
     let path_arr = obj
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("container keying path missing non-empty path".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("container keying path missing non-empty path"))?;
     let keks_arr = obj
         .get("containerKeks")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("container keying path missing containerKeks".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("container keying path missing containerKeks"))?;
     if path_arr.len() != keks_arr.len() {
-        return Err(SyncError::Protocol(
-            "container KEK count must match manifest path length".to_owned(),
+        return Err(SyncError::protocol(
+            "container KEK count must match manifest path length",
         ));
     }
     let decoded_path = resolve_bundle_array(by_hash, &Value::Array(path_arr.clone()), "path")?;
     let mut decoded_keks = Vec::with_capacity(keks_arr.len());
     for kek in keks_arr {
-        let kek_obj = kek.as_object().ok_or_else(|| {
-            SyncError::Protocol("containerKeks entry must be an object".to_owned())
-        })?;
-        let history_refs = kek_obj.get("containerManifestHistory").ok_or_else(|| {
-            SyncError::Protocol("KEK level missing containerManifestHistory".to_owned())
-        })?;
+        let kek_obj = kek
+            .as_object()
+            .ok_or_else(|| SyncError::protocol("containerKeks entry must be an object"))?;
+        let history_refs = kek_obj
+            .get("containerManifestHistory")
+            .ok_or_else(|| SyncError::protocol("KEK level missing containerManifestHistory"))?;
         let history_decoded =
             resolve_bundle_array(by_hash, history_refs, "containerManifestHistory")?;
         let mut level = if let Some(digest) = kek_obj.get("levelDigest").and_then(Value::as_str) {
@@ -227,9 +221,9 @@ fn decode_doc_manifest_fields(
     by_hash: &BTreeMap<String, Value>,
 ) -> Result<Map<String, Value>, SyncError> {
     let mut out = doc_obj.clone();
-    let doc_manifest = doc_obj.get("documentManifest").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentManifest".to_owned())
-    })?;
+    let doc_manifest = doc_obj
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
     out.insert(
         "documentManifest".to_owned(),
         resolve_bundle(by_hash, doc_manifest)?,
@@ -247,9 +241,7 @@ fn decode_doc_manifest_fields(
         .get("documentManifestContainerPaths")
         .and_then(Value::as_array)
         .ok_or_else(|| {
-            SyncError::Protocol(
-                "document projection missing documentManifestContainerPaths".to_owned(),
-            )
+            SyncError::protocol("document projection missing documentManifestContainerPaths")
         })?;
     let mut decoded_dep_paths = Vec::with_capacity(dep_paths.len());
     for path in dep_paths {
@@ -294,9 +286,9 @@ pub fn decode_container_writer_projections_batch(
     let mut seen = BTreeSet::new();
     let mut decoded = Vec::with_capacity(results.len());
     for item in results {
-        let obj = item.as_object().ok_or_else(|| {
-            SyncError::Protocol("container projection result must be an object".to_owned())
-        })?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| SyncError::protocol("container projection result must be an object"))?;
         let container_id = parse_expected_item_id(
             obj,
             "containerId",
@@ -311,12 +303,12 @@ pub fn decode_container_writer_projections_batch(
             });
             continue;
         }
-        let proj_wire = obj.get("projection").ok_or_else(|| {
-            SyncError::Protocol("container projection result missing projection".to_owned())
-        })?;
+        let proj_wire = obj
+            .get("projection")
+            .ok_or_else(|| SyncError::protocol("container projection result missing projection"))?;
         if proj_wire.get("containerId").and_then(Value::as_str) != Some(container_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "projection.containerId disagrees with result containerId".to_owned(),
+            return Err(SyncError::protocol(
+                "projection.containerId disagrees with result containerId",
             ));
         }
         let org_id = req_non_empty_str(proj_wire, "organizationId", "container projection")?;
@@ -326,8 +318,8 @@ pub fn decode_container_writer_projections_batch(
             proj_obj.insert("policyEvidence".to_owned(), policy_evidence);
         }
         if obj.contains_key("metadataDocument") && obj.contains_key("metadataDocumentFailure") {
-            return Err(SyncError::Protocol(
-                "result cannot carry both metadataDocument and metadataDocumentFailure".to_owned(),
+            return Err(SyncError::protocol(
+                "result cannot carry both metadataDocument and metadataDocumentFailure",
             ));
         }
         let metadata_document = match obj.get("metadataDocument").and_then(Value::as_object) {
@@ -348,8 +340,8 @@ pub fn decode_container_writer_projections_batch(
         });
     }
     if seen.len() != expected.len() {
-        return Err(SyncError::Protocol(
-            "container projection batch omitted requested containerIds".to_owned(),
+        return Err(SyncError::protocol(
+            "container projection batch omitted requested containerIds",
         ));
     }
     Ok(DecodedContainerProjectionBatch {
@@ -375,9 +367,9 @@ pub fn decode_document_writer_projections_batch(
     let mut seen = BTreeSet::new();
     let mut decoded = Vec::with_capacity(results.len());
     for item in results {
-        let obj = item.as_object().ok_or_else(|| {
-            SyncError::Protocol("document projection result must be an object".to_owned())
-        })?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| SyncError::protocol("document projection result must be an object"))?;
         let document_id = parse_expected_item_id(
             obj,
             "documentId",
@@ -392,15 +384,15 @@ pub fn decode_document_writer_projections_batch(
             });
             continue;
         }
-        let proj_val = obj.get("projection").ok_or_else(|| {
-            SyncError::Protocol("document projection result missing projection".to_owned())
-        })?;
-        let proj_obj = proj_val.as_object().ok_or_else(|| {
-            SyncError::Protocol("document projection must be an object".to_owned())
-        })?;
+        let proj_val = obj
+            .get("projection")
+            .ok_or_else(|| SyncError::protocol("document projection result missing projection"))?;
+        let proj_obj = proj_val
+            .as_object()
+            .ok_or_else(|| SyncError::protocol("document projection must be an object"))?;
         if proj_obj.get("documentId").and_then(Value::as_str) != Some(document_id.as_str()) {
-            return Err(SyncError::Protocol(
-                "projection.documentId disagrees with result documentId".to_owned(),
+            return Err(SyncError::protocol(
+                "projection.documentId disagrees with result documentId",
             ));
         }
         let org_id = req_non_empty_str(proj_val, "organizationId", "document projection")?;
@@ -410,8 +402,8 @@ pub fn decode_document_writer_projections_batch(
             .and_then(Value::as_array)
             .filter(|a| !a.is_empty())
             .ok_or_else(|| {
-                SyncError::Protocol(
-                    "document projection missing non-empty authorizingContainerPaths".to_owned(),
+                SyncError::protocol(
+                    "document projection missing non-empty authorizingContainerPaths",
                 )
             })?;
         let mut decoded_auth = Vec::with_capacity(auth_paths.len());
@@ -441,8 +433,8 @@ pub fn decode_document_writer_projections_batch(
         });
     }
     if seen.len() != expected.len() {
-        return Err(SyncError::Protocol(
-            "document projection batch omitted requested documentIds".to_owned(),
+        return Err(SyncError::protocol(
+            "document projection batch omitted requested documentIds",
         ));
     }
     Ok(DecodedDocumentProjectionBatch {
@@ -458,12 +450,12 @@ fn decode_public_paths(
     let mut out = Vec::with_capacity(pub_paths.len());
     for entry in pub_paths {
         let entry_obj = entry.as_object().ok_or_else(|| {
-            SyncError::Protocol("linkedContainerPublicPaths entry must be an object".to_owned())
+            SyncError::protocol("linkedContainerPublicPaths entry must be an object")
         })?;
         let mut copy = entry_obj.clone();
-        let path_val = entry_obj.get("path").ok_or_else(|| {
-            SyncError::Protocol("linkedContainerPublicPaths entry missing path".to_owned())
-        })?;
+        let path_val = entry_obj
+            .get("path")
+            .ok_or_else(|| SyncError::protocol("linkedContainerPublicPaths entry missing path"))?;
         copy.insert(
             "path".to_owned(),
             resolve_bundle_array(by_hash, path_val, "linkedContainerPublicPaths[].path")?,

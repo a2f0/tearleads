@@ -104,7 +104,7 @@ pub fn plan_carried_descendant_rekeys<H, K, C, R>(
     primary_plan: &ContainerRotationPlan,
     required_container_ids: &[String],
     ctx: &ContainerMutationContext<'_>,
-    base_known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    base_known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<ContainerRotationPlan>, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -116,8 +116,8 @@ where
     let mut unique_ids = Vec::with_capacity(required_container_ids.len());
     for id in required_container_ids {
         if id.is_empty() {
-            return Err(SyncError::Protocol(
-                "requiredContainerIds contains empty container ID".to_owned(),
+            return Err(SyncError::protocol(
+                "requiredContainerIds contains empty container ID",
             ));
         }
         if seen.insert(id.clone()) {
@@ -245,7 +245,7 @@ pub fn submit_rotation_carrying_descendants<H, K, C, R>(
     endpoint_path: &str,
     primary_plan: &ContainerRotationPlan,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<SubmittedContainerRotation, SyncError>
 where
     H: HttpPort + ?Sized,

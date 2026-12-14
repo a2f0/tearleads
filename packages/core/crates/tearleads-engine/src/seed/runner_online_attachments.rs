@@ -444,11 +444,12 @@ where
     K: ClockPort + ?Sized,
 {
     let held_projections = list_attachment_blob_projections(storage, local_id)?;
-    let mut held_slots: BTreeSet<String> = held_projections
-        .iter()
-        .filter(|p| p.detached_at.is_none())
-        .map(|p| p.slot_id.clone())
-        .collect();
+    let mut held_slots = tearleads_core::canonical::collect_btree_set(
+        held_projections
+            .iter()
+            .filter(|p| p.detached_at.is_none())
+            .map(|p| p.slot_id.clone()),
+    );
     if check_remote_bindings
         && prepared
             .iter()

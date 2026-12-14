@@ -3,7 +3,7 @@
 //! `tearleads-core`'s [`verify_container_access_manifest`] with iterative
 //! memoization by `manifestHash`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_core::hash::sha256_bytes;
@@ -38,8 +38,8 @@ pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENG
 pub fn verify_container_writer_projection(
     projection: &Value,
     extra_history: &[Value],
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let mut memo = VerificationMemo::new();
     verify_container_writer_projection_with_memo(
@@ -54,22 +54,20 @@ pub fn verify_container_writer_projection(
 pub(super) fn verify_container_writer_projection_with_memo(
     projection: &Value,
     extra_history: &[Value],
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let path = projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_PATH_LENGTH)
-        .ok_or_else(|| SyncError::Protocol("projection missing valid path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection missing valid path"))?;
     let keks = projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .filter(|a| a.len() == path.len())
-        .ok_or_else(|| {
-            SyncError::Protocol("projection containerKeks length must match path".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("projection containerKeks length must match path"))?;
     let mut bundles_by_hash = collect_history_by_hash(extra_history);
     for b in path {
         if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
@@ -100,19 +98,19 @@ pub(super) fn verify_container_writer_projection_with_memo(
     }
     let leaf = verified_path
         .last()
-        .ok_or_else(|| SyncError::Protocol("empty verified container path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("empty verified container path"))?;
     if let Some(top_cid) = projection.get("containerId").and_then(Value::as_str)
         && top_cid != leaf.container_id
     {
-        return Err(SyncError::Crypto(
-            "projection containerId disagrees with verified leaf state".to_owned(),
+        return Err(SyncError::crypto(
+            "projection containerId disagrees with verified leaf state",
         ));
     }
     if let Some(top_org) = projection.get("organizationId").and_then(Value::as_str)
         && top_org != leaf.organization_id
     {
-        return Err(SyncError::Crypto(
-            "projection organizationId disagrees with verified path".to_owned(),
+        return Err(SyncError::crypto(
+            "projection organizationId disagrees with verified path",
         ));
     }
     Ok(())
@@ -122,15 +120,15 @@ pub(super) fn verify_container_writer_projection_with_memo(
 /// (without `containerKeks`, e.g. `DocumentPurgeProof.authorizingContainerPath`).
 pub(crate) fn verify_container_manifest_path_bundles(
     path: &[Value],
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     if path.is_empty() {
-        return Err(SyncError::Protocol(
-            "authorizing container path must be non-empty".to_owned(),
+        return Err(SyncError::protocol(
+            "authorizing container path must be non-empty",
         ));
     }
-    let mut bundles_by_hash = BTreeMap::new();
+    let mut bundles_by_hash = tearleads_core::canonical::StringMap::new();
     for bundle in path {
         let mh = req_str(bundle, "manifestHash", "path bundle")?;
         let _ = bundles_by_hash.insert(mh.to_owned(), bundle);
@@ -148,9 +146,9 @@ pub(crate) fn verify_container_manifest_path_bundles(
 
 pub(super) fn verify_container_manifest_path(
     path: &[Value],
-    bundles_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<Vec<VerifiedContainerNode>, SyncError> {
     let mut verified_nodes = Vec::with_capacity(path.len());
@@ -167,8 +165,8 @@ pub(super) fn verify_container_manifest_path(
         )?;
         if let Some(expected_org) = org_id.as_deref() {
             if verified.organization_id != expected_org {
-                return Err(SyncError::Crypto(
-                    "container path spans multiple organizations".to_owned(),
+                return Err(SyncError::crypto(
+                    "container path spans multiple organizations",
                 ));
             }
         } else {
@@ -176,13 +174,13 @@ pub(super) fn verify_container_manifest_path(
         }
         if idx == 0 {
             if verified.parent_id.is_some() {
-                return Err(SyncError::Crypto(
-                    "container path root carries unexpected parentContainerId".to_owned(),
+                return Err(SyncError::crypto(
+                    "container path root carries unexpected parentContainerId",
                 ));
             }
         } else if verified.parent_id.as_deref() != prev_cid.as_deref() {
-            return Err(SyncError::Crypto(
-                "container path parentContainerId linkage mismatch".to_owned(),
+            return Err(SyncError::crypto(
+                "container path parentContainerId linkage mismatch",
             ));
         }
         prev_cid = Some(verified.container_id.clone());
@@ -208,7 +206,7 @@ fn verify_kek_level_against_bundle(
     }
     let key_epoch = level
         .get("keyEpoch")
-        .ok_or_else(|| SyncError::Protocol("containerKek missing keyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("containerKek missing keyEpoch"))?;
     let claimed_ke_hash = req_str(level, "keyEpochHash", "containerKek")?;
     if compute_container_key_epoch_hash(key_epoch)? != claimed_ke_hash {
         return Err(SyncError::Crypto(format!(
@@ -245,7 +243,7 @@ fn verify_kek_level_wraps_and_targets(
         .get("wraps")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::Protocol(format!("containerKek for {cid} missing wraps")))?;
-    let mut actual_recipients: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut actual_recipients: BTreeSet<String> = BTreeSet::new();
     for wrap in wraps {
         if req_str(wrap, "containerKeyEpochId", "containerKek wrap")? != ep_id {
             return Err(SyncError::Crypto(format!(
@@ -261,7 +259,7 @@ fn verify_kek_level_wraps_and_targets(
                 "containerKek parent wrap for {cid} disagrees with parentContainerKeyEpochId"
             )));
         }
-        let _ = actual_recipients.insert((kind.to_owned(), rid.to_owned()));
+        let _ = actual_recipients.insert(format!("{kind}\0{rid}"));
     }
     let targets = expected_targets_json(wraps)?;
     let computed_target_hash = compute_container_kek_recipient_target_hash(&Value::Array(targets))?;
@@ -278,16 +276,16 @@ fn verify_kek_level_wraps_and_targets(
             "containerKek recipientTargets disagrees with keyTargetHash for {cid}"
         )));
     }
-    let mut expected_recipients: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut expected_recipients: BTreeSet<String> = BTreeSet::new();
     if let Some(grants) = verified.state.get("directGrants").and_then(Value::as_array) {
         for grant in grants {
             let st = req_str(grant, "subjectType", "verified directGrant")?;
             let sid = req_str(grant, "subjectId", "verified directGrant")?;
-            let _ = expected_recipients.insert((st.to_owned(), sid.to_owned()));
+            let _ = expected_recipients.insert(format!("{st}\0{sid}"));
         }
     }
     if let Some(parent_id) = verified.parent_id.as_deref() {
-        let _ = expected_recipients.insert(("container".to_owned(), parent_id.to_owned()));
+        let _ = expected_recipients.insert(format!("container\0{parent_id}"));
     }
     if actual_recipients != expected_recipients {
         return Err(SyncError::Crypto(format!(
@@ -301,7 +299,7 @@ fn verify_kek_level_wraps_and_targets(
 pub(super) fn verify_signed_access_bundle_event<'a>(
     bundle: &'a Value,
     label: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signer_public_keys: &super::super::WriterKeyMap,
 ) -> Result<(&'a Value, &'a Value, &'a Value, &'a str, &'a Value, String), SyncError> {
     let ev_obj = bundle
         .get("event")
@@ -367,7 +365,7 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
 
 pub(super) fn resolve_signer_pk<'a>(
     signed_obj: &Value,
-    signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signer_public_keys: &'a super::super::WriterKeyMap,
 ) -> Result<&'a [u8], SyncError> {
     let uid = req_str(signed_obj, "signerUserId", "signed object")?;
     let did = req_str(signed_obj, "signerDeviceId", "signed object")?;
@@ -387,8 +385,10 @@ pub(super) fn resolve_signer_pk<'a>(
     Ok(pk.as_slice())
 }
 
-pub(super) fn collect_history_by_hash(bundles: &[Value]) -> BTreeMap<String, &Value> {
-    let mut map = BTreeMap::new();
+pub(super) fn collect_history_by_hash(
+    bundles: &[Value],
+) -> tearleads_core::canonical::StringMap<&Value> {
+    let mut map = tearleads_core::canonical::StringMap::new();
     for b in bundles {
         if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
             let _ = map.insert(mh.to_owned(), b);

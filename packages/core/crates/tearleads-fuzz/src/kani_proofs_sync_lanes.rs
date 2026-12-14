@@ -339,8 +339,6 @@ mod kani_harnesses {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
 
     use super::*;
@@ -364,7 +362,7 @@ mod tests {
                     },
                 );
                 assert!(c2);
-                let mut gens = BTreeMap::new();
+                let mut gens = tearleads_core::canonical::StringMap::new();
                 if *pg > 0 {
                     gens.insert("c1".to_owned(), *pg);
                 }

@@ -3,14 +3,12 @@
 //! `setContainerIcon`) over local SQLite projections, `container-metadata` CRDT
 //! documents, and `local_intents`.
 
-use std::collections::BTreeMap;
-
 use loro::PeerID;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
 };
-use tearleads_client::repos::documents::upsert_document;
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     append_history_updates, save_history_checkpoint_cas,
@@ -198,7 +196,7 @@ fn find_existing_system_container(
                 && c.system_slot.as_deref() == Some(slot)
         })
         .collect();
-    matches.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut matches, |a, b| {
         b.server_created_at
             .is_some()
             .cmp(&a.server_created_at.is_some())
@@ -217,7 +215,7 @@ fn find_existing_system_container(
 }
 
 fn validate_child_parent<'a>(
-    by_id: &'a BTreeMap<String, ContainerRecord>,
+    by_id: &'a tearleads_core::canonical::StringMap<ContainerRecord>,
     parent_id: &str,
     expected_org: Option<&str>,
 ) -> Result<&'a ContainerRecord, EditingError> {
@@ -263,10 +261,11 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         ));
     }
     let normalized_icon = normalize_icon_id(input.icon);
-    let by_id: BTreeMap<String, ContainerRecord> = list_all_containers(storage)?
-        .into_iter()
-        .map(|c| (c.id.clone(), c))
-        .collect();
+    let by_id = tearleads_core::canonical::StringMap::from_pairs(
+        list_all_containers(storage)?
+            .into_iter()
+            .map(|c| (c.id.clone(), c)),
+    );
     let parent = validate_child_parent(&by_id, input.parent_id, input.organization_id)?;
     let container_id = match (input.container_id, input.system_slot) {
         (Some(explicit), _) if !explicit.trim().is_empty() => explicit.trim().to_owned(),
@@ -348,6 +347,20 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Siz
     found: &mut ContainerRecord,
     input: &EnsureSystemContainerInput<'_>,
 ) -> Result<bool, EditingError> {
+    // A remote folder whose metadata document has not been downloaded yet holds
+    // placeholder null name/icon locally. Do not edit its CRDT before remote
+    // metadata arrives, or we race the download and upload a placeholder edit
+    // (mirroring legacy `applySystemContainerIcon` / `isContainerMetadataReady`).
+    if found.server_created_at.is_some() && found.metadata_document_id.is_some() {
+        let empty_vv = empty_version_vector();
+        let meta_ready = get_document(storage, CONTAINER_METADATA_APP_KIND, &found.id)?
+            .is_some_and(|doc| {
+                !doc.snapshot_end_version.is_empty() && doc.snapshot_end_version != empty_vv
+            });
+        if !meta_ready {
+            return Ok(false);
+        }
+    }
     let want_icon = normalize_icon_id(input.icon);
     let need_name = found
         .display_name
@@ -440,6 +453,11 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         });
     };
 
+    if found.organization_id.is_empty() && !input.organization_id.is_empty() {
+        input.organization_id.clone_into(&mut found.organization_id);
+        input.now_iso.clone_into(&mut found.local_updated_at);
+        upsert_container(storage, &found)?;
+    }
     let metadata_updated = backfill_system_container_metadata(storage, rng, &mut found, input)?;
     let mut action = EnsureSystemContainerAction::Existing;
     let mut intent_enqueued = false;

@@ -11,6 +11,7 @@ use serde_json::json;
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::get_document;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -242,8 +243,8 @@ fn run_founding_refusal_case(case: &str) {
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let empty_groups = BTreeMap::new();
+    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
+    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[&alice, &bob]);
     let err = seed_continuity_online(
         &mut db2,
@@ -263,7 +264,7 @@ fn run_founding_refusal_case(case: &str) {
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(&alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
             existing_grants: Vec::new(),
         },
         NoRoster::None,

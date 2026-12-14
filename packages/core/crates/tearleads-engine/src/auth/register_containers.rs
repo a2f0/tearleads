@@ -144,6 +144,7 @@ pub(super) fn build_root_container_plan<R: RngPort + ?Sized>(
     })
 }
 
+#[inline(never)]
 fn build_root_grant_inputs(
     admin_group: &BuiltPrincipalPolicy,
     member_group: Option<&BuiltPrincipalPolicy>,
@@ -179,6 +180,7 @@ fn build_root_grant_inputs(
     (direct_grants, principal_heads, policy_refs)
 }
 
+#[inline(never)]
 fn build_root_group_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
     kek: &[u8; 32],
@@ -354,7 +356,7 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
         "bodyHash": body_hash,
         "signerUserId": ctx.user_id,
         "signerDeviceId": ctx.signer_device_id,
-        "signerKeyFingerprint": ctx.root_signing_fp,
+        "signerKeyFingerprint": ctx.signer_key_fingerprint,
         "signedAt": ctx.signed_at,
     });
     let art = artifact_from_json(&unsigned)?;
@@ -366,7 +368,7 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
     rng.fill_bytes(&mut *hedge)?;
     let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
         &sign_bytes,
-        &ctx.root_keys.signing_secret_key,
+        ctx.signer_signing_secret_key,
         &*hedge,
         &[],
         false,
@@ -374,7 +376,7 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
     let mut obj = unsigned
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("access event must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("access event must be object"))?;
     obj.insert("signature".to_owned(), Value::String(sig_b64));
     let signed_val = Value::Object(obj);
     let signed_art = artifact_from_json(&signed_val)?;
@@ -386,6 +388,7 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn derive_container_manifest_hash(
     organization_id: &str,
     container_id: &str,
@@ -425,6 +428,7 @@ fn derive_container_manifest_hash(
     .map_err(SyncError::from)
 }
 
+#[inline(never)]
 fn build_key_epoch_json(
     container_id: &str,
     key_epoch_id: &str,
@@ -450,6 +454,7 @@ fn build_key_epoch_json(
     Ok((key_epoch, epoch_hash))
 }
 
+#[inline(never)]
 fn wrap_kek_for_group<R: RngPort + ?Sized>(
     rng: &mut R,
     kek: &[u8; 32],
@@ -462,7 +467,7 @@ fn wrap_kek_for_group<R: RngPort + ?Sized>(
         Ok(derive_principal_recipient_key_epoch_id(val)?.1)
     })??;
     let group_pk = decode_canonical_base64(&group.encapsulation_public_key_b64)
-        .ok_or_else(|| SyncError::Crypto("group encapsulationPublicKey invalid base64".into()))?;
+        .ok_or_else(|| SyncError::crypto("group encapsulationPublicKey invalid base64"))?;
     let mut seed = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *seed)?;
     let wrapped = wrap_dek(
@@ -472,10 +477,10 @@ fn wrap_kek_for_group<R: RngPort + ?Sized>(
             encapsulation_seed: &*seed,
         }],
     )
-    .map_err(|err| SyncError::Crypto(format!("group KEK wrap failed: {err:?}")))?;
+    .map_err(|err| SyncError::Crypto(format!("group KEK wrap failed: {err}")))?;
     let entry = wrapped
         .first()
-        .ok_or_else(|| SyncError::Crypto("missing group KEK wrap entry".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("missing group KEK wrap entry"))?;
     Ok(json!({
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "group",

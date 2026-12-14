@@ -67,8 +67,8 @@ impl DocumentSyncFailure {
                 attempted_at,
             } => {
                 if code.as_deref() == Some(REMOTELY_PURGED_REFUSAL_CODE) {
-                    return Err(RepoError::InvalidInput(
-                        "use DocumentSyncFailure::RemotelyPurged for remotely_purged".to_owned(),
+                    return Err(RepoError::invalid_input(
+                        "use DocumentSyncFailure::RemotelyPurged for remotely_purged",
                     ));
                 }
                 Ok(EncodedSyncFailure {

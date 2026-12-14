@@ -2,11 +2,11 @@
 //! target resolution, container KEK + keyring history collection, prior DEK
 //! history recovery (`dek-log` fallback), and authorizing path ref builders.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 use zeroize::Zeroizing;
 
 use super::SyncError;
@@ -29,31 +29,31 @@ pub(super) struct VerifiedDocWrapTarget {
     pub(super) key_public_key: String,
 }
 
-type VerifiedHeadMap = BTreeMap<String, (String, String, u32, String)>;
+type VerifiedHeadMap = StringMap<(String, String, u32, String)>;
 
 pub(super) fn resolve_verified_wrap_targets(
     doc_projection: &Value,
     doc_state: &Value,
     kek_targets: &Value,
 ) -> Result<Vec<VerifiedDocWrapTarget>, SyncError> {
-    let linked_ids: BTreeSet<&str> = doc_state
-        .get("linkedContainerIds")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("documentManifest missing linkedContainerIds".to_owned())
-        })?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+    let linked_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        doc_state
+            .get("linkedContainerIds")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| SyncError::protocol("documentManifest missing linkedContainerIds"))?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
     let head_by_container = collect_verified_container_heads(doc_projection)?;
     let server_targets = kek_targets
         .get("targets")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::Protocol("documentKekTargets missing targets".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("documentKekTargets missing targets"))?;
     let mut out = Vec::with_capacity(server_targets.len());
-    let mut seen_ids = BTreeSet::new();
+    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
     for st in server_targets {
         let cid = req_field(st, "containerId", "documentKekTargets.target")?;
         if !linked_ids.contains(cid) {
@@ -61,7 +61,7 @@ pub(super) fn resolve_verified_wrap_targets(
                 "documentKekTargets names unlinked container {cid}"
             )));
         }
-        if !seen_ids.insert(cid) {
+        if !seen_ids.insert(cid.to_owned()) {
             return Err(SyncError::Crypto(format!(
                 "duplicate container {cid} in documentKekTargets"
             )));
@@ -86,8 +86,8 @@ pub(super) fn resolve_verified_wrap_targets(
         });
     }
     if seen_ids != linked_ids {
-        return Err(SyncError::Crypto(
-            "documentKekTargets container set disagrees with linkedContainerIds".to_owned(),
+        return Err(SyncError::crypto(
+            "documentKekTargets container set disagrees with linkedContainerIds",
         ));
     }
     tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
@@ -97,7 +97,7 @@ pub(super) fn resolve_verified_wrap_targets(
 }
 
 fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHeadMap, SyncError> {
-    let mut head_by_container: VerifiedHeadMap = BTreeMap::new();
+    let mut head_by_container: VerifiedHeadMap = StringMap::new();
     if let Some(paths) = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
@@ -147,22 +147,22 @@ fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHe
                 .and_then(Value::as_u64)
                 .filter(|&e| e >= 1)
                 .ok_or_else(|| {
-                    SyncError::Protocol(
-                        "linkedContainerPublicPaths missing positive containerKeyEpoch".to_owned(),
+                    SyncError::protocol(
+                        "linkedContainerPublicPaths missing positive containerKeyEpoch",
                     )
                 })?;
             let ep = u32::try_from(ep_u64)
-                .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+                .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
             let leaf_m = p
                 .get("path")
                 .and_then(Value::as_array)
                 .and_then(|a| a.last())
                 .ok_or_else(|| {
-                    SyncError::Protocol("linkedContainerPublicPaths missing path leaf".to_owned())
+                    SyncError::protocol("linkedContainerPublicPaths missing path leaf")
                 })?;
             let st = leaf_m
                 .get("state")
-                .ok_or_else(|| SyncError::Protocol("public path leaf missing state".to_owned()))?;
+                .ok_or_else(|| SyncError::protocol("public path leaf missing state"))?;
             let mh = req_field(leaf_m, "manifestHash", "public path leaf")?;
             let ep_id = req_field(st, "containerKeyEpochId", "public path leaf")?;
             let pk = req_field(st, "containerKeyPublicKey", "public path leaf")?;
@@ -184,15 +184,13 @@ pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     doc_projection: &Value,
     caller_keys: &CallerUnwrapKeys,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<BTreeMap<String, Zeroizing<[u8; 32]>>, SyncError> {
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>, SyncError> {
     let mut collected = known_keks.clone();
     let paths = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
     for auth_path in paths {
         match unwrap_container_kek_path_for_mutation(crypto, auth_path, caller_keys, &collected) {
             Ok(unwrapped) => {
@@ -214,7 +212,7 @@ pub(super) fn recover_prior_document_deks<H, K, C>(
     stale_epoch: u32,
     stale_commitment: &str,
     stale_bundle: &Value,
-    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -263,7 +261,7 @@ pub(super) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + ?Sized>(
     stale_bundle: &Value,
     direct_prior: Option<Zeroizing<[u8; 32]>>,
     log_epochs: &[Value],
-    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError> {
     let current_dek = if let Some(dek) = direct_prior {
         dek
@@ -273,7 +271,7 @@ pub(super) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + ?Sized>(
             .find(|e| {
                 e.get("contentKeyEpoch").and_then(Value::as_u64) == Some(u64::from(stale_epoch))
             })
-            .ok_or_else(|| SyncError::Crypto("DEK log missing stale epoch".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("DEK log missing stale epoch"))?;
         unwrap_document_dek_from_targets(
             document_id,
             stale_epoch,
@@ -281,11 +279,9 @@ pub(super) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + ?Sized>(
             log_entry.get("targets").and_then(Value::as_array),
             collected_keks,
         )?
-        .ok_or_else(|| {
-            SyncError::Crypto("unable to recover current document DEK from log".to_owned())
-        })?
+        .ok_or_else(|| SyncError::crypto("unable to recover current document DEK from log"))?
     };
-    let no_unauthenticated_backstops = BTreeMap::new();
+    let no_unauthenticated_backstops = StringMap::new();
     let recovered = recover_document_dek_epochs(
         crypto,
         document_id,
@@ -335,16 +331,12 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         .get("iv")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Crypto("signed contentKeyBundle sealedKeyring missing iv".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::crypto("signed contentKeyBundle sealedKeyring missing iv"))?;
     let sealed = kr
         .get("sealed")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Crypto("signed contentKeyBundle sealedKeyring missing sealed".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::crypto("signed contentKeyBundle sealedKeyring missing sealed"))?;
     let opened = open_document_dek_keyring(
         crypto,
         document_id,
@@ -358,25 +350,23 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         .get("predecessorBridge")
         .filter(|v| !v.is_null())
         .ok_or_else(|| {
-            SyncError::Crypto("contentKeyBundle past epoch 1 missing predecessorBridge".to_owned())
+            SyncError::crypto("contentKeyBundle past epoch 1 missing predecessorBridge")
         })?;
     let pc = br
         .get("predecessorCommitment")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Crypto("predecessorBridge missing predecessorCommitment".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::crypto("predecessorBridge missing predecessorCommitment"))?;
     let biv = br
         .get("iv")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Crypto("predecessorBridge missing iv".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("predecessorBridge missing iv"))?;
     let bwk = br
         .get("wrappedKey")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Crypto("predecessorBridge missing wrappedKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("predecessorBridge missing wrappedKey"))?;
     let br_dek = open_document_dek_predecessor_bridge(
         crypto,
         &DocumentDekPredecessorBridgeInput {
@@ -394,8 +384,8 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         .last()
         .is_none_or(|last| *last.key_material != *br_dek)
     {
-        return Err(SyncError::Crypto(
-            "document DEK keyring disagrees with predecessorBridge".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK keyring disagrees with predecessorBridge",
         ));
     }
     let mut entries: Vec<DocumentDekKeyringEntryInput> = opened
@@ -419,9 +409,9 @@ pub(super) fn verified_link_set_manifest_hash<'a>(
     kek_targets: &'a Value,
 ) -> Result<&'a str, SyncError> {
     let verified_doc_mh = req_field(
-        doc_projection.get("documentManifest").ok_or_else(|| {
-            SyncError::Protocol("doc projection missing documentManifest".to_owned())
-        })?,
+        doc_projection
+            .get("documentManifest")
+            .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?,
         "manifestHash",
         "documentManifest",
     )?;
@@ -435,6 +425,7 @@ pub(super) fn verified_link_set_manifest_hash<'a>(
     Ok(cited_mh)
 }
 
+#[inline(never)]
 pub(super) fn req_field<'a>(
     val: &'a Value,
     field: &str,

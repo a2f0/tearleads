@@ -1,7 +1,7 @@
 //! Calendar projection validation, ISO date/time checks, canonical `exdates`
 //! sorting, and per-document item deduplication.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_core::canonical::compare_canonical_strings;
 
@@ -220,7 +220,7 @@ fn normalize_multiline(value: Option<&str>, max_chars: usize) -> String {
 /// Deduplicates, filters, and canonically sorts ISO calendar exclusion dates.
 #[must_use]
 pub fn normalize_calendar_exdates(exdates: &[String]) -> Vec<String> {
-    let mut unique = HashSet::new();
+    let mut unique = BTreeSet::new();
     for raw in exdates {
         if let Some(valid) = normalize_iso_date(Some(raw.as_str())) {
             unique.insert(valid);
@@ -344,7 +344,7 @@ pub fn normalize_document_calendar_projection(
     items: &[CalendarItemInput],
     source: Option<&CalendarSourceMetadata>,
 ) -> NormalizedCalendarProjection {
-    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut index_by_key: BTreeMap<String, usize> = BTreeMap::new();
     let mut ordered: Vec<NormalizedCalendarItem> = Vec::new();
 
     for raw in items {

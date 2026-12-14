@@ -1,7 +1,6 @@
 //! Container `rekey` plan builder, shared rotation assembly helper, and
 //! speculative post-rotation writer-projection synthesis.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -71,11 +70,11 @@ pub struct ContainerRotationPlanInput<'a> {
     /// Caller ML-KEM secret keys.
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Current verified user encryption targets indexed by `userId`.
-    pub user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
+    pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     /// Current verified group principal policy refs indexed by `principalId`.
-    pub group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
+    pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     /// Pre-unwrapped container KEKs indexed by `containerKeyEpochId`.
-    pub known_keks: &'a BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub known_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
     pub signed_at: &'a str,
 }
@@ -110,14 +109,14 @@ pub fn speculative_projection_from_rotation_plan(
     if expected_prev_hash != Some(prev_leaf.manifest_hash)
         || prev_leaf.container_id != head.container_id
     {
-        return Err(SyncError::Protocol(
-            "Container rotation projection predecessor mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "Container rotation projection predecessor mismatch",
         ));
     }
     let key_epoch = head
         .key_epoch
         .as_ref()
-        .ok_or_else(|| SyncError::Protocol("rotation plan missing keyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("rotation plan missing keyEpoch"))?;
     let parent_ep_id = key_epoch
         .get("parentContainerKeyEpochId")
         .and_then(Value::as_str);
@@ -167,14 +166,12 @@ pub fn speculative_projection_from_rotation_plan(
             .get("path")
             .and_then(Value::as_array)
             .cloned()
-            .ok_or_else(|| SyncError::Protocol("ancestor override missing path".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("ancestor override missing path"))?;
         let anc_keks = anc
             .get("containerKeks")
             .and_then(Value::as_array)
             .cloned()
-            .ok_or_else(|| {
-                SyncError::Protocol("ancestor override missing containerKeks".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("ancestor override missing containerKeks"))?;
         (anc_path, anc_keks)
     } else {
         let end = prev_leaf.path.len().saturating_sub(1);
@@ -206,7 +203,7 @@ pub fn speculative_projection_from_rotation_plan(
 /// # Errors
 /// Returns [`SyncError`] on access refusal, unreachable KEK, stale/tampered
 /// keyring override, or signing/wrapping failure.
-pub(crate) fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: &ContainerRotationPlanInput<'_>,
@@ -295,7 +292,7 @@ pub(super) struct RotationFinalizeInput<'a> {
     pub(super) new_parent_id: Option<&'a str>,
     pub(super) new_parent_manifest_hash: Option<&'a str>,
     pub(super) parent_target: Option<(&'a Value, &'a Value)>,
-    pub(super) unwrapped_keks: &'a BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub(super) unwrapped_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     pub(super) dest_projection: Option<&'a Value>,
     pub(super) direct_grants: Vec<Value>,
     pub(super) referenced_principal_heads: Vec<Value>,
@@ -337,7 +334,7 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         .leaf
         .epoch
         .checked_add(1)
-        .ok_or_else(|| SyncError::Protocol("manifest epoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1,
         "containerId": spec.leaf.container_id,

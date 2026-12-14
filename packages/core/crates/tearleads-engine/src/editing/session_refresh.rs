@@ -4,7 +4,9 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
+    AttachmentBlobProjectionRecord, PendingAttachmentRecord, delete_pending_attachment,
+    list_attachment_blob_projections, list_pending_attachments, upsert_attachment_blob_projection,
+    upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{
     DocumentRecord, get_document, get_document_projection, upsert_document,
@@ -16,6 +18,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
+use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
     decode_base64, empty_version_vector, encode_version_vector, export_updates_since,
     import_snapshot, import_updates, merge_version_vectors, satisfies_version_vector,
@@ -147,6 +150,65 @@ pub(super) struct DeltaPersistResult {
     pub slice_changes: ProjectionSliceChanges,
 }
 
+/// Persists attachment blob projections and keeps `document_pending_attachments`
+/// and detached markers in lockstep with the document's live Loro attachment slots.
+///
+/// # Errors
+/// Returns [`RepoError`] if any SQLite read or write fails.
+#[inline(never)]
+pub fn persist_attachment_projections_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    doc: &LoroDoc,
+    local_id: &str,
+    attachment_projections: &[AttachmentBlobProjectionRecord],
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let live_attachments = list_document_attachments(doc);
+    for att in attachment_projections {
+        upsert_attachment_blob_projection(tx, att)?;
+        if att.blob_id.is_none() && att.detached_at.is_none() {
+            let name = live_attachments
+                .iter()
+                .find(|live| live.slot_id == att.slot_id)
+                .map_or_else(|| att.slot_id.clone(), |live| live.name.clone());
+            upsert_pending_attachment(
+                tx,
+                &PendingAttachmentRecord {
+                    local_id: att.local_id.clone(),
+                    slot_id: att.slot_id.clone(),
+                    name,
+                    mime_type: att.mime_type.clone(),
+                    storage_key: att.storage_key.clone(),
+                    byte_length: att.byte_length,
+                    content_sha256: att.content_sha256.clone(),
+                    created_at: att.updated_at.clone(),
+                    requeued: false,
+                    upload: None,
+                },
+            )?;
+        }
+    }
+    for pending in list_pending_attachments(tx, local_id)? {
+        if !live_attachments
+            .iter()
+            .any(|live| live.slot_id == pending.slot_id)
+        {
+            let _ = delete_pending_attachment(tx, local_id, &pending.slot_id)?;
+        }
+    }
+    for mut proj in list_attachment_blob_projections(tx, local_id)? {
+        if proj.detached_at.is_none()
+            && !live_attachments
+                .iter()
+                .any(|live| live.slot_id == proj.slot_id)
+        {
+            proj.detached_at = Some(now_iso.to_owned());
+            upsert_attachment_blob_projection(tx, &proj)?;
+        }
+    }
+    Ok(())
+}
+
 fn materialize_session_delta_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     fresh: &DocumentRecord,
@@ -177,9 +239,13 @@ fn materialize_session_delta_in_tx<S: StoragePort + ?Sized>(
             updated_at: input.now_iso,
         },
     )?;
-    for att in input.attachment_projections {
-        upsert_attachment_blob_projection(tx, att)?;
-    }
+    persist_attachment_projections_in_tx(
+        tx,
+        input.doc,
+        &fresh.local_id,
+        input.attachment_projections,
+        input.now_iso,
+    )?;
     Ok((effective_cid, effective_org, mat.slice_changes))
 }
 

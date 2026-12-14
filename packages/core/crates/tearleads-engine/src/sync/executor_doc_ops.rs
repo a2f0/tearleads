@@ -46,25 +46,25 @@ use super::projections_citations::{
     to_served_access_manifest_bundle,
 };
 
-struct VerifiedTargetContainer {
-    org_id: String,
-    ctr_mh: String,
-    ctr_ke_id: String,
-    ctr_ke: u32,
-    ctr_pk: String,
-    dep_hashes: Vec<String>,
-    target_path_refs: Vec<Value>,
+pub(super) struct VerifiedTargetContainer {
+    pub(super) org_id: String,
+    pub(super) ctr_mh: String,
+    pub(super) ctr_ke_id: String,
+    pub(super) ctr_ke: u32,
+    pub(super) ctr_pk: String,
+    pub(super) dep_hashes: Vec<String>,
+    pub(super) target_path_refs: Vec<Value>,
 }
 
-struct SignedDocumentCreatePlan {
-    document_id: String,
-    document_dek: Zeroizing<[u8; 32]>,
-    event_hash: String,
-    manifest_hash: String,
-    target_hash: String,
-    bundle_digest: String,
-    served_bundle: Value,
-    request: Value,
+pub(super) struct SignedDocumentCreatePlan {
+    pub(super) document_id: String,
+    pub(super) document_dek: Zeroizing<[u8; 32]>,
+    pub(super) event_hash: String,
+    pub(super) manifest_hash: String,
+    pub(super) target_hash: String,
+    pub(super) bundle_digest: String,
+    pub(super) served_bundle: Value,
+    pub(super) request: Value,
 }
 
 /// Creates a regular encrypted document linked to `container_id` via `POST /documents`,
@@ -103,7 +103,14 @@ where
         exec.group_policies(),
     )?;
     let target = extract_target_container(&ctr_proj)?;
-    let plan = build_document_create_plan(rng, exec.author(), container_id, &target, now_iso)?;
+    let plan = build_document_create_plan_with_id(
+        rng,
+        exec.author(),
+        container_id,
+        &target,
+        None,
+        now_iso,
+    )?;
     // Prepare all fallible local payloads BEFORE sending `POST /documents` so
     // only a SQLite write error can occur after server acceptance (and even
     // then, the server already holds epoch-1 DEK wrapped to `container_id`'s
@@ -157,38 +164,40 @@ where
     })
 }
 
-fn extract_target_container(ctr_proj: &Value) -> Result<VerifiedTargetContainer, SyncError> {
+pub(super) fn extract_target_container(
+    ctr_proj: &Value,
+) -> Result<VerifiedTargetContainer, SyncError> {
     let path = ctr_proj
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::Protocol("container projection missing path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
     let leaf_m = path
         .last()
-        .ok_or_else(|| SyncError::Protocol("container projection empty path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container projection empty path"))?;
     let leaf_k = ctr_proj
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|a| a.last())
-        .ok_or_else(|| SyncError::Protocol("container projection missing leaf KEK".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
     let leaf_state = leaf_m
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("container leaf missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container leaf missing state"))?;
     let ctr_ke = u32::try_from(
         leaf_k
             .get("containerKeyEpoch")
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::Protocol("container leaf KEK missing epoch".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("container leaf KEK missing epoch"))?,
     )
-    .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+    .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
     let mut dep_hashes = Vec::with_capacity(path.len());
     let mut target_path_refs = Vec::with_capacity(path.len());
     for node in path {
         let mh = req_field(node, "manifestHash", "container path bundle")?;
         let cid = req_field(
             node.get("state")
-                .ok_or_else(|| SyncError::Protocol("path missing state".to_owned()))?,
+                .ok_or_else(|| SyncError::protocol("path missing state"))?,
             "containerId",
             "container path state",
         )?;
@@ -206,14 +215,18 @@ fn extract_target_container(ctr_proj: &Value) -> Result<VerifiedTargetContainer,
     })
 }
 
-fn build_document_create_plan<R: RngPort + ?Sized>(
+pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
     rng: &mut R,
     author: &ContainerMutationAuthor,
     container_id: &str,
     target: &VerifiedTargetContainer,
+    document_id_override: Option<String>,
     now_iso: &str,
 ) -> Result<SignedDocumentCreatePlan, SyncError> {
-    let document_id = random_uuid_v4(rng)?;
+    let document_id = match document_id_override {
+        Some(id) if !id.is_empty() => id,
+        _ => random_uuid_v4(rng)?,
+    };
     let mut document_dek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *document_dek)?;
     let commitment = derive_document_content_key_commitment(&document_id, 1, &document_dek)?;
