@@ -34,19 +34,23 @@ const FILLED: DrawnIconTab = {
 
 type Opener = (scope: Page | Locator) => Promise<void>;
 
-const openDocumentIcon: Opener = async (scope) => {
-  await scope.getByRole("button", { name: "New Document" }).first().click();
-  await scope.getByRole("button", { name: "Blood Pressure" }).click();
-  await openHeaderGetInfo(scope, "document");
-  await scope.getByRole("tab", { name: "Icon", exact: true }).click();
-  // Document Info renders a transient "Loading..." status row above the tab
-  // panel until metadata loads; wait for it to clear before measuring the
-  // baseline height so a resize delta does not also absorb its disappearance.
+// Document and Container Info render a transient "Loading..." status row above
+// the tab panel until metadata loads; wait for it to clear before measuring the
+// baseline height so a resize delta does not also absorb its disappearance.
+async function waitForInfoLoaded(scope: Page | Locator): Promise<void> {
   await expect(
     scope.locator(".explorer-info").getByText("Loading...", { exact: true }),
   ).toHaveCount(0, {
     timeout: 30_000,
   });
+}
+
+const openDocumentIcon: Opener = async (scope) => {
+  await scope.getByRole("button", { name: "New Document" }).first().click();
+  await scope.getByRole("button", { name: "Blood Pressure" }).click();
+  await openHeaderGetInfo(scope, "document");
+  await scope.getByRole("tab", { name: "Icon", exact: true }).click();
+  await waitForInfoLoaded(scope);
 };
 
 // System folders such as Contacts keep their icon, so the picker needs a
@@ -79,11 +83,7 @@ const openContainerIcon: Opener = async (scope) => {
   const page = "page" in scope ? scope.page() : scope;
   await page.getByText("Get Info", { exact: true }).first().click();
   await scope.getByRole("tab", { name: "Icon", exact: true }).click();
-  await expect(
-    scope.locator(".explorer-info").getByText("Loading...", { exact: true }),
-  ).toHaveCount(0, {
-    timeout: 30_000,
-  });
+  await waitForInfoLoaded(scope);
 };
 
 async function measureIconTab(

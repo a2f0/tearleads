@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { Root } from "../../src/mini-apps/root/Root";
 import {
   createIdentityManagerHostConfig,
@@ -38,14 +39,17 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
     deleteEngineDatabase: undefined,
   });
   const tearleadsRef: { current: Tearleads | null } = { current: null };
-  const view = render(
+  const runtimeElement = (children?: ReactNode) => (
     <IdentityManagerTestRuntime
       hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
       }}
-    />,
+    >
+      {children}
+    </IdentityManagerTestRuntime>
   );
+  const view = render(runtimeElement());
   await waitFor(() => {
     expect(tearleadsRef.current).toBeTruthy();
   });
@@ -72,17 +76,12 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
     });
   });
   view.rerender(
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+    runtimeElement(
       <WindowMenuProvider>
         <WindowToolBar />
         <Root />
-      </WindowMenuProvider>
-    </IdentityManagerTestRuntime>,
+      </WindowMenuProvider>,
+    ),
   );
   return {
     tearleads,
