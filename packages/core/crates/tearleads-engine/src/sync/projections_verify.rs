@@ -243,7 +243,7 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
     let epoch = f64_to_u64(summary.2)?;
     if ctx.persist_checkpoint {
         let epoch_i64 = i64::try_from(epoch)
-            .map_err(|_| SyncError::Protocol("container manifest epoch exceeds i64".to_owned()))?;
+            .map_err(|_| SyncError::protocol("container manifest epoch exceeds i64"))?;
         let _ = advance_access_manifest_checkpoint(
             storage,
             &AccessManifestCheckpoint {
@@ -280,8 +280,8 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
     ctx: &DocumentBundleVerificationContext<'_>,
 ) -> Result<VerifiedDocumentManifestSummary, SyncError> {
     if ctx.historical && ctx.persist_checkpoint {
-        return Err(SyncError::Protocol(
-            "cannot persist head checkpoint when verifying historical document manifest".to_owned(),
+        return Err(SyncError::protocol(
+            "cannot persist head checkpoint when verifying historical document manifest",
         ));
     }
     let (raw_event, raw_body, raw_manifest, expected_hash, event_hash) =
@@ -343,7 +343,7 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
     }
     if ctx.persist_checkpoint {
         let epoch_i64 = i64::try_from(epoch)
-            .map_err(|_| SyncError::Protocol("document manifest epoch exceeds i64".to_owned()))?;
+            .map_err(|_| SyncError::protocol("document manifest epoch exceeds i64"))?;
         let _ = advance_access_manifest_checkpoint(
             storage,
             &AccessManifestCheckpoint {
@@ -379,44 +379,62 @@ pub fn verify_signed_document_content_key_bundle(
     expected_organization_id: &str,
     require_sealed_keyring: bool,
 ) -> Result<VerifiedDocumentKeyBundleSummary, SyncError> {
-    let obj = bundle_response.as_object().ok_or_else(|| {
-        SyncError::Protocol("contentKeyBundle response must be a JSON object".to_owned())
-    })?;
+    verify_signed_document_content_key_bundle_with_opening(
+        bundle_response,
+        signer_public_key,
+        expected_organization_id,
+        None,
+        require_sealed_keyring,
+    )
+}
+
+/// Cryptographically verifies a signed `DocumentContentKeyBundleResponse`,
+/// checking `signedBundle.linkSetManifestHash` against `expected_opening_manifest_hash`
+/// when provided (for carried bundles after a non-rotating `document.link`) or
+/// `bundle_response.linkSetManifestHash` when `None`.
+///
+/// # Errors
+/// Returns [`SyncError`] on shape, signature, commitment, bridge, or keyring refusal.
+pub fn verify_signed_document_content_key_bundle_with_opening(
+    bundle_response: &Value,
+    signer_public_key: &[u8],
+    expected_organization_id: &str,
+    expected_opening_manifest_hash: Option<&str>,
+    require_sealed_keyring: bool,
+) -> Result<VerifiedDocumentKeyBundleSummary, SyncError> {
+    let obj = bundle_response
+        .as_object()
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle response must be a JSON object"))?;
     let document_id = obj
         .get("documentId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol("contentKeyBundle missing documentId".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing documentId"))?;
     let epoch_u64 = obj
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("contentKeyBundle missing positive contentKeyEpoch".to_owned())
-        })?;
-    let epoch = u32::try_from(epoch_u64)
-        .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing positive contentKeyEpoch"))?;
+    let epoch =
+        u32::try_from(epoch_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let commitment = obj
         .get("contentKeyCommitment")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("contentKeyBundle missing contentKeyCommitment".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyCommitment"))?;
     let link_set_hash = obj
         .get("linkSetManifestHash")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("contentKeyBundle missing linkSetManifestHash".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing linkSetManifestHash"))?;
     let signed_bundle = obj
         .get("signedBundle")
-        .ok_or_else(|| SyncError::Protocol("contentKeyBundle missing signedBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
+    let expected_signed_hash = expected_opening_manifest_hash.unwrap_or(link_set_hash);
 
     let expected = json!({
         "expectedDocumentId": document_id,
         "expectedOrganizationId": expected_organization_id,
         "expectedContentKeyCommitment": commitment,
-        "expectedLinkSetManifestHash": link_set_hash,
+        "expectedLinkSetManifestHash": expected_signed_hash,
     });
     let bundle_art = artifact_from_json(signed_bundle)?;
     let expected_art = artifact_from_json(&expected)?;

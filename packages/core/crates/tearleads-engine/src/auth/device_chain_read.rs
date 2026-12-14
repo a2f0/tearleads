@@ -1,8 +1,6 @@
 //! Verified user device-chain snapshot reading (`GET /auth/device-states/{userId}`),
 //! self-pinning root identity, and `PUT /auth/device-state` commit verification.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -47,7 +45,7 @@ pub struct VerifiedDeviceChainSnapshot {
     /// Ordered 64-hex state hashes for versions `1..=head_version`.
     pub state_hashes: Vec<String>,
     /// Verified public keys for every device ever added in the chain.
-    pub device_public_keys: BTreeMap<String, DevicePublicKeys>,
+    pub device_public_keys: tearleads_core::canonical::StringMap<DevicePublicKeys>,
     /// Persisted monotonic `user_device_chain_checkpoints` pin.
     pub checkpoint: UserDeviceChainCheckpoint,
 }
@@ -179,8 +177,8 @@ where
             .into());
         }
         if fetched.head_version.is_some() || fetched.head_state_hash.is_some() {
-            return Err(SyncError::Protocol(
-                "device-states returned non-null head with empty links array".to_owned(),
+            return Err(SyncError::protocol(
+                "device-states returned non-null head with empty links array",
             ));
         }
         return Ok(None);
@@ -192,17 +190,18 @@ where
         root_recovery_public_key,
         &fetched.links,
     )?;
-    let head_state = advance.head.clone().ok_or_else(|| {
-        SyncError::Protocol("verified non-empty device chain missing head state".to_owned())
-    })?;
+    let head_state = advance
+        .head
+        .clone()
+        .ok_or_else(|| SyncError::protocol("verified non-empty device chain missing head state"))?;
     let head_hash = advance
         .state_hashes
         .last()
         .map(|h| hex_lower(h))
-        .ok_or_else(|| SyncError::Protocol("verified chain missing head state hash".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("verified chain missing head state hash"))?;
     let head_version = f64_to_u64(head_state.version)?;
     let head_version_sql = i64::try_from(head_version)
-        .map_err(|_| SyncError::Protocol("device chain head version exceeds i64".to_owned()))?;
+        .map_err(|_| SyncError::protocol("device chain head version exceeds i64"))?;
 
     verify_server_head_agreement(
         fetched.head_version,
@@ -261,8 +260,8 @@ fn build_verified_snapshot(
     };
     let head_key_epoch = f64_to_u64(head_state.key_epoch)?;
     if head_key_epoch == 0 {
-        return Err(SyncError::Protocol(
-            "verified device chain head key_epoch must be >= 1".to_owned(),
+        return Err(SyncError::protocol(
+            "verified device chain head key_epoch must be >= 1",
         ));
     }
     let head_user_encryption_public_key = advance
@@ -335,15 +334,21 @@ fn verify_device_chain_links(
 
 fn index_chain_devices(
     added_devices: &[tearleads_core::keying::device::progress::AddedDevice],
-) -> Result<(Vec<ChainDevice>, BTreeMap<String, DevicePublicKeys>), SyncError> {
-    let mut device_public_keys = BTreeMap::new();
+) -> Result<
+    (
+        Vec<ChainDevice>,
+        tearleads_core::canonical::StringMap<DevicePublicKeys>,
+    ),
+    SyncError,
+> {
+    let mut device_public_keys = tearleads_core::canonical::StringMap::new();
     let mut devices = Vec::with_capacity(added_devices.len());
     for added in added_devices {
         let sign_pk = decode_canonical_base64(&added.signing_public_key).ok_or_else(|| {
-            SyncError::Crypto("verified device signing_public_key invalid base64".to_owned())
+            SyncError::crypto("verified device signing_public_key invalid base64")
         })?;
         let enc_pk = decode_canonical_base64(&added.encapsulation_public_key).ok_or_else(|| {
-            SyncError::Crypto("verified device encapsulation_public_key invalid base64".to_owned())
+            SyncError::crypto("verified device encapsulation_public_key invalid base64")
         })?;
         device_public_keys.insert(
             added.device_id.clone(),
@@ -381,19 +386,19 @@ where
     let resp = client.put_json("/auth/device-state", &authored.bundle_json, true)?;
     let head = resp
         .get("head")
-        .ok_or_else(|| SyncError::Protocol("PUT /auth/device-state missing head".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("PUT /auth/device-state missing head"))?;
     let resp_uid = req_str(head, "userId", "device-state head")?;
     let resp_hash = req_str(head, "stateHash", "device-state head")?;
     let resp_ver = head
         .get("version")
         .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol("device-state head missing version".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("device-state head missing version"))?;
     if resp_uid != authored.head_state.user_id
         || resp_ver != u64::from(authored.version)
         || resp_hash != authored.state_hash
     {
-        return Err(SyncError::Protocol(
-            "PUT /auth/device-state returned head that disagreed with authored state".to_owned(),
+        return Err(SyncError::protocol(
+            "PUT /auth/device-state returned head that disagreed with authored state",
         ));
     }
     Ok(())
@@ -436,9 +441,10 @@ fn fetch_all_chain_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             .and_then(|h| h.get("stateHash"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let links = resp.get("links").and_then(Value::as_array).ok_or_else(|| {
-            SyncError::Protocol("device-states response missing links array".to_owned())
-        })?;
+        let links = resp
+            .get("links")
+            .and_then(Value::as_array)
+            .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
         if links.is_empty() {
             reached_end = true;
             break;
@@ -449,12 +455,10 @@ fn fetch_all_chain_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 .get("state")
                 .and_then(|s| s.get("version"))
                 .and_then(Value::as_u64)
-                .ok_or_else(|| {
-                    SyncError::Protocol("device-states link missing state.version".to_owned())
-                })?;
+                .ok_or_else(|| SyncError::protocol("device-states link missing state.version"))?;
             if ver <= last_ver {
-                return Err(SyncError::Protocol(
-                    "device-states links did not advance strictly in version order".to_owned(),
+                return Err(SyncError::protocol(
+                    "device-states links did not advance strictly in version order",
                 ));
             }
             last_ver = ver;

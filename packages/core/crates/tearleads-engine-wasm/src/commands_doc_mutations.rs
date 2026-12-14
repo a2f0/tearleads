@@ -112,7 +112,7 @@ pub(crate) fn apply_document_mutations(
         set_document_text(doc, text).map_err(|e| ("crdt_error", e.to_string()))?;
     }
     if let Some(fields_obj) = params.get("fields").and_then(Value::as_object) {
-        let mut fields = BTreeMap::new();
+        let mut fields = tearleads_core::canonical::StringMap::new();
         for (k, v) in fields_obj {
             let opt = match v {
                 Value::Null => None,

@@ -214,6 +214,8 @@ fn make_summary(id: &str, parent_id: Option<&str>, access: &str) -> ContainerSum
         metadata_document_id: format!("meta-{id}"),
         system_slot: None,
         restoration_id: None,
+        has_child_containers: false,
+        metadata_update_count: 0,
         created_at: "2026-04-07T00:00:00.000Z".to_owned(),
         updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
     }

@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::json;
 use tearleads_client::ports::RngPort;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
@@ -248,7 +249,7 @@ fn document_dek_wrap_bridge_keyring_signed_bundle_and_recovery_roundtrip() {
     assert!(wm_obj.contains_key("suite"));
     assert!(wm_obj.contains_key("kemCipherText"));
 
-    let mut keks_map = BTreeMap::new();
+    let mut keks_map = StringMap::new();
     keks_map.insert(ctr_ep_id, ctr_kek);
     let targets_vec = vec![env2.to_json()];
     let unwrapped_dek2 =
@@ -316,7 +317,7 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
     comm2: &str,
     env2: &crate::sync::crypto_dek_wrap::DocumentContentKeyTargetEnvelopeWire,
     bridge_json: &serde_json::Value,
-    keks_map: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    keks_map: &StringMap<Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     let keyring = seal_document_dek_keyring(
@@ -395,8 +396,8 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
         keks_map,
     )
     .unwrap();
-    assert_eq!(*recovered.by_epoch[&1], **dek1);
-    assert_eq!(*recovered.by_epoch[&2], **dek2);
+    assert_eq!(**recovered.by_epoch.get(&1).unwrap(), **dek1);
+    assert_eq!(**recovered.by_epoch.get(&2).unwrap(), **dek2);
 
     let mut rnd = [0_u8; 32];
     rng.fill_bytes(&mut rnd).unwrap();
@@ -416,8 +417,8 @@ fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let group_policies = BTreeMap::new();
-    let known_keks = BTreeMap::from([("ep-canary".to_owned(), Zeroizing::new([0xDE_u8; 32]))]);
+    let group_policies = StringMap::new();
+    let known_keks = StringMap::from([("ep-canary".to_owned(), Zeroizing::new([0xDE_u8; 32]))]);
     let child_input = ChildContainerCreateInput {
         container_id: Some("ctr-child"),
         metadata_document_id: Some("meta-child"),
@@ -434,7 +435,7 @@ fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
     assert!(debug_str.contains("known_keks_count: 1"));
     assert!(!debug_str.contains("222, 222, 222"));
 
-    let user_targets = BTreeMap::new();
+    let user_targets = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,

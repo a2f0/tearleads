@@ -2,7 +2,7 @@
 //! target-neutral [`SeedAssetSource`] trait (no `std::fs` dependency so both
 //! `wasm32` browsers and native CLI hosts share one asset loader).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use zeroize::Zeroizing;
 
@@ -32,7 +32,7 @@ pub trait SeedAssetSource {
 /// Simple in-memory [`SeedAssetSource`] backed by a map of relative paths to bytes.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryAssetSource {
-    files: BTreeMap<String, Vec<u8>>,
+    files: tearleads_core::canonical::StringMap<Vec<u8>>,
 }
 
 impl MemoryAssetSource {
@@ -40,13 +40,13 @@ impl MemoryAssetSource {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            files: BTreeMap::new(),
+            files: tearleads_core::canonical::StringMap::new(),
         }
     }
 
     /// Inserts or replaces bytes at `relative_path`.
     pub fn insert(&mut self, relative_path: impl Into<String>, bytes: impl Into<Vec<u8>>) {
-        self.files.insert(relative_path.into(), bytes.into());
+        let _ = self.files.insert(relative_path.into(), bytes.into());
     }
 
     /// Builds a valid `manifest.json` from all currently inserted `tearleads/*`

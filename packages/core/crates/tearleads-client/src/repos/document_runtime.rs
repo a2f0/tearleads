@@ -2,8 +2,6 @@
 //! `document_orphan_blob_reclaims`, `document_recorded_attachment_slots`, and
 //! re-exported Loro window/isolation helpers.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::ports::{SqlValue, StoragePort};
 
 pub use super::document_loro::{
@@ -63,12 +61,13 @@ pub struct DocumentIntentLinkTarget {
 pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent_ids: &[String],
-) -> Result<BTreeMap<String, Vec<DocumentIntentLinkTarget>>, RepoError> {
+) -> Result<tearleads_core::canonical::StringMap<Vec<DocumentIntentLinkTarget>>, RepoError> {
     if intent_ids.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(tearleads_core::canonical::StringMap::new());
     }
     let table = "document_intent_link_targets";
-    let mut grouped: BTreeMap<String, Vec<DocumentIntentLinkTarget>> = BTreeMap::new();
+    let mut grouped: tearleads_core::canonical::StringMap<Vec<DocumentIntentLinkTarget>> =
+        tearleads_core::canonical::StringMap::new();
     for chunk in intent_ids.chunks(SQLITE_IN_BATCH_SIZE) {
         let ph = in_placeholders(1, chunk.len());
         let res = exec_sql(
@@ -91,17 +90,16 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
                     detail: format!("unknown intent link operation {raw_op}"),
                 })?;
             let container_id = req_text(row, table, "container_id")?;
-            grouped
-                .entry(intent_id.clone())
-                .or_default()
-                .push(DocumentIntentLinkTarget {
+            if let Some(list) = grouped.get_or_insert_with(&intent_id, Vec::new) {
+                list.push(DocumentIntentLinkTarget {
                     intent_id,
                     operation,
                     container_id,
                 });
+            }
         }
     }
-    for list in grouped.values_mut() {
+    for list in grouped.values_mut_unordered() {
         tearleads_core::canonical::sort_stable_by(list, |a, b| a.container_id.cmp(&b.container_id));
     }
     Ok(grouped)
@@ -289,7 +287,8 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
         if bound.rows.is_empty() {
             return Ok(false);
         }
-        let unique: BTreeSet<&str> = slot_ids.iter().map(String::as_str).collect();
+        let unique: std::collections::BTreeSet<String> =
+            tearleads_core::canonical::collect_btree_set(slot_ids.iter().cloned());
         for slot_id in unique {
             let _ = exec_sql(
                 tx,
@@ -303,7 +302,7 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
                 vec![
                     SqlValue::Text(app_kind.to_owned()),
                     SqlValue::Text(local_id.to_owned()),
-                    SqlValue::Text(slot_id.to_owned()),
+                    SqlValue::Text(slot_id),
                     SqlValue::Text(document_id.to_owned()),
                     SqlValue::Text(seen_at.to_owned()),
                 ],

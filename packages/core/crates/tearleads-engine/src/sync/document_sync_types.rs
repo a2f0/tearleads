@@ -1,8 +1,6 @@
 //! Wire types for document sync (`POST /documents/pulls/query`,
 //! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value, json};
 
 use super::SyncError;
@@ -49,13 +47,11 @@ impl DocumentPullFrontier {
     /// without `local_version_vector` or `max_page_updates` is out of range.
     pub fn write_fields_into(&self, obj: &mut Map<String, Value>) -> Result<(), SyncError> {
         if self.content_key_epoch == 0 {
-            return Err(SyncError::Protocol(
-                "contentKeyEpoch must be >= 1".to_owned(),
-            ));
+            return Err(SyncError::protocol("contentKeyEpoch must be >= 1"));
         }
         if self.processed_through_update_id.is_some() && self.local_version_vector.is_none() {
-            return Err(SyncError::Protocol(
-                "processedThroughUpdateId requires a non-null localVersionVector".to_owned(),
+            return Err(SyncError::protocol(
+                "processedThroughUpdateId requires a non-null localVersionVector",
             ));
         }
         if let Some(max_u) = self.max_page_updates
@@ -364,7 +360,7 @@ pub struct DocumentWriteAuthorizationEvidence {
     pub floor_manifest_hashes: Vec<String>,
     /// Map from verified container `manifestHash` to that container event's
     /// signed `dependencyManifestHashes`, used by ancestor non-regression checks.
-    pub container_event_dependencies: BTreeMap<String, Vec<String>>,
+    pub container_event_dependencies: tearleads_core::canonical::StringMap<Vec<String>>,
 }
 
 impl DocumentWriteAuthorizationEvidence {
@@ -434,7 +430,7 @@ impl DocumentWriteAuthorizationEvidence {
             principal_policies: None,
             historical,
             floor_manifest_hashes: Vec::new(),
-            container_event_dependencies: BTreeMap::new(),
+            container_event_dependencies: tearleads_core::canonical::StringMap::new(),
         }
     }
 }

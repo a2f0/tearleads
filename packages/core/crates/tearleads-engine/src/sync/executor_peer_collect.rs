@@ -2,10 +2,10 @@
 //! projections, principal policy bundles, pulled document updates, and
 //! attachment bindings for on-demand peer chain warming.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 
 use super::attachments::BlobAttachmentSummaryWire;
 use super::document_sync_types::{DocumentSyncUpdateWire, WriterKeyIdentity};
@@ -18,7 +18,7 @@ use super::validate_path_segment;
 #[must_use]
 pub(super) fn collect_missing_projection_signer_users(
     projection: &Value,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = BTreeSet::new();
     collect_projection_signer_users_inner(projection, signers, &mut missing);
@@ -27,7 +27,7 @@ pub(super) fn collect_missing_projection_signer_users(
 
 fn collect_projection_signer_users_inner(
     projection: &Value,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
     out: &mut BTreeSet<String>,
 ) {
     let mut visit_array = |arr: Option<&Vec<Value>>| {
@@ -98,7 +98,7 @@ fn collect_projection_signer_users_inner(
 
 fn collect_bundle_event_signer(
     bundle: &Value,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
     out: &mut BTreeSet<String>,
 ) {
     if let Some(ev) = bundle.get("event").and_then(|e| e.get("event")) {
@@ -119,8 +119,8 @@ fn collect_bundle_event_signer(
 #[must_use]
 pub(super) fn collect_missing_policy_bundle_signer_users(
     bundle: &Value,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    histories: &BTreeMap<String, TrustedUserChainHistory>,
+    signers: &super::WriterKeyMap,
+    histories: &StringMap<TrustedUserChainHistory>,
 ) -> Vec<String> {
     let mut missing = BTreeSet::new();
     let mut check_state = |state: &Value| {
@@ -178,7 +178,7 @@ pub(super) fn collect_missing_policy_bundle_signer_users(
 pub(super) fn collect_missing_update_signer_users(
     updates: &[DocumentSyncUpdateWire],
     bundles: &[Value],
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = BTreeSet::new();
     for update in updates {
@@ -210,7 +210,7 @@ pub(super) fn collect_missing_update_signer_users(
 #[must_use]
 pub(super) fn collect_missing_attachment_signer_users(
     binding: &BlobAttachmentSummaryWire,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = BTreeSet::new();
     if let Some(ev) = binding.binding_event.get("event") {
@@ -239,7 +239,7 @@ fn record_missing_signer_triplet(
     user_field: &str,
     device_field: &str,
     fp_field: &str,
-    signers: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    signers: &super::WriterKeyMap,
     out: &mut BTreeSet<String>,
 ) {
     let (Some(uid), Some(did), Some(fp)) = (

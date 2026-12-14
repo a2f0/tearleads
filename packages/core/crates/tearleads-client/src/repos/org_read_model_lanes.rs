@@ -1,7 +1,7 @@
 //! Directory, group, and container-grant lane helpers for organization
 //! read-model transactional application.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -15,9 +15,9 @@ use super::{
 };
 
 fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoError> {
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for u in users {
-        if !seen.insert(u.user_id.as_str()) {
+        if !seen.insert(u.user_id.clone()) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate directory user_id {}",
                 u.user_id
@@ -28,9 +28,9 @@ fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoErr
 }
 
 fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for g in groups {
-        if !seen.insert(g.group_id.as_str()) {
+        if !seen.insert(g.group_id.clone()) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate group_id {}",
                 g.group_id
@@ -53,16 +53,16 @@ fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
 }
 
 fn validate_grants(grants: &[OrgContainerGrantRow]) -> Result<(), RepoError> {
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for g in grants {
         let subject_type = g.subject.subject_type();
         let subject_id = g.subject.subject_id();
         if subject_id.is_empty() {
-            return Err(RepoError::InvalidInput(
-                "container grant subject_id must be non-empty".to_owned(),
+            return Err(RepoError::invalid_input(
+                "container grant subject_id must be non-empty",
             ));
         }
-        if !seen.insert((g.container_id.as_str(), subject_type, subject_id)) {
+        if !seen.insert(format!("{}\0{subject_type}\0{subject_id}", g.container_id)) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate container grant ({}, {}, {})",
                 g.container_id, subject_type, subject_id
@@ -88,7 +88,8 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
         )?;
     } else {
         let existing = load_org_directory_users(tx, org_id)?;
-        let incoming_ids: BTreeSet<&str> = users.iter().map(|u| u.user_id.as_str()).collect();
+        let incoming_ids: BTreeSet<String> =
+            tearleads_core::canonical::collect_btree_set(users.iter().map(|u| u.user_id.clone()));
         let removed: Vec<String> = existing
             .into_iter()
             .filter(|u| !incoming_ids.contains(u.user_id.as_str()))
@@ -203,7 +204,8 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     validate_groups(groups)?;
     let existing = load_org_groups(tx, org_id)?;
-    let incoming_ids: BTreeSet<&str> = groups.iter().map(|g| g.group_id.as_str()).collect();
+    let incoming_ids: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(groups.iter().map(|g| g.group_id.clone()));
     let dropped_group_ids: Vec<String> = existing
         .iter()
         .filter(|g| g.group_id != member_group_id && !incoming_ids.contains(g.group_id.as_str()))
@@ -225,10 +227,11 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
             bindings,
         )?;
     }
-    let preserved: BTreeMap<String, (String, Option<String>)> = existing
-        .into_iter()
-        .map(|g| (g.group_id, (g.name, g.members_state_hash)))
-        .collect();
+    let preserved = tearleads_core::canonical::StringMap::from_pairs(
+        existing
+            .into_iter()
+            .map(|g| (g.group_id, (g.name, g.members_state_hash))),
+    );
     let _ = exec_sql(
         tx,
         r#"DELETE FROM "organization_read_model_groups" WHERE organization_id = ?1"#,

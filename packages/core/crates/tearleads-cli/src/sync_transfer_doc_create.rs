@@ -1,8 +1,6 @@
 //! Seeded document upload (`POST /documents` with inline `initialSync`)
 //! shared by `restore-matrix-secrets` and `restore-keepass`.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::projectors::project_document_state;
@@ -401,7 +399,7 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
         create_document_with_peer_id(peer_id).map_err(|e| CliError::Runtime(e.to_string()))?;
     initialize_document_kind(&doc, &spec.kind).map_err(|e| CliError::Runtime(e.to_string()))?;
     if !spec.fields.is_empty() {
-        let patch: BTreeMap<String, Option<String>> = spec
+        let patch: tearleads_core::canonical::StringMap<Option<String>> = spec
             .fields
             .iter()
             .map(|(k, v)| (k.clone(), Some(v.clone())))

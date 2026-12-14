@@ -167,7 +167,7 @@ fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
     let mut signed_obj = unsigned_json
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("unsigned access event must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("unsigned access event must be object"))?;
     signed_obj.insert(
         "signature".to_owned(),
         Value::String(encode_canonical_base64(&sig_bytes)),

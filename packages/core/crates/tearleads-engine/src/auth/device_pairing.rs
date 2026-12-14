@@ -126,8 +126,8 @@ where
     let status_token = req_str(&resp, "statusToken", "device-pairing start")?.to_owned();
     let expires_at = req_str(&resp, "expiresAt", "device-pairing start")?.to_owned();
     if !is_lower_hex_of_len(&pairing_id, 32) || !is_sha256_hex(&status_token) {
-        return Err(SyncError::Protocol(
-            "POST /auth/device-pairing returned invalid pairingId or statusToken".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/device-pairing returned invalid pairingId or statusToken",
         ));
     }
 
@@ -181,7 +181,8 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         }
         other => {
             return Err(SyncError::Protocol(format!(
-                "cannot poll pairing session in state {other:?}"
+                "cannot poll pairing session in state {}",
+                other.kind_name()
             )));
         }
     }
@@ -202,8 +203,8 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         };
     let resp_id = req_str(&resp, "pairingId", "device-pairing status")?;
     if resp_id != session.pairing_id {
-        return Err(SyncError::Protocol(
-            "device-pairing status returned mismatched pairingId".to_owned(),
+        return Err(SyncError::protocol(
+            "device-pairing status returned mismatched pairingId",
         ));
     }
     let status = req_str(&resp, "status", "device-pairing status")?;
@@ -224,20 +225,16 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
     let head_state_hash = req_str(&resp, "headStateHash", "device-pairing completed")?.to_owned();
     let approval_tag = req_str(&resp, "approvalTag", "device-pairing completed")?.to_owned();
     if !is_sha256_hex(&head_state_hash) || !is_sha256_hex(&approval_tag) {
-        return Err(SyncError::Protocol(
-            "device-pairing completed returned non-canonical hash or approvalTag".to_owned(),
+        return Err(SyncError::protocol(
+            "device-pairing completed returned non-canonical hash or approvalTag",
         ));
     }
     let root_signing_public_key = decode_canonical_base64(root_sign_b64)
         .filter(|b| b.len() == ML_DSA87_PUBLIC_KEY_BYTES)
-        .ok_or_else(|| {
-            SyncError::Crypto("invalid rootSigningPublicKey in pairing status".into())
-        })?;
+        .ok_or_else(|| SyncError::crypto("invalid rootSigningPublicKey in pairing status"))?;
     let root_recovery_public_key = decode_canonical_base64(root_rec_b64)
         .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES && ml_kem1024_is_valid_public_key(b))
-        .ok_or_else(|| {
-            SyncError::Crypto("invalid rootRecoveryPublicKey in pairing status".into())
-        })?;
+        .ok_or_else(|| SyncError::crypto("invalid rootRecoveryPublicKey in pairing status"))?;
 
     let approval_art = artifact_from_json(&json!({
         "pairingId": session.pairing_id,
@@ -250,8 +247,8 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         verify_device_pairing_approval_tag(val, &session.pairing_nonce_hex, &approval_tag)
     })??;
     if !valid_tag {
-        return Err(SyncError::Crypto(
-            "device pairing approvalTag verification failed".to_owned(),
+        return Err(SyncError::crypto(
+            "device pairing approvalTag verification failed",
         ));
     }
 
@@ -304,8 +301,8 @@ where
     let approved = match &next_state {
         InitiatorPairingState::Finishing(payload) => payload.clone(),
         _ => {
-            return Err(SyncError::Protocol(
-                "pairing session did not enter Finishing state".to_owned(),
+            return Err(SyncError::protocol(
+                "pairing session did not enter Finishing state",
             ));
         }
     };
@@ -379,8 +376,8 @@ where
         now_iso,
     )?
     else {
-        return Err(SyncError::Protocol(
-            "paired device expected non-empty device chain".to_owned(),
+        return Err(SyncError::protocol(
+            "paired device expected non-empty device chain",
         ));
     };
     if !snap
@@ -388,8 +385,8 @@ where
         .iter()
         .any(|h| h == &approved.head_state_hash)
     {
-        return Err(SyncError::Crypto(
-            "verified device chain does not contain pairing approval headStateHash".to_owned(),
+        return Err(SyncError::crypto(
+            "verified device chain does not contain pairing approval headStateHash",
         ));
     }
     let active = snap
@@ -398,8 +395,8 @@ where
         .iter()
         .any(|d| d.device_id == session.device_keys.device_id && d.active);
     if !active {
-        return Err(SyncError::Protocol(
-            "paired device is not active in the verified device chain".to_owned(),
+        return Err(SyncError::protocol(
+            "paired device is not active in the verified device chain",
         ));
     }
     let recovered = fetch_and_open_user_device_keys(
@@ -412,7 +409,7 @@ where
     let secrets: Vec<Zeroizing<[u8; 32]>> = recovered.secrets_by_epoch.into_values().collect();
     let raw = copy_zeroized_secrets(&secrets);
     let version = u32::try_from(snap.checkpoint.version)
-        .map_err(|_| SyncError::Protocol("checkpoint version out of u32 range".to_owned()))?;
+        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
     let row = build_enrollment_row(
         &api_origin,
         &approved.user_id,
@@ -467,8 +464,8 @@ pub fn cancel_device_pairing<H: HttpPort + ?Sized>(
                 .get("cancelled")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| {
-                    SyncError::Protocol(
-                        "DELETE /auth/device-pairing missing boolean cancelled field".to_owned(),
+                    SyncError::protocol(
+                        "DELETE /auth/device-pairing missing boolean cancelled field",
                     )
                 })?;
             session.state = next_state;

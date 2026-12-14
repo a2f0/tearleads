@@ -46,7 +46,7 @@ pub struct SeedContinuityOnlineInput<'a> {
     /// Existing container projections indexed by `container_id` (populated as folders are created).
     pub container_projections: BTreeMap<String, Value>,
     /// Existing unwrapped container KEKs indexed by `containerKeyEpochId`.
-    pub known_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// Existing container grants for idempotent group-grant skipping.
     pub existing_grants: Vec<OrgContainerGrantRow>,
     /// Optional explicit `YYYY-MM-DD` anchor date for relative calendar events.
@@ -152,7 +152,8 @@ where
         .entry(input.root_id.to_owned())
         .or_insert_with(|| input.root_projection.clone());
 
-    let mut group_policies_by_name: BTreeMap<String, GroupPrincipalPolicyRef> = BTreeMap::new();
+    let mut group_policies_by_name: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> =
+        tearleads_core::canonical::StringMap::new();
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
         let groups = continuity_groups(&assets.spec)?;
         on_progress(&format!("seed roster: {} group(s)", groups.len()));

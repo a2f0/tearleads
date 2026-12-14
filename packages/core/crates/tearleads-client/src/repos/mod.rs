@@ -39,6 +39,7 @@ pub mod documents;
 mod dormant_metadata;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
 pub mod history;
+mod history_queries;
 mod history_types;
 /// Immutable trusted user identity pins and verified device-chain checkpoints.
 pub mod identity_pins;
@@ -151,6 +152,16 @@ pub enum RepoError {
         /// Underlying SQLite failure from `ROLLBACK TO` / `RELEASE`.
         rollback: PortError,
     },
+}
+
+impl RepoError {
+    /// Constructs [`RepoError::InvalidInput`] out-of-line to avoid inlining
+    /// `String::from` at every validation call site in release WASM builds.
+    #[inline(never)]
+    #[must_use]
+    pub fn invalid_input(message: &str) -> Self {
+        Self::InvalidInput(message.to_owned())
+    }
 }
 
 #[inline(never)]
@@ -281,6 +292,7 @@ pub(crate) fn in_placeholders(start_index: usize, count: usize) -> String {
     out
 }
 
+#[inline(never)]
 pub(crate) fn opt_text_bind(value: Option<&str>) -> SqlValue {
     match value {
         Some(text) => SqlValue::Text(text.to_owned()),
@@ -306,7 +318,7 @@ pub(crate) fn req_text(
         other => Err(RepoError::CorruptRow {
             table,
             column,
-            detail: format!("expected TEXT, got {other:?}"),
+            detail: format!("expected TEXT, got {}", SqlValue::kind_name(other)),
         }),
     }
 }
@@ -323,7 +335,7 @@ pub(crate) fn opt_text(
         other => Err(RepoError::CorruptRow {
             table,
             column,
-            detail: format!("expected nullable TEXT, got {other:?}"),
+            detail: format!("expected nullable TEXT, got {}", SqlValue::kind_name(other)),
         }),
     }
 }
@@ -339,7 +351,7 @@ pub(crate) fn req_i64(
         other => Err(RepoError::CorruptRow {
             table,
             column,
-            detail: format!("expected INTEGER, got {other:?}"),
+            detail: format!("expected INTEGER, got {}", SqlValue::kind_name(other)),
         }),
     }
 }
@@ -356,7 +368,10 @@ pub(crate) fn opt_i64(
         other => Err(RepoError::CorruptRow {
             table,
             column,
-            detail: format!("expected nullable INTEGER, got {other:?}"),
+            detail: format!(
+                "expected nullable INTEGER, got {}",
+                SqlValue::kind_name(other)
+            ),
         }),
     }
 }
@@ -373,7 +388,7 @@ pub(crate) fn req_bool(
         other => Err(RepoError::CorruptRow {
             table,
             column,
-            detail: format!("expected INTEGER 0/1, got {other:?}"),
+            detail: format!("expected INTEGER 0/1, got {}", SqlValue::kind_name(other)),
         }),
     }
 }

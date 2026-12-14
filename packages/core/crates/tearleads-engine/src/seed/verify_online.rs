@@ -13,7 +13,7 @@ use crate::sync::attachments::{
     BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
     hydrate_document_attachments, list_document_attachments as list_remote_document_attachments,
 };
-use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use crate::sync::http::SyncHttpClient;
 
 use super::SeedError;
@@ -37,12 +37,13 @@ pub fn verified_seed_storage_keys(
     bindings: &[BlobAttachmentSummaryWire],
     held: &[AttachmentBlobProjectionRecord],
 ) -> Result<BTreeMap<String, String>, SeedError> {
-    let mut remaining: BTreeSet<&str> = expected_slots.iter().copied().collect();
-    let by_slot: BTreeMap<&str, &AttachmentBlobProjectionRecord> = held
-        .iter()
-        .filter(|row| row.detached_at.is_none())
-        .map(|row| (row.slot_id.as_str(), row))
-        .collect();
+    let mut remaining =
+        tearleads_core::canonical::collect_btree_set(expected_slots.iter().copied());
+    let by_slot = tearleads_core::canonical::StringMap::from_pairs(
+        held.iter()
+            .filter(|row| row.detached_at.is_none())
+            .map(|row| (row.slot_id.clone(), row)),
+    );
     let mut storage_keys = BTreeMap::new();
     for binding in bindings {
         if !remaining.remove(binding.slot_id.as_str()) {
@@ -89,8 +90,8 @@ pub fn verify_document_attachments_online<S, B, H, K, C>(
     fixture_key: &str,
     prepared: &[PreparedAttachment],
     document_authorization: &DocumentWriteAuthorizationEvidence,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    signer_public_keys: &crate::sync::WriterKeyMap,
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     now_iso: &str,
 ) -> Result<u64, SeedError>
 where
@@ -110,16 +111,17 @@ where
         })
         .collect();
     let held_before = list_attachment_blob_projections(storage, local_id)?;
-    let held_map: BTreeMap<String, (String, Option<String>)> = held_before
-        .iter()
-        .filter(|r| r.detached_at.is_none())
-        .map(|r| {
-            (
-                r.slot_id.clone(),
-                (r.storage_key.clone(), r.blob_id.clone()),
-            )
-        })
-        .collect();
+    let held_map = tearleads_core::canonical::StringMap::from_pairs(
+        held_before
+            .iter()
+            .filter(|r| r.detached_at.is_none())
+            .map(|r| {
+                (
+                    r.slot_id.clone(),
+                    (r.storage_key.clone(), r.blob_id.clone()),
+                )
+            }),
+    );
     let mut rejected = BTreeSet::new();
     let _ = hydrate_document_attachments(
         storage,
@@ -192,9 +194,9 @@ pub(super) fn apply_expected_file_additions(
         .fields
         .take()
         .map(|f| {
-            f.iter()
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .collect()
+            tearleads_core::canonical::collect_btree_map(
+                f.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
+            )
         })
         .unwrap_or_default();
     let mut rows: Vec<BTreeMap<String, String>> = expected
@@ -203,9 +205,9 @@ pub(super) fn apply_expected_file_additions(
         .unwrap_or_default()
         .into_iter()
         .map(|r| {
-            r.iter()
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .collect()
+            tearleads_core::canonical::collect_btree_map(
+                r.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
+            )
         })
         .collect();
     for (idx, add) in additions.iter().enumerate() {
@@ -215,11 +217,9 @@ pub(super) fn apply_expected_file_additions(
                 fields.insert(k.to_owned(), v.to_owned());
             }
             for r in pending.rows {
-                rows.push(
-                    r.iter()
-                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                        .collect(),
-                );
+                rows.push(tearleads_core::canonical::collect_btree_map(
+                    r.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
+                ));
             }
         }
     }

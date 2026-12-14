@@ -16,6 +16,7 @@ mod cited_paths_tests;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
+mod containers_docs;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;
@@ -24,6 +25,7 @@ pub mod coordinator;
 mod coordinator_exec;
 /// Deterministic lane scheduler enforcing `SyncLaneConcurrency.tla`.
 pub mod coordinator_lanes;
+mod coordinator_lanes_batch;
 mod coordinator_step;
 mod coordinator_types;
 /// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
@@ -56,6 +58,8 @@ pub mod document_pull;
 mod document_pull_judge;
 /// Outgoing queue push, settlement, and 409 conflict handling.
 pub mod document_push;
+mod document_push_seed;
+mod document_queue_merge;
 /// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
 pub mod document_stale_heal;
 mod document_stale_heal_seal;
@@ -72,11 +76,15 @@ pub mod executor;
 mod executor_attach;
 mod executor_attach_detach;
 mod executor_authz;
+mod executor_caches;
 #[cfg(test)]
 mod executor_chain_tests;
 mod executor_chains;
+mod executor_chains_merge;
 mod executor_doc;
+mod executor_doc_adopt;
 mod executor_doc_ops;
+mod executor_doc_promote;
 mod executor_doc_pull;
 mod executor_doc_purge;
 #[cfg(test)]
@@ -92,12 +100,15 @@ mod executor_principals;
 mod executor_recovery_tests;
 #[cfg(test)]
 mod executor_tests;
-mod executor_trust;
+pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 mod http_session;
+/// Cryptographically verified local-only root and system container reconciliation.
+pub mod local_root_reconcile;
+mod local_root_reconcile_fold;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
 mod origin;
@@ -118,6 +129,7 @@ pub mod projections_wire;
 pub mod purge;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
+mod realtime_hints;
 mod realtime_interest;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
@@ -127,12 +139,17 @@ mod step_attach_hydrate;
 mod step_attach_hydrate_download;
 mod step_attach_stage;
 mod step_attach_upload;
+mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
+mod step_doc_finalize;
 mod step_doc_pull;
+mod step_doc_pull_apply;
 mod step_doc_pull_dek;
 mod step_doc_push;
 mod step_doc_settle;
+/// Resumable read-only raw signed-history verification step machine.
+pub mod step_doc_verify;
 /// Target-neutral HTTP builders and progress types for resumable sync step machines.
 pub mod step_http;
 mod step_key_logs;
@@ -149,11 +166,21 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_verify;
 mod step_projection;
+mod step_projection_codec;
 mod step_repair;
 mod step_repair_carried;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+#[cfg(test)]
+mod wave8b_more_tests;
+#[cfg(test)]
+mod wave8b_policy_tests;
+#[cfg(test)]
+mod wave8b_protocol_tests;
+#[cfg(test)]
+mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
@@ -164,11 +191,13 @@ use tearleads_core::pqc::ml_dsa87_verify;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
+mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_doc_pull::derive_record_peer_id;
+pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
 /// using ML-DSA-87 (empty context `&[]`), returning the first failing
@@ -205,6 +234,7 @@ pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
 /// # Errors
 /// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
 /// if the canonical JSON serializer rejects the value.
+#[inline(never)]
 pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
     let raw = serde_json::to_string(value)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
@@ -221,6 +251,7 @@ pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
 }
 
 /// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
+#[inline(never)]
 #[must_use]
 pub(crate) fn artifact_undefined() -> ArtifactJson {
     ArtifactJson {
@@ -234,6 +265,7 @@ pub(crate) fn artifact_undefined() -> ArtifactJson {
 }
 
 /// Encodes `bytes` as lowercase hexadecimal.
+#[inline(never)]
 #[must_use]
 pub fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -250,6 +282,7 @@ pub fn hex_lower(bytes: &[u8]) -> String {
 }
 
 /// Returns `true` iff `value` is a 64-character lowercase SHA-256 hex digest.
+#[inline(never)]
 #[must_use]
 pub fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
@@ -262,10 +295,11 @@ pub fn is_sha256_hex(value: &str) -> bool {
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when `hex` is not 64 lowercase hex characters.
+#[inline(never)]
 pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
     if !is_sha256_hex(hex) {
-        return Err(SyncError::Crypto(
-            "expected 64-character lowercase hex digest".to_owned(),
+        return Err(SyncError::crypto(
+            "expected 64-character lowercase hex digest",
         ));
     }
     let mut out = [0_u8; 32];
@@ -289,6 +323,7 @@ pub const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if `value` is empty or contains disallowed characters.
+#[inline(never)]
 pub fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> {
     if value.is_empty()
         || value == "."
@@ -307,12 +342,14 @@ pub fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> 
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if `value` is not a safe non-negative integer.
+#[inline(never)]
 pub fn f64_to_u64(value: f64) -> Result<u64, SyncError> {
     #[allow(clippy::cast_precision_loss)]
     let max_safe = MAX_SAFE_JS_INTEGER as f64;
     if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > max_safe {
         return Err(SyncError::Protocol(format!(
-            "expected safe non-negative integer, got {value}"
+            "expected safe non-negative integer, got {}",
+            tearleads_core::canonical::format_js_number(value)
         )));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -323,6 +360,6 @@ fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(SyncError::Crypto("invalid lowercase hex digit".to_owned())),
+        _ => Err(SyncError::crypto("invalid lowercase hex digit")),
     }
 }

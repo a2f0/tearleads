@@ -62,6 +62,57 @@ pub(super) fn fetch_and_verify_container_projection<
 }
 
 /// Fetches, warms any unknown peer chains and referenced `group` principal
+/// policies, and cryptographically verifies two `ContainerWriterProjection`s
+/// in one batched `POST /containers/writer-projections/query` round trip.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fetch_and_verify_container_projections_pair<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    primary_id: &str,
+    secondary_id: &str,
+    now_iso: &str,
+) -> Result<(Value, Value), SyncError> {
+    if primary_id == secondary_id {
+        let one = fetch_and_verify_container_projection(
+            exec, storage, client, held, primary_id, now_iso,
+        )?;
+        return Ok((one.clone(), one));
+    }
+    let mut step =
+        FetchVerifiedProjectionStep::container_batch(primary_id, vec![secondary_id.to_owned()]);
+    let mut warmed_users = BTreeSet::new();
+    let mut rng = NoopRng;
+    let primary = run_step_machine_blocking(
+        exec,
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        held,
+        now_iso,
+        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+    )?;
+    let secondary = match exec.get_verified_container_projection(secondary_id) {
+        Some(cached) => cached.clone(),
+        None => fetch_and_verify_container_projection(
+            exec,
+            storage,
+            client,
+            held,
+            secondary_id,
+            now_iso,
+        )?,
+    };
+    Ok((primary, secondary))
+}
+
+/// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies (plus caller group ML-KEM unwrap keys), and cryptographically
 /// verifies a single `DocumentWriterProjection`, retrying once after evicting
 /// held citations.
@@ -159,12 +210,34 @@ pub(super) fn extract_document_projection_item(
     )))
 }
 
+fn cache_policy_evidence_directories(held: &mut HeldProjectionCitations, projection: &Value) {
+    let Some(payloads) = projection
+        .get("policyEvidence")
+        .and_then(|pe| pe.get("organizationPayloads"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for entry in payloads {
+        if let (Some(sh), Some(payload)) = (
+            entry
+                .get("reference")
+                .and_then(|r| r.get("stateHash"))
+                .and_then(Value::as_str),
+            entry.get("payload").filter(|v| !v.is_null()),
+        ) {
+            held.insert_directory_payload(sh.to_owned(), payload.clone());
+        }
+    }
+}
+
 /// Caches verified manifest bundles and KEK levels from a verified
 /// `ContainerWriterProjection` into `held`.
-pub(super) fn cache_verified_container_projection(
+pub(crate) fn cache_verified_container_projection(
     held: &mut HeldProjectionCitations,
     projection: &Value,
 ) {
+    cache_policy_evidence_directories(held, projection);
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
         for bundle in path {
             if let Ok(served) = to_served_access_manifest_bundle(bundle) {
@@ -191,10 +264,11 @@ pub(super) fn cache_verified_container_projection(
 
 /// Caches verified manifest bundles and KEK levels from a verified
 /// `DocumentWriterProjection` into `held`.
-pub(super) fn cache_verified_document_projection(
+pub(crate) fn cache_verified_document_projection(
     held: &mut HeldProjectionCitations,
     doc_projection: &Value,
 ) {
+    cache_policy_evidence_directories(held, doc_projection);
     if let Some(m) = doc_projection.get("documentManifest")
         && let Ok(served) = to_served_access_manifest_bundle(m)
     {

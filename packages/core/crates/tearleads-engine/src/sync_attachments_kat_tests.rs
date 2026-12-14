@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
@@ -20,7 +19,9 @@ use crate::sync::attachments::{
     wrap_blob_content_key_targets,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
-use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::document_sync_wire::{
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+};
 use crate::sync::hex_lower;
 use crate::test_support::TestRng;
 
@@ -247,12 +248,12 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     let container_kek = [0x42_u8; 32];
     let kp = derive_container_kek_wrapping_key_pair(TS_KAT_CONTAINER_ID, &container_kek).unwrap();
     let content_key = [0x5a_u8; 32];
-    let mut pks = BTreeMap::new();
+    let mut pks = StringMap::new();
     pks.insert(TS_KAT_KEY_EPOCH_ID.to_owned(), kp.public_key);
     let wrapped =
         wrap_blob_content_key_targets(&mut rng, TS_KAT_BLOB_ID, 2, &content_key, &targets, &pks)
             .unwrap();
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert(
         TS_KAT_KEY_EPOCH_ID.to_owned(),
         Zeroizing::new(container_kek),
@@ -399,7 +400,7 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         })],
         false,
     );
-    let mut pub_keys = BTreeMap::new();
+    let mut pub_keys = WriterKeyMap::new();
     let fp = hex_lower(&sha256_bytes(&verify_pk));
     pub_keys.insert(
         WriterKeyIdentity {

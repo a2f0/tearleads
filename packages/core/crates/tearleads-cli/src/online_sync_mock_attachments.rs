@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_engine::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use tearleads_engine::sync::attachments::{
@@ -83,7 +81,7 @@ pub(crate) fn build_signed_attachment(
         "linkedContainerManifestHashes": [ctr.manifest_hash],
         "linkedContainerKeyEpochIds": [ctr.kek_epoch_id], "blobKeyTargetHash": target_hash,
     }))?;
-    let mut pks = BTreeMap::new();
+    let mut pks = tearleads_core::canonical::StringMap::new();
     let _ = pks.insert(ctr.kek_epoch_id.clone(), ctr.kek_pk.clone());
     let wrapped =
         wrap_blob_content_key_targets(&mut rng, BLOB_ATT_ID, 1, &content_key, &targets, &pks)?;

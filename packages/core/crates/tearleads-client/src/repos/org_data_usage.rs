@@ -118,8 +118,8 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
         || snapshot.requester_user_id.is_empty()
         || !validate_usage_snapshot(snapshot)
     {
-        return Err(RepoError::InvalidInput(
-            "invalid organization data usage snapshot".to_owned(),
+        return Err(RepoError::invalid_input(
+            "invalid organization data usage snapshot",
         ));
     }
     run_in_savepoint(storage, "save_org_usage", |tx| {

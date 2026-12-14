@@ -47,9 +47,8 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
             "principal history tree_size {tree_size} exceeds safe integer bound"
         )));
     }
-    let root_digest = digest_from_hex(&root_hash).ok_or_else(|| {
-        SyncError::Protocol("principal history root_hash is not 64-hex".to_owned())
-    })?;
+    let root_digest = digest_from_hex(&root_hash)
+        .ok_or_else(|| SyncError::protocol("principal history root_hash is not 64-hex"))?;
     let (leaf, audit_path) = resolve_merkle_proof_from_storage(
         storage,
         &scope_id,
@@ -80,12 +79,10 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
         }
     });
     let item_art = artifact_from_json(&item)?;
-    let hi = u32::try_from(tree_size >> 32).map_err(|_| {
-        SyncError::Protocol("principal history tree_size high bits overflow u32".to_owned())
-    })?;
-    let lo = u32::try_from(tree_size & 0xFFFF_FFFF).map_err(|_| {
-        SyncError::Protocol("principal history tree_size low bits overflow u32".to_owned())
-    })?;
+    let hi = u32::try_from(tree_size >> 32)
+        .map_err(|_| SyncError::protocol("principal history tree_size high bits overflow u32"))?;
+    let lo = u32::try_from(tree_size & 0xFFFF_FFFF)
+        .map_err(|_| SyncError::protocol("principal history tree_size low bits overflow u32"))?;
     let tree_size_f64 = f64::from(hi) * 4_294_967_296.0 + f64::from(lo);
     let _places = read_artifact(Some(&item_art), "item", |item_js| {
         let items_js = [item_js];
@@ -127,9 +124,8 @@ fn resolve_root_and_size<S: StoragePort + ?Sized>(
                     "persisted prefix for {scope_id} has no Merkle root"
                 ))
             })?;
-            let size = u64::try_from(prefix.version).map_err(|_| {
-                SyncError::Protocol("persisted prefix version is negative".to_owned())
-            })?;
+            let size = u64::try_from(prefix.version)
+                .map_err(|_| SyncError::protocol("persisted prefix version is negative"))?;
             Ok((root, size))
         }
     }
@@ -227,9 +223,9 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
             )??;
             match step {
                 IndexProofStep::Proof { leaf, audit_path } => Ok((leaf, audit_path)),
-                IndexProofStep::Path(_) => Err(SyncError::Protocol(
-                    "incomplete Merkle proof resolution".to_owned(),
-                )),
+                IndexProofStep::Path(_) => {
+                    Err(SyncError::protocol("incomplete Merkle proof resolution"))
+                }
             }
         }
     }

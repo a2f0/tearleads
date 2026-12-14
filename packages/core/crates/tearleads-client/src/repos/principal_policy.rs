@@ -1,8 +1,6 @@
 //! Repositories for `principal_policy_bundles`,
 //! `principal_policy_bundle_references`, and `principal_mutation_journal`.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::principal_policy_journal::{
@@ -395,10 +393,13 @@ pub fn delete_principal_policy_caches_for_principals<S: StoragePort + ?Sized>(
     if principals.is_empty() {
         return Ok(());
     }
-    let unique: BTreeSet<(&str, &str)> = principals
-        .iter()
-        .map(|(t, id)| (t.as_str(), id.as_str()))
-        .collect();
+    let mut unique: Vec<(&str, &str)> = Vec::with_capacity(principals.len());
+    for (t, id) in principals {
+        let pair = (t.as_str(), id.as_str());
+        if !unique.contains(&pair) {
+            unique.push(pair);
+        }
+    }
     run_in_savepoint(storage, "delete_policy_caches", |tx| {
         for (p_type, p_id) in unique {
             let bindings = vec![

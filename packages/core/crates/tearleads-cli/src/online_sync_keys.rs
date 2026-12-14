@@ -46,13 +46,14 @@ pub(crate) struct SyncKeyContext {
     pub(crate) principal_unwrap_keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
     pub(crate) principal_policy_snapshots:
         BTreeMap<(String, String), CurrentPrincipalPolicySnapshot>,
-    pub(crate) container_keks_by_epoch_id: BTreeMap<String, (String, Zeroizing<[u8; 32]>)>,
+    pub(crate) container_keks_by_epoch_id:
+        tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)>,
     pub(crate) principal_policy_entries: BTreeMap<(String, String), Value>,
     user_root_signers: BTreeMap<String, (String, Vec<u8>)>,
-    pub(crate) writer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    pub(crate) writer_public_keys: tearleads_engine::sync::WriterKeyMap,
     resolved_device_chains: BTreeSet<String>,
     pub(crate) held_citations: HeldProjectionCitations,
-    pub(crate) rejected_served_bindings: BTreeSet<(String, String, String)>,
+    pub(crate) rejected_served_bindings: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for SyncKeyContext {
@@ -162,10 +163,10 @@ impl SyncKeyContext {
             user_encryption_targets,
             principal_unwrap_keys: BTreeMap::new(),
             principal_policy_snapshots: BTreeMap::new(),
-            container_keks_by_epoch_id: BTreeMap::new(),
+            container_keks_by_epoch_id: tearleads_core::canonical::StringMap::new(),
             principal_policy_entries: BTreeMap::new(),
             user_root_signers: BTreeMap::new(),
-            writer_public_keys: BTreeMap::new(),
+            writer_public_keys: tearleads_engine::sync::WriterKeyMap::new(),
             resolved_device_chains: BTreeSet::new(),
             held_citations: HeldProjectionCitations::default(),
             rejected_served_bindings: BTreeSet::new(),
@@ -373,7 +374,9 @@ impl SyncKeyContext {
 
     /// Flat map `containerKeyEpochId -> kek` expected by document/attachment APIs.
     #[must_use]
-    pub(crate) fn flat_container_keks(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>> {
+    pub(crate) fn flat_container_keks(
+        &self,
+    ) -> tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>> {
         self.container_keks_by_epoch_id
             .iter()
             .map(|(k, (_, v))| (k.clone(), v.clone()))

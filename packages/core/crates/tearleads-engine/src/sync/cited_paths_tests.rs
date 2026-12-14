@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
@@ -96,11 +95,11 @@ fn family_health_fixture() -> FamilyHealthFixture {
 #[test]
 fn reconstruct_cited_paths_uses_cited_ancestor_head_when_current_parent_advanced() {
     let fx = family_health_fixture();
-    let entries = BTreeMap::from([
-        (fx.root_mh.as_str(), &fx.root),
-        (fx.fam_v2_mh.as_str(), &fx.fam_v2),
-        (fx.fam_v3_mh.as_str(), &fx.fam_v3),
-        (fx.health_mh.as_str(), &fx.health),
+    let entries = tearleads_core::canonical::StringMap::from_pairs([
+        (fx.root_mh.clone(), &fx.root),
+        (fx.fam_v2_mh.clone(), &fx.fam_v2),
+        (fx.fam_v3_mh.clone(), &fx.fam_v3),
+        (fx.health_mh.clone(), &fx.health),
     ]);
     let floor_hashes = vec![
         fx.root_mh.clone(),
@@ -153,11 +152,11 @@ fn reconstruct_cited_paths_refuses_duplicate_heads_missing_ancestors_and_cross_o
         Some("ctr-root"),
         Some(&fx.root_mh),
     );
-    let entries = BTreeMap::from([
-        (fx.root_mh.as_str(), &fx.root),
-        (fx.fam_v2_mh.as_str(), &fx.fam_v2),
-        (fx.fam_v3_mh.as_str(), &fx.fam_v3),
-        (cross_mh.as_str(), &cross_org),
+    let entries = tearleads_core::canonical::StringMap::from_pairs([
+        (fx.root_mh.clone(), &fx.root),
+        (fx.fam_v2_mh.clone(), &fx.fam_v2),
+        (fx.fam_v3_mh.clone(), &fx.fam_v3),
+        (cross_mh.clone(), &cross_org),
     ]);
     let empty_floors = CitedPathFloors::default();
 
@@ -233,7 +232,7 @@ fn authorization_json_for_dependencies_scopes_paths_and_refuses_unknown_hash() {
             fx.fam_v2_mh.clone(),
             fx.health_mh.clone(),
         ],
-        container_event_dependencies: BTreeMap::new(),
+        container_event_dependencies: StringMap::new(),
     };
 
     let scoped = build_authorization_json_for_dependencies(

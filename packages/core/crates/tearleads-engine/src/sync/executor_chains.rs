@@ -8,42 +8,57 @@
 //! after later enrollments, key-epoch rotations, or device removals, while
 //! pre-enrollment and post-removal citations are refused.
 
-use std::collections::BTreeMap;
-
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::{HeldSigningKey, UserDeviceChain};
 
 use super::device_chain::SyncedUserDeviceChain;
-use super::document_sync_types::WriterKeyIdentity;
+use super::executor_chains_merge::{
+    decode_added_device, merge_snapshot_into_history, rebuild_user_signers_from_history,
+    validate_history_matches_chain,
+};
 use super::{SyncError, f64_to_u64, hex_lower};
 
-struct SnapshotDevice {
-    device_id: String,
-    signing_key_fingerprint: String,
-    signing_public_key: Vec<u8>,
-    active: bool,
+pub(super) struct SnapshotDevice {
+    pub(super) device_id: String,
+    pub(super) signing_key_fingerprint: String,
+    pub(super) signing_public_key: Vec<u8>,
+    pub(super) active: bool,
 }
 
 #[derive(Debug, Clone)]
-struct TrackedChainDevice {
-    device_id: String,
-    signing_key_fingerprint: String,
-    signing_public_key: Vec<u8>,
-    added_version: u64,
-    removed_version: Option<u64>,
+pub(super) struct TrackedChainDevice {
+    pub(super) device_id: String,
+    pub(super) signing_key_fingerprint: String,
+    pub(super) signing_public_key: Vec<u8>,
+    pub(super) added_version: u64,
+    pub(super) removed_version: Option<u64>,
 }
 
 /// Cumulative verified device-chain history for one user.
 #[derive(Debug, Clone)]
 pub(super) struct TrustedUserChainHistory {
-    user_id: String,
-    root_signing_key_fingerprint: String,
-    root_signing_public_key: Vec<u8>,
-    state_hashes_by_version: BTreeMap<u64, String>,
-    devices: Vec<TrackedChainDevice>,
-    head_version: u64,
+    pub(super) user_id: String,
+    pub(super) root_signing_key_fingerprint: String,
+    pub(super) root_signing_public_key: Vec<u8>,
+    pub(super) state_hashes_by_version: Vec<(u64, String)>,
+    pub(super) devices: Vec<TrackedChainDevice>,
+    pub(super) head_version: u64,
+}
+
+fn get_version_hash(entries: &[(u64, String)], ver: u64) -> Option<&str> {
+    entries
+        .iter()
+        .find(|(v, _)| *v == ver)
+        .map(|(_, h)| h.as_str())
+}
+
+pub(super) fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash: String) {
+    if let Some((_, slot)) = entries.iter_mut().find(|(v, _)| *v == ver) {
+        *slot = hash;
+    } else {
+        entries.push((ver, hash));
+    }
 }
 
 impl TrustedUserChainHistory {
@@ -64,7 +79,7 @@ impl TrustedUserChainHistory {
         state_hash: &str,
         fingerprint: &str,
     ) -> Option<(u64, Option<u64>, &[u8])> {
-        let (&cited_ver, _) = self
+        let &(cited_ver, _) = self
             .state_hashes_by_version
             .iter()
             .find(|(_, h)| h.as_str() == state_hash)?;
@@ -82,12 +97,50 @@ impl TrustedUserChainHistory {
     }
 }
 
+/// Seeds a locally verified 1-state [`TrustedUserChainHistory`] for the
+/// authenticated caller's own enrolled device from SQLite `user_device_enrollments`
+/// and `trusted_user_identities`, ONLY when no fuller synced history is already
+/// present for `user_id`.
+pub(super) fn register_local_self_enrolled_device_chain(
+    histories: &mut StringMap<TrustedUserChainHistory>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    device_id: &str,
+    chain_version: u64,
+    chain_state_hash: &str,
+    device_signing_public_key: &[u8],
+) {
+    if histories.contains_key(user_id) || chain_version == 0 || chain_state_hash.is_empty() {
+        return;
+    }
+    let root_fp = hex_lower(&sha256_bytes(root_signing_public_key));
+    let dev_fp = hex_lower(&sha256_bytes(device_signing_public_key));
+    let state_hashes_by_version = vec![(chain_version, chain_state_hash.to_owned())];
+    let _ = histories.insert(
+        user_id.to_owned(),
+        TrustedUserChainHistory {
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: root_fp,
+            root_signing_public_key: root_signing_public_key.to_vec(),
+            state_hashes_by_version,
+            devices: vec![TrackedChainDevice {
+                device_id: device_id.to_owned(),
+                signing_key_fingerprint: dev_fp,
+                signing_public_key: device_signing_public_key.to_vec(),
+                added_version: 1,
+                removed_version: None,
+            }],
+            head_version: chain_version,
+        },
+    );
+}
+
 /// Applies a verified [`SyncedUserDeviceChain`] (either full from genesis or an
 /// incremental advance from the previously registered head) and atomically
 /// rebuilds `signers` for `synced.chain.user_id`.
 pub(super) fn register_synced_chain_signers(
-    histories: &mut BTreeMap<String, TrustedUserChainHistory>,
-    signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    histories: &mut StringMap<TrustedUserChainHistory>,
+    signers: &mut super::WriterKeyMap,
     root_signing_public_key: &[u8],
     synced: &SyncedUserDeviceChain,
 ) -> Result<(), SyncError> {
@@ -95,7 +148,7 @@ pub(super) fn register_synced_chain_signers(
     let root_fp = verify_root_fingerprint(root_signing_public_key, chain)?;
     let head_version = f64_to_u64(chain.head_version)?;
     let advance_len = u64::try_from(synced.advance.state_hashes.len())
-        .map_err(|_| SyncError::Protocol("device chain advance length exceeds u64".to_owned()))?;
+        .map_err(|_| SyncError::protocol("device chain advance length exceeds u64"))?;
     if advance_len > head_version {
         return Err(SyncError::Protocol(format!(
             "device chain advance length {advance_len} exceeds head version {head_version} for {}",
@@ -141,8 +194,8 @@ pub(super) fn register_synced_chain_signers(
 /// proven by [`super::device_chain::sync_user_device_chain`] +
 /// [`register_synced_chain_signers`] (preferred).
 pub(super) fn register_chain_snapshot_signers(
-    histories: &mut BTreeMap<String, TrustedUserChainHistory>,
-    signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    histories: &mut StringMap<TrustedUserChainHistory>,
+    signers: &mut super::WriterKeyMap,
     root_signing_public_key: &[u8],
     chain: &UserDeviceChain,
 ) -> Result<(), SyncError> {
@@ -165,7 +218,7 @@ pub(super) fn register_chain_snapshot_signers(
         }
         if head_version == prev.head_version
             && let (Some(prev_h), Some(next_h)) = (
-                prev.state_hashes_by_version.get(&head_version),
+                get_version_hash(&prev.state_hashes_by_version, head_version),
                 chain.head_state_hash.as_deref(),
             )
             && prev_h != next_h
@@ -177,9 +230,9 @@ pub(super) fn register_chain_snapshot_signers(
         }
         merge_snapshot_into_history(prev, head_version, chain, verified_devices)
     } else {
-        let mut state_hashes_by_version = BTreeMap::new();
+        let mut state_hashes_by_version = Vec::new();
         if let Some(ref head_sh) = chain.head_state_hash {
-            let _ = state_hashes_by_version.insert(head_version, head_sh.clone());
+            put_version_hash(&mut state_hashes_by_version, head_version, head_sh.clone());
         }
         let devices = verified_devices
             .into_iter()
@@ -250,13 +303,13 @@ fn build_history_from_genesis(
     synced: &SyncedUserDeviceChain,
 ) -> Result<TrustedUserChainHistory, SyncError> {
     let user_id = &synced.chain.user_id;
-    let mut state_hashes_by_version = BTreeMap::new();
+    let mut state_hashes_by_version = Vec::with_capacity(synced.advance.state_hashes.len());
     for (idx, hash_bytes) in synced.advance.state_hashes.iter().enumerate() {
         let ver = u64::try_from(idx)
             .ok()
             .and_then(|n| n.checked_add(1))
-            .ok_or_else(|| SyncError::Protocol("device chain version overflow".to_owned()))?;
-        let _ = state_hashes_by_version.insert(ver, hex_lower(hash_bytes));
+            .ok_or_else(|| SyncError::protocol("device chain version overflow"))?;
+        put_version_hash(&mut state_hashes_by_version, ver, hex_lower(hash_bytes));
     }
     if let Some(prev_hist) = prev {
         if prev_hist.root_signing_key_fingerprint != root_fp {
@@ -271,7 +324,7 @@ fn build_history_from_genesis(
             )));
         }
         for (ver, prev_hash) in &prev_hist.state_hashes_by_version {
-            if state_hashes_by_version.get(ver) != Some(prev_hash) {
+            if get_version_hash(&state_hashes_by_version, *ver) != Some(prev_hash.as_str()) {
                 return Err(SyncError::Protocol(format!(
                     "device chain equivocation at version {ver} for {user_id}"
                 )));
@@ -322,10 +375,12 @@ fn extend_history_incrementally(
             .ok()
             .and_then(|n| n.checked_add(1))
             .and_then(|n| start_version.checked_add(n))
-            .ok_or_else(|| SyncError::Protocol("device chain version overflow".to_owned()))?;
-        let _ = next
-            .state_hashes_by_version
-            .insert(offset, hex_lower(hash_bytes));
+            .ok_or_else(|| SyncError::protocol("device chain version overflow"))?;
+        put_version_hash(
+            &mut next.state_hashes_by_version,
+            offset,
+            hex_lower(hash_bytes),
+        );
     }
     for &(pos, rem_f64) in &synced.advance.removals {
         let rem_ver = f64_to_u64(rem_f64)?;
@@ -347,149 +402,4 @@ fn extend_history_incrementally(
     }
     next.head_version = head_version;
     Ok(next)
-}
-
-fn decode_added_device(
-    added: &tearleads_core::keying::device::progress::AddedDevice,
-) -> Result<TrackedChainDevice, SyncError> {
-    let pk = decode_canonical_base64(&added.signing_public_key).ok_or_else(|| {
-        SyncError::Crypto(format!(
-            "device {} signing public key is not canonical base64",
-            added.device_id
-        ))
-    })?;
-    let actual_fp = hex_lower(&sha256_bytes(&pk));
-    if actual_fp != added.signing_key_fingerprint {
-        return Err(SyncError::Crypto(format!(
-            "device {} signing public key disagrees with signed chain fingerprint",
-            added.device_id
-        )));
-    }
-    let added_version = f64_to_u64(added.added_version)?;
-    let removed_version = added.removed_version.map(f64_to_u64).transpose()?;
-    Ok(TrackedChainDevice {
-        device_id: added.device_id.clone(),
-        signing_key_fingerprint: added.signing_key_fingerprint.clone(),
-        signing_public_key: pk,
-        added_version,
-        removed_version,
-    })
-}
-
-fn validate_history_matches_chain(
-    history: &TrustedUserChainHistory,
-    chain: &UserDeviceChain,
-) -> Result<(), SyncError> {
-    if history.devices.len() != chain.devices.len() {
-        return Err(SyncError::Protocol(format!(
-            "device chain history length ({}) disagrees with verified chain ({}) for {}",
-            history.devices.len(),
-            chain.devices.len(),
-            chain.user_id
-        )));
-    }
-    for (tracked, dev) in history.devices.iter().zip(&chain.devices) {
-        if tracked.device_id != dev.device_id
-            || tracked.signing_key_fingerprint != dev.signing_key_fingerprint
-            || tracked.removed_version.is_none() != dev.active
-        {
-            return Err(SyncError::Protocol(format!(
-                "device chain history disagrees with verified device entry {} for {}",
-                dev.device_id, chain.user_id
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn merge_snapshot_into_history(
-    prev: &TrustedUserChainHistory,
-    head_version: u64,
-    chain: &UserDeviceChain,
-    verified_devices: Vec<SnapshotDevice>,
-) -> TrustedUserChainHistory {
-    let mut next = prev.clone();
-    if let Some(ref head_sh) = chain.head_state_hash {
-        let _ = next
-            .state_hashes_by_version
-            .insert(head_version, head_sh.clone());
-    }
-    for existing in &mut next.devices {
-        if existing.removed_version.is_none()
-            && !verified_devices.iter().any(|d| {
-                d.active
-                    && d.device_id == existing.device_id
-                    && d.signing_key_fingerprint == existing.signing_key_fingerprint
-            })
-        {
-            existing.removed_version = Some(head_version);
-        }
-    }
-    for dev in verified_devices {
-        if !next.devices.iter().any(|d| {
-            d.device_id == dev.device_id && d.signing_key_fingerprint == dev.signing_key_fingerprint
-        }) {
-            next.devices.push(TrackedChainDevice {
-                device_id: dev.device_id,
-                signing_key_fingerprint: dev.signing_key_fingerprint,
-                signing_public_key: dev.signing_public_key,
-                added_version: head_version,
-                removed_version: if dev.active { None } else { Some(head_version) },
-            });
-        }
-    }
-    next.head_version = head_version;
-    next
-}
-
-fn rebuild_user_signers_from_history(
-    history: &TrustedUserChainHistory,
-    signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) {
-    signers.retain(|id, _| id.writer_user_id != history.user_id);
-    let root_device_id = format!("signing-key:{}", history.root_signing_key_fingerprint);
-    let _ = signers.insert(
-        WriterKeyIdentity::new(
-            &history.user_id,
-            &root_device_id,
-            &history.root_signing_key_fingerprint,
-        ),
-        history.root_signing_public_key.clone(),
-    );
-    let _ = signers.insert(
-        WriterKeyIdentity::new(
-            &history.user_id,
-            "root",
-            &history.root_signing_key_fingerprint,
-        ),
-        history.root_signing_public_key.clone(),
-    );
-    for dev in &history.devices {
-        for (&ver, state_hash) in &history.state_hashes_by_version {
-            let active_at_ver =
-                dev.added_version <= ver && dev.removed_version.is_none_or(|rem| ver < rem);
-            if active_at_ver
-                && let Some(signer_name) = device_signer_name(&dev.device_id, state_hash)
-            {
-                let _ = signers.insert(
-                    WriterKeyIdentity::new(
-                        &history.user_id,
-                        &signer_name,
-                        &dev.signing_key_fingerprint,
-                    ),
-                    dev.signing_public_key.clone(),
-                );
-            }
-        }
-        if dev.removed_version.is_none() {
-            let _ = signers.insert(
-                WriterKeyIdentity::new(
-                    &history.user_id,
-                    &dev.device_id,
-                    &dev.signing_key_fingerprint,
-                ),
-                dev.signing_public_key.clone(),
-            );
-        }
-    }
 }

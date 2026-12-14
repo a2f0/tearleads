@@ -11,33 +11,33 @@ use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_cat
 
 use super::SyncError;
 use super::http::SyncHttpClient;
+use super::realtime_hints::apply_server_hint_message;
 use super::realtime_interest::{
-    ContainerDeclKind, PendingDeclarations, ReconnectCrawlTracker, apply_server_hint_message,
-    compute_interest_diff, encode_container_decl, encode_org_decl, parse_ws_text_frame,
-    reconnect_backoff_delay_ms, state_pending_attempts, state_pending_connect_attempt,
+    ContainerDeclKind, PendingDeclarations, ReconnectCrawlTracker, compute_interest_diff,
+    encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms, state_pending_attempts,
+    state_pending_connect_attempt,
 };
 pub use super::realtime_interest::{
     InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
     select_declared_root_ids,
 };
-use super::ws_codec::{
-    MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
-};
+use super::ws_codec::{WsServerMessage, build_events_ws_url, resolve_ws_ticket};
 
 /// Stateful realtime WebSocket controller driving ticket auth, interest barriers,
 /// catch-up vouching, reconnect refresh backoff, and hint routing.
 #[derive(Debug, Clone)]
 pub struct RealtimeController {
-    state: RealtimeConnectionState,
-    catch_up: CatchUpState,
-    reconnect: ReconnectCrawlTracker,
-    declared_containers: BTreeSet<String>,
-    pending_acks: PendingDeclarations,
+    pub(super) state: RealtimeConnectionState,
+    pub(super) catch_up: CatchUpState,
+    pub(super) reconnect: ReconnectCrawlTracker,
+    pub(super) declared_containers: BTreeSet<String>,
+    pub(super) pending_acks: PendingDeclarations,
     declared_organization_id: Option<String>,
+    desired_organization_id: Option<String>,
     next_attempt_id: u64,
     next_declaration_seq: u64,
-    next_wait_id: u64,
-    tree_generation: u64,
+    pub(super) next_wait_id: u64,
+    pub(super) tree_generation: u64,
 }
 
 impl Default for RealtimeController {
@@ -60,6 +60,7 @@ impl RealtimeController {
             declared_containers: BTreeSet::new(),
             pending_acks: PendingDeclarations::default(),
             declared_organization_id: None,
+            desired_organization_id: None,
             next_attempt_id: 1,
             next_declaration_seq: 1,
             next_wait_id: 1,
@@ -172,6 +173,7 @@ impl RealtimeController {
         self.next_attempt_id = self.next_attempt_id.saturating_add(1);
         self.declared_containers.clear();
         self.pending_acks.clear();
+        self.declared_organization_id = None;
         self.state = RealtimeConnectionState::Connecting {
             attempt,
             started_at_ms: now_ms,
@@ -215,6 +217,11 @@ impl RealtimeController {
         self.state = RealtimeConnectionState::AwaitingTree { attempt, attempts };
         if tree_ready {
             self.sync_interest(ws, nodes, true)?;
+        }
+        if let Some(org_id) = self.desired_organization_id.clone()
+            && self.declared_organization_id.as_deref() != Some(org_id.as_str())
+        {
+            let _ = self.declare_organization(ws, Some(&org_id))?;
         }
         Ok(())
     }
@@ -284,6 +291,26 @@ impl RealtimeController {
         ws.send(WebSocketFrame::Text(frame))?;
         self.declared_organization_id = organization_id.map(str::to_owned);
         Ok(Some(decl_id))
+    }
+
+    /// Updates the desired organization read-model subscription and immediately
+    /// sends `known_organizations` when the socket is already open and the
+    /// declared organization differs.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on invalid frame or socket send error.
+    pub fn set_desired_organization<W: WebSocketPort + ?Sized>(
+        &mut self,
+        ws: &mut W,
+        organization_id: Option<&str>,
+    ) -> Result<Option<String>, SyncError> {
+        self.desired_organization_id = organization_id.map(str::to_owned);
+        if ws.state() != WebSocketState::Open
+            || self.declared_organization_id.as_deref() == organization_id
+        {
+            return Ok(None);
+        }
+        self.declare_organization(ws, organization_id)
     }
 
     /// Processes one incoming WebSocket frame, failing closed on malformed/binary frames.
@@ -404,86 +431,30 @@ impl RealtimeController {
         self.state = RealtimeConnectionState::Closed;
         self.declared_containers.clear();
         self.pending_acks.clear();
+        self.declared_organization_id = None;
         let _ = self.record_catch_up_event(&CatchUpEvent::Stopped);
         self.reconnect.on_stop();
     }
 
-    fn handle_containers_ack<W, F>(
-        &mut self,
-        ws: &mut W,
-        declaration_id: &str,
-        accepted_ids: &[String],
-        tree_ready: bool,
-        load_nodes: F,
-        effects: &mut RealtimeEffects,
-    ) -> Result<(), SyncError>
-    where
-        W: WebSocketPort + ?Sized,
-        F: FnOnce() -> Result<Vec<InterestContainerNode>, SyncError>,
-    {
-        let (processed, retry) = self.pending_acks.apply_ack(
-            declaration_id,
-            accepted_ids,
-            &mut self.declared_containers,
-            self.tree_generation,
-        );
-        if !processed {
-            return Ok(());
+    /// Suspends realtime connectivity for offline mode without transitioning to
+    /// terminal `Closed`: closes any open socket and resets to `Disconnected`
+    /// with zero backoff so going back online reconnects immediately.
+    pub fn suspend_for_offline<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
+        if matches!(self.state, RealtimeConnectionState::Closed) {
+            return;
         }
-        if let RealtimeConnectionState::DeclaringInitial {
-            attempt,
-            declaration_id: ref expected_id,
-            ..
-        } = self.state
-            && expected_id == declaration_id
-        {
-            let proposed_wait_id = self.next_wait_id;
-            self.next_wait_id = self.next_wait_id.saturating_add(1);
-            let _ = self.record_catch_up_event(&CatchUpEvent::Acknowledged {
-                wait_id: proposed_wait_id,
-            });
-            let active_wait_id = match &self.catch_up {
-                CatchUpState::AwaitingCrawl(p) | CatchUpState::AwaitingTurn(p) => {
-                    p.listings.wait_id
-                }
-                CatchUpState::Overdue(l) => l.wait_id,
-                CatchUpState::Idle => proposed_wait_id,
-            };
-            self.state = RealtimeConnectionState::Acknowledged {
-                attempt,
-                wait_id: active_wait_id,
-            };
-            self.reconnect.on_acknowledged();
-            effects.outcome = RealtimeOutcomeKind::InitialAcknowledged;
-            effects.crawl_root_lane = true;
-        }
-        if retry || self.pending_acks.take_resync_requested() {
-            let nodes = load_nodes()?;
-            self.sync_interest(ws, &nodes, tree_ready)?;
-        }
-        Ok(())
+        ws.close(Some(1000), Some("offline"));
+        self.declared_containers.clear();
+        self.pending_acks.clear();
+        self.declared_organization_id = None;
+        self.reconnect.on_socket_close();
+        self.state = RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 0,
+            attempts: 0,
+        };
     }
 
-    fn send_container_decl<W: WebSocketPort + ?Sized>(
-        &mut self,
-        ws: &mut W,
-        kind: ContainerDeclKind,
-        container_ids: &[String],
-    ) -> Result<String, SyncError> {
-        let bounded: Vec<String> = container_ids
-            .iter()
-            .take(MAX_WS_KNOWN_CONTAINERS)
-            .cloned()
-            .collect();
-        let decl_id = self.alloc_declaration_id("container-interest");
-        let encoded = encode_container_decl(kind, &decl_id, &bounded)?;
-        ws.send(WebSocketFrame::Text(encoded))?;
-        self.pending_acks
-            .register(&decl_id, &bounded, self.tree_generation);
-        Ok(decl_id)
-    }
-
-    fn alloc_declaration_id(&mut self, prefix: &str) -> String {
+    pub(super) fn alloc_declaration_id(&mut self, prefix: &str) -> String {
         let seq = self.next_declaration_seq;
         self.next_declaration_seq = self.next_declaration_seq.saturating_add(1);
         format!("{prefix}-{seq}")

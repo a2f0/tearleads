@@ -82,8 +82,8 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
         || candidate.user_id.is_empty()
         || candidate.organization_id.is_empty()
     {
-        return Err(RepoError::InvalidInput(
-            "organization provisioning attempt requires non-empty ids".to_owned(),
+        return Err(RepoError::invalid_input(
+            "organization provisioning attempt requires non-empty ids",
         ));
     }
     run_in_savepoint(storage, "org_prov_attempt", |tx| {

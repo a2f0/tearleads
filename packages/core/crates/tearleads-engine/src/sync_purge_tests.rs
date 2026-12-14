@@ -1,13 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
     list_document_projections_in_container, replace_document_container_links, upsert_document,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -15,8 +14,11 @@ use crate::crdt::create_document_with_peer_id;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::device_chain::EpochSecretMap;
 use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
-use crate::sync::document_sync_wire::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use crate::sync::document_sync_wire::{
+    DocumentSyncPullPageWire, DocumentSyncResponseWire, WriterKeyMap,
+};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::purge::{
     fetch_document_purge_proof, submit_document_purge, verify_and_commit_document_purge_proof,
@@ -298,10 +300,10 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
         updates: Vec::new(),
     };
     let empty_deks = RecoveredDocumentDeks {
-        by_epoch: BTreeMap::new(),
+        by_epoch: EpochSecretMap::new(),
     };
-    let empty_writers: BTreeMap<_, _> = BTreeMap::new();
-    let empty_auths = BTreeMap::new();
+    let empty_writers = WriterKeyMap::new();
+    let empty_auths = StringMap::new();
     let pull_err = judge_and_apply_pulled_document_page(
         db,
         &crypto,

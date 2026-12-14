@@ -2,9 +2,9 @@
 //! and caller group ML-KEM-1024 unwrap keys from live container/document
 //! writer projections (`GET /principals/group/{id}/policy`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -36,9 +36,11 @@ pub(super) struct StagedPolicyCheckpoint {
 /// forged projection can NEVER pin a group to an attacker-chosen organization.
 #[derive(Default)]
 pub(super) struct StagedGroupPolicyWarmup {
-    pub(super) policies: BTreeMap<String, GroupPrincipalPolicyRef>,
-    pub(super) group_secret_keys_by_epoch_id: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    pub(super) policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub(super) group_secret_keys_by_epoch_id:
+        tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
+    pub(super) authority_parents: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for StagedGroupPolicyWarmup {
@@ -47,7 +49,8 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
             .field("policies", &self.policies.len())
             .field("group_keys", &self.group_secret_keys_by_epoch_id.len())
             .field("checkpoints", &self.checkpoints.len())
-            .finish()
+            .field("authority_parents", &self.authority_parents.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -57,7 +60,7 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
 pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     storage: &mut S,
     staged: StagedGroupPolicyWarmup,
-    group_policies: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
 ) -> Result<(), SyncError> {
@@ -80,9 +83,9 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
         })?;
     }
     group_policies.extend(staged.policies);
-    caller_keys
-        .group_secret_keys_by_epoch_id
-        .extend(staged.group_secret_keys_by_epoch_id);
+    for (k, v) in staged.group_secret_keys_by_epoch_id.into_sorted_vec() {
+        let _ = caller_keys.group_secret_keys_by_epoch_id.insert(k, v);
+    }
     Ok(())
 }
 
@@ -91,7 +94,7 @@ pub(super) fn group_epoch_id(pid: &str, key_epoch: u64, state_hash: &str) -> Str
 }
 
 pub(super) fn policy_satisfies_target(
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     caller_keys: &CallerUnwrapKeys,
     target: &ExpectedPrincipalHead,
     author_user_id: &str,
@@ -139,7 +142,7 @@ pub(super) fn parse_verified_group_policy_ref(
 ) -> Result<GroupPrincipalPolicyRef, SyncError> {
     let cur = bundle
         .get("currentState")
-        .ok_or_else(|| SyncError::Protocol("policy bundle missing currentState".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("policy bundle missing currentState"))?;
     let req_u64 = |k: &str| {
         cur.get(k)
             .and_then(Value::as_u64)
@@ -237,9 +240,8 @@ pub(super) fn unwrap_matching_member_envelope(
     expected_public_key_b64: &str,
     caller_keys: &CallerUnwrapKeys,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, SyncError> {
-    let expected_pk = decode_canonical_base64(expected_public_key_b64).ok_or_else(|| {
-        SyncError::Crypto("invalid base64 group encapsulationPublicKey".to_owned())
-    })?;
+    let expected_pk = decode_canonical_base64(expected_public_key_b64)
+        .ok_or_else(|| SyncError::crypto("invalid base64 group encapsulationPublicKey"))?;
     for env in envelopes {
         if env.get("userId").and_then(Value::as_str) != Some(author_user_id) {
             continue;
@@ -254,12 +256,10 @@ pub(super) fn unwrap_matching_member_envelope(
         let Some(user_sk) = caller_keys.user_secret_keys_by_fingerprint.get(fp) else {
             continue;
         };
-        let kem_ct = decode_canonical_base64(kem_b64).ok_or_else(|| {
-            SyncError::Crypto("invalid base64 memberEnvelope kemCipherText".to_owned())
-        })?;
-        let wrapped = decode_canonical_base64(wk_b64).ok_or_else(|| {
-            SyncError::Crypto("invalid base64 memberEnvelope wrappedKey".to_owned())
-        })?;
+        let kem_ct = decode_canonical_base64(kem_b64)
+            .ok_or_else(|| SyncError::crypto("invalid base64 memberEnvelope kemCipherText"))?;
+        let wrapped = decode_canonical_base64(wk_b64)
+            .ok_or_else(|| SyncError::crypto("invalid base64 memberEnvelope wrappedKey"))?;
         let sk = unwrap_dek(
             vec![WrappedDekRef {
                 key_fingerprint: fp,
@@ -268,7 +268,7 @@ pub(super) fn unwrap_matching_member_envelope(
             }],
             user_sk,
         )
-        .map_err(|err| SyncError::Crypto(format!("failed to unwrap group KEM key: {err:?}")))?;
+        .map_err(|err| SyncError::Crypto(format!("failed to unwrap group KEM key: {err}")))?;
         if sk.len() != ML_KEM1024_SECRET_KEY_BYTES {
             return Err(SyncError::Crypto(format!(
                 "unwrapped group KEM key has invalid length {}",
@@ -290,4 +290,124 @@ pub(super) fn unwrap_matching_member_envelope(
         return Ok(Some(sk));
     }
     Ok(None)
+}
+
+/// Extracts the single group `principalId` referenced as `externalAuthority`
+/// across a principal policy bundle's `currentState` and `previousStates`, if any.
+pub(super) fn extract_bundle_external_authority_id(
+    bundle: &Value,
+) -> Result<Option<String>, SyncError> {
+    let mut found: Option<String> = None;
+    let mut inspect_state = |state: &Value| -> Result<(), SyncError> {
+        let Some(ext) = state.get("externalAuthority").filter(|v| !v.is_null()) else {
+            return Ok(());
+        };
+        let ptype = ext.get("principalType").and_then(Value::as_str);
+        let pid = ext
+            .get("principalId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if ptype != Some("group") {
+            return Err(SyncError::protocol(
+                "principal policy externalAuthority must reference a group",
+            ));
+        }
+        let Some(pid) = pid else {
+            return Err(SyncError::protocol(
+                "principal policy externalAuthority missing principalId",
+            ));
+        };
+        if let Some(ref existing) = found
+            && existing != pid
+        {
+            return Err(SyncError::protocol(
+                "principal policy bundle cites multiple externalAuthority principals",
+            ));
+        }
+        found = Some(pid.to_owned());
+        Ok(())
+    };
+    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
+        for entry in prev {
+            if let Some(st) = entry.get("state") {
+                inspect_state(st)?;
+            }
+        }
+    }
+    if let Some(cur) = bundle.get("currentState") {
+        inspect_state(cur)?;
+    }
+    Ok(found)
+}
+
+type PolicyHeadKey = (u64, u64, String, String);
+
+fn head_json_from_policy_state(
+    state: &Value,
+    expected_principal_id: &str,
+) -> Result<(Value, PolicyHeadKey), SyncError> {
+    let version = state
+        .get("version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| SyncError::protocol("authority state missing version"))?;
+    let key_epoch = state
+        .get("keyEpoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| SyncError::protocol("authority state missing keyEpoch"))?;
+    let state_hash = state
+        .get("stateHash")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("authority state missing stateHash"))?;
+    let key_fp = state
+        .get("keyFingerprint")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("authority state missing keyFingerprint"))?;
+    let head = json!({
+        "principalType": "group",
+        "principalId": expected_principal_id,
+        "version": version,
+        "keyEpoch": key_epoch,
+        "stateHash": state_hash,
+        "keyFingerprint": key_fp,
+    });
+    Ok((
+        head,
+        (version, key_epoch, state_hash.to_owned(), key_fp.to_owned()),
+    ))
+}
+
+/// Builds a `PrincipalPolicyExternalAuthority` JSON object from a verified
+/// group policy bundle (`currentState`/`currentProjection` + `previousStates`).
+pub(super) fn build_external_authority_json(
+    bundle: &Value,
+    expected_principal_id: &str,
+) -> Result<Value, SyncError> {
+    let cur_state = bundle
+        .get("currentState")
+        .ok_or_else(|| SyncError::protocol("authority bundle missing currentState"))?;
+    let cur_proj = bundle
+        .get("currentProjection")
+        .ok_or_else(|| SyncError::protocol("authority bundle missing currentProjection"))?;
+    let mut seen = BTreeSet::new();
+    let mut states = Vec::new();
+    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
+        for entry in prev {
+            if let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) {
+                let (head, key) = head_json_from_policy_state(st, expected_principal_id)?;
+                if seen.insert(key) {
+                    states.push(json!({ "head": head, "projection": proj }));
+                }
+            }
+        }
+    }
+    let (current_head, cur_key) = head_json_from_policy_state(cur_state, expected_principal_id)?;
+    if seen.insert(cur_key) {
+        states.push(json!({ "head": current_head.clone(), "projection": cur_proj }));
+    }
+    Ok(json!({
+        "currentHead": current_head,
+        "states": states,
+    }))
 }

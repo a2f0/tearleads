@@ -1,8 +1,6 @@
 //! Typed models for root admin ops-health reports (`GET /root/reports/ops-health`)
 //! and scheduled jobs/runs inspection (`GET /root/jobs*`).
 
-use std::collections::BTreeMap;
-
 /// Bounded ops-health report section with truncation flag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOpsHealthSection<T> {
@@ -262,7 +260,7 @@ pub struct RootJobRunStepResult {
     /// Duration in milliseconds.
     pub duration_ms: u64,
     /// Numeric metric counts keyed by dotted path.
-    pub counts: BTreeMap<String, f64>,
+    pub counts: tearleads_core::canonical::StringMap<f64>,
     /// Count of failed items.
     pub failed_items: u64,
     /// Step error, if failed.

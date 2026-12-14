@@ -23,10 +23,10 @@ pub fn is_same_history_version(
     if left.len() != right.len() {
         return false;
     }
-    let counters: BTreeMap<&str, f64> = left
-        .iter()
-        .map(|entry| (entry.peer_id.as_str(), entry.counter))
-        .collect();
+    let mut counters: BTreeMap<&str, f64> = BTreeMap::new();
+    for entry in left {
+        counters.insert(entry.peer_id.as_str(), entry.counter);
+    }
     right.iter().all(|entry| {
         counters
             .get(entry.peer_id.as_str())

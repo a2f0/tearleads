@@ -1,8 +1,6 @@
 //! Seeded Loro document & signed `ProvisionedDocumentRequest` builders for
 //! `POST /auth/register` (`provisioningBootstrapBuilders.ts`, `initialSync.ts`).
 
-use std::collections::BTreeMap;
-
 use loro::CommitOptions;
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
@@ -36,13 +34,16 @@ const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aa
 const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
     "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
 
-/// Signed & encrypted seeded document ready for `POST /auth/register` and local persistence.
+/// Signed & encrypted seeded document ready for provisioning and local persistence.
 #[derive(Debug, Clone)]
 pub(super) struct BuiltSeededDocument {
     pub(super) document_id: String,
+    pub(super) container_id: String,
+    pub(super) event_hash: String,
     pub(super) manifest_hash: String,
     pub(super) seed_update_id: String,
     pub(super) snapshot_end_version: String,
+    pub(super) initial_update: Vec<u8>,
     pub(super) base_create_json: Value,
     pub(super) initial_sync_json: Value,
     pub(super) provisioned_request_json: Value,
@@ -78,7 +79,7 @@ pub(super) fn build_container_metadata_loro_update<R: RngPort + ?Sized>(
 pub(super) fn build_structured_profile_loro_update<R: RngPort + ?Sized>(
     rng: &mut R,
     kind: &str,
-    fields: &BTreeMap<String, Option<String>>,
+    fields: &tearleads_core::canonical::StringMap<Option<String>>,
     commit_ts_secs: i64,
 ) -> Result<(Vec<u8>, String), SyncError> {
     let peer_seed = random_uuid_v4(rng)?;
@@ -195,20 +196,24 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
     let mut provisioned_map = base_create_json
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("document create request must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document create request must be object"))?;
     provisioned_map.insert("initialSync".to_owned(), initial_sync_json.clone());
 
     Ok(BuiltSeededDocument {
         document_id: document_id.to_owned(),
+        container_id: target_container.container_id.clone(),
+        event_hash,
         manifest_hash,
         seed_update_id: update_id,
         snapshot_end_version,
+        initial_update: initial_update.to_vec(),
         base_create_json,
         initial_sync_json,
         provisioned_request_json: Value::Object(provisioned_map),
     })
 }
 
+#[inline(never)]
 fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
     rng: &mut R,
     document_id: &str,
@@ -273,6 +278,7 @@ fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
@@ -312,10 +318,10 @@ fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
             dependency_manifest_hashes: dep_hashes,
             writer_user_id: ctx.user_id,
             writer_device_id: ctx.signer_device_id,
-            writer_public_key: &ctx.root_keys.signing_public_key,
+            writer_public_key: ctx.signer_signing_public_key,
             signed_at: ctx.signed_at,
         },
-        &ctx.root_keys.signing_secret_key,
+        ctx.signer_signing_secret_key,
     )?;
     let outgoing_update = json!({
         "id": update_id,
@@ -329,6 +335,7 @@ fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     Ok((update_id, outgoing_update))
 }
 
+#[inline(never)]
 fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
     rng: &mut R,
     ctx: &RegistrationAuthorContext<'_>,
@@ -351,7 +358,7 @@ fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
         "sealedKeyringHash": Value::Null,
         "signerUserId": ctx.user_id,
         "signerDeviceId": ctx.signer_device_id,
-        "signerKeyFingerprint": ctx.root_signing_fp,
+        "signerKeyFingerprint": ctx.signer_key_fingerprint,
         "signedAt": ctx.signed_at,
     });
     let art = artifact_from_json(&unsigned)?;
@@ -362,7 +369,7 @@ fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
     rng.fill_bytes(&mut *hedge)?;
     let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
         &signing_bytes,
-        &ctx.root_keys.signing_secret_key,
+        ctx.signer_signing_secret_key,
         &*hedge,
         &[],
         false,
@@ -370,7 +377,7 @@ fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
     let mut obj = unsigned
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("content key bundle must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("content key bundle must be object"))?;
     obj.insert("signature".to_owned(), Value::String(sig_b64));
     let signed = Value::Object(obj);
     let signed_art = artifact_from_json(&signed)?;

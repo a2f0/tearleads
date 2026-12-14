@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::create_document;
@@ -30,7 +29,7 @@ fn attachment(slot_id: &str, name: &str, mime_type: &str, sha: char) -> Document
 }
 
 fn choose_avatar(doc: &loro::LoroDoc, slot_id: Option<&str>) {
-    let patch = BTreeMap::from([("avatarPhotoSlotId".to_owned(), slot_id.map(str::to_owned))]);
+    let patch = StringMap::from([("avatarPhotoSlotId".to_owned(), slot_id.map(str::to_owned))]);
     write_structured_fields(doc, &patch).unwrap();
 }
 

@@ -46,7 +46,7 @@ pub fn resolve_ws_ticket<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SyncError::Protocol("POST /auth/ws-ticket response missing non-empty ticket".to_owned())
+            SyncError::protocol("POST /auth/ws-ticket response missing non-empty ticket")
         })?;
     Ok(ticket.to_owned())
 }
@@ -60,8 +60,8 @@ pub fn resolve_ws_ticket<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// empty or contains non-graphic ASCII control/whitespace bytes.
 pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, SyncError> {
     if ticket.is_empty() || !ticket.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(SyncError::Protocol(
-            "WebSocket ticket is empty or contains non-graphic characters".to_owned(),
+        return Err(SyncError::protocol(
+            "WebSocket ticket is empty or contains non-graphic characters",
         ));
     }
     let canonical = canonical_auth_origin(api_origin)?;
@@ -70,9 +70,7 @@ pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, Syn
     } else if let Some(rest) = canonical.strip_prefix("http://") {
         format!("ws://{rest}")
     } else {
-        return Err(SyncError::Protocol(
-            "invalid canonical origin scheme".to_owned(),
-        ));
+        return Err(SyncError::protocol("invalid canonical origin scheme"));
     };
     let encoded_ticket = percent_encode_query_value(ticket);
     Ok(format!("{ws_origin}/events?ticket={encoded_ticket}"))
@@ -167,8 +165,8 @@ impl WsClientDeclaration {
             } => {
                 validate_declaration_id(declaration_id)?;
                 if organization_ids.len() > 1 {
-                    return Err(SyncError::Protocol(
-                        "known_organizations accepts at most 1 organizationId".to_owned(),
+                    return Err(SyncError::protocol(
+                        "known_organizations accepts at most 1 organizationId",
                     ));
                 }
                 json!({
@@ -181,8 +179,8 @@ impl WsClientDeclaration {
         let encoded = serde_json::to_string(&value)
             .map_err(|err| SyncError::Protocol(format!("failed to serialize WS frame: {err}")))?;
         if encoded.len() > MAX_WS_DECLARATION_BYTES {
-            return Err(SyncError::Protocol(
-                "WebSocket declaration exceeds 1,000,000-byte wire limit".to_owned(),
+            return Err(SyncError::protocol(
+                "WebSocket declaration exceeds 1,000,000-byte wire limit",
             ));
         }
         Ok(encoded)
@@ -191,8 +189,8 @@ impl WsClientDeclaration {
 
 fn validate_declaration_id(id: &str) -> Result<(), SyncError> {
     if id.is_empty() || id.len() > MAX_WS_DECLARATION_ID_LEN {
-        return Err(SyncError::Protocol(
-            "WebSocket declarationId must be 1..=128 bytes".to_owned(),
+        return Err(SyncError::protocol(
+            "WebSocket declarationId must be 1..=128 bytes",
         ));
     }
     Ok(())
@@ -341,7 +339,7 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
         .map_err(|err| SyncError::Protocol(format!("invalid WS server JSON: {err}")))?;
     let obj = parsed
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("WS server frame must be a JSON object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("WS server frame must be a JSON object"))?;
     let msg_type = req_str(obj, "type")?;
     match msg_type {
         "known_containers_ack" => Ok(WsServerMessage::KnownContainersAck {
@@ -355,9 +353,7 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
                 .get("authorized")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| {
-                    SyncError::Protocol(
-                        "known_organizations_ack missing bool authorized".to_owned(),
-                    )
+                    SyncError::protocol("known_organizations_ack missing bool authorized")
                 })?,
         }),
         "resync_required" => Ok(WsServerMessage::ResyncRequired {
@@ -423,6 +419,7 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
     }
 }
 
+#[inline(never)]
 fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
     obj.get(key)
         .and_then(Value::as_str)
@@ -430,6 +427,7 @@ fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncEr
         .ok_or_else(|| SyncError::Protocol(format!("WS frame missing string field {key}")))
 }
 
+#[inline(never)]
 fn opt_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
     obj.get(key)
         .and_then(Value::as_str)
@@ -437,6 +435,7 @@ fn opt_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[inline(never)]
 fn req_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
     let arr = obj
         .get(key)
@@ -451,6 +450,7 @@ fn req_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncE
         .collect()
 }
 
+#[inline(never)]
 fn opt_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),

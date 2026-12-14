@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::envelope::content_key::wrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -275,8 +274,8 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     let mut http = ScriptedHttp::new(vec![json_resp(200, &kek_log_resp)]);
     let mut client = authed_client(&mut http, &clock);
     let kek_epochs = fetch_container_kek_log(&mut client, "ctr-kat-1", None, Some(3)).unwrap();
-    let mut parent_map = BTreeMap::new();
-    parent_map.insert(
+    let mut parent_map = tearleads_core::canonical::StringMap::new();
+    let _ = parent_map.insert(
         parent_eid,
         ("ctr-parent".to_owned(), Zeroizing::new(parent_kek)),
     );
@@ -291,9 +290,9 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
         &parent_map,
     )
     .unwrap();
-    assert_eq!(container_keks.by_epoch[&1].as_slice(), &k1);
-    assert_eq!(container_keks.by_epoch[&2].as_slice(), &k2);
-    assert_eq!(container_keks.by_epoch[&3].as_slice(), &k3);
+    assert_eq!(container_keks.by_epoch.get(&1).unwrap().as_slice(), &k1);
+    assert_eq!(container_keks.by_epoch.get(&2).unwrap().as_slice(), &k2);
+    assert_eq!(container_keks.by_epoch.get(&3).unwrap().as_slice(), &k3);
 
     // Bridge predecessorContainerKeyEpochId disagreeing with epoch 1 log entry MUST fail!
     let mut forged_kek_epochs = kek_epochs;
@@ -375,13 +374,13 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &dek_log_resp)]);
     let mut client2 = authed_client(&mut http2, &clock);
     let dek_epochs = fetch_document_dek_log(&mut client2, "doc-1", None, Some(2)).unwrap();
-    let mut ctr_keks = BTreeMap::new();
+    let mut ctr_keks = StringMap::new();
     ctr_keks.insert(eid3.clone(), Zeroizing::new(k3));
     let doc_deks =
         recover_document_dek_epochs(&crypto, "doc-1", 2, &d2, &c2, None, &dek_epochs, &ctr_keks)
             .unwrap();
-    assert_eq!(doc_deks.by_epoch[&1].as_slice(), &d1);
-    assert_eq!(doc_deks.by_epoch[&2].as_slice(), &d2);
+    assert_eq!(doc_deks.by_epoch.get(&1).unwrap().as_slice(), &d1);
+    assert_eq!(doc_deks.by_epoch.get(&2).unwrap().as_slice(), &d2);
 
     // Bridge predecessorCommitment disagreeing with epoch 1 log entry MUST fail!
     let mismatched_bridge_epochs = vec![
@@ -432,7 +431,7 @@ fn current_epoch_log_mismatch_refuses_kek_and_dek_recovery() {
             &k3,
             None,
             &bad_cur_kek_log,
-            &BTreeMap::new(),
+            &tearleads_core::canonical::StringMap::new(),
         ),
         Err(SyncError::Crypto(_))
     ));
@@ -449,7 +448,7 @@ fn current_epoch_log_mismatch_refuses_kek_and_dek_recovery() {
             &c2,
             None,
             &bad_doc_log,
-            &BTreeMap::new(),
+            &StringMap::new(),
         ),
         Err(SyncError::Crypto(_))
     ));

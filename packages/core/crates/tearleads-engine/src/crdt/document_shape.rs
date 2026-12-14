@@ -3,8 +3,6 @@
 //! `content` (`LoroMap` holding `seedTag` and `attachment:<slotId>` maps),
 //! and `rows` (`LoroList` of nested `LoroMap` rows).
 
-use std::collections::BTreeMap;
-
 use loro::{CommitOptions, LoroDoc, LoroMap, LoroValue, ValueOrContainer};
 pub use tearleads_client::projectors::{DEFAULT_DOCUMENT_KIND, RawFieldValue};
 
@@ -138,11 +136,13 @@ pub fn set_document_text(doc: &LoroDoc, text: &str) -> Result<(), EngineCrdtErro
 /// Reads all entries from `doc.get_map("fields")` preserving raw value types so
 /// projectors can emit exact validation issues for non-string values.
 #[must_use]
-pub fn read_raw_structured_fields(doc: &LoroDoc) -> BTreeMap<String, RawFieldValue> {
-    let mut out = BTreeMap::new();
+pub fn read_raw_structured_fields(
+    doc: &LoroDoc,
+) -> tearleads_core::canonical::StringMap<RawFieldValue> {
+    let mut out = tearleads_core::canonical::StringMap::new();
     let fields = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
     fields.for_each(|key, value| {
-        out.insert(key.to_owned(), raw_field_value_from_loro(&value));
+        let _ = out.insert(key.to_owned(), raw_field_value_from_loro(&value));
     });
     out
 }
@@ -154,7 +154,7 @@ pub fn read_raw_structured_fields(doc: &LoroDoc) -> BTreeMap<String, RawFieldVal
 /// Returns [`EngineCrdtError::Loro`] if any map write fails.
 pub fn write_structured_fields(
     doc: &LoroDoc,
-    patch: &BTreeMap<String, Option<String>>,
+    patch: &tearleads_core::canonical::StringMap<Option<String>>,
 ) -> Result<(), EngineCrdtError> {
     write_structured_fields_at(doc, patch, None)
 }
@@ -167,7 +167,7 @@ pub fn write_structured_fields(
 /// Returns [`EngineCrdtError::Loro`] if any map write fails.
 pub fn write_structured_fields_at(
     doc: &LoroDoc,
-    patch: &BTreeMap<String, Option<String>>,
+    patch: &tearleads_core::canonical::StringMap<Option<String>>,
     commit_ts_secs: Option<i64>,
 ) -> Result<(), EngineCrdtError> {
     let fields = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);

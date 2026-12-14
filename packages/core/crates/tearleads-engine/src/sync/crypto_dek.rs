@@ -2,7 +2,7 @@
 //! keyrings, and DEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, PortError};
@@ -42,8 +42,8 @@ pub fn derive_document_content_key_commitment(
     dek: &[u8; 32],
 ) -> Result<String, SyncError> {
     if document_id.is_empty() || content_key_epoch < 1 {
-        return Err(SyncError::Crypto(
-            "document content-key commitment requires documentId and epoch >= 1".to_owned(),
+        return Err(SyncError::crypto(
+            "document content-key commitment requires documentId and epoch >= 1",
         ));
     }
     let payload = canonical_obj(vec![
@@ -124,15 +124,15 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     successor_dek: &[u8; 32],
 ) -> Result<Vec<OpenedDocumentDekEntry>, SyncError> {
     if content_key_epoch < 2 {
-        return Err(SyncError::Crypto(
-            "document DEK keyring requires contentKeyEpoch >= 2".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK keyring requires contentKeyEpoch >= 2",
         ));
     }
     if derive_document_content_key_commitment(document_id, content_key_epoch, successor_dek)?
         != content_key_commitment
     {
-        return Err(SyncError::Crypto(
-            "successor DEK does not match keyring contentKeyCommitment".to_owned(),
+        return Err(SyncError::crypto(
+            "successor DEK does not match keyring contentKeyCommitment",
         ));
     }
     let seal_key =
@@ -155,33 +155,33 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     ])?;
     let aad = canonical_domain_bytes("tearleads.document-content-key-keyring.aad", payload)?;
     let iv = decode_canonical_base64(iv_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 DEK keyring IV".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 DEK keyring IV"))?;
     let sealed = decode_canonical_base64(sealed_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 DEK keyring ciphertext".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 DEK keyring ciphertext"))?;
     let plain = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &sealed)?);
     let raw_entries = parse_keyring_entries(&plain, content_key_epoch - 1, "document DEK keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
-    let mut seen_key_hashes = BTreeSet::new();
-    seen_key_hashes.insert(sha256_bytes(successor_dek));
-    let mut seen_commitments = BTreeSet::new();
+    let mut seen_key_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + raw_entries.len());
+    seen_key_hashes.push(sha256_bytes(successor_dek));
+    let mut seen_commitments: BTreeSet<String> = BTreeSet::new();
     seen_commitments.insert(content_key_commitment.to_owned());
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let dek = Zeroizing::new(*raw.secret);
-        let epoch_u32 = u32::try_from(idx + 1)
-            .map_err(|_| SyncError::Crypto("DEK keyring epoch overflow".to_owned()))?;
+        let epoch_u32 =
+            u32::try_from(idx + 1).map_err(|_| SyncError::crypto("DEK keyring epoch overflow"))?;
         let comm_hex = hex_lower(raw.digest);
         if derive_document_content_key_commitment(document_id, epoch_u32, &dek)? != comm_hex {
             return Err(SyncError::Crypto(format!(
                 "document DEK keyring entry {idx} fails contentKeyCommitment"
             )));
         }
-        if !seen_key_hashes.insert(sha256_bytes(&*dek))
-            || !seen_commitments.insert(comm_hex.clone())
-        {
+        let dek_hash = sha256_bytes(&*dek);
+        if seen_key_hashes.contains(&dek_hash) || !seen_commitments.insert(comm_hex.clone()) {
             return Err(SyncError::Crypto(format!(
                 "document DEK keyring entry {idx} reuses key material or commitment"
             )));
         }
+        seen_key_hashes.push(dek_hash);
         entries.push(OpenedDocumentDekEntry {
             content_key_epoch: epoch_u32,
             content_key_commitment: comm_hex,
@@ -226,8 +226,8 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         || input.predecessor_epoch.checked_add(1) != Some(input.successor_epoch)
         || input.predecessor_commitment == input.successor_commitment
     {
-        return Err(SyncError::Crypto(
-            "document DEK predecessor bridge epochs or commitments are invalid".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK predecessor bridge epochs or commitments are invalid",
         ));
     }
     if derive_document_content_key_commitment(
@@ -236,8 +236,8 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         successor_dek,
     )? != input.successor_commitment
     {
-        return Err(SyncError::Crypto(
-            "successor DEK fails commitment verification for bridge".to_owned(),
+        return Err(SyncError::crypto(
+            "successor DEK fails commitment verification for bridge",
         ));
     }
     let seal_key = derive_document_dek_artifact_seal_key(
@@ -275,25 +275,25 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         payload,
     )?;
     let iv = decode_canonical_base64(input.iv_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 DEK bridge IV".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 DEK bridge IV"))?;
     let wrapped = decode_canonical_base64(input.wrapped_key_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 DEK bridge wrappedKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 DEK bridge wrappedKey"))?;
     let plain = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &wrapped)?);
     let arr: [u8; 32] = plain
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("unwrapped predecessor DEK is not 32 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("unwrapped predecessor DEK is not 32 bytes"))?;
     let dek = Zeroizing::new(arr);
     if *dek == *successor_dek {
-        return Err(SyncError::Crypto(
-            "document DEK predecessor bridge reuses successor key material".to_owned(),
+        return Err(SyncError::crypto(
+            "document DEK predecessor bridge reuses successor key material",
         ));
     }
     if derive_document_content_key_commitment(input.document_id, input.predecessor_epoch, &dek)?
         != input.predecessor_commitment
     {
-        return Err(SyncError::Crypto(
-            "unwrapped predecessor DEK fails commitment verification".to_owned(),
+        return Err(SyncError::crypto(
+            "unwrapped predecessor DEK fails commitment verification",
         ));
     }
     Ok(dek)
@@ -313,7 +313,7 @@ pub fn unwrap_document_dek_from_targets(
     content_key_epoch: u32,
     expected_commitment: &str,
     targets: Option<&Vec<Value>>,
-    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
     let Some(targets) = targets else {
         return Ok(None);

@@ -40,10 +40,11 @@ const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 /// missing cited ancestors, cycles/depth overflow, or cross-organization paths.
 pub fn reconstruct_cited_container_paths(
     dep_hashes: &[&str],
-    entries_by_hash: &BTreeMap<&str, &Value>,
+    entries_by_hash: &tearleads_core::canonical::StringMap<&Value>,
     floors: &CitedPathFloors<'_>,
 ) -> Result<Vec<Vec<Value>>, SyncError> {
-    let mut cited: BTreeMap<&str, &Value> = BTreeMap::new();
+    let mut cited: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     for &hash in dep_hashes {
         let entry = entries_by_hash.get(hash).copied().ok_or_else(|| {
             SyncError::Keying(KeyingRefusal::verification(
@@ -52,7 +53,7 @@ pub fn reconstruct_cited_container_paths(
             ))
         })?;
         let cid = req_state_str(entry, "containerId")?;
-        if cited.insert(cid, entry).is_some() {
+        if cited.insert(cid.to_owned(), entry).is_some() {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::DuplicateEntry,
                 "event cites two heads of one container",
@@ -63,7 +64,7 @@ pub fn reconstruct_cited_container_paths(
     assert_container_heads_descend_from_floors(&cited, entries_by_hash, floors)?;
 
     let mut dep_paths = Vec::with_capacity(cited.len());
-    for (&leaf_cid, &leaf) in &cited {
+    for (leaf_cid, &leaf) in &cited {
         let path = build_cited_path(leaf_cid, leaf, &cited)?;
         assert_cited_ancestors_do_not_regress(
             &path,
@@ -91,14 +92,14 @@ fn req_state_str<'a>(entry: &'a Value, field: &str) -> Result<&'a str, SyncError
 fn build_cited_path(
     leaf_cid: &str,
     leaf: &Value,
-    cited: &BTreeMap<&str, &Value>,
+    cited: &tearleads_core::canonical::StringMap<&Value>,
 ) -> Result<Vec<Value>, SyncError> {
     let leaf_org = req_state_str(leaf, "organizationId")?;
     let mut reversed = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut cursor = Some(leaf_cid);
     while let Some(cid) = cursor {
-        if !seen.insert(cid) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
+        if !seen.insert(cid.to_owned()) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
                 "event cited container path is cyclic or too deep",
@@ -225,7 +226,7 @@ pub fn build_authorizing_paths_evidence(
 #[must_use]
 pub fn collect_projection_container_event_deps(
     doc_projection: &Value,
-) -> BTreeMap<String, Vec<String>> {
+) -> tearleads_core::canonical::StringMap<Vec<String>> {
     let (_, ctrs) = index_verified_projection_manifests(doc_projection);
     collect_container_event_dependencies(&ctrs)
 }
@@ -237,12 +238,16 @@ pub fn collect_projection_container_event_deps(
 /// bundles in history arrays stay excluded.
 pub(super) fn index_verified_projection_manifests(
     doc_projection: &Value,
-) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
-    let mut docs = BTreeMap::new();
+) -> (
+    tearleads_core::canonical::StringMap<&Value>,
+    tearleads_core::canonical::StringMap<&Value>,
+) {
+    let mut docs = tearleads_core::canonical::StringMap::new();
     insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
     insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
 
-    let mut pool: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut pool: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     let mut roots: Vec<String> = Vec::new();
     if let Some(paths) = doc_projection
         .get("authorizingContainerPaths")
@@ -274,7 +279,9 @@ pub(super) fn index_verified_projection_manifests(
             if let Some(keks) = p.get("containerKeks").and_then(Value::as_array) {
                 for lvl in keks {
                     for_each_bundle_with_hash(lvl.get("containerManifestHistory"), |mh, b| {
-                        let _ = pool.entry(mh.to_owned()).or_insert(b);
+                        if !pool.contains_key(mh) {
+                            let _ = pool.insert(mh.to_owned(), b);
+                        }
                     });
                 }
             }
@@ -283,11 +290,14 @@ pub(super) fn index_verified_projection_manifests(
     for_each_bundle_with_hash(
         doc_projection.get("documentContainerManifestHistory"),
         |mh, b| {
-            let _ = pool.entry(mh.to_owned()).or_insert(b);
+            if !pool.contains_key(mh) {
+                let _ = pool.insert(mh.to_owned(), b);
+            }
         },
     );
 
-    let mut ctrs: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut ctrs: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     let mut stack = roots;
     while let Some(mh) = stack.pop() {
         if ctrs.contains_key(&mh) {
@@ -317,7 +327,10 @@ fn container_bundle_commitment_edges(bundle: &Value) -> impl Iterator<Item = &st
     .filter_map(|v| v.and_then(Value::as_str).filter(|s| !s.is_empty()))
 }
 
-fn insert_bundle_by_hash<'a>(bundle: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+fn insert_bundle_by_hash<'a>(
+    bundle: Option<&'a Value>,
+    map: &mut tearleads_core::canonical::StringMap<&'a Value>,
+) {
     if let Some(b) = bundle
         && let Some(mh) = b.get("manifestHash").and_then(Value::as_str)
     {
@@ -325,7 +338,10 @@ fn insert_bundle_by_hash<'a>(bundle: Option<&'a Value>, map: &mut BTreeMap<Strin
     }
 }
 
-fn insert_bundle_array<'a>(arr: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+fn insert_bundle_array<'a>(
+    arr: Option<&'a Value>,
+    map: &mut tearleads_core::canonical::StringMap<&'a Value>,
+) {
     for_each_bundle_with_hash(arr, |mh, b| {
         let _ = map.insert(mh.to_owned(), b);
     });
@@ -391,10 +407,11 @@ pub(crate) fn build_authorization_json_for_dependencies(
     if container_deps.is_empty() {
         return Ok(doc_auth.to_authorization_json());
     }
-    let mut entries_by_hash: BTreeMap<&str, &Value> = BTreeMap::new();
+    let mut entries_by_hash: tearleads_core::canonical::StringMap<&Value> =
+        tearleads_core::canonical::StringMap::new();
     for entry in &doc_auth.containers {
         if let Some(mh) = entry.get("manifestHash").and_then(Value::as_str) {
-            let _ = entries_by_hash.insert(mh, entry);
+            let _ = entries_by_hash.insert(mh.to_owned(), entry);
         }
     }
     let floors = CitedPathFloors {
@@ -419,7 +436,7 @@ pub(super) fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, 
     let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
     let state = bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("container manifest bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("container manifest bundle missing state"))?;
     let principals = state
         .get("referencedPrincipalHeads")
         .filter(|v| v.is_array())

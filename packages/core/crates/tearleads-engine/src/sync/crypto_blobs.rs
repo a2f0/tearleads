@@ -31,12 +31,12 @@ pub fn derive_blob_base_iv(
     plaintext_sha256: &str,
 ) -> Result<[u8; 12], SyncError> {
     if chunk_size == 0 || !is_sha256_hex(plaintext_sha256) {
-        return Err(SyncError::Crypto(
-            "Blob base IV requires positive chunkSize and 64-hex plaintextSha256".to_owned(),
+        return Err(SyncError::crypto(
+            "Blob base IV requires positive chunkSize and 64-hex plaintextSha256",
         ));
     }
-    let chunk_size_u64 = u64::try_from(chunk_size)
-        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
+    let chunk_size_u64 =
+        u64::try_from(chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
     let seed_b64 = encode_canonical_base64(nonce_seed);
     let payload = canonical_obj(vec![
         ("chunkSize", canonical_u64(chunk_size_u64)?),
@@ -93,8 +93,8 @@ pub struct BlobEnvelopeV2Header {
 /// # Errors
 /// Returns [`SyncError::Crypto`] on canonical encoding failure.
 pub fn encode_blob_envelope_v2_header(header: &BlobEnvelopeV2Header) -> Result<Vec<u8>, SyncError> {
-    let chunk_size_u64 = u64::try_from(header.chunk_size)
-        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
+    let chunk_size_u64 =
+        u64::try_from(header.chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
     let obj = canonical_obj(vec![
         ("blobId", CanonicalJson::from(header.blob_id.as_str())),
         ("byteLength", canonical_u64(header.byte_length)?),
@@ -128,7 +128,7 @@ pub fn encode_blob_envelope_v2_header(header: &BlobEnvelopeV2Header) -> Result<V
         .to_canonical_string()
         .into_bytes();
     let len_u32 = u32::try_from(json_bytes.len())
-        .map_err(|_| SyncError::Crypto("Blob envelope header exceeds u32::MAX".to_owned()))?;
+        .map_err(|_| SyncError::crypto("Blob envelope header exceeds u32::MAX"))?;
     let mut out = Vec::with_capacity(BLOB_ENVELOPE_V2_MAGIC.len() + 4 + json_bytes.len());
     out.extend_from_slice(BLOB_ENVELOPE_V2_MAGIC);
     out.extend_from_slice(&len_u32.to_be_bytes());
@@ -199,8 +199,8 @@ pub struct BlobChunkAadInput<'a> {
 /// # Errors
 /// Returns [`SyncError::Crypto`] on canonical encoding failure.
 pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Vec<u8>, SyncError> {
-    let chunk_size_u64 = u64::try_from(input.chunk_size)
-        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
+    let chunk_size_u64 =
+        u64::try_from(input.chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
     let payload = canonical_obj(vec![
         ("version", canonical_u64(2)?),
         ("organizationId", CanonicalJson::from(input.organization_id)),

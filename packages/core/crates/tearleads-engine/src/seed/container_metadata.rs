@@ -2,8 +2,6 @@
 //! (`POST /documents/{metadataDocumentId}/sync`), paired with idempotent
 //! retry and `409` remote-metadata recovery in `container_metadata_retry`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -62,10 +60,9 @@ pub(super) fn unique_child_folder_name<S: StoragePort + ?Sized>(
     desired_name: &str,
 ) -> Result<String, SeedError> {
     let siblings = list_child_containers(storage, parent_id)?;
-    let sibling_names: BTreeSet<String> = siblings
-        .iter()
-        .filter_map(|c| c.display_name.clone())
-        .collect();
+    let sibling_names = tearleads_core::canonical::collect_btree_set(
+        siblings.iter().filter_map(|c| c.display_name.clone()),
+    );
     Ok(unique_folder_name(desired_name, &sibling_names))
 }
 
@@ -129,7 +126,7 @@ pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     author: &ContainerMutationAuthor,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     created: &CreatedContainerResult,
     display_name: &str,
     icon: Option<&str>,
@@ -200,7 +197,8 @@ where
             )
         }
         other => Err(SeedError::Sync(SyncError::Protocol(format!(
-            "failed to commit container metadata display name for {container_id}: {other:?}"
+            "failed to commit container metadata display name for {container_id}: {}",
+            other.kind_name()
         )))),
     }
 }
@@ -224,7 +222,7 @@ pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
     display_name: &str,
     icon: Option<&str>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<NamedContainerOutcome, SeedError>
 where
     S: StoragePort + ?Sized,

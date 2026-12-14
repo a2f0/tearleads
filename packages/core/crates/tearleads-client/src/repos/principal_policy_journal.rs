@@ -1,8 +1,6 @@
 //! Repositories for `principal_policy_bundle_references` and
 //! `principal_mutation_journal`.
 
-use std::collections::BTreeMap;
-
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
@@ -138,20 +136,21 @@ pub fn find_indexed_bundle_heads<S: StoragePort + ?Sized>(
         ],
     )?;
     let table = "principal_policy_bundle_references";
-    let mut seen_versions: BTreeMap<i64, String> = BTreeMap::new();
+    let mut prev: Option<(i64, String)> = None;
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
         let b_hash = req_text(row, table, "bundle_state_hash")?;
         let b_ver = req_i64(row, table, "bundle_version")?;
-        if let Some(prev) = seen_versions.get(&b_ver)
-            && prev != &b_hash
+        if let Some((pv, ref ph)) = prev
+            && pv == b_ver
+            && ph != &b_hash
         {
             return Err(RepoError::EquivocationDetected {
                 scope: format!("{principal_type}:{principal_id}"),
                 detail: format!("duplicate bundle_version {b_ver} with distinct heads"),
             });
         }
-        seen_versions.insert(b_ver, b_hash.clone());
+        prev = Some((b_ver, b_hash.clone()));
         out.push((b_hash, b_ver));
     }
     Ok(out)

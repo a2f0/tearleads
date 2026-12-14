@@ -2,7 +2,6 @@
 //! `projectionContentKeys.ts` parity) and automatic ancestor KEK repair +
 //! healed document push coordination.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::Value;
@@ -23,7 +22,6 @@ use super::document_stale_heal_support::{
     collect_document_container_keks, recover_prior_document_deks, req_field,
     resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
-use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::first_stale_document_container;
@@ -39,12 +37,12 @@ use super::projections_wire::HeldProjectionCitations;
 /// # Errors
 /// Returns [`SyncError::Protocol`] if required fields are missing.
 pub fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool, SyncError> {
-    let bundle = doc_projection.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-    })?;
-    let targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-    })?;
+    let bundle = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    let targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
     let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
     let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
     let expected_ls = req_field(targets, "linkSetManifestHash", "documentKekTargets")?;
@@ -96,9 +94,9 @@ pub fn plan_stale_document_content_key_heal<H, K, C, R>(
     doc_projection: &Value,
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
-    known_container_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    signer_public_keys: &super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError>
 where
@@ -133,7 +131,7 @@ fn plan_stale_document_content_key_heal_verified<
     doc_projection: &Value,
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
-    known_container_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
     if let Some(stale) = first_stale_document_container(doc_projection) {
@@ -146,24 +144,22 @@ fn plan_stale_document_content_key_heal_verified<
     let doc_state = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("state"))
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
     let organization_id = req_field(doc_state, "organizationId", "documentManifest.state")?;
-    let stale_bundle = doc_projection.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-    })?;
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-    })?;
+    let stale_bundle = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    let kek_targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
 
     let stale_epoch_u64 = stale_bundle
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("contentKeyBundle missing contentKeyEpoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyEpoch"))?;
     let stale_epoch = u32::try_from(stale_epoch_u64)
-        .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let stale_commitment = req_field(stale_bundle, "contentKeyCommitment", "contentKeyBundle")?;
     let link_set_manifest_hash = verified_link_set_manifest_hash(doc_projection, kek_targets)?;
     let expected_target_hash =
@@ -212,27 +208,27 @@ pub(super) fn finish_stale_heal_with_prior_entries<
     stale_epoch: u32,
     stale_commitment: &str,
     prior_entries: &[super::crypto_dek_seal::DocumentDekKeyringEntryInput],
-    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     author: &ContainerMutationAuthor,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
     let doc_state = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("state"))
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-    })?;
+        .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
+    let kek_targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
     let prior_dek = prior_entries
         .last()
         .filter(|e| e.content_key_epoch == stale_epoch)
         .map(|e| e.key_material.clone())
-        .ok_or_else(|| SyncError::Crypto("missing prior document DEK for stale heal".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("missing prior document DEK for stale heal"))?;
 
     let verified_targets = resolve_verified_wrap_targets(doc_projection, doc_state, kek_targets)?;
     let next_epoch = stale_epoch
         .checked_add(1)
-        .ok_or_else(|| SyncError::Protocol("document contentKeyEpoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("document contentKeyEpoch overflow"))?;
     let mut new_dek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *new_dek)?;
     let next_commitment =
@@ -310,7 +306,7 @@ pub fn push_queued_document_updates_with_heal<S, H, K, C, R>(
     base_frontier: &DocumentPullFrontier,
     rekey_only_pass_count: u32,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<DocumentHealedPushResult, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -432,7 +428,7 @@ fn resolve_active_push_material<H, K, C, R>(
     document_id: &str,
     doc_projection: &Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<ActivePushMaterial, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -465,15 +461,15 @@ where
         collect_document_container_keks(crypto, doc_projection, ctx.caller_keys, known_keks)?;
     let bundle = doc_projection
         .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let epoch = u32::try_from(
         bundle
             .get("contentKeyEpoch")
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::Protocol("bundle missing contentKeyEpoch".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("bundle missing contentKeyEpoch"))?,
     )
-    .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
+    .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     let dek = unwrap_document_dek_from_targets(
         document_id,
@@ -482,7 +478,7 @@ where
         bundle.get("targets").and_then(Value::as_array),
         &collected,
     )?
-    .ok_or_else(|| SyncError::Crypto("unable to unwrap current document DEK".to_owned()))?;
+    .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
     Ok(ActivePushMaterial {
         dek,
         epoch,

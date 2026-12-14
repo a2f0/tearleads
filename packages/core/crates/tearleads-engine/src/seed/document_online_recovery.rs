@@ -6,8 +6,6 @@
 //! atomically persists local SQLite rows, history checkpoint, container links,
 //! and materialized projections.
 
-use std::collections::BTreeMap;
-
 use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -132,7 +130,7 @@ pub(super) fn recover_409_online_document<S, H, K, C, R>(
     organization_id: &str,
     founding_check: &FoundingContentCheck<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     now_iso: &str,
 ) -> Result<RecoveredOnlineDocument, SeedError>
 where
@@ -242,8 +240,8 @@ fn extract_verified_doc_manifest_meta(
     expected_org_id: &str,
 ) -> Result<(String, Vec<String>), SeedError> {
     let dm = doc_projection.get("documentManifest").ok_or_else(|| {
-        SeedError::Sync(SyncError::Protocol(
-            "409 recovery doc projection missing documentManifest".to_owned(),
+        SeedError::Sync(SyncError::protocol(
+            "409 recovery doc projection missing documentManifest",
         ))
     })?;
     let manifest_hash = dm
@@ -251,14 +249,14 @@ fn extract_verified_doc_manifest_meta(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "409 recovery documentManifest missing manifestHash".to_owned(),
+            SeedError::Sync(SyncError::protocol(
+                "409 recovery documentManifest missing manifestHash",
             ))
         })?
         .to_owned();
     let state = dm.get("state").ok_or_else(|| {
-        SeedError::Sync(SyncError::Protocol(
-            "409 recovery documentManifest missing state".to_owned(),
+        SeedError::Sync(SyncError::protocol(
+            "409 recovery documentManifest missing state",
         ))
     })?;
     let org_id = state
@@ -266,8 +264,8 @@ fn extract_verified_doc_manifest_meta(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "409 recovery documentManifest missing organizationId".to_owned(),
+            SeedError::Sync(SyncError::protocol(
+                "409 recovery documentManifest missing organizationId",
             ))
         })?;
     if org_id != expected_org_id {
@@ -297,7 +295,7 @@ fn extract_verified_doc_manifest_meta(
 fn derive_doc_effective_access(
     doc_projection: &Value,
     actor_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> String {
     let mut best_rank = 0_u8;
     if let Some(paths) = doc_projection

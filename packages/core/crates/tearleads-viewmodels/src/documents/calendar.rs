@@ -1,8 +1,6 @@
 //! Pure Gregorian calendar recurrence expansion and representative occurrence
 //! lookup (`packages/app/src/document-types/calendar/calendarRecurrence.ts`).
 
-use std::collections::BTreeSet;
-
 use super::iso_date::{
     MAX_CALENDAR_ISO_DATE, add_days_iso, add_months_anchored_iso, diff_days_iso,
     is_valid_iso_calendar_date, parse_iso_ymd, weekday_utc,
@@ -229,7 +227,6 @@ pub fn expand_calendar_occurrences(
     let max_results = limit
         .unwrap_or(MAX_OCCURRENCES_PER_ITEM)
         .clamp(1, MAX_OCCURRENCES_PER_ITEM);
-    let exdate_set: BTreeSet<&str> = item.exdates.iter().map(String::as_str).collect();
     let earliest_start = add_days_iso(range_start, -duration_days);
     let start_step = initial_step_index(item.start_date, &earliest_start, repeat, interval);
     let mut results = Vec::new();
@@ -240,7 +237,7 @@ pub fn expand_calendar_occurrences(
             break;
         }
         let occ_end = clamped_occ_end(&occ_start, duration_days);
-        if occ_end.as_str() < range_start || exdate_set.contains(occ_start.as_str()) {
+        if occ_end.as_str() < range_start || item.exdates.iter().any(|e| e == &occ_start) {
             continue;
         }
         results.push(CalendarOccurrenceSpan {
@@ -274,7 +271,7 @@ fn find_next_on_or_after(
     repeat: CalendarRepeat,
     interval: i64,
     duration_days: i64,
-    exdates: &BTreeSet<&str>,
+    exdates: &[String],
     repeat_until: Option<&str>,
     today_iso: &str,
 ) -> Option<String> {
@@ -303,7 +300,7 @@ fn find_next_on_or_after(
         if occ_end.as_str() < today_iso {
             continue;
         }
-        if !exdates.contains(occ_start.as_str()) {
+        if !exdates.iter().any(|e| e == &occ_start) {
             return Some(occ_start);
         }
     }
@@ -314,7 +311,7 @@ fn find_last_on_or_before(
     start_date: &str,
     repeat: CalendarRepeat,
     interval: i64,
-    exdates: &BTreeSet<&str>,
+    exdates: &[String],
     upper_bound: &str,
 ) -> Option<String> {
     if upper_bound < start_date {
@@ -333,7 +330,7 @@ fn find_last_on_or_before(
         let occ_start = next_candidate_start(start_date, repeat, interval, cursor);
         if is_valid_iso_calendar_date(&occ_start)
             && occ_start.as_str() <= upper_bound
-            && !exdates.contains(occ_start.as_str())
+            && !exdates.iter().any(|e| e == &occ_start)
         {
             return Some(occ_start);
         }
@@ -381,7 +378,6 @@ pub fn resolve_representative_occurrence(
     }
 
     let interval = clamped_interval(item.repeat_interval);
-    let exdate_set: BTreeSet<&str> = item.exdates.iter().map(String::as_str).collect();
     let repeat_until = item
         .repeat_until
         .filter(|until| is_valid_iso_calendar_date(until));
@@ -391,7 +387,7 @@ pub fn resolve_representative_occurrence(
         repeat,
         interval,
         duration_days,
-        &exdate_set,
+        item.exdates,
         repeat_until,
         today_iso,
     ) {
@@ -403,7 +399,7 @@ pub fn resolve_representative_occurrence(
         _ => add_days_iso(today_iso, -1),
     };
     let chosen =
-        find_last_on_or_before(item.start_date, repeat, interval, &exdate_set, &past_upper)
+        find_last_on_or_before(item.start_date, repeat, interval, item.exdates, &past_upper)
             .unwrap_or_else(|| item.start_date.to_owned());
     make_span(chosen)
 }

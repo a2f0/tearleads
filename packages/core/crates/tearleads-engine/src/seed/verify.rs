@@ -4,13 +4,9 @@
 //! container placement, attachment bindings, and SHA-256 / byte-for-byte
 //! attachment payloads both locally and online.
 
-use std::collections::BTreeMap;
-
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, list_attachment_blob_projections,
-};
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
@@ -314,11 +310,11 @@ where
     )?;
 
     let held = list_attachment_blob_projections(storage, &local_id)?;
-    let by_slot: BTreeMap<&str, &AttachmentBlobProjectionRecord> = held
-        .iter()
-        .filter(|r| r.detached_at.is_none())
-        .map(|r| (r.slot_id.as_str(), r))
-        .collect();
+    let by_slot = tearleads_core::canonical::StringMap::from_pairs(
+        held.iter()
+            .filter(|r| r.detached_at.is_none())
+            .map(|r| (r.slot_id.clone(), r)),
+    );
     for att in &prepared {
         let label = format!("{} / {}", founding_spec.key, att.intent.name);
         let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {

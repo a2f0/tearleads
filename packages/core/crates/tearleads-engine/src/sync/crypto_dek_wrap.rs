@@ -103,7 +103,7 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
     dek: &[u8; 32],
 ) -> Result<DocumentContentKeyTargetEnvelopeWire, SyncError> {
     let pk_bytes = decode_canonical_base64(target.container_public_key_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 containerKeyPublicKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 containerKeyPublicKey"))?;
     let pk_fp = hex_lower(&sha256_bytes(&pk_bytes));
     let aad = canonical_domain_bytes(
         CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
@@ -163,9 +163,10 @@ pub fn sign_document_content_key_bundle<R: RngPort + ?Sized>(
     let mut hedge = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *hedge)?;
     let sig = ml_dsa87_sign(&signing_bytes, signer_secret_key, &*hedge, &[], false)?;
-    let mut obj = unsigned_bundle_json.as_object().cloned().ok_or_else(|| {
-        SyncError::Protocol("unsigned content-key bundle must be object".to_owned())
-    })?;
+    let mut obj = unsigned_bundle_json
+        .as_object()
+        .cloned()
+        .ok_or_else(|| SyncError::protocol("unsigned content-key bundle must be object"))?;
     obj.insert(
         "signature".to_owned(),
         Value::String(encode_canonical_base64(&sig)),

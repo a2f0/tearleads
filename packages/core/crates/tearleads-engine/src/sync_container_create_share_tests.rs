@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -54,9 +54,9 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -65,7 +65,7 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
 
     let mut http = DynamicMockHttp::new(respond_create_with_metadata);
@@ -242,11 +242,11 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([
+    let user_targets = StringMap::from([
         ("alice".to_owned(), alice.target.clone()),
         ("bob".to_owned(), bob.target.clone()),
     ]);
-    let group_policies = BTreeMap::from([("grp-1".to_owned(), grp_pol.clone())]);
+    let group_policies = StringMap::from([("grp-1".to_owned(), grp_pol.clone())]);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
@@ -255,7 +255,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(2_000);
 
@@ -350,7 +350,7 @@ fn assert_tampered_share_ack_refused(
     root: &crate::sync::mutations::ContainerCreatePlan,
     bob: &UserActor,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     // Rekey to epoch 2 so the projection carries a real keyring and passes parse_kek_ack,
     // exercising assert_acknowledged_keyring_hash's "replaced its unchanged keyring" refusal.
@@ -415,7 +415,7 @@ fn verify_group_share_and_bob_revoke(
     share_ack: &crate::sync::mutations::ContainerMutationAck,
     shared_wraps: &Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     let grp_plan = build_container_share_plan(

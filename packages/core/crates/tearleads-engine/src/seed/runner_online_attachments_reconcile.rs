@@ -1,8 +1,6 @@
 //! Seed attachment slot matching, `document_version_changed` reconciliation,
 //! and attachment access-material construction helpers.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
@@ -169,8 +167,8 @@ where
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "refreshed doc projection missing manifestHash".to_owned(),
+            SeedError::Sync(SyncError::protocol(
+                "refreshed doc projection missing manifestHash",
             ))
         })?
         .to_owned();
@@ -249,8 +247,8 @@ pub(super) fn build_attachment_access_material(
         })?;
 
     let (path_refs, path_hashes) = extract_container_path_refs(container_projection)?;
-    let mut pks = BTreeMap::new();
-    pks.insert(key_epoch_id.to_owned(), key_pk);
+    let mut pks = tearleads_core::canonical::StringMap::new();
+    let _ = pks.insert(key_epoch_id.to_owned(), key_pk);
     Ok(AttachmentAccessMaterial {
         organization_id: organization_id.to_owned(),
         document_manifest_hash: document_manifest_hash.to_owned(),

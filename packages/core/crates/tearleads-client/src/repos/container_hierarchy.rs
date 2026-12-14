@@ -1,7 +1,9 @@
 //! Container hierarchy invariants (cycle freedom, organization scope, and
 //! maximum path depth) shared by local moves and move-intent rollbacks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
@@ -17,14 +19,14 @@ pub const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] on a detected cycle or depth overrun.
 pub fn ancestor_chain_len(
-    by_id: &BTreeMap<String, ContainerRecord>,
+    by_id: &StringMap<ContainerRecord>,
     start_id: &str,
 ) -> Result<usize, RepoError> {
-    let mut visited = BTreeSet::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut cursor = Some(start_id);
     let mut len = 0_usize;
     while let Some(cid) = cursor {
-        if !visited.insert(cid) {
+        if !visited.insert(cid.to_owned()) {
             return Err(RepoError::InvalidInput(format!(
                 "container hierarchy contains a cycle at '{cid}'"
             )));
@@ -43,17 +45,17 @@ pub fn ancestor_chain_len(
 /// Returns `true` if `potential_ancestor` equals `node_id` or appears in `node_id`'s parent chain.
 #[must_use]
 pub fn is_ancestor_or_self(
-    by_id: &BTreeMap<String, ContainerRecord>,
+    by_id: &StringMap<ContainerRecord>,
     potential_ancestor: &str,
     node_id: &str,
 ) -> bool {
-    let mut visited = BTreeSet::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut cursor = Some(node_id);
     while let Some(cid) = cursor {
         if cid == potential_ancestor {
             return true;
         }
-        if !visited.insert(cid) {
+        if !visited.insert(cid.to_owned()) {
             break;
         }
         cursor = by_id.get(cid).and_then(|c| c.parent_id.as_deref());
@@ -63,21 +65,20 @@ pub fn is_ancestor_or_self(
 
 /// Returns the maximum subtree height rooted at `root_id` (1 for a leaf).
 #[must_use]
-pub fn subtree_max_height(by_id: &BTreeMap<String, ContainerRecord>, root_id: &str) -> usize {
-    let mut children_by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+pub fn subtree_max_height(by_id: &StringMap<ContainerRecord>, root_id: &str) -> usize {
+    let mut children_by_parent: StringMap<Vec<&str>> = StringMap::new();
     for rec in by_id.values() {
-        if let Some(ref pid) = rec.parent_id {
-            children_by_parent
-                .entry(pid.as_str())
-                .or_default()
-                .push(rec.id.as_str());
+        if let Some(ref pid) = rec.parent_id
+            && let Some(kids) = children_by_parent.get_or_insert_default(pid)
+        {
+            kids.push(rec.id.as_str());
         }
     }
     let mut stack = vec![(root_id, 1_usize)];
-    let mut visited = BTreeSet::new();
+    let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut max_h = 1_usize;
     while let Some((cid, h)) = stack.pop() {
-        if !visited.insert(cid) {
+        if !visited.insert(cid.to_owned()) {
             continue;
         }
         if h > max_h {
@@ -103,10 +104,11 @@ pub fn validate_container_reparent<S: StoragePort + ?Sized>(
     container_id: &str,
     target_parent_id: &str,
 ) -> Result<(), RepoError> {
-    let by_id: BTreeMap<String, ContainerRecord> = list_all_containers(storage)?
-        .into_iter()
-        .map(|c| (c.id.clone(), c))
-        .collect();
+    let by_id = StringMap::from_pairs(
+        list_all_containers(storage)?
+            .into_iter()
+            .map(|c| (c.id.clone(), c)),
+    );
     let Some(container) = by_id.get(container_id) else {
         return Err(RepoError::InvalidInput(format!(
             "container '{container_id}' not found"

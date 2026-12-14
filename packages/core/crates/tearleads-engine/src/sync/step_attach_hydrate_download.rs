@@ -3,12 +3,18 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpRequest, HttpResponse};
+use tearleads_client::repos::attachments::{
+    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
+};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
-    DocumentAttachmentSlotIntent,
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
+    rejected_binding_key,
 };
+use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::error::find_header;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, hex_lower};
@@ -158,7 +164,7 @@ pub(super) fn advance_blob_download<P: StepPorts>(
             }
             let expected_len =
                 usize::try_from(expected_end.saturating_sub(next_offset).saturating_add(1))
-                    .map_err(|_| SyncError::Protocol("ranged chunk length overflow".to_owned()))?;
+                    .map_err(|_| SyncError::protocol("ranged chunk length overflow"))?;
             if let Some(hdr) = find_header(&resp.headers, "content-range") {
                 let expected_cr =
                     format!("bytes {next_offset}-{expected_end}/{}", desc.byte_length);
@@ -235,9 +241,7 @@ fn validate_downloaded_ciphertext(
         && let Some(hdr_sha) = find_header(headers, "x-tearleads-blob-sha256")
         && hdr_sha.trim() != desc.sha256
     {
-        return Err(SyncError::Protocol(
-            "X-Tearleads-Blob-Sha256 mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("X-Tearleads-Blob-Sha256 mismatch"));
     }
     let actual_ct_sha = hex_lower(&sha256_bytes(ciphertext));
     if actual_ct_sha != desc.sha256 {
@@ -252,9 +256,88 @@ fn validate_downloaded_ciphertext(
         .and_then(Value::as_str)
         != Some(actual_ct_sha.as_str())
     {
-        return Err(SyncError::Crypto(
-            "attachment writeHeader ciphertextHash does not match downloaded blob".to_owned(),
+        return Err(SyncError::crypto(
+            "attachment writeHeader ciphertextHash does not match downloaded blob",
         ));
+    }
+    Ok(())
+}
+
+pub(super) struct HydrateSlotTarget<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) organization_id: &'a str,
+    pub(super) slots: &'a [DocumentAttachmentSlotIntent],
+    pub(super) held_slots: &'a StringMap<(String, Option<String>)>,
+    pub(super) doc_auth: &'a DocumentWriteAuthorizationEvidence,
+}
+
+pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    target: &HydrateSlotTarget<'_>,
+    slot: &DocumentAttachmentSlotIntent,
+    binding: &BlobAttachmentSummaryWire,
+    ciphertext: &[u8],
+) -> Result<(), SyncError> {
+    let signers = deps.exec.signer_public_keys().clone();
+    let keks = deps.exec.known_container_keks().clone();
+    let input = HydrateAttachmentsInput {
+        local_id: target.local_id,
+        document_id: target.document_id,
+        organization_id: target.organization_id,
+        slots: target.slots,
+        held_slots: target.held_slots,
+        document_authorization: target.doc_auth,
+        signer_public_keys: &signers,
+        container_keks_by_epoch_id: &keks,
+        rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
+        now_iso: deps.env.now_iso,
+    };
+    let plaintext = decrypt_verified_binding_bytes(deps.crypto, binding, &input, ciphertext)?;
+    let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
+    if content_sha256 != slot.content_sha256 && target.held_slots.contains_key(&slot.slot_id) {
+        deps.exec
+            .rejected_served_bindings_mut()
+            .insert(rejected_binding_key(
+                &slot.slot_id,
+                &binding.binding_id,
+                &slot.content_sha256,
+            ));
+        return Ok(());
+    }
+    let storage_key = format!("blob-{}", binding.blob_id);
+    let old_key = target
+        .held_slots
+        .get(&slot.slot_id)
+        .map(|(k, _)| k.as_str());
+    let blob_store = deps
+        .blob_store
+        .as_deref_mut()
+        .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
+    blob_store
+        .write_blob(&storage_key, &plaintext)
+        .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
+    if let Err(err) = upsert_attachment_blob_projection(
+        deps.storage,
+        &AttachmentBlobProjectionRecord {
+            local_id: target.local_id.to_owned(),
+            slot_id: slot.slot_id.clone(),
+            blob_id: Some(binding.blob_id.clone()),
+            storage_key: storage_key.clone(),
+            mime_type: slot.mime_type.clone(),
+            byte_length: i64::try_from(plaintext.len()).unwrap_or(i64::MAX),
+            content_sha256,
+            updated_at: deps.env.now_iso.to_owned(),
+            detached_at: None,
+        },
+    ) {
+        if old_key != Some(storage_key.as_str()) {
+            let _ = blob_store.delete_blob(&storage_key);
+        }
+        return Err(err.into());
+    }
+    if let Some(old_storage_key) = old_key.filter(|&k| k != storage_key) {
+        let _ = blob_store.delete_blob(old_storage_key);
     }
     Ok(())
 }

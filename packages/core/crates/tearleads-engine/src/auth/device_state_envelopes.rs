@@ -1,7 +1,7 @@
 //! Key envelope wrapping, sealed keyring construction, and carried device-entry
 //! helpers backing [`super::device_state_author::author_user_device_state`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
@@ -58,8 +58,8 @@ pub(super) fn select_kept_devices<'a>(
     let mut removed = BTreeSet::new();
     for &id in remove_ids {
         if !removed.insert(id) || !active.iter().any(|d| d.device_id == id) {
-            return Err(SyncError::Protocol(
-                "remove_device_ids must name distinct active devices in the chain head".to_owned(),
+            return Err(SyncError::protocol(
+                "remove_device_ids must name distinct active devices in the chain head",
             ));
         }
     }
@@ -116,7 +116,7 @@ pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
         })
         .collect();
     let wrapped = wrap_dek(current_secret, &dek_recipients)
-        .map_err(|err| SyncError::Crypto(format!("failed to wrap user key envelopes: {err:?}")))?;
+        .map_err(|err| SyncError::Crypto(format!("failed to wrap user key envelopes: {err}")))?;
     let arr: Vec<Value> = recipients
         .iter()
         .zip(wrapped)
@@ -149,7 +149,7 @@ pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     }
     let predecessors = all_secrets
         .get(..all_secrets.len() - 1)
-        .ok_or_else(|| SyncError::Crypto("invalid predecessor secret slice".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid predecessor secret slice"))?;
     let wire = seal_user_keyring(crypto, rng, user_id, current_secret, predecessors)?;
     let json_val = json!({
         "version": wire.version,
@@ -176,13 +176,14 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
     current_secret: &[u8; 32],
     target_epoch: u32,
 ) -> Result<Vec<UserDeviceEntry>, SyncError> {
-    let kept_ids: BTreeSet<&str> = kept.iter().map(|d| d.device_id.as_str()).collect();
+    let kept_ids: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(kept.iter().map(|d| d.device_id.clone()));
     assert_updates_kept(input.update_device_labels, &kept_ids, "label")?;
     assert_updates_kept(input.update_device_descriptors, &kept_ids, "descriptor")?;
     let prev_epoch_secret = match input.previous.as_ref() {
         Some(prev) => {
             let prev_ep = u32::try_from(f64_to_u64(prev.head_state.key_epoch)?)
-                .map_err(|_| SyncError::Protocol("previous keyEpoch out of range".into()))?;
+                .map_err(|_| SyncError::protocol("previous keyEpoch out of range"))?;
             if prev_ep == target_epoch {
                 None
             } else {
@@ -250,11 +251,11 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
 /// Refuses an update for a device the state does not keep active (matching
 /// `userDeviceStateAuthoring.ts:assertUpdatesKept`).
 fn assert_updates_kept<V>(
-    updates: &BTreeMap<String, V>,
-    kept_ids: &BTreeSet<&str>,
+    updates: &tearleads_core::canonical::StringMap<V>,
+    kept_ids: &BTreeSet<String>,
     field: &str,
 ) -> Result<(), SyncError> {
-    if updates.keys().all(|id| kept_ids.contains(id.as_str())) {
+    if updates.keys().all(|id| kept_ids.contains(id)) {
         Ok(())
     } else {
         Err(SyncError::Protocol(format!(

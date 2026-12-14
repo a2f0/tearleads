@@ -9,6 +9,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::sync::reconciliation::{
     OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
 };
+use tearleads_core::canonical::StringMap;
 
 use super::error::EditingError;
 use super::local_projection_queries::{
@@ -31,9 +32,9 @@ pub struct LocalProjectionCoordinator {
     document_revision: u64,
     containers: Vec<ProjectionContainerNode>,
     summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
-    summary_generation_by_container_id: BTreeMap<String, u64>,
-    primed_generation_by_container_id: BTreeMap<String, u64>,
-    linked_container_ids_by_document_id: BTreeMap<String, Vec<String>>,
+    summary_generation_by_container_id: StringMap<u64>,
+    primed_generation_by_container_id: StringMap<u64>,
+    linked_container_ids_by_document_id: StringMap<Vec<String>>,
     hydrated_container_ids: BTreeSet<String>,
     signals: ReconcileSignalState,
 }
@@ -253,18 +254,19 @@ impl LocalProjectionCoordinator {
             self.hydrated_container_ids.remove(&delta.container_id);
             return false;
         }
-        let prev_doc_ids: BTreeSet<String> = self
-            .summaries_by_container_id
-            .get(&delta.container_id)
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.document_id.clone())
-            .collect();
-        let incoming_doc_ids: BTreeSet<String> = delta
-            .document_summaries
-            .iter()
-            .filter_map(|s| s.document_id.clone())
-            .collect();
+        let prev_doc_ids = tearleads_core::canonical::collect_btree_set(
+            self.summaries_by_container_id
+                .get(&delta.container_id)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.document_id.clone()),
+        );
+        let incoming_doc_ids = tearleads_core::canonical::collect_btree_set(
+            delta
+                .document_summaries
+                .iter()
+                .filter_map(|s| s.document_id.clone()),
+        );
         let container_id = delta.container_id;
         let changed_list = self
             .summaries_by_container_id
@@ -285,7 +287,7 @@ impl LocalProjectionCoordinator {
         self.hydrated_container_ids.insert(container_id.clone());
 
         let mut changed_links = false;
-        for (doc_id, links) in delta.linked_container_ids_by_document_id {
+        for (doc_id, links) in delta.linked_container_ids_by_document_id.into_sorted_vec() {
             if self.linked_container_ids_by_document_id.get(&doc_id) != Some(&links) {
                 self.linked_container_ids_by_document_id
                     .insert(doc_id, links);
@@ -399,8 +401,9 @@ impl LocalProjectionCoordinator {
         &mut self,
         paused_org_ids: &BTreeSet<String>,
     ) -> Vec<DiscoveredDocumentTarget> {
-        let containers_by_id: BTreeMap<&str, &ProjectionContainerNode> =
-            self.containers.iter().map(|c| (c.id.as_str(), c)).collect();
+        let containers_by_id = tearleads_core::canonical::StringMap::from_pairs(
+            self.containers.iter().map(|c| (c.id.clone(), c)),
+        );
         let mut targets = Vec::new();
         for (cid, summaries) in &self.summaries_by_container_id {
             if summaries.is_empty() {

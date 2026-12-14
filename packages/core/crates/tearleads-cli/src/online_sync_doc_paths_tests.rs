@@ -242,7 +242,7 @@ fn fallback_doc_auth_evidence_preserves_referenced_membership_and_floors() {
         &[],
         &json!({ "documentKeyTargetHash": "2".repeat(64) }),
         &[vec![root]],
-        BTreeMap::new(),
+        tearleads_core::canonical::StringMap::new(),
         Some(policies),
     )
     .unwrap();

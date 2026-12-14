@@ -4,44 +4,18 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+pub use super::history_queries::{
+    get_history_checkpoint, list_history_tail_updates, list_history_tail_updates_bounded,
+    list_queued_history_updates,
+};
+use super::history_types::encode_update_state;
 pub use super::history_types::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     SettledTailOrigin,
 };
-use super::history_types::{decode_history_update, encode_update_state};
-use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
-
-/// Fetches a `document_history_checkpoints` row by `(app_kind, local_id)`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_history_checkpoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Option<DocumentHistoryCheckpoint>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT app_kind, local_id, snapshot, end_version_vector, revision, updated_at
-           FROM "document_history_checkpoints"
-           WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(DocumentHistoryCheckpoint {
-        app_kind: req_text(row, "document_history_checkpoints", "app_kind")?,
-        local_id: req_text(row, "document_history_checkpoints", "local_id")?,
-        snapshot: req_text(row, "document_history_checkpoints", "snapshot")?,
-        end_version_vector: req_text(row, "document_history_checkpoints", "end_version_vector")?,
-        revision: req_text(row, "document_history_checkpoints", "revision")?,
-        updated_at: req_text(row, "document_history_checkpoints", "updated_at")?,
-    }))
-}
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, run_in_savepoint,
+};
 
 /// Atomically inserts or CAS-replaces a `document_history_checkpoints` row.
 ///
@@ -188,96 +162,6 @@ pub fn append_remote_history_updates_idempotent<S: StoragePort + ?Sized>(
     })
 }
 
-/// Lists replayable tail rows (`origin <> 'outbox'`) in deterministic
-/// `(created_at, rowid)` order.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_history_tail_updates<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Vec<DocumentHistoryUpdate>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT id, app_kind, local_id, update_data, origin, created_at,
-                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
-           FROM "document_history_updates"
-           WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
-           ORDER BY created_at ASC, rowid ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    res.rows.iter().map(decode_history_update).collect()
-}
-
-/// Lists up to `limit` replayable tail rows (`origin <> 'outbox'`) in
-/// deterministic `(created_at, rowid)` order, omitting `update_data` blobs from
-/// the SQL projection when `include_payloads` is `false`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_history_tail_updates_bounded<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    include_payloads: bool,
-    limit: usize,
-) -> Result<Vec<DocumentHistoryUpdate>, RepoError> {
-    let sql = if include_payloads {
-        r#"SELECT id, app_kind, local_id, update_data, origin, created_at,
-                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
-           FROM "document_history_updates"
-           WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
-           ORDER BY created_at ASC, rowid ASC
-           LIMIT ?3"#
-    } else {
-        r#"SELECT id, app_kind, local_id, '' AS update_data, origin, created_at,
-                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
-           FROM "document_history_updates"
-           WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
-           ORDER BY created_at ASC, rowid ASC
-           LIMIT ?3"#
-    };
-    let res = exec_sql(
-        storage,
-        sql,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-        ],
-    )?;
-    res.rows.iter().map(decode_history_update).collect()
-}
-
-/// Lists currently queued rows (`update_id IS NOT NULL`) for a scope using
-/// `document_history_updates_queued_scope_idx`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_queued_history_updates<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Vec<DocumentHistoryUpdate>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT id, app_kind, local_id, update_data, origin, created_at,
-                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
-           FROM "document_history_updates"
-           WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
-           ORDER BY created_at ASC, rowid ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    res.rows.iter().map(decode_history_update).collect()
-}
-
 /// Settles one queued update scoped by `(app_kind, local_id, update_id)`:
 /// `'outbox'` rows are deleted, while `'local'` tail rows keep their payload
 /// and clear their queue columns. Returns `true` if a matching queued row
@@ -335,9 +219,7 @@ pub fn rekey_queued_history_update<S: StoragePort + ?Sized>(
     new_update_id: &str,
 ) -> Result<bool, RepoError> {
     if new_update_id.is_empty() {
-        return Err(RepoError::InvalidInput(
-            "new_update_id must not be empty".to_owned(),
-        ));
+        return Err(RepoError::invalid_input("new_update_id must not be empty"));
     }
     let res = exec_sql(
         storage,
@@ -353,6 +235,108 @@ pub fn rekey_queued_history_update<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected > 0)
+}
+
+/// Atomically replaces a consecutive run of `'local'` queued history updates
+/// (`member_update_ids`, `len >= 2`) with one merged `'local'` update keeping
+/// the first member's queue position. Returns `true` when all members were
+/// still queued `'local'` rows and the replacement succeeded.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
+#[allow(clippy::too_many_arguments)]
+pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    member_update_ids: &[String],
+    new_update_id: &str,
+    merged_update_data: &str,
+    partial_start_vv: &str,
+    partial_end_vv: &str,
+    rekey_count: i64,
+) -> Result<bool, RepoError> {
+    if member_update_ids.len() < 2 || new_update_id.is_empty() || merged_update_data.is_empty() {
+        return Err(RepoError::invalid_input(
+            "replace_queued_history_updates requires >= 2 members and non-empty payload",
+        ));
+    }
+    let Some((first_id, rest_ids)) = member_update_ids.split_first() else {
+        return Err(RepoError::invalid_input(
+            "replace_queued_history_updates requires >= 2 members and non-empty payload",
+        ));
+    };
+    run_in_savepoint(storage, "replace_queued_updates", |tx| {
+        let mut present = 0usize;
+        for chunk in member_update_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(3, chunk.len());
+            let mut bindings = Vec::with_capacity(2 + chunk.len());
+            bindings.push(SqlValue::Text(app_kind.to_owned()));
+            bindings.push(SqlValue::Text(local_id.to_owned()));
+            for uid in chunk {
+                bindings.push(SqlValue::Text(uid.clone()));
+            }
+            let res = exec_sql(
+                tx,
+                &format!(
+                    r#"SELECT COUNT(*) AS cnt FROM "document_history_updates"
+                       WHERE app_kind = ?1 AND local_id = ?2 AND origin = 'local'
+                         AND update_id IN ({ph})"#
+                ),
+                bindings,
+            )?;
+            let count = match res.rows.first().and_then(|r| r.columns.get("cnt")) {
+                Some(SqlValue::Integer(n)) => *n,
+                _ => 0,
+            };
+            present = present.saturating_add(usize::try_from(count).unwrap_or(0));
+        }
+        if present != member_update_ids.len() {
+            return Ok(false);
+        }
+        let updated = exec_sql(
+            tx,
+            r#"UPDATE "document_history_updates"
+               SET update_id = ?4,
+                   update_data = ?5,
+                   partial_start_version_vector = ?6,
+                   partial_end_version_vector = ?7,
+                   rekey_count = ?8
+               WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND origin = 'local'"#,
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(first_id.clone()),
+                SqlValue::Text(new_update_id.to_owned()),
+                SqlValue::Text(merged_update_data.to_owned()),
+                SqlValue::Text(partial_start_vv.to_owned()),
+                SqlValue::Text(partial_end_vv.to_owned()),
+                SqlValue::Integer(rekey_count),
+            ],
+        )?;
+        if updated.rows_affected != 1 {
+            return Ok(false);
+        }
+        for chunk in rest_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(3, chunk.len());
+            let mut bindings = Vec::with_capacity(2 + chunk.len());
+            bindings.push(SqlValue::Text(app_kind.to_owned()));
+            bindings.push(SqlValue::Text(local_id.to_owned()));
+            for uid in chunk {
+                bindings.push(SqlValue::Text(uid.clone()));
+            }
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "document_history_updates"
+                       WHERE app_kind = ?1 AND local_id = ?2 AND origin = 'local'
+                         AND update_id IN ({ph})"#
+                ),
+                bindings,
+            )?;
+        }
+        Ok(true)
+    })
 }
 
 /// Atomically compacts a document's history: CAS-replaces its checkpoint and

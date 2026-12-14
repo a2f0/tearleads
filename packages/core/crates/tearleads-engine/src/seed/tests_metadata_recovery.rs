@@ -8,6 +8,7 @@ use tearleads_client::ports::{HttpRequest, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
@@ -318,8 +319,8 @@ fn remote_refusal_note_409_recovers_verified_notes_on_fresh_db() {
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
     let owner_keys = owner.caller_keys();
-    let owner_targets = BTreeMap::from([("user-owner".to_owned(), owner.target.clone())]);
-    let empty_groups = BTreeMap::new();
+    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
+    let empty_groups = StringMap::new();
     let owner_signers = signer_keys_for(&[&owner]);
     let mut run_owner = |db: &mut dyn StoragePort| {
         seed_sync_refusals_owner_remote(
@@ -342,7 +343,7 @@ fn remote_refusal_note_409_recovers_verified_notes_on_fresh_db() {
                     &empty_groups,
                     &owner_signers,
                 ),
-                known_keks: BTreeMap::new(),
+                known_keks: StringMap::new(),
             },
         )
         .unwrap()

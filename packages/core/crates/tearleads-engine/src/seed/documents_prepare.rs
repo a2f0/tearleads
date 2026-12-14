@@ -112,11 +112,9 @@ pub fn continuity_folders(
 /// # Errors
 /// Returns [`SeedError::InvalidSpec`] if any group member lacks a named contact.
 pub fn continuity_groups(spec: &SeedSpec) -> Result<Vec<ContinuityGroup>, SeedError> {
-    let contacts: BTreeMap<&str, &OrderedFields> = spec
-        .contacts
-        .iter()
-        .map(|c| (c.id.as_str(), &c.fields))
-        .collect();
+    let contacts = tearleads_core::canonical::collect_btree_map(
+        spec.contacts.iter().map(|c| (c.id.as_str(), &c.fields)),
+    );
     let mut out = Vec::with_capacity(spec.groups.len());
     for group in &spec.groups {
         let mut members = Vec::with_capacity(group.members.len());
@@ -404,10 +402,10 @@ pub fn founding_seed_matches(
     if stored_rows.len() != expected_rows.len() {
         return false;
     }
-    let dynamic_keys: BTreeSet<&str> = expected_document
+    let dynamic_keys: BTreeSet<String> = expected_document
         .relative_dates
         .as_ref()
-        .map(|r| r.row_keys.iter().map(String::as_str).collect())
+        .map(|r| tearleads_core::canonical::collect_btree_set(r.row_keys.iter().cloned()))
         .unwrap_or_default();
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
         if stored.fields.len() != expected.len() {

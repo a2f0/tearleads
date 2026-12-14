@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::search::search_documents_hybrid;
+use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::backup::decoder::decode_backup_archive;
@@ -47,7 +48,7 @@ fn verify_all_6_fts5_after_vacuum(conn: &mut NativeSqliteConnection) {
 fn seed_source_database(conn: &mut NativeSqliteConnection, blob_store: &mut impl BlobStorePort) {
     let contact = create_document(b"bk-src-contact").unwrap();
     initialize_document_kind(&contact, "contact").unwrap();
-    let mut patch = std::collections::BTreeMap::new();
+    let mut patch = StringMap::new();
     patch.insert("firstName".to_owned(), Some("Grace".to_owned()));
     patch.insert("lastName".to_owned(), Some("Hopper".to_owned()));
     write_structured_fields(&contact, &patch).unwrap();

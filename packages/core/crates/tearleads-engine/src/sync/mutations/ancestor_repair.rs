@@ -1,14 +1,13 @@
 //! Standalone parent-first ancestor KEK repair (`shareAncestorRepair.ts` and
 //! `syncAutomaticContainerRekeys.ts` parity).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
@@ -96,7 +95,7 @@ pub fn projection_with_current_ancestors<S, H, K, C, R>(
     container_id: &str,
     initial_projection: Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -135,7 +134,7 @@ fn repair_projection_ancestors<S, H, K, C, R>(
     container_id: &str,
     initial_projection: Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(Value, Vec<String>), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -291,7 +290,7 @@ pub fn repair_document_ancestors_standalone<S, H, K, C, R>(
     doc_projection: &Value,
     explicit_container_ids: Option<&[String]>,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<String>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -376,8 +375,8 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     container_id: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<Value, SyncError> {
     let ids = vec![container_id.to_owned()];
     let batch = query_container_writer_projections(client, &ids, false, held)?;

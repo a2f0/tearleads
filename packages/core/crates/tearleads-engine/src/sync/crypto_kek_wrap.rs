@@ -65,10 +65,10 @@ pub fn wrap_container_kek_for_recipient<R: RngPort + ?Sized>(
             encapsulation_seed: &*seed,
         }],
     )
-    .map_err(|err| SyncError::Crypto(format!("container KEK recipient wrap failed: {err:?}")))?;
+    .map_err(|err| SyncError::Crypto(format!("container KEK recipient wrap failed: {err}")))?;
     let entry = wrapped
         .first()
-        .ok_or_else(|| SyncError::Crypto("wrap_dek returned no recipient".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("wrap_dek returned no recipient"))?;
     Ok(WrappedRecipientKek {
         key_fingerprint: entry.key_fingerprint.clone(),
         kem_ciphertext_b64: encode_canonical_base64(&entry.kem_ciphertext),
@@ -87,9 +87,9 @@ pub fn unwrap_container_kek_from_wrap(
     wrapped_key_b64: &str,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     let kem_ct = decode_canonical_base64(kem_ciphertext_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 kemCipherText".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 kemCipherText"))?;
     let wrapped_key = decode_canonical_base64(wrapped_key_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 wrappedKey".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 wrappedKey"))?;
     let raw = unwrap_dek(
         [WrappedDekRef {
             key_fingerprint,
@@ -98,11 +98,11 @@ pub fn unwrap_container_kek_from_wrap(
         }],
         recipient_secret_key,
     )
-    .map_err(|err| SyncError::Crypto(format!("container KEK recipient unwrap failed: {err:?}")))?;
+    .map_err(|err| SyncError::Crypto(format!("container KEK recipient unwrap failed: {err}")))?;
     let arr: [u8; 32] = raw
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("unwrapped container KEK is not 32 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("unwrapped container KEK is not 32 bytes"))?;
     Ok(Zeroizing::new(arr))
 }
 

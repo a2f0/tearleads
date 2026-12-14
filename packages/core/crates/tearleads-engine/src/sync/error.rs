@@ -198,6 +198,23 @@ pub fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str>
         .map(|h| h.value.as_str())
 }
 
+impl SyncError {
+    /// Out-of-line constructor for borrowed protocol error messages so WASM
+    /// call sites do not inline `str::to_owned` allocation and enum layout.
+    #[inline(never)]
+    #[must_use]
+    pub fn protocol(msg: &str) -> Self {
+        Self::Protocol(msg.to_owned())
+    }
+
+    /// Out-of-line constructor for borrowed crypto error messages.
+    #[inline(never)]
+    #[must_use]
+    pub fn crypto(msg: &str) -> Self {
+        Self::Crypto(msg.to_owned())
+    }
+}
+
 pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
     find_header(headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())

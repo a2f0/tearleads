@@ -1,0 +1,340 @@
+//! Savepoint-atomic persistence and checkpoint advancement for verified
+//! principal policy history.
+
+use serde_json::{Value, json};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::{
+    PrincipalPolicyPin, advance_principal_policy_checkpoint,
+};
+use tearleads_client::repos::principal_history::{
+    PrincipalHistoryEntry, PrincipalHistoryPrefix, PrincipalHistoryProofNode,
+    PrincipalHistoryStage, save_principal_history_prefix, save_principal_history_stage,
+    write_principal_history_entries, write_principal_history_nodes,
+};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, load_current_and_retained_bundles, save_current_principal_policy_bundle,
+};
+use tearleads_client::repos::run_in_savepoint;
+
+use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
+use super::policy_history_bundle::verify_and_build_current_bundle;
+use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
+use super::policy_types::PrincipalHeadRef;
+use crate::sync::{SyncError, hex_lower};
+
+const DEFAULT_IDENTITY_BUNDLE_FORMAT: i64 = 1;
+
+pub(super) struct FinalizeHistoryContext<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) principal_type: &'a str,
+    pub(super) principal_id: &'a str,
+    pub(super) current_state: &'a Value,
+    pub(super) current_projection: &'a Value,
+    pub(super) current_grants: &'a Value,
+    pub(super) current_payload: Option<&'a Value>,
+    pub(super) current_member_envelopes: Option<&'a Value>,
+    pub(super) existing_pin: &'a PrincipalPolicyPin,
+    pub(super) now_iso: &'a str,
+    pub(super) now_epoch_ms: i64,
+    pub(super) stage_id_opt: Option<&'a str>,
+}
+
+struct HistoryPersistPayload<'a> {
+    entry_rows: &'a [PrincipalHistoryEntry],
+    node_rows: &'a [PrincipalHistoryProofNode],
+    stage: Option<&'a PrincipalHistoryStage>,
+    prefix: &'a PrincipalHistoryPrefix,
+    stored_bundle: Option<&'a PrincipalPolicyBundle>,
+}
+
+fn build_stage_and_prefix(
+    ctx: &FinalizeHistoryContext<'_>,
+    scope_id: &str,
+    head: &PrincipalHeadRef,
+    version_i64: i64,
+    root_hex: &str,
+    current_json: &str,
+) -> Result<(Option<PrincipalHistoryStage>, PrincipalHistoryPrefix), SyncError> {
+    let head_json = serde_json::to_string(&head.to_json())
+        .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}")))?;
+    let progress = format!("v{}:{root_hex}", head.version);
+    let stage = ctx.stage_id_opt.map(|stage_id| PrincipalHistoryStage {
+        id: stage_id.to_owned(),
+        organization_id: ctx.organization_id.to_owned(),
+        scope_id: scope_id.to_owned(),
+        identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+        current_json: current_json.to_owned(),
+        after_version: version_i64,
+        complete: true,
+        touched_at: ctx.now_epoch_ms,
+        progress: progress.clone(),
+        root_hash: Some(root_hex.to_owned()),
+    });
+    let prefix = PrincipalHistoryPrefix {
+        scope_id: scope_id.to_owned(),
+        organization_id: ctx.organization_id.to_owned(),
+        version: version_i64,
+        identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+        head_json,
+        current_json: current_json.to_owned(),
+        progress,
+        root_hash: Some(root_hex.to_owned()),
+    };
+    Ok((stage, prefix))
+}
+
+fn build_stored_policy_bundle(
+    walk: &HistoryWalkState,
+    ctx: &FinalizeHistoryContext<'_>,
+    head_state_hash: &str,
+    current_json: &str,
+) -> Result<Option<PrincipalPolicyBundle>, SyncError> {
+    let (Some(payload), Some(envelopes)) = (ctx.current_payload, ctx.current_member_envelopes)
+    else {
+        return Ok(None);
+    };
+    let previous_states: Vec<Value> = walk
+        .leaf_entries
+        .iter()
+        .take(walk.leaf_entries.len().saturating_sub(1))
+        .filter_map(|(_, entry)| {
+            let entry_state = entry.get("state")?.clone();
+            let projection = entry.get("projection")?.clone();
+            let grants = entry
+                .get("grants")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(Vec::new()));
+            Some(json!({
+                "state": entry_state,
+                "projection": projection,
+                "grants": grants,
+            }))
+        })
+        .collect();
+    Ok(Some(PrincipalPolicyBundle {
+        principal_type: ctx.principal_type.to_owned(),
+        principal_id: ctx.principal_id.to_owned(),
+        state_hash: head_state_hash.to_owned(),
+        is_current: true,
+        identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+        current_state_json: current_json.to_owned(),
+        current_payload_json: serde_json::to_string(payload)
+            .map_err(|e| SyncError::Protocol(format!("serialize currentPayload failed: {e}")))?,
+        current_projection_json: serde_json::to_string(ctx.current_projection)
+            .map_err(|e| SyncError::Protocol(format!("serialize currentProjection failed: {e}")))?,
+        current_grants_json: serde_json::to_string(ctx.current_grants)
+            .map_err(|e| SyncError::Protocol(format!("serialize currentGrants failed: {e}")))?,
+        current_member_envelopes_json: serde_json::to_string(
+            envelopes.get("envelopes").unwrap_or(envelopes),
+        )
+        .map_err(|e| {
+            SyncError::Protocol(format!("serialize currentMemberEnvelopes failed: {e}"))
+        })?,
+        previous_states_json: serde_json::to_string(&previous_states)
+            .map_err(|e| SyncError::Protocol(format!("serialize previousStates failed: {e}")))?,
+        updated_at: ctx.now_iso.to_owned(),
+    }))
+}
+
+fn persist_verified_history_rows<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ctx: &FinalizeHistoryContext<'_>,
+    scope_id: &str,
+    version_i64: i64,
+    head_state_hash: &str,
+    payload: &HistoryPersistPayload<'_>,
+) -> Result<(), SyncError> {
+    run_in_savepoint(storage, "finalize_verified_history", |tx| {
+        write_principal_history_entries(tx, payload.entry_rows)?;
+        write_principal_history_nodes(tx, scope_id, ctx.organization_id, payload.node_rows, &[])?;
+        if let Some(stage_row) = payload.stage {
+            save_principal_history_stage(tx, stage_row, None)?;
+        }
+        let _saved = save_principal_history_prefix(tx, payload.prefix, false)?;
+        let _cp = advance_principal_policy_checkpoint(
+            tx,
+            ctx.principal_type,
+            ctx.principal_id,
+            ctx.organization_id,
+            version_i64,
+            head_state_hash,
+            ctx.now_iso,
+        )?;
+        if let Some(bundle_row) = payload.stored_bundle {
+            let existing = load_current_and_retained_bundles(
+                tx,
+                ctx.principal_type,
+                ctx.principal_id,
+                head_state_hash,
+            )?;
+            if existing.iter().all(|b| b.state_hash != head_state_hash) {
+                let _ = save_current_principal_policy_bundle(
+                    tx,
+                    bundle_row,
+                    version_i64,
+                    None,
+                    Some((version_i64, head_state_hash)),
+                    &[],
+                )?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn collect_authority_states(walk: &HistoryWalkState) -> Vec<Value> {
+    walk.leaf_entries
+        .iter()
+        .filter_map(|(_, entry)| {
+            let entry_state = entry.get("state")?;
+            let entry_head = parse_head_from_state(entry_state).ok()?;
+            let projection = entry.get("projection")?.clone();
+            Some(json!({ "head": entry_head.to_json(), "projection": projection }))
+        })
+        .collect()
+}
+
+pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    walk: &mut HistoryWalkState,
+    ctx: &FinalizeHistoryContext<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
+    let head = parse_head_from_state(ctx.current_state)?;
+    assert_no_checkpoint_rollback(&head, ctx.existing_pin)?;
+    let tree_size = u64::try_from(walk.leaf_entries.len())
+        .map_err(|_| SyncError::protocol("principal history leaf count exceeds u64"))?;
+    if tree_size != head.version {
+        return Err(SyncError::Protocol(format!(
+            "verified principal history leaf count {tree_size} != head version {}",
+            head.version
+        )));
+    }
+    let root_digest = walk
+        .index
+        .root()
+        .ok_or_else(|| SyncError::protocol("verified principal history index has no root"))?;
+    let root_hex = hex_lower(&root_digest);
+    let scope_id = principal_history_scope_id(ctx.principal_type, ctx.principal_id);
+    let version_i64 = i64::try_from(head.version)
+        .map_err(|_| SyncError::protocol("principal head version exceeds i64"))?;
+
+    let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, ctx.organization_id)?;
+    let current_json = serde_json::to_string(ctx.current_state)
+        .map_err(|e| SyncError::Protocol(format!("serialize currentState failed: {e}")))?;
+    let (stage, prefix) =
+        build_stage_and_prefix(ctx, &scope_id, &head, version_i64, &root_hex, &current_json)?;
+    let current_bundle = verify_and_build_current_bundle(
+        ctx.current_state,
+        ctx.current_projection,
+        ctx.current_grants,
+        ctx.current_payload,
+        ctx.current_member_envelopes,
+    )?;
+    let stored_bundle = build_stored_policy_bundle(walk, ctx, &head.state_hash, &current_json)?;
+    persist_verified_history_rows(
+        storage,
+        ctx,
+        &scope_id,
+        version_i64,
+        &head.state_hash,
+        &HistoryPersistPayload {
+            entry_rows: &entry_rows,
+            node_rows: &node_rows,
+            stage: stage.as_ref(),
+            prefix: &prefix,
+            stored_bundle: stored_bundle.as_ref(),
+        },
+    )?;
+
+    let encapsulation_public_key = ctx
+        .current_state
+        .get("encapsulationPublicKey")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let member_user_ids: Vec<String> = ctx
+        .current_projection
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    item.get("userId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(VerifiedPrincipalHistorySummary {
+        scope_id,
+        head,
+        encapsulation_public_key,
+        member_user_ids,
+        current_bundle,
+        authority_states: collect_authority_states(walk),
+        index_root_hash: root_hex,
+        tree_size,
+        pages_fetched: walk.pages_fetched,
+    })
+}
+
+fn build_history_index_rows(
+    walk: &HistoryWalkState,
+    scope_id: &str,
+    organization_id: &str,
+) -> Result<(Vec<PrincipalHistoryEntry>, Vec<PrincipalHistoryProofNode>), SyncError> {
+    let entry_rows: Vec<PrincipalHistoryEntry> = walk
+        .leaf_entries
+        .iter()
+        .map(|(leaf_hash, entry)| {
+            Ok(PrincipalHistoryEntry {
+                scope_id: scope_id.to_owned(),
+                organization_id: organization_id.to_owned(),
+                leaf_hash: leaf_hash.clone(),
+                identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+                entry_json: serde_json::to_string(entry).map_err(|e| {
+                    SyncError::Protocol(format!("failed to serialize history entry: {e}"))
+                })?,
+            })
+        })
+        .collect::<Result<_, SyncError>>()?;
+    let node_rows: Vec<PrincipalHistoryProofNode> = walk
+        .index
+        .nodes()
+        .iter()
+        .map(|n| PrincipalHistoryProofNode {
+            hash: hex_lower(&n.hash),
+            left_hash: hex_lower(&n.left),
+            right_hash: hex_lower(&n.right),
+        })
+        .collect();
+    Ok((entry_rows, node_rows))
+}
+
+fn assert_no_checkpoint_rollback(
+    head: &PrincipalHeadRef,
+    existing_pin: &PrincipalPolicyPin,
+) -> Result<(), SyncError> {
+    if let PrincipalPolicyPin::Pinned {
+        version,
+        state_hash,
+        ..
+    } = existing_pin
+    {
+        let pinned_v = u64::try_from(*version).unwrap_or(0);
+        if head.version < pinned_v {
+            return Err(SyncError::Protocol(format!(
+                "principal history rollback: fetched version {} < pinned {}",
+                head.version, pinned_v
+            )));
+        }
+        if head.version == pinned_v && head.state_hash != *state_hash {
+            return Err(SyncError::protocol(
+                "principal history equivocation against pinned checkpoint",
+            ));
+        }
+    }
+    Ok(())
+}

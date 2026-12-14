@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
@@ -281,8 +283,8 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
     let mut source = build_mini_online_source();
     let mut held = HeldProjectionCitations::default();
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let empty_groups = BTreeMap::new();
+    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
+    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[&alice]);
     let mut run_pass = |db: &mut dyn tearleads_client::ports::StoragePort,
                         blobs: &mut MemoryBlobStore| {
@@ -310,7 +312,7 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
                     &signers,
                 ),
                 container_projections: BTreeMap::new(),
-                known_keks: BTreeMap::new(),
+                known_keks: StringMap::new(),
                 existing_grants: Vec::new(),
             },
             NoRoster::None,
@@ -399,9 +401,9 @@ fn assert_local_online_db_mixing_rejected(
     let mut no_http_client = authed_mock_client(&mut no_http, clock);
     let mut mixed_held = HeldProjectionCitations::default();
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("user-alice".to_owned(), alice.target.clone());
-    let empty_groups = BTreeMap::new();
+    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[alice]);
     let err = seed_continuity_online(
         &mut mixed_db,
@@ -421,7 +423,7 @@ fn assert_local_online_db_mixing_rejected(
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
             existing_grants: Vec::new(),
         },
         NoRoster::None,

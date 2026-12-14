@@ -44,23 +44,21 @@ pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::Protocol("projection missing non-empty path".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection missing non-empty path"))?;
     let keks = projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .filter(|a| a.len() == path.len())
-        .ok_or_else(|| {
-            SyncError::Protocol("projection containerKeks length must match path".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("projection containerKeks length must match path"))?;
     let manifest_bundle = path
         .last()
-        .ok_or_else(|| SyncError::Protocol("projection path empty".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection path empty"))?;
     let kek = keks
         .last()
-        .ok_or_else(|| SyncError::Protocol("projection containerKeks empty".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection containerKeks empty"))?;
     let state = manifest_bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("leaf manifest bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("leaf manifest bundle missing state"))?;
     let container_id = req_str(state, "containerId", "leaf state")?;
     let organization_id = req_str(state, "organizationId", "leaf state")?;
     let metadata_document_id = req_str(state, "metadataDocumentId", "leaf state")?;
@@ -69,18 +67,16 @@ pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<
         .get("epoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Protocol("leaf state missing positive epoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("leaf state missing positive epoch"))?;
     let parent_id = state.get("parentContainerId").and_then(Value::as_str);
     let system_slot = state.get("systemSlot").and_then(Value::as_str);
     let key_epoch_u64 = kek
         .get("containerKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("leaf KEK missing positive containerKeyEpoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("leaf KEK missing positive containerKeyEpoch"))?;
     let key_epoch = u32::try_from(key_epoch_u64)
-        .map_err(|_| SyncError::Protocol("leaf containerKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("leaf containerKeyEpoch exceeds u32"))?;
     let key_epoch_id = req_str(kek, "containerKeyEpochId", "leaf KEK")?;
     let key_public_key = req_str(state, "containerKeyPublicKey", "leaf state")?;
     let (parent_manifest_bundle, parent_kek) = if path.len() >= 2 {
@@ -112,7 +108,7 @@ pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<
 pub(super) fn manifest_ref_from_bundle(bundle: &Value) -> Result<Value, SyncError> {
     let state = bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("manifest bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("manifest bundle missing state"))?;
     Ok(json!({
         "containerId": req_str(state, "containerId", "manifest ref")?,
         "manifestHash": req_str(bundle, "manifestHash", "manifest ref")?,
@@ -148,11 +144,11 @@ pub(super) fn parent_kek_public_key<'a>(
 ) -> Result<&'a str, SyncError> {
     let state = parent_manifest_bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("parent bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("parent bundle missing state"))?;
     let expected_ep = req_str(parent_kek, "containerKeyEpochId", "parent KEK")?;
     if state.get("containerKeyEpochId").and_then(Value::as_str) != Some(expected_ep) {
-        return Err(SyncError::Protocol(
-            "parent manifest state containerKeyEpochId disagrees with parent KEK".to_owned(),
+        return Err(SyncError::protocol(
+            "parent manifest state containerKeyEpochId disagrees with parent KEK",
         ));
     }
     req_str(state, "containerKeyPublicKey", "parent state")
@@ -160,7 +156,7 @@ pub(super) fn parent_kek_public_key<'a>(
 
 pub(super) fn collect_policy_refs_for_paths(
     paths: &[&[Value]],
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     extra_policies: &[&GroupPrincipalPolicyRef],
 ) -> Vec<Value> {
     let mut by_key: BTreeMap<String, Value> = BTreeMap::new();
@@ -231,7 +227,7 @@ pub(super) fn sort_container_wraps_canonically(wraps: &mut [Value]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_speculative_kek_level(
+pub(crate) fn build_speculative_kek_level(
     container_id: &str,
     manifest_hash: &str,
     key_epoch: &Value,

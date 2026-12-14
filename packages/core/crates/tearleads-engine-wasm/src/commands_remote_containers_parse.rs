@@ -1,6 +1,5 @@
 //! Parameter types and parsers for `remoteContainerMutation` (secrets zeroized on drop).
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::Value;
@@ -66,10 +65,10 @@ pub(crate) enum ContainerMutationOp {
 pub(crate) struct ContainerMutationSpec {
     pub(crate) author: ContainerMutationAuthor,
     pub(crate) caller_keys: CallerUnwrapKeys,
-    pub(crate) user_targets: BTreeMap<String, UserEncryptionTarget>,
-    pub(crate) group_policies: BTreeMap<String, GroupPrincipalPolicyRef>,
-    pub(crate) signer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    pub(crate) known_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    pub(crate) user_targets: tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    pub(crate) group_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub(crate) signer_public_keys: tearleads_engine::sync::WriterKeyMap,
+    pub(crate) known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     pub(crate) op: ContainerMutationOp,
 }
 
@@ -94,8 +93,8 @@ impl fmt::Debug for ContainerMutationSpec {
     }
 }
 
-type SecretBytesMap = BTreeMap<String, Zeroizing<Vec<u8>>>;
-type KekMap = BTreeMap<String, Zeroizing<[u8; 32]>>;
+type SecretBytesMap = tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>;
+type KekMap = tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>;
 
 fn parse_32_byte_secret(
     params: &Value,
@@ -127,7 +126,7 @@ pub(crate) fn parse_author(
 }
 
 fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'static str, String)> {
-    let mut out = BTreeMap::new();
+    let mut out = SecretBytesMap::new();
     let Some(map) = obj.get(field).and_then(Value::as_object) else {
         return Ok(out);
     };
@@ -183,8 +182,8 @@ fn parse_string_vec(val: &Value, field: &str) -> Result<Vec<String>, (&'static s
 
 pub(crate) fn parse_user_targets(
     params: &Value,
-) -> Result<BTreeMap<String, UserEncryptionTarget>, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+) -> Result<tearleads_core::canonical::StringMap<UserEncryptionTarget>, (&'static str, String)> {
+    let mut map = tearleads_core::canonical::StringMap::new();
     let Some(arr) = params.get("userTargets").and_then(Value::as_array) else {
         return Ok(map);
     };
@@ -216,8 +215,8 @@ pub(crate) fn parse_user_targets(
 
 pub(crate) fn parse_group_policies(
     params: &Value,
-) -> Result<BTreeMap<String, GroupPrincipalPolicyRef>, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+) -> Result<tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>, (&'static str, String)> {
+    let mut map = tearleads_core::canonical::StringMap::new();
     let Some(arr) = params.get("groupPolicies").and_then(Value::as_array) else {
         return Ok(map);
     };
@@ -273,8 +272,8 @@ pub(crate) fn parse_group_policies(
 
 pub(crate) fn parse_signer_public_keys(
     params: &Value,
-) -> Result<BTreeMap<WriterKeyIdentity, Vec<u8>>, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+) -> Result<tearleads_engine::sync::WriterKeyMap, (&'static str, String)> {
+    let mut map = tearleads_engine::sync::WriterKeyMap::new();
     let Some(arr) = params.get("signerPublicKeys").and_then(Value::as_array) else {
         return Ok(map);
     };
@@ -290,7 +289,7 @@ pub(crate) fn parse_signer_public_keys(
 }
 
 pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, String)> {
-    let mut map = BTreeMap::new();
+    let mut map = KekMap::new();
     let Some(obj) = params.get("knownKeks").and_then(Value::as_object) else {
         return Ok(map);
     };

@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_core::canonical::StringMap;
+
 use crate::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, delete_document_row,
     initialize_document_kind, list_document_attachments, list_document_rows,
@@ -145,7 +147,7 @@ fn implicit_note_kind_creates_no_ops_and_document_shape_mutators_work() {
 
     // Deleting an absent structured field key must be a no-op (no Loro ops created).
     let vv_before = encode_version_vector(&doc);
-    let mut noop_delete = BTreeMap::new();
+    let mut noop_delete = StringMap::new();
     noop_delete.insert("neverExisted".to_owned(), None);
     write_structured_fields(&doc, &noop_delete).unwrap();
     assert_eq!(encode_version_vector(&doc), vv_before);
@@ -185,11 +187,11 @@ fn version_vector_ops_reused_op_id_and_unresolved_dependencies_are_typed() {
 
     // Two distinct writers sharing peer_id 77 with divergent ops trigger ReusedOperationId.
     let w1 = create_document_with_peer_id(77).unwrap();
-    let mut f1 = BTreeMap::new();
+    let mut f1 = StringMap::new();
     f1.insert("k".to_owned(), Some("v1".to_owned()));
     write_structured_fields(&w1, &f1).unwrap();
     let w2 = create_document_with_peer_id(77).unwrap();
-    let mut f2 = BTreeMap::new();
+    let mut f2 = StringMap::new();
     f2.insert("k".to_owned(), Some("v2-conflict".to_owned()));
     write_structured_fields(&w2, &f2).unwrap();
     let conflict_bytes = export_all_updates(&w2).unwrap();

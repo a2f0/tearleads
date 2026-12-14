@@ -1,7 +1,7 @@
 //! Transactional application and binding-integrity checks for organization
 //! read-model snapshots and deltas.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -22,8 +22,8 @@ fn validate_memberships(
     deleted_group_ids: &[String],
 ) -> Result<(), RepoError> {
     if mode == OrgReadModelMode::Snapshot && !deleted_group_ids.is_empty() {
-        return Err(RepoError::InvalidInput(
-            "snapshot read model cannot specify deleted_group_ids".to_owned(),
+        return Err(RepoError::invalid_input(
+            "snapshot read model cannot specify deleted_group_ids",
         ));
     }
     let mut replaced_ids = BTreeSet::new();
@@ -193,20 +193,24 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
         vec![SqlValue::Text(state.organization_id.clone())],
     )?;
     let table = "organization_read_model_group_members";
-    let mut member_counts: BTreeMap<String, Vec<(String, i64)>> = BTreeMap::new();
+    let mut member_counts: tearleads_core::canonical::StringMap<Vec<(String, i64)>> =
+        tearleads_core::canonical::StringMap::new();
     for row in &counts_res.rows {
         let gid = req_text(row, table, "group_id")?;
         let sh = req_text(row, table, "state_hash")?;
         let cnt = req_i64(row, table, "cnt")?;
-        member_counts.entry(gid).or_default().push((sh, cnt));
+        if let Some(list) = member_counts.get_or_insert_default(&gid) {
+            list.push((sh, cnt));
+        }
     }
-    let valid_group_ids: BTreeSet<&str> = groups
-        .iter()
-        .map(|g| g.group_id.as_str())
-        .chain(std::iter::once(state.member_group_id.as_str()))
-        .collect();
+    let valid_group_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        groups
+            .iter()
+            .map(|g| g.group_id.clone())
+            .chain(std::iter::once(state.member_group_id.clone())),
+    );
     for gid in member_counts.keys() {
-        if !valid_group_ids.contains(gid.as_str()) {
+        if !valid_group_ids.contains(gid) {
             return Err(RepoError::CorruptRow {
                 table,
                 column: "group_id",
@@ -388,8 +392,8 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
             ));
         }
         if existing_state.is_none() && input.mode != OrgReadModelMode::Snapshot {
-            return Err(RepoError::InvalidInput(
-                "delta org read-model response requires existing local state".to_owned(),
+            return Err(RepoError::invalid_input(
+                "delta org read-model response requires existing local state",
             ));
         }
 

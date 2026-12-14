@@ -2,8 +2,6 @@
 //! and display-name metadata document push shared by `restore-matrix-secrets`
 //! and `restore-keepass`.
 
-use std::collections::BTreeMap;
-
 use cipher::KeyInit as _;
 use hmac::{Hmac, Mac};
 use serde_json::Value;
@@ -107,7 +105,7 @@ pub(crate) struct CreatedFolderEntry<T> {
 /// and every unwrapped group principal key from `keys.principal_policy_snapshots`.
 #[must_use]
 pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwrapKeys {
-    let mut user_map = BTreeMap::new();
+    let mut user_map = tearleads_core::canonical::StringMap::new();
     for sk in &keys.user_unwrap_keys {
         if let Some(pk) = sk
             .get(ML_KEM1024_PUBLIC_KEY_OFFSET..)
@@ -117,7 +115,7 @@ pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwra
             let _ = user_map.insert(fp, sk.clone());
         }
     }
-    let mut group_map = BTreeMap::new();
+    let mut group_map = tearleads_core::canonical::StringMap::new();
     for ((ptype, _), snap) in &keys.principal_policy_snapshots {
         if ptype != "group" {
             continue;
@@ -142,8 +140,8 @@ pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwra
 #[must_use]
 pub(crate) fn group_policy_refs_from_sync(
     keys: &SyncKeyContext,
-) -> BTreeMap<String, GroupPrincipalPolicyRef> {
-    let mut out = BTreeMap::new();
+) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
+    let mut out = tearleads_core::canonical::StringMap::new();
     for ((ptype, _), snap) in &keys.principal_policy_snapshots {
         if ptype != "group" {
             continue;
@@ -200,8 +198,8 @@ pub(crate) fn group_policy_refs_from_sync(
 #[must_use]
 pub(crate) fn user_encryption_targets_from_sync(
     keys: &SyncKeyContext,
-) -> BTreeMap<String, UserEncryptionTarget> {
-    let mut out = BTreeMap::new();
+) -> tearleads_core::canonical::StringMap<UserEncryptionTarget> {
+    let mut out = tearleads_core::canonical::StringMap::new();
     for (uid, target) in &keys.user_encryption_targets {
         if let Ok(key_epoch) = u32::try_from(target.user_key_epoch) {
             let key_fingerprint = hex_lower(&sha256_bytes(&target.public_key));
@@ -292,9 +290,9 @@ struct CreateFolderEnv<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
     client: &'a mut SyncHttpClient<'c, H, K>,
     rng: &'a mut R,
     caller_keys: &'a CallerUnwrapKeys,
-    user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
-    group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
-    known_keks: &'a mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     created_keks: &'a mut Vec<(String, String, Zeroizing<[u8; 32]>)>,
     now_iso: &'a str,
 }

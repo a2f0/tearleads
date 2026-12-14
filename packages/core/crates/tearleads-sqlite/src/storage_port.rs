@@ -1,6 +1,5 @@
 //! [`StoragePort`] implementation for [`NativeSqliteConnection`].
 
-use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 
@@ -184,10 +183,11 @@ impl StoragePort for NativeSqliteConnection {
             let step_rc = unsafe { ffi::sqlite3_step(stmt.0) };
             match step_rc {
                 ffi::SQLITE_ROW => {
-                    let mut columns = BTreeMap::new();
+                    let mut columns = tearleads_client::ports::StringMap::new();
                     for (idx, name) in col_names.iter().enumerate() {
                         if let Ok(col) = c_int::try_from(idx) {
-                            columns.insert(name.clone(), read_column_sql_value(stmt.0, col));
+                            let _ =
+                                columns.insert(name.clone(), read_column_sql_value(stmt.0, col));
                         }
                     }
                     rows.push(SqlRow { columns });

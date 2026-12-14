@@ -1,6 +1,6 @@
 //! Local seeded folder tree builder and collaborative member CRDT edit helpers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
@@ -85,10 +85,9 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             report.existing += 1;
         } else {
             let siblings = list_child_containers(storage, parent_id)?;
-            let sibling_names: BTreeSet<String> = siblings
-                .iter()
-                .filter_map(|c| c.display_name.clone())
-                .collect();
+            let sibling_names = tearleads_core::canonical::collect_btree_set(
+                siblings.iter().filter_map(|c| c.display_name.clone()),
+            );
             let display_name = unique_folder_name(&folder.name, &sibling_names);
             upsert_container(
                 storage,
@@ -156,13 +155,15 @@ pub fn apply_file_addition_to_doc(
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, SeedError> {
     let raw_fields = read_raw_structured_fields(doc);
-    let current_fields: BTreeMap<String, String> = raw_fields
-        .into_iter()
-        .filter_map(|(k, v)| match v {
-            tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
-            _ => None,
-        })
-        .collect();
+    let current_fields = tearleads_core::canonical::collect_btree_map(
+        raw_fields
+            .into_sorted_vec()
+            .into_iter()
+            .filter_map(|(k, v)| match v {
+                tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
+                _ => None,
+            }),
+    );
     let current_rows: Vec<BTreeMap<String, String>> = list_document_rows(doc)
         .into_iter()
         .map(|r| r.fields)
@@ -172,11 +173,12 @@ pub fn apply_file_addition_to_doc(
         return Ok(false);
     };
     if !pending.fields.is_empty() {
-        let patch: BTreeMap<String, Option<String>> = pending
-            .fields
-            .iter()
-            .map(|(k, v)| (k.to_owned(), Some(v.to_owned())))
-            .collect();
+        let patch = tearleads_core::canonical::StringMap::from_pairs(
+            pending
+                .fields
+                .iter()
+                .map(|(k, v)| (k.to_owned(), Some(v.to_owned()))),
+        );
         write_structured_fields(doc, &patch)?;
     }
     for (row_idx, row) in pending.rows.iter().enumerate() {

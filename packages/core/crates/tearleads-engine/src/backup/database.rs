@@ -1,7 +1,7 @@
 //! SQLite snapshot export, device-local table filtering, and atomic SQLite
 //! schema/data replacement during `.tbu` v19 backup restore.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::backup::table::{
     BackupIndex, BackupRow, BackupSqlValue, BackupTable, is_security_anchor_table_name,
@@ -249,10 +249,9 @@ pub fn read_backup_database<S: StoragePort + ?Sized>(
 ) -> Result<BackupDatabaseSnapshot, EngineBackupError> {
     let all_tables = list_user_tables(storage)?;
     let regular = filter_regular_tables(&all_tables);
-    let regular_lower: BTreeSet<String> = regular
-        .iter()
-        .map(|t| t.name.to_ascii_lowercase())
-        .collect();
+    let regular_lower = tearleads_core::canonical::collect_btree_set(
+        regular.iter().map(|t| t.name.to_ascii_lowercase()),
+    );
     let indexes: Vec<BackupIndex> = list_user_indexes(storage)?
         .into_iter()
         .filter(|idx| regular_lower.contains(&idx.table_name.to_ascii_lowercase()))
@@ -274,16 +273,16 @@ fn list_referenced_blob_storage_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
     regular_tables: &[UserTableDef],
 ) -> Result<Vec<String>, EngineBackupError> {
-    let mut by_lower = BTreeMap::new();
-    for t in regular_tables {
-        by_lower.insert(t.name.to_ascii_lowercase(), t.name.as_str());
-    }
     let mut queries = Vec::new();
     for target in [
         "document_pending_attachments",
         "document_attachment_blob_projection",
     ] {
-        if let Some(&actual) = by_lower.get(target) {
+        if let Some(actual) = regular_tables
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(target))
+            .map(|t| t.name.as_str())
+        {
             queries.push(format!(
                 "SELECT storage_key FROM {} WHERE storage_key <> ''",
                 quote_sql_identifier(actual)
@@ -401,10 +400,9 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
             .collect();
         let current_regular = filter_regular_tables(&all_current);
         let current_names: Vec<String> = current_regular.iter().map(|t| t.name.clone()).collect();
-        let current_lower: BTreeSet<String> = current_regular
-            .iter()
-            .map(|t| t.name.to_ascii_lowercase())
-            .collect();
+        let current_lower = tearleads_core::canonical::collect_btree_set(
+            current_regular.iter().map(|t| t.name.to_ascii_lowercase()),
+        );
         let mut current_anchors = Vec::new();
         for t in &current_regular {
             if is_security_anchor_table_name(&t.name) {

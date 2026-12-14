@@ -1,7 +1,7 @@
 //! Target-wrapping, predecessor-bridge/keyring sealing, and writer-signed
 //! `DocumentContentKeyBundle` assembly for stale document content-key healing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -23,7 +23,6 @@ use super::document_stale_heal::ResolvedStaleHealMaterial;
 use super::document_stale_heal_support::{
     VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash,
 };
-use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::{
@@ -43,7 +42,7 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     next_epoch: u32,
     new_dek: &[u8; 32],
     verified_targets: &[VerifiedDocWrapTarget],
-    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     expected_target_hash: &str,
 ) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
     let mut target_envelopes = Vec::with_capacity(verified_targets.len());
@@ -79,8 +78,8 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     let computed_target_hash =
         compute_document_content_key_target_hash(&Value::Array(target_refs))?;
     if computed_target_hash != expected_target_hash {
-        return Err(SyncError::Crypto(
-            "document stale-heal targetHash disagrees with documentKekTargets".to_owned(),
+        return Err(SyncError::crypto(
+            "document stale-heal targetHash disagrees with documentKekTargets",
         ));
     }
     Ok((
@@ -199,8 +198,8 @@ pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPor
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     document_id: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<Value, SyncError> {
     let ids = vec![document_id.to_owned()];
     let batch = query_document_writer_projections(client, &ids, held)?;
@@ -237,24 +236,20 @@ pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Valu
     let paths = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
     let mut all_refs = Vec::with_capacity(paths.len());
     for auth in paths {
         let arr = auth
             .get("path")
             .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
         let mut refs = Vec::with_capacity(arr.len());
         for b in arr {
             let cid = b
                 .get("state")
                 .and_then(|s| s.get("containerId"))
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    SyncError::Protocol("auth path bundle missing containerId".to_owned())
-                })?;
+                .ok_or_else(|| SyncError::protocol("auth path bundle missing containerId"))?;
             let mh = req_field(b, "manifestHash", "auth path bundle")?;
             refs.push(json!({ "containerId": cid, "manifestHash": mh }));
         }
@@ -270,9 +265,7 @@ pub(super) fn collect_authorizing_manifest_hashes(
     let paths = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
     for auth in paths {
         if let Some(arr) = auth.get("path").and_then(Value::as_array) {
             for b in arr {
@@ -294,7 +287,7 @@ pub(super) fn repair_and_refresh_document_projection<S, H, K, C, R>(
     document_id: &str,
     current_projection: Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     repaired_containers: &mut Vec<String>,
 ) -> Result<Value, SyncError>
 where
@@ -336,7 +329,7 @@ pub(super) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncE
         .and_then(|s| s.get("organizationId"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))
+        .ok_or_else(|| SyncError::protocol("doc projection missing organizationId"))
 }
 
 pub(super) fn build_refreshed_frontier(
@@ -344,9 +337,9 @@ pub(super) fn build_refreshed_frontier(
     doc_projection: &Value,
     content_key_epoch: u32,
 ) -> Result<DocumentPullFrontier, SyncError> {
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
-    })?;
+    let kek_targets = doc_projection
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
     let mut frontier = base_frontier.clone();
     frontier.content_key_epoch = content_key_epoch;
     verified_link_set_manifest_hash(doc_projection, kek_targets)?

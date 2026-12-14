@@ -115,14 +115,14 @@ pub fn sign_organization_replacement_authorization<R: RngPort + ?Sized>(
     signing_secret_key: &[u8],
 ) -> Result<OrganizationReplacementAuthorization, SyncError> {
     if unsigned.organization_id == unsigned.replaces_organization_id {
-        return Err(SyncError::Protocol(
-            "organization replacement must name a fresh destination organizationId".to_owned(),
+        return Err(SyncError::protocol(
+            "organization replacement must name a fresh destination organizationId",
         ));
     }
     let expected_fp = hex_lower(&sha256_bytes(signing_public_key));
     if unsigned.signer_key_fingerprint != expected_fp {
-        return Err(SyncError::Crypto(
-            "replacement signerKeyFingerprint does not match signing_public_key".to_owned(),
+        return Err(SyncError::crypto(
+            "replacement signerKeyFingerprint does not match signing_public_key",
         ));
     }
     let payload_val = unsigned.to_json();
@@ -153,9 +153,7 @@ pub fn verify_organization_replacement_response(
     signer_public_key: &[u8],
 ) -> Result<OrganizationReplacementAuthorization, SyncError> {
     let auth = response.replacement_authorization.as_ref().ok_or_else(|| {
-        SyncError::Protocol(
-            "organization replacement response missing replacementAuthorization".to_owned(),
-        )
+        SyncError::protocol("organization replacement response missing replacementAuthorization")
     })?;
     verify_replacement_signature(&auth.to_json(), signer_public_key)?;
     if auth.replaces_organization_id != expected_replaces_org_id
@@ -167,8 +165,8 @@ pub fn verify_organization_replacement_response(
         || auth.root_metadata_document_id != response.root_metadata_document_id
         || response.root_metadata_access_epoch != 1
     {
-        return Err(SyncError::Protocol(
-            "organization replacement response does not match its signed authorization".to_owned(),
+        return Err(SyncError::protocol(
+            "organization replacement response does not match its signed authorization",
         ));
     }
     Ok(auth.clone())

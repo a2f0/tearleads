@@ -312,8 +312,8 @@ pub fn abandon_journaled_principal_mutation<S: StoragePort + ?Sized>(
     acknowledge_unknown_outcome: bool,
 ) -> Result<bool, SyncError> {
     if !acknowledge_unknown_outcome {
-        return Err(SyncError::Protocol(
-            "abandoning authored work requires acknowledging its unknown outcome".to_owned(),
+        return Err(SyncError::protocol(
+            "abandoning authored work requires acknowledging its unknown outcome",
         ));
     }
     let expected_raw = serde_json::to_string(&expected_mutation.to_json())
@@ -331,13 +331,13 @@ pub fn abandon_journaled_principal_mutation<S: StoragePort + ?Sized>(
     let saved_canon = canonicalize_json(&saved_raw)
         .map_err(|e| SyncError::Protocol(format!("failed to canonicalize saved mutation: {e}")))?;
     if saved_canon != expected_canon {
-        return Err(SyncError::Protocol(
-            "pending principal mutation changed after inspection".to_owned(),
+        return Err(SyncError::protocol(
+            "pending principal mutation changed after inspection",
         ));
     }
     if !clear_principal_mutation_journal(storage, &row)? {
-        return Err(SyncError::Protocol(
-            "pending principal mutation changed during abandonment".to_owned(),
+        return Err(SyncError::protocol(
+            "pending principal mutation changed during abandonment",
         ));
     }
     Ok(true)
@@ -359,8 +359,8 @@ pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
     acknowledge_unknown_outcome: bool,
 ) -> Result<bool, SyncError> {
     if !acknowledge_unknown_outcome {
-        return Err(SyncError::Protocol(
-            "discarding unreadable work requires acknowledging its unknown outcome".to_owned(),
+        return Err(SyncError::protocol(
+            "discarding unreadable work requires acknowledging its unknown outcome",
         ));
     }
     assert_key_matches_scope(scope, signing_public_key)?;
@@ -369,18 +369,18 @@ pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
         return Ok(false);
     };
     if principal_mutation_journal_record_id(&row)? != expected_record_id {
-        return Err(SyncError::Protocol(
-            "unreadable principal mutation changed after inspection".to_owned(),
+        return Err(SyncError::protocol(
+            "unreadable principal mutation changed after inspection",
         ));
     }
     if open_principal_mutation(scope, &row, signing_public_key).is_ok() {
-        return Err(SyncError::Protocol(
-            "readable principal mutations require ordinary abandonment".to_owned(),
+        return Err(SyncError::protocol(
+            "readable principal mutations require ordinary abandonment",
         ));
     }
     if !clear_principal_mutation_journal(storage, &row)? {
-        return Err(SyncError::Protocol(
-            "unreadable principal mutation changed during discard".to_owned(),
+        return Err(SyncError::protocol(
+            "unreadable principal mutation changed during discard",
         ));
     }
     Ok(true)

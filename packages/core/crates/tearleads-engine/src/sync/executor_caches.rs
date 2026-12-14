@@ -1,0 +1,293 @@
+//! Verified projection/pull cache management and credential carry-over for
+//! [`super::executor::DefaultSyncLaneExecutor`].
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use super::document_sync_types::DocumentSyncResponseWire;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_chains::register_local_self_enrolled_device_chain;
+
+impl DefaultSyncLaneExecutor {
+    /// Returns `true` when a verified `DocumentWriterProjection` is already
+    /// staged for single-use consumption by `document_id`'s next sync pass.
+    #[must_use]
+    pub fn has_prefetched_doc_projection(&self, document_id: &str) -> bool {
+        self.prefetched_doc_projections.contains_key(document_id)
+    }
+
+    pub(super) fn get_prefetched_doc_projection(&self, document_id: &str) -> Option<&Value> {
+        self.prefetched_doc_projections.get(document_id)
+    }
+
+    pub(super) fn take_prefetched_doc_projection(&mut self, document_id: &str) -> Option<Value> {
+        self.prefetched_doc_projections.remove(document_id)
+    }
+
+    pub(super) fn insert_prefetched_doc_projection(
+        &mut self,
+        document_id: String,
+        projection: Value,
+    ) {
+        const MAX_PREFETCHED_PROJECTIONS: usize = 64;
+        if self.prefetched_doc_projections.len() >= MAX_PREFETCHED_PROJECTIONS
+            && !self.prefetched_doc_projections.contains_key(&document_id)
+        {
+            return;
+        }
+        let _ = self
+            .prefetched_doc_projections
+            .insert(document_id, projection);
+    }
+
+    pub(super) fn has_prefetched_doc_pull(&self, document_id: &str) -> bool {
+        self.prefetched_doc_pulls.contains_key(document_id)
+    }
+
+    pub(super) fn insert_prefetched_doc_pull(
+        &mut self,
+        document_id: String,
+        sent_cursor: Option<String>,
+        content_key_epoch: u32,
+        response: DocumentSyncResponseWire,
+    ) {
+        const MAX_PREFETCHED_PULLS: usize = 64;
+        if self.prefetched_doc_pulls.len() >= MAX_PREFETCHED_PULLS
+            && !self.prefetched_doc_pulls.contains_key(&document_id)
+        {
+            return;
+        }
+        let _ = self
+            .prefetched_doc_pulls
+            .insert(document_id, (sent_cursor, content_key_epoch, response));
+    }
+
+    pub(super) fn get_verified_doc_projection(&self, document_id: &str) -> Option<&Value> {
+        self.verified_doc_projections.get(document_id)
+    }
+
+    pub(super) fn insert_verified_doc_projection(
+        &mut self,
+        document_id: String,
+        projection: Value,
+    ) {
+        const MAX_VERIFIED_PROJECTIONS: usize = 64;
+        if self.verified_doc_projections.len() >= MAX_VERIFIED_PROJECTIONS
+            && !self.verified_doc_projections.contains_key(&document_id)
+        {
+            self.verified_doc_projections.clear();
+        }
+        let _ = self
+            .verified_doc_projections
+            .insert(document_id, projection);
+    }
+
+    pub(super) fn remove_verified_doc_projection(&mut self, document_id: &str) {
+        let _ = self.verified_doc_projections.remove(document_id);
+    }
+
+    pub(super) fn get_verified_container_projection(&self, container_id: &str) -> Option<&Value> {
+        self.verified_container_projections.get(container_id)
+    }
+
+    pub(super) fn insert_verified_container_projection(
+        &mut self,
+        container_id: String,
+        projection: Value,
+    ) {
+        const MAX_VERIFIED_CONTAINER_PROJECTIONS: usize = 64;
+        if self.verified_container_projections.len() >= MAX_VERIFIED_CONTAINER_PROJECTIONS
+            && !self
+                .verified_container_projections
+                .contains_key(&container_id)
+        {
+            self.verified_container_projections.clear();
+        }
+        let _ = self
+            .verified_container_projections
+            .insert(container_id, projection);
+    }
+
+    pub(super) fn remove_verified_container_projection(&mut self, container_id: &str) {
+        let _ = self.verified_container_projections.remove(container_id);
+    }
+
+    /// Clears unconsumed prefetched document projections and pulls (for example,
+    /// after a realtime container invalidation event).
+    pub fn clear_prefetched_doc_caches(&mut self) {
+        self.prefetched_doc_projections.clear();
+        self.verified_doc_projections.clear();
+        self.verified_container_projections.clear();
+        self.prefetched_doc_pulls.clear();
+    }
+
+    /// Surgically evicts cached container writer projections for `container_ids`
+    /// (and any cached descendant whose `path` traverses an evicted container)
+    /// along with document projection caches that may depend on those paths.
+    pub fn evict_container_projections(&mut self, container_ids: &BTreeSet<String>) {
+        if container_ids.is_empty() {
+            return;
+        }
+        self.verified_container_projections.retain(|cid, proj| {
+            if container_ids.contains(cid) {
+                return false;
+            }
+            let touches_evicted = proj
+                .get("path")
+                .and_then(Value::as_array)
+                .is_some_and(|path| {
+                    path.iter().any(|bundle| {
+                        bundle
+                            .get("state")
+                            .and_then(|s| s.get("containerId"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|ancestor| container_ids.contains(ancestor))
+                    })
+                });
+            !touches_evicted
+        });
+        self.prefetched_doc_projections.clear();
+        self.verified_doc_projections.clear();
+        self.prefetched_doc_pulls.clear();
+    }
+
+    /// Evicts cached document projections and pulls for `document_ids`.
+    pub fn evict_document_projections(&mut self, document_ids: &BTreeSet<String>) {
+        for did in document_ids {
+            let _ = self.prefetched_doc_projections.remove(did);
+            let _ = self.verified_doc_projections.remove(did);
+            let _ = self.prefetched_doc_pulls.remove(did);
+        }
+    }
+
+    /// Registers the caller's own locally enrolled device chain snapshot when
+    /// no fuller synced history exists yet for `user_id`.
+    pub fn seed_local_self_enrolled_device_chain(
+        &mut self,
+        user_id: &str,
+        root_signing_public_key: &[u8],
+        device_id: &str,
+        chain_version: u64,
+        chain_state_hash: &str,
+        device_signing_public_key: &[u8],
+    ) {
+        register_local_self_enrolled_device_chain(
+            &mut self.trusted_chain_histories,
+            user_id,
+            root_signing_public_key,
+            device_id,
+            chain_version,
+            chain_state_hash,
+            device_signing_public_key,
+        );
+    }
+
+    /// Primes a self-authored or cryptographically verified container writer
+    /// projection into the executor's cache.
+    pub fn prime_verified_container_projection(&mut self, container_id: String, projection: Value) {
+        self.insert_verified_container_projection(container_id, projection);
+    }
+
+    /// Primes a self-authored or cryptographically verified document writer
+    /// projection so initial reads/syncs skip redundant projection queries.
+    pub fn prime_verified_doc_projection(&mut self, document_id: String, projection: Value) {
+        self.insert_prefetched_doc_projection(document_id.clone(), projection.clone());
+        self.insert_verified_doc_projection(document_id, projection);
+    }
+
+    /// Returns a previously verified container writer projection, if cached.
+    #[must_use]
+    pub fn cached_verified_container_projection(&self, container_id: &str) -> Option<&Value> {
+        self.verified_container_projections.get(container_id)
+    }
+
+    /// Preserves verified trust maps, KEKs, and primed projections across
+    /// credential re-installs for the same authenticated user (e.g. switching
+    /// active organizations).
+    pub fn carry_over_caches_from(&mut self, prev: &Self) {
+        if prev.author.signer_user_id != self.author.signer_user_id {
+            return;
+        }
+        for (uid, hist) in &prev.trusted_chain_histories {
+            if !self.trusted_chain_histories.contains_key(uid) {
+                let _ = self
+                    .trusted_chain_histories
+                    .insert(uid.clone(), hist.clone());
+            }
+        }
+        for (uid, chain) in &prev.trusted_user_chains {
+            if !self.trusted_user_chains.contains_key(uid) {
+                let _ = self.trusted_user_chains.insert(uid.clone(), chain.clone());
+            }
+        }
+        for (id, pk) in &prev.signer_public_keys {
+            if !self.signer_public_keys.contains_key(id) {
+                let _ = self.signer_public_keys.insert(id.clone(), pk.clone());
+            }
+        }
+        for (gid, pol) in &prev.group_policies {
+            if !self.group_policies.contains_key(gid) {
+                let _ = self.group_policies.insert(gid.clone(), pol.clone());
+            }
+        }
+        for (ep, sk) in &prev.caller_keys.group_secret_keys_by_epoch_id {
+            if !self
+                .caller_keys
+                .group_secret_keys_by_epoch_id
+                .contains_key(ep)
+            {
+                let _ = self
+                    .caller_keys
+                    .group_secret_keys_by_epoch_id
+                    .insert(ep.clone(), sk.clone());
+            }
+        }
+        for (ep, kek) in &prev.known_container_keks {
+            if !self.known_container_keks.contains_key(ep) {
+                let _ = self.known_container_keks.insert(ep.clone(), kek.clone());
+            }
+        }
+        for (cid, proj) in &prev.verified_container_projections {
+            if !self.verified_container_projections.contains_key(cid) {
+                let _ = self
+                    .verified_container_projections
+                    .insert(cid.clone(), proj.clone());
+            }
+        }
+        for (did, proj) in &prev.verified_doc_projections {
+            if !self.verified_doc_projections.contains_key(did) {
+                let _ = self
+                    .verified_doc_projections
+                    .insert(did.clone(), proj.clone());
+            }
+        }
+        for (did, proj) in &prev.prefetched_doc_projections {
+            if !self.prefetched_doc_projections.contains_key(did) {
+                let _ = self
+                    .prefetched_doc_projections
+                    .insert(did.clone(), proj.clone());
+            }
+        }
+    }
+
+    pub(super) fn take_prefetched_doc_pull(
+        &mut self,
+        document_id: &str,
+        expected_cursor: Option<&str>,
+        expected_epoch: u32,
+    ) -> Option<DocumentSyncResponseWire> {
+        let matches = self
+            .prefetched_doc_pulls
+            .get(document_id)
+            .is_some_and(|(cur, ep, _)| cur.as_deref() == expected_cursor && *ep == expected_epoch);
+        if matches {
+            self.prefetched_doc_pulls
+                .remove(document_id)
+                .map(|(_, _, resp)| resp)
+        } else {
+            let _ = self.prefetched_doc_pulls.remove(document_id);
+            None
+        }
+    }
+}

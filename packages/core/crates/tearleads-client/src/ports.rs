@@ -5,9 +5,9 @@
 //! adapters or native Rust/Swift/Kotlin bindings) implement these traits or
 //! fulfill the corresponding [`crate::execution::HostEffect`] values.
 
-use std::collections::BTreeMap;
-
 use thiserror::Error;
+
+pub use tearleads_core::canonical::StringMap;
 
 pub use crate::ports_keyring::{
     CreateManifestResult, KeyringManifestStorePort, LocalKeyringManifest, LocalKeyringScope,
@@ -62,6 +62,21 @@ pub enum SqlValue {
     Blob(Vec<u8>),
 }
 
+impl SqlValue {
+    /// Human-readable SQLite type tag for diagnostics without formatting column contents.
+    #[must_use]
+    pub const fn kind_name(value: Option<&Self>) -> &'static str {
+        match value {
+            None => "missing",
+            Some(Self::Null) => "NULL",
+            Some(Self::Integer(_)) => "INTEGER",
+            Some(Self::Real(_)) => "REAL",
+            Some(Self::Text(_)) => "TEXT",
+            Some(Self::Blob(_)) => "BLOB",
+        }
+    }
+}
+
 /// One SQL statement with positional bind parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlQuery {
@@ -75,7 +90,7 @@ pub struct SqlQuery {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlRow {
     /// Column values keyed by column name.
-    pub columns: BTreeMap<String, SqlValue>,
+    pub columns: tearleads_core::canonical::StringMap<SqlValue>,
 }
 
 /// Result of executing a [`SqlQuery`] through [`StoragePort`].

@@ -451,10 +451,8 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
         assert_eq!(intents[0].target_container_id, c2);
         let targets =
             list_intent_link_targets(&mut storage, std::slice::from_ref(&intents[0].id)).unwrap();
-        let cids: Vec<_> = targets[&intents[0].id]
-            .iter()
-            .map(|t| t.container_id.as_str())
-            .collect();
+        let list = targets.get(&intents[0].id).unwrap();
+        let cids: Vec<_> = list.iter().map(|t| t.container_id.as_str()).collect();
         assert_eq!(cids, vec![c2.as_str()]);
     }
     let _ = call_ok(

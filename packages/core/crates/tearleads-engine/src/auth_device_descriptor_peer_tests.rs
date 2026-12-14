@@ -3,8 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use crate::auth::device_enrollment::RootKeyMaterial;
@@ -27,7 +26,7 @@ struct Pair {
     root: RootKeyMaterial,
     laptop: GeneratedDeviceKeys,
     phone: GeneratedDeviceKeys,
-    keys: BTreeMap<String, DevicePublicKeys>,
+    keys: StringMap<DevicePublicKeys>,
 }
 
 impl Pair {
@@ -67,7 +66,7 @@ impl Pair {
             device_spec(&self.laptop, "Laptop", laptop),
             device_spec(&self.phone, "Phone", phone),
         ];
-        self.author(rng, None, &specs, &BTreeMap::new())
+        self.author(rng, None, &specs, &StringMap::new())
     }
 
     /// The laptop rewrites (or, with `None`, clears) the phone's descriptor.
@@ -97,7 +96,7 @@ impl Pair {
             head_state: state,
             device_public_keys: &self.keys,
         };
-        let updates = BTreeMap::from([(self.phone.device_id.clone(), descriptor)]);
+        let updates = StringMap::from([(self.phone.device_id.clone(), descriptor)]);
         self.author(rng, Some(previous), &[], &updates)
     }
 
@@ -106,7 +105,7 @@ impl Pair {
         rng: &mut TestRng,
         previous: Option<PreviousChainContext<'_>>,
         add_devices: &[AuthoredDeviceSpec<'_>],
-        update_device_descriptors: &BTreeMap<String, Option<UserDeviceDescriptor>>,
+        update_device_descriptors: &StringMap<Option<UserDeviceDescriptor>>,
     ) -> AuthoredDeviceStateBundle {
         let signer = if previous.is_some() {
             DeviceStateSigner::Device {
@@ -128,7 +127,7 @@ impl Pair {
                 previous,
                 add_devices,
                 remove_device_ids: &[],
-                update_device_labels: &BTreeMap::new(),
+                update_device_labels: &StringMap::new(),
                 update_device_descriptors,
                 key_epoch_secrets: &[SECRET],
                 signer,

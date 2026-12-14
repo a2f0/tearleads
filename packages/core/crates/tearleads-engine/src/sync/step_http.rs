@@ -191,7 +191,7 @@ impl StepHttpEnv<'_> {
 
     fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
         let token = self.bearer_token.ok_or_else(|| {
-            SyncError::Protocol("authenticated request attempted without active session".to_owned())
+            SyncError::protocol("authenticated request attempted without active session")
         })?;
         Ok(HttpHeader {
             name: "Authorization".to_owned(),
@@ -228,8 +228,8 @@ pub fn decode_step_json_response(
                 retry_after_ms: Some(delay_ms),
             });
         }
-        return Err(SyncError::Protocol(
-            "unexpected 202 response without principal_history_preparation_pending".to_owned(),
+        return Err(SyncError::protocol(
+            "unexpected 202 response without principal_history_preparation_pending",
         ));
     }
     if (200..300).contains(&resp.status) {

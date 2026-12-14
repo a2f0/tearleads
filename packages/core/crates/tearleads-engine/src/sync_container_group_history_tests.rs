@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
@@ -11,7 +10,7 @@ use tearleads_core::pqc::ml_kem1024_keygen;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::document_sync_wire::WriterKeyIdentity;
+use crate::sync::document_sync_wire::WriterKeyMap;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerRotationPlanInput, ContainerSharePlan, ContainerShareRecipient,
@@ -155,9 +154,9 @@ struct GroupHistoryFixture {
     grp_v2: GroupPrincipalPolicyRef,
     shared_v1_proj: Value,
     bob_rekey_proj: Value,
-    policies_v2: BTreeMap<String, GroupPrincipalPolicyRef>,
-    signer_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    user_targets: BTreeMap<String, crate::sync::mutations::UserEncryptionTarget>,
+    policies_v2: StringMap<GroupPrincipalPolicyRef>,
+    signer_keys: WriterKeyMap,
+    user_targets: StringMap<crate::sync::mutations::UserEncryptionTarget>,
 }
 
 fn build_group_history_fixture(
@@ -172,7 +171,7 @@ fn build_group_history_fixture(
     let root = make_root_plan(key_rng, "org-1", "ctr-root", &alice);
 
     let (grp_v1, grp_v1_sk, grp_v1_ep_id) = make_group_policy(key_rng, "grp-1", &["bob"]);
-    let policies_v1 = BTreeMap::from([("grp-1".to_owned(), grp_v1.clone())]);
+    let policies_v1 = StringMap::from([("grp-1".to_owned(), grp_v1.clone())]);
     let share_plan = build_container_share_plan(
         &crypto,
         rng,
@@ -184,7 +183,7 @@ fn build_group_history_fixture(
         &alice.author,
         &alice.caller_keys(),
         &policies_v1,
-        &BTreeMap::new(),
+        &StringMap::new(),
         now,
     )
     .unwrap();
@@ -194,7 +193,7 @@ fn build_group_history_fixture(
     bob_keys
         .group_secret_keys_by_epoch_id
         .insert(grp_v1_ep_id, grp_v1_sk);
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
     let bob_rekey = build_container_rekey_plan(
         &crypto,
         rng,
@@ -205,14 +204,14 @@ fn build_group_history_fixture(
             caller_keys: &bob_keys,
             user_targets: &user_targets,
             group_policies: &policies_v1,
-            known_keks: &BTreeMap::new(),
+            known_keks: &StringMap::new(),
             signed_at: now,
         },
     )
     .unwrap();
 
     let grp_v2 = rotate_group_policy_v2(rng, &grp_v1, &["carol"]);
-    let policies_v2 = BTreeMap::from([("grp-1".to_owned(), grp_v2.clone())]);
+    let policies_v2 = StringMap::from([("grp-1".to_owned(), grp_v2.clone())]);
     let signer_keys = signer_keys_for(&[&alice, &bob, &carol]);
     GroupHistoryFixture {
         alice,
@@ -253,7 +252,7 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
         &fx.bob_rekey_proj,
         &[],
         &fx.signer_keys,
-        &BTreeMap::new(),
+        &StringMap::new(),
     ));
 
     // 3. Carol (added ONLY in v2) CANNOT authorize a forged rekey citing grp-1 v1.
@@ -283,7 +282,7 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
             caller_keys: &fx.alice.caller_keys(),
             user_targets: &fx.user_targets,
             group_policies: &fx.policies_v2,
-            known_keks: &BTreeMap::new(),
+            known_keks: &StringMap::new(),
             signed_at: now,
         },
     )

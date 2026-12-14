@@ -156,7 +156,7 @@ pub fn create_stripe_checkout<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<StripeCheckoutIntent, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     if price_id.is_empty() {
-        return Err(SyncError::Protocol("priceId must be non-empty".to_owned()));
+        return Err(SyncError::protocol("priceId must be non-empty"));
     }
     let body = json!({ "priceId": price_id });
     let resp = client.post_json(
@@ -185,8 +185,8 @@ pub fn create_stripe_checkout_session<H: HttpPort + ?Sized, K: ClockPort + ?Size
 ) -> Result<Option<String>, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     if price_id.is_empty() || return_url.is_empty() {
-        return Err(SyncError::Protocol(
-            "priceId and returnUrl must be non-empty".to_owned(),
+        return Err(SyncError::protocol(
+            "priceId and returnUrl must be non-empty",
         ));
     }
     let body = json!({ "priceId": price_id, "returnUrl": return_url });
@@ -236,8 +236,8 @@ pub fn change_stripe_plan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<Option<StripePlanChange>, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     if price_id.is_empty() || current_seat_count == 0 {
-        return Err(SyncError::Protocol(
-            "priceId must be non-empty and currentSeatCount >= 1".to_owned(),
+        return Err(SyncError::protocol(
+            "priceId must be non-empty and currentSeatCount >= 1",
         ));
     }
     let body = json!({ "priceId": price_id, "currentSeatCount": current_seat_count });

@@ -2,8 +2,6 @@
 //! preparation, remote-chain reconciliation, epoch-secret recovery, and
 //! committed enrollment persistence.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
@@ -54,8 +52,8 @@ where
         now_iso,
     )?
     else {
-        return Err(SyncError::Protocol(
-            "enrolled device expected non-empty device chain on server".to_owned(),
+        return Err(SyncError::protocol(
+            "enrolled device expected non-empty device chain on server",
         ));
     };
     let is_active = snap
@@ -109,7 +107,7 @@ pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
     let raw = copy_zeroized_secrets(&key_epoch_secrets);
     let version = u32::try_from(snap.checkpoint.version)
-        .map_err(|_| SyncError::Protocol("checkpoint version out of u32 range".to_owned()))?;
+        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
     let row = build_enrollment_row(
         api_origin,
         user_id,
@@ -367,7 +365,7 @@ where
         label,
         descriptor,
     };
-    let empty_labels = BTreeMap::new();
+    let empty_labels = tearleads_core::canonical::StringMap::new();
     author_user_device_state(
         crypto,
         rng,
@@ -379,7 +377,7 @@ where
             add_devices: &[add_spec],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
             key_epoch_secrets: raw_secrets,
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_keys.signing_secret_key,

@@ -56,7 +56,10 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
         set_document_text(&doc, spec.text).map_err(|e| CliError::Runtime(e.to_string()))?;
     }
     if !spec.fields.is_empty() {
-        write_structured_fields(&doc, spec.fields).map_err(|e| CliError::Runtime(e.to_string()))?;
+        let map = tearleads_core::canonical::StringMap::from_pairs(
+            spec.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
+        write_structured_fields(&doc, &map).map_err(|e| CliError::Runtime(e.to_string()))?;
     }
     for (row_id, key, val) in spec.rows {
         let mut cells = BTreeMap::new();

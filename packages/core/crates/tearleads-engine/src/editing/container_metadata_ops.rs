@@ -20,7 +20,10 @@ use tearleads_client::repos::search::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroize as _;
 
-use crate::crdt::{encode_base64, encode_version_vector, export_all_updates, export_updates_since};
+use crate::crdt::{
+    encode_base64, encode_version_vector, export_all_updates, export_updates_since,
+    get_import_blob_metadata,
+};
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -38,6 +41,7 @@ pub(super) struct UpdatedMetaDoc {
     pub(super) end_vv: String,
     pub(super) checkpoint_b64: String,
     pub(super) outbox_delta_b64: String,
+    pub(super) has_delta_ops: bool,
     pub(super) display_name: Option<String>,
     pub(super) icon: Option<String>,
 }
@@ -88,6 +92,9 @@ pub(super) fn export_updated_meta_doc(
     let checkpoint_b64 = encode_base64(&all_updates);
     all_updates.zeroize();
     let mut delta_updates = export_updates_since(doc, Some(&before_vv))?;
+    let delta_meta = get_import_blob_metadata(&delta_updates)?;
+    let has_delta_ops =
+        delta_meta.partial_start_version_vector != delta_meta.partial_end_version_vector;
     let outbox_delta_b64 = encode_base64(&delta_updates);
     delta_updates.zeroize();
     let end_vv = encode_version_vector(doc);
@@ -103,6 +110,7 @@ pub(super) fn export_updated_meta_doc(
         end_vv,
         checkpoint_b64,
         outbox_delta_b64,
+        has_delta_ops,
         display_name,
         icon,
     })
@@ -114,6 +122,77 @@ pub(super) struct MetadataEditSpec<'a> {
     pub(super) now_iso: &'a str,
     pub(super) savepoint_name: &'a str,
     pub(super) sync_projection_fields: bool,
+}
+
+struct PersistedMetaRows {
+    meta_record: DocumentRecord,
+    checkpoint: DocumentHistoryCheckpoint,
+    outbox_row: DocumentHistoryUpdate,
+    display_name: Option<String>,
+    icon: Option<String>,
+}
+
+fn build_persisted_meta_rows(
+    existing_doc_row: Option<DocumentRecord>,
+    container: &ContainerRecord,
+    updated_meta: UpdatedMetaDoc,
+    outbox_id: String,
+    now_iso: &str,
+) -> PersistedMetaRows {
+    let meta_record =
+        build_next_meta_record(existing_doc_row, container, &updated_meta.end_vv, now_iso);
+    let checkpoint = DocumentHistoryCheckpoint {
+        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
+        local_id: container.id.clone(),
+        snapshot: updated_meta.checkpoint_b64,
+        end_version_vector: updated_meta.end_vv.clone(),
+        revision: now_iso.to_owned(),
+        updated_at: now_iso.to_owned(),
+    };
+    let outbox_row = DocumentHistoryUpdate {
+        id: format!("outbox:{outbox_id}"),
+        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
+        local_id: container.id.clone(),
+        update_data: updated_meta.outbox_delta_b64,
+        created_at: now_iso.to_owned(),
+        state: HistoryUpdateState::Outbox {
+            update_id: outbox_id,
+            partial: Some(PartialVersionRange {
+                start_version_vector: updated_meta.before_vv,
+                end_version_vector: updated_meta.end_vv,
+            }),
+            rekey_count: 0,
+        },
+    };
+    PersistedMetaRows {
+        meta_record,
+        checkpoint,
+        outbox_row,
+        display_name: updated_meta.display_name,
+        icon: updated_meta.icon,
+    }
+}
+
+fn update_container_projection_row<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    display_name: Option<&str>,
+    icon: Option<&str>,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"UPDATE "containers"
+                SET display_name = ?2, icon = ?3, local_updated_at = ?4
+                WHERE id = ?1"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(container_id.to_owned()),
+            display_name.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
+            icon.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
+    })?;
+    sync_container_search_index(tx, container_id, display_name)
 }
 
 /// Applies `mutate` to `spec.container`'s encrypted `container-metadata` CRDT map
@@ -148,72 +227,59 @@ where
         map.insert("name", name.as_str())
             .map_err(crate::crdt::EngineCrdtError::from)?;
     }
-    let mutated = mutate(&map)?;
-    if !mutated {
+    if !mutate(&map)? {
         return Ok(false);
     }
     let updated_meta = export_updated_meta_doc(container, &reconstructed.doc, before_vv)?;
+    if !updated_meta.has_delta_ops {
+        if !spec.sync_projection_fields
+            || (updated_meta.display_name == container.display_name
+                && updated_meta.icon == container.icon)
+        {
+            return Ok(false);
+        }
+        run_in_savepoint(storage, spec.savepoint_name, |tx| {
+            update_container_projection_row(
+                tx,
+                &container.id,
+                updated_meta.display_name.as_deref(),
+                updated_meta.icon.as_deref(),
+                now_iso,
+            )
+        })?;
+        return Ok(true);
+    }
     let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?;
     let outbox_id = random_uuid_v4(rng)?;
-    let next_meta_record =
-        build_next_meta_record(existing_doc_row, container, &updated_meta.end_vv, now_iso);
-    let next_cp = DocumentHistoryCheckpoint {
-        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-        local_id: container.id.clone(),
-        snapshot: updated_meta.checkpoint_b64,
-        end_version_vector: updated_meta.end_vv.clone(),
-        revision: now_iso.to_owned(),
-        updated_at: now_iso.to_owned(),
-    };
+    let rows = build_persisted_meta_rows(
+        existing_doc_row,
+        container,
+        updated_meta,
+        outbox_id,
+        now_iso,
+    );
     let expected_cp_rev = reconstructed
         .checkpoint
         .as_ref()
         .map(|c| c.revision.as_str());
-    let outbox_row = DocumentHistoryUpdate {
-        id: format!("outbox:{outbox_id}"),
-        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-        local_id: container.id.clone(),
-        update_data: updated_meta.outbox_delta_b64,
-        created_at: now_iso.to_owned(),
-        state: HistoryUpdateState::Outbox {
-            update_id: outbox_id,
-            partial: Some(PartialVersionRange {
-                start_version_vector: updated_meta.before_vv,
-                end_version_vector: updated_meta.end_vv,
-            }),
-            rekey_count: 0,
-        },
-    };
 
     run_in_savepoint(storage, spec.savepoint_name, |tx| {
-        let _ = upsert_document(tx, &next_meta_record)?;
-        if !save_history_checkpoint_cas(tx, &next_cp, expected_cp_rev)? {
+        let _ = upsert_document(tx, &rows.meta_record)?;
+        if !save_history_checkpoint_cas(tx, &rows.checkpoint, expected_cp_rev)? {
             return Err(RepoError::InvalidInput(format!(
                 "container metadata checkpoint revision conflict for '{}'",
                 container.id
             )));
         }
-        append_history_updates(tx, std::slice::from_ref(&outbox_row))?;
+        append_history_updates(tx, std::slice::from_ref(&rows.outbox_row))?;
         if spec.sync_projection_fields {
-            let _ = tx.exec(&SqlQuery {
-                sql: r#"UPDATE "containers"
-                        SET display_name = ?2, icon = ?3, local_updated_at = ?4
-                        WHERE id = ?1"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text(container.id.clone()),
-                    updated_meta
-                        .display_name
-                        .as_ref()
-                        .map_or(SqlValue::Null, |s| SqlValue::Text(s.clone())),
-                    updated_meta
-                        .icon
-                        .as_ref()
-                        .map_or(SqlValue::Null, |s| SqlValue::Text(s.clone())),
-                    SqlValue::Text(now_iso.to_owned()),
-                ],
-            })?;
-            sync_container_search_index(tx, &container.id, updated_meta.display_name.as_deref())?;
+            update_container_projection_row(
+                tx,
+                &container.id,
+                rows.display_name.as_deref(),
+                rows.icon.as_deref(),
+                now_iso,
+            )?;
         } else {
             let _ = tx.exec(&SqlQuery {
                 sql: r#"UPDATE "containers" SET local_updated_at = ?2 WHERE id = ?1"#.to_owned(),
@@ -279,23 +345,13 @@ pub fn refresh_container_projection_from_metadata<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     run_in_savepoint(storage, "refresh_container_meta_proj", |tx| {
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"UPDATE "containers"
-                    SET display_name = ?2, icon = ?3, local_updated_at = ?4
-                    WHERE id = ?1"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(container_id.to_owned()),
-                next_name
-                    .as_ref()
-                    .map_or(SqlValue::Null, |s| SqlValue::Text(s.clone())),
-                icon.as_ref()
-                    .map_or(SqlValue::Null, |s| SqlValue::Text(s.clone())),
-                SqlValue::Text(now_iso.to_owned()),
-            ],
-        })?;
-        sync_container_search_index(tx, container_id, next_name.as_deref())?;
-        Ok(())
+        update_container_projection_row(
+            tx,
+            container_id,
+            next_name.as_deref(),
+            icon.as_deref(),
+            now_iso,
+        )
     })?;
     Ok(true)
 }

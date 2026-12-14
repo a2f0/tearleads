@@ -2,7 +2,7 @@
 //! and principal-identity backup table validation matching
 //! `backupSchemaValidation.ts` and `principalBackupValidation.ts`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value as JsonValue;
 use tearleads_client::backup::BackupError;
@@ -162,14 +162,20 @@ fn validate_current_value(val: &JsonValue) -> bool {
         && validate_embedded_projections(val)
 }
 
-fn read_json_col(row: &BTreeMap<String, &BackupSqlValue>, col: &str) -> Option<JsonValue> {
+fn read_json_col(
+    row: &tearleads_core::canonical::StringMap<&BackupSqlValue>,
+    col: &str,
+) -> Option<JsonValue> {
     let BackupSqlValue::String(raw) = row.get(col).copied()? else {
         return None;
     };
     serde_json::from_str(raw).ok()
 }
 
-fn validate_principal_row_json(table_lower: &str, row: &BTreeMap<String, &BackupSqlValue>) -> bool {
+fn validate_principal_row_json(
+    table_lower: &str,
+    row: &tearleads_core::canonical::StringMap<&BackupSqlValue>,
+) -> bool {
     match table_lower {
         "principal_policy_bundles" => {
             let (Some(st), Some(pay), Some(proj), Some(grants), Some(envs), Some(prev)) = (
@@ -267,7 +273,7 @@ fn validate_principal_identity_backup_table(
         return Err(BackupError::Invalid(OBSOLETE_PRINCIPAL_MSG.to_owned()));
     }
     for row in &table.rows {
-        let mut normalized = BTreeMap::new();
+        let mut normalized = tearleads_core::canonical::StringMap::new();
         for col in &table.columns {
             if let Some(val) = row.get(col) {
                 normalized.insert(col.to_ascii_lowercase(), val);

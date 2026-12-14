@@ -57,9 +57,9 @@ fn count_rows<S: StoragePort + ?Sized>(storage: &mut S, table: &str) -> i64 {
             bindings: vec![],
         })
         .unwrap();
-    match res.rows[0].columns["cnt"] {
-        SqlValue::Integer(n) => n,
-        ref other => panic!("expected integer count, got {other:?}"),
+    match res.rows[0].columns.get("cnt").unwrap() {
+        SqlValue::Integer(n) => *n,
+        other => panic!("expected integer count, got {other:?}"),
     }
 }
 

@@ -183,13 +183,13 @@ fn allocate_undo_storage_key<B: BlobStorePort + ?Sized, C: BulkCryptoPort + ?Siz
     now_ms: u64,
     index: usize,
     storage_key: &str,
-    reserved_keys: &BTreeSet<&str>,
+    reserved_keys: &BTreeSet<String>,
 ) -> Result<String, EngineBackupError> {
     for attempt in 0_u32..16 {
         let seed = format!("tearleads-restore-undo:{now_ms}:{index}:{attempt}:{storage_key}");
         let digest = hex_lower(&crypto.sha256(seed.as_bytes()));
         let candidate = format!("tearleads-restore-undo-{digest}");
-        if reserved_keys.contains(candidate.as_str()) {
+        if reserved_keys.contains(&candidate) {
             continue;
         }
         if blob_store.open_byte_source(&candidate)?.is_none() {
@@ -351,11 +351,9 @@ where
         return Err(err);
     }
 
-    let reserved_keys: BTreeSet<&str> = decoded
-        .blobs
-        .iter()
-        .map(|blob| blob.storage_key.as_str())
-        .collect();
+    let reserved_keys: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        decoded.blobs.iter().map(|blob| blob.storage_key.clone()),
+    );
     let mut undo = Vec::with_capacity(decoded.blobs.len());
     let restore_outcome: Result<usize, EngineBackupError> = (|| {
         for (idx, blob) in decoded.blobs.iter().enumerate() {

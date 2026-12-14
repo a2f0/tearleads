@@ -398,14 +398,14 @@ impl WasmSyncRuntime {
             )),
             _ => None,
         };
-        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
-            step.response
+        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|s| {
+            s.response
                 .as_ref()
                 .ok()
                 .map(|r| Zeroizing::new(r.body.clone()))
         });
 
-        let executor_ref = self.executor.as_mut();
+        let mut executor_scratch = self.executor.clone();
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
@@ -417,7 +417,7 @@ impl WasmSyncRuntime {
                 clock,
                 &mut rng,
                 &mut held_scratch,
-                executor_ref,
+                executor_scratch.as_mut(),
                 auth_scratch.as_mut(),
                 input,
                 last_ok_body.as_deref().map(Vec::as_slice),
@@ -462,17 +462,16 @@ impl WasmSyncRuntime {
                 if let Some(scratch) = auth_scratch {
                     scratch.commit_to_runtime(self).apply_to_payload(payload);
                 }
+                if !is_logout && executor_scratch.is_some() {
+                    self.executor = executor_scratch;
+                }
                 if let Some(initial) = input.initial_held {
-                    apply_held_citations_delta(
-                        self.engine.held_citations_mut(),
-                        initial,
-                        held_scratch,
-                    );
+                    let held = self.engine.held_citations_mut();
+                    apply_held_citations_delta(held, initial, held_scratch);
                 }
                 if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
-                    crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
-                        self, payload,
-                    );
+                    use crate::commands_container_delete_purge::on_remote_container_delete_purge_committed;
+                    on_remote_container_delete_purge_committed(self, payload);
                 }
             }
             RemoteStepOutcome::Finished {

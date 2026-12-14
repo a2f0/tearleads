@@ -1,35 +1,77 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{
     TombstoneReason, clear_container_tombstone_if_generation, get_container,
     get_container_tombstone, quarantine_containers_discovery, upsert_container,
 };
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, replace_document_container_links,
-    unlink_document_container, upsert_document,
-};
+use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     delete_container_sync_watermark, get_container_sync_watermark,
     request_document_lane_revalidations, save_container_sync_watermark,
-    settle_document_lane_revalidation, touch_container_sync_watermark_checked_at,
+    touch_container_sync_watermark_checked_at,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
-use super::containers_types::{
-    DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, build_discovered_document_record,
-    build_hydrated_container_record, iso_timestamp_is_strictly_newer,
-};
-use super::containers_wire::{
-    ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerSummaryWire,
-    ContainerTombstoneWire, SyncWatermarkWire,
-};
+use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_record};
+use super::containers_wire::{ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire};
+
+fn validate_parent_lane_entries(
+    expected_parent_id: Option<&str>,
+    items: &[ContainerSummaryWire],
+    tombstones: &[ContainerTombstoneWire],
+) -> Result<(), SyncError> {
+    if expected_parent_id.is_none() {
+        return validate_root_lane_parents(items, tombstones);
+    }
+    for item in items {
+        if item.parent_id.as_deref() != expected_parent_id {
+            return Err(SyncError::Protocol(format!(
+                "container {} parentId {:?} disagrees with requested parent lane {:?}",
+                item.id, item.parent_id, expected_parent_id
+            )));
+        }
+    }
+    for tomb in tombstones {
+        if tomb.parent_id.as_deref() != expected_parent_id {
+            return Err(SyncError::Protocol(format!(
+                "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
+                tomb.container_id, tomb.parent_id, expected_parent_id
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    item: &ContainerSummaryWire,
+) -> Result<bool, RepoError> {
+    let meta_kind = crate::editing::CONTAINER_METADATA_APP_KIND;
+    let meta_doc = get_document(tx, meta_kind, &item.id)?;
+    let has_snapshot = meta_doc
+        .as_ref()
+        .is_some_and(|d| !d.snapshot_end_version.is_empty());
+    if item.metadata_update_count == 0 {
+        return Ok(has_snapshot);
+    }
+    Ok(has_snapshot
+        && get_document_sync_progress(tx, meta_kind, &item.id)?.is_some_and(|prog| {
+            prog.document_id == item.metadata_document_id
+                && prog
+                    .through_update_count
+                    .is_some_and(|c| c >= item.metadata_update_count)
+                && meta_doc.as_ref().is_some_and(|d| {
+                    prog.through_version.as_deref() == Some(d.snapshot_end_version.as_str())
+                })
+        })
+        && list_queued_history_updates(tx, meta_kind, &item.id)?.is_empty())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
@@ -44,27 +86,10 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     outcome: &mut ParentLaneCrawlOutcome,
 ) -> Result<bool, SyncError> {
     let is_root_lane = expected_parent_id.is_none();
-    if is_root_lane {
-        validate_root_lane_parents(items, tombstones)?;
-    } else {
-        for item in items {
-            if item.parent_id.as_deref() != expected_parent_id {
-                return Err(SyncError::Protocol(format!(
-                    "container {} parentId {:?} disagrees with requested parent lane {:?}",
-                    item.id, item.parent_id, expected_parent_id
-                )));
-            }
-        }
-        for tomb in tombstones {
-            if tomb.parent_id.as_deref() != expected_parent_id {
-                return Err(SyncError::Protocol(format!(
-                    "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
-                    tomb.container_id, tomb.parent_id, expected_parent_id
-                )));
-            }
-        }
-    }
+    validate_parent_lane_entries(expected_parent_id, items, tombstones)?;
     let mut page_hydrated = Vec::new();
+    let mut page_child_crawls = Vec::new();
+    let mut page_metadata_syncs = Vec::new();
     let mut page_fenced = Vec::new();
     let mut page_tombstoned = Vec::new();
 
@@ -104,6 +129,13 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 requested_at: now_iso.to_owned(),
             });
             page_hydrated.push(item.id.clone());
+            if item.has_child_containers {
+                page_child_crawls.push(item.id.clone());
+            }
+            if !item.metadata_document_id.is_empty() && !is_container_metadata_caught_up(tx, item)?
+            {
+                page_metadata_syncs.push((item.id.clone(), item.metadata_document_id.clone()));
+            }
         }
         // Record owed document-lane revalidations BEFORE advancing parent watermark
         // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
@@ -128,6 +160,10 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
 
     if applied {
         outcome.hydrated_container_ids.extend(page_hydrated);
+        outcome.child_crawl_container_ids.extend(page_child_crawls);
+        outcome
+            .metadata_sync_container_ids
+            .extend(page_metadata_syncs);
         outcome.fenced_container_ids.extend(page_fenced);
         outcome.tombstoned_container_ids.extend(page_tombstoned);
     }
@@ -370,127 +406,4 @@ fn apply_container_fence_transition<S: StoragePort + ?Sized>(
             Ok(true)
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    lane_key: &ContainerSyncLane,
-    app_kind: &str,
-    items: &[ContainerDocumentSummaryWire],
-    tombstones: &[ContainerDocumentTombstoneWire],
-    next_watermark: Option<&SyncWatermarkWire>,
-    settle_revision: Option<&str>,
-    now_iso: &str,
-    outcome: &mut DocumentLaneCrawlOutcome,
-) -> Result<bool, SyncError> {
-    for item in items {
-        if !item.linked_container_ids.iter().any(|c| c == container_id) {
-            return Err(SyncError::Protocol(format!(
-                "document {} on container lane {container_id} omitted {container_id} from linkedContainerIds",
-                item.id
-            )));
-        }
-    }
-    for tomb in tombstones {
-        if tomb.container_id != container_id {
-            return Err(SyncError::Protocol(format!(
-                "document tombstone {} containerId {} disagrees with requested document lane {container_id}",
-                tomb.document_id, tomb.container_id
-            )));
-        }
-    }
-    let mut page_discovered = Vec::new();
-    let mut page_unlinked = Vec::new();
-    let mut settled = false;
-    let item_updated_at_by_id: BTreeMap<&str, &str> = items
-        .iter()
-        .map(|item| (item.id.as_str(), item.updated_at.as_str()))
-        .collect();
-
-    let applied = run_in_savepoint(storage, "apply_doc_lane", |tx| {
-        if get_container_tombstone(tx, container_id)?.is_some_and(|t| !t.cleared) {
-            return Ok(false);
-        }
-        for item in items {
-            if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
-                continue;
-            }
-            let existing = find_document_by_server_id(tx, app_kind, &item.id)?;
-            let (record, update_links) = if let Some(mut doc) = existing {
-                let is_fresh = item.current_access_epoch >= doc.access_epoch;
-                if is_fresh {
-                    doc.access_epoch = item.current_access_epoch;
-                    doc.access_state_hash = Some(item.current_access_state_hash.clone());
-                    doc.effective_access_level
-                        .clone_from(&item.effective_access_level);
-                }
-                now_iso.clone_into(&mut doc.updated_at);
-                (doc, is_fresh)
-            } else {
-                if get_document(tx, app_kind, &item.id)?.is_some() {
-                    // Skip colliding local_id without overwriting the existing
-                    // local row or blocking remaining valid items on the page.
-                    continue;
-                }
-                let doc =
-                    build_discovered_document_record(app_kind, item.id.clone(), item, now_iso);
-                (doc, true)
-            };
-            let _ = upsert_document(tx, &record)?;
-            if update_links {
-                let link_refs: Vec<&str> = item
-                    .linked_container_ids
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-                page_discovered.push(item.id.clone());
-            }
-        }
-
-        // Commit-ordered unlink tombstones on the requested lane keep live items
-        // on earlier or equal normalized UTC instants (`documentDiscoveryInputs.ts`).
-        for tomb in tombstones {
-            if item_updated_at_by_id
-                .get(tomb.document_id.as_str())
-                .is_some_and(|&item_ts| !iso_timestamp_is_strictly_newer(&tomb.updated_at, item_ts))
-            {
-                continue;
-            }
-            if find_document_by_server_id(tx, app_kind, &tomb.document_id)?.is_some() {
-                unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
-                page_unlinked.push(tomb.document_id.clone());
-            }
-        }
-
-        if let Some(wm) = next_watermark {
-            let _ = save_container_sync_watermark(
-                tx,
-                lane_key,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: wm.updated_at.clone(),
-                    watermark_id: wm.id.clone(),
-                    updated_at: now_iso.to_owned(),
-                },
-                Some(now_iso),
-            )?;
-        } else {
-            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
-        }
-        if let Some(rev) = settle_revision {
-            settled = settle_document_lane_revalidation(tx, container_id, rev)?;
-        }
-        Ok(true)
-    })?;
-
-    if applied {
-        outcome.discovered_document_ids.extend(page_discovered);
-        outcome.unlinked_document_ids.extend(page_unlinked);
-        if settle_revision.is_some() {
-            outcome.revalidation_settled = settled;
-        }
-    }
-    Ok(applied)
 }

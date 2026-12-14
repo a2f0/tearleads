@@ -5,14 +5,14 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::cited_paths::build_authorization_json_for_dependencies;
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
+use super::document_pull::document_authorization_key;
 use super::document_sync_types::DocumentSyncUpdateWire;
 use super::executor_authz::build_document_write_authorizations_for_updates;
 
@@ -202,10 +202,13 @@ fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
         &doc_proj,
         &[],
         &[forged],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap();
-    let mut evidence = map[&(doc_mh, target_hash)].clone();
+    let mut evidence = map
+        .get(&document_authorization_key(&doc_mh, &target_hash))
+        .unwrap()
+        .clone();
     let floor_err = build_authorization_json_for_dependencies(
         &evidence,
         &[root_mh.as_str(), fam_v1_mh.as_str(), health_mh.as_str()],
@@ -276,7 +279,7 @@ fn second_update_sharing_key_with_tampered_targets_is_refused() {
         &doc_proj,
         &[],
         &[first, second_tampered],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap_err();
     assert!(
@@ -328,10 +331,12 @@ fn header_citing_unverified_stray_history_bundle_is_refused_as_missing_dependenc
         &doc_proj,
         &[],
         &[forged_update],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap();
-    let evidence = &map[&(doc_mh, target_hash)];
+    let evidence = map
+        .get(&document_authorization_key(&doc_mh, &target_hash))
+        .unwrap();
     for stray_mh in [&fam_forged_doc_hist_mh, &fam_forged_kek_hist_mh] {
         let err = build_authorization_json_for_dependencies(
             evidence,

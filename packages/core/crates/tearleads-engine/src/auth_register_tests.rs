@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
@@ -16,6 +14,7 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -265,7 +264,7 @@ fn assert_containers_and_loro_seed<'a>(
     )
     .unwrap();
     let roster_epoch_id = roster_req["container"]["keyEpoch"]["id"].as_str().unwrap();
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert(roster_epoch_id.to_owned(), roster_kek);
     let roster_doc = &body["initialRosterProfileDocument"];
     let roster_doc_id = roster_doc["contentKeyBundle"]["signedBundle"]["documentId"]

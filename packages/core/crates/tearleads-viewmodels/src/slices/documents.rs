@@ -1,8 +1,6 @@
 //! Pure `SliceId::DocumentSession` store state machines
 //! (`attributionReadMachine.ts`, `contactAddressCreationState.ts`).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 /// State for `attributionReadMachine.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttributionReadState {
@@ -246,19 +244,16 @@ fn build_edit_patch(
     existing_patch: Option<&[(String, String)]>,
     next_fields: &[(String, String)],
 ) -> FieldEntries {
-    let prev_map: BTreeMap<&str, &str> = current_fields
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    let patch_keys: BTreeSet<&str> = existing_patch
-        .into_iter()
-        .flatten()
-        .map(|(k, _)| k.as_str())
-        .collect();
     next_fields
         .iter()
         .filter(|(k, v)| {
-            prev_map.get(k.as_str()).copied() != Some(v.as_str()) || patch_keys.contains(k.as_str())
+            let prev_val = current_fields
+                .iter()
+                .rev()
+                .find(|(ck, _)| ck == k)
+                .map(|(_, cv)| cv.as_str());
+            let in_patch = existing_patch.is_some_and(|patch| patch.iter().any(|(pk, _)| pk == k));
+            prev_val != Some(v.as_str()) || in_patch
         })
         .cloned()
         .collect()

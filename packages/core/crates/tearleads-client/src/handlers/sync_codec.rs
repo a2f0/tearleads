@@ -1,7 +1,5 @@
 //! Protobuf codec helpers for `tearleads.client.v1.ClientSyncService`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use tearleads_proto::client::v1::{
     CatchUpEventKind, CatchUpStateProto, CatchUpStatus, ContainerPendingGeneration,
     CoordinatorLaneCandidate, OrgSyncPauseEntry, OrgSyncPauseEntryStatus, OrgSyncPauseMapEventKind,
@@ -145,11 +143,11 @@ fn decode_catch_up_state(proto: Option<CatchUpStateProto>) -> Result<CatchUpStat
         wait_id: raw.wait_id,
         acknowledgements: raw.acknowledgements,
         listed_since_container_ids: raw.listed_since_container_ids.into_iter().collect(),
-        pending_generations: raw
-            .pending_generations
-            .into_iter()
-            .map(|entry| (entry.container_id, entry.generation))
-            .collect(),
+        pending_generations: tearleads_core::canonical::StringMap::from_pairs(
+            raw.pending_generations
+                .into_iter()
+                .map(|entry| (entry.container_id, entry.generation)),
+        ),
     };
     match status {
         CatchUpStatus::Idle => Ok(CatchUpState::Idle),
@@ -180,6 +178,7 @@ fn encode_pending(status: CatchUpStatus, pending: CatchUpPending) -> CatchUpStat
         pending_generations: pending
             .listings
             .pending_generations
+            .into_sorted_vec()
             .into_iter()
             .map(|(container_id, generation)| ContainerPendingGeneration {
                 container_id,
@@ -207,6 +206,7 @@ fn encode_catch_up_state(state: CatchUpState) -> CatchUpStateProto {
             listed_since_container_ids: listings.listed_since_container_ids.into_iter().collect(),
             pending_generations: listings
                 .pending_generations
+                .into_sorted_vec()
                 .into_iter()
                 .map(|(container_id, generation)| ContainerPendingGeneration {
                     container_id,
@@ -242,11 +242,12 @@ pub(super) fn handle_transition_catch_up(
             wait_id: request.event_wait_id,
             acknowledgements: request.event_acknowledgements,
             container_ids: request.event_container_ids,
-            pending_generations: request
-                .event_pending_generations
-                .into_iter()
-                .map(|entry| (entry.container_id, entry.generation))
-                .collect(),
+            pending_generations: tearleads_core::canonical::StringMap::from_pairs(
+                request
+                    .event_pending_generations
+                    .into_iter()
+                    .map(|entry| (entry.container_id, entry.generation)),
+            ),
         },
         Ok(CatchUpEventKind::PendingDiscovery) => CatchUpEvent::PendingDiscovery {
             container_id: request.event_container_id,
@@ -269,7 +270,7 @@ pub(super) fn handle_transition_catch_up(
 pub(super) fn handle_transition_org_sync_pause_map(
     request: TransitionOrgSyncPauseMapRequest,
 ) -> Result<TransitionOrgSyncPauseMapResponse, ClientError> {
-    let mut current: OrganizationSyncPauseMap = BTreeMap::new();
+    let mut current = OrganizationSyncPauseMap::new();
     for entry in request.entries {
         let value = match OrgSyncPauseEntryStatus::try_from(entry.status) {
             Ok(OrgSyncPauseEntryStatus::Paused) => OrganizationSyncPauseEntry::Paused,
@@ -284,15 +285,13 @@ pub(super) fn handle_transition_org_sync_pause_map(
     }
     let event = match OrgSyncPauseMapEventKind::try_from(request.event_kind) {
         Ok(OrgSyncPauseMapEventKind::Loaded) => OrganizationSyncPauseEvent::Loaded {
-            paused: request
-                .paused_organization_ids
-                .into_iter()
-                .collect::<BTreeSet<_>>(),
-            resume_resets: request
-                .resume_nonces
-                .into_iter()
-                .map(|item| (item.organization_id, item.nonce))
-                .collect(),
+            paused: tearleads_core::canonical::collect_btree_set(request.paused_organization_ids),
+            resume_resets: tearleads_core::canonical::collect_btree_map(
+                request
+                    .resume_nonces
+                    .into_iter()
+                    .map(|item| (item.organization_id, item.nonce)),
+            ),
         },
         Ok(OrgSyncPauseMapEventKind::Replaced) => OrganizationSyncPauseEvent::Replaced {
             paused: request.paused_organization_ids,
@@ -303,11 +302,12 @@ pub(super) fn handle_transition_org_sync_pause_map(
                 .collect(),
         },
         Ok(OrgSyncPauseMapEventKind::Cleared) => OrganizationSyncPauseEvent::Cleared {
-            expected_resets: request
-                .resume_nonces
-                .into_iter()
-                .map(|item| (item.organization_id, item.nonce))
-                .collect(),
+            expected_resets: tearleads_core::canonical::collect_btree_map(
+                request
+                    .resume_nonces
+                    .into_iter()
+                    .map(|item| (item.organization_id, item.nonce)),
+            ),
         },
         Ok(OrgSyncPauseMapEventKind::Unspecified) | Err(_) => {
             return Err(invalid("invalid org sync pause map event kind"));
@@ -315,6 +315,7 @@ pub(super) fn handle_transition_org_sync_pause_map(
     };
     let next = transition_org_sync_pause_map(&current, &event);
     let entries = next
+        .into_sorted_vec()
         .into_iter()
         .map(|(organization_id, entry)| match entry {
             OrganizationSyncPauseEntry::Paused => OrgSyncPauseEntry {

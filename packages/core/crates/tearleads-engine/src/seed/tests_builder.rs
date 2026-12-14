@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document, upsert_document};
 use tearleads_client::repos::history::get_history_checkpoint;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{
@@ -273,7 +272,8 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
         assert_ne!(built.updates.len(), 0);
         assert!(founding_seed_matches(&built.doc, &doc_spec, &tag, &[]));
         if *kind == "contact" {
-            let patch = BTreeMap::from([("unexpectedExtra".to_owned(), Some("tamper".to_owned()))]);
+            let patch =
+                StringMap::from([("unexpectedExtra".to_owned(), Some("tamper".to_owned()))]);
             write_structured_fields(&built.doc, &patch).unwrap();
             assert!(!founding_seed_matches(&built.doc, &doc_spec, &tag, &[]));
         }

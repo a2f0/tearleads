@@ -9,8 +9,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -54,7 +52,7 @@ impl TestActor {
         let (kem_pk, kem_sk) = ml_kem1024_keygen(&[seed.wrapping_add(1); 64]).unwrap();
         let signer_fp = hex_lower(&sha256_bytes(&pk));
         let kem_fp = hex_lower(&sha256_bytes(&kem_pk));
-        let mut user_sks = BTreeMap::new();
+        let mut user_sks = tearleads_core::canonical::StringMap::new();
         user_sks.insert(kem_fp.clone(), Zeroizing::new(kem_sk));
         Self {
             author: ContainerMutationAuthor {
@@ -73,7 +71,7 @@ impl TestActor {
             },
             caller_keys: CallerUnwrapKeys {
                 user_secret_keys_by_fingerprint: user_sks,
-                group_secret_keys_by_epoch_id: BTreeMap::new(),
+                group_secret_keys_by_epoch_id: tearleads_core::canonical::StringMap::new(),
             },
             signer_fp,
         }

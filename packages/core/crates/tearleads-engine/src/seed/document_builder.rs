@@ -2,8 +2,6 @@
 //! idempotent local SQLite/blob persistence, collaborative member edit helpers,
 //! and signed online `POST /documents` create-plan assembly.
 
-use std::collections::BTreeMap;
-
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::projectors::{ProjectedDocumentState, project_document_state};
@@ -134,10 +132,11 @@ pub fn build_seeded_loro_document(
     if let Some(ref fields) = input.document.fields
         && !fields.is_empty()
     {
-        let patch: BTreeMap<String, Option<String>> = fields
-            .iter()
-            .map(|(k, v)| (k.to_owned(), Some(v.to_owned())))
-            .collect();
+        let patch = tearleads_core::canonical::StringMap::from_pairs(
+            fields
+                .iter()
+                .map(|(k, v)| (k.to_owned(), Some(v.to_owned()))),
+        );
         write_structured_fields(&doc, &patch)?;
     }
 

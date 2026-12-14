@@ -9,6 +9,7 @@ use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
 };
 use tearleads_client::repos::history::get_history_checkpoint;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -247,8 +248,8 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
 ) -> Result<SeedContinuityOnlineReport, SeedError> {
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let empty_groups = BTreeMap::new();
+    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
+    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[alice]);
     seed_continuity_online(
         db,
@@ -268,7 +269,7 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
             existing_grants: Vec::new(),
         },
         NoRoster::None,

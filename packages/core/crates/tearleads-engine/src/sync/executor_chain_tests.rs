@@ -4,13 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{
@@ -27,12 +25,14 @@ use crate::materializer::DocumentMaterializationInput;
 use crate::test_support::TestRng;
 
 use super::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
-use super::device_chain::SyncedUserDeviceChain;
-use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
+use super::device_chain::{EpochSecretMap, SyncedUserDeviceChain};
+use super::document_pull::{
+    ApplyPulledPageInput, document_authorization_key, judge_and_apply_pulled_document_page,
+};
 use super::document_sync_types::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire, WriterKeyIdentity,
 };
-use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
+use super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyMap};
 use super::document_write::{WriteHeaderSignInput, sign_write_header};
 use super::executor::DefaultSyncLaneExecutor;
 use super::hex_lower;
@@ -281,9 +281,9 @@ fn make_single_update_page(update: DocumentSyncUpdateWire) -> DocumentSyncRespon
     }
 }
 
-fn make_doc_auths() -> BTreeMap<(String, String), DocumentWriteAuthorizationEvidence> {
-    BTreeMap::from([(
-        ("3".repeat(64), "5".repeat(64)),
+fn make_doc_auths() -> StringMap<DocumentWriteAuthorizationEvidence> {
+    StringMap::from([(
+        document_authorization_key(&"3".repeat(64), &"5".repeat(64)),
         DocumentWriteAuthorizationEvidence::single_direct_container(
             "doc-chain",
             "org-1",
@@ -301,11 +301,11 @@ fn run_single_update_pull(
     storage: &mut NativeSqliteConnection,
     update: DocumentSyncUpdateWire,
     dek: &[u8; 32],
-    keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    auths: &BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+    keys: &WriterKeyMap,
+    auths: &StringMap<DocumentWriteAuthorizationEvidence>,
 ) -> Result<super::document_sync_types::AppliedPullPageOutcome, super::SyncError> {
     let recovered_deks = RecoveredDocumentDeks {
-        by_epoch: BTreeMap::from([(1_u32, Zeroizing::new(*dek))]),
+        by_epoch: EpochSecretMap::from([(1_u32, Zeroizing::new(*dek))]),
     };
     let mat_input = DocumentMaterializationInput {
         local_id: "loc-chain",

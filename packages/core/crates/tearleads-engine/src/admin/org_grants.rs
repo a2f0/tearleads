@@ -178,8 +178,8 @@ where
         validate_path_segment(pin.organization_id, "organizationId")?;
         validate_path_segment(pin.principal_id, "principalId")?;
         if !crate::sync::is_sha256_hex(pin.policy_state_hash) {
-            return Err(SyncError::Protocol(
-                "retirement pin policy_state_hash must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "retirement pin policy_state_hash must be 64-hex",
             ));
         }
     }

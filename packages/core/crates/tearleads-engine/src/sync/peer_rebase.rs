@@ -2,15 +2,10 @@
 //! `packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts` and
 //! `peerRefusalRecovery.ts`).
 
-use std::collections::BTreeMap;
-
 use loro::{ID, LoroDoc, PeerID, VersionVector};
 use zeroize::Zeroizing;
 
-use crate::crdt::{
-    decode_version_vector, encode_encoded_version_vector, encode_version_vector_counters,
-    export_updates_since,
-};
+use crate::crdt::{decode_version_vector, encode_encoded_version_vector, export_updates_since};
 
 use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
@@ -112,19 +107,19 @@ pub fn plan_peer_refusal_recovery(
     let committed_map = vv_to_map(&decode_version_vector(committed_version)?);
     let known_committed = compute_known_committed(&live_vv, &committed_map, &unsent_start);
 
-    let mut refused_map = BTreeMap::new();
+    let mut refused_map: PeerCounterList = Vec::new();
     for f in refusal_frontiers {
         let peer: PeerID = f
             .peer_id
             .parse()
             .map_err(|_| SyncError::Protocol(format!("invalid peer id: {}", f.peer_id)))?;
-        let _ = refused_map.insert(peer, f.committed_end_counter);
+        vv_set(&mut refused_map, peer, f.committed_end_counter);
     }
 
-    let mut regressed = BTreeMap::new();
-    for (&peer, &frontier) in &refused_map {
-        if frontier < known_committed.get(&peer).copied().unwrap_or(0) {
-            let _ = regressed.insert(peer, frontier);
+    let mut regressed: PeerCounterList = Vec::new();
+    for &(peer, frontier) in &refused_map {
+        if frontier < vv_get(&known_committed, peer) {
+            vv_set(&mut regressed, peer, frontier);
         }
     }
     if !regressed.is_empty() {
@@ -137,29 +132,27 @@ pub fn plan_peer_refusal_recovery(
         );
     }
 
-    if live_vv.get(&new_peer).copied().unwrap_or(0) > 0 {
-        return Err(SyncError::Protocol(
-            "peer rebase target already writes this document".to_owned(),
+    if vv_get(&live_vv, new_peer) > 0 {
+        return Err(SyncError::protocol(
+            "peer rebase target already writes this document",
         ));
     }
 
     let mut kept = live_vv.clone();
-    for (&peer, &frontier) in &refused_map {
-        if let Some(&end) = live_vv.get(&peer)
+    for &(peer, frontier) in &refused_map {
+        if let Some(end) = vv_find(&live_vv, peer)
             && frontier < end
         {
-            let _ = kept.insert(peer, frontier);
+            vv_set(&mut kept, peer, frontier);
         }
     }
     close_causal_cut(live, &live_vv, &mut kept)?;
 
-    for (&peer, &end) in &live_vv {
-        let committed = refused_map
-            .get(&peer)
-            .copied()
-            .unwrap_or_else(|| known_committed.get(&peer).copied().unwrap_or(0))
+    for &(peer, end) in &live_vv {
+        let committed = vv_find(&refused_map, peer)
+            .unwrap_or_else(|| vv_get(&known_committed, peer))
             .min(end);
-        let kept_ctr = kept.get(&peer).copied().unwrap_or(0);
+        let kept_ctr = vv_get(&kept, peer);
         if kept_ctr < committed {
             return Err(SyncError::Protocol(format!(
                 "peer rebase would cut committed ops on peer {peer} ({kept_ctr} < {committed})"
@@ -167,10 +160,7 @@ pub fn plan_peer_refusal_recovery(
         }
     }
 
-    if live_vv
-        .iter()
-        .all(|(p, &end)| kept.get(p).copied().unwrap_or(0) == end)
-    {
+    if live_vv.iter().all(|&(p, end)| vv_get(&kept, p) == end) {
         return Ok(PeerRefusalRecovery::NothingToCut);
     }
 
@@ -189,76 +179,94 @@ pub fn plan_peer_refusal_recovery(
     fork.commit();
 
     if fork.get_deep_value() != live.get_deep_value() {
-        return Err(SyncError::Protocol(
-            "peer rebase produced a document whose content differs from live".to_owned(),
+        return Err(SyncError::protocol(
+            "peer rebase produced a document whose content differs from live",
         ));
     }
 
-    let mut unsent_base = BTreeMap::new();
-    for (&peer, &kept_ctr) in &kept {
-        let base = kept_ctr.min(unsent_start.get(&peer).copied().unwrap_or(0));
+    let mut unsent_base: PeerCounterList = Vec::new();
+    for &(peer, kept_ctr) in &kept {
+        let base = kept_ctr.min(vv_get(&unsent_start, peer));
         if base > 0 {
-            let _ = unsent_base.insert(peer, base);
+            vv_set(&mut unsent_base, peer, base);
         }
     }
-    let base_b64 = encode_map_vv(&unsent_base)?;
+    let base_b64 = encode_map_vv(&unsent_base);
     let update_bytes = export_updates_since(&fork, Some(&base_b64))?;
     if update_bytes.is_empty() {
         return Ok(PeerRefusalRecovery::NothingToCut);
     }
     Ok(PeerRefusalRecovery::Rebase {
-        committed_version: encode_map_vv(&known_committed)?,
+        committed_version: encode_map_vv(&known_committed),
         fork,
         update_bytes: Zeroizing::new(update_bytes),
     })
 }
 
+type PeerCounterList = Vec<(PeerID, i32)>;
+
+fn vv_find(list: &[(PeerID, i32)], peer: PeerID) -> Option<i32> {
+    list.iter().find(|&&(p, _)| p == peer).map(|&(_, c)| c)
+}
+
+fn vv_get(list: &[(PeerID, i32)], peer: PeerID) -> i32 {
+    vv_find(list, peer).unwrap_or(0)
+}
+
+fn vv_set(list: &mut PeerCounterList, peer: PeerID, val: i32) {
+    if let Some(slot) = list.iter_mut().find(|(p, _)| *p == peer) {
+        slot.1 = val;
+    } else {
+        list.push((peer, val));
+    }
+}
+
 fn plan_relay_recovery(
     live: &LoroDoc,
     refusal_kind: PeerRefusalKind,
-    mut relay_start: BTreeMap<PeerID, i32>,
-    regressed: &BTreeMap<PeerID, i32>,
-    known_committed: &BTreeMap<PeerID, i32>,
+    mut relay_start: PeerCounterList,
+    regressed: &[(PeerID, i32)],
+    known_committed: &[(PeerID, i32)],
 ) -> Result<PeerRefusalRecovery, SyncError> {
     if refusal_kind == PeerRefusalKind::PeerOwned {
         return Ok(PeerRefusalRecovery::NothingToCut);
     }
     let mut lowered = false;
-    for (&peer, &frontier) in regressed {
-        let cur = relay_start.get(&peer).copied().unwrap_or(0);
+    for &(peer, frontier) in regressed {
+        let cur = vv_get(&relay_start, peer);
         if frontier < cur {
-            let _ = relay_start.insert(peer, frontier);
+            vv_set(&mut relay_start, peer, frontier);
             lowered = true;
         }
     }
     if !lowered {
         return Ok(PeerRefusalRecovery::NothingToRelay);
     }
-    let start_b64 = encode_map_vv(&relay_start)?;
+    let start_b64 = encode_map_vv(&relay_start);
     let update_bytes = export_updates_since(live, Some(&start_b64))?;
     if update_bytes.is_empty() {
         return Ok(PeerRefusalRecovery::NothingToRelay);
     }
     Ok(PeerRefusalRecovery::Relay {
-        committed_version: encode_map_vv(known_committed)?,
+        committed_version: encode_map_vv(known_committed),
         update_bytes: Zeroizing::new(update_bytes),
     })
 }
 
 fn close_causal_cut(
     doc: &LoroDoc,
-    live_vv: &BTreeMap<PeerID, i32>,
-    kept: &mut BTreeMap<PeerID, i32>,
+    live_vv: &[(PeerID, i32)],
+    kept: &mut PeerCounterList,
 ) -> Result<(), SyncError> {
     let mut smallest_lamport: Option<u32> = None;
-    for (&peer, &end) in live_vv {
-        let kept_ctr = kept.get(&peer).copied().unwrap_or(0);
+    for &(peer, end) in live_vv {
+        let kept_ctr = vv_get(kept, peer);
         if kept_ctr >= end {
             continue;
         }
         let change = doc
             .get_change(ID::new(peer, kept_ctr))
-            .ok_or_else(|| SyncError::Protocol("missing Loro change for cut op".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("missing Loro change for cut op"))?;
         let offset = u32::try_from(kept_ctr.saturating_sub(change.id.counter)).unwrap_or(0);
         let lamport = change.lamport.saturating_add(offset);
         smallest_lamport = Some(smallest_lamport.map_or(lamport, |s| s.min(lamport)));
@@ -268,7 +276,7 @@ fn close_causal_cut(
     };
 
     let mut above = Vec::new();
-    for (&peer, &kept_ctr) in kept.iter() {
+    for &(peer, kept_ctr) in kept.iter() {
         let mut ctr = kept_ctr - 1;
         while ctr >= 0 {
             let Some(change) = doc.get_change(ID::new(peer, ctr)) else {
@@ -285,36 +293,36 @@ fn close_causal_cut(
     tearleads_core::canonical::sort_stable_by_key(&mut above, |c| c.lamport);
 
     for change in above {
-        if change.id.counter >= kept.get(&change.id.peer).copied().unwrap_or(0) {
+        if change.id.counter >= vv_get(kept, change.id.peer) {
             continue;
         }
         let tainted = change
             .deps
             .iter()
-            .any(|dep| dep.counter >= kept.get(&dep.peer).copied().unwrap_or(0));
+            .any(|dep| dep.counter >= vv_get(kept, dep.peer));
         if tainted {
-            let _ = kept.insert(change.id.peer, change.id.counter);
+            vv_set(kept, change.id.peer, change.id.counter);
         }
     }
     Ok(())
 }
 
 fn compute_unsent_start(
-    live_vv: &BTreeMap<PeerID, i32>,
+    live_vv: &[(PeerID, i32)],
     pending_bases: &[Option<&str>],
     queued: &[QueuedRangeBounds],
-) -> Result<BTreeMap<PeerID, i32>, SyncError> {
-    let mut start = live_vv.clone();
+) -> Result<PeerCounterList, SyncError> {
+    let mut start = live_vv.to_vec();
     for &encoded in pending_bases {
         let Some(enc) = encoded else {
             continue;
         };
         let base = vv_to_map(&decode_version_vector(Some(enc))?);
-        let peers: Vec<PeerID> = start.keys().copied().collect();
+        let peers: Vec<PeerID> = start.iter().map(|&(p, _)| p).collect();
         for peer in peers {
-            let b = base.get(&peer).copied().unwrap_or(0);
-            let cur = start.get(&peer).copied().unwrap_or(b);
-            let _ = start.insert(peer, cur.min(b));
+            let b = vv_get(&base, peer);
+            let cur = vv_find(&start, peer).unwrap_or(b);
+            vv_set(&mut start, peer, cur.min(b));
         }
     }
     for row in queued {
@@ -325,10 +333,10 @@ fn compute_unsent_start(
             &row.partial_end_version_vector,
         ))?);
         for (peer, end) in row_end {
-            let from = row_start.get(&peer).copied().unwrap_or(0);
+            let from = vv_get(&row_start, peer);
             if end > from {
-                let cur = start.get(&peer).copied().unwrap_or(from);
-                let _ = start.insert(peer, cur.min(from));
+                let cur = vv_find(&start, peer).unwrap_or(from);
+                vv_set(&mut start, peer, cur.min(from));
             }
         }
     }
@@ -336,29 +344,27 @@ fn compute_unsent_start(
 }
 
 fn compute_known_committed(
-    live_vv: &BTreeMap<PeerID, i32>,
-    committed: &BTreeMap<PeerID, i32>,
-    unsent_start: &BTreeMap<PeerID, i32>,
-) -> BTreeMap<PeerID, i32> {
-    let mut out = BTreeMap::new();
-    for (&peer, &end) in live_vv {
-        let c = committed
-            .get(&peer)
-            .copied()
-            .unwrap_or(0)
-            .max(unsent_start.get(&peer).copied().unwrap_or(0));
-        let _ = out.insert(peer, end.min(c));
+    live_vv: &[(PeerID, i32)],
+    committed: &[(PeerID, i32)],
+    unsent_start: &[(PeerID, i32)],
+) -> PeerCounterList {
+    let mut out = Vec::with_capacity(live_vv.len());
+    for &(peer, end) in live_vv {
+        let c = vv_get(committed, peer).max(vv_get(unsent_start, peer));
+        vv_set(&mut out, peer, end.min(c));
     }
     out
 }
 
-fn vv_to_map(vv: &VersionVector) -> BTreeMap<PeerID, i32> {
-    tearleads_core::canonical::collect_btree_map(vv.iter().map(|(&p, &c)| (p, c)))
+fn vv_to_map(vv: &VersionVector) -> PeerCounterList {
+    let mut out: PeerCounterList = vv.iter().map(|(&p, &c)| (p, c)).collect();
+    tearleads_core::canonical::sort_stable_by_key(&mut out, |&(p, _)| p);
+    out
 }
 
-fn map_to_vv(map: &BTreeMap<PeerID, i32>) -> VersionVector {
+fn map_to_vv(map: &[(PeerID, i32)]) -> VersionVector {
     let mut vv = VersionVector::new();
-    for (&p, &c) in map {
+    for &(p, c) in map {
         if c > 0 {
             vv.insert(p, c);
         }
@@ -366,15 +372,6 @@ fn map_to_vv(map: &BTreeMap<PeerID, i32>) -> VersionVector {
     vv
 }
 
-fn encode_map_vv(map: &BTreeMap<PeerID, i32>) -> Result<String, SyncError> {
-    let string_map: BTreeMap<String, i32> = tearleads_core::canonical::collect_btree_map(
-        map.iter()
-            .filter(|&(_, &c)| c > 0)
-            .map(|(&p, &c)| (p.to_string(), c)),
-    );
-    if string_map.is_empty() {
-        Ok(encode_encoded_version_vector(&VersionVector::new()))
-    } else {
-        Ok(encode_version_vector_counters(&string_map)?)
-    }
+fn encode_map_vv(map: &[(PeerID, i32)]) -> String {
+    encode_encoded_version_vector(&map_to_vv(map))
 }

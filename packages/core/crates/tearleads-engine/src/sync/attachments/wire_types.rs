@@ -1,8 +1,6 @@
 //! Wire DTOs and structured refusal classifiers for multipart blob staging,
 //! attachment binding/detach, listing, and download endpoints.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 use super::super::SyncError;
@@ -68,7 +66,7 @@ pub struct MultipartStageStatusWire {
     /// Already uploaded parts.
     pub uploaded_parts: Vec<MultipartUploadedPartWire>,
     /// Pre-issued upload grants returned on initial stage creation.
-    pub initial_part_grants: BTreeMap<u32, MultipartPartUploadGrantWire>,
+    pub initial_part_grants: Vec<MultipartPartUploadGrantWire>,
 }
 
 /// Descriptor for one part in `firstParts` of `POST /blobs/stages/multipart`.

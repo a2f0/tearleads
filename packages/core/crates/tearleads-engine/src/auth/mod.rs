@@ -29,10 +29,14 @@ mod device_state_author;
 mod device_state_envelopes;
 /// User registration and personal organization bootstrap (`POST /auth/register`).
 pub mod register;
+mod register_bundle;
 mod register_containers;
 mod register_documents;
+mod register_org_create;
 mod register_persist;
 mod register_policies;
+mod register_priming;
+pub use register_priming::PrimedBootstrapProjections;
 mod register_types;
 /// Active session listing and revocation (`GET /auth/sessions`, `DELETE /auth/sessions/{id}`).
 pub mod sessions;
@@ -121,7 +125,7 @@ pub(crate) fn hkdf_32(
     let arr: [u8; 32] = raw
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("HKDF-SHA256 did not return 32 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("HKDF-SHA256 did not return 32 bytes"))?;
     Ok(Zeroizing::new(arr))
 }
 
@@ -136,8 +140,8 @@ pub(crate) fn is_lower_hex_of_len(value: &str, len: usize) -> bool {
 /// Decodes a lowercase hexadecimal string of even length into bytes.
 pub(crate) fn decode_lower_hex(hex: &str) -> Result<Vec<u8>, SyncError> {
     if !hex.len().is_multiple_of(2) {
-        return Err(SyncError::Crypto(
-            "expected even-length lowercase hex string".to_owned(),
+        return Err(SyncError::crypto(
+            "expected even-length lowercase hex string",
         ));
     }
     let bytes = hex.as_bytes();
@@ -154,7 +158,7 @@ fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(SyncError::Crypto("invalid lowercase hex digit".to_owned())),
+        _ => Err(SyncError::crypto("invalid lowercase hex digit")),
     }
 }
 
@@ -220,8 +224,8 @@ pub fn derive_organization_system_slot(
     organization_id: &str,
 ) -> Result<String, SyncError> {
     if namespace.is_empty() || organization_id.is_empty() {
-        return Err(SyncError::Protocol(
-            "organization system slot requires non-empty namespace and organizationId".to_owned(),
+        return Err(SyncError::protocol(
+            "organization system slot requires non-empty namespace and organizationId",
         ));
     }
     let label = CanonicalJson::Object(canonical_obj(vec![

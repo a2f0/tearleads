@@ -58,7 +58,7 @@ impl OrderedFields {
     /// Converts to a `BTreeMap<String, String>`.
     #[must_use]
     pub fn to_btree_map(&self) -> std::collections::BTreeMap<String, String> {
-        self.0.iter().cloned().collect()
+        tearleads_core::canonical::collect_btree_map(self.0.iter().cloned())
     }
 
     /// Converts into an [`OrderedJson::Object`].

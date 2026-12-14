@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::blobs::PureRustBulkCrypto;
@@ -52,9 +51,9 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -63,7 +62,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(6_000);
 
@@ -182,7 +181,7 @@ fn verify_healed_epoch2_bundle(
         true,
     )
     .unwrap();
-    let mut v2_keks = BTreeMap::new();
+    let mut v2_keks = StringMap::new();
     v2_keks.insert(
         root_v2.container_key_epoch_id.clone(),
         root_v2.container_kek.clone(),
@@ -236,7 +235,7 @@ fn verify_dek_log_fallback_epoch3(
     root_v2: &crate::sync::mutations::ContainerRotationPlan,
     healed2: &crate::sync::document_stale_heal::ResolvedStaleHealMaterial,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     let doc_id = &doc_plan.document_id;
@@ -335,7 +334,7 @@ fn assert_corrupt_inline_keyring_fails_hard(
     root_v3: &crate::sync::mutations::ContainerRotationPlan,
     healed2: &crate::sync::document_stale_heal::ResolvedStaleHealMaterial,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     // Flip 1 byte of the validly-sized sealedKeyring ciphertext, re-hash, and re-sign with
@@ -390,7 +389,7 @@ fn verify_409_push_heal_recovery(
     stale_doc_proj: Value,
     v2_target_hash: &str,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
     let loro = create_document_with_peer_id(101).unwrap();

@@ -1,23 +1,23 @@
 //! Document link-set mutations (`POST /documents/{id}/link` and
 //! `POST /documents/{id}/unlink`) over verified container/document projections.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::document_link_set_bundle::{LinkSetBundleSpec, build_link_set_content_key_bundle};
+use super::document_link_set_bundle::{
+    LinkSetBundleSpec, ParsedDocLinkState, build_link_set_content_key_bundle,
+    build_updated_doc_projection, parse_doc_link_state,
+};
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
     authorizing_path_refs_for_link_set, container_path_refs, persist_link_set_local_ack,
     prepare_blob_rewraps, target_wrap_from_container_projection,
 };
-use super::document_stale_heal_seal::{extract_doc_org_id, repair_and_refresh_document_projection};
+use super::document_stale_heal_seal::repair_and_refresh_document_projection;
 use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, collect_document_container_keks, req_field,
-    resolve_verified_wrap_targets,
+    VerifiedDocWrapTarget, collect_document_container_keks, resolve_verified_wrap_targets,
 };
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
@@ -56,65 +56,6 @@ pub struct DocumentLinkSetOutcome {
     pub content_key_epoch: u32,
     /// Whether an HTTP mutation was submitted (`false` if already idempotently satisfied).
     pub mutated: bool,
-}
-
-struct ParsedDocLinkState<'a> {
-    doc_state: &'a Value,
-    prev_manifest_hash: &'a str,
-    prev_epoch_u64: u64,
-    org_id: String,
-    current_linked: Vec<String>,
-    bundle: &'a Value,
-    current_ck_epoch: u32,
-    current_commitment: &'a str,
-}
-
-fn parse_doc_link_state(doc_proj: &Value) -> Result<ParsedDocLinkState<'_>, SyncError> {
-    let doc_manifest = doc_proj
-        .get("documentManifest")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing documentManifest".to_owned()))?;
-    let doc_state = doc_manifest
-        .get("state")
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
-    let prev_manifest_hash = req_field(doc_manifest, "manifestHash", "documentManifest")?;
-    let prev_epoch_u64 = doc_state
-        .get("epoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Protocol("documentManifest missing positive epoch".to_owned()))?;
-    let org_id = extract_doc_org_id(doc_proj)?;
-    let current_linked: Vec<String> = doc_state
-        .get("linkedContainerIds")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let bundle = doc_proj
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
-    let current_ck_epoch = u32::try_from(
-        bundle
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::Protocol("contentKeyBundle missing epoch".to_owned()))?,
-    )
-    .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
-    let current_commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    Ok(ParsedDocLinkState {
-        doc_state,
-        prev_manifest_hash,
-        prev_epoch_u64,
-        org_id,
-        current_linked,
-        bundle,
-        current_ck_epoch,
-        current_commitment,
-    })
 }
 
 fn check_idempotent_link_set<S: StoragePort + ?Sized>(
@@ -180,6 +121,7 @@ struct PreparedLinkSetSubmission {
     next_linked_ids: Vec<String>,
     next_manifest_hash: String,
     final_ck_epoch: u32,
+    primed_projection: Value,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -195,12 +137,12 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
     blob_rewraps: &[Value],
     next_linked_ids: &[String],
     now_iso: &str,
-) -> Result<(Value, Value, String), SyncError> {
+) -> Result<(Value, Value, String, Value), SyncError> {
     let event_type = match op {
         DocumentLinkSetOp::Link => "document.link",
         DocumentLinkSetOp::Unlink => "document.unlink",
     };
-    let mut dep_hashes: BTreeSet<String> = auth_hashes.iter().cloned().collect();
+    let mut dep_hashes = tearleads_core::canonical::collect_btree_set(auth_hashes.iter().cloned());
     for r in target_path_refs {
         if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
             dep_hashes.insert(mh.to_owned());
@@ -238,14 +180,29 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
         "eventHash": signed.event_hash,
         "linkedContainerIds": next_linked_ids,
     });
-    let next_manifest_hash =
-        derive_document_link_set_manifest_from_state(&next_manifest_state)?.manifest_hash;
-    Ok((body, signed.event, next_manifest_hash))
+    let derived = derive_document_link_set_manifest_from_state(&next_manifest_state)?;
+    let next_manifest_bundle = json!({
+        "event": {
+            "body": body,
+            "event": signed.event,
+            "eventHash": signed.event_hash,
+        },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    Ok((
+        body,
+        signed.event,
+        derived.manifest_hash,
+        next_manifest_bundle,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_link_set_submission<H, K, C, R>(
+fn prepare_link_set_submission<S, H, K, C, R>(
     exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -255,9 +212,11 @@ fn prepare_link_set_submission<H, K, C, R>(
     doc_proj: &Value,
     target_proj: &Value,
     parsed: &ParsedDocLinkState<'_>,
+    force_list_attachments: bool,
     now_iso: &str,
 ) -> Result<PreparedLinkSetSubmission, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -265,9 +224,9 @@ where
 {
     let target_wrap = target_wrap_from_container_projection(target_proj)?;
     let target_path_refs = container_path_refs(target_proj)?;
-    let kek_targets = doc_proj.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
-    })?;
+    let kek_targets = doc_proj
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
     let mut next_targets: Vec<VerifiedDocWrapTarget> =
         resolve_verified_wrap_targets(doc_proj, parsed.doc_state, kek_targets)?;
     match op {
@@ -293,11 +252,18 @@ where
     ) {
         collected_keks.extend(target_keks);
     }
-    let blob_rewraps =
-        prepare_blob_rewraps(client, rng, document_id, &next_targets, &collected_keks)?;
+    let blob_rewraps = prepare_blob_rewraps(
+        storage,
+        client,
+        rng,
+        document_id,
+        &next_targets,
+        &collected_keks,
+        force_list_attachments,
+    )?;
     let (auth_path_refs, auth_hashes) =
         authorizing_path_refs_for_link_set(doc_proj, op, target_container_id)?;
-    let (body, signed_event, next_manifest_hash) = sign_link_set_event(
+    let (body, signed_event, next_manifest_hash, next_manifest_bundle) = sign_link_set_event(
         exec,
         rng,
         document_id,
@@ -330,6 +296,17 @@ where
             now_iso,
         },
     )?;
+    let primed_projection = build_updated_doc_projection(
+        document_id,
+        target_container_id,
+        op,
+        doc_proj,
+        target_proj,
+        &next_manifest_bundle,
+        &next_manifest_hash,
+        &next_targets,
+        &request_bundle,
+    );
     let req_body = json!({
         "authorizingContainerPathRefs": auth_path_refs,
         "body": body,
@@ -343,6 +320,53 @@ where
         next_linked_ids,
         next_manifest_hash,
         final_ck_epoch,
+        primed_projection,
+    })
+}
+
+fn load_target_container_projection<S, H, K>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    target_container_id: &str,
+    use_cache: bool,
+    now_iso: &str,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    if use_cache && let Some(cached) = exec.get_verified_container_projection(target_container_id) {
+        return Ok(cached.clone());
+    }
+    fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)
+}
+
+fn commit_link_set_success<S: StoragePort + ?Sized>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    document_id: &str,
+    sub: PreparedLinkSetSubmission,
+    now_iso: &str,
+) -> Result<DocumentLinkSetOutcome, SyncError> {
+    persist_link_set_local_ack(
+        storage,
+        "documents",
+        document_id,
+        &sub.next_linked_ids,
+        &sub.next_manifest_hash,
+        sub.final_ck_epoch,
+        now_iso,
+    )?;
+    exec.prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
+    Ok(DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: sub.next_linked_ids,
+        manifest_hash: sub.next_manifest_hash,
+        content_key_epoch: sub.final_ck_epoch,
+        mutated: true,
     })
 }
 
@@ -381,17 +405,22 @@ where
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
-        let doc_proj_raw = fetch_and_verify_document_projection(
-            exec,
-            storage,
-            client,
-            held,
-            document_id,
-            now_iso,
-        )?;
+        let doc_proj_raw = if attempt == 1
+            && let Some(cached) = exec.get_verified_doc_projection(document_id)
+        {
+            cached.clone()
+        } else {
+            fetch_and_verify_document_projection(exec, storage, client, held, document_id, now_iso)?
+        };
         let mut repaired = Vec::new();
+        let doc_org_id = doc_proj_raw
+            .get("organizationId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let doc_proj = {
-            let (ctx, known_keks) = exec.split_mutation_context_mut(now_iso);
+            let author = exec.author_for_organization(&doc_org_id);
+            let (ctx, known_keks) = exec.split_mutation_context_with_author_mut(&author, now_iso);
             repair_and_refresh_document_projection(
                 storage,
                 client,
@@ -416,16 +445,18 @@ where
         )? {
             return Ok(idempotent);
         }
-        let target_proj = fetch_and_verify_container_projection(
+        let target_proj = load_target_container_projection(
             exec,
             storage,
             client,
             held,
             target_container_id,
+            attempt == 1,
             now_iso,
         )?;
         let sub = prepare_link_set_submission(
             exec,
+            storage,
             client,
             crypto,
             rng,
@@ -435,28 +466,17 @@ where
             &doc_proj,
             &target_proj,
             &parsed,
+            attempt > 1,
             now_iso,
         )?;
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
-                persist_link_set_local_ack(
-                    storage,
-                    "documents",
-                    document_id,
-                    &sub.next_linked_ids,
-                    &sub.next_manifest_hash,
-                    sub.final_ck_epoch,
-                    now_iso,
-                )?;
-                return Ok(DocumentLinkSetOutcome {
-                    document_id: document_id.to_owned(),
-                    linked_container_ids: sub.next_linked_ids,
-                    manifest_hash: sub.next_manifest_hash,
-                    content_key_epoch: sub.final_ck_epoch,
-                    mutated: true,
-                });
+                return commit_link_set_success(exec, storage, document_id, sub, now_iso);
             }
-            Err(SyncError::HttpStatus { status: 409, .. }) if attempt < MAX_LINK_SET_ATTEMPTS => {}
+            Err(SyncError::HttpStatus { status: 409, .. }) if attempt < MAX_LINK_SET_ATTEMPTS => {
+                exec.remove_verified_doc_projection(document_id);
+                exec.remove_verified_container_projection(target_container_id);
+            }
             Err(err) => return Err(err),
         }
     }

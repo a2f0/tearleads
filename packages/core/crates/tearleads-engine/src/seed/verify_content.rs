@@ -77,9 +77,10 @@ pub fn check_stored_attachments(
     let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
     let mut actual_keys = BTreeSet::new();
     let mut valid = true;
-    let mut expected_by_key: BTreeMap<String, (usize, &PreparedAttachment)> = BTreeMap::new();
+    let mut expected_by_key: tearleads_core::canonical::StringMap<(usize, &PreparedAttachment)> =
+        tearleads_core::canonical::StringMap::new();
     for (order, att) in expected.iter().enumerate() {
-        expected_by_key.insert(format!("attachment:{}", att.intent.slot_id), (order, att));
+        let _ = expected_by_key.insert(format!("attachment:{}", att.intent.slot_id), (order, att));
     }
 
     content.for_each(|key, value| {
@@ -362,13 +363,14 @@ pub fn check_document_content_with_seed_tag(
 
     // Stored `fields` map must match fixture.fields 1-to-1 (no extra or non-string keys).
     let raw_fields = read_raw_structured_fields(doc);
-    let expected_fields_map: BTreeMap<String, RawFieldValue> = fixture
+    let expected_fields_map: tearleads_core::canonical::StringMap<RawFieldValue> = fixture
         .fields
         .as_ref()
         .map(|f| {
-            f.iter()
-                .map(|(k, v)| (k.to_owned(), RawFieldValue::String(v.to_owned())))
-                .collect()
+            tearleads_core::canonical::StringMap::from_pairs(
+                f.iter()
+                    .map(|(k, v)| (k.to_owned(), RawFieldValue::String(v.to_owned()))),
+            )
         })
         .unwrap_or_default();
     if raw_fields != expected_fields_map {

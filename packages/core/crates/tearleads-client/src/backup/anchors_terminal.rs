@@ -2,7 +2,7 @@
 //! `document_purge_checkpoints` and `security_incidents`.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use tearleads_core::canonical::{CanonicalJson, compare_canonical_strings, parse_canonical_json};
@@ -311,10 +311,11 @@ pub fn retain_security_incident_rows<S: std::hash::BuildHasher>(
         compare_canonical_strings(right.2, left.2)
     });
 
-    let mut counts: HashMap<Option<&str>, usize> = HashMap::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut kept = Vec::with_capacity(indexed.len());
     for (_, _, _, domain, row) in indexed {
-        let count = counts.entry(domain).or_insert(0);
+        let key = domain.map_or_else(String::new, |d| format!("1:{d}"));
+        let count = counts.entry(key).or_insert(0);
         *count += 1;
         if *count <= MAX_RETAINED_INCIDENTS_PER_DOMAIN {
             kept.push(row.clone());

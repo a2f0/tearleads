@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
 use crate::admin::http::AdminHttpClient;
@@ -294,8 +295,8 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
     seed_container(&mut db, "ctr-root", "org-1", None, true);
 
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let mutation_ctx = make_ctx(
         &alice,
@@ -361,7 +362,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             epoch1_user_encryption_secret_key: None,
             mutation_ctx,
             container_projections: BTreeMap::new(),
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
             existing_grants: Vec::new(),
             reference_date: Some("2026-04-01"),
         },

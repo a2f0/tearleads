@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
@@ -43,10 +42,10 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     user_targets.insert("bob".to_owned(), bob.target.clone());
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
@@ -55,7 +54,7 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
         &group_policies,
         &signer_keys,
     );
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(13_000);
 
@@ -140,7 +139,7 @@ fn forged_linked_public_path_key_epoch_refused() {
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let caller_keys = alice.caller_keys();
-    let known_keks = BTreeMap::new();
+    let known_keks = StringMap::new();
     let clock = FixedClock(14_000);
     let now = "2026-04-01T00:00:00.000Z";
 
@@ -204,7 +203,7 @@ fn forged_linked_public_path_key_epoch_refused() {
             &caller_keys,
             &known_keks,
             &signer_keys,
-            &BTreeMap::new(),
+            &StringMap::new(),
             now,
         ),
         Err(SyncError::Crypto(_))
@@ -218,7 +217,7 @@ fn trusted_non_admin_self_grant_refused() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let now = "2026-04-01T00:00:00.000Z";
 
     // Bob has a trusted signing key but no grant on ctr-root.
@@ -292,7 +291,7 @@ fn trusted_non_admin_rekey_refused() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
-    let group_policies = BTreeMap::new();
+    let group_policies = StringMap::new();
     let now = "2026-04-01T00:00:00.000Z";
 
     // Bob has a trusted signing key but no write/admin grant on ctr-root.
@@ -392,10 +391,10 @@ fn dek_log_unauthenticated_target_backstop_refused() {
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
-    let known_keks = BTreeMap::new();
+    let known_keks = StringMap::new();
     let clock = FixedClock(16_000);
     let now = "2026-04-01T00:00:00.000Z";
     let rekey = |r: &mut SplitMixRng, proj: &Value| {

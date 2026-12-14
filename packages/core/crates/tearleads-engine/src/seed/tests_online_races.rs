@@ -5,9 +5,9 @@
 //! binding short-circuiting in `collect_held_attachment_slots`).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use tearleads_client::ports::HttpRequest;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::crdt::derive_peer_id;
@@ -138,7 +138,7 @@ fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
             &st.doc_projections[&file_doc_id],
             &st.stored_updates[&file_doc_id],
             |doc| {
-                let fields = BTreeMap::from([(
+                let fields = StringMap::from([(
                     "title".to_owned(),
                     Some("Receipt (Peer Annotated)".to_owned()),
                 )]);

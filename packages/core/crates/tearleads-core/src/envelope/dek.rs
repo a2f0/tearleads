@@ -5,8 +5,6 @@
 //! The IV is the first 12 bytes of the KEM ciphertext, which is fresh for
 //! every encapsulation, and there is no additional data.
 
-use std::collections::BTreeSet;
-
 use zeroize::Zeroizing;
 
 use super::aead::{AES_GCM_TAG_BYTES, aes_256_gcm_open, aes_256_gcm_seal};
@@ -71,6 +69,18 @@ pub enum WrapDekError {
     Core(CoreError),
 }
 
+impl std::fmt::Display for WrapDekError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyKey => f.write_str("empty key"),
+            Self::NoRecipients => f.write_str("no recipients"),
+            Self::PublicKeyLength { index } => write!(f, "recipient {index} public key length"),
+            Self::DuplicateRecipient => f.write_str("duplicate recipient"),
+            Self::Core(err) => std::fmt::Display::fmt(err, f),
+        }
+    }
+}
+
 impl From<CoreError> for WrapDekError {
     fn from(error: CoreError) -> Self {
         Self::Core(error)
@@ -92,6 +102,19 @@ pub enum UnwrapDekError {
     AuthenticationFailed,
     /// The secret key or KEM ciphertext failed ML-KEM-1024 validation.
     Core(CoreError),
+}
+
+impl std::fmt::Display for UnwrapDekError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SecretKeyLength => "secret key length",
+            Self::NoMatchingRecipient => "no matching recipient",
+            Self::KemCiphertextLength => "kem ciphertext length",
+            Self::WrappedKeyTooShort => "wrapped key too short",
+            Self::AuthenticationFailed => "authentication failed",
+            Self::Core(err) => return std::fmt::Display::fmt(err, f),
+        })
+    }
 }
 
 impl From<CoreError> for UnwrapDekError {
@@ -124,7 +147,12 @@ pub fn wrap_dek(
         }
         fingerprints.push(sha256_bytes(recipient.public_key));
     }
-    if fingerprints.iter().collect::<BTreeSet<_>>().len() != fingerprints.len() {
+    let mut sorted_fingerprints = fingerprints.clone();
+    crate::canonical::sort_stable(&mut sorted_fingerprints);
+    if sorted_fingerprints
+        .windows(2)
+        .any(|pair| matches!(pair, [left, right] if left == right))
+    {
         return Err(WrapDekError::DuplicateRecipient);
     }
 

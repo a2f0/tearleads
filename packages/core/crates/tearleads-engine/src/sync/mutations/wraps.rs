@@ -22,6 +22,7 @@ use super::super::crypto_kek_wrap::{
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 pub use super::wraps_access::{
     assert_author_access_on_projection, collect_signed_history_epoch_ids,
+    resolve_author_access_on_projection,
 };
 
 /// Wraps `container_kek` to a parent container's ML-KEM-1024 public key, returning
@@ -40,9 +41,8 @@ pub fn build_container_parent_wrap<R: RngPort + ?Sized>(
     parent_public_key_b64: &str,
     container_kek: &[u8; 32],
 ) -> Result<(Value, Value), SyncError> {
-    let parent_pk = decode_canonical_base64(parent_public_key_b64).ok_or_else(|| {
-        SyncError::Crypto("invalid base64 parent container public key".to_owned())
-    })?;
+    let parent_pk = decode_canonical_base64(parent_public_key_b64)
+        .ok_or_else(|| SyncError::crypto("invalid base64 parent container public key"))?;
     let wrapped = wrap_container_kek_for_recipient(rng, &parent_pk, container_kek)?;
     let target = json!({
         "recipientKind": "container",
@@ -77,8 +77,8 @@ pub fn build_container_user_wrap<R: RngPort + ?Sized>(
 ) -> Result<(Value, Value, Value), SyncError> {
     let wrapped = wrap_container_kek_for_recipient(rng, &target.public_key, container_kek)?;
     if wrapped.key_fingerprint != target.key_fingerprint {
-        return Err(SyncError::Crypto(
-            "user recipient public key does not match expected keyFingerprint".to_owned(),
+        return Err(SyncError::crypto(
+            "user recipient public key does not match expected keyFingerprint",
         ));
     }
     let recipient_key_epoch_id = derive_user_recipient_key_epoch_id(
@@ -125,11 +125,11 @@ pub fn build_container_group_wrap<R: RngPort + ?Sized>(
     container_kek: &[u8; 32],
 ) -> Result<(Value, Value), SyncError> {
     let pk = decode_canonical_base64(&policy.encapsulation_public_key_b64)
-        .ok_or_else(|| SyncError::Crypto("invalid base64 group encapsulation key".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("invalid base64 group encapsulation key"))?;
     let wrapped = wrap_container_kek_for_recipient(rng, &pk, container_kek)?;
     if wrapped.key_fingerprint != policy.key_fingerprint {
-        return Err(SyncError::Crypto(
-            "group encapsulation public key does not match policy keyFingerprint".to_owned(),
+        return Err(SyncError::crypto(
+            "group encapsulation public key does not match policy keyFingerprint",
         ));
     }
     let recipient_key_epoch_id = derive_principal_recipient_key_epoch_id(
@@ -161,10 +161,10 @@ pub fn build_container_group_wrap<R: RngPort + ?Sized>(
 #[derive(Clone, Default)]
 pub struct CallerUnwrapKeys {
     /// User ML-KEM-1024 secret keys indexed by 64-hex public key fingerprint.
-    pub user_secret_keys_by_fingerprint: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    pub user_secret_keys_by_fingerprint: tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     /// Group ML-KEM-1024 secret keys indexed by `recipientKeyEpochId`
     /// (`group:<id>:<keyEpoch>:<stateHash>`).
-    pub group_secret_keys_by_epoch_id: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    pub group_secret_keys_by_epoch_id: tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
 }
 
 impl fmt::Debug for CallerUnwrapKeys {
@@ -198,7 +198,7 @@ pub fn assert_parent_public_key_matches_held_kek(
     parent_container_id: &str,
     parent_key_epoch_id: &str,
     parent_public_key_b64: &str,
-    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(), SyncError> {
     if let Some(parent_kek) = unwrapped_keks.get(parent_key_epoch_id) {
         let pair = derive_container_kek_wrapping_key_pair(parent_container_id, parent_kek)?;
@@ -228,22 +228,18 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     projection: &Value,
     caller_keys: &CallerUnwrapKeys,
-    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<BTreeMap<String, Zeroizing<[u8; 32]>>, SyncError> {
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>, SyncError> {
     let keks = projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("projection missing non-empty containerKeks".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("projection missing non-empty containerKeks"))?;
     let path = projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|arr| arr.len() == keks.len())
-        .ok_or_else(|| {
-            SyncError::Protocol("projection path length must match containerKeks".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("projection path length must match containerKeks"))?;
     let mut unwrapped = known_keks.clone();
     let mut by_epoch_container: BTreeMap<String, String> = BTreeMap::new();
 
@@ -252,23 +248,19 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
             .get("containerId")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::Protocol("KEK level missing containerId".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("KEK level missing containerId"))?;
         let epoch_id = level
             .get("containerKeyEpochId")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol("KEK level missing containerKeyEpochId".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("KEK level missing containerKeyEpochId"))?;
         let epoch_u64 = level
             .get("containerKeyEpoch")
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
-            .ok_or_else(|| {
-                SyncError::Protocol("KEK level missing positive containerKeyEpoch".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("KEK level missing positive containerKeyEpoch"))?;
         let key_epoch = u32::try_from(epoch_u64)
-            .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+            .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
         let _ = by_epoch_container.insert(epoch_id.to_owned(), container_id.to_owned());
 
         let held_kek = if let Some(existing) = unwrapped.get(epoch_id).cloned() {
@@ -310,7 +302,7 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
 
     let target = keks
         .last()
-        .ok_or_else(|| SyncError::Protocol("projection containerKeks empty".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("projection containerKeks empty"))?;
     let target_id = target
         .get("containerId")
         .and_then(Value::as_str)
@@ -333,7 +325,7 @@ fn collect_level_keyring_history<C: BulkCryptoPort + ?Sized>(
     container_id: &str,
     key_epoch: u32,
     current_kek: &[u8; 32],
-    unwrapped: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    unwrapped: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     by_epoch_container: &mut BTreeMap<String, String>,
 ) -> Result<(), SyncError> {
     let Some(kr) = level.get("keyring").filter(|v| !v.is_null()) else {
@@ -380,7 +372,7 @@ fn verify_bundle_public_key_matches_kek(
 ) -> Result<(), SyncError> {
     let state = bundle
         .get("state")
-        .ok_or_else(|| SyncError::Protocol("path bundle missing state".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("path bundle missing state"))?;
     if state.get("containerId").and_then(Value::as_str) != Some(container_id)
         || state.get("containerKeyEpochId").and_then(Value::as_str) != Some(epoch_id)
     {
@@ -391,9 +383,7 @@ fn verify_bundle_public_key_matches_kek(
     let claimed_pk = state
         .get("containerKeyPublicKey")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("path state missing containerKeyPublicKey".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("path state missing containerKeyPublicKey"))?;
     let derived = derive_container_kek_wrapping_key_pair(container_id, kek)?;
     if encode_canonical_base64(&derived.public_key) != claimed_pk {
         return Err(SyncError::Crypto(format!(
@@ -409,7 +399,7 @@ fn try_unwrap_level_wraps(
     key_epoch: u32,
     expected_epoch_id: &str,
     caller_keys: &CallerUnwrapKeys,
-    unwrapped: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    unwrapped: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     by_epoch_container: &BTreeMap<String, String>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
     let Some(wraps) = level.get("wraps").and_then(Value::as_array) else {

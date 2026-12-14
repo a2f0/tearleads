@@ -5,6 +5,7 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::search::search_documents_hybrid;
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
 use crate::editing::{
@@ -87,7 +88,7 @@ fn interactive_sessions_cover_all_26_registered_document_kinds()
                 text: format!("Alpha {kind} body content"),
             },
             DocumentSessionEdit::PatchFields {
-                patch: BTreeMap::from([
+                patch: StringMap::from([
                     ("title".to_owned(), Some(format!("Title {kind}"))),
                     ("name".to_owned(), Some(format!("Name {kind}"))),
                     ("firstName".to_owned(), Some("Ada".to_owned())),

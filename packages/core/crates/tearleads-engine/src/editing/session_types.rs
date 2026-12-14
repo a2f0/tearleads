@@ -255,7 +255,7 @@ pub enum DocumentSessionEdit {
     /// Multi-field patch applied to `doc.get_map("fields")`.
     PatchFields {
         /// Map of field keys to `Some(value)` or `None` (delete).
-        patch: BTreeMap<String, Option<String>>,
+        patch: tearleads_core::canonical::StringMap<Option<String>>,
     },
     /// Updates or clears the document's custom icon (`metadata.icon`).
     SetIcon {

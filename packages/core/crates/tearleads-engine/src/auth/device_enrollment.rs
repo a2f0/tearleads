@@ -212,8 +212,8 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "device enrollment exceeded maximum optimistic-concurrency conflict attempts".to_owned(),
+    Err(SyncError::protocol(
+        "device enrollment exceeded maximum optimistic-concurrency conflict attempts",
     ))
 }
 

@@ -100,7 +100,10 @@ pub(super) fn seed_structured_doc(
         set_document_text(&doc, text)?;
     }
     if !fields.is_empty() {
-        write_structured_fields(&doc, fields)?;
+        let map = tearleads_core::canonical::StringMap::from_pairs(
+            fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
+        write_structured_fields(&doc, &map)?;
     }
     if !attachments.is_empty() {
         add_document_attachments(&doc, attachments)?;
@@ -312,7 +315,7 @@ fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
 
     let doc = create_document_with_peer_id(77)?;
     initialize_document_kind(&doc, "env_file")?;
-    let mut fields = BTreeMap::new();
+    let mut fields = tearleads_core::canonical::StringMap::new();
     fields.insert("fileName".to_owned(), Some("prod.env".to_owned()));
     write_structured_fields(&doc, &fields)?;
     let attr = DocumentRowAttribution {

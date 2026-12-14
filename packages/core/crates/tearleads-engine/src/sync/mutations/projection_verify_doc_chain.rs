@@ -4,7 +4,7 @@
 //! binding, lineage-floor monotonicity, and signer write authorization on every
 //! cited container path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_core::keying::container::access::Cited;
@@ -18,7 +18,6 @@ use super::super::cited_paths::{
     collect_document_chain_genesis_first, reconstruct_cited_container_paths,
     record_document_chain_floors, select_target_container_path,
 };
-use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
@@ -37,15 +36,16 @@ pub(super) fn verify_document_manifest_chain_with_core(
     expected_document_id: &str,
     expected_org_id: &str,
     doc_history: &[Value],
-    ctr_bundles_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    ctr_bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
-) -> Result<(), SyncError> {
+) -> Result<BTreeSet<String>, SyncError> {
     let chain = collect_document_chain_genesis_first(head_bundle, doc_history)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
     let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
+    let mut verified_hashes = BTreeSet::new();
     let mut prev_manifest: Option<Value> = None;
 
     for bundle in chain {
@@ -94,25 +94,24 @@ pub(super) fn verify_document_manifest_chain_with_core(
             ));
         }
         record_document_chain_floors(&dep_paths, &mut floor_by_container_id);
+        let _ = verified_hashes.insert(claimed_hash.to_owned());
         prev_manifest = Some(json!({
             "manifestHash": claimed_hash,
             "state": derived_state,
         }));
     }
-    Ok(())
+    Ok(verified_hashes)
 }
 
 fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
     let arr = raw_event
         .get("dependencyManifestHashes")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("document event missing dependencyManifestHashes".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("document event missing dependencyManifestHashes"))?;
     let mut out = Vec::with_capacity(arr.len());
     for v in arr {
         let h = v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            SyncError::Protocol("document dependencyManifestHashes entry must be string".to_owned())
+            SyncError::protocol("document dependencyManifestHashes entry must be string")
         })?;
         out.push(h.to_owned());
     }
@@ -122,9 +121,9 @@ fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
 fn ensure_cited_containers_verified(
     dep_hashes: &[String],
     target_mh: &str,
-    ctr_bundles_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    ctr_bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     for hash in dep_hashes
@@ -157,16 +156,15 @@ fn resolve_event_container_paths(
     target_mh: &str,
     memo: &VerificationMemo,
     floor_by_container_id: &BTreeMap<String, Value>,
-    container_event_deps: &BTreeMap<String, Vec<String>>,
+    container_event_deps: &tearleads_core::canonical::StringMap<Vec<String>>,
 ) -> Result<(Vec<Vec<Value>>, Vec<Value>), SyncError> {
-    let path_entries: BTreeMap<&str, Value> = memo
-        .iter()
-        .map(|(mh, node)| (mh.as_str(), path_entry_json(node)))
-        .collect();
-    let entries_by_hash: BTreeMap<&str, &Value> = path_entries
-        .iter()
-        .map(|(&mh, entry)| (mh, entry))
-        .collect();
+    let path_entries = tearleads_core::canonical::StringMap::from_pairs(
+        memo.iter()
+            .map(|(mh, node)| (mh.clone(), path_entry_json(node))),
+    );
+    let entries_by_hash = tearleads_core::canonical::StringMap::from_pairs(
+        path_entries.iter().map(|(mh, entry)| (mh.clone(), entry)),
+    );
     let dep_refs: Vec<&str> = dep_hashes.iter().map(String::as_str).collect();
     let floors = CitedPathFloors {
         floor_manifest_hashes: &[],
@@ -226,8 +224,8 @@ fn invoke_core_document_verifier(
     )??;
     if doc_id != expected_document_id || org_id != expected_org_id || verified_hash != expected_hash
     {
-        return Err(SyncError::Crypto(
-            "verified document manifest identity or hash mismatch".to_owned(),
+        return Err(SyncError::crypto(
+            "verified document manifest identity or hash mismatch",
         ));
     }
     serde_json::from_str(&state_str)

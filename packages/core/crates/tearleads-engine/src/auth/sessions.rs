@@ -46,21 +46,19 @@ where
     let arr = resp
         .get("sessions")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("GET /auth/sessions response missing sessions array".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("GET /auth/sessions response missing sessions array"))?;
     let mut sessions = Vec::with_capacity(arr.len());
     for entry in arr {
         let id = req_str(entry, "id", "auth session")?;
         if !is_sha256_hex(id) {
-            return Err(SyncError::Protocol(
-                "auth session id must be 64 lowercase hex characters".to_owned(),
+            return Err(SyncError::protocol(
+                "auth session id must be 64 lowercase hex characters",
             ));
         }
         let signing_key_fingerprint = req_str(entry, "signingKeyFingerprint", "auth session")?;
         if !is_sha256_hex(signing_key_fingerprint) {
-            return Err(SyncError::Protocol(
-                "auth session signingKeyFingerprint must be 64 lowercase hex characters".to_owned(),
+            return Err(SyncError::protocol(
+                "auth session signingKeyFingerprint must be 64 lowercase hex characters",
             ));
         }
         let created_at = req_str(entry, "createdAt", "auth session")?.to_owned();
@@ -68,17 +66,15 @@ where
         let is_current = entry
             .get("isCurrent")
             .and_then(Value::as_bool)
-            .ok_or_else(|| SyncError::Protocol("auth session missing isCurrent bool".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("auth session missing isCurrent bool"))?;
         let ip_arr = entry
             .get("ipAddresses")
             .and_then(Value::as_array)
-            .ok_or_else(|| {
-                SyncError::Protocol("auth session missing ipAddresses array".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("auth session missing ipAddresses array"))?;
         let mut ip_addresses = Vec::with_capacity(ip_arr.len());
         for ip in ip_arr {
             let text = ip.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                SyncError::Protocol("auth session ipAddresses must contain strings".to_owned())
+                SyncError::protocol("auth session ipAddresses must contain strings")
             })?;
             ip_addresses.push(text.to_owned());
         }
@@ -114,8 +110,8 @@ where
     K: ClockPort + ?Sized,
 {
     if !is_sha256_hex(session_id) {
-        return Err(SyncError::Protocol(
-            "sessionId must be 64 lowercase hex characters".to_owned(),
+        return Err(SyncError::protocol(
+            "sessionId must be 64 lowercase hex characters",
         ));
     }
     let path = format!("/auth/sessions/{session_id}");

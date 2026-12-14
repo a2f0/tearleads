@@ -44,8 +44,8 @@ pub(super) fn parse_root_identity_summary(value: &Value) -> Result<RootIdentityS
     let obj = req_obj(value, ctx)?;
     let fp = req_non_empty_str(obj, "signingKeyFingerprint", ctx)?;
     if !is_sha256_hex(&fp) {
-        return Err(SyncError::Protocol(
-            "root_identity.signingKeyFingerprint must be 64-hex".to_owned(),
+        return Err(SyncError::protocol(
+            "root_identity.signingKeyFingerprint must be 64-hex",
         ));
     }
     Ok(RootIdentitySummary {
@@ -79,7 +79,7 @@ pub(super) fn parse_root_identity_detail(value: &Value) -> Result<RootIdentityDe
     let root = req_obj(value, ctx)?;
     let id_val = root
         .get("identity")
-        .ok_or_else(|| SyncError::Protocol("root_identity_detail missing identity".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_identity_detail missing identity"))?;
     let identity = parse_root_identity_summary(id_val)?;
     let sess_arr = req_array(root, "sessions", ctx)?;
     let mut sessions = Vec::with_capacity(sess_arr.len());
@@ -87,16 +87,17 @@ pub(super) fn parse_root_identity_detail(value: &Value) -> Result<RootIdentityDe
         let obj = req_obj(item, "root_identity_session")?;
         let sid = req_non_empty_str(obj, "id", "root_identity_session")?;
         if !is_sha256_hex(&sid) {
-            return Err(SyncError::Protocol(
-                "root_identity_session.id must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "root_identity_session.id must be 64-hex",
             ));
         }
         let ips_arr = req_array(obj, "ipAddresses", "root_identity_session")?;
         let mut ip_addresses = Vec::with_capacity(ips_arr.len());
         for ip in ips_arr {
-            let s = ip.as_str().filter(|v| !v.is_empty()).ok_or_else(|| {
-                SyncError::Protocol("ipAddresses must contain non-empty strings".to_owned())
-            })?;
+            let s = ip
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| SyncError::protocol("ipAddresses must contain non-empty strings"))?;
             ip_addresses.push(s.to_owned());
         }
         sessions.push(RootIdentitySession {
@@ -130,7 +131,7 @@ pub(super) fn parse_root_identity_organizations(
         };
         let roster_val = obj
             .get("roster")
-            .ok_or_else(|| SyncError::Protocol("root_identity_org missing roster".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("root_identity_org missing roster"))?;
         out.push(RootIdentityOrganization {
             organization_id: req_non_empty_str(obj, "organizationId", "root_identity_org")?,
             created_at: req_str(obj, "createdAt", "root_identity_org")?,
@@ -182,10 +183,10 @@ pub(super) fn parse_root_organization_detail(
     let root = req_obj(value, ctx)?;
     let org_val = root
         .get("organization")
-        .ok_or_else(|| SyncError::Protocol("root_org_detail missing organization".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_org_detail missing organization"))?;
     let ov_val = root
         .get("overview")
-        .ok_or_else(|| SyncError::Protocol("root_org_detail missing overview".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_org_detail missing overview"))?;
     let ov = req_obj(ov_val, "root_org_overview")?;
     let overview = RootOrganizationOverview {
         admin_group_id: req_non_empty_str(ov, "adminGroupId", "root_org_overview")?,
@@ -228,10 +229,10 @@ pub(super) fn parse_root_org_identities_page(
         let obj = req_obj(item, "root_org_identity")?;
         let id_val = obj
             .get("identity")
-            .ok_or_else(|| SyncError::Protocol("root_org_identity missing identity".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("root_org_identity missing identity"))?;
         let roster_val = obj
             .get("roster")
-            .ok_or_else(|| SyncError::Protocol("root_org_identity missing roster".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("root_org_identity missing roster"))?;
         identities.push(RootOrganizationIdentity {
             identity: parse_root_identity_summary(id_val)?,
             roster: parse_root_roster(roster_val)?,
@@ -252,12 +253,12 @@ pub(super) fn parse_root_data_usage_report(
     let mut organizations = Vec::with_capacity(arr.len());
     for item in arr {
         let obj = req_obj(item, "root_data_usage_report.item")?;
-        let org_val = obj.get("organization").ok_or_else(|| {
-            SyncError::Protocol("data-usage report item missing organization".to_owned())
-        })?;
-        let usage_val = obj.get("dataUsage").ok_or_else(|| {
-            SyncError::Protocol("data-usage report item missing dataUsage".to_owned())
-        })?;
+        let org_val = obj
+            .get("organization")
+            .ok_or_else(|| SyncError::protocol("data-usage report item missing organization"))?;
+        let usage_val = obj
+            .get("dataUsage")
+            .ok_or_else(|| SyncError::protocol("data-usage report item missing dataUsage"))?;
         organizations.push(RootDataUsageReportEntry {
             organization: parse_root_org_summary(org_val)?,
             data_usage: parse_organization_data_usage(usage_val)?,
@@ -322,8 +323,8 @@ pub(super) fn parse_root_audit_events(value: &Value) -> Result<RootAuditEventsPa
         if let Some(fp) = actor_fp.as_deref()
             && !is_sha256_hex(fp)
         {
-            return Err(SyncError::Protocol(
-                "root_audit_event.actorSigningKeyFingerprint must be 64-hex".to_owned(),
+            return Err(SyncError::protocol(
+                "root_audit_event.actorSigningKeyFingerprint must be 64-hex",
             ));
         }
         events.push(RootAuditEvent {
@@ -349,6 +350,7 @@ pub(super) fn parse_root_audit_events(value: &Value) -> Result<RootAuditEventsPa
     })
 }
 
+#[inline(never)]
 fn parse_root_billing_summary(value: &Value) -> Result<RootOrganizationBillingSummary, SyncError> {
     let ctx = "root_billing_summary";
     let obj = req_obj(value, ctx)?;
@@ -368,6 +370,7 @@ fn parse_root_billing_summary(value: &Value) -> Result<RootOrganizationBillingSu
     })
 }
 
+#[inline(never)]
 fn parse_root_billing_detail(value: &Value) -> Result<RootOrganizationBillingDetail, SyncError> {
     let ctx = "root_billing_detail";
     let obj = req_obj(value, ctx)?;
@@ -385,6 +388,7 @@ fn parse_root_billing_detail(value: &Value) -> Result<RootOrganizationBillingDet
     })
 }
 
+#[inline(never)]
 fn parse_root_stripe_state(value: &Value) -> Result<RootOrganizationStripeState, SyncError> {
     let ctx = "root_org_stripe";
     let obj = req_obj(value, ctx)?;

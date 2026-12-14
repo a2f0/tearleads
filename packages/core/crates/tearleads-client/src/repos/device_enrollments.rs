@@ -158,13 +158,13 @@ fn validate_enrollment_transition(
     allow_recovery_replacement: bool,
 ) -> Result<(i64, String), RepoError> {
     if next.chain_version < 0 {
-        return Err(RepoError::InvalidInput(
-            "device enrollment chain_version must be non-negative".to_owned(),
+        return Err(RepoError::invalid_input(
+            "device enrollment chain_version must be non-negative",
         ));
     }
     if next.status == DeviceEnrollmentStatus::Enrolled && next.chain_version <= 0 {
-        return Err(RepoError::InvalidInput(
-            "enrolled device enrollment requires positive chain_version".to_owned(),
+        return Err(RepoError::invalid_input(
+            "enrolled device enrollment requires positive chain_version",
         ));
     }
     let scope = format!(
@@ -230,8 +230,8 @@ pub fn save_user_device_enrollment<S: StoragePort + ?Sized>(
 ) -> Result<UserDeviceEnrollment, RepoError> {
     if next.identity_trust_domain.is_empty() || next.user_id.is_empty() || next.device_id.is_empty()
     {
-        return Err(RepoError::InvalidInput(
-            "device enrollment requires non-empty trust domain, user_id, and device_id".to_owned(),
+        return Err(RepoError::invalid_input(
+            "device enrollment requires non-empty trust domain, user_id, and device_id",
         ));
     }
     run_in_savepoint(storage, "save_device_enrollment", |tx| {

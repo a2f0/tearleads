@@ -311,9 +311,10 @@ impl RepairDocumentAncestorsStep {
     fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some(cid) = self.targets.pop_front() else {
             if self.repaired_containers.is_empty() && !self.was_stale {
-                let proj = self.initial_projection.take().ok_or_else(|| {
-                    SyncError::Protocol("missing initial doc projection".to_owned())
-                })?;
+                let proj = self
+                    .initial_projection
+                    .take()
+                    .ok_or_else(|| SyncError::protocol("missing initial doc projection"))?;
                 return Ok(Some(SyncStepProgress::Done(proj)));
             }
             self.phase = RepairPhase::RefreshDocumentProjection(Box::new(

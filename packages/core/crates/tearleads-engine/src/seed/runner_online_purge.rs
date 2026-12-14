@@ -37,7 +37,7 @@ where
     let proof = fetch_document_purge_proof(sync_client, document_id, None)?;
     let raw_event = proof
         .pointer("/purgeEvent/event")
-        .ok_or_else(|| SyncError::Protocol("purge proof missing purgeEvent.event".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
     let uid = req_event_str(raw_event, "signerUserId")?;
     let did = req_event_str(raw_event, "signerDeviceId")?;
     let fp = req_event_str(raw_event, "signerKeyFingerprint")?;

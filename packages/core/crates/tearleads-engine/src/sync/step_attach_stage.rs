@@ -2,8 +2,6 @@
 //! builders, and signed bind request builders for
 //! [`super::step_attach_upload::UploadPendingAttachmentsStep`].
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest};
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, pending_attachment_matches};
@@ -36,10 +34,10 @@ pub(super) struct ActiveAttachmentUpload {
     pub(super) content_key: Zeroizing<[u8; 32]>,
     pub(super) plan: BlobEncryptionPlan,
     pub(super) initial_ver: VerifiedDocumentBindVersion,
-    pub(super) prepared_first_parts: BTreeMap<u32, (Vec<u8>, String)>,
+    pub(super) prepared_first_parts: Vec<(u32, Vec<u8>, String)>,
     pub(super) last_encrypted_chunk: Option<(u32, Vec<u8>)>,
     pub(super) stage: Option<MultipartStageStatusWire>,
-    pub(super) uploaded_by_num: BTreeMap<u32, usize>,
+    pub(super) uploaded_by_num: Vec<(u32, usize)>,
     pub(super) next_part_idx: usize,
     pub(super) binding_id: Option<String>,
     pub(super) access: AttachmentAccessMaterial,
@@ -94,14 +92,12 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
     let blob_store = deps
         .blob_store
         .as_deref_mut()
-        .ok_or_else(|| SyncError::Protocol("attachment sync missing blob store".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
     let raw_plain = Zeroizing::new(
         blob_store
             .read_blob(&pending.storage_key)
             .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
-            .ok_or_else(|| {
-                SyncError::Protocol("local pending attachment blob missing".to_owned())
-            })?,
+            .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
     );
     let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
     let Some(identity) =
@@ -133,10 +129,10 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         content_key: identity.content_key,
         plan,
         initial_ver,
-        prepared_first_parts: BTreeMap::new(),
+        prepared_first_parts: Vec::new(),
         last_encrypted_chunk: None,
         stage: None,
-        uploaded_by_num: BTreeMap::new(),
+        uploaded_by_num: Vec::new(),
         next_part_idx: 0,
         binding_id: None,
         access: access.clone(),
@@ -196,7 +192,7 @@ fn build_initiate_stage_request<P: StepPorts>(
                 byte_length: bytes.len(),
                 content_md5: md5.clone(),
             });
-            let _ = active.prepared_first_parts.insert(part_num, (bytes, md5));
+            active.prepared_first_parts.push((part_num, bytes, md5));
         }
     }
     let parts_json: Vec<Value> = first_reqs
@@ -246,12 +242,21 @@ pub(super) fn prepare_next_part_action<P: StepPorts>(
         let part_idx = active.next_part_idx;
         let part_num = u32::try_from(part_idx + 1).unwrap_or(1);
         let expected_len = active.plan.layout.part_byte_length(part_idx)?;
-        if active.uploaded_by_num.get(&part_num) == Some(&expected_len) {
+        if active
+            .uploaded_by_num
+            .iter()
+            .any(|&(n, len)| n == part_num && len == expected_len)
+        {
             active.next_part_idx = part_idx.saturating_add(1);
             continue;
         }
-        let (part_bytes, md5) = if let Some(pre) = active.prepared_first_parts.remove(&part_num) {
-            pre
+        let (part_bytes, md5) = if let Some(pos) = active
+            .prepared_first_parts
+            .iter()
+            .position(|(n, _, _)| *n == part_num)
+        {
+            let (_, bytes, md5) = active.prepared_first_parts.swap_remove(pos);
+            (bytes, md5)
         } else {
             let source = SliceBlobSource(&active.raw_plain);
             let bytes = active.plan.encrypt_transport_part_cached(
@@ -266,8 +271,11 @@ pub(super) fn prepare_next_part_action<P: StepPorts>(
         let stage = active
             .stage
             .as_ref()
-            .ok_or_else(|| SyncError::Protocol("missing active stage".to_owned()))?;
-        if let Some(pre_grant) = stage.initial_part_grants.get(&part_num)
+            .ok_or_else(|| SyncError::protocol("missing active stage"))?;
+        if let Some(pre_grant) = stage
+            .initial_part_grants
+            .iter()
+            .find(|g| g.part_number == part_num)
             && pre_grant.byte_length == part_bytes.len()
             && pre_grant.content_md5 == md5
             && is_part_grant_fresh(pre_grant, deps.env.now_ms)
@@ -280,9 +288,7 @@ pub(super) fn prepare_next_part_action<P: StepPorts>(
             || part_bytes.is_empty()
             || part_bytes.len() > MAX_MULTIPART_BLOB_PART_BYTES
         {
-            return Err(SyncError::Protocol(
-                "invalid multipart part parameters".to_owned(),
-            ));
+            return Err(SyncError::protocol("invalid multipart part parameters"));
         }
         let path = format!(
             "/blobs/stages/multipart/{}/parts/{part_num}/upload",
@@ -312,9 +318,7 @@ pub(super) fn build_part_put_request<P: StepPorts>(
     part_bytes: Vec<u8>,
 ) -> Result<HttpRequest, SyncError> {
     if part_bytes.len() != grant.byte_length {
-        return Err(SyncError::Protocol(
-            "multipart part byte length mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("multipart part byte length mismatch"));
     }
     deps.env.build_put_raw_absolute(
         &grant.signed_url,
@@ -332,8 +336,8 @@ pub(super) fn build_signed_bind_http_request<P: StepPorts>(
     active: &mut ActiveAttachmentUpload,
 ) -> Result<(HttpRequest, PreparedBindEnvelope), SyncError> {
     if active.access.organization_id != active.staged_org_id {
-        return Err(SyncError::Crypto(
-            "attachment organization changed across projection refresh".to_owned(),
+        return Err(SyncError::crypto(
+            "attachment organization changed across projection refresh",
         ));
     }
     let binding_id = if let Some(id) = active.binding_id.clone() {
@@ -347,7 +351,7 @@ pub(super) fn build_signed_bind_http_request<P: StepPorts>(
         .stage
         .as_ref()
         .map(|s| s.stage_id.clone())
-        .ok_or_else(|| SyncError::Protocol("missing stage_id before bind".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("missing stage_id before bind"))?;
     let event_id = random_uuid_v4(deps.rng)?;
     let author = deps.exec.author();
     let signer = AttachmentEventSigner {

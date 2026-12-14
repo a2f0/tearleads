@@ -23,14 +23,15 @@ pub(super) fn parse_organization_billing(value: &Value) -> Result<OrganizationBi
     let assigned_arr = req_array(root, "assignedUserIds", ctx)?;
     let mut assigned_user_ids = Vec::with_capacity(assigned_arr.len());
     for item in assigned_arr {
-        let uid = item.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            SyncError::Protocol("assignedUserIds entries must be non-empty".to_owned())
-        })?;
+        let uid = item
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| SyncError::protocol("assignedUserIds entries must be non-empty"))?;
         assigned_user_ids.push(uid.to_owned());
     }
     if assigned_seat_count != u64::try_from(assigned_user_ids.len()).unwrap_or(u64::MAX) {
-        return Err(SyncError::Protocol(
-            "org_billing assignedSeatCount must match assignedUserIds length".to_owned(),
+        return Err(SyncError::protocol(
+            "org_billing assignedSeatCount must match assignedUserIds length",
         ));
     }
     let provider = opt_str(root, "provider", ctx)?;
@@ -51,9 +52,7 @@ pub(super) fn parse_organization_billing(value: &Value) -> Result<OrganizationBi
     };
     let pending_seat_count = opt_u64(root, "pendingSeatCount", ctx)?;
     if pending_seat_count == Some(0) {
-        return Err(SyncError::Protocol(
-            "pendingSeatCount must be >= 1".to_owned(),
-        ));
+        return Err(SyncError::protocol("pendingSeatCount must be >= 1"));
     }
     Ok(OrganizationBilling {
         organization_id: req_str(root, "organizationId", ctx)?,
@@ -166,8 +165,8 @@ pub(super) fn parse_native_eligibility(
                 })?;
             Ok(OrganizationNativePurchaseEligibility::Ineligible(parsed))
         }
-        _ => Err(SyncError::Protocol(
-            "native eligibility violated eligible/reason invariant".to_owned(),
+        _ => Err(SyncError::protocol(
+            "native eligibility violated eligible/reason invariant",
         )),
     }
 }
@@ -184,9 +183,7 @@ pub(super) fn parse_stripe_options(value: &Value) -> Result<Vec<StripeSyncOption
             .ok_or_else(|| SyncError::Protocol(format!("invalid Stripe tierId '{tier_raw}'")))?;
         let seat_limit = req_u64(obj, "seatLimit", ctx)?;
         if seat_limit == 0 {
-            return Err(SyncError::Protocol(
-                "Stripe option seatLimit must be >= 1".to_owned(),
-            ));
+            return Err(SyncError::protocol("Stripe option seatLimit must be >= 1"));
         }
         out.push(StripeSyncOption {
             tier_id,

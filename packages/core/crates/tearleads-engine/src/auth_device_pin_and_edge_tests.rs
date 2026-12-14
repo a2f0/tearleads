@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::get_pending_personal_org_rotation;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
@@ -88,7 +87,7 @@ fn author_genesis(
         label: Some("Primary"),
         descriptor: None,
     };
-    let empty_labels = BTreeMap::new();
+    let empty_labels = StringMap::new();
     let bundle = author_user_device_state(
         &PureRustBulkCrypto,
         rng,
@@ -100,7 +99,7 @@ fn author_genesis(
             add_devices: &[add],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_descriptors: &StringMap::new(),
             key_epoch_secrets: &[*secret],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,
@@ -247,7 +246,7 @@ fn build_multi_link_chain(
     let (mut prev, dev) = author_genesis(rng, uid, root, &secret);
     let mut links = Vec::with_capacity(total_links);
     links.push(prev.bundle_json["link"].clone());
-    let mut pub_keys = BTreeMap::new();
+    let mut pub_keys = StringMap::new();
     pub_keys.insert(
         dev.device_id.clone(),
         DevicePublicKeys {
@@ -279,7 +278,7 @@ fn build_multi_link_chain(
         key_epoch_fingerprints: vec![prev.head_state.user_encryption_key_fingerprint.clone()],
     };
     for ver in 2..=total_links {
-        let mut updates = BTreeMap::new();
+        let mut updates = StringMap::new();
         updates.insert(dev.device_id.clone(), Some(format!("D-{ver}")));
         let next = author_user_device_state(
             &PureRustBulkCrypto,
@@ -296,7 +295,7 @@ fn build_multi_link_chain(
                 add_devices: &[],
                 remove_device_ids: &[],
                 update_device_labels: &updates,
-                update_device_descriptors: &BTreeMap::new(),
+                update_device_descriptors: &StringMap::new(),
                 key_epoch_secrets: &[secret],
                 signer: DeviceStateSigner::Device {
                     device_id: &dev.device_id,

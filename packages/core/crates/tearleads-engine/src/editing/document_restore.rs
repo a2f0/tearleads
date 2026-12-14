@@ -6,7 +6,7 @@
 //! attachment references from either a historical `DocumentHistoryViewer` stop
 //! or an explicit content payload.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use loro::PeerID;
 use tearleads_client::ports::{RngPort, StoragePort};
@@ -160,9 +160,11 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
 
     if read_document_kind(doc) != DEFAULT_DOCUMENT_KIND {
         let current_raw = read_raw_structured_fields(doc);
-        let mut all_keys: BTreeSet<String> = current_raw.keys().cloned().collect();
+        let mut all_keys =
+            tearleads_core::canonical::collect_btree_set(current_raw.keys().cloned());
         all_keys.extend(payload.structured_fields.keys().cloned());
-        let mut patch: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut patch: tearleads_core::canonical::StringMap<Option<String>> =
+            tearleads_core::canonical::StringMap::new();
         for key in all_keys {
             let wanted = payload.structured_fields.get(&key).cloned();
             let current_str = current_raw.get(&key).and_then(|v| match v {
@@ -170,7 +172,7 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
                 _ => None,
             });
             if current_str != wanted.as_deref() {
-                patch.insert(key, wanted);
+                let _ = patch.insert(key, wanted);
             }
         }
         if apply_field_patch_no_commit(doc, &patch)? {
@@ -179,9 +181,11 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
     }
 
     let current_rows = list_document_rows(doc);
-    let current_ids: BTreeSet<String> = current_rows.iter().map(|r| r.id.clone()).collect();
-    let target_by_id: BTreeMap<&str, &RestoreDocumentRow> =
-        payload.rows.iter().map(|r| (r.id.as_str(), r)).collect();
+    let current_ids =
+        tearleads_core::canonical::collect_btree_set(current_rows.iter().map(|r| r.id.clone()));
+    let target_by_id = tearleads_core::canonical::StringMap::from_pairs(
+        payload.rows.iter().map(|r| (r.id.clone(), r)),
+    );
     for cur in &current_rows {
         if let Some(wanted) = target_by_id.get(cur.id.as_str()) {
             if upsert_row_no_commit(doc, &cur.id, &wanted.fields, true, attribution)? {
@@ -211,10 +215,11 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
 
     let mut attachments_changed = false;
     if let Some(ref target_attachments) = payload.attachments {
-        let live_slots: BTreeSet<String> = list_document_attachments(doc)
-            .into_iter()
-            .map(|a| a.slot_id)
-            .collect();
+        let live_slots = tearleads_core::canonical::collect_btree_set(
+            list_document_attachments(doc)
+                .into_iter()
+                .map(|a| a.slot_id),
+        );
         let missing: Vec<DocumentAttachment> = target_attachments
             .iter()
             .filter(|a| !live_slots.contains(&a.slot_id))

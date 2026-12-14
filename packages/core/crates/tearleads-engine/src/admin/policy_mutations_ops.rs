@@ -209,8 +209,8 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
     input: &AddGroupMemberInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
     if input.target_encryption.user_id != input.target_member.user_id {
-        return Err(SyncError::Protocol(
-            "target_encryption.user_id must match target_member.user_id".to_owned(),
+        return Err(SyncError::protocol(
+            "target_encryption.user_id must match target_member.user_id",
         ));
     }
     let cur = input.context.current;
@@ -220,9 +220,7 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
         .iter()
         .any(|m| m.user_id == input.target_member.user_id)
     {
-        return Err(SyncError::Protocol(
-            "user is already a group member".to_owned(),
-        ));
+        return Err(SyncError::protocol("user is already a group member"));
     }
     let mut next_projection = cur.projection.clone();
     next_projection.push(input.target_member.clone());
@@ -304,14 +302,12 @@ pub fn build_remove_group_member_policy<R: RngPort + ?Sized>(
         .cloned()
         .collect();
     if next_projection.len() == cur.projection.len() {
-        return Err(SyncError::Protocol("user is not a group member".to_owned()));
+        return Err(SyncError::protocol("user is not a group member"));
     }
     if cur.projection.iter().any(|m| m.role == "admin")
         && !next_projection.iter().any(|m| m.role == "admin")
     {
-        return Err(SyncError::Protocol(
-            "cannot remove the last group admin".to_owned(),
-        ));
+        return Err(SyncError::protocol("cannot remove the last group admin"));
     }
     build_rotated_group_policy(
         rng,
@@ -405,8 +401,6 @@ pub(super) fn resolve_ext_auth<'a>(
         return Ok(None);
     }
     external_authority.map(Some).ok_or_else(|| {
-        SyncError::Protocol(
-            "external principal authority is required for non-direct admin".to_owned(),
-        )
+        SyncError::protocol("external principal authority is required for non-direct admin")
     })
 }

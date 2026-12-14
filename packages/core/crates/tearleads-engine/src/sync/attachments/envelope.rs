@@ -84,9 +84,7 @@ impl BlobEncryptionPlan {
         chunk_index: u32,
     ) -> Result<Vec<u8>, SyncError> {
         if chunk_index >= self.chunk_count {
-            return Err(SyncError::Crypto(
-                "blob chunk index out of range".to_owned(),
-            ));
+            return Err(SyncError::crypto("blob chunk index out of range"));
         }
         let cs_u64 = u64::try_from(self.chunk_size).unwrap_or(1);
         let offset = u64::from(chunk_index) * cs_u64;
@@ -98,7 +96,7 @@ impl BlobEncryptionPlan {
                 .min(cs_u64)
         };
         let len = usize::try_from(len_u64)
-            .map_err(|_| SyncError::Crypto("chunk length exceeds usize".to_owned()))?;
+            .map_err(|_| SyncError::crypto("chunk length exceeds usize"))?;
         let plain = Zeroizing::new(if len == 0 {
             Vec::new()
         } else {
@@ -178,8 +176,8 @@ pub fn prepare_blob_encryption<C: BulkCryptoPort + ?Sized, S: BlobByteSource + ?
     source: &S,
 ) -> Result<BlobEncryptionPlan, SyncError> {
     if organization_id.is_empty() || blob_id.is_empty() || content_key_epoch < 1 {
-        return Err(SyncError::Crypto(
-            "blob encryption requires organizationId, blobId, and epoch >= 1".to_owned(),
+        return Err(SyncError::crypto(
+            "blob encryption requires organizationId, blobId, and epoch >= 1",
         ));
     }
     let chunk_size = BLOB_CHUNK_SIZE_BYTES;
@@ -275,33 +273,27 @@ pub fn parse_blob_v2_envelope(bytes: &[u8]) -> Result<ParsedBlobV2Envelope, Sync
     if bytes.len() < fixed_len
         || bytes.get(..BLOB_ENVELOPE_V2_MAGIC.len()) != Some(BLOB_ENVELOPE_V2_MAGIC)
     {
-        return Err(SyncError::Crypto(
-            "invalid blob v2 envelope magic".to_owned(),
-        ));
+        return Err(SyncError::crypto("invalid blob v2 envelope magic"));
     }
     let len_arr: [u8; 4] = bytes
         .get(BLOB_ENVELOPE_V2_MAGIC.len()..fixed_len)
         .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| SyncError::Crypto("truncated blob v2 header length".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("truncated blob v2 header length"))?;
     let header_len = usize::try_from(u32::from_be_bytes(len_arr)).unwrap_or(usize::MAX);
     if header_len == 0 || header_len > MAX_BLOB_HEADER_BYTES {
-        return Err(SyncError::Crypto(
-            "blob v2 header length out of range".to_owned(),
-        ));
+        return Err(SyncError::crypto("blob v2 header length out of range"));
     }
     let payload_offset = fixed_len
         .checked_add(header_len)
-        .ok_or_else(|| SyncError::Crypto("blob v2 header offset overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 header offset overflow"))?;
     let hdr_bytes = bytes
         .get(fixed_len..payload_offset)
-        .ok_or_else(|| SyncError::Crypto("truncated blob v2 header JSON".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("truncated blob v2 header JSON"))?;
     let (header, base_iv) = parse_header_fields(hdr_bytes)?;
     let expected_total =
         compute_blob_encrypted_byte_length(payload_offset, header.byte_length, header.chunk_count)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) != expected_total {
-        return Err(SyncError::Crypto(
-            "blob v2 encrypted byte length mismatch".to_owned(),
-        ));
+        return Err(SyncError::crypto("blob v2 encrypted byte length mismatch"));
     }
     Ok(ParsedBlobV2Envelope {
         header,
@@ -312,10 +304,10 @@ pub fn parse_blob_v2_envelope(bytes: &[u8]) -> Result<ParsedBlobV2Envelope, Sync
 
 fn parse_header_fields(hdr_bytes: &[u8]) -> Result<(BlobEnvelopeV2Header, [u8; 12]), SyncError> {
     let val: Value = serde_json::from_slice(hdr_bytes)
-        .map_err(|_| SyncError::Crypto("invalid blob v2 header JSON".to_owned()))?;
+        .map_err(|_| SyncError::crypto("invalid blob v2 header JSON"))?;
     let obj = val
         .as_object()
-        .ok_or_else(|| SyncError::Crypto("blob v2 header must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 header must be object"))?;
     let get_s = |k: &str| {
         obj.get(k)
             .and_then(Value::as_str)
@@ -326,43 +318,41 @@ fn parse_header_fields(hdr_bytes: &[u8]) -> Result<(BlobEnvelopeV2Header, [u8; 1
         || obj.get("version").and_then(Value::as_u64) != Some(2)
         || get_s("encryptionSuite")? != CONTENT_RECORD_ENCRYPTION_SUITE
     {
-        return Err(SyncError::Crypto(
-            "blob v2 header format/version/suite mismatch".to_owned(),
+        return Err(SyncError::crypto(
+            "blob v2 header format/version/suite mismatch",
         ));
     }
     let byte_length = obj
         .get("byteLength")
         .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Crypto("blob v2 header missing byteLength".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 header missing byteLength"))?;
     let chunk_size_u64 = obj
         .get("chunkSize")
         .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Crypto("blob v2 header missing chunkSize".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 header missing chunkSize"))?;
     if chunk_size_u64 != u64::try_from(BLOB_CHUNK_SIZE_BYTES).unwrap_or(0) {
-        return Err(SyncError::Crypto(
-            "blob v2 chunkSize must equal 5 MiB".to_owned(),
-        ));
+        return Err(SyncError::crypto("blob v2 chunkSize must equal 5 MiB"));
     }
     let expected_chunks = compute_blob_chunk_count(byte_length, BLOB_CHUNK_SIZE_BYTES)?;
     if obj.get("chunkCount").and_then(Value::as_u64) != Some(u64::from(expected_chunks)) {
-        return Err(SyncError::Crypto(
-            "blob v2 chunkCount disagrees with byteLength".to_owned(),
+        return Err(SyncError::crypto(
+            "blob v2 chunkCount disagrees with byteLength",
         ));
     }
     let epoch_u64 = obj
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Crypto("blob v2 header invalid contentKeyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 header invalid contentKeyEpoch"))?;
     let content_key_epoch = u32::try_from(epoch_u64)
-        .map_err(|_| SyncError::Crypto("blob v2 contentKeyEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::crypto("blob v2 contentKeyEpoch exceeds u32"))?;
     let iv_str = get_s("iv")?;
     let iv_vec = decode_canonical_base64(iv_str)
-        .ok_or_else(|| SyncError::Crypto("blob v2 iv is not canonical base64".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("blob v2 iv is not canonical base64"))?;
     let base_iv: [u8; 12] = iv_vec
         .as_slice()
         .try_into()
-        .map_err(|_| SyncError::Crypto("blob v2 iv must be 12 bytes".to_owned()))?;
+        .map_err(|_| SyncError::crypto("blob v2 iv must be 12 bytes"))?;
     Ok((
         BlobEnvelopeV2Header {
             blob_id: get_s("blobId")?.to_owned(),
@@ -399,9 +389,7 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         || hdr.content_record_id != expected_blob_id
         || hdr.content_key_epoch != expected_epoch
     {
-        return Err(SyncError::Crypto(
-            "blob v2 header identity/epoch mismatch".to_owned(),
-        ));
+        return Err(SyncError::crypto("blob v2 header identity/epoch mismatch"));
     }
     let expected_nonce = compute_content_record_nonce_domain_hash(
         1,
@@ -419,9 +407,7 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         hdr.content_key_epoch,
     )?;
     if hdr.nonce_domain_hash != expected_nonce || hdr.metadata_hash != expected_meta {
-        return Err(SyncError::Crypto(
-            "blob v2 nonce or metadata hash mismatch".to_owned(),
-        ));
+        return Err(SyncError::crypto("blob v2 nonce or metadata hash mismatch"));
     }
     let record_key = derive_blob_content_record_key(
         blob_dek,
@@ -431,7 +417,7 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         &hdr.content_record_id,
     )?;
     let plain_cap = usize::try_from(hdr.byte_length)
-        .map_err(|_| SyncError::Crypto("blob plaintext size exceeds memory".to_owned()))?;
+        .map_err(|_| SyncError::crypto("blob plaintext size exceeds memory"))?;
     let mut plaintext = Zeroizing::new(Vec::with_capacity(plain_cap));
     let mut pos = parsed.payload_offset;
     let cs_u64 = u64::try_from(hdr.chunk_size).unwrap_or(1);
@@ -446,10 +432,10 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         let ct_len = usize::try_from(chunk_plain_len)
             .ok()
             .and_then(|n| n.checked_add(AES_GCM_TAG_BYTES))
-            .ok_or_else(|| SyncError::Crypto("blob chunk ciphertext length overflow".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("blob chunk ciphertext length overflow"))?;
         let ct_slice = encrypted_bytes
             .get(pos..pos + ct_len)
-            .ok_or_else(|| SyncError::Crypto("truncated blob v2 chunk ciphertext".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("truncated blob v2 chunk ciphertext"))?;
         let iv = derive_blob_chunk_iv(&parsed.base_iv, idx);
         let aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
             organization_id,
@@ -466,9 +452,7 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         })?;
         let opened = Zeroizing::new(crypto.aes_256_gcm_open(&*record_key, &iv, &aad, ct_slice)?);
         if u64::try_from(opened.len()).unwrap_or(u64::MAX) != chunk_plain_len {
-            return Err(SyncError::Crypto(
-                "decrypted blob chunk length mismatch".to_owned(),
-            ));
+            return Err(SyncError::crypto("decrypted blob chunk length mismatch"));
         }
         plaintext.extend_from_slice(&opened);
         pos += ct_len;

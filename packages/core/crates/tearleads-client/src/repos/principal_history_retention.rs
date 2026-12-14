@@ -1,7 +1,7 @@
 //! Bounded ref-counted Merkle node and stage retention helpers for
 //! `principal_history_*`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -26,12 +26,12 @@ pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
     tx: &mut S,
     scope_id: &str,
     hashes: &[String],
-) -> Result<BTreeMap<String, PrincipalHistoryNode>, RepoError> {
+) -> Result<StringMap<PrincipalHistoryNode>, RepoError> {
     if hashes.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(StringMap::new());
     }
     let table = "principal_history_nodes";
-    let mut out = BTreeMap::new();
+    let mut out = StringMap::new();
     for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
         let ph = in_placeholders(2, chunk.len());
         let mut bindings = Vec::with_capacity(1 + chunk.len());
@@ -109,12 +109,14 @@ pub(super) fn apply_root_deltas_in_tx<S: StoragePort + ?Sized>(
     if deltas.is_empty() {
         return Ok(());
     }
-    let mut folded: BTreeMap<String, i64> = BTreeMap::new();
+    let mut folded: StringMap<i64> = StringMap::new();
     for d in deltas {
         if d.hash.is_empty() || d.delta == 0 {
             continue;
         }
-        *folded.entry(d.hash.clone()).or_insert(0) += d.delta;
+        if let Some(entry) = folded.get_or_insert_with(&d.hash, || 0) {
+            *entry += d.delta;
+        }
     }
     let hashes: Vec<String> = folded
         .iter()
@@ -187,15 +189,19 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
         }
         let table = "principal_history_nodes";
         let mut to_delete = Vec::with_capacity(res.rows.len());
-        let mut child_decrements: BTreeMap<String, i64> = BTreeMap::new();
+        let mut child_decrements: StringMap<i64> = StringMap::new();
         for row in &res.rows {
             let hash = req_text(row, table, "hash")?;
             to_delete.push(hash);
-            if let Some(left) = opt_text(row, table, "left_hash")? {
-                *child_decrements.entry(left).or_insert(0) += 1;
+            if let Some(left) = opt_text(row, table, "left_hash")?
+                && let Some(entry) = child_decrements.get_or_insert_with(&left, || 0)
+            {
+                *entry += 1;
             }
-            if let Some(right) = opt_text(row, table, "right_hash")? {
-                *child_decrements.entry(right).or_insert(0) += 1;
+            if let Some(right) = opt_text(row, table, "right_hash")?
+                && let Some(entry) = child_decrements.get_or_insert_with(&right, || 0)
+            {
+                *entry += 1;
             }
         }
         let ph = in_placeholders(2, to_delete.len());
@@ -214,7 +220,7 @@ pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
         )?;
         total_reclaimed += to_delete.len();
 
-        for (child_hash, count) in child_decrements {
+        for (child_hash, count) in child_decrements.into_sorted_vec() {
             let _ = exec_sql(
                 tx,
                 r#"UPDATE "principal_history_nodes"

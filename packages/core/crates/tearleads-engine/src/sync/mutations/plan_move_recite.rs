@@ -1,8 +1,6 @@
 //! Container `move` (with replay adoption) and `recite` plan builders
 //! (`moveArtifacts.ts` and `recitePlan.ts` parity).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -185,7 +183,7 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     projection: &Value,
     author: &ContainerMutationAuthor,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     signed_at: &str,
 ) -> Result<ContainerRecitePlan, SyncError> {
     let leaf = read_projection_leaf(projection)?;
@@ -228,7 +226,7 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     let next_epoch = leaf
         .epoch
         .checked_add(1)
-        .ok_or_else(|| SyncError::Protocol("manifest epoch overflow".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1,
         "containerId": leaf.container_id,
@@ -319,13 +317,13 @@ fn collect_path_pins(path: &[Value]) -> Result<Vec<(String, String, u64, String)
     for bundle in path {
         let st = bundle
             .get("state")
-            .ok_or_else(|| SyncError::Protocol("path bundle missing state".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("path bundle missing state"))?;
         let cid = req_str(st, "containerId", "path pin")?.to_owned();
         let oid = req_str(st, "organizationId", "path pin")?.to_owned();
         let ep = st
             .get("epoch")
             .and_then(Value::as_u64)
-            .ok_or_else(|| SyncError::Protocol("path pin missing epoch".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("path pin missing epoch"))?;
         let mh = req_str(bundle, "manifestHash", "path pin")?.to_owned();
         pins.push((oid, cid, ep, mh));
     }

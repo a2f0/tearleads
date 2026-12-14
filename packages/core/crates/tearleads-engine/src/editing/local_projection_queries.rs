@@ -81,7 +81,7 @@ pub struct ContainerProjectionDelta {
     /// Ordered document summaries in `container_id`.
     pub document_summaries: Vec<ProjectionDocumentSummary>,
     /// Full linked container IDs per server `document_id`.
-    pub linked_container_ids_by_document_id: BTreeMap<String, Vec<String>>,
+    pub linked_container_ids_by_document_id: tearleads_core::canonical::StringMap<Vec<String>>,
     /// Coordinator `document_revision` captured when this delta began loading.
     pub captured_revision: u64,
 }
@@ -113,7 +113,7 @@ pub struct LocalProjectionSnapshot {
     /// Cached per-container document summaries.
     pub document_summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
     /// Merged linked container IDs per server `document_id`.
-    pub linked_container_ids_by_document_id: BTreeMap<String, Vec<String>>,
+    pub linked_container_ids_by_document_id: tearleads_core::canonical::StringMap<Vec<String>>,
 }
 
 pub(super) fn query_rows<S: StoragePort + ?Sized>(
@@ -349,7 +349,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
     )?;
 
     let mut document_summaries = Vec::with_capacity(rows.len());
-    let mut linked_container_ids_by_document_id = BTreeMap::new();
+    let mut linked_container_ids_by_document_id = tearleads_core::canonical::StringMap::new();
     let mut server_doc_ids = BTreeSet::new();
     for row in &rows {
         if let Some(summary) = decode_summary_row(row) {

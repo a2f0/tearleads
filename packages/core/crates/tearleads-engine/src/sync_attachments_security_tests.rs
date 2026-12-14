@@ -8,6 +8,7 @@ use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments, upsert_pending_attachment,
 };
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -20,7 +21,9 @@ use crate::sync::attachments::{
     reconcile_removed_attachment_slots, sign_blob_attachment_write_header,
     upload_and_bind_document_attachment,
 };
-use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::document_sync_wire::{
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+};
 use crate::sync::hex_lower;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{
@@ -363,7 +366,7 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
         })],
         false,
     );
-    let mut signer_pks = BTreeMap::new();
+    let mut signer_pks = WriterKeyMap::new();
     signer_pks.insert(
         WriterKeyIdentity {
             writer_user_id: "user-test".to_owned(),
@@ -372,7 +375,7 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
         },
         fx.dsa_pk.clone(),
     );
-    let mut keks = BTreeMap::new();
+    let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
     let mut store = MemoryBlobStore::new();
     let mut rejected = BTreeSet::new();
@@ -392,7 +395,7 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
                 content_sha256: hex_lower(&sha256_bytes(plaintext)),
                 max_encrypted_bytes: None,
             }],
-            held_slots: &BTreeMap::new(),
+            held_slots: &StringMap::new(),
             document_authorization: &doc_auth,
             signer_public_keys: &signer_pks,
             container_keks_by_epoch_id: &keks,

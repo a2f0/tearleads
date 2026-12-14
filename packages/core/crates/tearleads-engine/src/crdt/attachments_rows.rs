@@ -62,7 +62,7 @@ pub struct DocumentRow {
     /// Loro peer that wrote `@createdAt`.
     pub created_by_peer: Option<PeerID>,
     /// Per-cell last-editor peers keyed identically to `fields`.
-    pub field_editors: BTreeMap<String, Option<PeerID>>,
+    pub field_editors: tearleads_core::canonical::StringMap<Option<PeerID>>,
 }
 
 impl DocumentRow {
@@ -306,14 +306,14 @@ fn parse_document_row(row: &LoroMap) -> Option<DocumentRow> {
         return None;
     }
     let mut fields = BTreeMap::new();
-    let mut field_editors = BTreeMap::new();
+    let mut field_editors = tearleads_core::canonical::StringMap::new();
     row.for_each(|key, value| {
         if key.starts_with(ROW_META_PREFIX) {
             return;
         }
         if let ValueOrContainer::Value(LoroValue::String(text)) = value {
             fields.insert(key.to_owned(), (*text).clone());
-            field_editors.insert(key.to_owned(), row.get_last_editor(key));
+            let _ = field_editors.insert(key.to_owned(), row.get_last_editor(key));
         }
     });
     Some(DocumentRow {

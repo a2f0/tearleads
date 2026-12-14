@@ -10,7 +10,9 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intents::list_all_local_intents;
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document, decode_base64, import_updates};
@@ -289,8 +291,8 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     });
     let mut client = authed_mock_client(&mut http, &clock);
     let owner_keys = owner.caller_keys();
-    let owner_targets = BTreeMap::from([("user-owner".to_owned(), owner.target.clone())]);
-    let empty_groups = BTreeMap::new();
+    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
+    let empty_groups = StringMap::new();
     let owner_signers = signer_keys_for(&[&owner]);
     let owner_ctx = make_ctx(
         &owner,
@@ -315,7 +317,7 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
             signing_private_key: &[21_u8; 32],
             guide_text: None,
             mutation_ctx: owner_ctx,
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
         },
     )
     .unwrap();
@@ -341,10 +343,10 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
     collab: &UserActor,
 ) {
     let crypto = PureRustBulkCrypto;
-    let empty_groups = BTreeMap::new();
+    let empty_groups = StringMap::new();
     let collab_root = make_root_plan(rng, "org-collab", "ctr-collab-root", collab);
     let collab_keys = collab.caller_keys();
-    let collab_targets = BTreeMap::from([
+    let collab_targets = StringMap::from([
         ("user-collab".to_owned(), collab.target.clone()),
         ("user-owner".to_owned(), owner.target.clone()),
     ]);
@@ -361,7 +363,7 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
         seen_keys: Vec::new(),
     };
     let mut collab_held = HeldProjectionCitations::default();
-    let mut collaborator_known_keks = BTreeMap::new();
+    let mut collaborator_known_keks = StringMap::new();
     // Passing the owner's DB instead of a collaborator-scoped DB must be refused.
     assert!(matches!(
         seed_read_only_collaborator_refusal_share(

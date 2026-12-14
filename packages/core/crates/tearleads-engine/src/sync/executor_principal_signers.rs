@@ -1,10 +1,8 @@
 //! Per-state principal-policy signer resolution and device-chain monotonicity
 //! enforcement (matching TypeScript `principalPolicySigners.ts`).
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 
 use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
@@ -164,28 +162,28 @@ fn push_group_target(org_id: &str, h: &Value, out: &mut Vec<ReferencedGroupTarge
 ///   policy state may be signed by `dev`.
 pub(super) fn resolve_policy_signers_for_bundle(
     bundle: &Value,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    histories: &BTreeMap<String, TrustedUserChainHistory>,
+    signer_public_keys: &super::WriterKeyMap,
+    histories: &StringMap<TrustedUserChainHistory>,
 ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
     let mut ordered_states: Vec<(u64, &Value)> = Vec::new();
     if let Some(prev_arr) = bundle.get("previousStates").and_then(Value::as_array) {
         for entry in prev_arr {
-            let state = entry.get("state").ok_or_else(|| {
-                SyncError::Protocol("policy previousStates entry missing state".to_owned())
-            })?;
+            let state = entry
+                .get("state")
+                .ok_or_else(|| SyncError::protocol("policy previousStates entry missing state"))?;
             let ver = req_state_version(state)?;
             ordered_states.push((ver, state));
         }
     }
     let cur_state = bundle
         .get("currentState")
-        .ok_or_else(|| SyncError::Protocol("policy bundle missing currentState".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("policy bundle missing currentState"))?;
     let cur_ver = req_state_version(cur_state)?;
     ordered_states.push((cur_ver, cur_state));
     tearleads_core::canonical::sort_stable_by_key(&mut ordered_states, |(ver, _)| *ver);
 
-    let mut high_water_by_user: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut resolved: BTreeMap<(String, String), PrincipalPolicySignerKey> = BTreeMap::new();
+    let mut high_water_by_user: StringMap<u64> = StringMap::new();
+    let mut resolved: StringMap<PrincipalPolicySignerKey> = StringMap::new();
 
     for (_ver, state) in ordered_states {
         let uid = req_state_str(state, "signerUserId")?;
@@ -222,31 +220,35 @@ pub(super) fn resolve_policy_signers_for_bundle(
                         "policy state signer device {uid}/{dev_id} was already removed in an earlier policy state"
                     )));
                 }
-                let entry = high_water_by_user.entry(uid).or_insert(0);
-                *entry = (*entry).max(cited_ver);
+                if let Some(entry) = high_water_by_user.get_or_insert_with(uid, || 0) {
+                    *entry = (*entry).max(cited_ver);
+                }
                 dev_pk.to_vec()
             }
         };
 
-        let key = (uid.to_owned(), fp.to_owned());
-        let _ = resolved
-            .entry(key)
-            .or_insert_with(|| PrincipalPolicySignerKey {
-                user_id: uid.to_owned(),
-                signing_key_fingerprint: fp.to_owned(),
-                signing_public_key: pk,
-            });
+        let key = format!("{uid}\0{fp}");
+        if !resolved.contains_key(&key) {
+            let _ = resolved.insert(
+                key,
+                PrincipalPolicySignerKey {
+                    user_id: uid.to_owned(),
+                    signing_key_fingerprint: fp.to_owned(),
+                    signing_public_key: pk,
+                },
+            );
+        }
     }
 
-    Ok(resolved.into_values().collect())
+    Ok(resolved.into_values_vec())
 }
 
 fn resolve_root_policy_signer(
     uid: &str,
     device_id: &str,
     fp: &str,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    histories: &BTreeMap<String, TrustedUserChainHistory>,
+    signer_public_keys: &super::WriterKeyMap,
+    histories: &StringMap<TrustedUserChainHistory>,
 ) -> Result<Vec<u8>, SyncError> {
     if let Some(hist) = histories.get(uid) {
         let (root_fp, root_pk) = hist.root_signer();
@@ -286,7 +288,7 @@ fn req_state_version(state: &Value) -> Result<u64, SyncError> {
         .get("version")
         .and_then(Value::as_u64)
         .filter(|&v| v >= 1)
-        .ok_or_else(|| SyncError::Protocol("policy state missing positive version".to_owned()))
+        .ok_or_else(|| SyncError::protocol("policy state missing positive version"))
 }
 
 fn req_state_str<'a>(state: &'a Value, field: &str) -> Result<&'a str, SyncError> {

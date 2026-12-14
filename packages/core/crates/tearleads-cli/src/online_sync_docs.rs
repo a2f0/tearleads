@@ -111,8 +111,12 @@ where
             &[],
             &group_policies,
         )?
-        .remove(&(mat.manifest_hash.clone(), target_hash.to_owned()))
-        {
+        .remove(
+            &tearleads_engine::sync::document_pull::document_authorization_key(
+                &mat.manifest_hash,
+                target_hash,
+            ),
+        ) {
             Some(auth) => auth,
             None => build_doc_auth_evidence(
                 input.doc_manifest,
@@ -133,9 +137,12 @@ where
             keys.principal_policies_value_at("referenced"),
         )?
     };
-    let mut auths = BTreeMap::new();
+    let mut auths = tearleads_core::canonical::StringMap::new();
     let _ = auths.insert(
-        (mat.manifest_hash.clone(), target_hash.to_owned()),
+        tearleads_engine::sync::document_pull::document_authorization_key(
+            &mat.manifest_hash,
+            target_hash,
+        ),
         doc_auth.clone(),
     );
     pull_document_pages(
@@ -225,7 +232,7 @@ fn verify_document_manifest_and_deks<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    keks_flat: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    keks_flat: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     input: &PullVerifiedDocumentInput<'_>,
 ) -> Result<VerifiedDocumentKeys, CliError>
 where
@@ -292,8 +299,8 @@ where
 }
 
 struct PullPagesContext<'a> {
-    keks_flat: &'a BTreeMap<String, Zeroizing<[u8; 32]>>,
-    auths: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+    keks_flat: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    auths: &'a tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>,
     target_hash: &'a str,
     input: &'a PullVerifiedDocumentInput<'a>,
 }
@@ -410,10 +417,12 @@ fn resolve_page_signers_deks_and_auths<S, H, K, C>(
     ctx: &PullPagesContext<'_>,
     mat: &mut VerifiedDocumentKeys,
     response: &tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire,
-    group_policies: &BTreeMap<String, tearleads_engine::sync::mutations::GroupPrincipalPolicyRef>,
+    group_policies: &tearleads_core::canonical::StringMap<
+        tearleads_engine::sync::mutations::GroupPrincipalPolicyRef,
+    >,
     fetched_dek_log: &mut bool,
     historical_bundles: &mut Vec<Value>,
-) -> Result<BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>, CliError>
+) -> Result<tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>, CliError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,

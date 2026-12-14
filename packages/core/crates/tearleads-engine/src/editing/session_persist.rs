@@ -1,8 +1,6 @@
 //! Atomic SQLite creation and initial loading helpers for
 //! [`super::session::DocumentSession`].
 
-use std::collections::BTreeMap;
-
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::{
@@ -110,11 +108,12 @@ fn build_initial_session_doc(
         set_document_text(&doc, text)?;
     }
     if !options.initial_fields.is_empty() {
-        let patch: BTreeMap<String, Option<String>> = options
-            .initial_fields
-            .iter()
-            .map(|(k, v)| (k.clone(), Some(v.clone())))
-            .collect();
+        let patch = tearleads_core::canonical::StringMap::from_pairs(
+            options
+                .initial_fields
+                .iter()
+                .map(|(k, v)| (k.clone(), Some(v.clone()))),
+        );
         write_structured_fields(&doc, &patch)?;
     }
     for (row_id, fields, attr) in &options.initial_rows {

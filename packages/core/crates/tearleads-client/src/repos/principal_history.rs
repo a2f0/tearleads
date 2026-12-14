@@ -2,7 +2,9 @@
 //! `principal_history_prefixes`, `principal_history_stages`, and
 //! `principal_key_envelope_archive`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -41,9 +43,9 @@ pub fn write_principal_history_entries<S: StoragePort + ?Sized>(
     if entries.is_empty() {
         return Ok(());
     }
-    let mut deduped: BTreeMap<(&str, &str), &PrincipalHistoryEntry> = BTreeMap::new();
+    let mut deduped: StringMap<&PrincipalHistoryEntry> = StringMap::new();
     for entry in entries {
-        deduped.insert((entry.scope_id.as_str(), entry.leaf_hash.as_str()), entry);
+        let _ = deduped.insert(format!("{}\0{}", entry.scope_id, entry.leaf_hash), entry);
     }
     run_in_savepoint(storage, "write_history_entries", |tx| {
         for entry in deduped.values() {
@@ -77,12 +79,12 @@ pub fn read_principal_history_entries<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
     leaf_hashes: &[String],
-) -> Result<BTreeMap<String, PrincipalHistoryEntry>, RepoError> {
+) -> Result<StringMap<PrincipalHistoryEntry>, RepoError> {
     if leaf_hashes.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(StringMap::new());
     }
     let table = "principal_history_entries";
-    let mut out = BTreeMap::new();
+    let mut out = StringMap::new();
     for chunk in leaf_hashes.chunks(SQLITE_IN_BATCH_SIZE) {
         let ph = in_placeholders(2, chunk.len());
         let mut bindings = Vec::with_capacity(1 + chunk.len());
@@ -125,12 +127,12 @@ pub fn read_principal_history_proof_nodes<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
     hashes: &[String],
-) -> Result<BTreeMap<String, PrincipalHistoryProofNode>, RepoError> {
+) -> Result<StringMap<PrincipalHistoryProofNode>, RepoError> {
     if hashes.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(StringMap::new());
     }
     let table = "principal_history_nodes";
-    let mut out = BTreeMap::new();
+    let mut out = StringMap::new();
     for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
         let ph = in_placeholders(2, chunk.len());
         let mut bindings = Vec::with_capacity(1 + chunk.len());
@@ -168,9 +170,9 @@ pub fn read_principal_history_proof_nodes<S: StoragePort + ?Sized>(
 fn load_nodes_with_old_children<S: StoragePort + ?Sized>(
     tx: &mut S,
     scope_id: &str,
-    deduped: &BTreeMap<&str, &PrincipalHistoryProofNode>,
+    deduped: &StringMap<&PrincipalHistoryProofNode>,
     root_deltas: &[PrincipalHistoryRootDelta],
-) -> Result<BTreeMap<String, PrincipalHistoryNode>, RepoError> {
+) -> Result<StringMap<PrincipalHistoryNode>, RepoError> {
     let mut touched: BTreeSet<String> = BTreeSet::new();
     for node in deduped.values() {
         touched.insert(node.hash.clone());
@@ -187,7 +189,7 @@ fn load_nodes_with_old_children<S: StoragePort + ?Sized>(
 
     let mut old_children = BTreeSet::new();
     for (hash, next_node) in deduped {
-        if let Some(prev) = state.get(*hash)
+        if let Some(prev) = state.get(hash)
             && (prev.left_hash.as_deref() != Some(next_node.left_hash.as_str())
                 || prev.right_hash.as_deref() != Some(next_node.right_hash.as_str()))
         {
@@ -206,7 +208,9 @@ fn load_nodes_with_old_children<S: StoragePort + ?Sized>(
     if !old_children.is_empty() {
         let extra =
             load_nodes_by_hashes(tx, scope_id, &old_children.into_iter().collect::<Vec<_>>())?;
-        state.extend(extra);
+        for (k, v) in extra.into_sorted_vec() {
+            let _ = state.insert(k, v);
+        }
     }
     Ok(state)
 }
@@ -227,16 +231,16 @@ pub fn write_principal_history_nodes<S: StoragePort + ?Sized>(
         return Ok(());
     }
     run_in_savepoint(storage, "write_history_nodes", |tx| {
-        let mut deduped: BTreeMap<&str, &PrincipalHistoryProofNode> = BTreeMap::new();
+        let mut deduped: StringMap<&PrincipalHistoryProofNode> = StringMap::new();
         for node in nodes {
-            deduped.insert(node.hash.as_str(), node);
+            let _ = deduped.insert(node.hash.clone(), node);
         }
         let mut state = load_nodes_with_old_children(tx, scope_id, &deduped, root_deltas)?;
 
         let mut dirty = BTreeSet::new();
         let mut child_deltas: Vec<(String, i64)> = Vec::new();
         for (hash, next_node) in &deduped {
-            let prev = state.get(*hash).cloned();
+            let prev = state.get(hash).cloned();
             let was_stored = prev
                 .as_ref()
                 .is_some_and(|p| p.left_hash.is_some() && p.right_hash.is_some());
@@ -261,18 +265,18 @@ pub fn write_principal_history_nodes<S: StoragePort + ?Sized>(
             let ref_count = prev.as_ref().map_or(0, |p| p.reference_count);
             let managed = prev.as_ref().is_none_or(|p| p.managed || !was_stored);
             state.insert(
-                (*hash).to_owned(),
+                hash.clone(),
                 PrincipalHistoryNode {
                     scope_id: scope_id.to_owned(),
                     organization_id: organization_id.to_owned(),
-                    hash: (*hash).to_owned(),
+                    hash: hash.clone(),
                     reference_count: ref_count,
                     managed,
                     left_hash: Some(next_node.left_hash.clone()),
                     right_hash: Some(next_node.right_hash.clone()),
                 },
             );
-            dirty.insert((*hash).to_owned());
+            dirty.insert(hash.clone());
         }
 
         for (child_hash, delta) in child_deltas {
@@ -307,7 +311,7 @@ pub fn write_principal_history_nodes<S: StoragePort + ?Sized>(
 }
 
 fn apply_in_memory_delta(
-    state: &mut BTreeMap<String, PrincipalHistoryNode>,
+    state: &mut StringMap<PrincipalHistoryNode>,
     dirty: &mut BTreeSet<String>,
     scope_id: &str,
     organization_id: &str,

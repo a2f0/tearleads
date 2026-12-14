@@ -11,10 +11,10 @@ pub mod sources;
 /// Chunked AES-256-GCM encryption and random-access range decryption.
 pub mod stream;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
+use tearleads_core::canonical::StringMap;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -117,7 +117,7 @@ pub trait BlobStorePort {
 /// wrapping inside [`EncryptedBlobStore`].
 #[derive(Debug, Default, Clone)]
 pub struct MemoryBlobStore {
-    entries: BTreeMap<String, Arc<[u8]>>,
+    entries: StringMap<Arc<[u8]>>,
 }
 
 impl MemoryBlobStore {

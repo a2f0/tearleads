@@ -452,7 +452,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
 
     fn bearer_header(&self) -> Result<HttpHeader, SyncError> {
         let session = self.session.as_ref().ok_or_else(|| {
-            SyncError::Protocol("authenticated request attempted without active session".to_owned())
+            SyncError::protocol("authenticated request attempted without active session")
         })?;
         Ok(HttpHeader {
             name: "Authorization".to_owned(),

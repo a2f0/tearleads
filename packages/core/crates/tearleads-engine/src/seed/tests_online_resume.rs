@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
@@ -184,9 +186,9 @@ fn run_online_pass<H: HttpPort>(
 ) -> Result<super::runner::SeedContinuityOnlineReport, SeedError> {
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
+    let mut user_targets = StringMap::new();
     user_targets.insert("user-alice".to_owned(), alice.target.clone());
-    let empty_groups = BTreeMap::new();
+    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[alice]);
     let mut initial_projs = BTreeMap::new();
     initial_projs.insert("ctr-root".to_owned(), root_proj.clone());
@@ -208,7 +210,7 @@ fn run_online_pass<H: HttpPort>(
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: initial_projs,
-            known_keks: BTreeMap::new(),
+            known_keks: StringMap::new(),
             existing_grants: Vec::new(),
         },
         NoRoster::None,

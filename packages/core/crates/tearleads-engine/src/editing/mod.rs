@@ -116,6 +116,7 @@ pub use recovery_folders::{RecoveryFolder, discard_recovery_folder, list_recover
 pub use session::{DocumentSession, DocumentSessionManager};
 pub use session_manager::ApplySessionEditRequest;
 pub use session_ops::replace_document_attachment;
+pub use session_refresh::persist_attachment_projections_in_tx;
 pub use session_state::{
     DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
 };

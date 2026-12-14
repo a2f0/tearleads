@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::history::{
@@ -20,6 +18,7 @@ use crate::crdt::{
 };
 use crate::materializer::DocumentMaterializationInput;
 use crate::sync::crypto_records::compute_content_record_nonce_domain_hash;
+use crate::sync::device_chain::EpochSecretMap;
 use crate::sync::document_pull::{
     ApplyPulledPageInput, DocumentPullBatchResult, DocumentPullItemFailure,
     judge_and_apply_pulled_document_page, pull_document_page, query_document_pulls,
@@ -281,7 +280,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
         }],
     });
     let parsed_pull = parse_document_sync_response(&server_pull_json, "doc-shared-1", 1).unwrap();
-    let mut deks_map = BTreeMap::new();
+    let mut deks_map = EpochSecretMap::new();
     deks_map.insert(1, Zeroizing::new(dek));
     let deks = RecoveredDocumentDeks { by_epoch: deks_map };
     let writer_keys = make_writer_keys("alice", "dev-a", pub_a);

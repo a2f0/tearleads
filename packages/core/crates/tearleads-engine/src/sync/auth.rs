@@ -8,6 +8,7 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
@@ -42,11 +43,8 @@ impl std::fmt::Debug for TwoFactorCredential<'_> {
 /// Optional parameters for [`authenticate_with_signing_key`].
 #[derive(Default, Clone)]
 pub struct AuthenticateOptions<'a> {
-    /// Target user ID being authenticated. When an active session is already
-    /// installed on `client` for a different user, authentication is refused
-    /// before calling `/auth/challenge` so no orphaned server session is minted;
-    /// when `/auth/verify` returns a different `userId`, the new token is
-    /// revoked and authentication fails.
+    /// Target user ID being authenticated. Refuses mismatched active sessions
+    /// before `/auth/challenge` and revokes mismatched `/auth/verify` tokens.
     pub user_id: Option<&'a str>,
     /// Pre-fetched 64-hex challenge string from `POST /auth/challenge`. When
     /// `Some`, skips issuing a second `POST /auth/challenge` request.
@@ -157,8 +155,8 @@ where
     let resp = client.post_json("/auth/verify", Some(&verify_body), false)?;
     let authenticated = resp.get("authenticated").and_then(Value::as_bool);
     if authenticated != Some(true) {
-        return Err(SyncError::Protocol(
-            "POST /auth/verify did not return authenticated: true".to_owned(),
+        return Err(SyncError::protocol(
+            "POST /auth/verify did not return authenticated: true",
         ));
     }
     let token = req_non_empty_str(&resp, "token")?;
@@ -210,8 +208,8 @@ fn resolve_auth_challenge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<String, SyncError> {
     if let Some(supplied) = supplied_challenge {
         if !is_sha256_hex(supplied) {
-            return Err(SyncError::Protocol(
-                "supplied auth challenge must be 64-char lowercase hex".to_owned(),
+            return Err(SyncError::protocol(
+                "supplied auth challenge must be 64-char lowercase hex",
             ));
         }
         return Ok(supplied.to_owned());
@@ -226,9 +224,7 @@ fn resolve_auth_challenge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         .and_then(Value::as_str)
         .filter(|c| is_sha256_hex(c))
         .map(str::to_owned)
-        .ok_or_else(|| {
-            SyncError::Protocol("POST /auth/challenge returned invalid challenge hex".to_owned())
-        })
+        .ok_or_else(|| SyncError::protocol("POST /auth/challenge returned invalid challenge hex"))
 }
 
 fn build_auth_verify_body(
@@ -278,6 +274,18 @@ pub fn logout_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     res.map(|_| ())
 }
 
+/// Optional caller-supplied fingerprint expectations checked BEFORE persisting
+/// a fetched user identity in `trusted_user_identity_pins`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ExpectedUserIdentityFingerprints<'a> {
+    /// Expected SHA-256 hex fingerprint of `signingPublicKey`.
+    pub signing_key_fingerprint: Option<&'a str>,
+    /// Expected SHA-256 hex fingerprint of `encapsulationPublicKey`.
+    pub encapsulation_key_fingerprint: Option<&'a str>,
+    /// Expected identity-link v1 bundle fingerprint (`user_identity_bundle_fingerprint`).
+    pub bundle_fingerprint: Option<&'a str>,
+}
+
 /// Fetches a user's root identity keys from `GET /auth/user-identity/{userId}`,
 /// validates ML-DSA-87 and ML-KEM-1024 public keys against their SHA-256
 /// fingerprints, and pins/checks them in `trusted_user_identity_pins`.
@@ -299,16 +307,48 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    fetch_and_pin_verified_user_identity(
+        storage,
+        client,
+        user_id,
+        provenance,
+        now_iso,
+        ExpectedUserIdentityFingerprints::default(),
+    )
+}
+
+/// Variant of [`fetch_and_pin_user_identity`] that validates optional
+/// caller-supplied signing, encapsulation, and identity-link bundle
+/// fingerprints BEFORE writing to `trusted_user_identity_pins`, preventing a
+/// dishonest server from poisoning local pins on a mismatched identity link.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, malformed/mismatched keys, expected
+/// fingerprint mismatch, or pin equivocation.
+pub fn fetch_and_pin_verified_user_identity<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    user_id: &str,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+    expected: ExpectedUserIdentityFingerprints<'_>,
+) -> Result<TrustedUserIdentityPin, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     validate_path_segment(user_id, "userId")?;
     let path = format!("/auth/user-identity/{user_id}");
     let resp = client.get_json(&path, true)?;
-    verify_and_pin_user_identity_response(
+    verify_and_pin_user_identity_response_with_expected(
         storage,
         client.api_origin(),
         user_id,
         &resp,
         provenance,
         now_iso,
+        expected,
     )
 }
 
@@ -319,6 +359,26 @@ pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
     resp: &Value,
     provenance: IdentityPinProvenance,
     now_iso: &str,
+) -> Result<TrustedUserIdentityPin, SyncError> {
+    verify_and_pin_user_identity_response_with_expected(
+        storage,
+        api_origin,
+        user_id,
+        resp,
+        provenance,
+        now_iso,
+        ExpectedUserIdentityFingerprints::default(),
+    )
+}
+
+fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    resp: &Value,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+    expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<TrustedUserIdentityPin, SyncError> {
     let resp_user_id = req_non_empty_str(resp, "userId")?;
     if resp_user_id != user_id {
@@ -331,33 +391,41 @@ pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
     let enc_pk_b64 = req_non_empty_str(resp, "encapsulationPublicKey")?;
     let enc_fp = req_non_empty_str(resp, "encapsulationKeyFingerprint")?;
 
-    let signing_pk = decode_canonical_base64(&signing_pk_b64).ok_or_else(|| {
-        SyncError::Crypto("user signingPublicKey is not canonical base64".to_owned())
-    })?;
+    let signing_pk = decode_canonical_base64(&signing_pk_b64)
+        .ok_or_else(|| SyncError::crypto("user signingPublicKey is not canonical base64"))?;
     if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
         return Err(SyncError::Crypto(format!(
             "user signingPublicKey must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
         )));
     }
     if hex_lower(&sha256_bytes(&signing_pk)) != signing_fp {
-        return Err(SyncError::Crypto(
-            "user signingKeyFingerprint does not match signingPublicKey".to_owned(),
+        return Err(SyncError::crypto(
+            "user signingKeyFingerprint does not match signingPublicKey",
         ));
     }
 
-    let enc_pk = decode_canonical_base64(&enc_pk_b64).ok_or_else(|| {
-        SyncError::Crypto("user encapsulationPublicKey is not canonical base64".to_owned())
-    })?;
+    let enc_pk = decode_canonical_base64(&enc_pk_b64)
+        .ok_or_else(|| SyncError::crypto("user encapsulationPublicKey is not canonical base64"))?;
     if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
-        return Err(SyncError::Crypto(
-            "user encapsulationPublicKey is not a valid ML-KEM-1024 public key".to_owned(),
+        return Err(SyncError::crypto(
+            "user encapsulationPublicKey is not a valid ML-KEM-1024 public key",
         ));
     }
     if hex_lower(&sha256_bytes(&enc_pk)) != enc_fp {
-        return Err(SyncError::Crypto(
-            "user encapsulationKeyFingerprint does not match encapsulationPublicKey".to_owned(),
+        return Err(SyncError::crypto(
+            "user encapsulationKeyFingerprint does not match encapsulationPublicKey",
         ));
     }
+
+    verify_expected_identity_fingerprints(
+        api_origin,
+        user_id,
+        &signing_pk,
+        &signing_fp,
+        &enc_pk,
+        &enc_fp,
+        expected,
+    )?;
 
     let pin = TrustedUserIdentityPin {
         identity_trust_domain: api_origin.to_owned(),
@@ -375,6 +443,46 @@ pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
     Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 
+/// Checks optional caller-supplied fingerprint expectations against verified
+/// identity keys.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] when any supplied expectation does not match.
+pub fn verify_expected_identity_fingerprints(
+    api_origin: &str,
+    user_id: &str,
+    signing_pk: &[u8],
+    signing_fp: &str,
+    enc_pk: &[u8],
+    enc_fp: &str,
+    expected: ExpectedUserIdentityFingerprints<'_>,
+) -> Result<(), SyncError> {
+    if let Some(exp) = expected.signing_key_fingerprint
+        && signing_fp != exp
+    {
+        return Err(SyncError::crypto(
+            "fetched user signingKeyFingerprint does not match expected fingerprint",
+        ));
+    }
+    if let Some(exp) = expected.encapsulation_key_fingerprint
+        && enc_fp != exp
+    {
+        return Err(SyncError::crypto(
+            "fetched user encapsulationKeyFingerprint does not match expected fingerprint",
+        ));
+    }
+    if let Some(exp) = expected.bundle_fingerprint {
+        let actual = user_identity_bundle_fingerprint(api_origin, user_id, signing_pk, enc_pk);
+        if actual != exp {
+            return Err(SyncError::crypto(
+                "fetched user identity bundle fingerprint does not match expected fingerprint",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
 fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
     val.get(key)
         .and_then(Value::as_str)
@@ -383,6 +491,7 @@ fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
         .ok_or_else(|| SyncError::Protocol(format!("auth response missing string field {key}")))
 }
 
+#[inline(never)]
 fn opt_non_empty_str(val: &Value, key: &str) -> Option<String> {
     val.get(key)
         .and_then(Value::as_str)

@@ -72,12 +72,12 @@ pub(super) fn verify_grant_and_build_put<P: StepPorts>(
     let stage = active
         .stage
         .as_ref()
-        .ok_or_else(|| SyncError::Protocol("missing active stage for part grant".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("missing active stage for part grant"))?;
     if resp.get("stageId").and_then(Value::as_str) != Some(stage.stage_id.as_str())
         || resp.get("uploadId").and_then(Value::as_str) != Some(stage.upload_id.as_str())
     {
-        return Err(SyncError::Protocol(
-            "part upload grant stage/upload mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "part upload grant stage/upload mismatch",
         ));
     }
     let grant = parse_part_grant(&resp)?;
@@ -85,9 +85,7 @@ pub(super) fn verify_grant_and_build_put<P: StepPorts>(
         || grant.byte_length != part_bytes.len()
         || grant.content_md5 != md5
     {
-        return Err(SyncError::Protocol(
-            "part upload grant metadata mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("part upload grant metadata mismatch"));
     }
     build_part_put_request(deps, &grant, part_bytes)
 }
@@ -97,7 +95,7 @@ pub(super) fn verify_part_put_etag(raw: Result<HttpResponse, PortError>) -> Resu
     let _etag = find_header(&resp.headers, "etag")
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol("signed part PUT response missing ETag".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("signed part PUT response missing ETag"))?;
     Ok(())
 }
 

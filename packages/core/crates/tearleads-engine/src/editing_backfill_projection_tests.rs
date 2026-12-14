@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
@@ -7,6 +5,7 @@ use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_document_search_entry, search_containers_hybrid,
     search_documents_hybrid, upsert_container_search_entry, upsert_document_search_entry,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::editing::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DOCUMENTS_APP_KIND, DocumentSessionManager,
@@ -48,7 +47,7 @@ fn insert_container(
 
 #[test]
 fn calendar_indexable_kinds_match_all_26_projectors() {
-    let sample_fields = BTreeMap::from([
+    let sample_fields = StringMap::from([
         (
             "birthday".to_owned(),
             RawFieldValue::String("1990-05-15".to_owned()),

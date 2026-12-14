@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tearleads_core::canonical::StringMap;
+
 use tearleads_client::ports::WebSocketFrame;
 use tearleads_client::subsystems::containers::{
     RECONNECT_FIRST_DELAY_MS, RECONNECT_MAX_RETRY_MS, ReconnectRefreshEvent,
@@ -14,8 +16,7 @@ use tearleads_client::subsystems::containers::{
 
 use super::SyncError;
 use super::ws_codec::{
-    DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage,
-    parse_ws_server_message,
+    MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage, parse_ws_server_message,
 };
 
 /// Minimal container tree node view needed for prioritized WS root declaration.
@@ -104,8 +105,14 @@ pub struct RealtimeEffects {
     pub evict_writer_projection_container_ids: BTreeSet<String>,
     /// Server document IDs needing pull/reconciliation.
     pub sync_document_ids: BTreeSet<String>,
+    /// Container IDs hinted on `document_update_created` per server document ID
+    /// (so an unknown peer-created document triggers document-lane discovery).
+    pub sync_document_containers: StringMap<BTreeSet<String>>,
     /// Server document IDs hinted as purged (`document.purge`).
     pub purge_hint_document_ids: BTreeSet<String>,
+    /// Server document IDs whose cached writer projections must be evicted
+    /// without forcing a content sync (`document.unlink`).
+    pub evict_doc_projection_ids: BTreeSet<String>,
     /// `true` when `organization_memberships_changed` arrived.
     pub refresh_organization_memberships: bool,
     /// Organization read-model cursors advanced (`org_id -> cursor`).
@@ -156,8 +163,8 @@ pub(super) fn encode_org_decl(
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct PendingDeclarations {
-    pending: BTreeMap<String, (Vec<String>, u64)>,
-    latest_by_container: BTreeMap<String, String>,
+    pending: StringMap<(Vec<String>, u64)>,
+    latest_by_container: StringMap<String>,
     resync_requested: bool,
 }
 
@@ -197,7 +204,8 @@ impl PendingDeclarations {
         let Some((sent_ids, req_gen)) = self.pending.remove(declaration_id) else {
             return (false, false);
         };
-        let accepted: BTreeSet<&str> = accepted_ids.iter().map(String::as_str).collect();
+        let accepted: BTreeSet<String> =
+            tearleads_core::canonical::collect_btree_set(accepted_ids.iter().cloned());
         let mut refused = false;
         for id in &sent_ids {
             if self.latest_by_container.get(id).map(String::as_str) != Some(declaration_id) {
@@ -229,7 +237,8 @@ impl PendingDeclarations {
 /// 3. Orphaned nodes whose `parent_id` is absent from `nodes`
 #[must_use]
 pub fn select_declared_root_ids(nodes: &[InterestContainerNode]) -> BTreeSet<String> {
-    let node_ids: BTreeSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let node_ids: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(nodes.iter().map(|n| n.id.clone()));
     let mut top_level = Vec::new();
     let mut direct_nested = Vec::new();
     let mut orphaned = Vec::new();
@@ -413,71 +422,4 @@ pub(super) fn reconnect_backoff_delay_ms(prev_attempts: u32) -> u64 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let max_ms = RECONNECT_MAX_RETRY_MS as u64;
     base_ms.saturating_mul(1_u64 << shift).min(max_ms)
-}
-
-pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut RealtimeEffects) {
-    match msg {
-        WsServerMessage::KnownContainersAck { .. }
-        | WsServerMessage::ResyncRequired { .. }
-        | WsServerMessage::KnownOrganizationsAck { .. }
-        | WsServerMessage::UserRegistered { .. } => {}
-        WsServerMessage::OrganizationReadModelChanged {
-            organization_id,
-            cursor,
-        } => {
-            effects
-                .organization_read_model_cursors
-                .insert(organization_id, cursor);
-        }
-        WsServerMessage::OrganizationReadModelAccessRevoked { organization_id } => {
-            effects
-                .organization_read_model_revoked
-                .insert(organization_id);
-        }
-        WsServerMessage::DocumentUpdateCreated { document_id, .. } => {
-            effects.sync_document_ids.insert(document_id);
-        }
-        WsServerMessage::DocumentMutationCreated {
-            container_ids,
-            document_id,
-            event_type,
-        } => {
-            effects.reconcile_container_ids.extend(container_ids);
-            if event_type == DocumentMutationHintKind::Purge {
-                effects.purge_hint_document_ids.insert(document_id);
-            } else {
-                effects.sync_document_ids.insert(document_id);
-            }
-        }
-        WsServerMessage::ContainerMutationCreated {
-            container_id,
-            parent_id,
-            previous_parent_id,
-            ..
-        } => {
-            effects.reconcile_container_ids.insert(container_id);
-            if let Some(pid) = parent_id {
-                effects.reconcile_container_ids.insert(pid);
-            } else {
-                effects.crawl_root_lane = true;
-            }
-            if let Some(prev) = previous_parent_id {
-                effects.reconcile_container_ids.insert(prev);
-            }
-        }
-        WsServerMessage::ContainerChildrenChanged { container_ids } => {
-            effects.reconcile_container_ids.extend(container_ids);
-        }
-        WsServerMessage::ContainerPathChanged { container_ids } => {
-            effects
-                .evict_writer_projection_container_ids
-                .extend(container_ids);
-        }
-        WsServerMessage::SharedWithYou { .. } => {
-            effects.crawl_root_lane = true;
-        }
-        WsServerMessage::OrganizationMembershipsChanged { .. } => {
-            effects.refresh_organization_memberships = true;
-        }
-    }
 }

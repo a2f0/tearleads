@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
@@ -61,9 +61,9 @@ fn build_stale_mid_and_doc(
     now_iso: &str,
 ) -> (Value, DocPlanSnapshot) {
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let empty_policies = BTreeMap::new();
-    let empty_keks = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let empty_policies = StringMap::new();
+    let empty_keks = StringMap::new();
     let mid = build_child_container_create_plan(
         &crypto,
         rng,
@@ -267,8 +267,8 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = BTreeMap::new();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(
         &alice,
@@ -302,7 +302,7 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    let mut known_keks = BTreeMap::new();
+    let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
     let res = push_queued_document_updates_with_heal(
         &mut db,

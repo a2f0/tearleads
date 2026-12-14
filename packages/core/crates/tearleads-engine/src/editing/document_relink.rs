@@ -4,7 +4,7 @@
 //! and enqueues/coalesces a `document.placement` local intent with
 //! `document_intent_link_targets`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
@@ -104,13 +104,14 @@ fn resolve_target_sets(
         }
         set
     };
-    let to_link: BTreeSet<String> = next.difference(current).cloned().collect();
-    let to_unlink: BTreeSet<String> = current.difference(&next).cloned().collect();
+    let to_link = tearleads_core::canonical::collect_btree_set(next.difference(current).cloned());
+    let to_unlink =
+        tearleads_core::canonical::collect_btree_set(current.difference(&next).cloned());
     (next, to_link, to_unlink)
 }
 
 fn coalesce_placement_targets(
-    existing_targets: &BTreeMap<String, IntentLinkOperation>,
+    existing_targets: &tearleads_core::canonical::StringMap<IntentLinkOperation>,
     to_link: &BTreeSet<String>,
     to_unlink: &BTreeSet<String>,
     next_links: &BTreeSet<String>,
@@ -137,7 +138,11 @@ fn coalesce_placement_targets(
             merged.insert(cid.clone(), IntentLinkOperation::Unlink);
         }
     }
-    merged.into_iter().map(|(cid, op)| (op, cid)).collect()
+    merged
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(cid, op)| (op, cid))
+        .collect()
 }
 
 fn load_writable_relink_doc<S: StoragePort + ?Sized>(
@@ -182,7 +187,13 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     next_links: &BTreeSet<String>,
     to_link: &BTreeSet<String>,
     proj_org: Option<String>,
-) -> Result<(Option<String>, BTreeMap<String, ContainerRecord>), EditingError> {
+) -> Result<
+    (
+        Option<String>,
+        tearleads_core::canonical::StringMap<ContainerRecord>,
+    ),
+    EditingError,
+> {
     let mut expected_org = proj_org;
     if expected_org.is_none() {
         for cid in current_links {
@@ -193,7 +204,7 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
         }
     }
 
-    let mut target_records: BTreeMap<String, ContainerRecord> = BTreeMap::new();
+    let mut target_records = tearleads_core::canonical::StringMap::new();
     for cid in next_links {
         let ctr = get_container(storage, cid)?
             .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
@@ -226,7 +237,7 @@ struct RelinkIntentWrite<'a> {
     to_link: &'a BTreeSet<String>,
     to_unlink: &'a BTreeSet<String>,
     next_links: &'a BTreeSet<String>,
-    target_records: &'a BTreeMap<String, ContainerRecord>,
+    target_records: &'a tearleads_core::canonical::StringMap<ContainerRecord>,
 }
 
 fn persist_relink_intent<S: StoragePort + ?Sized>(
@@ -235,17 +246,17 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
 ) -> Result<bool, tearleads_client::repos::RepoError> {
     let existing_intent =
         get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.server_doc_id)?;
-    let existing_targets: BTreeMap<String, IntentLinkOperation> =
-        if let Some(ref prev) = existing_intent {
+    let existing_targets = if let Some(ref prev) = existing_intent {
+        tearleads_core::canonical::StringMap::from_pairs(
             list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
                 .remove(&prev.id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|t| (t.container_id, t.operation))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+                .map(|t| (t.container_id, t.operation)),
+        )
+    } else {
+        tearleads_core::canonical::StringMap::new()
+    };
     let effective_replace = spec.replace_linked_containers
         || existing_intent
             .as_ref()
@@ -396,9 +407,9 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let proj = get_document_projection(storage, &doc_row.local_id)?;
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
     let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
-        Some(doc_id) => list_document_container_links(storage, doc_id)?
-            .into_iter()
-            .collect(),
+        Some(doc_id) => tearleads_core::canonical::collect_btree_set(
+            list_document_container_links(storage, doc_id)?,
+        ),
         None => BTreeSet::new(),
     };
     if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {

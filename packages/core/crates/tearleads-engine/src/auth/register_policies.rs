@@ -17,21 +17,25 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
-use super::device_enrollment::RootKeyMaterial;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
-/// Shared signing context for founding organization registration artifacts.
+/// Shared signing context for founding organization provisioning artifacts
+/// (used by both `POST /auth/register` and `POST /organizations`).
 pub(super) struct RegistrationAuthorContext<'a> {
     pub(super) api_origin: &'a str,
     pub(super) user_id: &'a str,
     pub(super) organization_id: &'a str,
-    pub(super) root_keys: &'a RootKeyMaterial,
-    pub(super) root_signing_fp: &'a str,
+    pub(super) root_signing_public_key: &'a [u8],
+    pub(super) root_recovery_public_key: &'a [u8],
+    pub(super) signer_signing_public_key: &'a [u8],
+    pub(super) signer_signing_secret_key: &'a [u8],
+    pub(super) signer_key_fingerprint: &'a str,
     pub(super) signer_device_id: &'a str,
-    pub(super) genesis_device_state_hash: &'a str,
-    pub(super) user_epoch1_secret: &'a [u8; 32],
+    pub(super) user_device_state_hash: &'a str,
+    pub(super) user_key_epoch: u64,
+    pub(super) user_epoch_secret: &'a [u8; 32],
     pub(super) signed_at: &'a str,
 }
 
@@ -43,6 +47,7 @@ pub(super) struct BuiltPrincipalPolicy {
     pub(super) state_hash: String,
     pub(super) key_fingerprint: String,
     pub(super) encapsulation_public_key_b64: String,
+    pub(super) secret_key: Zeroizing<Vec<u8>>,
     pub(super) state_json: Value,
     pub(super) payload_json: Value,
     pub(super) projection_json: Value,
@@ -110,7 +115,7 @@ pub(super) fn build_initial_principal_policy<R: RngPort + ?Sized>(
         "signedAt": ctx.signed_at,
         "signerDeviceId": ctx.signer_device_id,
         "signerUserId": ctx.user_id,
-        "signerUserKeyFingerprint": ctx.root_signing_fp,
+        "signerUserKeyFingerprint": ctx.signer_key_fingerprint,
     });
     let (state_json, state_hash) = sign_and_verify_principal_state(rng, ctx, &unsigned_state)?;
 
@@ -128,6 +133,7 @@ pub(super) fn build_initial_principal_policy<R: RngPort + ?Sized>(
         state_hash,
         key_fingerprint: key_fp,
         encapsulation_public_key_b64: enc_pk_b64,
+        secret_key,
         state_json,
         payload_json,
         projection_json: roots.projection_json,
@@ -156,7 +162,7 @@ fn build_policy_roots<R: RngPort + ?Sized>(
     payload_ciphertext: &str,
     grants: &[(&str, &str)],
 ) -> Result<PolicyRoots, SyncError> {
-    let user_enc_pair = derive_user_encryption_key_pair(ctx.user_epoch1_secret)?;
+    let user_enc_pair = derive_user_encryption_key_pair(ctx.user_epoch_secret)?;
     let mut wrap_seed = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *wrap_seed)?;
     let wrapped_list = wrap_dek(
@@ -166,15 +172,15 @@ fn build_policy_roots<R: RngPort + ?Sized>(
             encapsulation_seed: &*wrap_seed,
         }],
     )
-    .map_err(|err| SyncError::Crypto(format!("principal member envelope wrap failed: {err:?}")))?;
+    .map_err(|err| SyncError::Crypto(format!("principal member envelope wrap failed: {err}")))?;
     let wrapped = wrapped_list
         .first()
-        .ok_or_else(|| SyncError::Crypto("missing principal member envelope".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("missing principal member envelope"))?;
 
     let member_envelopes_json = json!([{
         "userId": ctx.user_id,
-        "userDeviceStateHash": ctx.genesis_device_state_hash,
-        "userKeyEpoch": 1,
+        "userDeviceStateHash": ctx.user_device_state_hash,
+        "userKeyEpoch": ctx.user_key_epoch,
         "memberKeyFingerprint": wrapped.key_fingerprint,
         "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
         "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
@@ -182,8 +188,8 @@ fn build_policy_roots<R: RngPort + ?Sized>(
     let identity_bundle_fp = user_identity_bundle_fingerprint(
         ctx.api_origin,
         ctx.user_id,
-        &ctx.root_keys.signing_public_key,
-        &ctx.root_keys.recovery_public_key,
+        ctx.root_signing_public_key,
+        ctx.root_recovery_public_key,
     );
     let projection_json = json!([{
         "userId": ctx.user_id,
@@ -252,7 +258,7 @@ fn sign_and_verify_principal_state<R: RngPort + ?Sized>(
     rng.fill_bytes(&mut *hedge)?;
     let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
         &frame,
-        &ctx.root_keys.signing_secret_key,
+        ctx.signer_signing_secret_key,
         &*hedge,
         &[],
         false,
@@ -261,7 +267,7 @@ fn sign_and_verify_principal_state<R: RngPort + ?Sized>(
     let mut signed_map = unsigned_state
         .as_object()
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("principal state must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("principal state must be object"))?;
     signed_map.insert("stateHash".to_owned(), Value::String(state_hash.clone()));
     signed_map.insert("signature".to_owned(), Value::String(sig_b64));
     let state_json = Value::Object(signed_map);
@@ -269,7 +275,7 @@ fn sign_and_verify_principal_state<R: RngPort + ?Sized>(
     let signed_art = artifact_from_json(&state_json)?;
     let mut obligations = Obligations::new();
     read_artifact(Some(&signed_art), "signedPrincipalState", |v| {
-        verify_signed_principal_state(v, &ctx.root_keys.signing_public_key, &mut obligations)
+        verify_signed_principal_state(v, ctx.signer_signing_public_key, &mut obligations)
             .map(|_| ())
     })??;
     verify_obligations(&obligations)?;

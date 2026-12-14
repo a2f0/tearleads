@@ -7,6 +7,7 @@ use tearleads_client::persistence::calendar::{
     NormalizedCalendarItem, NormalizedCalendarProjection,
 };
 use tearleads_client::persistence::projections::NormalizedDocumentSearchProjection;
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::RawFieldValue;
 use crate::projectors::helpers::{IANA_TIME_ZONES_TEXT, is_valid_iana_time_zone};
@@ -30,7 +31,7 @@ fn parse_raw_field_value(value: &Value) -> RawFieldValue {
     }
 }
 
-fn parse_raw_fields(obj: &serde_json::Map<String, Value>) -> BTreeMap<String, RawFieldValue> {
+fn parse_raw_fields(obj: &serde_json::Map<String, Value>) -> StringMap<RawFieldValue> {
     obj.iter()
         .map(|(k, v)| (k.clone(), parse_raw_field_value(v)))
         .collect()

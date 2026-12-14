@@ -1,8 +1,6 @@
 //! Multipart blob stage persistence, resume verification, and missing-part upload
 //! (`multipartUpload.ts` + `multipartStageResolution.ts` + `attachmentUploadResume.ts`).
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
@@ -73,7 +71,7 @@ where
     R: RngPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
-    let mut prepared_first_parts: BTreeMap<u32, (Vec<u8>, String)> = BTreeMap::new();
+    let mut prepared_first_parts: Vec<(u32, Vec<u8>, String)> = Vec::new();
     let mut last_encrypted_chunk: Option<(u32, Vec<u8>)> = None;
     let resume_stage_id = pending
         .upload
@@ -178,7 +176,7 @@ fn initiate_fresh_stage<H, K, C, Src>(
     crypto: &C,
     plan: &BlobEncryptionPlan,
     source: &Src,
-    prepared_first_parts: &mut BTreeMap<u32, (Vec<u8>, String)>,
+    prepared_first_parts: &mut Vec<(u32, Vec<u8>, String)>,
     last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
 ) -> Result<MultipartStageStatusWire, SyncError>
 where
@@ -199,7 +197,7 @@ where
             byte_length: bytes.len(),
             content_md5: md5.clone(),
         });
-        prepared_first_parts.insert(part_num, (bytes, md5));
+        prepared_first_parts.push((part_num, bytes, md5));
     }
     initiate_multipart_blob_stage(
         client,
@@ -249,7 +247,7 @@ fn upload_missing_parts<H, K, C, Src>(
     plan: &BlobEncryptionPlan,
     source: &Src,
     stage: &MultipartStageStatusWire,
-    prepared_first_parts: &mut BTreeMap<u32, (Vec<u8>, String)>,
+    prepared_first_parts: &mut Vec<(u32, Vec<u8>, String)>,
     last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
 ) -> Result<usize, SyncError>
 where
@@ -258,7 +256,7 @@ where
     C: BulkCryptoPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
-    let uploaded_by_num: BTreeMap<u32, usize> = stage
+    let uploaded_by_num: Vec<(u32, usize)> = stage
         .uploaded_parts
         .iter()
         .map(|p| (p.part_number, p.byte_length))
@@ -267,18 +265,28 @@ where
     for part_idx in 0..plan.layout.part_count {
         let part_num = u32::try_from(part_idx + 1).unwrap_or(1);
         let expected_len = plan.layout.part_byte_length(part_idx)?;
-        if uploaded_by_num.get(&part_num) == Some(&expected_len) {
+        if uploaded_by_num
+            .iter()
+            .any(|&(n, len)| n == part_num && len == expected_len)
+        {
             continue;
         }
-        let (part_bytes, md5) = if let Some(pre) = prepared_first_parts.remove(&part_num) {
-            pre
+        let (part_bytes, md5) = if let Some(pos) = prepared_first_parts
+            .iter()
+            .position(|(n, _, _)| *n == part_num)
+        {
+            let (_, bytes, md5) = prepared_first_parts.swap_remove(pos);
+            (bytes, md5)
         } else {
             let bytes =
                 plan.encrypt_transport_part_cached(crypto, source, part_idx, last_encrypted_chunk)?;
             let md5 = md5_base64(&bytes);
             (bytes, md5)
         };
-        let grant = if let Some(pre_grant) = stage.initial_part_grants.get(&part_num)
+        let grant = if let Some(pre_grant) = stage
+            .initial_part_grants
+            .iter()
+            .find(|g| g.part_number == part_num)
             && pre_grant.byte_length == part_bytes.len()
             && pre_grant.content_md5 == md5
             && is_part_grant_fresh(pre_grant, client.now_ms())
@@ -334,26 +342,26 @@ pub(crate) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPo
         pending.upload = Some(fresh);
     }
     let Some(u) = pending.upload.as_ref() else {
-        return Err(SyncError::Protocol("missing upload identity".to_owned()));
+        return Err(SyncError::protocol("missing upload identity"));
     };
-    let ck_vec =
-        Zeroizing::new(decode_canonical_base64(&u.content_key).ok_or_else(|| {
-            SyncError::Crypto("persisted attachment content_key invalid".to_owned())
-        })?);
+    let ck_vec = Zeroizing::new(
+        decode_canonical_base64(&u.content_key)
+            .ok_or_else(|| SyncError::crypto("persisted attachment content_key invalid"))?,
+    );
     let mut content_key = Zeroizing::new([0_u8; 32]);
     if ck_vec.len() != 32 {
-        return Err(SyncError::Crypto(
-            "persisted attachment content_key invalid".to_owned(),
+        return Err(SyncError::crypto(
+            "persisted attachment content_key invalid",
         ));
     }
     content_key.copy_from_slice(&ck_vec);
     let iv: [u8; 12] = decode_canonical_base64(&u.iv)
         .and_then(|v| v.as_slice().try_into().ok())
-        .ok_or_else(|| SyncError::Crypto("persisted attachment iv invalid".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("persisted attachment iv invalid"))?;
     let ep = u32::try_from(u.content_key_epoch)
         .ok()
         .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Crypto("persisted attachment epoch invalid".to_owned()))?;
+        .ok_or_else(|| SyncError::crypto("persisted attachment epoch invalid"))?;
     Ok(Some(ResolvedUploadIdentity {
         blob_id: u.blob_id.clone(),
         content_key,

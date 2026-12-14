@@ -3,17 +3,23 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::documents::list_document_container_links;
+use crate::blobs::BlobStorePort;
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
+};
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, list_document_container_links,
+};
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
-use super::coordinator::SyncEngine;
+use super::coordinator::{SyncEngine, SyncEngineDeps};
 use super::coordinator_lanes::SyncLaneKind;
-use super::coordinator_types::{SyncEngineLifecycle, classify_sync_error};
+use super::coordinator_types::{SyncEngineLifecycle, classify_sync_error, load_interest_nodes};
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
+use super::realtime::RealtimeEffects;
 
 impl SyncEngine {
     /// Ensures the engine has not been permanently logged out.
@@ -23,8 +29,8 @@ impl SyncEngine {
     pub fn ensure_active(&self) -> Result<(), SyncError> {
         match self.lifecycle {
             SyncEngineLifecycle::Active => Ok(()),
-            SyncEngineLifecycle::LoggedOut => Err(SyncError::Protocol(
-                "sync engine is logged out; create a new engine for a new session".to_owned(),
+            SyncEngineLifecycle::LoggedOut => Err(SyncError::protocol(
+                "sync engine is logged out; create a new engine for a new session",
             )),
         }
     }
@@ -127,9 +133,9 @@ impl SyncEngine {
         if let Some(blocked) = self.pause_gate_fast_path() {
             return Ok(blocked);
         }
-        let mut linked: BTreeSet<String> = list_document_container_links(storage, local_id)?
-            .into_iter()
-            .collect();
+        let mut linked = tearleads_core::canonical::collect_btree_set(
+            list_document_container_links(storage, local_id)?,
+        );
         if document_id != local_id {
             linked.extend(list_document_container_links(storage, document_id)?);
         }
@@ -175,5 +181,71 @@ impl SyncEngine {
         rng: &mut R,
     ) -> Result<String, SyncError> {
         random_uuid_v4(rng)
+    }
+
+    /// Handles one incoming realtime WebSocket frame and routes invalidation hints.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
+    pub fn on_ws_frame<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        frame: &WebSocketFrame,
+    ) -> Result<RealtimeEffects, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        self.ensure_active()?;
+        let ready = self.is_tree_ready();
+        let storage = &mut *deps.storage;
+        let effects = self
+            .realtime_mut()
+            .on_ws_frame_with_nodes(deps.ws, frame, ready, || load_interest_nodes(storage))?;
+        self.apply_realtime_effects(storage, &effects)?;
+        Ok(effects)
+    }
+
+    pub(super) fn apply_realtime_effects<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        effects: &RealtimeEffects,
+    ) -> Result<(), SyncError> {
+        if effects.crawl_root_lane {
+            self.request_container_crawl(None);
+        }
+        if !effects.evict_writer_projection_container_ids.is_empty() {
+            // Coarse full-cache eviction is safe and avoids stale transitive citations.
+            let citations = self.held_citations_mut();
+            citations.bundles.clear();
+            citations.kek_levels.clear();
+        }
+        for cid in &effects.reconcile_container_ids {
+            self.request_container_crawl(Some(cid.clone()));
+            self.request_document_lane_crawl(cid.clone());
+        }
+        let app_kind = self.config().app_kind.clone();
+        for doc_id in &effects.sync_document_ids {
+            if let Some(doc) = find_document_by_server_id(storage, &app_kind, doc_id)? {
+                self.request_document_sync(doc.local_id, doc_id.clone());
+            } else if let Some(meta) = find_document_by_server_id(
+                storage,
+                crate::editing::CONTAINER_METADATA_APP_KIND,
+                doc_id,
+            )? {
+                self.request_metadata_document_sync(meta.local_id, doc_id.clone());
+            } else if let Some(cids) = effects.sync_document_containers.get(doc_id) {
+                for cid in cids {
+                    self.request_document_lane_crawl(cid.clone());
+                }
+            }
+        }
+        self.record_purge_hints(&effects.purge_hint_document_ids);
+        Ok(())
     }
 }

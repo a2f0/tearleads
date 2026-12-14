@@ -93,8 +93,8 @@ pub fn root_list_identities<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         if !(8..=64).contains(&fp.len()) || !valid_hex {
-            return Err(SyncError::Protocol(
-                "root identities fingerprint must be 8..=64 lowercase hex chars".to_owned(),
+            return Err(SyncError::protocol(
+                "root identities fingerprint must be 8..=64 lowercase hex chars",
             ));
         }
     }
@@ -291,7 +291,7 @@ pub fn root_suspend_identity<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let root = req_obj(&resp, "root_identity_suspension")?;
     let id_val = root
         .get("identity")
-        .ok_or_else(|| SyncError::Protocol("suspension response missing identity".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("suspension response missing identity"))?;
     parse_root_identity_summary(id_val)
 }
 
@@ -314,7 +314,7 @@ pub fn root_lift_identity_suspension<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     let root = req_obj(&resp, "root_identity_suspension")?;
     let id_val = root
         .get("identity")
-        .ok_or_else(|| SyncError::Protocol("suspension response missing identity".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("suspension response missing identity"))?;
     parse_root_identity_summary(id_val)
 }
 
@@ -344,8 +344,8 @@ fn validate_orgs_query(query: &RootOrganizationsQuery) -> Result<(), SyncError> 
     if let Some(s) = query.search.as_deref()
         && s.chars().count() > 200
     {
-        return Err(SyncError::Protocol(
-            "root organizations search exceeds 200 chars".to_owned(),
+        return Err(SyncError::protocol(
+            "root organizations search exceeds 200 chars",
         ));
     }
     Ok(())

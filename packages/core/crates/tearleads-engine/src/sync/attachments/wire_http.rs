@@ -59,8 +59,8 @@ pub fn initiate_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized
         || stage.byte_length != byte_length
         || stage.sha256 != sha256
     {
-        return Err(SyncError::Protocol(
-            "multipart blob stage initiation response disagrees with request".to_owned(),
+        return Err(SyncError::protocol(
+            "multipart blob stage initiation response disagrees with request",
         ));
     }
     Ok(stage)
@@ -85,8 +85,8 @@ pub fn get_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         || stage.byte_length != expected_byte_length
         || stage.sha256 != expected_sha256
     {
-        return Err(SyncError::Protocol(
-            "multipart blob resume stage response disagrees with persisted metadata".to_owned(),
+        return Err(SyncError::protocol(
+            "multipart blob resume stage response disagrees with persisted metadata",
         ));
     }
     Ok(stage)
@@ -106,9 +106,7 @@ pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + 
 ) -> Result<MultipartPartUploadGrantWire, SyncError> {
     validate_path_segment(stage_id, "stageId")?;
     if part_number == 0 || byte_length == 0 || byte_length > MAX_MULTIPART_BLOB_PART_BYTES {
-        return Err(SyncError::Protocol(
-            "invalid multipart part parameters".to_owned(),
-        ));
+        return Err(SyncError::protocol("invalid multipart part parameters"));
     }
     let path = format!("/blobs/stages/multipart/{stage_id}/parts/{part_number}/upload");
     let resp = client.post_json(
@@ -123,8 +121,8 @@ pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + 
     if resp.get("stageId").and_then(Value::as_str) != Some(stage_id)
         || resp.get("uploadId").and_then(Value::as_str) != Some(upload_id)
     {
-        return Err(SyncError::Protocol(
-            "part upload grant stage/upload mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "part upload grant stage/upload mismatch",
         ));
     }
     let grant = parse_part_grant(&resp)?;
@@ -132,9 +130,7 @@ pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + 
         || grant.byte_length != byte_length
         || grant.content_md5 != content_md5
     {
-        return Err(SyncError::Protocol(
-            "part upload grant metadata mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("part upload grant metadata mismatch"));
     }
     Ok(grant)
 }
@@ -150,9 +146,7 @@ pub fn upload_multipart_part_to_signed_url<H: HttpPort + ?Sized, K: ClockPort + 
     part_bytes: Vec<u8>,
 ) -> Result<String, SyncError> {
     if part_bytes.len() != grant.byte_length {
-        return Err(SyncError::Protocol(
-            "multipart part byte length mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("multipart part byte length mismatch"));
     }
     let resp = client.put_raw_absolute(
         &grant.signed_url,
@@ -166,7 +160,7 @@ pub fn upload_multipart_part_to_signed_url<H: HttpPort + ?Sized, K: ClockPort + 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| SyncError::Protocol("signed part PUT response missing ETag".to_owned()))
+        .ok_or_else(|| SyncError::protocol("signed part PUT response missing ETag"))
 }
 
 /// Calls `POST /blobs/{blobId}/attachment-bindings` and parses the hash-only ack.
@@ -192,12 +186,12 @@ pub(crate) fn parse_blob_attachment_bind_ack(
 ) -> Result<BlobAttachmentBindAck, SyncError> {
     let obj = resp
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("bind ack must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("bind ack must be object"))?;
     let ep_u64 = obj
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Protocol("bind ack missing contentKeyEpoch".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("bind ack missing contentKeyEpoch"))?;
     Ok(BlobAttachmentBindAck {
         binding_id: req_str(obj, "bindingId")?.to_owned(),
         blob_id: req_str(obj, "blobId")?.to_owned(),
@@ -211,7 +205,7 @@ pub(crate) fn parse_blob_attachment_bind_ack(
         blob_access_manifest_hash: req_str(obj, "blobAccessManifestHash")?.to_owned(),
         blob_key_target_hash: req_str(obj, "blobKeyTargetHash")?.to_owned(),
         content_key_epoch: u32::try_from(ep_u64)
-            .map_err(|_| SyncError::Protocol("bind ack epoch exceeds u32".to_owned()))?,
+            .map_err(|_| SyncError::protocol("bind ack epoch exceeds u32"))?,
         event_hash: req_str(obj, "eventHash")?.to_owned(),
         write_header_hash: req_str(obj, "writeHeaderHash")?.to_owned(),
         document_sync: obj.get("documentSync").cloned(),
@@ -252,7 +246,7 @@ pub(crate) fn verify_blob_attachment_detach_ack(
 ) -> Result<BlobAttachmentDetachAck, SyncError> {
     let obj = resp
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("detach ack must be object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("detach ack must be object"))?;
     let ack = BlobAttachmentDetachAck {
         binding_id: req_str(obj, "bindingId")?.to_owned(),
         blob_id: req_str(obj, "blobId")?.to_owned(),
@@ -264,8 +258,8 @@ pub(crate) fn verify_blob_attachment_detach_ack(
         || ack.document_id != expected_document_id
         || ack.slot_id != expected_slot_id
     {
-        return Err(SyncError::Protocol(
-            "attachment detach response did not match request".to_owned(),
+        return Err(SyncError::protocol(
+            "attachment detach response did not match request",
         ));
     }
     Ok(ack)
@@ -289,9 +283,9 @@ pub fn list_document_attachments<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 pub(crate) fn parse_document_attachments_list(
     resp: &Value,
 ) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
-    let arr = resp.as_array().ok_or_else(|| {
-        SyncError::Protocol("document attachments response must be array".to_owned())
-    })?;
+    let arr = resp
+        .as_array()
+        .ok_or_else(|| SyncError::protocol("document attachments response must be array"))?;
     let mut out = Vec::with_capacity(arr.len());
     let mut seen_slots = std::collections::BTreeSet::new();
     for entry in arr {
@@ -357,9 +351,7 @@ pub fn download_encrypted_blob_bytes<H: HttpPort + ?Sized, K: ClockPort + ?Sized
         && let Some(hdr_sha) = find_header(&raw_resp.headers, "x-tearleads-blob-sha256")
         && hdr_sha.trim() != desc.sha256
     {
-        return Err(SyncError::Protocol(
-            "X-Tearleads-Blob-Sha256 mismatch".to_owned(),
-        ));
+        return Err(SyncError::protocol("X-Tearleads-Blob-Sha256 mismatch"));
     }
     if hex_lower(&sha256_bytes(&raw_resp.body)) != desc.sha256 {
         return Err(SyncError::Crypto(format!(

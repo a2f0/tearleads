@@ -257,7 +257,7 @@ pub struct RosterSeedReport {
     /// Resolved `contact_id -> RegisteredSeedMember`.
     pub registered_members: BTreeMap<String, RegisteredSeedMember>,
     /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for [`grant_folder_groups`].
-    pub group_policies_by_name: BTreeMap<String, GroupPrincipalPolicyRef>,
+    pub group_policies_by_name: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 }
 
 /// Provisions derived member accounts, admits them onto the organization roster

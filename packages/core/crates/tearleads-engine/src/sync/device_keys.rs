@@ -2,8 +2,6 @@
 //! `keyEnvelopes` and `sealedUserKeyring` against the signed commitments of a
 //! verified [`UserDeviceState`] before ML-KEM-1024 unwrapping and keyring opening.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
@@ -24,12 +22,136 @@ use super::crypto::{
 use super::http::SyncHttpClient;
 use super::{SyncError, artifact_from_json, f64_to_u64, hex_lower};
 
+/// Compact sorted map from positive key epoch (`u32`) to 32-byte zeroizing
+/// secret, avoiding `BTreeMap<u32, Zeroizing<[u8; 32]>>` WASM monomorphization.
+#[derive(Clone, Default)]
+pub struct EpochSecretMap {
+    entries: Vec<(u32, Zeroizing<[u8; 32]>)>,
+}
+
+impl std::fmt::Debug for EpochSecretMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let epochs: Vec<u32> = self.entries.iter().map(|&(e, _)| e).collect();
+        f.debug_struct("EpochSecretMap")
+            .field("epochs", &epochs)
+            .field("secrets", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl EpochSecretMap {
+    /// Creates an empty [`EpochSecretMap`].
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    /// Returns the number of stored epochs.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns `true` when `epoch` is present.
+    #[must_use]
+    pub fn contains_key(&self, epoch: &u32) -> bool {
+        self.entries
+            .binary_search_by_key(epoch, |&(e, _)| e)
+            .is_ok()
+    }
+
+    /// Looks up the secret for `epoch`.
+    #[must_use]
+    pub fn get(&self, epoch: &u32) -> Option<&Zeroizing<[u8; 32]>> {
+        let idx = self.entries.binary_search_by_key(epoch, |&(e, _)| e).ok()?;
+        self.entries.get(idx).map(|(_, v)| v)
+    }
+
+    /// Inserts or replaces the secret for `epoch`, keeping ascending epoch order.
+    pub fn insert(
+        &mut self,
+        epoch: u32,
+        secret: Zeroizing<[u8; 32]>,
+    ) -> Option<Zeroizing<[u8; 32]>> {
+        match self.entries.binary_search_by_key(&epoch, |&(e, _)| e) {
+            Ok(idx) => self
+                .entries
+                .get_mut(idx)
+                .map(|(_, existing)| std::mem::replace(existing, secret)),
+            Err(idx) => {
+                self.entries.insert(idx, (epoch, secret));
+                None
+            }
+        }
+    }
+
+    /// Iterates stored epoch numbers in ascending order.
+    pub fn keys(&self) -> impl Iterator<Item = &u32> {
+        self.entries.iter().map(|(e, _)| e)
+    }
+
+    /// Consumes the map into an iterator of secrets ordered by ascending epoch.
+    pub fn into_values(self) -> impl Iterator<Item = Zeroizing<[u8; 32]>> {
+        self.entries.into_iter().map(|(_, v)| v)
+    }
+
+    /// Iterates `(&epoch, &secret)` pairs in ascending epoch order.
+    pub fn iter(&self) -> impl Iterator<Item = (&u32, &Zeroizing<[u8; 32]>)> {
+        self.entries.iter().map(|(e, v)| (e, v))
+    }
+}
+
+impl<'a> IntoIterator for &'a EpochSecretMap {
+    type Item = (&'a u32, &'a Zeroizing<[u8; 32]>);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (u32, Zeroizing<[u8; 32]>)>,
+        fn(&'a (u32, Zeroizing<[u8; 32]>)) -> (&'a u32, &'a Zeroizing<[u8; 32]>),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter().map(|(e, v)| (e, v))
+    }
+}
+
+impl IntoIterator for EpochSecretMap {
+    type Item = (u32, Zeroizing<[u8; 32]>);
+    type IntoIter = std::vec::IntoIter<(u32, Zeroizing<[u8; 32]>)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl FromIterator<(u32, Zeroizing<[u8; 32]>)> for EpochSecretMap {
+    fn from_iter<T: IntoIterator<Item = (u32, Zeroizing<[u8; 32]>)>>(iter: T) -> Self {
+        let mut map = Self::new();
+        for (ep, secret) in iter {
+            let _ = map.insert(ep, secret);
+        }
+        map
+    }
+}
+
+impl<const N: usize> From<[(u32, Zeroizing<[u8; 32]>); N]> for EpochSecretMap {
+    fn from(entries: [(u32, Zeroizing<[u8; 32]>); N]) -> Self {
+        entries.into_iter().collect()
+    }
+}
+
 /// Recovered user encryption epoch secrets (`epoch -> 32B secret`, zeroized on drop).
 pub struct RecoveredUserKeyEpochs {
     /// Head key epoch number (`>= 1`).
     pub head_key_epoch: u32,
     /// Map from `1..=head_key_epoch` to verified 32-byte epoch secret.
-    pub secrets_by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+    pub secrets_by_epoch: EpochSecretMap,
 }
 
 impl std::fmt::Debug for RecoveredUserKeyEpochs {
@@ -71,22 +193,20 @@ where
     let head = resp
         .get("head")
         .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol("device-state/keys response missing head".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("device-state/keys response missing head"))?;
     let head_hash = head
         .get("stateHash")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("device-state/keys head missing stateHash".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("device-state/keys head missing stateHash"))?;
     if verified_chain.head_state_hash.as_deref() != Some(head_hash) {
-        return Err(SyncError::Protocol(
-            "device-state/keys head does not match verified device chain head".to_owned(),
+        return Err(SyncError::protocol(
+            "device-state/keys head does not match verified device chain head",
         ));
     }
 
-    let raw_envs = resp.get("keyEnvelopes").ok_or_else(|| {
-        SyncError::Protocol("device-state/keys response missing keyEnvelopes".to_owned())
-    })?;
+    let raw_envs = resp
+        .get("keyEnvelopes")
+        .ok_or_else(|| SyncError::protocol("device-state/keys response missing keyEnvelopes"))?;
     let envs_art = artifact_from_json(raw_envs)?;
     let verified_envs = read_artifact(Some(&envs_art), "keyEnvelopes", |val| {
         user_key_envelopes_matching_state(verified_head_state, val)
@@ -107,7 +227,7 @@ where
         SealedUserKeyring::matching_state(verified_head_state, val)
     })??;
 
-    let mut secrets_by_epoch = BTreeMap::new();
+    let mut secrets_by_epoch = EpochSecretMap::new();
     if let Some(kr) = verified_kr {
         let kr_wire = SealedUserKeyringWire {
             version: 1,
@@ -136,8 +256,8 @@ where
     }
     secrets_by_epoch.insert(head_epoch, head_secret);
     if secrets_by_epoch.len() != usize::try_from(head_epoch).unwrap_or(usize::MAX) {
-        return Err(SyncError::Crypto(
-            "recovered user key epochs are incomplete".to_owned(),
+        return Err(SyncError::crypto(
+            "recovered user key epochs are incomplete",
         ));
     }
 
@@ -162,14 +282,14 @@ fn assert_head_state_matches_chain(
         || head_state.user_encryption_key_fingerprint != chain.head_user_encryption_key_fingerprint
         || chain.head_state_hash.as_deref() != Some(state_hash.as_str())
     {
-        return Err(SyncError::Protocol(
-            "verified_head_state disagrees with verified_chain head".to_owned(),
+        return Err(SyncError::protocol(
+            "verified_head_state disagrees with verified_chain head",
         ));
     }
     u32::try_from(chain_ep)
         .ok()
         .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Protocol("verified head_key_epoch out of u32 range".to_owned()))
+        .ok_or_else(|| SyncError::protocol("verified head_key_epoch out of u32 range"))
 }
 
 fn unwrap_head_epoch_secret(
@@ -178,11 +298,10 @@ fn unwrap_head_epoch_secret(
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     let mut decoded = Vec::with_capacity(verified_envs.len());
     for env in verified_envs {
-        let kem = decode_canonical_base64(&env.kem_cipher_text).ok_or_else(|| {
-            SyncError::Crypto("invalid base64 keyEnvelope kemCipherText".to_owned())
-        })?;
+        let kem = decode_canonical_base64(&env.kem_cipher_text)
+            .ok_or_else(|| SyncError::crypto("invalid base64 keyEnvelope kemCipherText"))?;
         let wrapped = decode_canonical_base64(&env.wrapped_key)
-            .ok_or_else(|| SyncError::Crypto("invalid base64 keyEnvelope wrappedKey".to_owned()))?;
+            .ok_or_else(|| SyncError::crypto("invalid base64 keyEnvelope wrappedKey"))?;
         decoded.push((env.recipient_key_fingerprint.as_str(), kem, wrapped));
     }
     let refs: Vec<WrappedDekRef<'_>> = decoded
@@ -193,11 +312,11 @@ fn unwrap_head_epoch_secret(
             wrapped_key: wrapped.as_slice(),
         })
         .collect();
-    let unwrapped = unwrap_dek(refs, device_encapsulation_secret_key).map_err(|err| {
-        SyncError::Crypto(format!("failed to unwrap head user key epoch: {err:?}"))
-    })?;
-    let head_secret_arr: [u8; 32] = unwrapped.as_slice().try_into().map_err(|_| {
-        SyncError::Crypto("unwrapped user key epoch secret is not 32 bytes".to_owned())
-    })?;
+    let unwrapped = unwrap_dek(refs, device_encapsulation_secret_key)
+        .map_err(|err| SyncError::Crypto(format!("failed to unwrap head user key epoch: {err}")))?;
+    let head_secret_arr: [u8; 32] = unwrapped
+        .as_slice()
+        .try_into()
+        .map_err(|_| SyncError::crypto("unwrapped user key epoch secret is not 32 bytes"))?;
     Ok(Zeroizing::new(head_secret_arr))
 }

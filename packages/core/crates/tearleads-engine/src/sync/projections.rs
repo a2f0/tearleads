@@ -2,7 +2,7 @@
 //! and `POST /documents/writer-projections/query`) and KEK/DEK log pagination
 //! (`GET /containers/{id}/kek-log`, `GET /documents/{id}/dek-log`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -442,11 +442,11 @@ fn deduplicate_non_empty(ids: &[String], label: &str) -> Result<Vec<String>, Syn
 
 /// Indexes decoded manifest bundles by their `manifestHash` field.
 #[must_use]
-pub fn index_bundles_by_hash(bundles: &[Value]) -> BTreeMap<&str, &Value> {
-    let mut map = BTreeMap::new();
+pub fn index_bundles_by_hash(bundles: &[Value]) -> tearleads_core::canonical::StringMap<&Value> {
+    let mut map = tearleads_core::canonical::StringMap::new();
     for bundle in bundles {
         if let Some(hash) = bundle.get("manifestHash").and_then(Value::as_str) {
-            let _ = map.insert(hash, bundle);
+            let _ = map.insert(hash.to_owned(), bundle);
         }
     }
     map

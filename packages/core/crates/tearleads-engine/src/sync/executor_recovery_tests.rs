@@ -4,8 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
@@ -15,7 +13,7 @@ use tearleads_client::repos::history::{
     append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -32,6 +30,7 @@ use crate::crdt::{
 use crate::test_support::TestRng;
 
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
+use super::document_pull::document_authorization_key;
 use super::document_sync_types::{DocumentPeerFrontier, DocumentSyncUpdateWire, WriterKeyIdentity};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::build_document_write_authorizations_for_updates;
@@ -418,18 +417,18 @@ fn historical_authorization_builder_verifies_and_rejects_tampered_target_hash() 
         &doc_proj,
         &[],
         &[make_update(&expected_target_hash)],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap();
-    let hist_key = (hist_doc_mh.clone(), expected_target_hash);
+    let hist_key = document_authorization_key(&hist_doc_mh, &expected_target_hash);
     assert!(valid.contains_key(&hist_key));
-    assert!(valid[&hist_key].historical);
+    assert!(valid.get(&hist_key).unwrap().historical);
 
     let tampered = build_document_write_authorizations_for_updates(
         &doc_proj,
         &[],
         &[make_update(&"f".repeat(64))],
-        &BTreeMap::new(),
+        &StringMap::new(),
     )
     .unwrap_err();
     assert!(

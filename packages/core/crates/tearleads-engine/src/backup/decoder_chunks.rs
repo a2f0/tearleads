@@ -31,6 +31,7 @@ pub(super) struct DecodeState {
     pub(super) blobs: Vec<IndexedBackupBlob>,
 }
 
+#[inline(never)]
 fn parse_json_obj(bytes: &[u8], label: &str) -> Result<Map<String, Value>, EngineBackupError> {
     let val: Value = serde_json::from_slice(bytes)
         .map_err(|_| EngineBackupError::InvalidArchive(format!("{label} is invalid JSON.")))?;
@@ -42,6 +43,7 @@ fn parse_json_obj(bytes: &[u8], label: &str) -> Result<Map<String, Value>, Engin
     }
 }
 
+#[inline(never)]
 fn req_str<'a>(
     map: &'a Map<String, Value>,
     key: &str,
@@ -52,6 +54,7 @@ fn req_str<'a>(
         .ok_or_else(|| EngineBackupError::InvalidArchive(format!("{label} missing string {key}.")))
 }
 
+#[inline(never)]
 fn opt_nullable_str(
     map: &Map<String, Value>,
     key: &str,
@@ -66,12 +69,14 @@ fn opt_nullable_str(
     }
 }
 
+#[inline(never)]
 fn req_u64(map: &Map<String, Value>, key: &str, label: &str) -> Result<u64, EngineBackupError> {
     map.get(key)
         .and_then(Value::as_u64)
         .ok_or_else(|| EngineBackupError::InvalidArchive(format!("{label} invalid integer {key}.")))
 }
 
+#[inline(never)]
 fn req_str_array(
     map: &Map<String, Value>,
     key: &str,
@@ -107,6 +112,7 @@ fn json_to_backup_value(
     }
 }
 
+#[inline(never)]
 fn parse_summary(
     map: &Map<String, Value>,
     label: &str,
@@ -225,7 +231,8 @@ pub(super) fn apply_table_rows_chunk(
     let raw_rows = map.get("rows").and_then(Value::as_array).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Backup rows chunk missing rows.".to_owned())
     })?;
-    let allowed_cols: BTreeSet<&str> = table.columns.iter().map(String::as_str).collect();
+    let allowed_cols: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(table.columns.iter().cloned());
     for raw_row in raw_rows {
         let row_obj = raw_row.as_object().ok_or_else(|| {
             EngineBackupError::InvalidArchive("Backup table row must be a JSON object.".to_owned())
@@ -286,6 +293,7 @@ struct ParsedBlobPartMeta {
     data_start: usize,
 }
 
+#[inline(never)]
 fn parse_blob_part_meta(plaintext: &[u8]) -> Result<ParsedBlobPartMeta, EngineBackupError> {
     let len_slice = plaintext.get(..4).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Backup blob part header is truncated.".to_owned())

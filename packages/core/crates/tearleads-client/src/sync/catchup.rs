@@ -25,7 +25,8 @@
 //! | non-idle       | turnTaken(same w)                                  | idle                                           |
 //! | any            | stopped                                            | idle                                           |
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use tearleads_core::canonical::StringMap;
 
 pub use super::catchup_phase::{
     CatchUpPhase, CatchUpPhaseEvent, listed_entry_matches_catch_up_guard, transition_catch_up_phase,
@@ -54,7 +55,7 @@ pub struct CatchUpListings {
     /// Containers cleanly listed since the latest acknowledgement.
     pub listed_since_container_ids: BTreeSet<String>,
     /// Per-container invalidation counter incremented on `PendingDiscovery`.
-    pub pending_generations: BTreeMap<String, u64>,
+    pub pending_generations: StringMap<u64>,
 }
 
 /// Pending catch-up state before turn overdue.
@@ -105,7 +106,7 @@ pub enum CatchUpEvent {
         /// Containers cleanly listed.
         container_ids: Vec<String>,
         /// Per-container pending generations captured before the listing request.
-        pending_generations: BTreeMap<String, u64>,
+        pending_generations: StringMap<u64>,
     },
     /// Listing left a candidate pending or its retry timer fired.
     PendingDiscovery {
@@ -222,7 +223,7 @@ fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> (Catc
                         wait_id,
                         acknowledgements,
                         listed_since_container_ids: BTreeSet::new(),
-                        pending_generations: BTreeMap::new(),
+                        pending_generations: StringMap::new(),
                     },
                     listed_now_container_ids: BTreeSet::new(),
                 }),
@@ -245,7 +246,7 @@ fn transition_catch_up_listed(
     wait_id: u64,
     acknowledgements: u64,
     container_ids: &[String],
-    at_request: &BTreeMap<String, u64>,
+    at_request: &StringMap<u64>,
 ) -> (CatchUpState, bool) {
     let mut next = state.clone();
     let listings = match &mut next {
@@ -349,7 +350,7 @@ mod tests {
                 wait_id: 1,
                 acknowledgements: 1,
                 container_ids: vec!["c1".to_owned()],
-                pending_generations: BTreeMap::new(),
+                pending_generations: StringMap::new(),
             },
         );
         assert!(!listed_old_ack);
@@ -360,7 +361,7 @@ mod tests {
                 wait_id: 1,
                 acknowledgements: 2,
                 container_ids: vec!["c1".to_owned()],
-                pending_generations: BTreeMap::new(),
+                pending_generations: StringMap::new(),
             },
         );
         assert!(listed_fresh);
@@ -377,7 +378,7 @@ mod tests {
                 wait_id: 1,
                 acknowledgements: 2,
                 container_ids: vec!["c1".to_owned()],
-                pending_generations: BTreeMap::new(),
+                pending_generations: StringMap::new(),
             },
         );
         assert!(!readded_stale);

@@ -37,17 +37,18 @@ const CONTAINER_BODY_STATE_FIELDS: &[&str] = &["containerKeyEpochId", "container
 /// object `manifest` and `event`.
 pub fn complete_served_access_manifest_bundle(bundle: &Value) -> Result<Value, SyncError> {
     let obj = bundle.as_object().ok_or_else(|| {
-        SyncError::Protocol("served access manifest bundle must be a JSON object".to_owned())
+        SyncError::protocol("served access manifest bundle must be a JSON object")
     })?;
     let manifest = obj
         .get("manifest")
         .and_then(Value::as_object)
         .ok_or_else(|| {
-            SyncError::Protocol("served access manifest bundle missing manifest object".to_owned())
+            SyncError::protocol("served access manifest bundle missing manifest object")
         })?;
-    let event = obj.get("event").and_then(Value::as_object).ok_or_else(|| {
-        SyncError::Protocol("served access manifest bundle missing event object".to_owned())
-    })?;
+    let event = obj
+        .get("event")
+        .and_then(Value::as_object)
+        .ok_or_else(|| SyncError::protocol("served access manifest bundle missing event object"))?;
     let mut state = obj
         .get("state")
         .and_then(Value::as_object)
@@ -84,25 +85,22 @@ pub fn complete_served_access_manifest_bundle(bundle: &Value) -> Result<Value, S
 /// # Errors
 /// Returns [`SyncError::Protocol`] if the bundle shape is invalid.
 pub fn to_served_access_manifest_bundle(bundle: &Value) -> Result<Value, SyncError> {
-    let obj = bundle.as_object().ok_or_else(|| {
-        SyncError::Protocol("access manifest bundle must be a JSON object".to_owned())
-    })?;
+    let obj = bundle
+        .as_object()
+        .ok_or_else(|| SyncError::protocol("access manifest bundle must be a JSON object"))?;
     let manifest = obj
         .get("manifest")
         .and_then(Value::as_object)
-        .ok_or_else(|| {
-            SyncError::Protocol("access manifest bundle missing manifest object".to_owned())
-        })?;
-    let event = obj.get("event").and_then(Value::as_object).ok_or_else(|| {
-        SyncError::Protocol("access manifest bundle missing event object".to_owned())
-    })?;
+        .ok_or_else(|| SyncError::protocol("access manifest bundle missing manifest object"))?;
+    let event = obj
+        .get("event")
+        .and_then(Value::as_object)
+        .ok_or_else(|| SyncError::protocol("access manifest bundle missing event object"))?;
     let mut state = obj
         .get("state")
         .and_then(Value::as_object)
         .cloned()
-        .ok_or_else(|| {
-            SyncError::Protocol("access manifest bundle missing state object".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("access manifest bundle missing state object"))?;
 
     let object_id_field = match manifest.get("objectKind").and_then(Value::as_str) {
         Some("container") => Some("containerId"),
@@ -171,15 +169,15 @@ pub fn compute_container_kek_level_digest(level: &Value) -> Result<String, SyncE
 /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if the bundle is
 /// missing required fields or not valid canonical JSON.
 pub fn compute_access_manifest_bundle_digest(bundle: &Value) -> Result<String, SyncError> {
-    let obj = bundle.as_object().ok_or_else(|| {
-        SyncError::Protocol("access manifest bundle must be a JSON object".to_owned())
-    })?;
+    let obj = bundle
+        .as_object()
+        .ok_or_else(|| SyncError::protocol("access manifest bundle must be a JSON object"))?;
     let served = json!({
-        "event": obj.get("event").ok_or_else(|| SyncError::Protocol("bundle missing event".to_owned()))?,
-        "manifest": obj.get("manifest").ok_or_else(|| SyncError::Protocol("bundle missing manifest".to_owned()))?,
+        "event": obj.get("event").ok_or_else(|| SyncError::protocol("bundle missing event"))?,
+        "manifest": obj.get("manifest").ok_or_else(|| SyncError::protocol("bundle missing manifest"))?,
         "manifestHash": obj.get("manifestHash").and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("bundle missing manifestHash".to_owned()))?,
-        "state": obj.get("state").ok_or_else(|| SyncError::Protocol("bundle missing state".to_owned()))?,
+            .ok_or_else(|| SyncError::protocol("bundle missing manifestHash"))?,
+        "state": obj.get("state").ok_or_else(|| SyncError::protocol("bundle missing state"))?,
     });
     let raw = serde_json::to_string(&served)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize bundle digest: {err}")))?;
@@ -405,6 +403,7 @@ pub(super) fn parse_batch_failure(
     })
 }
 
+#[inline(never)]
 pub(super) fn req_non_empty_str<'a>(
     val: &'a Value,
     field: &str,
@@ -416,23 +415,25 @@ pub(super) fn req_non_empty_str<'a>(
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
-pub(super) fn expected_id_set<'a>(
-    ids: &'a [String],
+pub(super) fn expected_id_set(
+    ids: &[String],
     label: &str,
-) -> Result<std::collections::BTreeSet<&'a str>, SyncError> {
+) -> Result<std::collections::BTreeSet<String>, SyncError> {
     if ids.is_empty() || ids.len() > MAX_WRITER_PROJECTION_BATCH_ITEMS {
         return Err(SyncError::Protocol(format!(
             "{label} expected IDs must be 1..={MAX_WRITER_PROJECTION_BATCH_ITEMS}"
         )));
     }
-    Ok(ids.iter().map(String::as_str).collect())
+    Ok(tearleads_core::canonical::collect_btree_set(
+        ids.iter().cloned(),
+    ))
 }
 
 pub(super) fn parse_expected_item_id(
     obj: &Map<String, Value>,
     field: &str,
     label: &str,
-    expected: &std::collections::BTreeSet<&str>,
+    expected: &std::collections::BTreeSet<String>,
     seen: &mut std::collections::BTreeSet<String>,
 ) -> Result<String, SyncError> {
     let id = obj
@@ -441,7 +442,7 @@ pub(super) fn parse_expected_item_id(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::Protocol(format!("{label} result missing {field}")))?
         .to_owned();
-    if !expected.contains(id.as_str()) {
+    if !expected.contains(&id) {
         return Err(SyncError::Protocol(format!(
             "unexpected {field} in {label} batch: {id}"
         )));

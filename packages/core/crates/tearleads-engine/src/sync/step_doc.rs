@@ -16,11 +16,10 @@ use tearleads_client::repos::history::DocumentHistoryUpdate;
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::document_stale_heal_support::{
-    collect_document_container_keks, recover_prior_document_deks_from_log,
-    try_recover_inline_dek_history,
+    collect_document_container_keks, try_recover_inline_dek_history,
 };
 use super::document_sync_wire::DocumentPullFrontier;
-use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
+use super::executor_doc_purge::record_sync_failure;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_push::{
@@ -104,8 +103,11 @@ pub struct DocumentSyncStepMachine {
     pub(super) app_kind: String,
     pub(super) local_id: String,
     pub(super) document_id: String,
-    warmed_users: BTreeSet<String>,
+    pub(super) warmed_users: BTreeSet<String>,
     pub(super) doc_projection: Option<Value>,
+    extra_prefetch_doc_ids: Vec<String>,
+    extra_prefetch_meta_containers: Vec<(String, String)>,
+    pub(super) extra_pull_targets: Vec<(String, String, String)>,
     pub(super) pass_count: u32,
     pub(super) budget: PushLoopBudget,
     pub(super) phase: DocSyncPhase,
@@ -136,10 +138,44 @@ impl DocumentSyncStepMachine {
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
             doc_projection: None,
+            extra_prefetch_doc_ids: Vec::new(),
+            extra_prefetch_meta_containers: Vec::new(),
+            extra_pull_targets: Vec::new(),
             pass_count: 0,
             budget: PushLoopBudget::default(),
             phase: DocSyncPhase::Init,
         }
+    }
+
+    /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).
+    #[must_use]
+    pub fn app_kind(&self) -> &str {
+        &self.app_kind
+    }
+
+    /// Attaches additional queued document IDs to prefetch alongside this
+    /// document in a single batched `POST /documents/writer-projections/query`.
+    #[must_use]
+    pub fn with_prefetch_doc_ids(mut self, extra_ids: Vec<String>) -> Self {
+        self.extra_prefetch_doc_ids = extra_ids;
+        self
+    }
+
+    /// Attaches additional queued `(container_id, metadata_document_id)` pairs
+    /// to prefetch alongside this container metadata sync in a single batched
+    /// `POST /containers/writer-projections/query` (`includeMetadataDocument: true`).
+    #[must_use]
+    pub fn with_prefetch_meta_containers(mut self, extra_pairs: Vec<(String, String)>) -> Self {
+        self.extra_prefetch_meta_containers = extra_pairs;
+        self
+    }
+
+    /// Attaches additional queued `(app_kind, local_id, document_id)` targets
+    /// eligible for read-only batched pulls (`POST /documents/pulls/query`).
+    #[must_use]
+    pub fn with_prefetch_pull_targets(mut self, targets: Vec<(String, String, String)>) -> Self {
+        self.extra_pull_targets = targets;
+        self
     }
 
     /// Advances the machine until the next HTTP boundary or completion.
@@ -154,17 +190,7 @@ impl DocumentSyncStepMachine {
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, DocSyncPhase::Done) {
-                DocSyncPhase::Init => {
-                    if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
-                        return Err(SyncError::Protocol(format!(
-                            "refusing document sync for terminally purged document {}",
-                            self.document_id
-                        )));
-                    }
-                    self.phase = DocSyncPhase::FetchInitialProjection(Box::new(
-                        FetchVerifiedProjectionStep::document(self.document_id.clone()),
-                    ));
-                }
+                DocSyncPhase::Init => self.step_init(deps)?,
                 DocSyncPhase::FetchInitialProjection(mut sub) => {
                     match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
                         SyncStepProgress::NeedHttp(req) => {
@@ -184,24 +210,14 @@ impl DocumentSyncStepMachine {
                 }
                 DocSyncPhase::RepairAncestors {
                     after_409_repair,
-                    mut sub,
-                } => match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
-                        self.phase = DocSyncPhase::RepairAncestors {
-                            after_409_repair,
-                            sub,
-                        };
+                    sub,
+                } => {
+                    if let Some(req) =
+                        self.step_repair_ancestors(deps, after_409_repair, sub, incoming.take())?
+                    {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
-                    SyncStepProgress::Done(refreshed) => {
-                        self.doc_projection = Some(refreshed);
-                        self.phase = DocSyncPhase::StartPass(if after_409_repair {
-                            PassEntry::After409Repair
-                        } else {
-                            PassEntry::AfterRepair
-                        });
-                    }
-                },
+                }
                 DocSyncPhase::HydratePushKeks(state) => {
                     if let Some(req) = self.step_hydrate_push_keks(deps, state, incoming.take())? {
                         return Ok(SyncStepProgress::NeedHttp(req));
@@ -244,6 +260,65 @@ impl DocumentSyncStepMachine {
         }
     }
 
+    fn step_init<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
+            return Err(SyncError::Protocol(format!(
+                "refusing document sync for terminally purged document {}",
+                self.document_id
+            )));
+        }
+        if let Some(proj) = deps.exec.take_prefetched_doc_projection(&self.document_id) {
+            self.doc_projection = Some(proj);
+            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+        } else {
+            let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
+            let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
+            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
+                && extra.is_empty()
+            {
+                FetchVerifiedProjectionStep::container_metadata_batch(
+                    self.local_id.clone(),
+                    self.document_id.clone(),
+                    extra_meta,
+                )
+            } else {
+                FetchVerifiedProjectionStep::document_batch(self.document_id.clone(), extra)
+            };
+            self.phase = DocSyncPhase::FetchInitialProjection(Box::new(step));
+        }
+        Ok(())
+    }
+
+    fn step_repair_ancestors<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        after_409_repair: bool,
+        mut sub: Box<RepairDocumentAncestorsStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, &mut self.warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::RepairAncestors {
+                    after_409_repair,
+                    sub,
+                };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(refreshed) => {
+                self.doc_projection = Some(refreshed);
+                self.phase = DocSyncPhase::StartPass(if after_409_repair {
+                    PassEntry::After409Repair
+                } else {
+                    PassEntry::AfterRepair
+                });
+                Ok(None)
+            }
+        }
+    }
+
     fn step_hydrate_stale_heal_keks<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -265,7 +340,7 @@ impl DocumentSyncStepMachine {
                     deps.exec.known_container_keks(),
                 )?;
                 let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-                    SyncError::Protocol("doc projection missing contentKeyBundle".to_owned())
+                    SyncError::protocol("doc projection missing contentKeyBundle")
                 })?;
                 state.direct_prior = unwrap_document_dek_from_targets(
                     &self.document_id,
@@ -307,103 +382,6 @@ impl DocumentSyncStepMachine {
                     state,
                     sub: Box::new(fetch),
                 };
-                Ok(None)
-            }
-        }
-    }
-
-    fn step_fetch_stale_heal_dek_log<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        state: Box<StaleHealDekFetchState>,
-        mut sub: Box<KeyLogFetchStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::FetchStaleHealDekLog { state, sub };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(log_epochs) => {
-                let proj = self.current_projection()?.clone();
-                let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-                    SyncError::Protocol("doc projection missing contentKeyBundle".to_owned())
-                })?;
-                let prior_entries = recover_prior_document_deks_from_log(
-                    deps.crypto,
-                    &self.document_id,
-                    state.stale_epoch,
-                    &state.stale_commitment,
-                    stale_bundle,
-                    state.direct_prior.clone(),
-                    &log_epochs,
-                    &state.collected_keks,
-                )?;
-                let (req, meta) = build_stale_heal_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    *state,
-                    &prior_entries,
-                )?;
-                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-                Ok(Some(req))
-            }
-        }
-    }
-
-    fn step_refresh_projection<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        kind: ProjectionRefreshKind,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, &mut self.warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::RefreshProjection { kind, sub };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(refreshed) => {
-                match kind {
-                    ProjectionRefreshKind::StateStale => {
-                        self.doc_projection = Some(refreshed);
-                        self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
-                    }
-                    ProjectionRefreshKind::EpochAhead { old_epoch } => {
-                        if read_bundle_epoch(&refreshed)? < old_epoch {
-                            self.doc_projection = Some(refreshed);
-                            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
-                        } else {
-                            return Err(SyncError::Protocol(format!(
-                                "server refused contentKeyEpoch {old_epoch} as ahead without reporting an older epoch"
-                            )));
-                        }
-                    }
-                    ProjectionRefreshKind::ConflictThenPull => {
-                        self.phase = DocSyncPhase::DrainPull {
-                            sub: Box::new(DrainPullPagesStep::pull_all(
-                                self.app_kind.clone(),
-                                self.local_id.clone(),
-                                self.document_id.clone(),
-                                refreshed,
-                            )),
-                            after: PullFinishAction::ContinuePass,
-                        };
-                    }
-                    ProjectionRefreshKind::After409DescendantRepair => {
-                        self.phase = DocSyncPhase::RepairAncestors {
-                            after_409_repair: true,
-                            sub: Box::new(RepairDocumentAncestorsStep::new(
-                                self.document_id.clone(),
-                                refreshed,
-                            )),
-                        };
-                    }
-                }
                 Ok(None)
             }
         }
@@ -453,8 +431,8 @@ impl DocumentSyncStepMachine {
     }
 
     pub(super) fn current_projection(&self) -> Result<&Value, SyncError> {
-        self.doc_projection.as_ref().ok_or_else(|| {
-            SyncError::Protocol("document sync missing verified projection".to_owned())
-        })
+        self.doc_projection
+            .as_ref()
+            .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))
     }
 }

@@ -1,7 +1,5 @@
 //! Strict JSON parsers for root ops-health reports and scheduled job/run responses.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 use super::root_ops_types::{
@@ -24,9 +22,9 @@ pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport
     let purges = parse_section(root, "purges", parse_purge_issue)?;
     let trials_ending = parse_section(root, "trialsEnding", parse_trial_ending)?;
     let purges_due = parse_section(root, "purgesDue", parse_purge_due)?;
-    let duc_val = root.get("documentUpdateCounts").ok_or_else(|| {
-        SyncError::Protocol("root_ops_health missing documentUpdateCounts".to_owned())
-    })?;
+    let duc_val = root
+        .get("documentUpdateCounts")
+        .ok_or_else(|| SyncError::protocol("root_ops_health missing documentUpdateCounts"))?;
     let duc_obj = req_obj(duc_val, "root_ops_health.documentUpdateCounts")?;
     let duc_rows = req_array(duc_obj, "rows", "documentUpdateCounts")?
         .iter()
@@ -82,7 +80,7 @@ pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetai
         .collect::<Result<_, _>>()?;
     let out_val = root
         .get("output")
-        .ok_or_else(|| SyncError::Protocol("root_job_run_detail missing output".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_job_run_detail missing output"))?;
     let out_obj = req_obj(out_val, "root_job_run_detail.output")?;
     let lines = req_array(out_obj, "lines", "output")?
         .iter()
@@ -127,7 +125,7 @@ fn parse_seat_sync_issue(value: &Value) -> Result<RootSeatSyncIssue, SyncError> 
         let c = item
             .as_str()
             .filter(|s| matches!(*s, "failing" | "stalled" | "leaseExpired"))
-            .ok_or_else(|| SyncError::Protocol("invalid seatSync condition".to_owned()))?;
+            .ok_or_else(|| SyncError::protocol("invalid seatSync condition"))?;
         conditions.push(c.to_owned());
     }
     Ok(RootSeatSyncIssue {
@@ -207,7 +205,7 @@ fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
     let obj = req_obj(value, ctx)?;
     let sched_val = obj
         .get("schedule")
-        .ok_or_else(|| SyncError::Protocol("root_job missing schedule".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_job missing schedule"))?;
     let sched = req_obj(sched_val, "root_job.schedule")?;
     let timezone = req_str(sched, "timezone", "root_job.schedule")?;
     if timezone != "UTC" {
@@ -271,9 +269,10 @@ fn parse_job_run_summary(value: &Value) -> Result<RootJobRunSummary, SyncError> 
     let failed_arr = req_array(obj, "failedSteps", ctx)?;
     let mut failed_steps = Vec::with_capacity(failed_arr.len());
     for item in failed_arr {
-        let s = item.as_str().filter(|v| !v.is_empty()).ok_or_else(|| {
-            SyncError::Protocol("failedSteps entries must be non-empty".to_owned())
-        })?;
+        let s = item
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| SyncError::protocol("failedSteps entries must be non-empty"))?;
         failed_steps.push(s.to_owned());
     }
     Ok(RootJobRunSummary {
@@ -300,15 +299,15 @@ fn parse_job_run_step_result(value: &Value) -> Result<RootJobRunStepResult, Sync
     }
     let counts_val = obj
         .get("counts")
-        .ok_or_else(|| SyncError::Protocol("root_job_run_step missing counts".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("root_job_run_step missing counts"))?;
     let counts_obj = req_obj(counts_val, "root_job_run_step.counts")?;
-    let mut counts = BTreeMap::new();
+    let mut counts = tearleads_core::canonical::StringMap::new();
     for (k, v) in counts_obj {
         let n = v
             .as_f64()
             .filter(|x| x.is_finite())
             .ok_or_else(|| SyncError::Protocol(format!("counts.{k} must be a finite number")))?;
-        counts.insert(k.clone(), n);
+        let _ = counts.insert(k.clone(), n);
     }
     let error = match obj.get("error") {
         None | Some(Value::Null) => None,

@@ -4,7 +4,7 @@
 //! updates). Every edit — including [`DocumentSessionEdit::Batch`] — validates
 //! upfront without forking the document and seals into a single CRDT commit.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ValueOrContainer};
 
@@ -56,7 +56,7 @@ fn find_row_index_and_map(list: &LoroList, row_id: &str) -> Option<(usize, LoroM
 
 pub(super) fn apply_field_patch_no_commit(
     doc: &LoroDoc,
-    patch: &BTreeMap<String, Option<String>>,
+    patch: &tearleads_core::canonical::StringMap<Option<String>>,
 ) -> Result<bool, EditingError> {
     if patch.is_empty() {
         return Ok(false);
@@ -280,10 +280,11 @@ fn remove_attachments_no_commit(doc: &LoroDoc, slot_ids: &[String]) -> Result<bo
     if slot_ids.is_empty() {
         return Ok(false);
     }
-    let existing: BTreeSet<String> = list_document_attachments(doc)
-        .into_iter()
-        .map(|a| a.slot_id)
-        .collect();
+    let existing = tearleads_core::canonical::collect_btree_set(
+        list_document_attachments(doc)
+            .into_iter()
+            .map(|a| a.slot_id),
+    );
     let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
     let mut removed = false;
     for slot_id in slot_ids {
@@ -350,8 +351,8 @@ fn apply_edit_no_commit(
             settle_deferred: false,
         }),
         DocumentSessionEdit::SetField { key, value } => {
-            let mut patch = BTreeMap::new();
-            patch.insert(key.clone(), value.clone());
+            let mut patch = tearleads_core::canonical::StringMap::new();
+            let _ = patch.insert(key.clone(), value.clone());
             Ok(AppliedEditOutcome {
                 mutated: apply_field_patch_no_commit(doc, &patch)?,
                 settle_deferred: false,

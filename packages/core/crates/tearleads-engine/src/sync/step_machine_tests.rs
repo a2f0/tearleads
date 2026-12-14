@@ -10,7 +10,7 @@
     clippy::too_many_lines
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
@@ -19,7 +19,7 @@ use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -101,8 +101,8 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
                 descriptor: None,
             }],
             remove_device_ids: &[],
-            update_device_labels: &BTreeMap::new(),
-            update_device_descriptors: &BTreeMap::new(),
+            update_device_labels: &StringMap::new(),
+            update_device_descriptors: &StringMap::new(),
             key_epoch_secrets: &[epoch_secret],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_sign_sk,

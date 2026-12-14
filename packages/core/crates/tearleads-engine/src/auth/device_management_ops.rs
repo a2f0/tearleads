@@ -1,7 +1,5 @@
 //! Device removal and key-epoch rotation mutations backing [`super::device_management`].
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment, mark_pending_personal_org_rotation,
@@ -80,7 +78,7 @@ where
         rng.fill_bytes(&mut *next_secret)?;
         secrets.push(next_secret);
         let raw = copy_zeroized_secrets(&secrets);
-        let empty_labels = BTreeMap::new();
+        let empty_labels = tearleads_core::canonical::StringMap::new();
         let authored = author_user_device_state(
             crypto,
             rng,
@@ -92,7 +90,7 @@ where
                 add_devices: &[],
                 remove_device_ids: &[target_device_id],
                 update_device_labels: &empty_labels,
-                update_device_descriptors: &BTreeMap::new(),
+                update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
                 signer: actor.as_signer(),
                 signed_at: now_iso,
@@ -145,8 +143,8 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "remove device exceeded maximum conflict retry attempts".to_owned(),
+    Err(SyncError::protocol(
+        "remove device exceeded maximum conflict retry attempts",
     ))
 }
 
@@ -195,7 +193,7 @@ where
         rng.fill_bytes(&mut *next_secret)?;
         secrets.push(next_secret);
         let raw = copy_zeroized_secrets(&secrets);
-        let empty_labels = BTreeMap::new();
+        let empty_labels = tearleads_core::canonical::StringMap::new();
         let authored = author_user_device_state(
             crypto,
             rng,
@@ -207,7 +205,7 @@ where
                 add_devices: &[],
                 remove_device_ids: &[],
                 update_device_labels: &empty_labels,
-                update_device_descriptors: &BTreeMap::new(),
+                update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
                 signer: actor.as_signer(),
                 signed_at: now_iso,
@@ -249,8 +247,8 @@ where
             Err(err) => return Err(err),
         }
     }
-    Err(SyncError::Protocol(
-        "rotate user key epoch exceeded maximum conflict retry attempts".to_owned(),
+    Err(SyncError::protocol(
+        "rotate user key epoch exceeded maximum conflict retry attempts",
     ))
 }
 

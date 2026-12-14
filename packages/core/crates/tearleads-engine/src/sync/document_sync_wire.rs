@@ -13,6 +13,7 @@ pub use super::document_sync_types::{
     MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
+pub use super::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 /// Parses and strictly validates a `DocumentSyncResponse` JSON payload against
 /// `expected_document_id` and `planned_content_key_epoch`.
@@ -28,16 +29,17 @@ pub fn parse_document_sync_response(
 ) -> Result<DocumentSyncResponseWire, SyncError> {
     let doc_id = req_str(resp, "documentId", "document sync response")?;
     if doc_id != expected_document_id {
-        return Err(SyncError::Protocol(
-            "document sync response documentId mismatch".to_owned(),
+        return Err(SyncError::protocol(
+            "document sync response documentId mismatch",
         ));
     }
     let (commit_lsn, commit_lsn_tracked) = parse_commit_lsn(resp)?;
     let accepted = parse_accepted_outgoing_ids(resp)?;
     let bundles_raw = parse_historical_bundles(resp, planned_content_key_epoch)?;
-    let pull_page = parse_pull_page(resp.get("pullPage").ok_or_else(|| {
-        SyncError::Protocol("document sync response missing pullPage".to_owned())
-    })?)?;
+    let pull_page = parse_pull_page(
+        resp.get("pullPage")
+            .ok_or_else(|| SyncError::protocol("document sync response missing pullPage"))?,
+    )?;
     let updates = parse_response_updates(resp, expected_document_id)?;
 
     Ok(DocumentSyncResponseWire {
@@ -51,13 +53,14 @@ pub fn parse_document_sync_response(
     })
 }
 
+#[inline(never)]
 fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
     let commit_lsn = match resp.get("commitLsn") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
         _ => {
-            return Err(SyncError::Protocol(
-                "document sync response commitLsn must be string or null".to_owned(),
+            return Err(SyncError::protocol(
+                "document sync response commitLsn must be string or null",
             ));
         }
     };
@@ -69,13 +72,13 @@ fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
         "tracked" => {
             if let Some(ref lsn) = commit_lsn {
                 if lsn == "0/0" {
-                    return Err(SyncError::Protocol(
-                        "0/0 commitLsn must be declared untracked".to_owned(),
+                    return Err(SyncError::protocol(
+                        "0/0 commitLsn must be declared untracked",
                     ));
                 }
                 if !is_valid_wal_lsn(lsn) {
-                    return Err(SyncError::Protocol(
-                        "tracked commitLsn is not a valid WAL LSN".to_owned(),
+                    return Err(SyncError::protocol(
+                        "tracked commitLsn is not a valid WAL LSN",
                     ));
                 }
             }
@@ -83,8 +86,8 @@ fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
         }
         "untracked" => {
             if commit_lsn.as_deref() != Some("0/0") {
-                return Err(SyncError::Protocol(
-                    "untracked commitLsnMode must carry 0/0 sentinel".to_owned(),
+                return Err(SyncError::protocol(
+                    "untracked commitLsnMode must carry 0/0 sentinel",
                 ));
             }
             false
@@ -109,32 +112,36 @@ pub(super) fn is_valid_wal_lsn(lsn: &str) -> bool {
         && lo.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+#[inline(never)]
 fn parse_accepted_outgoing_ids(resp: &Value) -> Result<Vec<String>, SyncError> {
     let accepted_raw = resp
         .get("acceptedOutgoingUpdateIds")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("missing acceptedOutgoingUpdateIds".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("missing acceptedOutgoingUpdateIds"))?;
     if accepted_raw.len() > MAX_DOCUMENT_SYNC_OUTGOING_UPDATES {
-        return Err(SyncError::Protocol(
-            "acceptedOutgoingUpdateIds exceeds limit".to_owned(),
+        return Err(SyncError::protocol(
+            "acceptedOutgoingUpdateIds exceeds limit",
         ));
     }
     let mut accepted = Vec::with_capacity(accepted_raw.len());
-    let mut seen_accepted = BTreeSet::new();
+    let mut seen_accepted: BTreeSet<String> = BTreeSet::new();
     for item in accepted_raw {
-        let id = item.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            SyncError::Protocol("acceptedOutgoingUpdateIds invalid entry".to_owned())
-        })?;
-        if !seen_accepted.insert(id) {
-            return Err(SyncError::Protocol(
-                "duplicate ID in acceptedOutgoingUpdateIds".to_owned(),
+        let id = item
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| SyncError::protocol("acceptedOutgoingUpdateIds invalid entry"))?;
+        let id_owned = id.to_owned();
+        if !seen_accepted.insert(id_owned.clone()) {
+            return Err(SyncError::protocol(
+                "duplicate ID in acceptedOutgoingUpdateIds",
             ));
         }
-        accepted.push(id.to_owned());
+        accepted.push(id_owned);
     }
     Ok(accepted)
 }
 
+#[inline(never)]
 fn parse_historical_bundles(
     resp: &Value,
     planned_content_key_epoch: u32,
@@ -142,27 +149,27 @@ fn parse_historical_bundles(
     let bundles_raw = resp
         .get("contentKeyBundles")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("missing contentKeyBundles".to_owned()))?;
-    let mut seen_epochs = BTreeSet::new();
+        .ok_or_else(|| SyncError::protocol("missing contentKeyBundles"))?;
+    let mut seen_epochs: Vec<u32> = Vec::with_capacity(bundles_raw.len());
     for b in bundles_raw {
         let ep_u64 = b
             .get("contentKeyEpoch")
             .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                SyncError::Protocol("historical bundle missing contentKeyEpoch".to_owned())
-            })?;
+            .ok_or_else(|| SyncError::protocol("historical bundle missing contentKeyEpoch"))?;
         let ep = u32::try_from(ep_u64)
-            .map_err(|_| SyncError::Protocol("historical bundle epoch exceeds u32".to_owned()))?;
-        if ep == 0 || ep >= planned_content_key_epoch || !seen_epochs.insert(ep) {
+            .map_err(|_| SyncError::protocol("historical bundle epoch exceeds u32"))?;
+        if ep == 0 || ep >= planned_content_key_epoch || seen_epochs.contains(&ep) {
             return Err(SyncError::Protocol(
                 "historical contentKeyBundles must be distinct epochs strictly older than planned epoch"
                     .to_owned(),
             ));
         }
+        seen_epochs.push(ep);
     }
     Ok(bundles_raw.clone())
 }
 
+#[inline(never)]
 fn parse_response_updates(
     resp: &Value,
     expected_document_id: &str,
@@ -170,9 +177,9 @@ fn parse_response_updates(
     let updates_raw = resp
         .get("updates")
         .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("missing updates array".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("missing updates array"))?;
     if updates_raw.len() > MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES {
-        return Err(SyncError::Protocol("updates page exceeds limit".to_owned()));
+        return Err(SyncError::protocol("updates page exceeds limit"));
     }
     let mut seen_ids = BTreeSet::new();
     let mut updates = Vec::with_capacity(updates_raw.len());
@@ -189,42 +196,39 @@ fn parse_response_updates(
     Ok(updates)
 }
 
+#[inline(never)]
 fn parse_pull_page(val: &Value) -> Result<DocumentSyncPullPageWire, SyncError> {
     let has_more = val
         .get("hasMore")
         .and_then(Value::as_bool)
-        .ok_or_else(|| SyncError::Protocol("pullPage missing hasMore".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("pullPage missing hasMore"))?;
     let next_cursor = match val.get("nextCursor") {
         Some(Value::Null) => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => {
-            return Err(SyncError::Protocol(
-                "pullPage invalid nextCursor".to_owned(),
-            ));
+            return Err(SyncError::protocol("pullPage invalid nextCursor"));
         }
     };
     if has_more != next_cursor.is_some() {
-        return Err(SyncError::Protocol(
-            "pullPage nextCursor disagrees with hasMore".to_owned(),
+        return Err(SyncError::protocol(
+            "pullPage nextCursor disagrees with hasMore",
         ));
     }
     let through_update_count = val
         .get("throughUpdateCount")
         .and_then(Value::as_i64)
         .filter(|&c| c >= 0)
-        .ok_or_else(|| SyncError::Protocol("pullPage invalid throughUpdateCount".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("pullPage invalid throughUpdateCount"))?;
     let through_update_id = match val.get("throughUpdateId") {
         Some(Value::Null) => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => {
-            return Err(SyncError::Protocol(
-                "pullPage invalid throughUpdateId".to_owned(),
-            ));
+            return Err(SyncError::protocol("pullPage invalid throughUpdateId"));
         }
     };
     if through_update_id.is_none() != (through_update_count == 0) {
-        return Err(SyncError::Protocol(
-            "pullPage throughUpdateCount disagrees with throughUpdateId".to_owned(),
+        return Err(SyncError::protocol(
+            "pullPage throughUpdateCount disagrees with throughUpdateId",
         ));
     }
     Ok(DocumentSyncPullPageWire {
@@ -235,36 +239,35 @@ fn parse_pull_page(val: &Value) -> Result<DocumentSyncPullPageWire, SyncError> {
     })
 }
 
+#[inline(never)]
 fn parse_sync_update(
     val: &Value,
     expected_document_id: &str,
 ) -> Result<DocumentSyncUpdateWire, SyncError> {
     let doc_id = req_str(val, "documentId", "sync update")?;
     if doc_id != expected_document_id {
-        return Err(SyncError::Protocol(
-            "sync update documentId does not match response document".to_owned(),
+        return Err(SyncError::protocol(
+            "sync update documentId does not match response document",
         ));
     }
     let ep_u64 = val
         .get("accessEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::Protocol("sync update missing positive accessEpoch".to_owned())
-        })?;
+        .ok_or_else(|| SyncError::protocol("sync update missing positive accessEpoch"))?;
     let access_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::Protocol("sync update accessEpoch exceeds u32".to_owned()))?;
+        .map_err(|_| SyncError::protocol("sync update accessEpoch exceeds u32"))?;
     let write_header = val
         .get("writeHeader")
         .filter(|v| v.is_object())
         .cloned()
-        .ok_or_else(|| SyncError::Protocol("sync update missing writeHeader object".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("sync update missing writeHeader object"))?;
     let authorization_targets = match val.get("authorizationTargets") {
         None | Some(Value::Null) => None,
         Some(Value::Array(arr)) => Some(arr.clone()),
         Some(_) => {
-            return Err(SyncError::Protocol(
-                "sync update authorizationTargets must be array or null".to_owned(),
+            return Err(SyncError::protocol(
+                "sync update authorizationTargets must be array or null",
             ));
         }
     };
@@ -275,29 +278,23 @@ fn parse_sync_update(
         author_fingerprint: val
             .get("authorFingerprint")
             .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("sync update missing authorFingerprint".to_owned()))?
+            .ok_or_else(|| SyncError::protocol("sync update missing authorFingerprint"))?
             .to_owned(),
         created_at: req_str(val, "createdAt", "sync update")?.to_owned(),
         dependency_version_vector: val
             .get("dependencyVersionVector")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("sync update missing dependencyVersionVector".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("sync update missing dependencyVersionVector"))?
             .to_owned(),
         partial_start_version_vector: val
             .get("partialStartVersionVector")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("sync update missing partialStartVersionVector".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("sync update missing partialStartVersionVector"))?
             .to_owned(),
         partial_end_version_vector: val
             .get("partialEndVersionVector")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("sync update missing partialEndVersionVector".to_owned())
-            })?
+            .ok_or_else(|| SyncError::protocol("sync update missing partialEndVersionVector"))?
             .to_owned(),
         plaintext_hash: req_str(val, "plaintextHash", "sync update")?.to_owned(),
         encrypted_data: req_str(val, "encryptedData", "sync update")?.to_owned(),
@@ -350,8 +347,8 @@ fn parse_peer_frontiers(body: Option<&Value>) -> Result<Vec<DocumentPeerFrontier
         return Ok(Vec::new());
     };
     if arr.len() > MAX_DOCUMENT_PEER_FRONTIERS {
-        return Err(SyncError::Protocol(
-            "peerFrontiers exceeds MAX_DOCUMENT_PEER_FRONTIERS".to_owned(),
+        return Err(SyncError::protocol(
+            "peerFrontiers exceeds MAX_DOCUMENT_PEER_FRONTIERS",
         ));
     }
     let mut out = Vec::with_capacity(arr.len());
@@ -365,12 +362,9 @@ fn parse_peer_frontiers(body: Option<&Value>) -> Result<Vec<DocumentPeerFrontier
         let counter_u64 = entry
             .get("committedEndCounter")
             .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                SyncError::Protocol("peerFrontier missing committedEndCounter".to_owned())
-            })?;
-        let committed_end_counter = i32::try_from(counter_u64).map_err(|_| {
-            SyncError::Protocol("peerFrontier committedEndCounter exceeds i32".to_owned())
-        })?;
+            .ok_or_else(|| SyncError::protocol("peerFrontier missing committedEndCounter"))?;
+        let committed_end_counter = i32::try_from(counter_u64)
+            .map_err(|_| SyncError::protocol("peerFrontier committedEndCounter exceeds i32"))?;
         out.push(DocumentPeerFrontier {
             peer_id: peer_id.to_owned(),
             committed_end_counter,
@@ -388,7 +382,7 @@ pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, S
     let status = val
         .get("status")
         .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol("pull failure missing status".to_owned()))?;
+        .ok_or_else(|| SyncError::protocol("pull failure missing status"))?;
     let body = val.get("body");
     let code = body
         .and_then(|b| b.get("code"))
@@ -419,6 +413,7 @@ pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, S
     }
 }
 
+#[inline(never)]
 fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
     val.get(field)
         .and_then(Value::as_str)
