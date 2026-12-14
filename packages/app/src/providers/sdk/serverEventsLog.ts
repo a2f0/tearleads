@@ -37,9 +37,6 @@ const UUID_FRAGMENT =
 const CONTAINER_TARGET_FRAGMENT = `(?:containers=0|container=${UUID_FRAGMENT}|containers=\\d+ first=${UUID_FRAGMENT})`;
 const HINT_TYPE_FRAGMENT =
   "document_update_created|document_mutation_created|container_mutation_created|container_children_changed|container_path_changed|user_registered";
-const WS_HINT_ORDER = HINT_TYPE_FRAGMENT.split(
-  "|",
-) as ReadonlyArray<WsHintType>;
 
 /**
  * Closed-vocabulary alternatives (without the `WebSocket: ` prefix) for
@@ -231,7 +228,15 @@ function recordHintIntoBuffer(
 
 function formatHintBatchSummary(buffer: HintBatchBuffer): string {
   const parts = [`${WS_LOG_PREFIX}hints received=${buffer.count}`];
-  for (const type of WS_HINT_ORDER) {
+  const order: ReadonlyArray<WsHintType> = [
+    "document_update_created",
+    "document_mutation_created",
+    "container_mutation_created",
+    "container_children_changed",
+    "container_path_changed",
+    "user_registered",
+  ];
+  for (const type of order) {
     const count = buffer.countsByType.get(type);
     if (count !== undefined && count > 0) parts.push(`${type}=${count}`);
   }
