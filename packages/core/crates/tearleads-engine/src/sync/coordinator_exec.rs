@@ -6,7 +6,9 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::repos::watermarks::get_document_lane_revalidation;
+use tearleads_client::repos::watermarks::{
+    get_document_lane_revalidation, list_owed_document_lane_containers,
+};
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
@@ -18,7 +20,7 @@ use super::auth::{
 };
 use super::containers::{
     crawl_container_document_lane, crawl_container_parent_lane,
-    crawl_root_parent_lane_with_membership,
+    crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
@@ -330,19 +332,34 @@ impl SyncEngine {
             .then(|| self.realtime_mut().record_reconnect_crawl_started());
         let mut client = self.http_client(deps.http, deps.clock)?;
         let crawl_res = if parent_id.is_none() {
-            crawl_root_parent_lane_with_membership(
+            let mut fenced_cache = std::mem::take(&mut self.attempted_fenced_root_fallbacks);
+            let res = crawl_root_parent_lane_with_membership_with_fenced_cache(
                 deps.storage,
                 &mut client,
                 &paused_org_ids,
+                &mut fenced_cache,
                 &rev,
                 now_iso,
-            )
+            );
+            self.attempted_fenced_root_fallbacks = fenced_cache;
+            res
         } else {
             crawl_container_parent_lane(deps.storage, &mut client, parent_id, &rev, now_iso)
         };
         let outcome = match crawl_res {
             Ok(out) => out,
             Err(err) => {
+                // Earlier pages in a multi-page crawl may have already committed
+                // access changes or Roster Profiles revalidations before a later
+                // page failed; evict citations defensively and enqueue owed lanes.
+                let citations = self.held_citations_mut();
+                citations.bundles.clear();
+                citations.kek_levels.clear();
+                if let Ok(owed) = list_owed_document_lane_containers(deps.storage) {
+                    for cid in owed {
+                        self.request_document_lane_crawl(cid);
+                    }
+                }
                 if let Some(crawl_id) = root_crawl_id {
                     self.realtime_mut().record_reconnect_crawl_finished(
                         crawl_id,

@@ -1,16 +1,24 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, record_container_tombstone,
 };
+use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
-use crate::sync::containers::{ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID};
+use crate::sync::containers::{
+    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweepEvent,
+    RootMembershipSweepPhase, crawl_root_parent_lane_with_membership,
+    crawl_root_parent_lane_with_membership_with_fenced_cache, transition_root_membership_sweep,
+};
 use crate::sync_root_membership_tests::{
     T0, T1, T2, assert_ctr_lvl, crawl_root, full_item, ids_item, paired_resp, save_root_wm,
-    seed_ctr,
+    seed_ctr, seed_org_root_and_roster,
 };
-use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 fn nested_ids_item(id: &str, parent_id: &str, level: &str) -> Value {
@@ -208,4 +216,229 @@ fn later_root_delta_page_grant_survives_earlier_finished_ids_only_sweep() {
     let sub = get_container(&mut db, "sub-new").unwrap().unwrap();
     assert!(sub.root_lane_member);
     assert_eq!(sub.effective_access_level, "write");
+}
+
+#[test]
+fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
+    let dir = TempTestDir::new("root-membership-pending-move");
+    let mut db = open_chacha_db(&dir, "move.db", 0x59);
+    let clock = FixedClock(1_765_000_000_000);
+
+    seed_ctr(&mut db, "old-parent", None, "write", true, None);
+    seed_ctr(&mut db, "new-parent", None, "write", true, None);
+    // Locally moved under `new-parent` with a pending `container.move` intent.
+    seed_ctr(&mut db, "moving", Some("new-parent"), "write", true, None);
+    save_root_wm(&mut db, "moving", T0);
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "local_intents" (
+                      id, lane, intent_type, subject_id, target_container_id,
+                      source_container_id, replace_linked_containers, sync_status,
+                      created_at, updated_at
+                    ) VALUES ('intent-move-1', 'container.move', 'container.move', 'moving',
+                              'new-parent', 'old-parent', 0, 'pending', ?1, ?1)"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(T0.to_owned())],
+        })
+        .unwrap();
+
+    // Server still reports `moving.parentId = old-parent` in `idsOnly` -> MUST NOT fallback.
+    let ids_resp = paired_resp(
+        &[
+            ids_item("old-parent", "write"),
+            ids_item("new-parent", "write"),
+            nested_ids_item("moving", "old-parent", "write"),
+        ],
+        false,
+        &Value::Null,
+    );
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &ids_resp)]);
+    let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
+    assert_eq!(http.seen.len(), 1, "pending move must not trigger fallback");
+    assert_eq!(
+        get_container(&mut db, "moving")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("new-parent")
+    );
+
+    // Even a full `"root"` delta item for `moving` must preserve optimistic local `parent_id`.
+    let delta_resp = json!({
+        "results": [
+            {
+                "laneId": "root",
+                "page": {
+                    "items": [nested_full_item("moving", "old-parent", "admin")],
+                    "tombstones": [],
+                    "hasMore": false,
+                    "nextWatermark": { "id": "moving", "updatedAt": T2 }
+                }
+            },
+            {
+                "laneId": ROOT_MEMBERSHIP_LANE_ID,
+                "idsPage": {
+                    "items": [
+                        ids_item("old-parent", "write"),
+                        ids_item("new-parent", "write"),
+                        nested_ids_item("moving", "old-parent", "admin"),
+                    ],
+                    "hasMore": false,
+                    "nextWatermark": Value::Null
+                }
+            }
+        ]
+    });
+    let mut http2 = ScriptedHttp::new(vec![json_resp(200, &delta_resp)]);
+    let _ = crawl_root(&mut db, &mut http2, &clock, "r2", T2);
+    let moved = get_container(&mut db, "moving").unwrap().unwrap();
+    assert_eq!(moved.parent_id.as_deref(), Some("new-parent"));
+    assert_eq!(moved.effective_access_level, "admin");
+}
+
+#[test]
+fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
+    let dir = TempTestDir::new("root-membership-fenced-cache");
+    let mut db = open_chacha_db(&dir, "fenced.db", 0x5a);
+    let clock = FixedClock(1_765_000_000_000);
+
+    seed_ctr(&mut db, "held-root", None, "read", true, None);
+    let _ =
+        record_container_tombstone(&mut db, "stuck-revoked", TombstoneReason::AccessRevoked, T0)
+            .unwrap();
+    save_root_wm(&mut db, "held-root", T0);
+
+    let pass1 = paired_resp(
+        &[
+            ids_item("held-root", "read"),
+            ids_item("stuck-revoked", "write"),
+        ],
+        false,
+        &Value::Null,
+    );
+    // Fallback returns `stuck-revoked` WITHOUT `restorationId` -> stays fenced.
+    let fb = json!({
+        "results": [{
+            "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
+            "page": {
+                "items": [
+                    full_item("held-root", "read", None),
+                    full_item("stuck-revoked", "write", None),
+                ],
+                "tombstones": [],
+                "hasMore": false,
+                "nextWatermark": { "id": "stuck-revoked", "updatedAt": T1 }
+            }
+        }]
+    });
+    let mut fenced_cache = BTreeMap::new();
+    let run_cached = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                      http: &mut ScriptedHttp,
+                      cache: &mut BTreeMap<String, i64>,
+                      rev: &str,
+                      ts: &str| {
+        let mut client = authed_client(http, &clock);
+        let _ = crawl_root_parent_lane_with_membership_with_fenced_cache(
+            db,
+            &mut client,
+            &BTreeSet::new(),
+            cache,
+            rev,
+            ts,
+        )
+        .unwrap();
+    };
+    let mut http1 = ScriptedHttp::new(vec![json_resp(200, &pass1), json_resp(200, &fb)]);
+    run_cached(&mut db, &mut http1, &mut fenced_cache, "r1", T1);
+    assert_eq!(http1.seen.len(), 2);
+    assert!(fenced_cache.contains_key("stuck-revoked"));
+
+    // Next quiet warm crawl sees same fence generation -> zero fallback!
+    let mut http2 = ScriptedHttp::new(vec![json_resp(200, &pass1)]);
+    run_cached(&mut db, &mut http2, &mut fenced_cache, "r2", T2);
+    assert_eq!(http2.seen.len(), 1);
+}
+
+#[test]
+fn paused_org_root_access_change_is_deferred_until_resume() {
+    let dir = TempTestDir::new("root-membership-paused-defer");
+    let mut db = open_chacha_db(&dir, "paused.db", 0x5b);
+    let clock = FixedClock(1_765_000_000_000);
+    seed_org_root_and_roster(&mut db);
+
+    let full_upgrade = json!({
+        "results": [{
+            "laneId": "root",
+            "page": {
+                "items": [full_item("org-root", "admin", None)],
+                "tombstones": [],
+                "hasMore": false,
+                "nextWatermark": { "id": "org-root", "updatedAt": T1 }
+            }
+        }]
+    });
+    // While org-1 is paused, full root listing defers the access-level write.
+    let paused = BTreeSet::from(["org-1".to_owned()]);
+    let mut http1 = ScriptedHttp::new(vec![json_resp(200, &full_upgrade)]);
+    {
+        let mut client = authed_client(&mut http1, &clock);
+        let out = crawl_root_parent_lane_with_membership(&mut db, &mut client, &paused, "r1", T1)
+            .unwrap();
+        assert_eq!(out.roster_profile_admin_promoted_ids, Vec::<String>::new());
+    }
+    assert_ctr_lvl(&mut db, "org-root", "read");
+    assert_ctr_lvl(&mut db, "roster-ctr", "read");
+    assert!(
+        get_container_sync_watermark(
+            &mut db,
+            &ContainerSyncLane::Documents("roster-ctr".to_owned())
+        )
+        .unwrap()
+        .is_some()
+    );
+
+    // After resume, warm sweep observes `org-root = admin`, promotes `roster-ctr`, and resets its watermark.
+    let warm_resume = paired_resp(&[ids_item("org-root", "admin")], false, &Value::Null);
+    let mut http2 = ScriptedHttp::new(vec![json_resp(200, &warm_resume)]);
+    let out = crawl_root(&mut db, &mut http2, &clock, "r2", T2);
+    assert_eq!(
+        out.roster_profile_admin_promoted_ids,
+        vec!["roster-ctr".to_owned()]
+    );
+    assert_ctr_lvl(&mut db, "org-root", "admin");
+    assert_ctr_lvl(&mut db, "roster-ctr", "admin");
+    assert!(
+        get_container_sync_watermark(
+            &mut db,
+            &ContainerSyncLane::Documents("roster-ctr".to_owned())
+        )
+        .unwrap()
+        .is_none()
+    );
+}
+
+#[test]
+fn sweep_state_machine_rejects_complete_from_fallback_needed_or_failed() {
+    assert_eq!(
+        transition_root_membership_sweep(
+            RootMembershipSweepPhase::FallbackNeeded,
+            RootMembershipSweepEvent::Complete
+        ),
+        RootMembershipSweepPhase::FallbackNeeded
+    );
+    assert_eq!(
+        transition_root_membership_sweep(
+            RootMembershipSweepPhase::Failed,
+            RootMembershipSweepEvent::Complete
+        ),
+        RootMembershipSweepPhase::Failed
+    );
+    assert_eq!(
+        transition_root_membership_sweep(
+            RootMembershipSweepPhase::FallbackRunning,
+            RootMembershipSweepEvent::Complete
+        ),
+        RootMembershipSweepPhase::Completed
+    );
 }

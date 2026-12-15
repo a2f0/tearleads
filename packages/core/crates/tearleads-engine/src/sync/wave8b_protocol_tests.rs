@@ -255,17 +255,13 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         &mut doc_entries,
     )
     .unwrap();
-    let mut parent_entries = vec![ParentLaneBatchEntry {
-        parent_id: None,
-        lane_id: "parent:root".to_owned(),
-        watermark: None,
-        revalidation_revision: "rev-1".to_owned(),
-        ids_only: false,
-        skip_watermark_write: false,
-        paused_org_ids: BTreeSet::new(),
-        last_page_root_items: Vec::new(),
-        outcome: ParentLaneCrawlOutcome::default(),
-    }];
+    let mut parent_entries = vec![ParentLaneBatchEntry::new(
+        None,
+        "parent:root".to_owned(),
+        None,
+        "rev-1".to_owned(),
+        BTreeSet::new(),
+    )];
     let _ = step_container_parent_lanes_batch(
         &mut db,
         &mut client,

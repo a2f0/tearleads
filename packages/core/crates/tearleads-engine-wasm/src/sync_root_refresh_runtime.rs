@@ -151,6 +151,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &tearleads_engine::sync::SyncError,
     ) {
+        let citations = self.engine.held_citations_mut();
+        citations.bundles.clear();
+        citations.kek_levels.clear();
         if let Some(crawl_id) = lane.root_crawl_id {
             self.engine.realtime_mut().record_reconnect_crawl_finished(
                 crawl_id,

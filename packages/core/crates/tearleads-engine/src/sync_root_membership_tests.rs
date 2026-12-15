@@ -67,7 +67,7 @@ fn seed_doc(
     let _ = upsert_document(db, &rec).unwrap();
 }
 
-fn save_wm(
+pub(crate) fn save_wm(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     lane: &ContainerSyncLane,
     id: &str,
@@ -344,6 +344,25 @@ fn paginated_ids_only_and_failure_abort_never_reconcile_partial_state() {
     assert_ctr_lvl(&mut db, "root-b", "admin");
 }
 
+pub(crate) fn seed_org_root_and_roster(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+    let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
+    seed_ctr(db, "org-root", None, "read", true, None);
+    seed_ctr(
+        db,
+        "roster-ctr",
+        Some("org-root"),
+        "read",
+        false,
+        Some(roster_slot),
+    );
+    save_wm(
+        db,
+        &ContainerSyncLane::Documents("roster-ctr".to_owned()),
+        "d0",
+        T0,
+    );
+}
+
 #[test]
 fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
     let dir = TempTestDir::new("root-membership-engine");
@@ -359,23 +378,8 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
         fail_doc_id: None,
     };
 
-    let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
-    seed_ctr(&mut db, "org-root", None, "read", true, None);
-    seed_ctr(
-        &mut db,
-        "roster-ctr",
-        Some("org-root"),
-        "read",
-        false,
-        Some(roster_slot),
-    );
+    seed_org_root_and_roster(&mut db);
     save_root_wm(&mut db, "org-root", T0);
-    save_wm(
-        &mut db,
-        &ContainerSyncLane::Documents("roster-ctr".to_owned()),
-        "d0",
-        T0,
-    );
 
     let mut engine = make_authed_engine();
     let _ = engine

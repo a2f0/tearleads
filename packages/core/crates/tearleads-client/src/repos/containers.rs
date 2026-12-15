@@ -4,7 +4,8 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::containers_removal::{
-    count_pending_container_intents, delete_containers_cascade, quarantine_containers_discovery,
+    count_pending_container_intents, delete_containers_cascade,
+    has_unsynced_container_structural_intent, quarantine_containers_discovery,
     quarantine_containers_discovery_preserving,
 };
 use super::{

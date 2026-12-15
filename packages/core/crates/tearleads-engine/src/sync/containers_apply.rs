@@ -8,7 +8,8 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::containers::{
-    get_container, quarantine_containers_discovery_preserving, upsert_container,
+    get_container, has_unsynced_container_structural_intent,
+    quarantine_containers_discovery_preserving, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
@@ -156,17 +157,28 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             });
         }
         let existing = get_container(tx, &item.id)?;
+        let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
+        let has_pending_structural =
+            existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?;
+        let effective_parent_matches = existing
+            .as_ref()
+            .is_some_and(|e| has_pending_structural || e.parent_id == item.parent_id);
         let was_held_and_synced = existing.as_ref().is_some_and(|e| {
             e.server_created_at.is_some()
                 && e.metadata_document_id.is_some()
-                && e.parent_id == item.parent_id
+                && effective_parent_matches
                 && e.system_slot == item.system_slot
         });
-        let access_or_parent_changed = existing.as_ref().is_some_and(|e| {
-            normalize_effective_access_level(&e.effective_access_level)
-                != normalize_effective_access_level(&item.effective_access_level)
-                || e.parent_id != item.parent_id
-        });
+        let access_changed = !is_paused_org
+            && existing.as_ref().is_some_and(|e| {
+                normalize_effective_access_level(&e.effective_access_level)
+                    != normalize_effective_access_level(&item.effective_access_level)
+            });
+        let parent_changed = !has_pending_structural
+            && existing
+                .as_ref()
+                .is_some_and(|e| e.parent_id != item.parent_id);
+        let access_or_parent_changed = access_changed || parent_changed;
         let root_member_gained =
             is_root_lane && existing.as_ref().is_some_and(|e| !e.root_lane_member);
         if access_or_parent_changed && let Some(prev) = existing.as_ref() {
@@ -181,15 +193,22 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             || access_or_parent_changed
             || root_member_gained
         {
-            upsert_container(
-                tx,
-                &build_hydrated_container_record(
-                    item,
-                    existing.as_ref(),
-                    is_root_lane,
-                    opts.now_iso,
-                ),
-            )?;
+            let mut record = build_hydrated_container_record(
+                item,
+                existing.as_ref(),
+                is_root_lane,
+                opts.now_iso,
+            );
+            if has_pending_structural && let Some(prev) = existing.as_ref() {
+                record.parent_id.clone_from(&prev.parent_id);
+                record.local_updated_at.clone_from(&prev.local_updated_at);
+            }
+            if is_paused_org && let Some(prev) = existing.as_ref() {
+                record
+                    .effective_access_level
+                    .clone_from(&prev.effective_access_level);
+            }
+            upsert_container(tx, &record)?;
         }
         if opts.skip_watermark_write && was_held_and_synced {
             continue;
@@ -209,26 +228,37 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         }
     }
 
-    if !changed_existing.is_empty() {
-        let changed_refs: Vec<(&str, &str)> = changed_existing
-            .iter()
-            .map(|(cid, prev)| (cid.as_str(), prev.as_str()))
-            .collect();
-        let prop = propagate_container_effective_access_change(
-            tx,
-            &changed_refs,
-            opts.paused_org_ids,
-            opts.revalidation_revision,
-            opts.now_iso,
-        )?;
-        if prop.any_changed() {
-            buf.access_changed = true;
-        }
-        buf.updated_docs = buf.updated_docs.saturating_add(prop.updated_document_count);
-        buf.roster_promoted
-            .extend(prop.roster_profile_admin_promoted_ids);
-    }
+    propagate_changed_containers_in_tx(tx, opts, &changed_existing, buf)?;
     Ok(owed)
+}
+
+fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    opts: &ParentLanePageApplyOptions<'_>,
+    changed_existing: &[(String, String)],
+    buf: &mut ParentLanePageBuffer,
+) -> Result<(), RepoError> {
+    if changed_existing.is_empty() {
+        return Ok(());
+    }
+    let changed_refs: Vec<(&str, &str)> = changed_existing
+        .iter()
+        .map(|(cid, prev)| (cid.as_str(), prev.as_str()))
+        .collect();
+    let prop = propagate_container_effective_access_change(
+        tx,
+        &changed_refs,
+        opts.paused_org_ids,
+        opts.revalidation_revision,
+        opts.now_iso,
+    )?;
+    if prop.any_changed() {
+        buf.access_changed = true;
+    }
+    buf.updated_docs = buf.updated_docs.saturating_add(prop.updated_document_count);
+    buf.roster_promoted
+        .extend(prop.roster_profile_admin_promoted_ids);
+    Ok(())
 }
 
 pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(

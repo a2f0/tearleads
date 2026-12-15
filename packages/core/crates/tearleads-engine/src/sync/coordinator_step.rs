@@ -217,6 +217,7 @@ impl SyncEngine {
         effects: &RealtimeEffects,
     ) -> Result<(), SyncError> {
         if effects.crawl_root_lane {
+            self.attempted_fenced_root_fallbacks.clear();
             self.request_container_crawl(None);
         }
         if !effects.evict_writer_projection_container_ids.is_empty() {

@@ -13,7 +13,7 @@
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 use tearleads_core::canonical::StringMap;
 
@@ -27,7 +27,86 @@ use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
     save_container_sync_watermark,
 };
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+
+const MAX_INLINE_PRESERVED_BINDS: usize = 500;
+
+fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    root_id: &str,
+    effective_preserved: &[&str],
+) -> Result<Vec<(String, Option<String>)>, RepoError> {
+    if effective_preserved.len() <= MAX_INLINE_PRESERVED_BINDS {
+        let mut bindings = Vec::with_capacity(1 + effective_preserved.len());
+        bindings.push(SqlValue::Text(root_id.to_owned()));
+        let sql = if effective_preserved.is_empty() {
+            r#"WITH RECURSIVE subtree(id, fenced_by) AS (
+                 SELECT ?1, NULL
+                 UNION
+                 SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+               )
+               SELECT id, fenced_by FROM subtree"#
+                .to_owned()
+        } else {
+            let mut placeholders = Vec::with_capacity(effective_preserved.len());
+            for (idx, id) in effective_preserved.iter().enumerate() {
+                placeholders.push(format!("?{}", idx + 2));
+                bindings.push(SqlValue::Text((*id).to_owned()));
+            }
+            format!(
+                r#"WITH RECURSIVE subtree(id, fenced_by) AS (
+                     SELECT ?1, NULL
+                     UNION
+                     SELECT c.id, s.id FROM "containers" c
+                     JOIN subtree s ON c.parent_id = s.id
+                     WHERE c.id NOT IN ({})
+                   )
+                   SELECT id, fenced_by FROM subtree"#,
+                placeholders.join(", ")
+            )
+        };
+        let res = exec_sql(tx, &sql, bindings)?;
+        let mut out = Vec::with_capacity(res.rows.len());
+        for row in &res.rows {
+            out.push((
+                req_text(row, "containers", "id")?,
+                opt_text(row, "containers", "fenced_by")?,
+            ));
+        }
+        return Ok(out);
+    }
+
+    // Defensive level-batched fallback when a page carries more than
+    // `MAX_INLINE_PRESERVED_BINDS` preserved IDs so SQLite bind limits are never exceeded.
+    let preserved_set: BTreeSet<&str> = effective_preserved.iter().copied().collect();
+    let mut visited = BTreeSet::from([root_id.to_owned()]);
+    let mut out = vec![(root_id.to_owned(), None)];
+    let mut frontier = vec![root_id.to_owned()];
+    while !frontier.is_empty() {
+        let mut next_frontier = Vec::new();
+        for chunk in frontier.chunks(MAX_INLINE_PRESERVED_BINDS) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                r#"SELECT id, parent_id FROM "containers" WHERE parent_id IN ({placeholders})"#
+            );
+            let bindings: Vec<SqlValue> = chunk.iter().cloned().map(SqlValue::Text).collect();
+            let res = exec_sql(tx, &sql, bindings)?;
+            for row in &res.rows {
+                let cid = req_text(row, "containers", "id")?;
+                let pid = opt_text(row, "containers", "parent_id")?;
+                if !preserved_set.contains(cid.as_str()) && visited.insert(cid.clone()) {
+                    out.push((cid.clone(), pid));
+                    next_frontier.push(cid);
+                }
+            }
+        }
+        frontier = next_frontier;
+    }
+    Ok(out)
+}
 
 /// Quarantines containers named by an unsigned discovery hint (parent-lane
 /// tombstone or unsigned `404 container_not_found`) alongside all cached
@@ -70,7 +149,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
     }
     let explicit_roots: BTreeSet<String> =
         tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
-    let effective_preserved: BTreeSet<&str> = preserved_ids
+    let effective_preserved: Vec<&str> = preserved_ids
         .iter()
         .map(String::as_str)
         .filter(|id| !explicit_roots.contains(*id))
@@ -79,33 +158,16 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
         for &(root_id, updated_at) in removals {
-            let mut queue: VecDeque<(String, Option<String>)> =
-                VecDeque::from([(root_id.to_owned(), None)]);
-            while let Some((cur, fenced_by)) = queue.pop_front() {
-                if !seen.insert(cur.clone()) {
-                    continue;
-                }
-                let parent_link = if explicit_roots.contains(cur.as_str()) {
-                    None
-                } else {
-                    fenced_by
-                };
-                entries.push((cur.clone(), parent_link, updated_at));
-                // Walk all cached descendants (stopping only at containers
-                // explicitly preserved live on the current page), preserving
-                // `ContainerTombstoneRecovery.tla` for sticky descendants.
-                let child_res = exec_sql(
-                    tx,
-                    r#"SELECT id FROM "containers" WHERE parent_id = ?1"#,
-                    vec![SqlValue::Text(cur.clone())],
-                )?;
-                for row in &child_res.rows {
-                    let child_id = req_text(row, "containers", "id")?;
-                    if !effective_preserved.contains(child_id.as_str())
-                        && !seen.contains(child_id.as_str())
-                    {
-                        queue.push_back((child_id, Some(cur.clone())));
-                    }
+            for (cid, fenced_by) in
+                collect_quarantine_subtree_rows(tx, root_id, &effective_preserved)?
+            {
+                if seen.insert(cid.clone()) {
+                    let parent_link = if explicit_roots.contains(cid.as_str()) {
+                        None
+                    } else {
+                        fenced_by
+                    };
+                    entries.push((cid, parent_link, updated_at));
                 }
             }
         }
@@ -277,4 +339,29 @@ pub fn count_pending_container_intents<S: StoragePort + ?Sized>(
         .first()
         .map_or(Ok(0_i64), |row| super::req_i64(row, "local_intents", "cnt"))?;
     Ok(u64::try_from(count).unwrap_or(0))
+}
+
+/// Returns `true` when `container_id` owns an unsynced local `container.create`
+/// (`pending`) or `container.move` (`pending` / `blocked`) intent whose optimistic
+/// local `parent_id` and `local_updated_at` must not be reverted by inbound
+/// remote discovery hydration.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "local_intents"
+           WHERE subject_id = ?1
+             AND (
+               (lane = 'container.create' AND sync_status = 'pending')
+               OR (lane = 'container.move' AND sync_status IN ('pending', 'blocked'))
+             )
+           LIMIT 1"#,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    Ok(!res.rows.is_empty())
 }

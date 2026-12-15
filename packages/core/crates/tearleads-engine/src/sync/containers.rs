@@ -37,8 +37,12 @@ pub use super::containers_docs::{
 use super::containers_membership::validate_root_ids_page_items;
 pub use super::containers_membership::{
     ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
+    RootMembershipSweepEvent, RootMembershipSweepPhase, needs_full_root_fallback_for_ids_item,
+    transition_root_membership_sweep,
+};
+pub use super::containers_root_crawl::{
     apply_reconcile_outcome_to_crawl, crawl_root_parent_lane_with_membership,
-    merge_parent_lane_crawl_outcome, needs_full_root_fallback_for_ids_item,
+    crawl_root_parent_lane_with_membership_with_fenced_cache, merge_parent_lane_crawl_outcome,
 };
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
@@ -245,6 +249,33 @@ where
     )))
 }
 
+/// Closed execution mode for one container parent lane in [`step_container_parent_lanes_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParentLaneMode {
+    /// Standard watermarked or cold-start full-summary crawl (`idsOnly: false`, persists watermark).
+    #[default]
+    Delta,
+    /// Unwatermarked compact root-membership sweep (`idsOnly: true`, never touches watermark).
+    MembershipIds,
+    /// Unwatermarked full-summary root-membership fallback (`idsOnly: false`, never touches
+    /// watermark or replays historical tombstones).
+    MembershipFull,
+}
+
+impl ParentLaneMode {
+    /// Whether this mode requests compact `idsPage` responses (`idsOnly: true`).
+    #[must_use]
+    pub const fn is_ids_only(self) -> bool {
+        matches!(self, Self::MembershipIds)
+    }
+
+    /// Whether this mode skips persisting parent watermarks and replaying historical tombstones.
+    #[must_use]
+    pub const fn skips_watermark_write(self) -> bool {
+        matches!(self, Self::MembershipIds | Self::MembershipFull)
+    }
+}
+
 /// Input state for one container parent lane in [`step_container_parent_lanes_batch`].
 #[derive(Debug, Clone)]
 pub struct ParentLaneBatchEntry {
@@ -256,11 +287,8 @@ pub struct ParentLaneBatchEntry {
     pub watermark: Option<SyncWatermarkWire>,
     /// Active revalidation revision recorded for discovered children.
     pub revalidation_revision: String,
-    /// When `true` (root lane only), requests compact `idsPage` instead of full summaries.
-    pub ids_only: bool,
-    /// When `true`, skips persisting or touching the parent-lane watermark and
-    /// skips owing document lanes for already-held unchanged containers.
-    pub skip_watermark_write: bool,
+    /// Closed execution mode (`Delta`, `MembershipIds`, or `MembershipFull`).
+    pub mode: ParentLaneMode,
     /// Organizations currently paused locally (excluded from access propagation).
     pub paused_org_ids: BTreeSet<String>,
     /// Compact root items observed on the most recent applied root-lane page.
@@ -284,8 +312,7 @@ impl ParentLaneBatchEntry {
             lane_id,
             watermark,
             revalidation_revision,
-            ids_only: false,
-            skip_watermark_write: false,
+            mode: ParentLaneMode::Delta,
             paused_org_ids,
             last_page_root_items: Vec::new(),
             outcome: ParentLaneCrawlOutcome::default(),
@@ -351,7 +378,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
             next_watermark,
             ..
         } => {
-            if !entry.ids_only {
+            if !entry.mode.is_ids_only() {
                 return Err(SyncError::protocol(
                     "unexpected idsPage during full parent-lane crawl",
                 ));
@@ -367,7 +394,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
             next_watermark,
             ..
         } => {
-            if entry.ids_only {
+            if entry.mode.is_ids_only() {
                 return Err(SyncError::protocol(
                     "unexpected full page during idsOnly parent-lane crawl",
                 ));
@@ -380,7 +407,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     next_watermark: next_watermark.as_ref(),
                     revalidation_revision: &entry.revalidation_revision,
                     now_iso,
-                    skip_watermark_write: entry.skip_watermark_write,
+                    skip_watermark_write: entry.mode.skips_watermark_write(),
                     paused_org_ids: &entry.paused_org_ids,
                 },
                 &items,
@@ -419,7 +446,7 @@ where
             parent_id: entry.parent_id.clone(),
             watermark: entry.watermark.clone(),
             limit: Some(per_lane_limit),
-            ids_only: entry.ids_only,
+            ids_only: entry.mode.is_ids_only(),
         })
         .collect();
     let results = query_container_parent_lanes(client, &requests)?;
