@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -73,15 +73,18 @@ test(
     saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
     const engineClientRef: { current: EngineClient | null } = { current: null };
+    const hostConfig = createTestHostConfig();
     let enableBootstrap: (() => void) | null = null;
     function DeferredBootstrapPane() {
       const [enabled, setEnabled] = useState(false);
-      enableBootstrap = () => setEnabled(true);
+      useLayoutEffect(() => {
+        enableBootstrap = () => setEnabled(true);
+        return () => {
+          enableBootstrap = null;
+        };
+      }, []);
       return (
-        <PaneProvider
-          autoProvisionEnabled={enabled}
-          hostConfig={createTestHostConfig()}
-        >
+        <PaneProvider autoProvisionEnabled={enabled} hostConfig={hostConfig}>
           <TearleadsProbe
             onReady={(nextTearleads, nextEngineClient) => {
               tearleadsRef.current = nextTearleads;
@@ -147,8 +150,10 @@ test(
         within(contactsWindow).getByText(CONTACTS_LABELS.loadingDescription),
       ).toBeTruthy();
       allowLogin.resolve();
+      const triggerBootstrap = enableBootstrap;
+      invariant(triggerBootstrap, "Deferred bootstrap toggle was not mounted");
       act(() => {
-        enableBootstrap?.();
+        triggerBootstrap();
       });
 
       await waitFor(
