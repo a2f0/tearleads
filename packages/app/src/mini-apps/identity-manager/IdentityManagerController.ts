@@ -69,6 +69,7 @@ interface SessionLogoutInput {
   engineClient: EngineClient | null;
   engineHost: EngineHostContextValue | null;
   ensureIdentityReady: DatabaseContextValue["ensureIdentityReady"];
+  isAuthenticated: boolean;
   log: LogContextValue["log"];
   logError: LogContextValue["logError"];
   purgeWorker: DatabaseContextValue["purgeWorker"];
@@ -160,6 +161,7 @@ function useEndRemoteSession(input: {
 
 function useIdentityManagerSessionMutations(
   input: SessionLogoutInput & {
+    onDeviceRevokeNotConfirmed: () => void;
     requestCurrentSessionLogout: () => void;
     resetPurchases?: () => Promise<void>;
   },
@@ -173,6 +175,7 @@ function useIdentityManagerSessionMutations(
     ensureIdentityReady,
     log,
     logError,
+    onDeviceRevokeNotConfirmed,
     purgeWorker,
     resetPurchases,
     setSessionError,
@@ -212,8 +215,7 @@ function useIdentityManagerSessionMutations(
             engineClient,
             engineHost,
             ensureIdentityReady,
-            onDeviceRevokeNotConfirmed: () =>
-              setSessionError(DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE),
+            onDeviceRevokeNotConfirmed,
             tearleads,
           }),
           signingFingerprint,
@@ -232,6 +234,7 @@ function useIdentityManagerSessionMutations(
       finishMutation,
       log,
       logError,
+      onDeviceRevokeNotConfirmed,
       purgeWorker,
       resetPurchases,
       scope,
@@ -259,14 +262,25 @@ function useIdentityManagerSessionMutations(
 function useIdentityManagerLogout(input: SessionLogoutInput) {
   const scope = useTearleadsRuntime().state.domainScope;
   const purchases = useOptionalPurchases();
+  const [logoutNoticeState, setLogoutNoticeState] = useState<{
+    readonly fingerprint: string | null;
+    readonly message: string;
+  } | null>(null);
   const resetPurchases = useMemo(
     () => (purchases ? () => purchases.reset() : undefined),
     [purchases],
   );
+  const onDeviceRevokeNotConfirmed = useCallback(() => {
+    setLogoutNoticeState({
+      fingerprint: input.tearleads.identity.signingFingerprint,
+      message: DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
+    });
+  }, [input.tearleads]);
   const logoutDialog = useLogoutConfirmationDialogState(scope);
   const sessionMutations = useIdentityManagerSessionMutations({
     ...input,
     ...(resetPurchases ? { resetPurchases } : {}),
+    onDeviceRevokeNotConfirmed,
     requestCurrentSessionLogout: logoutDialog.requestLogout,
   });
   const logoutBusy =
@@ -274,16 +288,24 @@ function useIdentityManagerLogout(input: SessionLogoutInput) {
   const onConfirmLogout = useCallback(
     (options: LogoutOptions) => {
       if (!logoutDialog.isOpen || input.tearleads.domainScope !== scope) return;
+      setLogoutNoticeState(null);
       void sessionMutations
         .logoutCurrentSession(options)
         .finally(() => logoutDialog.closeLogoutDialog());
     },
     [input.tearleads, logoutDialog, scope, sessionMutations],
   );
+  const logoutNotice =
+    !input.isAuthenticated &&
+    logoutNoticeState !== null &&
+    logoutNoticeState.fingerprint === input.signingFingerprint
+      ? logoutNoticeState.message
+      : null;
 
   return {
     logoutBusy,
     logoutDialog,
+    logoutNotice,
     logoutWipesLocalData: input.alwaysWipesLocalData,
     onConfirmLogout,
     sessionMutations,
@@ -375,6 +397,7 @@ export function useIdentityManager() {
     engineClient,
     engineHost,
     ensureIdentityReady,
+    isAuthenticated: session.isAuthenticated,
     log,
     logError,
     purgeWorker,

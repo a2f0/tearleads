@@ -92,11 +92,15 @@ export function extractApprovedRootIdentity(
   };
 }
 
-type RevokeOnLogoutOutcome = "revoked" | "failed" | "timed_out" | "skipped";
+type RevokeAttemptResult =
+  | { readonly status: "revoked" }
+  | { readonly serverMayHaveCommitted: boolean; readonly status: "failed" }
+  | { readonly status: "timed_out" }
+  | { readonly status: "skipped" };
 
 export interface RemoteEngineLogoutOutcome {
-  readonly deviceRevokeNotConfirmed: boolean;
-  readonly remoteLoggedOut: boolean;
+  readonly revoke: "not_requested" | "confirmed" | "unconfirmed";
+  readonly session: "ended" | "unconfirmed";
 }
 
 const REVOKE_SUB_BUDGET_MS = 5_000;
@@ -113,14 +117,14 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
   readonly signal: AbortSignal;
   readonly tearleads: Tearleads;
   readonly timeoutMs: number;
-}): Promise<RevokeOnLogoutOutcome> {
+}): Promise<RevokeAttemptResult> {
   const userId = input.tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(input.tearleads.identity);
   const apiOrigin = input.apiBaseUrl
     ? resolveCanonicalApiOrigin(input.apiBaseUrl)
     : null;
   if (!userId || !rootPub || !apiOrigin) {
-    return "skipped";
+    return { status: "skipped" };
   }
   try {
     const enrolled = await raceWithAbort(
@@ -136,7 +140,7 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
       enrolled.enrollment?.status !== "enrolled" ||
       !enrolled.enrollment.deviceId
     ) {
-      return "skipped";
+      return { status: "skipped" };
     }
     await runEngineRemoteAuthWorkflow(
       input.client,
@@ -150,20 +154,25 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
       },
       { signal: input.signal, timeoutMs: input.timeoutMs },
     );
-    return "revoked";
+    return { status: "revoked" };
   } catch (error: unknown) {
     if (input.signal.aborted) {
-      return "timed_out";
+      return { status: "timed_out" };
     }
     input.tearleads.logError("Failed to revoke device on logout", error);
-    return "failed";
+    return {
+      serverMayHaveCommitted:
+        error instanceof EngineRemoteWorkflowError &&
+        error.serverMayHaveCommitted === true,
+      status: "failed",
+    };
   }
 }
 
 async function cancelRevokeAndSendSyncLogout(
   client: EngineClient,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<void> {
   let settled = false;
   let onSettled: (() => void) | null = null;
   const unsubscribe = client.onSyncStatus((status) => {
@@ -185,7 +194,7 @@ async function cancelRevokeAndSendSyncLogout(
       result.status.pendingHttpRequestId === null ||
       settled
     ) {
-      return true;
+      return;
     }
     await raceWithAbort(
       new Promise<void>((resolve) => {
@@ -193,9 +202,8 @@ async function cancelRevokeAndSendSyncLogout(
       }),
       signal,
     );
-    return true;
   } catch {
-    return false;
+    // Best-effort cancellation and logout; local logout still proceeds.
   } finally {
     unsubscribe();
   }
@@ -207,7 +215,7 @@ async function runRevokeWithSubBudget(input: {
   readonly outerSignal: AbortSignal;
   readonly tearleads: Tearleads;
   readonly totalTimeoutMs: number;
-}): Promise<RevokeOnLogoutOutcome> {
+}): Promise<RevokeAttemptResult> {
   const revokeTimeoutMs = Math.max(
     1,
     Math.min(REVOKE_SUB_BUDGET_MS, Math.floor(input.totalTimeoutMs / 2)),
@@ -235,34 +243,33 @@ async function runRevokeWithSubBudget(input: {
 
 async function runFallbackSessionLogout(input: {
   readonly client: EngineClient;
-  readonly revokeAttempted: boolean;
+  readonly revokeRequested: boolean;
+  readonly revokeServerMayHaveCommitted: boolean;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
 }): Promise<RemoteEngineLogoutOutcome> {
+  const unconfirmedRevoke = input.revokeRequested
+    ? "unconfirmed"
+    : "not_requested";
   try {
     await runEngineRemoteAuthWorkflow(
       input.client,
       { operation: "logout" },
       { signal: input.signal, timeoutMs: input.timeoutMs },
     );
-    return {
-      deviceRevokeNotConfirmed: input.revokeAttempted,
-      remoteLoggedOut: true,
-    };
+    return { revoke: unconfirmedRevoke, session: "ended" };
   } catch (error: unknown) {
-    // If removeDevice committed on the API before its response was lost, the
-    // server already destroyed this device's sessions and replies 401 here.
+    // Only infer that removeDevice committed when its failure explicitly
+    // reported `serverMayHaveCommitted` (e.g. lost HTTP response) and the
+    // follow-up session logout now sees 401 on the destroyed session.
     if (
-      input.revokeAttempted &&
+      input.revokeServerMayHaveCommitted &&
       error instanceof EngineRemoteWorkflowError &&
       error.status === 401
     ) {
-      return { deviceRevokeNotConfirmed: false, remoteLoggedOut: true };
+      return { revoke: "confirmed", session: "ended" };
     }
-    return {
-      deviceRevokeNotConfirmed: input.revokeAttempted,
-      remoteLoggedOut: false,
-    };
+    return { revoke: unconfirmedRevoke, session: "unconfirmed" };
   }
 }
 
@@ -400,7 +407,7 @@ export async function performRemoteEngineLogout(input: {
       ),
       controller.signal,
     );
-    const outcome: RevokeOnLogoutOutcome = input.revokeCurrentDevice
+    const attempt: RevokeAttemptResult = input.revokeCurrentDevice
       ? await runRevokeWithSubBudget({
           apiBaseUrl: input.apiBaseUrl,
           client: input.client,
@@ -408,33 +415,35 @@ export async function performRemoteEngineLogout(input: {
           tearleads: input.tearleads,
           totalTimeoutMs: input.timeoutMs,
         })
-      : "skipped";
-    if (outcome === "revoked") {
+      : { status: "skipped" };
+    if (attempt.status === "revoked") {
       // Removing this device already destroyed its server sessions; stop the
       // local sync runtime immediately without a redundant POST /auth/logout.
       await raceWithAbort(
         input.client.dispatch({ method: "syncLogout", revokeSession: false }),
         controller.signal,
       ).catch(() => undefined);
-      return { deviceRevokeNotConfirmed: false, remoteLoggedOut: true };
+      return { revoke: "confirmed", session: "ended" };
     }
-    if (outcome === "timed_out") {
-      const settled = await cancelRevokeAndSendSyncLogout(
-        input.client,
-        controller.signal,
-      );
-      return { deviceRevokeNotConfirmed: true, remoteLoggedOut: settled };
+    if (attempt.status === "timed_out") {
+      // Cancel the pending removeDevice HTTP op and send POST /auth/logout via
+      // syncLogout. Because the engine discards the HTTP status of fire-and-
+      // forget syncLogout, both revoke and session remain unconfirmed.
+      await cancelRevokeAndSendSyncLogout(input.client, controller.signal);
+      return { revoke: "unconfirmed", session: "unconfirmed" };
     }
     return await runFallbackSessionLogout({
       client: input.client,
-      revokeAttempted: outcome === "failed",
+      revokeRequested: input.revokeCurrentDevice,
+      revokeServerMayHaveCommitted:
+        attempt.status === "failed" && attempt.serverMayHaveCommitted,
       signal: controller.signal,
       timeoutMs: input.timeoutMs,
     });
   } catch {
     return {
-      deviceRevokeNotConfirmed: input.revokeCurrentDevice,
-      remoteLoggedOut: false,
+      revoke: input.revokeCurrentDevice ? "unconfirmed" : "not_requested",
+      session: "unconfirmed",
     };
   } finally {
     clearTimeout(wallClockTimer);

@@ -10,7 +10,25 @@ import {
 } from "../../../providers/engine/engineDeviceIdentityHelpers";
 
 export const DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE =
-  "Logged out, but this device could not be removed from your account's Devices list. Remove it from another signed-in device.";
+  "This device could not be removed from your account's Devices list. Remove it from another signed-in device.";
+
+function wrapFallbackWithRevokeNotice(
+  alwaysWipesLocalData: boolean,
+  onDeviceRevokeNotConfirmed: (() => void) | undefined,
+  onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
+): ((current: () => boolean) => Promise<void>) | undefined {
+  if (!alwaysWipesLocalData || !onDeviceRevokeNotConfirmed) {
+    return onAfterLocalLogout;
+  }
+  return async (current) => {
+    if (onAfterLocalLogout) {
+      await onAfterLocalLogout(current);
+    }
+    if (current()) {
+      onDeviceRevokeNotConfirmed();
+    }
+  };
+}
 
 export function buildLogoutSession(input: {
   readonly alwaysWipesLocalData: boolean;
@@ -30,8 +48,22 @@ export function buildLogoutSession(input: {
     onDeviceRevokeNotConfirmed,
     tearleads,
   } = input;
-  if (!engineClient && (!alwaysWipesLocalData || !engineHost)) {
+  if (!engineClient && !alwaysWipesLocalData) {
     return tearleads.session;
+  }
+  if (!engineClient && !engineHost) {
+    return {
+      logoutRemote: (
+        onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
+      ) =>
+        tearleads.session.logoutRemote(
+          wrapFallbackWithRevokeNotice(
+            alwaysWipesLocalData,
+            onDeviceRevokeNotConfirmed,
+            onAfterLocalLogout,
+          ),
+        ),
+    };
   }
   return {
     logoutRemote: async (
@@ -85,7 +117,13 @@ export function buildLogoutSession(input: {
           },
         );
       }
-      return tearleads.session.logoutRemote(onAfterLocalLogout);
+      return tearleads.session.logoutRemote(
+        wrapFallbackWithRevokeNotice(
+          alwaysWipesLocalData,
+          onDeviceRevokeNotConfirmed,
+          onAfterLocalLogout,
+        ),
+      );
     },
   };
 }

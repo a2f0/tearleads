@@ -132,6 +132,59 @@ test("buildLogoutSession revokes only device-key-only installs and skips engine 
       if (current()) wipedAfterWaitRefusal += 1;
     });
     expect(wipedAfterWaitRefusal).toBe(1);
+
+    // 5. Fallback paths without a ready engine still notify onDeviceRevokeNotConfirmed.
+    let fallbackNotices = 0;
+    const notify = () => {
+      fallbackNotices += 1;
+    };
+    const originalLogoutRemote = tearleads.session.logoutRemote.bind(
+      tearleads.session,
+    );
+    tearleads.session.logoutRemote = async (onLocal) => {
+      tearleads.session.logout();
+      const same = tearleads.session.captureSignIn();
+      await onLocal?.(() => !tearleads.session.isAuthenticated && same());
+      return true;
+    };
+    try {
+      // 5a. No engineHost at all.
+      tearleads.session.setContext({
+        authToken: "tok-no-host",
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      await buildLogoutSession({
+        alwaysWipesLocalData: true,
+        apiBaseUrl,
+        engineClient: null,
+        engineHost: null,
+        ensureIdentityReady: async () => undefined,
+        onDeviceRevokeNotConfirmed: notify,
+        tearleads,
+      }).logoutRemote();
+      expect(fallbackNotices).toBe(1);
+
+      // 5b. engineHost present, but engine never becomes ready.
+      readyClient = null;
+      tearleads.session.setContext({
+        authToken: "tok-not-ready",
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      await buildLogoutSession({
+        alwaysWipesLocalData: true,
+        apiBaseUrl,
+        engineClient: null,
+        engineHost,
+        ensureIdentityReady: async () => undefined,
+        onDeviceRevokeNotConfirmed: notify,
+        tearleads,
+      }).logoutRemote();
+      expect(fallbackNotices).toBe(2);
+    } finally {
+      tearleads.session.logoutRemote = originalLogoutRemote;
+    }
   } finally {
     await harness.client.close();
     tearleads.dispose();

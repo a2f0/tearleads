@@ -28,6 +28,7 @@ import {
 import {
   finalizeLocalEngineLogout,
   performRemoteEngineLogout,
+  type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./engineDeviceIdentityHelpers";
 import {
@@ -170,9 +171,9 @@ export async function loginViaEngine(
 
 export interface LogoutRemoteViaEngineOptions {
   /**
-   * Called when `revokeCurrentDevice` was requested and remote session logout
-   * succeeded, but removing this device from the account's device chain could
-   * not be confirmed (e.g. failed or timed out before committing).
+   * Called whenever `revokeCurrentDevice` was requested and removing this
+   * device from the account's device chain could not be confirmed (failed,
+   * timed out, skipped, or offline).
    */
   readonly onDeviceRevokeNotConfirmed?: (() => void) | undefined;
   /**
@@ -207,9 +208,9 @@ export async function logoutRemoteViaEngine(
     tearleads,
     sameSignIn,
   );
-  let remoteOutcome = {
-    deviceRevokeNotConfirmed: false,
-    remoteLoggedOut: !hadAuthToken,
+  let remoteOutcome: RemoteEngineLogoutOutcome = {
+    revoke: revokeCurrentDevice ? "unconfirmed" : "not_requested",
+    session: hadAuthToken ? "unconfirmed" : "ended",
   };
   try {
     if (hadAuthToken) {
@@ -225,8 +226,7 @@ export async function logoutRemoteViaEngine(
     subsequentSignIn.stop();
     await finalizeLocalEngineLogout({
       identitySnapshot,
-      notifyDeviceRevokeNotConfirmed:
-        remoteOutcome.remoteLoggedOut && remoteOutcome.deviceRevokeNotConfirmed,
+      notifyDeviceRevokeNotConfirmed: remoteOutcome.revoke === "unconfirmed",
       onAfterLocalLogout,
       onDeviceRevokeNotConfirmed: options?.onDeviceRevokeNotConfirmed,
       sameSignIn,
@@ -234,7 +234,7 @@ export async function logoutRemoteViaEngine(
       tearleads,
     });
   }
-  return remoteOutcome.remoteLoggedOut;
+  return remoteOutcome.session === "ended";
 }
 
 export type EngineRegisterOutcome =

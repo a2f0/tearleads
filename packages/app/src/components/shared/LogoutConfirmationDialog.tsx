@@ -90,7 +90,7 @@ function LogoutConfirmationDialogContent({
               This device's local database and stored files will be permanently
               destroyed.
               {alwaysWipesLocalData &&
-                " This device will also be removed from your account's Devices list, and the key it signs in with will be deleted: to use this account here again, pair this device again or restore your recovery key."}
+                " The app will try to remove this device from your account's Devices list (otherwise remove it from another signed-in device), and the key it signs in with will be deleted: to use this account here again, pair this device again or restore your recovery key."}
             </MiniAppStatus>
           )}
           <MiniAppActions>
