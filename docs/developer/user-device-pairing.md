@@ -121,5 +121,10 @@ the account's data under a session the device has just ended. The dialog says
 that the log out removes that key, and the Identity Manager enforces the wipe
 whatever the dialog sends. Afterwards the install is signed out and cannot
 sign itself in; Login says to pair the device again or restore the recovery
-key. The log out does not remove the device from the account's device chain:
-remove it from another signed-in device's Devices list.
+key. Before wiping local data, the log out also attempts to revoke the device's
+own entry from the account's device chain while it still holds its session and
+device key (ending its server sessions and rotating the key epoch). If that
+revocation cannot finish in time — for example while offline — the log out
+falls back to a plain session logout and still wipes local data so the user is
+never trapped signed in; the entry can then be removed from another signed-in
+device's Devices list.

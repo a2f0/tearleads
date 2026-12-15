@@ -25,6 +25,7 @@ import {
   recordEngineIdentityAccountBinding,
   rethrowKnownEngineLoginError,
 } from "./engineAuthSessionHelpers";
+import { performRemoteEngineLogout } from "./engineDeviceIdentityHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
@@ -163,37 +164,47 @@ export async function loginViaEngine(
   );
 }
 
+export interface LogoutRemoteViaEngineOptions {
+  /**
+   * When `true` (a paired or recovered install whose log out wipes its device
+   * key), revoke this device's own entry on the account's device chain before
+   * wiping local data so no orphaned entry stays in the Devices list.
+   */
+  readonly revokeCurrentDevice?: boolean | undefined;
+}
+
+const DEFAULT_LOGOUT_TIMEOUT_MS = 5_000;
+const DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS = 10_000;
+
 export async function logoutRemoteViaEngine(
   client: EngineClient,
   tearleads: Tearleads,
   onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
-  timeoutMs = 5_000,
+  timeoutMs?: number,
   apiBaseUrl?: string,
+  options?: LogoutRemoteViaEngineOptions,
 ): Promise<boolean> {
+  const revokeCurrentDevice = options?.revokeCurrentDevice === true;
+  const effectiveTimeoutMs =
+    timeoutMs ??
+    (revokeCurrentDevice
+      ? DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS
+      : DEFAULT_LOGOUT_TIMEOUT_MS);
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const hadAuthToken = Boolean(tearleads.session.authToken);
   let remoteSucceeded = !hadAuthToken;
-  let wallClockTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     if (hadAuthToken) {
-      // Bound wall-clock logout wait *before* entering the per-client workflow
-      // queue so a slow or hung head-of-line request (30s default timeout)
-      // never traps the user signed in locally.
-      const controller = new AbortController();
-      wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-      await runEngineRemoteAuthWorkflow(
+      remoteSucceeded = await performRemoteEngineLogout({
+        apiBaseUrl,
         client,
-        { operation: "logout" },
-        { signal: controller.signal, timeoutMs },
-      );
-      remoteSucceeded = true;
+        revokeCurrentDevice,
+        tearleads,
+        timeoutMs: effectiveTimeoutMs,
+      });
     }
-  } catch {
-    remoteSucceeded = false;
   } finally {
-    if (wallClockTimer !== null) clearTimeout(wallClockTimer);
     const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
     const clearedHere = sameIdentity() && sameSignIn();
     if (clearedHere) {

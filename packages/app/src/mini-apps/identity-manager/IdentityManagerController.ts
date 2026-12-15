@@ -18,9 +18,14 @@ import {
 } from "../../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
 import {
+  type EngineHostContextValue,
+  useOptionalEngineHost,
+} from "../../providers/engine/EngineProvider";
+import {
   logoutRemoteViaEngine,
   revokeEngineSession,
 } from "../../providers/engine/engineAuthActions";
+import { waitForEngineClientForLogout } from "../../providers/engine/engineDeviceIdentityHelpers";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
@@ -46,25 +51,53 @@ type LogContextValue = ReturnType<typeof useLog>;
 type RegistrationResult = RegisterCurrentIdentityResult;
 type SdkClient = ReturnType<typeof useTearleads>;
 
-function buildLogoutSession(
-  engineClient: EngineClient | null,
-  tearleads: SdkClient,
-  apiBaseUrl: string | undefined,
-) {
-  return engineClient
-    ? {
-        logoutRemote: (
-          onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
-        ) =>
-          logoutRemoteViaEngine(
-            engineClient,
-            tearleads,
-            onAfterLocalLogout,
-            undefined,
-            apiBaseUrl,
-          ),
+function buildLogoutSession(input: {
+  readonly alwaysWipesLocalData: boolean;
+  readonly apiBaseUrl: string | undefined;
+  readonly engineClient: EngineClient | null;
+  readonly engineHost: EngineHostContextValue | null;
+  readonly ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
+  readonly tearleads: SdkClient;
+}) {
+  const {
+    alwaysWipesLocalData,
+    apiBaseUrl,
+    engineClient,
+    engineHost,
+    ensureIdentityReady,
+    tearleads,
+  } = input;
+  if (!engineClient && !engineHost) {
+    return tearleads.session;
+  }
+  return {
+    logoutRemote: async (
+      onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
+    ) => {
+      const identitySnapshot = tearleads.identity.snapshot;
+      const sameSignIn = tearleads.session.captureSignIn();
+      const resolvedClient = await waitForEngineClientForLogout({
+        engineClient,
+        engineHost,
+        ensureIdentityReady,
+        tearleads,
+      });
+      if (tearleads.identity.snapshot !== identitySnapshot || !sameSignIn()) {
+        return false;
       }
-    : tearleads.session;
+      if (resolvedClient) {
+        return logoutRemoteViaEngine(
+          resolvedClient,
+          tearleads,
+          onAfterLocalLogout,
+          undefined,
+          apiBaseUrl,
+          { revokeCurrentDevice: alwaysWipesLocalData },
+        );
+      }
+      return tearleads.session.logoutRemote(onAfterLocalLogout);
+    },
+  };
 }
 
 async function revokeRemoteSession(
@@ -83,6 +116,8 @@ interface SessionLogoutInput {
   apiBaseUrl: string | undefined;
   clearSessions: () => void;
   engineClient: EngineClient | null;
+  engineHost: EngineHostContextValue | null;
+  ensureIdentityReady: DatabaseContextValue["ensureIdentityReady"];
   log: LogContextValue["log"];
   logError: LogContextValue["logError"];
   purgeWorker: DatabaseContextValue["purgeWorker"];
@@ -183,11 +218,11 @@ function useIdentityManagerSessionMutations(
     apiBaseUrl,
     clearSessions,
     engineClient,
+    engineHost,
+    ensureIdentityReady,
     log,
     logError,
     purgeWorker,
-    refreshSessions,
-    requestCurrentSessionLogout,
     resetPurchases,
     setSessionError,
     signingFingerprint,
@@ -220,7 +255,14 @@ function useIdentityManagerSessionMutations(
             setSessionError("Could not log out remote session."),
           purgeWorker,
           ...(resetPurchases ? { resetPurchases } : {}),
-          session: buildLogoutSession(engineClient, tearleads, apiBaseUrl),
+          session: buildLogoutSession({
+            alwaysWipesLocalData,
+            apiBaseUrl,
+            engineClient,
+            engineHost,
+            ensureIdentityReady,
+            tearleads,
+          }),
           signingFingerprint,
         });
       } finally {
@@ -232,6 +274,8 @@ function useIdentityManagerSessionMutations(
       apiBaseUrl,
       clearSessions,
       engineClient,
+      engineHost,
+      ensureIdentityReady,
       finishMutation,
       log,
       logError,
@@ -245,17 +289,10 @@ function useIdentityManagerSessionMutations(
   );
 
   const endSession = useEndRemoteSession({
-    apiBaseUrl,
-    engineClient,
+    ...input,
     finishMutation,
-    log,
-    logError,
-    refreshSessions,
-    requestCurrentSessionLogout,
     scope,
     setMutation,
-    setSessionError,
-    tearleads,
   });
 
   return { endSession, logoutCurrentSession, mutatingSessionId };
@@ -353,13 +390,14 @@ function isIdentitySwitcherBusy(
 export function useIdentityManager() {
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const tearleads = useTearleads();
+  const engineHost = useOptionalEngineHost();
   const engineClient = useIdentityEngineClient();
   const session = useCryptoSession();
   const identity = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const registration: RegistrationResult = useRegisterCurrentIdentity();
-  const { purgeWorker } = useDatabase();
+  const { ensureIdentityReady, purgeWorker } = useDatabase();
   const { canAuthenticate, canManageSessions, identityState } =
     deriveIdentityManagerStatus(session, identity);
   const sessionList = useIdentityManagerSessionList({
@@ -382,6 +420,8 @@ export function useIdentityManager() {
     apiBaseUrl,
     clearSessions,
     engineClient,
+    engineHost,
+    ensureIdentityReady,
     log,
     logError,
     purgeWorker,
