@@ -5,10 +5,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use loro::LoroDoc;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tearleads_client::ports::{HttpResponse, PortError};
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
+use crate::editing::{
+    CreditedHistoryUpdate, compare_local_and_signed_docs, credit_document_history_updates,
+};
 
 use super::SyncError;
 use super::document_pull_judge::{
@@ -28,7 +31,7 @@ use super::tail_settlement::reconstruct_document_from_storage;
 #[derive(Default)]
 pub(super) struct VerifyScratchState {
     signed: LoroDoc,
-    credited: Vec<Value>,
+    credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
 }
@@ -97,48 +100,27 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
             continue;
         }
         let hdr = &wire.write_header;
-        let mut obj = Map::new();
-        let _ = obj.insert(
-            "createdAt".to_owned(),
-            Value::String(wire.created_at.clone()),
-        );
-        let _ = obj.insert(
-            "partialEndVersionVector".to_owned(),
-            Value::String(wire.partial_end_version_vector.clone()),
-        );
-        let _ = obj.insert(
-            "partialStartVersionVector".to_owned(),
-            Value::String(wire.partial_start_version_vector.clone()),
-        );
-        let _ = obj.insert(
-            "signedAt".to_owned(),
-            Value::String(
-                hdr.get("signedAt")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&wire.created_at)
-                    .to_owned(),
-            ),
-        );
-        let _ = obj.insert("updateId".to_owned(), Value::String(wire.id.clone()));
-        let _ = obj.insert(
-            "writerKeyFingerprint".to_owned(),
-            Value::String(
-                hdr.get("writerKeyFingerprint")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&wire.author_fingerprint)
-                    .to_owned(),
-            ),
-        );
-        let _ = obj.insert(
-            "writerUserId".to_owned(),
-            Value::String(
-                hdr.get("writerUserId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            ),
-        );
-        state.credited.push(Value::Object(obj));
+        state.credited.push(CreditedHistoryUpdate {
+            created_at: wire.created_at.clone(),
+            partial_end_version_vector: wire.partial_end_version_vector.clone(),
+            partial_start_version_vector: wire.partial_start_version_vector.clone(),
+            signed_at: hdr
+                .get("signedAt")
+                .and_then(Value::as_str)
+                .unwrap_or(&wire.created_at)
+                .to_owned(),
+            update_id: wire.id.clone(),
+            writer_key_fingerprint: hdr
+                .get("writerKeyFingerprint")
+                .and_then(Value::as_str)
+                .unwrap_or(&wire.author_fingerprint)
+                .to_owned(),
+            writer_user_id: hdr
+                .get("writerUserId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        });
     }
 
     if !page.response.pull_page.has_more {
@@ -242,20 +224,68 @@ impl VerifyDocumentHistoryStepMachine {
                         }
                         SyncStepProgress::Done(_) => {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
+                            if scratch.served_update_count == 0 {
+                                return Ok(SyncStepProgress::Done(json!({
+                                    "status": "unavailable",
+                                    "reason": "not_synced",
+                                    "servedUpdateCount": 0,
+                                    "voidUpdateCount": scratch.void_update_count,
+                                })));
+                            }
                             let recon = reconstruct_document_from_storage(
                                 deps.storage,
                                 &self.app_kind,
                                 &self.local_id,
                                 1,
                             )?;
-                            let local_snap = export_full_history_snapshot(&recon.doc)?;
+                            let comparison =
+                                compare_local_and_signed_docs(&recon.doc, &scratch.signed);
+                            let ranges = credit_document_history_updates(&scratch.credited)?;
+                            let local_version: Vec<Value> = comparison
+                                .local_frontiers
+                                .iter()
+                                .map(|entry| {
+                                    json!({
+                                        "peerId": entry.peer_id.to_string(),
+                                        "counter": entry.counter,
+                                    })
+                                })
+                                .collect();
+                            let encoded_ranges: Vec<Value> = ranges
+                                .into_iter()
+                                .map(|r| {
+                                    json!({
+                                        "authorityKind": r.authority_kind,
+                                        "createdAt": r.created_at,
+                                        "endCounter": r.end_counter,
+                                        "peerId": r.peer_id,
+                                        "signedAt": r.signed_at,
+                                        "startCounter": r.start_counter,
+                                        "updateId": r.update_id,
+                                        "writerKeyFingerprint": r.writer_key_fingerprint,
+                                        "writerUserId": r.writer_user_id,
+                                    })
+                                })
+                                .collect();
+                            if comparison.matches {
+                                return Ok(SyncStepProgress::Done(json!({
+                                    "status": "verified",
+                                    "localVersion": local_version,
+                                    "ranges": encoded_ranges,
+                                    "serverAhead": comparison.server_ahead,
+                                    "servedUpdateCount": scratch.served_update_count,
+                                    "voidUpdateCount": scratch.void_update_count,
+                                })));
+                            }
                             let signed_snap = export_full_history_snapshot(&scratch.signed)?;
                             return Ok(SyncStepProgress::Done(json!({
-                                "localSnapshotBase64": encode_base64(&local_snap),
-                                "signedSnapshotBase64": encode_base64(&signed_snap),
-                                "credited": scratch.credited,
+                                "status": "mismatch",
+                                "localVersion": local_version,
+                                "ranges": encoded_ranges,
+                                "serverAhead": comparison.server_ahead,
                                 "servedUpdateCount": scratch.served_update_count,
                                 "voidUpdateCount": scratch.void_update_count,
+                                "signedSnapshotBase64": encode_base64(&signed_snap),
                             })));
                         }
                     }

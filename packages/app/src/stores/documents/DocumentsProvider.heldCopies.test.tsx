@@ -1,5 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as Sdk from "@tearleads/client-sdk";
 import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import * as SdkProvider from "../../providers/sdk/TearleadsProvider";
@@ -22,7 +21,7 @@ test("opening a document checks its held attachment files", () => {
     localId: "held-note",
   });
   const check = spyOn(store, "checkHeldAttachments");
-  const resolve = spyOn(Sdk, "getOrCreateDocumentStore").mockReturnValue(store);
+  const resolve = spyOn(client.documents, "open").mockReturnValue(store);
   const open = () => (
     <DocumentsProvider localId="held-note" documentId="remote-note">
       <p>note</p>

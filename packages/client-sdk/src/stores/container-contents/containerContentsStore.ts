@@ -7,6 +7,7 @@ import {
 import { requestDocumentLaneListings } from "../../workflows/container-contents/documentDiscovery/documentLaneDiscovery";
 import { getOrCreateDomainSyncCoordinator } from "../../workflows/sync/coordination";
 import { persistContainerState } from "./containerState/containerStatePersistence";
+import { registerContainerContentsDocumentPriming } from "./documentWork/documentPrimingRegistry";
 import { createTreeRefreshMethods } from "./hydration/remoteHydrationRefresh";
 import { deleteContainer, moveContainer, renameContainer } from "./operations";
 import { createChildMethod } from "./operations/createChildMethod";
@@ -442,24 +443,14 @@ export function getOrCreateContainerContentsStore(
     options,
   );
   containerContentsStoresByScope.set(domainScope, nextEntry);
+  registerContainerContentsDocumentPriming(
+    domainScope,
+    nextEntry.requestDocumentPriming,
+  );
   // Registering the lane publishes a snapshot and can synchronously reopen this tree.
   nextEntry.registerLane();
   const current = containerContentsStoresByScope.get(domainScope);
   if (!current || current.isDisposed())
     throw new Error("Container scope retired during registration");
   return current.store;
-}
-
-/** Re-arm priming after a local deletion so the next pass re-creates still-listed documents.
- * A new store already primes its documents on startup. */
-export function requestContainerContentsDocumentPriming(
-  domainScope: DomainScope,
-): boolean {
-  const entry = containerContentsStoresByScope.get(domainScope);
-  if (!entry) {
-    return false;
-  }
-
-  entry.requestDocumentPriming();
-  return true;
 }

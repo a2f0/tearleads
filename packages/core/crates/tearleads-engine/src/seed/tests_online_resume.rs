@@ -182,7 +182,7 @@ fn run_online_pass<H: HttpPort>(
     alice: &UserActor,
     root_proj: &Value,
     signing_key: &[u8; 32],
-    enc_key: &[u8; 32],
+    enc_key: &[u8],
 ) -> Result<super::runner::SeedContinuityOnlineReport, SeedError> {
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
@@ -206,7 +206,7 @@ fn run_online_pass<H: HttpPort>(
             root_id: "ctr-root",
             root_projection: root_proj.clone(),
             signing_private_key: signing_key,
-            epoch1_user_encryption_secret_key: Some(enc_key),
+            epoch1_user_encryption_secret_key: enc_key,
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: initial_projs,
@@ -255,7 +255,7 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
         &alice,
         &root.writer_projection,
         &[33_u8; 32],
-        &[34_u8; 32],
+        &alice.kem_sk,
     )
     .unwrap_err();
     assert!(matches!(err, SeedError::Sync(_)));
@@ -274,7 +274,7 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
         &alice,
         &root.writer_projection,
         &[33_u8; 32],
-        &[34_u8; 32],
+        &alice.kem_sk,
     )
     .unwrap();
     assert_eq!(run2.documents_skipped_existing, 3);
@@ -298,7 +298,7 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
         &alice,
         &root.writer_projection,
         &[33_u8; 32],
-        &[34_u8; 32],
+        &alice.kem_sk,
     )
     .unwrap();
     assert_eq!(run3.folders_existing, 1);
@@ -348,7 +348,7 @@ fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
         &alice,
         &root.writer_projection,
         &[35_u8; 32],
-        &[36_u8; 32],
+        &alice.kem_sk,
     )
     .unwrap_err();
     assert!(matches!(

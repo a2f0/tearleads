@@ -1,8 +1,8 @@
 import { loadDocumentIdentityCandidates } from "@tearleads/app-domain/stores/documents/documentIdentityCandidates";
 import { versionVectorsEqual } from "@tearleads/app-domain/utils/versionVector";
 import {
-  defaultDocumentsPersistence,
   deriveStableDocumentId,
+  documentReadPersistence,
 } from "@tearleads/client-sdk";
 import type { ContactsStoreState } from "./contactStoreTypes";
 import {
@@ -20,7 +20,7 @@ type SelfContactSelection =
 
 type SelfContactRecord =
   | NonNullable<
-      Awaited<ReturnType<typeof defaultDocumentsPersistence.loadDocument>>
+      Awaited<ReturnType<typeof documentReadPersistence.loadDocument>>
     >
   | EngineContactDocumentRecord;
 
@@ -160,7 +160,7 @@ async function evaluateSelfContactCandidates(
   for (const id of candidateIds) {
     const record = engineClient
       ? await loadEngineContactDocumentRecord(engineClient, id)
-      : await defaultDocumentsPersistence.loadDocument(execSql, id);
+      : await documentReadPersistence.loadDocument(execSql, id);
     const inspected = inspectSelfContactRecord(context, id, record, current());
     if (inspected.status === "refused") return inspected;
     if (inspected.status === "missing") continue;
@@ -213,7 +213,7 @@ export async function loadSelfContactSelection(
 
   const remoteAlias = engineClient
     ? await findEngineLocalIdByDocumentId(engineClient, identity.documentId)
-    : await defaultDocumentsPersistence.findLocalIdByDocumentId(
+    : await documentReadPersistence.findLocalIdByDocumentId(
         execSql,
         identity.documentId,
       );

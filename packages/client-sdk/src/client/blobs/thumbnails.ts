@@ -7,13 +7,15 @@ import {
   type ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
 import { createListenerSet } from "../../data/shared/listenerSet";
+import { backfillAttachmentThumbnails } from "../../workflows/documents/attachments/attachmentThumbnailBackfill";
 import {
   type AttachmentThumbnail,
-  backfillAttachmentThumbnails,
-  createThumbnailDrawRun,
   readAttachmentThumbnail,
+} from "../../workflows/documents/attachments/attachmentThumbnails";
+import {
+  createThumbnailDrawRun,
   type ThumbnailDrawSink,
-} from "../../workflows/documents";
+} from "../../workflows/documents/attachments/thumbnailDrawLog";
 import type { WorkflowRuntimeGroups } from "../../workflows/shared/runtimeInput";
 import {
   initialThumbnailBackfillState,

@@ -66,7 +66,7 @@ transaction converts the local record to the freshly-discovered-share shell
 failure row dropped; identity, title, placement, and links kept) and the store
 re-pulls the server copy. Local-only, unlinked, and move-pending documents are
 refused.
-[`requestContainerContentsDocumentPriming(domainScope)`](../../../../packages/client-sdk/src/stores/container-contents/containerContentsStore.ts)
+[`requestContainerContentsDocumentPriming(domainScope)`](../../../../packages/client-sdk/src/stores/container-contents/documentWork/documentPrimingRegistry.ts)
 re-arms the
 structural pass's document-priming scan for callers outside a registered store.
 

@@ -1,8 +1,8 @@
 import {
   type Documents,
   type DocumentsRuntime,
-  defaultDocumentsPersistence,
   deriveStableDocumentId,
+  documentReadPersistence,
 } from "@tearleads/client-sdk";
 import { loadDocumentIdentityCandidates } from "../documents/documentIdentityCandidates";
 import { sameDocumentsAuthority } from "../documents/documentsAuthority";
@@ -17,7 +17,7 @@ type ProfileDocumentIdentity =
   | { readonly status: "unavailable" };
 
 type ProfileRecord = NonNullable<
-  Awaited<ReturnType<typeof defaultDocumentsPersistence.loadDocument>>
+  Awaited<ReturnType<typeof documentReadPersistence.loadDocument>>
 >;
 
 interface ProfileIdentityInput {
@@ -69,7 +69,7 @@ async function inspectProfileCandidate(
   localId: string,
 ): Promise<ProfileDocumentIdentity | { readonly status: "continue" }> {
   const { runtime, current, target, containerId, owner } = lookup;
-  const record = await defaultDocumentsPersistence.loadDocument(
+  const record = await documentReadPersistence.loadDocument(
     runtime.infra.execSql,
     localId,
   );
@@ -98,7 +98,7 @@ async function resolveOtherProfileOwner(
 ): Promise<ProfileDocumentIdentity | { readonly status: "continue" }> {
   const { runtime, current, target } = lookup;
   const { execSql } = runtime.infra;
-  const owner = await defaultDocumentsPersistence.findLocalIdByDocumentId(
+  const owner = await documentReadPersistence.findLocalIdByDocumentId(
     execSql,
     target,
   );
@@ -139,9 +139,9 @@ export async function resolveProfileDocumentIdentity(
     sameRuntime(runtime, input.documents.workflowRuntime(input.containerId));
   if (!current()) return { status: "unavailable" };
   const { execSql } = runtime.infra;
-  await defaultDocumentsPersistence.ensureSchema(execSql);
+  await documentReadPersistence.ensureSchema(execSql);
   if (!current()) return { status: "unavailable" };
-  const preferred = await defaultDocumentsPersistence.loadDocument(
+  const preferred = await documentReadPersistence.loadDocument(
     execSql,
     input.preferredLocalId,
   );

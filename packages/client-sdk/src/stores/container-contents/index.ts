@@ -11,6 +11,7 @@ export {
   isRemoteBackedContainerNode,
   isSystemContainerNode,
 } from "./containerState/reconcilableContainer";
+export { requestContainerContentsDocumentPriming } from "./documentWork/documentPrimingRegistry";
 export {
   getOrCreateTreeCatchUp,
   type TreeCatchUp,

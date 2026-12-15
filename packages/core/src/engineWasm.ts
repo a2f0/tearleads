@@ -124,6 +124,7 @@ export type {
   EngineDocumentFoundingUpdate,
   EngineDocumentHistoryChange,
   EngineDocumentHistoryStop,
+  EngineDocumentHistoryVersionEntry,
   EngineDocumentHistoryView,
   EngineDocumentSessionAttachment,
   EngineDocumentSessionAttachmentInput,

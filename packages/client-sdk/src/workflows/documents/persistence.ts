@@ -38,10 +38,7 @@ export type {
   SettleAttachmentRemovalMarkerInput,
   StoredDocumentRecord as DocumentRecord,
 } from "../../data/persistence/documents/documentsPersistence";
-export {
-  DOCUMENTS_APP_KIND,
-  sqlDocumentsPersistence as defaultDocumentsPersistence,
-} from "../../data/persistence/documents/documentsPersistence";
+export { sqlDocumentsPersistence as defaultDocumentsPersistence } from "../../data/persistence/documents/documentsPersistence";
 // Store-layer teardown-safe writers serialize their generation checks on the
 // same mutation mutex the persistence implementations use; the facade
 // re-export keeps data internals out of the stores.

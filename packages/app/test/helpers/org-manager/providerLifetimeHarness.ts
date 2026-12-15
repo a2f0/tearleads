@@ -8,6 +8,7 @@ import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationRosterProfileContainerSystemSlot,
   deriveStableDocumentId,
+  documentReadPersistence,
   getOrganizationProfileDocumentLocalId,
   getRosterProfileDocumentLocalId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
@@ -210,9 +211,9 @@ export async function createProviderLifetimeHarness(
     });
     restores.push(() => resolveVerified.mockRestore());
     const profileExecSql = sdk.runtime.input().infra.execSql;
-    const originalLoad = defaultDocumentsPersistence.loadDocument;
+    const originalLoad = documentReadPersistence.loadDocument;
     const load = spyOn(
-      defaultDocumentsPersistence,
+      documentReadPersistence,
       "loadDocument",
     ).mockImplementation(async (...args) => {
       const record = await originalLoad(...args);

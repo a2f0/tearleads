@@ -1,3 +1,4 @@
+export { DOCUMENTS_APP_KIND } from "../../data/documents/documentConstants";
 export {
   unwrapContainerKekPath,
   unwrapDocumentContentKeyTarget,
@@ -40,6 +41,10 @@ export type {
   RelinkRemoteDocumentResult,
 } from "../../data/documents/shared/types";
 export { releaseDeferredDocumentDiscoveries } from "../../data/persistence/documents/deferredDocumentDiscoveries";
+export {
+  type DocumentReadPersistence,
+  documentReadPersistence,
+} from "../../data/persistence/documents/documentReadPersistence";
 export { DocumentRecordRepository } from "../../data/persistence/documents/records";
 export {
   DOCUMENT_HISTORY_COMPACTION_MAX_BYTES,
@@ -156,7 +161,6 @@ export {
   type AttachmentRemovalMarkerSettlement,
   type AttachmentRemovalRows,
   type AttachmentStagingRows,
-  DOCUMENTS_APP_KIND,
   type DocumentBirthResult,
   type DocumentPeerRebaseInstall,
   type DocumentPeerRebaseRecord,
@@ -287,6 +291,6 @@ export {
   type TerminalSubmitFailureHandler,
 } from "./syncFailures/syncFailureClassification";
 export { shouldClearDocumentSyncFailureAfterPass } from "./syncFailures/syncFailureClearance";
-export { DocumentRawHistoryUnavailableError } from "./syncPlan/syncContentKeys";
+export { DocumentRawHistoryUnavailableError } from "./syncPlan/documentRawHistoryError";
 export type { RekeyPendingUpdate } from "./syncRekeys/syncRecoveryRekey";
 export { createDocumentWriterPublicKeyResolver } from "./writerKeys";

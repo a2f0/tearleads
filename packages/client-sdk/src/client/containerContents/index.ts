@@ -49,7 +49,6 @@ import {
   searchLocalDocuments,
   syncContainerSearchIndex,
 } from "../../workflows/container-contents/search";
-import { createContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import {
   backfillDocumentCalendarIndex,
   backfillDocumentSearchIndex,
@@ -179,8 +178,6 @@ export type {
   SetActiveDocumentContainerInput,
   UnlinkDocumentFromContainerInput,
 } from "./types";
-
-export { createContainerDocumentObjectSyncState };
 
 export function createContainerContents(
   runtime: InternalRuntime,

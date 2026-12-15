@@ -354,6 +354,19 @@ export function decodeInspectHistoryResult(
       timestamp: optNumberOrNull(s, "timestamp", "historyStop"),
     };
   });
+  const rawHeadVersion = prop(res, "headVersion");
+  const headVersion =
+    rawHeadVersion === undefined || rawHeadVersion === null
+      ? undefined
+      : asArray(rawHeadVersion, "inspectDocumentHistory.headVersion").map(
+          (entry) => {
+            const v = asRecord(entry, "historyVersionEntry");
+            return {
+              counter: reqNumber(v, "counter", "historyVersionEntry"),
+              peerId: reqString(v, "peerId", "historyVersionEntry"),
+            };
+          },
+        );
   const rawView = prop(res, "view");
   const rawDiff = prop(res, "diff");
   const rawFounding = prop(res, "foundingUpdate");
@@ -379,6 +392,7 @@ export function decodeInspectHistoryResult(
         ? null
         : decodeHistoryChange(rawDiff),
     foundingUpdate,
+    ...(headVersion !== undefined ? { headVersion } : {}),
     localId: reqString(res, "localId", "inspectDocumentHistory"),
     stopCount: reqNumber(res, "stopCount", "inspectDocumentHistory"),
     stops,

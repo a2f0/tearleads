@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import {
-  defaultDocumentsPersistence,
   deriveStableDocumentId,
+  documentReadPersistence,
 } from "@tearleads/client-sdk";
 import { createRecoveryContactsRuntime } from "../../../test/helpers/contactStoreRecovery";
 import { loadSelfContactSelection } from "./contactStoreSelfSelection";
@@ -61,7 +61,7 @@ test.each([true, false])(
   "self selection never loads unrelated contact records (existing=%s)",
   async (existing) => {
     const fixture = await selectionFixture(existing);
-    const load = spyOn(defaultDocumentsPersistence, "loadDocument");
+    const load = spyOn(documentReadPersistence, "loadDocument");
     try {
       expect(
         await loadSelfContactSelection(

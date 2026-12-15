@@ -218,8 +218,8 @@ fn find_contacts_container(
     signing_sk: &[u8],
 ) -> Result<String, CliError> {
     let v1_slot = derive_contacts_system_slot_v1(signing_sk)?;
-    let v2_slot = match account.keys.own_epoch1_encryption_secret.as_deref() {
-        Some(secret) => Some(derive_contacts_system_slot_v2(secret)?),
+    let v2_slot = match account.keys.own_epoch1_encryption_secret_key.as_deref() {
+        Some(secret_key) => Some(derive_contacts_system_slot_v2(secret_key)?),
         None => None,
     };
     account

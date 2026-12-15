@@ -85,12 +85,6 @@ import {
 } from "./sync/syncGeneration";
 import { handleDocumentRemoteEvents } from "./sync/syncRemoteSignals";
 
-export {
-  discardRegisteredDocumentLocalState,
-  requestDomainDocumentSync,
-  subscribeToPersistedDocuments,
-} from "../registry";
-
 function requestOrdinaryDocumentStoreSync(
   state: DocumentStoreState,
   scheduleSync: () => void,

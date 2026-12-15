@@ -80,6 +80,24 @@ impl TransferMockServer {
         })
     }
 
+    pub(crate) fn set_omit_device_chain(&self, omit: bool) {
+        if let Ok(mut s) = self.state.lock() {
+            s.omit_device_chain = omit;
+        }
+    }
+
+    pub(crate) fn created_system_slots(&self) -> Vec<String> {
+        self.state.lock().map_or_else(
+            |_| Vec::new(),
+            |s| {
+                s.containers
+                    .values()
+                    .filter_map(|c| c.system_slot.clone())
+                    .collect()
+            },
+        )
+    }
+
     pub(crate) fn counts(&self) -> (usize, usize, usize) {
         self.state.lock().map_or((0, 0, 0), |s| {
             (
@@ -120,6 +138,7 @@ fn build_initial_transfer_state(
         created_container_count: 0,
         created_doc_count: 0,
         logout_calls: 0,
+        omit_device_chain: false,
     })
 }
 
@@ -361,13 +380,19 @@ fn route(
             (200, json!({ "ok": true }))
         }
         ("GET", "/organization-memberships") if authed => (200, memberships_payload()),
-        ("GET", p) if authed && p == format!("/auth/device-states/{USER_ID}") => (
-            200,
-            json!({
-                "head": { "version": 1, "stateHash": st.fx.device_state_hash },
-                "links": [st.fx.device_link_v1],
-            }),
-        ),
+        ("GET", p) if authed && p == format!("/auth/device-states/{USER_ID}") => {
+            if st.omit_device_chain {
+                (200, json!({ "head": Value::Null, "links": [] }))
+            } else {
+                (
+                    200,
+                    json!({
+                        "head": { "version": 1, "stateHash": st.fx.device_state_hash },
+                        "links": [st.fx.device_link_v1],
+                    }),
+                )
+            }
+        }
         ("GET", "/auth/device-state/keys") if authed => (
             200,
             json!({

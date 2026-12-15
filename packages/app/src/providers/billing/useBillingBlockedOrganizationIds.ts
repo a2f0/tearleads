@@ -4,6 +4,8 @@ import {
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { loadEngineBilling } from "../engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads } from "../sdk/TearleadsProvider";
 
 /**
@@ -193,10 +195,13 @@ export function useBillingBlockedOrganizationIds(input: {
   readonly identityKey: string | null;
 }): ReadonlySet<string> {
   const { organizations, syncBillingGate } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const loadBilling = useCallback(
     (organizationId: string) =>
-      organizations.loadBillingForOrganization(organizationId),
-    [organizations],
+      engineClient
+        ? loadEngineBilling(engineClient, organizationId)
+        : organizations.loadBillingForOrganization(organizationId),
+    [engineClient, organizations],
   );
   const outsideLapsedIds = useOutsideLapsedOrganizationIds({
     activeOrganizationId: input.activeOrganizationId,

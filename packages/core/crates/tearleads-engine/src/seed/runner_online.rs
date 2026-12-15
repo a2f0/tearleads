@@ -17,7 +17,9 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
-use super::container_metadata::ensure_contacts_container_online;
+use super::container_metadata::{
+    ensure_contacts_container_online, validate_online_epoch1_contacts_key,
+};
 use super::documents::{continuity_documents, continuity_folders, continuity_groups};
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
@@ -39,8 +41,9 @@ pub struct SeedContinuityOnlineInput<'a> {
     pub root_projection: Value,
     /// Root ML-DSA-87 signing private key.
     pub signing_private_key: &'a [u8],
-    /// Optional epoch-1 user encryption secret key (preferred v2 Contacts slot).
-    pub epoch1_user_encryption_secret_key: Option<&'a [u8]>,
+    /// Required enrolled epoch-1 ML-KEM-1024 user encryption secret key (3,168 bytes)
+    /// so online seeding only writes Contacts on the current v2 slot.
+    pub epoch1_user_encryption_secret_key: &'a [u8],
     /// Container mutation context (author, caller keys, user/group targets, `now_iso`).
     pub mutation_ctx: ContainerMutationContext<'a>,
     /// Existing container projections indexed by `container_id` (populated as folders are created).
@@ -140,6 +143,7 @@ where
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
+    validate_online_epoch1_contacts_key(input.epoch1_user_encryption_secret_key)?;
     let assets = load_continuity_assets(asset_source)?;
     let now_ms = clock.now_ms();
     let timestamp_iso = input.mutation_ctx.now_iso.to_owned();

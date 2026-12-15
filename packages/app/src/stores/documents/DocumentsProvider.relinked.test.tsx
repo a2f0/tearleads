@@ -1,5 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as Sdk from "@tearleads/client-sdk";
 import {
   createMemoryBlobStore,
   type DocumentStore,
@@ -62,7 +61,7 @@ test("a view another pane relinked goes read-only and reopens on request", async
       localId: "replacement-note",
     });
     expect(replacement).not.toBe(store);
-    const resolve = spyOn(Sdk, "getOrCreateDocumentStore").mockReturnValue(
+    const resolve = spyOn(client.documents, "open").mockReturnValue(
       replacement,
     );
     try {

@@ -13,7 +13,7 @@ import type {
   RelinkPersistedDocumentInput,
 } from "../../workflows/documents";
 
-export const DEFAULT_DOCUMENT_ID = "default";
+export { DEFAULT_DOCUMENT_ID } from "../../data/documents/documentConstants";
 
 export type DocumentsRuntime = DocumentsWorkflowRuntime;
 export type DocumentStructuredFieldPatch = Readonly<

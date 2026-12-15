@@ -14,7 +14,12 @@ export {
   type DocumentListingAuthority,
   getOrCreateDocumentListingCoverage,
 } from "./listingCoverage";
-export { hasPendingLocalDocumentWrites } from "./registry";
+export {
+  discardRegisteredDocumentLocalState,
+  hasPendingLocalDocumentWrites,
+  requestDomainDocumentSync,
+  subscribeToPersistedDocuments,
+} from "./registry";
 export {
   requestRemoteSyncsOfOwedRecords,
   requestRemoteSyncsOfRecordsSavedElsewhere,

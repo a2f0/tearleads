@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url";
-import { loroWasmPlugin } from "@tearleads/loro/bun-plugin";
 import { prepareBundledIconsAsset } from "./bundledIconsAsset";
 import { assertSentryBuildOutput } from "./sentryBuild";
 
@@ -29,7 +28,7 @@ const result = await Bun.build({
   minify: true,
   env: "BUN_PUBLIC_*",
   publicPath: "/",
-  plugins: [loroWasmPlugin, bundledIconsAsset.plugin],
+  plugins: [bundledIconsAsset.plugin],
 });
 
 if (!result.success) {

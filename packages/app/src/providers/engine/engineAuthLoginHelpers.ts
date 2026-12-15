@@ -2,12 +2,22 @@ import {
   createDocumentSignerDeviceId,
   DOCUMENTS_APP_KIND,
   type EngineClient,
+  type EngineShellSessionRenewalResult,
+  type SessionContext,
+  type SessionSnapshot,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { buildRootKeysFromIdentity } from "./engineAuthSessionHelpers";
+import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
+import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  buildRootKeysFromIdentity,
+  ensureUnauthenticatedEngineSyncActive,
+} from "./engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   enqueueClientWorkflow,
+  generateEngineClaimToken,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
@@ -118,6 +128,210 @@ export async function resolveEngineLoginKey(
     bound.userId,
     true,
   );
+}
+
+export async function dispatchEngineLoginWorkflow(input: {
+  readonly challengeHex: string | undefined;
+  readonly claimToken: string;
+  readonly client: EngineClient;
+  readonly signingFingerprint: string | null;
+  readonly signingKeyPair: Tearleads["identity"]["signingKeyPair"];
+  readonly twoFactor: EngineRemoteTwoFactorInput | undefined;
+  readonly twoFactorDeviceToken: string | null;
+  readonly useEnrolled: boolean;
+  readonly userId: string | null;
+}): Promise<Readonly<Record<string, unknown>> | null> {
+  const shared = {
+    ...(input.challengeHex ? { challengeHex: input.challengeHex } : {}),
+    claimToken: input.claimToken,
+    installSession: true,
+    operation: "login" as const,
+    ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
+    ...(input.twoFactorDeviceToken
+      ? { twoFactorDeviceToken: input.twoFactorDeviceToken }
+      : {}),
+    ...(input.userId ? { userId: input.userId } : {}),
+  };
+  if (input.useEnrolled) {
+    return runEngineRemoteAuthWorkflow(input.client, {
+      ...shared,
+      ...(input.signingFingerprint
+        ? { rootSigningKeyFingerprint: input.signingFingerprint }
+        : {}),
+      useEnrolledDeviceKey: true,
+    });
+  }
+  if (!input.signingKeyPair) {
+    return null;
+  }
+  return runEngineRemoteAuthWorkflow(input.client, {
+    ...shared,
+    signingPublicKeyBase64: bytesToBase64(
+      input.signingKeyPair.signingPublicKey,
+    ),
+    signingSecretKeyBase64: bytesToBase64(
+      input.signingKeyPair.signingPrivateKey,
+    ),
+    useEnrolledDeviceKey: false,
+  });
+}
+
+function buildRenewedSessionContext(
+  previous: SessionSnapshot,
+  data: Readonly<Record<string, unknown>>,
+): SessionContext | null {
+  const token = readNonEmptyString(readRecordField(data, "token"));
+  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  if (!token || !userId) {
+    return null;
+  }
+  if (previous.userId !== null && userId !== previous.userId) {
+    return null;
+  }
+  const serverDefault = readNonEmptyString(
+    readRecordField(data, "organizationId"),
+  );
+  const rootContainerId = readNonEmptyString(
+    readRecordField(data, "rootContainerId"),
+  );
+  const twoFactorDeviceToken = readNonEmptyString(
+    readRecordField(data, "twoFactorDeviceToken"),
+  );
+  const selected = previous.organizationId;
+  const organizationId =
+    selected && selected !== previous.defaultOrganizationId
+      ? selected
+      : (serverDefault ??
+        previous.organizationId ??
+        previous.defaultOrganizationId);
+  return {
+    authToken: token,
+    containerId: rootContainerId ?? previous.containerId,
+    defaultOrganizationId: serverDefault ?? previous.defaultOrganizationId,
+    isAuthenticated: true,
+    isRoot: readRecordField(data, "isRoot") === true,
+    organizationId,
+    pendingInitialSignIn: false,
+    ...(twoFactorDeviceToken !== null ? { twoFactorDeviceToken } : {}),
+    userId,
+  };
+}
+
+async function runEngineRenewalLogin(input: {
+  readonly apiBaseUrl: string;
+  readonly client: EngineClient;
+  readonly identitySnapshot: Tearleads["identity"]["snapshot"];
+  readonly keyResolution: Exclude<
+    EngineLoginKeyResolution,
+    { mode: "refused" }
+  >;
+  readonly previous: SessionSnapshot;
+}): Promise<
+  | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly signInRefusal?: "device_removed" | null | undefined;
+    }
+> {
+  try {
+    await ensureUnauthenticatedEngineSyncActive(
+      input.client,
+      input.apiBaseUrl,
+      input.identitySnapshot.signingFingerprint,
+    );
+    const data = await dispatchEngineLoginWorkflow({
+      challengeHex: undefined,
+      claimToken: generateEngineClaimToken(),
+      client: input.client,
+      signingFingerprint: input.identitySnapshot.signingFingerprint,
+      signingKeyPair: input.identitySnapshot.signingKeyPair,
+      twoFactor: undefined,
+      twoFactorDeviceToken: input.previous.twoFactorDeviceToken,
+      useEnrolled: input.keyResolution.mode === "enrolled",
+      userId: input.keyResolution.userId,
+    });
+    return data ? { data, ok: true } : { ok: false };
+  } catch (error: unknown) {
+    const removed =
+      error instanceof EngineRemoteWorkflowError &&
+      error.errorCode === "device_removed";
+    return {
+      ok: false,
+      signInRefusal: removed ? "device_removed" : null,
+    };
+  }
+}
+
+/**
+ * Re-authenticates the active session through Rust `EngineClient` after an
+ * HTTP 401 on the `EngineRuntimeShell` `ApiClient`. Returns the replacement
+ * session context so `EngineShellSession.renewExpired` can commit a `"renewal"`
+ * without triggering a session-replacement boundary.
+ */
+export async function renewSessionViaEngine(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+): Promise<EngineShellSessionRenewalResult | null> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const previous = tearleads.session.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
+  const isCurrent = () =>
+    sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
+  if (!previous.authToken) {
+    return { status: "refused" };
+  }
+  const keyResolution = await resolveEngineLoginKey(
+    client,
+    apiBaseUrl,
+    tearleads,
+    false,
+  );
+  if (!isCurrent()) {
+    return null;
+  }
+  if (keyResolution.mode === "refused") {
+    return {
+      signInRefusal:
+        keyResolution.reason === "device_removed" ? "device_removed" : null,
+      status: "refused",
+    };
+  }
+  const login = await runEngineRenewalLogin({
+    apiBaseUrl,
+    client,
+    identitySnapshot,
+    keyResolution,
+    previous,
+  });
+  if (!isCurrent()) {
+    return null;
+  }
+  if (!login.ok) {
+    return { signInRefusal: login.signInRefusal ?? null, status: "refused" };
+  }
+  const context = buildRenewedSessionContext(previous, login.data);
+  if (!context) {
+    return { status: "refused" };
+  }
+  if (keyResolution.mode === "root") {
+    await ensureRootLoginDeviceEnrolled({
+      apiBaseUrl,
+      client,
+      data: login.data,
+      signingFingerprint: identitySnapshot.signingFingerprint,
+      tearleads,
+    }).catch((error: unknown) => {
+      tearleads.logError(
+        "Failed to enroll device after session renewal",
+        error,
+      );
+    });
+    if (!isCurrent()) {
+      return null;
+    }
+  }
+  return { context, status: "renewed" };
 }
 
 /**

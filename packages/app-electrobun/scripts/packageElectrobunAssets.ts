@@ -3,7 +3,6 @@ import { copyFile, cp, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nativeLibraryFileName } from "@tearleads/core/native";
-import { loroWasmPlugin } from "@tearleads/loro/bun-plugin";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   createRendererBuildConfig,
@@ -23,8 +22,8 @@ const repoRoot = resolve(packageRoot, "../..");
 const pdfAssetDirectories = ["cmaps", "wasm", "standard_fonts"] as const;
 
 async function buildRenderer(mainViewDir: string, sourceMapDir?: string) {
-  // Emit HTML and its referenced chunks together, including Loro's embedded
-  // WASM. Hutch's view output does not preserve Bun's HTML asset layout.
+  // Emit HTML and its referenced chunks together. Hutch's view output does not
+  // preserve Bun's HTML asset layout.
   await rm(mainViewDir, { recursive: true });
   await mkdir(mainViewDir, { recursive: true });
   const rendererBuild = await Bun.build({
@@ -34,7 +33,6 @@ async function buildRenderer(mainViewDir: string, sourceMapDir?: string) {
     ),
     outdir: mainViewDir,
     publicPath: "/",
-    plugins: [loroWasmPlugin],
     ...(sourceMapDir ? { sourcemap: "external" as const } : {}),
   });
   if (!rendererBuild.success) {

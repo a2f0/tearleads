@@ -9,7 +9,7 @@ import {
   buildOrganizationProfileDocumentPatch,
   buildRosterProfileDocumentPatch,
   DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-  defaultDocumentsPersistence,
+  documentReadPersistence,
   getOrganizationProfileDocumentLocalId,
   getRosterProfileDocumentLocalId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
@@ -191,7 +191,7 @@ async function finishProfileDocument(
 ): Promise<string | null> {
   // Birth-only fields must not overwrite an existing profile's user edits,
   // including when another initializer wins the same local key.
-  const record = await defaultDocumentsPersistence.loadDocument(
+  const record = await documentReadPersistence.loadDocument(
     selected.runtime.infra.execSql,
     selected.localId,
   );
