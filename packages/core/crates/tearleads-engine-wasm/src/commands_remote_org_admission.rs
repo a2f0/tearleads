@@ -1,0 +1,365 @@
+//! Remote organization recipient admission (`verifyRosterRecipient`) and
+//! personal-organization device-removal key-epoch rotation
+//! (`flushPersonalOrgRotation`) parsers and executors.
+
+use serde_json::{Value, json};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
+use tearleads_core::canonical::{StringMap, device_signer_name};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::KeyingRefusalKind;
+use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::personal_org_rotation::{
+    PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor, PersonalOrgRotationEffects,
+    flush_pending_personal_org_rotation,
+};
+use tearleads_engine::admin::roster_vouching::{
+    RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
+};
+use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::CallerUnwrapKeys;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use zeroize::Zeroizing;
+
+use crate::commands::{opt_str, req_str};
+use crate::commands_remote_auth_parse::{OwnedDeviceActor, parse_device_actor};
+use crate::commands_remote_org_identity::encode_user_identity_pin;
+use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_parse::parse_policy_signers_array;
+use crate::commands_remote_org_rewrap::{
+    persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
+};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_tape::req_b64_bytes;
+use crate::sync_effects::StepHttpPort;
+
+pub(crate) struct VerifyRosterRecipientSpec {
+    pub(crate) organization_id: String,
+    pub(crate) user_id: String,
+    pub(crate) members_group_id: Option<String>,
+    pub(crate) members_state_hash: Option<String>,
+    pub(crate) signers: Vec<PrincipalPolicySignerKey>,
+}
+
+pub(crate) struct FlushPersonalOrgRotationSpec {
+    pub(crate) organization_id: String,
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) actor: OwnedDeviceActor,
+    pub(crate) explicit_current_key_epoch: Option<u64>,
+}
+
+#[inline(never)]
+pub(crate) fn parse_verify_roster_recipient_spec(
+    params: &Value,
+) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let signers = match params.get("signers") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(arr)) => parse_policy_signers_array(arr)?,
+        Some(_) => {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "'signers' must be an array",
+            ));
+        }
+    };
+    Ok(OrgWorkflowSpec::VerifyRosterRecipient(Box::new(
+        VerifyRosterRecipientSpec {
+            organization_id: req_str(params, "organizationId")?.to_owned(),
+            user_id: req_str(params, "userId")?.to_owned(),
+            members_group_id: opt_str(params, "membersGroupId")?.map(str::to_owned),
+            members_state_hash: opt_str(params, "membersStateHash")?.map(str::to_owned),
+            signers,
+        },
+    )))
+}
+
+#[inline(never)]
+pub(crate) fn parse_flush_personal_org_rotation_spec(
+    params: &Value,
+) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let actor = if params.get("actor").is_some_and(|v| !v.is_null()) {
+        parse_device_actor(params)?
+    } else {
+        OwnedDeviceActor::EnrolledDevice
+    };
+    let explicit_current_key_epoch = match params.get("currentKeyEpoch") {
+        None | Some(Value::Null) => None,
+        Some(val) => {
+            let epoch = val.as_u64().filter(|&n| n >= 1).ok_or_else(|| {
+                crate::cmd_errors::err_msg(
+                    "invalid_params",
+                    "'currentKeyEpoch' must be an integer >= 1",
+                )
+            })?;
+            Some(epoch)
+        }
+    };
+    Ok(OrgWorkflowSpec::FlushPersonalOrgRotation(Box::new(
+        FlushPersonalOrgRotationSpec {
+            organization_id: req_str(params, "organizationId")?.to_owned(),
+            user_id: req_str(params, "userId")?.to_owned(),
+            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+            actor,
+            explicit_current_key_epoch,
+        },
+    )))
+}
+
+fn keying_refusal_code(err: &SyncError) -> &'static str {
+    match err {
+        SyncError::Keying(refusal) => match refusal.kind {
+            KeyingRefusalKind::Verification(c) => c.as_str(),
+            KeyingRefusalKind::PrincipalPolicyValidation(c) => c.as_str(),
+            KeyingRefusalKind::Error => "keying_error",
+        },
+        _ => "crypto_verification_failed",
+    }
+}
+
+#[inline(never)]
+pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &VerifyRosterRecipientSpec,
+    now_iso: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let input = VerifyRosterRecipientInput {
+        organization_id: &spec.organization_id,
+        user_id: &spec.user_id,
+        members_group_id: spec.members_group_id.as_deref(),
+        members_state_hash: spec.members_state_hash.as_deref(),
+        signers: &spec.signers,
+        now_iso,
+    };
+    match verify_roster_vouched_recipient(storage, client, &input) {
+        Ok(RosterRecipientAdmission::Verified { pin }) => Ok((
+            json!({
+                "status": "verified",
+                "pin": encode_user_identity_pin(&pin, false),
+            }),
+            Vec::new(),
+        )),
+        Ok(RosterRecipientAdmission::RosterVouched { pin, members_head }) => Ok((
+            json!({
+                "status": "roster_vouched",
+                "pin": encode_user_identity_pin(&pin, false),
+                "membersHead": members_head.to_json(),
+            }),
+            vec!["contacts", "org-manager"],
+        )),
+        Ok(RosterRecipientAdmission::Unvouched) => {
+            Ok((json!({ "status": "unvouched" }), Vec::new()))
+        }
+        // Return `Ok` with `status: "refused"` on cryptographic/keying refusal
+        // so `run_in_remote_savepoint` commits the recorded `security_incidents`
+        // row while zero identity pins were written.
+        Err(err) if matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)) => Ok((
+            json!({
+                "status": "refused",
+                "code": keying_refusal_code(&err),
+                "error": err.to_string(),
+            }),
+            vec!["system-monitor"],
+        )),
+        Err(err) => Err(err),
+    }
+}
+
+struct ResolvedRotationSigner {
+    signer_device_id: String,
+    device_id: Option<String>,
+    signing_public_key: Vec<u8>,
+    signing_secret_key: Zeroizing<Vec<u8>>,
+    user_secret_keys_by_fingerprint: StringMap<Zeroizing<Vec<u8>>>,
+}
+
+fn collect_rotation_signer<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    api_origin: &str,
+    spec: &FlushPersonalOrgRotationSpec,
+    executor: Option<&DefaultSyncLaneExecutor>,
+) -> Result<ResolvedRotationSigner, SyncError> {
+    let mut user_keys = executor
+        .map(|exec| exec.caller_keys().user_secret_keys_by_fingerprint.clone())
+        .unwrap_or_default();
+    let enrollment_row = get_user_device_enrollment(storage, api_origin, &spec.user_id)?;
+    if let Some(ref row) = enrollment_row
+        && row.status == DeviceEnrollmentStatus::Enrolled
+    {
+        let secrets = decode_key_epoch_secrets(&row.key_epoch_secrets)?;
+        for secret in &secrets {
+            let pair = derive_user_encryption_key_pair(secret)?;
+            let fp = hex_lower(&sha256_bytes(&pair.public_key));
+            let _ = user_keys.insert(fp, pair.secret_key);
+        }
+    }
+    match &spec.actor {
+        OwnedDeviceActor::Root(root) => Ok(ResolvedRotationSigner {
+            signer_device_id: "root".to_owned(),
+            device_id: None,
+            signing_public_key: root.signing_public_key.clone(),
+            signing_secret_key: root.signing_secret_key.clone(),
+            user_secret_keys_by_fingerprint: user_keys,
+        }),
+        OwnedDeviceActor::EnrolledDevice => {
+            let row = enrollment_row
+                .filter(|r| r.status == DeviceEnrollmentStatus::Enrolled)
+                .ok_or_else(|| {
+                    SyncError::Protocol(
+                        "no active enrolled device for personal org rotation".to_owned(),
+                    )
+                })?;
+            let keys = decode_enrollment_keys(&row)?;
+            let signer_device_id = device_signer_name(&keys.device_id, &row.chain_state_hash)
+                .ok_or_else(|| {
+                    SyncError::Protocol(
+                        "enrolled device missing valid device signer name".to_owned(),
+                    )
+                })?;
+            Ok(ResolvedRotationSigner {
+                signer_device_id,
+                device_id: Some(keys.device_id),
+                signing_public_key: keys.signing_public_key,
+                signing_secret_key: keys.signing_secret_key,
+                user_secret_keys_by_fingerprint: user_keys,
+            })
+        }
+        OwnedDeviceActor::Device {
+            device_id,
+            signing_secret_key,
+            ..
+        } => {
+            let row = enrollment_row
+                .filter(|r| {
+                    r.status == DeviceEnrollmentStatus::Enrolled && r.device_id == *device_id
+                })
+                .ok_or_else(|| {
+                    SyncError::Protocol(
+                        "explicit device actor does not match active enrolled device".to_owned(),
+                    )
+                })?;
+            let keys = decode_enrollment_keys(&row)?;
+            let signer_device_id = device_signer_name(device_id, &row.chain_state_hash)
+                .ok_or_else(|| {
+                    SyncError::Protocol("device actor missing valid device signer name".to_owned())
+                })?;
+            Ok(ResolvedRotationSigner {
+                signer_device_id,
+                device_id: Some(device_id.clone()),
+                signing_public_key: keys.signing_public_key,
+                signing_secret_key: signing_secret_key.clone(),
+                user_secret_keys_by_fingerprint: user_keys,
+            })
+        }
+    }
+}
+
+fn apply_rotation_effects<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    organization_id: &str,
+    user_keys: &StringMap<Zeroizing<Vec<u8>>>,
+    effects: &PersonalOrgRotationEffects,
+    now_iso: &str,
+) {
+    for (req, resp) in &effects.committed_requests {
+        persist_committed_group_policy_bundles(storage, organization_id, req, resp, now_iso);
+    }
+    if let Some(exec) = executor {
+        for (ep, kek) in &effects.new_keks {
+            let _ = exec
+                .known_container_keks_mut()
+                .insert(ep.clone(), kek.clone());
+        }
+        if !effects.evicted_container_ids.is_empty() {
+            exec.evict_container_projections(&effects.evicted_container_ids);
+        }
+        let extra = CallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: user_keys.clone(),
+            group_secret_keys_by_epoch_id: StringMap::new(),
+        };
+        for (req, resp) in &effects.committed_requests {
+            warm_executor_from_committed_group_policies(exec, Some(&extra), req, resp);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &FlushPersonalOrgRotationSpec,
+    now_ms: u64,
+    now_iso: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let signer = collect_rotation_signer(storage, &api_origin, spec, executor.as_deref())?;
+    let actor = PersonalOrgRotationActor {
+        user_id: &spec.user_id,
+        root_signing_public_key: &spec.root_signing_public_key,
+        root_recovery_public_key: &spec.root_recovery_public_key,
+        signer_device_id: &signer.signer_device_id,
+        device_id: signer.device_id.as_deref(),
+        signer_signing_public_key: &signer.signing_public_key,
+        signer_signing_secret_key: &signer.signing_secret_key,
+        user_secret_keys_by_fingerprint: signer.user_secret_keys_by_fingerprint.clone(),
+    };
+    let outcome = flush_pending_personal_org_rotation(
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        rng,
+        held,
+        &actor,
+        &spec.organization_id,
+        spec.explicit_current_key_epoch,
+        now_ms,
+        now_iso,
+    )?;
+    match outcome {
+        PendingPersonalOrgRotationFlushOutcome::None => Ok((
+            json!({
+                "status": "none",
+                "rotatedAdmins": false,
+                "rotatedMembers": false,
+            }),
+            Vec::new(),
+        )),
+        PendingPersonalOrgRotationFlushOutcome::Rotated {
+            rotated_admins,
+            rotated_members,
+            effects,
+        } => {
+            apply_rotation_effects(
+                storage,
+                executor,
+                &spec.organization_id,
+                &signer.user_secret_keys_by_fingerprint,
+                &effects,
+                now_iso,
+            );
+            Ok((
+                json!({
+                    "status": "rotated",
+                    "rotatedAdmins": rotated_admins,
+                    "rotatedMembers": rotated_members,
+                }),
+                vec!["org-manager", "explorer", "system-monitor"],
+            ))
+        }
+    }
+}

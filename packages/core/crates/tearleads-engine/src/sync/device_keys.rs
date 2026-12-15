@@ -188,8 +188,32 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let head_epoch = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
+    let _ = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
     let resp = client.get_json("/auth/device-state/keys", true)?;
+    open_user_device_keys_response(
+        &resp,
+        crypto,
+        verified_chain,
+        verified_head_state,
+        device_encapsulation_secret_key,
+    )
+}
+
+/// Verifies and opens a raw `GET /auth/device-state/keys` JSON payload against
+/// `verified_chain` and `verified_head_state`, unwrapping all user key epochs
+/// `1..=head_epoch` using `device_encapsulation_secret_key` (ML-KEM-1024).
+///
+/// # Errors
+/// Returns [`SyncError`] on head/commitment mismatch, ML-KEM unwrap failure,
+/// keyring tampering, incomplete epochs, or fingerprint mismatch.
+pub fn open_user_device_keys_response<C: BulkCryptoPort + ?Sized>(
+    resp: &Value,
+    crypto: &C,
+    verified_chain: &UserDeviceChain,
+    verified_head_state: &UserDeviceState,
+    device_encapsulation_secret_key: &[u8],
+) -> Result<RecoveredUserKeyEpochs, SyncError> {
+    let head_epoch = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
     let head = resp
         .get("head")
         .and_then(Value::as_object)

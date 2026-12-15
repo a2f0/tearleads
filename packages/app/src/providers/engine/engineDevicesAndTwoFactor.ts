@@ -26,6 +26,7 @@ import {
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
+  runEngineRemoteOrgWorkflow,
 } from "./engineRemoteWorkflow";
 
 export {
@@ -169,12 +170,38 @@ export function updateEngineDeviceDescriptor(
   );
 }
 
-export function removeEngineDevice(
+export async function flushEnginePersonalOrgRotation(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options?: { readonly organizationId?: string | null | undefined },
+): Promise<boolean> {
+  const userId = tearleads.session.userId;
+  const organizationId =
+    options?.organizationId ?? tearleads.session.snapshot.defaultOrganizationId;
+  const rootPub = resolveRootPublicKeys(tearleads.identity);
+  if (!userId || !organizationId || !rootPub) {
+    return false;
+  }
+  const actor: EngineRemoteDeviceActorInput = resolveMutationActor(
+    tearleads.identity,
+  ) ?? { kind: "enrolledDevice" };
+  const data = await runEngineRemoteOrgWorkflow(client, {
+    actor,
+    operation: "flushPersonalOrgRotation",
+    organizationId,
+    rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
+    rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
+    userId,
+  });
+  return readNonEmptyString(readRecordField(data, "status")) === "rotated";
+}
+
+export async function removeEngineDevice(
   client: EngineClient,
   tearleads: Tearleads,
   deviceId: string,
 ): Promise<RemoveDeviceOutcome> {
-  return runDeviceMutation(
+  const outcome = await runDeviceMutation(
     client,
     tearleads,
     (creds) => ({
@@ -191,6 +218,12 @@ export function removeEngineDevice(
       return { status: "removed" as const, thisInstall };
     },
   );
+  if (outcome.status === "removed" && !outcome.thisInstall) {
+    await flushEnginePersonalOrgRotation(client, tearleads).catch(
+      () => undefined,
+    );
+  }
+  return outcome;
 }
 
 function mapTwoFactorWorkflowError(error: unknown): never {

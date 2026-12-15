@@ -125,6 +125,12 @@ pub(crate) fn parse_extended_org_workflow_spec(
         "rewrapPrincipalMemberEnvelopes" => {
             crate::commands_remote_org_rewrap::parse_rewrap_envelopes_spec(params)
         }
+        "verifyRosterRecipient" => {
+            crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
+        }
+        "flushPersonalOrgRotation" => {
+            crate::commands_remote_org_admission::parse_flush_personal_org_rotation_spec(params)
+        }
         other => Err((
             "invalid_params",
             format!("unknown remoteOrgWorkflow operation '{other}'"),
@@ -227,12 +233,9 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     })
 }
 
-#[inline(never)]
-fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let signers_arr = params
-        .get("signers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
+pub(crate) fn parse_policy_signers_array(
+    signers_arr: &[Value],
+) -> Result<Vec<PrincipalPolicySignerKey>, (&'static str, String)> {
     let mut signers = Vec::with_capacity(signers_arr.len());
     for item in signers_arr {
         let pk_field = if item.get("signingPublicKeyBase64").is_some() {
@@ -259,6 +262,16 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
             signing_public_key,
         });
     }
+    Ok(signers)
+}
+
+#[inline(never)]
+fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let signers_arr = params
+        .get("signers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
+    let signers = parse_policy_signers_array(signers_arr)?;
     let expected_references = match params.get("expectedReferences") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(arr)) => arr

@@ -10,6 +10,7 @@ use tearleads_engine::auth::two_factor::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 
 use crate::commands_remote_auth_devices::{
@@ -25,6 +26,7 @@ pub(crate) struct AuthExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) storage: &'a mut HostStoragePort<'s, H>,
     pub(crate) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
     pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
     pub(crate) now_iso: &'a str,
 }
 
@@ -33,6 +35,7 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     auth_scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
     now_iso: &str,
@@ -41,6 +44,7 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         storage,
         client,
         rng,
+        executor,
         now_iso,
     };
     match spec {

@@ -58,7 +58,15 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
-            execute_auth_workflow(tx, &mut sync_client, rng, scratch, s, input.now_iso)
+            execute_auth_workflow(
+                tx,
+                &mut sync_client,
+                rng,
+                executor,
+                scratch,
+                s,
+                input.now_iso,
+            )
         }
         RemoteTapeSpec::OrgWorkflow(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
