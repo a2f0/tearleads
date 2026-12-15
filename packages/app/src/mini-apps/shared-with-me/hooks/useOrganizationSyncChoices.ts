@@ -6,6 +6,13 @@ import type {
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
+  getCachedEngineUserOrganizations,
+  refreshEngineUserOrganizations,
+  setEngineOrganizationLeaveRequested,
+  setEngineOrgSyncPause,
+  subscribeEngineUserOrganizations,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   type Dispatch,
   useCallback,
   useEffect,
@@ -13,13 +20,6 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  getCachedEngineUserOrganizations,
-  refreshEngineUserOrganizations,
-  setEngineOrganizationLeaveRequested,
-  setEngineOrgSyncPause,
-  subscribeEngineUserOrganizations,
-} from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {

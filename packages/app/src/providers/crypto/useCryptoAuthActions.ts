@@ -1,8 +1,8 @@
 import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
+import { loginViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import type { EngineHostContextValue } from "../engine/EngineProvider";
-import { loginViaEngine } from "../engine/engineAuthActions";
-import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
+import { resolveReadyEngineClientForIdentity } from "../engine/resolveReadyEngineClientForIdentity";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
 /**

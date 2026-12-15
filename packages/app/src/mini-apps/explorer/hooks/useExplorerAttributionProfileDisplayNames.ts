@@ -2,9 +2,11 @@ import type {
   EngineClient,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
+import {
+  listEngineAllDocuments,
+  projectEngineDirectoryAndGroups,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useRef, useState } from "react";
-import { listEngineAllDocuments } from "../../../providers/engine/engineDocumentQueries";
-import { projectEngineDirectoryAndGroups } from "../../../providers/engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";

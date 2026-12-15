@@ -3,6 +3,10 @@ import type {
   RootRequestOutcome,
   Tearleads,
 } from "@tearleads/client-sdk";
+import {
+  EngineRemoteWorkflowError,
+  runEngineRemoteRootAdmin,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineRemoteRootAdminInput } from "@tearleads/core/engine-wasm";
 import {
   OrganizationDataUsageResponseSchema,
@@ -24,10 +28,6 @@ import {
   RootRevenuecatEventsReportResponseSchema,
 } from "@tearleads/validators/response";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import {
-  EngineRemoteWorkflowError,
-  runEngineRemoteRootAdmin,
-} from "./engineRemoteWorkflow";
 
 const NOT_AVAILABLE: RootRequestOutcome<never> = {
   message: "The current session is not a platform operator.",

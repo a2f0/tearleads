@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "@tearleads/client-sdk";
 import {
+  type EngineLiveSyncTarget,
+  INITIAL_ENGINE_LIVE_SYNC_STATE,
+  transitionEngineLiveSyncState,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
@@ -8,11 +13,6 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
-import {
-  type EngineLiveSyncTarget,
-  INITIAL_ENGINE_LIVE_SYNC_STATE,
-  transitionEngineLiveSyncState,
-} from "./engineLiveSyncMachine";
 import {
   resolveCanonicalApiOrigin,
   type UseEngineLiveSyncInput,

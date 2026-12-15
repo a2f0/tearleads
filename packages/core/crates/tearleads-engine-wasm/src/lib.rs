@@ -57,6 +57,7 @@ mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_rewrap;
 mod commands_remote_recover_attachments;
+mod commands_remote_reset;
 mod commands_remote_root;
 mod commands_remote_tape_step;
 mod commands_remote_verify_history;
@@ -178,6 +179,8 @@ mod tests_remote_pairing_recovery;
 mod tests_remote_purge;
 #[cfg(test)]
 mod tests_remote_purge_fixtures;
+#[cfg(test)]
+mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
 #[cfg(test)]

@@ -268,6 +268,11 @@ function dispatchProjectionAndRemoteCommand(
         kind: "orgDeviceDataUsage",
         usage: engine.measureOrgDeviceDataUsage(request.organizationId),
       };
+    case "clearRemoteSyncState":
+      return {
+        kind: "remoteSyncStateCleared",
+        result: engine.clearRemoteSyncState(request.params),
+      };
   }
 }
 

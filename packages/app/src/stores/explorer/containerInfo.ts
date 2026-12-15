@@ -15,16 +15,18 @@ type ContainerInfoSecurityDetails = NonNullable<
 type ContainerInfoPathEntry = ContainerInfoSecurityDetails["path"][number];
 type ContainerInfoSyncCursor = ContainerInfoRemote["syncCursors"][number];
 
+import {
+  hydrateEngineCustomGroupNames,
+  projectEngineDirectoryAndGroups,
+  runEngineSyncQueryContainerProjections,
+  syncEngineOrgReadModelOnce,
+} from "@tearleads/client-sdk/engine-workflows";
 import type {
   ContainerAccessLevel,
   ContainerGrantSubjectType,
 } from "@tearleads/crypto";
 import { ContainerWriterProjectionResponseSchema } from "@tearleads/validators/response";
 import { useCallback, useMemo } from "react";
-import { runEngineSyncQueryContainerProjections } from "../../providers/engine/engineContainerRemoteWorkflow";
-import { hydrateEngineCustomGroupNames } from "../../providers/engine/engineGroupNameHydration";
-import { syncEngineOrgReadModelOnce } from "../../providers/engine/engineOrgQueries";
-import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {

@@ -7,16 +7,16 @@ import {
   type EngineClient,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
-import { runEngineRemoteContainerMutation } from "../../providers/engine/engineContainerRemoteWorkflow";
-import { openEngineDocumentHistoryFromSnapshot } from "../../providers/engine/engineDocumentHistory";
-import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
 import {
   EngineRemoteWorkflowError,
+  ensureAuthenticatedEngineSyncSession,
   isPlainRecord,
+  loadEngineDocumentSummary,
+  openEngineDocumentHistoryFromSnapshot,
   readRecordField,
-} from "../../providers/engine/engineRemoteWorkflow";
+  runEngineRemoteContainerMutation,
+} from "@tearleads/client-sdk/engine-workflows";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
+import { finishEngineDevicePairing } from "@tearleads/client-sdk/engine-workflows";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -20,7 +21,6 @@ import {
   useIdentity,
 } from "../identity/IdentityProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
-import { finishEngineDevicePairing } from "./enginePairingAndDevices";
 
 afterEach(cleanup);
 

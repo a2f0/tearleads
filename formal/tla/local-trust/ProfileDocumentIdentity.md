@@ -47,14 +47,14 @@ The editors resolve and admit existing targets through
 with request-tagged completion in
 [`profileDocumentRequestMachine.ts`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts).
 Engine candidate lookups run through
-[`listEngineAllDocuments`](../../../packages/app/src/providers/engine/engineDocumentQueries.ts).
+[`listEngineAllDocuments`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
 The legacy SDK birth transaction is
 [`createDocumentWithHistoryCheckpoint.ts`](../../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts).
 
 | Model action or predicate | Production seam |
 | --- | --- |
 | `FinishPreferredRead`, `ResolvedIdentity` | [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) choosing a known pointer or persisted engine document identity before [`deriveStableDocumentId`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
-| `BeginLookup`, `FinishLookup` | container-scoped engine document lookups via [`listEngineAllDocuments`](../../../packages/app/src/providers/engine/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts), checking `stillCurrent` after awaits |
+| `BeginLookup`, `FinishLookup` | container-scoped engine document lookups via [`listEngineAllDocuments`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts), checking `stillCurrent` after awaits |
 | `OpenExisting`, `FinishOpen` | [`ensureEngineRosterProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) and [`ensureEngineOrganizationProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) reopening through `getOrCreateEngineDocumentStore` and `ensureInitialized`, without applying creation seeds to an existing row |
 | `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
 | `AttemptBirth` | [`createStoredDocumentWithHistoryCheckpoint`](../../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts) and [`classifyExistingBirth`](../../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts) refusing a remote-alias birth under [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts); concurrent same-local winner restoration is outside this bound |

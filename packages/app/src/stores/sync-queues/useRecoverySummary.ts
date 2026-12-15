@@ -5,8 +5,8 @@ import type {
   EngineSliceView,
   RecoverySummary,
 } from "@tearleads/client-sdk";
+import { loadEngineRecoverySummary } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { loadEngineRecoverySummary } from "../../providers/engine/engineDocumentQueries";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type EngineRecoveryScope,

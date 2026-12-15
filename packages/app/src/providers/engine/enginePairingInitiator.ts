@@ -5,15 +5,15 @@ import type {
   RootPublicIdentity,
   Tearleads,
 } from "@tearleads/client-sdk";
-import type { AppHostConfig } from "../../host/AppHostConfig";
-import { ensureUnauthenticatedEngineSyncActive } from "./engineAuthSessionHelpers";
-import { finishEngineDevicePairing } from "./enginePairingAndDevices";
 import {
+  ensureUnauthenticatedEngineSyncActive,
+  finishEngineDevicePairing,
   generateEngineClaimToken,
   isPlainRecord,
   readRecordField,
   runEngineRemoteAuthWorkflow,
-} from "./engineRemoteWorkflow";
+} from "@tearleads/client-sdk/engine-workflows";
+import type { AppHostConfig } from "../../host/AppHostConfig";
 
 const EPHEMERAL_PAIRING_KEY = "0".repeat(64);
 

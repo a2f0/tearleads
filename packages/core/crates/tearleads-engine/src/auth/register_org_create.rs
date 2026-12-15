@@ -24,7 +24,9 @@ use super::register_types::{
 };
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::{
-    CreateOrganizationOutcome, CreateOrganizationSubmitRequest, submit_organization_creation,
+    CreateOrganizationOutcome, CreateOrganizationSubmitRequest,
+    OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
+    submit_organization_creation,
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::{SyncError, hex_lower};
@@ -40,6 +42,8 @@ pub struct ProvisionOrganizationInput<'a> {
     pub roster_profile_nickname: Option<&'a str>,
     /// Optional additional app-owned system containers provisioned atomically.
     pub system_containers: &'a [ProvisionedSystemContainerSpec],
+    /// Purged personal organization being replaced, if any.
+    pub replaces_organization_id: Option<&'a str>,
     /// Canonical ISO-8601 `signedAt` / local persistence timestamp.
     pub now_iso: &'a str,
 }
@@ -61,6 +65,8 @@ pub struct ProvisionedOrganization {
     pub roster_profile_container_id: String,
     /// Committed `rootBundleDigest`.
     pub root_bundle_digest: String,
+    /// `true` iff another device's signed replacement genesis won.
+    pub adopted_replacement: bool,
     /// Full validated wire response JSON.
     pub raw: Value,
     /// Locally authored container/document writer projections and KEKs to prime
@@ -181,6 +187,35 @@ where
         &bundle.roster_profile_doc,
         &bundle.custom_containers,
     );
+    if let Some(replaced_org_id) = input.replaces_organization_id {
+        let unsigned = OrganizationReplacementAuthorization {
+            replaces_organization_id: replaced_org_id.to_owned(),
+            organization_id: organization_id.clone(),
+            root_container_id: root_container_id.clone(),
+            user_id: input.user_id.to_owned(),
+            organization_state_hash: bundle.org_policy.state_hash.clone(),
+            admin_group_id: bundle.admin_policy.principal_id.clone(),
+            admin_group_state_hash: bundle.admin_policy.state_hash.clone(),
+            member_group_id: bundle.member_policy.principal_id.clone(),
+            member_group_state_hash: bundle.member_policy.state_hash.clone(),
+            root_manifest_hash: bundle.root_container.manifest_hash.clone(),
+            root_metadata_document_id: bundle.root_meta_doc.document_id.clone(),
+            signer_device_id: signer_device_id.clone(),
+            signer_key_fingerprint: signer_key_fp.clone(),
+            signature: String::new(),
+        };
+        let signed_auth = sign_organization_replacement_authorization(
+            rng,
+            &unsigned,
+            &device_keys.signing_public_key,
+            &device_keys.signing_secret_key,
+        )?;
+        let _ = req_map.insert(
+            "replacesOrganizationId".to_owned(),
+            Value::String(replaced_org_id.to_owned()),
+        );
+        let _ = req_map.insert("replacementAuthorization".to_owned(), signed_auth.to_json());
+    }
     let request_body = Value::Object(req_map);
 
     let outcome = submit_organization_creation(
@@ -192,15 +227,20 @@ where
             root_container_id: root_container_id.clone(),
             request_body,
             creation_intent: None,
-            replaces_organization_id: None,
+            replaces_organization_id: input.replaces_organization_id.map(str::to_owned),
             native_subscription_restore: false,
-            replacement_signer_public_key: None,
+            replacement_signer_public_key: input
+                .replaces_organization_id
+                .map(|_| device_keys.signing_public_key.clone()),
             now_iso: input.now_iso.to_owned(),
         },
     )?;
 
-    let response = match outcome {
-        CreateOrganizationOutcome::Created { response, .. } => response,
+    let (response, adopted_replacement) = match outcome {
+        CreateOrganizationOutcome::Created {
+            response,
+            adopted_replacement,
+        } => (response, adopted_replacement),
         CreateOrganizationOutcome::StaleUserKeyEpoch => {
             return Err(SyncError::HttpStatus {
                 status: 409,
@@ -222,6 +262,21 @@ where
             });
         }
     };
+
+    if adopted_replacement {
+        return Ok(ProvisionedOrganization {
+            organization_id: response.organization_id,
+            user_id: response.user_id,
+            root_container_id: response.root_container_id,
+            root_metadata_document_id: response.root_metadata_document_id,
+            organization_metadata_container_id: response.organization_metadata_container_id,
+            roster_profile_container_id: String::new(),
+            root_bundle_digest: response.root_bundle_digest,
+            adopted_replacement: true,
+            raw: response.raw,
+            primed: PrimedBootstrapProjections::default(),
+        });
+    }
 
     let mut committed_set = BTreeSet::new();
     for field in [
@@ -285,6 +340,7 @@ where
         organization_metadata_container_id: response.organization_metadata_container_id,
         roster_profile_container_id: bundle.roster_container_id,
         root_bundle_digest: response.root_bundle_digest,
+        adopted_replacement: false,
         raw: response.raw,
         primed,
     })

@@ -39,6 +39,10 @@ test("the published manifest is consumable outside the workspace", () => {
   });
   expect(manifest.exports).toEqual({
     ".": { types: "./index.d.ts", default: "./index.js" },
+    "./engine-workflows": {
+      types: "./engine-workflows/index.d.ts",
+      default: "./engine-workflows/index.js",
+    },
     "./sqlite": { types: "./sqlite/index.d.ts", default: "./sqlite/index.js" },
     "./sqlite/engine-worker.js": "./sqlite/engine-worker.js",
     "./sqlite/sqlite3.wasm": "./sqlite/sqlite3.wasm",

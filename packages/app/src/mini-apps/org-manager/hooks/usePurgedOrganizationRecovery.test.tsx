@@ -3,6 +3,7 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   type SessionRecoverOrganizationResult,
 } from "@tearleads/client-sdk";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -17,7 +18,6 @@ import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
@@ -82,8 +82,15 @@ function stubReplacementEngineBilling(
     spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
       mockEngine.client,
     ),
-    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+    spyOn(engineWorkflows, "loadEngineBilling").mockImplementation(
       (_client, organizationId) => loadBillingForOrganization(organizationId),
+    ),
+    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
+    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue(
+      null,
+    ),
+    spyOn(engineWorkflows, "loadEngineStripeCheckoutOptions").mockResolvedValue(
+      { options: [] },
     ),
   );
 }
@@ -144,16 +151,18 @@ test("bills the durable replacement and resumes purge recovery after payment", a
     replacedOrganizationId: SOURCE_ORGANIZATION_ID,
     reset: { clearedOrganizationId: SOURCE_ORGANIZATION_ID } as never,
   };
-  const recoverPurgedOrganization = mock(async (_organizationId: string) => {
-    if (replacementStatus === "local") {
-      throw new PurgedOrganizationRecoveryBillingRequiredError(
-        REPLACEMENT_ORGANIZATION_ID,
-        "local",
-        REPLACEMENT_CONTAINER_ID,
-      );
-    }
-    return recovered;
-  });
+  const recoverPurgedOrganization = mock(
+    async (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) => {
+      if (replacementStatus === "local") {
+        throw new PurgedOrganizationRecoveryBillingRequiredError(
+          REPLACEMENT_ORGANIZATION_ID,
+          "local",
+          REPLACEMENT_CONTAINER_ID,
+        );
+      }
+      return recovered;
+    },
+  );
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing(replacementStatus, organizationId)),
   );
@@ -164,6 +173,10 @@ test("bills the durable replacement and resumes purge recovery after payment", a
     return { syncEntitlementActive: true };
   });
   spies.push(
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession,
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
@@ -176,7 +189,7 @@ test("bills the durable replacement and resumes purge recovery after payment", a
         loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
         startTrial: () => Promise.resolve(null),
       },
-      session: { recoverPurgedOrganization },
+      session: {},
     } as never),
   );
 
@@ -200,10 +213,10 @@ test("bills the durable replacement and resumes purge recovery after payment", a
   await waitFor(() =>
     expect(recoverPurgedOrganization).toHaveBeenCalledTimes(2),
   );
-  expect(recoverPurgedOrganization.mock.calls[0]?.[0]).toBe(
+  expect(recoverPurgedOrganization.mock.calls[0]?.[0].organizationId).toBe(
     SOURCE_ORGANIZATION_ID,
   );
-  expect(recoverPurgedOrganization.mock.calls[1]?.[0]).toBe(
+  expect(recoverPurgedOrganization.mock.calls[1]?.[0].organizationId).toBe(
     SOURCE_ORGANIZATION_ID,
   );
   expect(purchaseSync.mock.calls[0]?.[0].organizationId).toBe(
@@ -245,7 +258,14 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
         })
       : Promise.resolve(true);
   });
+  stubReplacementEngineBilling(() =>
+    Promise.resolve(replacementBillingState.billing as never),
+  );
   spies.push(
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(recoverPurgedOrganization),
     spyOn(BillingProvider, "useOrganizationBilling").mockImplementation(() =>
       liveOrganizationId === SOURCE_ORGANIZATION_ID
         ? sourceBillingState
@@ -266,7 +286,7 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
         loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
         startTrial: () => Promise.resolve(null),
       },
-      session: { recoverPurgedOrganization },
+      session: {},
     } as never),
   );
   const captured: unknown[] = [];
@@ -324,20 +344,25 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
 
 test("reopens the same durable replacement after the panel remounts", async () => {
   stubSourceBilling();
-  const recoverPurgedOrganization = mock((_organizationId: string) =>
-    Promise.reject(
-      new PurgedOrganizationRecoveryBillingRequiredError(
-        REPLACEMENT_ORGANIZATION_ID,
-        "local",
-        REPLACEMENT_CONTAINER_ID,
+  const recoverPurgedOrganization = mock(
+    (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) =>
+      Promise.reject(
+        new PurgedOrganizationRecoveryBillingRequiredError(
+          REPLACEMENT_ORGANIZATION_ID,
+          "local",
+          REPLACEMENT_CONTAINER_ID,
+        ),
       ),
-    ),
   );
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing("local", organizationId)),
   );
   stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession: () => Promise.resolve(true),
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
@@ -350,7 +375,7 @@ test("reopens the same durable replacement after the panel remounts", async () =
         loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
         startTrial: () => Promise.resolve(null),
       },
-      session: { recoverPurgedOrganization },
+      session: {},
     } as never),
   );
   const wrapper = wrapperWithPurchases(() => new Promise(() => undefined));
@@ -380,7 +405,7 @@ test("reopens the same durable replacement after the panel remounts", async () =
   expect(recoverPurgedOrganization).toHaveBeenCalledTimes(2);
   expect(
     recoverPurgedOrganization.mock.calls.every(
-      ([organizationId]) => organizationId === SOURCE_ORGANIZATION_ID,
+      ([arg]) => arg.organizationId === SOURCE_ORGANIZATION_ID,
     ),
   ).toBe(true);
 });
@@ -389,7 +414,7 @@ test("an identity change cannot publish the previous identity's replacement", as
   stubSourceBilling();
   const rejectAttempts: Array<(error: Error) => void> = [];
   const recoverPurgedOrganization = mock(
-    (_organizationId: string) =>
+    (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) =>
       new Promise<SessionRecoverOrganizationResult | null>((_resolve, reject) =>
         rejectAttempts.push(reject),
       ),
@@ -399,6 +424,10 @@ test("an identity change cannot publish the previous identity's replacement", as
   );
   stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession: () => Promise.resolve(true),
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
@@ -411,7 +440,7 @@ test("an identity change cannot publish the previous identity's replacement", as
         loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
         startTrial: () => Promise.resolve(null),
       },
-      session: { recoverPurgedOrganization },
+      session: {},
     } as never),
   );
   const wrapper = wrapperWithPurchases(() => new Promise(() => undefined));

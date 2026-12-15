@@ -1,0 +1,290 @@
+import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
+import type { DocumentStore, DocumentsRuntime } from "../../client";
+import type { StoredDocumentKind } from "../../data/documents";
+import type { EngineClient } from "../../engine";
+import {
+  registerEngineDocumentWriteProbe,
+  unregisterEngineDocumentWriteProbe,
+} from "../engineDocumentWritesRegistry";
+import {
+  createDocumentStoreLifecycle,
+  createInitialStoreState,
+  type EngineDocumentStoreOptions,
+  type EngineDocumentStoreState,
+} from "./engineDocumentStoreLifecycle";
+import {
+  applyJoiningOpenOptions,
+  createEngineDocumentStoreMethods,
+} from "./engineDocumentStoreMutations";
+import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
+
+export type { EngineDocumentStoreOptions };
+
+const ENGINE_DOCUMENT_STORE_CLIENT = Symbol("engineDocumentStoreClient");
+
+export interface EngineDocumentStore extends DocumentStore {
+  readonly [ENGINE_DOCUMENT_STORE_CLIENT]: EngineClient;
+  /** Updates open options when a subsequent caller joins before creation. */
+  joinOpen: (options: EngineDocumentStoreOptions) => void;
+  /**
+   * Retains an interactive Rust editing session for `localId`. Opens the
+   * session on mount and dispatches `closeDocumentSession` once the final
+   * mounted holder releases.
+   */
+  retainSession: () => () => void;
+}
+
+export function isEngineDocumentStore(
+  store: DocumentStore,
+): store is EngineDocumentStore {
+  return Reflect.get(store, ENGINE_DOCUMENT_STORE_CLIENT) !== undefined;
+}
+
+const storesByClient = new WeakMap<
+  EngineClient,
+  Map<string, EngineDocumentStore>
+>();
+
+function applyOptimisticFieldsToState(
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+  kind: Exclude<StoredDocumentKind, "note">,
+  patch: Record<string, string | null>,
+): number | null {
+  if (
+    !state.snapshot.ready ||
+    !state.snapshot.canWrite ||
+    state.snapshot.documentKind !== kind
+  ) {
+    return null;
+  }
+  const seq = ++state.fieldWriteSeq;
+  const nextFields: Record<string, string> = {
+    ...(state.optimisticStructuredFields ?? state.snapshot.structuredFields),
+  };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete nextFields[key];
+    else nextFields[key] = value;
+  }
+  state.optimisticStructuredFields = nextFields;
+  state.snapshot = { ...state.snapshot, structuredFields: nextFields };
+  lifecycle.emit();
+  return seq;
+}
+
+function createApplyEditFn(
+  client: EngineClient,
+  localId: string,
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+): EngineDocumentOpsContext["applyEdit"] {
+  return async (edit: EngineDocumentSessionEdit, editOptions) => {
+    if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return false;
+    const ready = await lifecycle.ensureInitialized();
+    if (!ready || !state.snapshot.canWrite) return false;
+    if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return false;
+    const response = await client.dispatch({
+      method: "applyDocumentSessionEdit",
+      params: {
+        ...(editOptions?.commitMode
+          ? { commitMode: editOptions.commitMode }
+          : {}),
+        edit,
+        localId,
+        ...(state.runtime.auth.userId
+          ? { userId: state.runtime.auth.userId }
+          : {}),
+      },
+    });
+    if (response.kind !== "documentSessionSnapshot") return false;
+    editOptions?.onBeforeApplySnapshot?.();
+    lifecycle.applySessionSnapshot(response.snapshot);
+    return true;
+  };
+}
+
+function createOpsContext(
+  client: EngineClient,
+  localId: string,
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+): EngineDocumentOpsContext {
+  return {
+    applyEdit: createApplyEditFn(client, localId, state, lifecycle),
+    applySessionSnapshot: lifecycle.applySessionSnapshot,
+    beginOptimisticFields: (kind, patch) =>
+      applyOptimisticFieldsToState(state, lifecycle, kind, patch),
+    beginOptimisticText(value) {
+      if (!state.snapshot.ready || !state.snapshot.canWrite) return null;
+      const seq = ++state.textWriteSeq;
+      state.optimisticText = value;
+      state.snapshot = { ...state.snapshot, text: value };
+      lifecycle.emit();
+      return seq;
+    },
+    clearOptimisticFields(seq) {
+      if (state.fieldWriteSeq === seq) {
+        state.optimisticStructuredFields = null;
+      }
+    },
+    clearOptimisticText(seq) {
+      if (state.textWriteSeq === seq) {
+        state.optimisticText = null;
+      }
+    },
+    client,
+    ensureInitialized: lifecycle.ensureInitialized,
+    getContainerId: () => state.config.containerId,
+    getDocumentId: () => state.config.documentId,
+    getSnapshot: () => state.snapshot,
+    getStatusBySlot: () => state.statusBySlot,
+    getStorageKeysBySlot: () => state.storageKeysBySlot,
+    getUserId: () => state.runtime.auth.userId,
+    isDeferredBirth: () => state.config.deferInitialUpdate,
+    isLatestOptimisticText: (seq) => state.textWriteSeq === seq,
+    localId,
+    runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
+    setAttachmentMeta(nextKeys, nextStatuses) {
+      state.storageKeysBySlot = nextKeys;
+      state.statusBySlot = nextStatuses;
+      state.snapshot = {
+        ...state.snapshot,
+        attachmentStatusBySlotId: { ...nextStatuses },
+        attachmentStorageKeyBySlotId: { ...nextKeys },
+      };
+      lifecycle.emit();
+    },
+    setContainerId(nextId) {
+      state.config.containerId = nextId;
+    },
+  };
+}
+
+function updateEngineDocumentStoreRuntime(
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+  nextRuntime: DocumentsRuntime,
+): void {
+  const wasReady = state.runtime.infra.dbStatus === "ready";
+  const prevContainerId = state.config.containerId;
+  const prevOrgId = state.runtime.auth.organizationId;
+  const prevUserId = state.runtime.auth.userId;
+  state.runtime = nextRuntime;
+  if (state.config.containerId === null && nextRuntime.state.containerId) {
+    state.config.containerId = nextRuntime.state.containerId;
+  }
+  if (state.snapshot.currentAuthorId !== nextRuntime.auth.userId) {
+    state.snapshot = {
+      ...state.snapshot,
+      currentAuthorId: nextRuntime.auth.userId,
+    };
+    lifecycle.emit();
+  }
+  if (
+    state.retainCount > 0 &&
+    state.sessionState.status === "idle" &&
+    nextRuntime.infra.dbStatus === "ready" &&
+    (!wasReady ||
+      state.config.containerId !== prevContainerId ||
+      nextRuntime.auth.organizationId !== prevOrgId ||
+      nextRuntime.auth.userId !== prevUserId)
+  ) {
+    void lifecycle.ensureInitialized();
+  }
+}
+
+/**
+ * Returns the scoped ref-counted `EngineDocumentStore` for `(client, localId)`,
+ * routing all 13 `useDocument()` mutations and interactive session lifecycle
+ * through `client`. Performs no side-effecting runtime mutations on lookup;
+ * callers sync runtime and joining options in an effect or imperative call.
+ */
+export function getOrCreateEngineDocumentStore(
+  client: EngineClient,
+  localId: string,
+  initialRuntime: DocumentsRuntime,
+  options: EngineDocumentStoreOptions = {},
+): EngineDocumentStore {
+  let byId = storesByClient.get(client);
+  if (!byId) {
+    byId = new Map();
+    storesByClient.set(client, byId);
+  }
+  const existing = byId.get(localId);
+  if (existing) {
+    return existing;
+  }
+
+  const state = createInitialStoreState(initialRuntime, options);
+  let storeRef: EngineDocumentStore | null = null;
+  const lifecycle = createDocumentStoreLifecycle(client, localId, state, () => {
+    if (storeRef && byId.get(localId) === storeRef) {
+      byId.delete(localId);
+      unregisterEngineDocumentWriteProbe(client, localId, storeRef);
+    }
+  });
+  const opsCtx = createOpsContext(client, localId, state, lifecycle);
+
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
+    state.queuedWriteCount += 1;
+    const run = state.writeChain.then(work, work);
+    state.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.finally(() => {
+      state.queuedWriteCount = Math.max(0, state.queuedWriteCount - 1);
+      lifecycle.scheduleCloseIfUnretainedIdle();
+      lifecycle.releaseSubscriptionsIfUnused();
+    });
+  };
+
+  const store: EngineDocumentStore = {
+    [ENGINE_DOCUMENT_STORE_CLIENT]: client,
+    ...createEngineDocumentStoreMethods({
+      ctx: opsCtx,
+      enqueue,
+      getRuntime: () => state.runtime,
+      isSessionOpen: lifecycle.isSessionOpen,
+      setInitialDocumentKind: (kind) => {
+        state.config.initialDocumentKind = kind;
+      },
+    }),
+    ensureInitialized: lifecycle.ensureInitialized,
+    getSnapshot: () => state.snapshot,
+    hasQueuedWrites: () => state.queuedWriteCount > 0,
+    hasUnsavedLocalEdits: () => state.unsavedLocalEdits,
+    joinOpen(next) {
+      if (state.sessionState.status === "idle") {
+        applyJoiningOpenOptions(state.config, next);
+      }
+    },
+    retainSession() {
+      state.retainCount += 1;
+      lifecycle.ensureSubscriptions();
+      void lifecycle.ensureInitialized();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        state.retainCount = Math.max(0, state.retainCount - 1);
+        lifecycle.requestCloseIfUnretained();
+      };
+    },
+    subscribe(listener) {
+      state.listeners.add(listener);
+      lifecycle.ensureSubscriptions();
+      return () => {
+        state.listeners.delete(listener);
+        lifecycle.releaseSubscriptionsIfUnused();
+      };
+    },
+    updateRuntime: (nextRuntime) =>
+      updateEngineDocumentStoreRuntime(state, lifecycle, nextRuntime),
+  };
+
+  storeRef = store;
+  byId.set(localId, store);
+  registerEngineDocumentWriteProbe(client, localId, store);
+  return store;
+}

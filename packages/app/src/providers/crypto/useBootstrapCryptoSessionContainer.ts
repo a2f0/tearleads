@@ -1,11 +1,11 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { bootstrapEngineLocalRootContainer } from "@tearleads/client-sdk/engine-workflows";
 import {
   classifyDatabaseFailure,
   retryWhileDatabaseBusy,
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
 import type { useDatabase } from "../db/DatabaseProvider";
-import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type RootBootstrap,

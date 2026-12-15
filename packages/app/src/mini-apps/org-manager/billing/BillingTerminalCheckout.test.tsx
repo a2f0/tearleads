@@ -1,10 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -45,8 +48,25 @@ function stubTerminalBilling(status: "deleting" | "purged") {
   const loadStripeCheckoutOptions = mock(() =>
     Promise.resolve({ options: [] }),
   );
+  const mockEngine = createMockEngineClient();
   spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
+    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue({
+      managementUrl: null,
+    }),
+    spyOn(
+      engineWorkflows,
+      "loadEngineStripeCheckoutOptions",
+    ).mockImplementation(loadStripeCheckoutOptions),
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(() => new Promise(() => undefined)),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+      network: { online: true },
       organizations: {
         cancelStripeSubscription: () => Promise.resolve({ cancelAt: null }),
         claimNativeSubscription: () => Promise.resolve(null),
@@ -57,9 +77,7 @@ function stubTerminalBilling(status: "deleting" | "purged") {
           }),
         loadStripeCheckoutOptions,
       },
-      session: {
-        recoverPurgedOrganization: () => new Promise(() => undefined),
-      },
+      session: {},
     } as never),
   );
   return loadStripeCheckoutOptions;

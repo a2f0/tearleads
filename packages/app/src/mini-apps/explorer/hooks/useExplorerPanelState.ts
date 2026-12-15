@@ -2,9 +2,9 @@ import type {
   ContainerDocumentQueries,
   DocumentSummary,
 } from "@tearleads/client-sdk";
+import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   type RuntimeSnapshot,

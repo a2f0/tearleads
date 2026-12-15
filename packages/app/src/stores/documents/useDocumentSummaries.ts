@@ -4,6 +4,7 @@ import {
   type DomainScope,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import { listEngineAllDocuments } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   type SetStateAction,
@@ -11,7 +12,6 @@ import {
   useEffect,
   useMemo,
 } from "react";
-import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {

@@ -49,6 +49,10 @@ const clientSdkSupportedPackageExports = {
     default: "./dist/index.js",
     types: "./dist/index.d.ts",
   },
+  "./engine-workflows": {
+    default: "./dist/engine-workflows/index.js",
+    types: "./dist/engine-workflows/index.d.ts",
+  },
   "./sqlite": {
     default: "./dist/sqlite/index.js",
     types: "./dist/sqlite/index.d.ts",

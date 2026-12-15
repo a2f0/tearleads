@@ -11,6 +11,12 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import {
+  type EngineDocumentStore,
+  getOrCreateEngineDocumentStore,
+  isEngineDocumentStore,
+  withEngineWorkflowInfraOverlay,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createContext,
   type PropsWithChildren,
   useContext,
@@ -20,7 +26,6 @@ import {
   useState,
 } from "react";
 import { DocumentRelinkedNotice } from "../../components/shared/DocumentRelinkedNotice";
-import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
@@ -36,11 +41,6 @@ import {
   DocumentHistoryViewContext,
   useHistoricalDocumentStore,
 } from "../document-history/historicalDocumentView";
-import {
-  type EngineDocumentStore,
-  getOrCreateEngineDocumentStore,
-  isEngineDocumentStore,
-} from "./engineDocumentStore";
 import {
   applyDocumentSessionEngineSlice,
   useDocumentSessionEngineSlice,

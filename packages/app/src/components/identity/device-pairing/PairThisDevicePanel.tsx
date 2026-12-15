@@ -3,8 +3,8 @@ import type {
   RootPublicIdentity,
   SessionTwoFactorCode,
 } from "@tearleads/client-sdk";
+import { cancelEngineDevicePairing } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { cancelEngineDevicePairing } from "../../../providers/engine/enginePairingAndDevices";
 import {
   exportEnginePairingSessionHandoff,
   type RustPairingHandoffProvider,

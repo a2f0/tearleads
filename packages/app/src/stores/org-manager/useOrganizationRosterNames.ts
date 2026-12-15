@@ -1,7 +1,9 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import {
+  listEngineAllDocuments,
+  projectEngineDirectoryAndGroups,
+} from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
-import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
-import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,

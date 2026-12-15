@@ -19,9 +19,11 @@ import type {
   EngineWasmReadDocumentResult,
 } from "./engineWasmTypes";
 
+export const CONTAINER_TREE_ENGINE_SLICE_ID: "explorer" = "explorer";
+
 export const ENGINE_SLICE_IDS = [
   "runtime",
-  "explorer",
+  CONTAINER_TREE_ENGINE_SLICE_ID,
   "document-session",
   "document-history",
   "calendar",

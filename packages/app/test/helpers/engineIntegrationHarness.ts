@@ -12,6 +12,7 @@ import {
   type EngineWasmSyncStatus,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
 import {
   createEngineWasmHost,
   type EngineWasmRemoteWorkflowKind,
@@ -24,7 +25,6 @@ import {
   APP_HOST_PROFILES,
   type CreateEngineClientOptions,
 } from "../../src/host/AppHostConfig";
-import { readRecordField } from "../../src/providers/engine/engineRemoteWorkflow";
 import {
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,

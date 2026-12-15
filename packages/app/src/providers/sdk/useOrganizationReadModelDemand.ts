@@ -3,10 +3,12 @@ import type {
   EngineClient,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
+import {
+  hydrateEngineCustomGroupNames,
+  projectEngineDirectoryAndGroups,
+  syncEngineOrgReadModelOnce,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useState } from "react";
-import { hydrateEngineCustomGroupNames } from "../engine/engineGroupNameHydration";
-import { syncEngineOrgReadModelOnce } from "../engine/engineOrgQueries";
-import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import type { RuntimeSnapshot } from "./TearleadsProvider";

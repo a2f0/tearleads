@@ -1,15 +1,15 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import type { MutableRefObject } from "react";
-import {
-  buildSyncCredentialsPayload,
-  type LiveSyncSigner,
-} from "./engineLiveSyncCredentials";
 import type {
   EngineLiveSyncEffect,
   EngineLiveSyncEvent,
   EngineLiveSyncState,
-} from "./engineLiveSyncMachine";
-import { enqueueClientWorkflow } from "./engineRemoteWorkflow";
+} from "@tearleads/client-sdk/engine-workflows";
+import {
+  buildSyncCredentialsPayload,
+  enqueueClientWorkflow,
+  type LiveSyncSigner,
+} from "@tearleads/client-sdk/engine-workflows";
+import type { MutableRefObject } from "react";
 
 export interface LiveSyncRunnerRefs {
   readonly activeClientRef: MutableRefObject<EngineClient | null>;

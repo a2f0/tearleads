@@ -94,6 +94,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
         organization_profile_name,
         roster_profile_nickname,
         system_containers,
+        replaces_organization_id,
     } = spec
     else {
         return Err(SyncError::Protocol(
@@ -110,10 +111,13 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             organization_profile_name: organization_profile_name.as_deref(),
             roster_profile_nickname: roster_profile_nickname.as_deref(),
             system_containers,
+            replaces_organization_id: replaces_organization_id.as_deref(),
             now_iso,
         },
     )?;
-    if let Some(exec) = executor {
+    if !provisioned.adopted_replacement
+        && let Some(exec) = executor
+    {
         provisioned.primed.apply_to_executor(exec);
     }
     Ok((
@@ -126,6 +130,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             "organizationMetadataContainerId": provisioned.organization_metadata_container_id,
             "rosterProfileContainerId": provisioned.roster_profile_container_id,
             "rootBundleDigest": provisioned.root_bundle_digest,
+            "adoptedReplacement": provisioned.adopted_replacement,
             "raw": provisioned.raw,
         }),
         vec!["org-manager", "explorer", "system-monitor"],
@@ -251,7 +256,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         }
         OrgWorkflowSpec::CreateOrganization { .. }
         | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
-            exec_org_creation(storage, client, spec, now_iso)
+            exec_org_creation(storage, client, held, executor, spec, now_iso)
         }
         OrgWorkflowSpec::ProvisionOrganization { .. } => {
             exec_provision_org(storage, client, rng, executor, spec, now_iso)
@@ -305,6 +310,8 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
 fn exec_org_creation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &OrgWorkflowSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -363,14 +370,26 @@ fn exec_org_creation<H: EngineHostCallbacks>(
             user_id,
             signer_public_key,
         } => {
+            let resolved_signer_pk = signer_public_key
+                .as_deref()
+                .or_else(|| {
+                    executor
+                        .as_deref()
+                        .map(|exec| exec.author().signer_public_key.as_slice())
+                })
+                .unwrap_or(&[]);
             let resp = finalize_organization_replacement(
                 storage,
                 client,
                 replaces_organization_id,
                 user_id,
-                signer_public_key,
+                resolved_signer_pk,
                 now_iso,
             )?;
+            *held = HeldProjectionCitations::default();
+            if let Some(exec) = executor {
+                exec.clear_prefetched_doc_caches();
+            }
             let mut obj = encode_create_org_response(&resp);
             if let Some(m) = obj.as_object_mut() {
                 m.insert("outcome".to_owned(), Value::String("finalized".to_owned()));

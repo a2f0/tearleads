@@ -1,5 +1,5 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
-import { isEngineDocumentStore } from "../documents/engineDocumentStore";
+import { isEngineDocumentStore } from "@tearleads/client-sdk/engine-workflows";
 import {
   ensureContactDocumentStore,
   hasContactsContainerRuntime,

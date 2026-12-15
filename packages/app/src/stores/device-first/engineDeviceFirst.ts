@@ -9,10 +9,12 @@ import type {
   LocalProjectionView,
   ReconciliationService,
 } from "@tearleads/client-sdk";
-import { runEngineRefreshRootLane } from "../../providers/engine/engineContainerRemoteWorkflow";
-import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
+import {
+  getOrCreateEngineContainerContentsStore,
+  listEngineAllDocuments,
+  runEngineRefreshRootLane,
+} from "@tearleads/client-sdk/engine-workflows";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
-import { getOrCreateEngineContainerContentsStore } from "../explorer/engineContainerContentsStore";
 
 const deviceFirstByClient = new WeakMap<
   EngineClient,

@@ -1,7 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { useOptionalIdentitySigningFingerprint } from "../identity/IdentityProvider";
 import { useOptionalEngineHost } from "./EngineProvider";
-import { resolveReadyEngineClientForIdentity } from "./engineAuthSessionHelpers";
+import { resolveReadyEngineClientForIdentity } from "./resolveReadyEngineClientForIdentity";
 
 /**
  * Resolves the ready `EngineClient` bound to the active identity's signing

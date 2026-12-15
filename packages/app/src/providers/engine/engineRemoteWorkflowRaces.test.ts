@@ -4,6 +4,12 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import {
+  enqueueClientWorkflow,
+  logoutRemoteViaEngine,
+  registerViaEngine,
+  runEngineRemoteAuthWorkflow,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
@@ -14,11 +20,6 @@ import {
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { runConfirmedLogout } from "../../components/shared/useLogoutConfirmation";
-import { logoutRemoteViaEngine, registerViaEngine } from "./engineAuthActions";
-import {
-  enqueueClientWorkflow,
-  runEngineRemoteAuthWorkflow,
-} from "./engineRemoteWorkflow";
 
 test("registerViaEngine refuses locally bound key before network dispatch and aborted workflow IDs stay consumed", async () => {
   const tearleads = await createTestTearleads({ authenticated: false });

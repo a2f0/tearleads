@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
 import { UnreadablePrincipalMutationError } from "@tearleads/client-sdk";
+import {
+  createEngineOrgManagerActions,
+  listEngineLocalOrganizations,
+  listEngineOrgSyncPauses,
+  projectEngineDirectoryAndGroups,
+  readRecordField,
+  setEngineOrgSyncPause,
+  subscribeEngineOrgSyncPauses,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import {
   createTestTearleads,
@@ -7,15 +16,6 @@ import {
   makeOrgReadModelStateFixture,
   openWasmEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { listEngineLocalOrganizations } from "../../providers/engine/engineLocalOrganizations";
-import {
-  listEngineOrgSyncPauses,
-  setEngineOrgSyncPause,
-  subscribeEngineOrgSyncPauses,
-} from "../../providers/engine/engineOrgQueries";
-import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
-import { readRecordField } from "../../providers/engine/engineRemoteWorkflow";
-import { createEngineOrgManagerActions } from "./engineOrgManagerActions";
 
 const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   appliedCursor: "cur-1",

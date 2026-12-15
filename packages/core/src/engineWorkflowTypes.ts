@@ -305,6 +305,32 @@ export interface EngineBlobInfoListResult {
   readonly totalCount: number;
 }
 
+export interface EngineClearRemoteSyncStateReplacementInput {
+  readonly organizationId: string;
+  readonly rootContainerId: string;
+  readonly userId: string;
+  readonly identityTrustDomain?: string;
+}
+
+export interface EngineClearRemoteSyncStateInput {
+  readonly organizationId: string;
+  readonly replacement?: EngineClearRemoteSyncStateReplacementInput;
+  readonly nowIso?: string;
+}
+
+export interface EngineClearRemoteSyncStateResult {
+  readonly clearedContainerCreateIntentCount: number;
+  readonly clearedContainerMoveIntentCount: number;
+  readonly clearedDocumentMoveIntentCount: number;
+  readonly clearedPrincipalPolicyCount: number;
+  readonly clearedSyncCursorCount: number;
+  readonly queuedAttachmentUploadCount: number;
+  readonly queuedContainerCreateCount: number;
+  readonly queuedDocumentUpdateCount: number;
+  readonly resetContainerCount: number;
+  readonly resetDocumentCount: number;
+}
+
 export interface EngineWorkflowMethods {
   beginBackupExport(
     options: EngineBackupStreamBeginExportOptions,
@@ -346,6 +372,9 @@ export interface EngineWorkflowMethods {
   measureOrgDeviceDataUsage(
     organizationId: string,
   ): EngineOrgDeviceDataUsageResult;
+  clearRemoteSyncState(
+    params: EngineClearRemoteSyncStateInput,
+  ): EngineClearRemoteSyncStateResult;
   getPolicyJournalStatus(
     scope: EnginePolicyJournalScope,
     signingPublicKeyBase64: string,

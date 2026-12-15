@@ -25,7 +25,7 @@ import {
 } from "../crypto/localCryptoSessionPersistence";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
-import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
+import { resolveReadyEngineClientForIdentity } from "../engine/resolveReadyEngineClientForIdentity";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";

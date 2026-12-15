@@ -4,13 +4,13 @@ import type {
   OrganizationDirectoryUser,
   Organizations,
 } from "@tearleads/client-sdk";
+import type { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
 import type { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
-import type { createEngineOrgManagerActions } from "./engineOrgManagerActions";
 import {
   ensureEngineOrganizationProfileDocument,
   ensureEngineRosterProfileDocument,

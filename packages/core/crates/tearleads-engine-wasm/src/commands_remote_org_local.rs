@@ -98,11 +98,12 @@ pub(crate) enum OrgWorkflowSpec {
         organization_profile_name: Option<String>,
         roster_profile_nickname: Option<String>,
         system_containers: Vec<ProvisionedSystemContainerSpec>,
+        replaces_organization_id: Option<String>,
     },
     FinalizeOrganizationReplacement {
         replaces_organization_id: String,
         user_id: String,
-        signer_public_key: Vec<u8>,
+        signer_public_key: Option<Vec<u8>>,
     },
     LeaveOrganization {
         organization_id: String,

@@ -45,5 +45,6 @@ export const clientSdkLayers: SubsystemLayers = [
     "Root Console Client",
     "Rust Engine Client",
     "SDK Runtime & Composition Root",
+    "Rust Engine Workflows",
   ],
 ];

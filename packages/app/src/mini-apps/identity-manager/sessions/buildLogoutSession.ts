@@ -1,13 +1,11 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import type { EngineHostContextValue } from "../../../providers/engine/EngineProvider";
 import {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   logoutRemoteViaEngine,
-} from "../../../providers/engine/engineAuthActions";
-import {
   trackSubsequentAuthenticatedSignIn,
-  waitForEngineClientForLogout,
-} from "../../../providers/engine/engineDeviceLogout";
+} from "@tearleads/client-sdk/engine-workflows";
+import type { EngineHostContextValue } from "../../../providers/engine/EngineProvider";
+import { waitForEngineClientForLogout } from "../../../providers/engine/resolveReadyEngineClientForIdentity";
 
 export const DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE =
   "We couldn't confirm this device was removed from your account's Devices list. Check Devices on another signed-in device and remove it if it is still listed.";

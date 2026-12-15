@@ -3,12 +3,12 @@ import type {
   EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import {
   buildAccessibleOrganizationIds,
   useStableOrganizationIds,
 } from "../../stores/sync-queues/useRecoverySummary";
-import { listEngineLocalOrganizations } from "../engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import {
   getScopeOrganizationMembershipIds,

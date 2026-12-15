@@ -242,9 +242,21 @@ class CoLocatedRustEngineWorkerHostImpl
     let engine: EngineWasmHost | null = null;
     let derivedBlobKey: Uint8Array | null = null;
     try {
-      const wasmModule = await this.resolveWasmModule();
-      this.assertNotStale(generation);
-      db = await this.options.backend.open(openOptions);
+      const [wasmResult, dbResult] = await Promise.allSettled([
+        this.resolveWasmModule(),
+        this.options.backend.open(openOptions),
+      ]);
+      if (dbResult.status === "fulfilled") {
+        db = dbResult.value;
+      }
+      if (wasmResult.status === "rejected") {
+        throw wasmResult.reason;
+      }
+      if (dbResult.status === "rejected") {
+        throw dbResult.reason;
+      }
+      const wasmModule = wasmResult.value;
+      const openedDb = dbResult.value;
       this.assertNotStale(generation);
       const resolvedBlobs = await resolveWorkerBlobStore(
         this.options.blobs,
@@ -260,7 +272,7 @@ class CoLocatedRustEngineWorkerHostImpl
       this.assertNotStale(generation);
       engine = this.createWasmEngineHost(
         wasmModule,
-        db,
+        openedDb,
         resolvedBlobs.blobs,
         derivedBlobKey,
         openOptions,
@@ -273,7 +285,7 @@ class CoLocatedRustEngineWorkerHostImpl
         this.workerState,
         {
           blobs: resolvedBlobs.blobs,
-          db,
+          db: openedDb,
           engine,
           openOptions: sanitizedOptions,
           ownedBlobs,

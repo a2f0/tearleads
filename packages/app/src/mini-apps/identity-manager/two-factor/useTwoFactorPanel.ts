@@ -3,6 +3,13 @@ import {
   type TwoFactorAnswer,
   TwoFactorRequestError,
 } from "@tearleads/client-sdk";
+import {
+  beginEngineTwoFactorSetup,
+  disableEngineTwoFactor,
+  enableEngineTwoFactor,
+  getEngineTwoFactorStatus,
+  regenerateEngineTwoFactorRecoveryCodes,
+} from "@tearleads/client-sdk/engine-workflows";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import {
   type Dispatch,
@@ -13,13 +20,6 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  beginEngineTwoFactorSetup,
-  disableEngineTwoFactor,
-  enableEngineTwoFactor,
-  getEngineTwoFactorStatus,
-  regenerateEngineTwoFactorRecoveryCodes,
-} from "../../../providers/engine/engineDevicesAndTwoFactor";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {

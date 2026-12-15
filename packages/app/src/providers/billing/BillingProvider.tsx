@@ -4,6 +4,10 @@ import {
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
 import {
+  loadEngineBilling,
+  startEngineTrial,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createContext,
   type Dispatch,
   type PropsWithChildren,
@@ -18,10 +22,6 @@ import {
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
-import {
-  loadEngineBilling,
-  startEngineTrial,
-} from "../engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLog } from "../logging/LogProvider";

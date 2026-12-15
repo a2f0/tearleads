@@ -1,10 +1,10 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { useCallback } from "react";
 import {
   createEngineIdentityLinkForUser,
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
-} from "../engine/engineIdentityLinks";
+} from "@tearleads/client-sdk/engine-workflows";
+import { useCallback } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";

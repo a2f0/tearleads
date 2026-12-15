@@ -1,7 +1,13 @@
 import {
+  type EngineClient,
   PurgedOrganizationRecoveryBillingRequiredError,
   resolveOrganizationBillingView,
 } from "@tearleads/client-sdk";
+import {
+  loadEngineBilling,
+  recoverEnginePurgedOrganization,
+  startEngineTrial,
+} from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   useCallback,
@@ -11,11 +17,8 @@ import {
   useRef,
 } from "react";
 import { useOrganizationBillingState } from "../../../providers/billing/BillingProvider";
-import {
-  loadEngineBilling,
-  startEngineTrial,
-} from "../../../providers/engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -147,8 +150,10 @@ function attemptCoversScope(
 }
 
 interface RecoveryAttemptInput {
+  readonly apiBaseUrl: string | undefined;
   readonly billingReady: boolean;
   readonly dispatch: RecoveryDispatch;
+  readonly engineClient: EngineClient | null;
   readonly logError: LogError;
   readonly organizationId: string;
   readonly persistenceTarget: RecoveryTarget | null;
@@ -175,11 +180,14 @@ async function resolveRecoveryExecution(
   if (input.persistenceTarget) {
     return { stateScopeKey: input.scopeKey, target: input.persistenceTarget };
   }
-  if (!input.userId) return null;
-  const recovered = await input.tearleads.session.recoverPurgedOrganization(
-    input.organizationId,
-    { organizationProfileName: ORG_MANAGER_LABELS.recoveredOrganizationName },
-  );
+  if (!input.userId || !input.engineClient) return null;
+  const recovered = await recoverEnginePurgedOrganization({
+    apiBaseUrl: input.apiBaseUrl,
+    client: input.engineClient,
+    organizationId: input.organizationId,
+    organizationProfileName: ORG_MANAGER_LABELS.recoveredOrganizationName,
+    tearleads: input.tearleads,
+  });
   if (!recovered) return null;
   const stateScopeKey = recoveryScopeKey(
     input.userId,
@@ -292,9 +300,11 @@ function resolveAutomaticRecoverySignal(input: {
 }
 
 function useRecoveryAttemptInput(params: {
+  readonly apiBaseUrl: string | undefined;
   readonly billingReady: boolean;
   readonly currentState: PurgeRecoveryState;
   readonly dispatch: RecoveryDispatch;
+  readonly engineClient: EngineClient | null;
   readonly logError: RecoveryAttemptInput["logError"];
   readonly organizationId: string;
   readonly persistSession: RecoveryAttemptInput["persistSession"];
@@ -303,9 +313,11 @@ function useRecoveryAttemptInput(params: {
   readonly userId: string | null;
 }): RecoveryAttemptInput {
   const {
+    apiBaseUrl,
     billingReady,
     currentState,
     dispatch,
+    engineClient,
     logError,
     organizationId,
     persistSession,
@@ -318,8 +330,10 @@ function useRecoveryAttemptInput(params: {
     : null;
   return useMemo(
     () => ({
+      apiBaseUrl,
       billingReady,
       dispatch,
+      engineClient,
       logError,
       organizationId,
       persistenceTarget,
@@ -329,8 +343,10 @@ function useRecoveryAttemptInput(params: {
       userId,
     }),
     [
+      apiBaseUrl,
       billingReady,
       dispatch,
+      engineClient,
       logError,
       organizationId,
       persistenceTarget,
@@ -359,6 +375,8 @@ export function usePurgedOrganizationRecovery(input: {
   readonly userId: string | null;
 }) {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { persistSession } = useIdentity();
   const { logError } = useLog();
   const scopeKey = recoveryScopeKey(
@@ -381,9 +399,11 @@ export function usePurgedOrganizationRecovery(input: {
   const attemptedSignalRef = useRef<unknown>(null);
   const runRecovery = useRecoveryAttempt(
     useRecoveryAttemptInput({
+      apiBaseUrl,
       billingReady: replacementBilling.view?.canSync ?? false,
       currentState,
       dispatch,
+      engineClient,
       logError,
       organizationId: input.organizationId,
       persistSession,

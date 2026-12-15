@@ -21,7 +21,7 @@ The selector lives in
 bootstrap and identity-only writes live in
 [`contactStoreSelfContact.ts`](../../../packages/app/src/stores/contacts/contactStoreSelfContact.ts).
 Candidate metadata comes from
-[`listEngineAllDocuments`](../../../packages/app/src/providers/engine/engineDocumentQueries.ts).
+[`listEngineAllDocuments`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
 Unrelated contact records need not be loaded or hashed. Selected candidates
 still undergo the same full-record placement, access, readiness, and authority
 checks at each selection boundary. This model does not prove query cost or

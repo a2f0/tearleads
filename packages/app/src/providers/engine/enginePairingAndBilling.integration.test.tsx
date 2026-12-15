@@ -4,6 +4,7 @@ import type {
   EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import {
@@ -30,7 +31,6 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import { readRecordField } from "./engineRemoteWorkflow";
 
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
 const EMPTY_COLOR_MAP: ReadonlyMap<string, string | null> = new Map();

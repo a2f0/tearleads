@@ -4,13 +4,16 @@ import type {
   EngineSliceView,
 } from "@tearleads/client-sdk";
 import {
+  updateEngineContainerStoreApiBaseUrl,
+  withEngineWorkflowInfraOverlay,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createContext,
   type PropsWithChildren,
   useContext,
   useLayoutEffect,
   useMemo,
 } from "react";
-import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
@@ -18,7 +21,6 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { updateEngineContainerStoreApiBaseUrl } from "../explorer/engineContainerContentsStore";
 import { getOrCreateEngineDeviceFirst } from "./engineDeviceFirst";
 import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
