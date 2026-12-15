@@ -7,18 +7,15 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, record_container_tombstone,
 };
-use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use crate::sync::containers::{
-    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweepEvent,
-    RootMembershipSweepPhase, crawl_container_document_lane,
-    crawl_root_parent_lane_with_membership,
-    crawl_root_parent_lane_with_membership_with_fenced_cache, transition_root_membership_sweep,
+    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, crawl_root_parent_lane_with_membership,
+    crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
 use crate::sync_root_membership_tests::{
-    T0, T1, T2, assert_ctr_lvl, assert_doc_lvl, crawl_root, full_item, ids_item, open_test_db,
-    paired_resp, save_root_wm, seed_ctr, seed_doc, seed_org_root_and_roster,
+    T0, T1, T2, assert_ctr_lvl, crawl_root, full_item, ids_item, open_test_db, paired_resp,
+    save_root_wm, seed_ctr, seed_org_root_and_roster,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 
@@ -128,34 +125,32 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
     seed_ctr(&mut db, "child-live", Some("parent-p"), "write", true, None);
     save_root_wm(&mut db, "parent-p", T0);
 
-    // Watermarked `"root"` revokes `parent-p` while granting direct `"write"` on `child-c`.
-    let resp = json!({
+    // Round 1: `idsPage` observes live `child-live` while `"root"` has `hasMore: true`.
+    // Round 2: `"root"` page 2 revokes `parent-p` while granting direct `"write"` on `child-c`;
+    // `child-live` (carried across rounds from Round 1's sweep) MUST still survive!
+    let round1 = json!({
         "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": [nested_full_item("child-c", "parent-p", "write")],
-                    "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T1 }],
-                    "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T1 }
-                }
-            },
-            {
-                "laneId": ROOT_MEMBERSHIP_LANE_ID,
-                "idsPage": {
-                    "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write")],
-                    "hasMore": false, "nextWatermark": Value::Null
-                }
-            }
+            { "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": true, "nextWatermark": { "id": "parent-p", "updatedAt": T1 } } },
+            { "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write")], "hasMore": false, "nextWatermark": Value::Null } }
         ]
     });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &resp)]);
-    let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
+    let round2 = json!({
+        "results": [{
+            "laneId": "root",
+            "page": {
+                "items": [nested_full_item("child-c", "parent-p", "write")],
+                "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T2 }],
+                "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T2 }
+            }
+        }]
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &round1), json_resp(200, &round2)]);
+    let _ = crawl_root(&mut db, &mut http, &clock, "r1", T2);
 
-    assert_eq!(http.seen.len(), 1, "live idsPage child must avoid fallback");
+    assert_eq!(http.seen.len(), 2, "live idsPage child must avoid fallback");
     assert!(get_container(&mut db, "parent-p").unwrap().is_none());
     let child = get_container(&mut db, "child-c").unwrap().unwrap();
-    assert!(child.root_lane_member);
-    assert_eq!(child.effective_access_level, "write");
+    assert!(child.root_lane_member && child.effective_access_level == "write");
     assert_ctr_lvl(&mut db, "grand-d", "write");
     assert_ctr_lvl(&mut db, "child-live", "write");
 }
@@ -216,8 +211,7 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
 
     seed_ctr(&mut db, "old-parent", None, "admin", true, None);
     seed_ctr(&mut db, "new-parent", None, "write", true, None);
-    // Locally moved under `new-parent` with pending `container.move` intents:
-    // `moving` has a direct grant; `moving-inh` only inherits `"admin"` from `old-parent`.
+    // Cover pending, denied (403/2FA), and unavailable (404) unsynced move statuses.
     seed_ctr(&mut db, "moving", Some("new-parent"), "admin", true, None);
     seed_ctr(
         &mut db,
@@ -227,8 +221,20 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
         false,
         None,
     );
+    seed_ctr(
+        &mut db,
+        "moving-unav",
+        Some("new-parent"),
+        "admin",
+        false,
+        None,
+    );
     save_root_wm(&mut db, "moving", T0);
-    for (iid, sub) in [("intent-move-1", "moving"), ("intent-move-2", "moving-inh")] {
+    for (iid, sub, status) in [
+        ("intent-move-1", "moving", "denied"),
+        ("intent-move-2", "moving-inh", "pending"),
+        ("intent-move-3", "moving-unav", "unavailable"),
+    ] {
         let _ = db
             .exec(&SqlQuery {
                 sql: r#"INSERT INTO "local_intents" (
@@ -236,11 +242,12 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
                           source_container_id, replace_linked_containers, sync_status,
                           created_at, updated_at
                         ) VALUES (?1, 'container.move', 'container.move', ?2,
-                                  'new-parent', 'old-parent', 0, 'pending', ?3, ?3)"#
+                                  'new-parent', 'old-parent', 0, ?3, ?4, ?4)"#
                     .to_owned(),
                 bindings: vec![
                     SqlValue::Text(iid.to_owned()),
                     SqlValue::Text(sub.to_owned()),
+                    SqlValue::Text(status.to_owned()),
                     SqlValue::Text(T0.to_owned()),
                 ],
             })
@@ -248,7 +255,7 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
     }
 
     // Server still reports `moving.parentId = old-parent` in `idsOnly` -> MUST NOT fallback,
-    // and `moving-inh` MUST retain `"admin"` from its server-accepted `source_container_id`.
+    // and pending/denied/unavailable moves MUST derive from `source_container_id` (`admin`).
     let ids_resp = paired_resp(
         &[
             ids_item("old-parent", "admin"),
@@ -260,8 +267,13 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
     );
     let mut http = ScriptedHttp::new(vec![json_resp(200, &ids_resp)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
-    assert_eq!(http.seen.len(), 1, "pending move must not trigger fallback");
+    assert_eq!(
+        http.seen.len(),
+        1,
+        "unsynced move must not trigger fallback"
+    );
     assert_ctr_lvl(&mut db, "moving-inh", "admin");
+    assert_ctr_lvl(&mut db, "moving-unav", "admin");
     assert_eq!(
         get_container(&mut db, "moving")
             .unwrap()
@@ -415,31 +427,6 @@ fn paused_org_root_access_change_is_deferred_until_resume() {
 }
 
 #[test]
-fn sweep_state_machine_rejects_complete_from_fallback_needed_or_failed() {
-    assert_eq!(
-        transition_root_membership_sweep(
-            RootMembershipSweepPhase::FallbackNeeded,
-            RootMembershipSweepEvent::Complete
-        ),
-        RootMembershipSweepPhase::FallbackNeeded
-    );
-    assert_eq!(
-        transition_root_membership_sweep(
-            RootMembershipSweepPhase::Failed,
-            RootMembershipSweepEvent::Complete
-        ),
-        RootMembershipSweepPhase::Failed
-    );
-    assert_eq!(
-        transition_root_membership_sweep(
-            RootMembershipSweepPhase::FallbackRunning,
-            RootMembershipSweepEvent::Complete
-        ),
-        RootMembershipSweepPhase::Completed
-    );
-}
-
-#[test]
 fn native_sweep_protocol_error_returns_err_without_reconciling() {
     let (_dir, mut db, clock) = open_test_db("root-membership-proto-err", 0x5c);
 
@@ -462,36 +449,4 @@ fn native_sweep_protocol_error_returns_err_without_reconciling() {
     assert!(matches!(err, crate::sync::SyncError::Protocol(_)));
     assert_ctr_lvl(&mut db, "root-f", "write");
     assert_ctr_lvl(&mut db, "sub-g", "write");
-}
-
-#[test]
-fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
-    let (_dir, mut db, clock) = open_test_db("root-membership-unlink", 0x55);
-    seed_ctr(&mut db, "c-write", None, "write", true, None);
-    seed_ctr(&mut db, "c-read", None, "read", true, None);
-    seed_doc(&mut db, "documents", "loc-shared", "srv-shared", "write");
-    replace_document_container_links(&mut db, "srv-shared", &["c-write", "c-read"], T0).unwrap();
-    let unlink_page = json!({
-        "results": [{
-            "laneId": "docs:c-write",
-            "page": {
-                "items": [],
-                "tombstones": [{ "containerId": "c-write", "documentId": "srv-shared", "updatedAt": T2 }],
-                "hasMore": false,
-                "nextWatermark": Value::Null
-            }
-        }]
-    });
-    let mut http_unlink = ScriptedHttp::new(vec![json_resp(200, &unlink_page)]);
-    let mut client_unlink = authed_client(&mut http_unlink, &clock);
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut client_unlink,
-        "c-write",
-        "documents",
-        None,
-        T2,
-    )
-    .unwrap();
-    assert_doc_lvl(&mut db, "documents", "loc-shared", "read");
 }

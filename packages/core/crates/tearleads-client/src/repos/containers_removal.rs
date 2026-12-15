@@ -305,9 +305,10 @@ pub fn count_pending_container_intents<S: StoragePort + ?Sized>(
 }
 
 /// Returns `true` when `container_id` owns an unsynced local `container.create`
-/// (`pending`) or `container.move` (`pending` / `blocked`) intent whose optimistic
-/// local `parent_id` and `local_updated_at` must not be reverted by inbound
-/// remote discovery hydration.
+/// or `container.move` intent (`sync_status <> 'synced'`, including `pending`,
+/// `blocked`, `denied`, and `unavailable`) whose optimistic local `parent_id`
+/// and `local_updated_at` must not be reverted by inbound remote discovery
+/// hydration.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
@@ -319,10 +320,8 @@ pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT 1 FROM "local_intents"
            WHERE subject_id = ?1
-             AND (
-               (lane = 'container.create' AND sync_status = 'pending')
-               OR (lane = 'container.move' AND sync_status IN ('pending', 'blocked'))
-             )
+             AND lane IN ('container.create', 'container.move')
+             AND sync_status <> 'synced'
            LIMIT 1"#,
         vec![SqlValue::Text(container_id.to_owned())],
     )?;
@@ -330,9 +329,10 @@ pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
 }
 
 /// Lists `(subject_id, source_container_id)` for every unsynced `container.move`
-/// (`pending` / `blocked`) intent in `local_intents`, taking the earliest move
-/// per subject so local effective-access derivation uses the server-accepted
-/// parent instead of an optimistic local move target.
+/// intent (`sync_status <> 'synced'`, including `pending`, `blocked`, `denied`,
+/// and `unavailable`) in `local_intents`, taking the earliest move per subject
+/// so local effective-access derivation uses the server-accepted parent instead
+/// of an optimistic local move target.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
@@ -342,7 +342,7 @@ pub fn list_unsynced_container_move_sources<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT subject_id, source_container_id FROM "local_intents"
-           WHERE lane = 'container.move' AND sync_status IN ('pending', 'blocked')
+           WHERE lane = 'container.move' AND sync_status <> 'synced'
            ORDER BY created_at ASC, id ASC"#,
         Vec::new(),
     )?;

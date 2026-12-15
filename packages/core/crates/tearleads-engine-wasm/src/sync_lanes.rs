@@ -23,7 +23,7 @@ use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_root_membership::{
     ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
-    RootSweepPairing, WasmRootMembershipState,
+    RootSweepPairing, WasmRootMembershipState, WasmSweepLifecycle,
 };
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -297,12 +297,11 @@ impl WasmSyncRuntime {
                     RootSweepPairing::ColdFull
                 };
                 root_membership = Some(WasmRootMembershipState {
-                    sweep: RootMembershipSweep::new(),
+                    sweep: WasmSweepLifecycle::Active(RootMembershipSweep::new()),
                     pairing,
                     revalidation_revision: revalidation_revision.clone(),
                     delta_state: RootDeltaLaneState::Running,
                     accumulated_outcome: ParentLaneCrawlOutcome::default(),
-                    sweep_error: None,
                 });
                 append_ids_only_lane = pairing == RootSweepPairing::WarmPairedIds;
             }

@@ -195,6 +195,11 @@ impl RootMembershipSweep {
         matches!(self.phase, RootMembershipSweepPhase::Completed)
     }
 
+    /// Iterates container IDs currently observed as live roots in this sweep.
+    pub fn observed_root_ids(&self) -> impl Iterator<Item = &str> {
+        self.observed_access_by_id.keys().map(String::as_str)
+    }
+
     /// Records one `idsOnly` page and inspects SQLite to decide whether a full
     /// unwatermarked fallback sweep is required.
     ///

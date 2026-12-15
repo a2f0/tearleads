@@ -287,6 +287,13 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     if paired_ids_only && !abort_sweep {
         sweep.remove_observed_roots(&delta_round_tombstoned);
         sweep.merge_delta_root_items(&delta_round_items);
+        for next in &mut next_entries {
+            if next.lane_id == "root" {
+                next.preserved_root_ids = tearleads_core::canonical::collect_btree_set(
+                    sweep.observed_root_ids().map(str::to_owned),
+                );
+            }
+        }
     }
     Ok((next_entries, abort_sweep))
 }

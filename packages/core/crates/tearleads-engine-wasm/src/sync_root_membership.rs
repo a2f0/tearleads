@@ -66,16 +66,38 @@ pub(crate) enum RootDeltaLaneState {
     Drained(Box<ParentLaneAdmittedEntry>),
 }
 
+/// Closed lifecycle for the paired root-membership sweep in WASM: an error is
+/// only representable in the `Failed` variant (never alongside an active sweep).
+#[derive(Debug)]
+pub(crate) enum WasmSweepLifecycle {
+    Active(RootMembershipSweep),
+    Failed(Option<SyncError>),
+}
+
+impl WasmSweepLifecycle {
+    fn active_mut(&mut self) -> Option<&mut RootMembershipSweep> {
+        match self {
+            Self::Active(sweep) => Some(sweep),
+            Self::Failed(_) => None,
+        }
+    }
+
+    fn fail(&mut self, err: Option<SyncError>) {
+        if matches!(self, Self::Active(_)) {
+            *self = Self::Failed(err);
+        }
+    }
+}
+
 /// Paired unwatermarked root-membership sweep state carried across multi-page
 /// batched parent-lane HTTP steps in [`WasmSyncRuntime`].
 #[derive(Debug)]
 pub(crate) struct WasmRootMembershipState {
-    pub(crate) sweep: RootMembershipSweep,
+    pub(crate) sweep: WasmSweepLifecycle,
     pub(crate) pairing: RootSweepPairing,
     pub(crate) revalidation_revision: String,
     pub(crate) delta_state: RootDeltaLaneState,
     pub(crate) accumulated_outcome: ParentLaneCrawlOutcome,
-    pub(crate) sweep_error: Option<SyncError>,
 }
 
 pub(crate) struct ParentBatchRoundResult {
@@ -154,9 +176,17 @@ impl WasmSyncRuntime {
             next_lanes.retain(|lane| !lane.is_membership());
         } else if let Some(rm) = page.root_membership.as_mut()
             && rm.pairing == RootSweepPairing::WarmPairedIds
+            && let Some(sweep) = rm.sweep.active_mut()
         {
-            rm.sweep.remove_observed_roots(&delta.tombstoned);
-            rm.sweep.merge_delta_root_items(&delta.items);
+            sweep.remove_observed_roots(&delta.tombstoned);
+            sweep.merge_delta_root_items(&delta.items);
+            for next in &mut next_lanes {
+                if !next.is_membership() && next.entry.parent_id.is_none() {
+                    next.entry.preserved_root_ids = tearleads_core::canonical::collect_btree_set(
+                        sweep.observed_root_ids().map(str::to_owned),
+                    );
+                }
+            }
         }
 
         let still_running_root_or_sweep = next_lanes
@@ -217,8 +247,8 @@ impl WasmSyncRuntime {
                     if rm.pairing == RootSweepPairing::WarmPairedIds {
                         delta.tombstoned.extend(page_tombstoned);
                         delta.items.extend(page_items);
-                    } else {
-                        rm.sweep.record_full_page_items(&page_items);
+                    } else if let Some(sweep) = rm.sweep.active_mut() {
+                        sweep.record_full_page_items(&page_items);
                     }
                 }
                 lane.entry.watermark = step.next_watermark;
@@ -245,16 +275,16 @@ impl WasmSyncRuntime {
                 } else if lane.entry.outcome.lane_failure.is_some() || !step.applied {
                     delta.root_lane_failed = true;
                     if let Some(rm) = root_membership {
-                        rm.sweep.mark_failed();
+                        rm.sweep.fail(None);
                     }
                     completed_root.push(lane);
                 } else if let Some(rm) = root_membership {
                     if rm.pairing == RootSweepPairing::WarmPairedIds {
                         delta.tombstoned.extend(page_tombstoned);
                         delta.items.extend(page_items);
-                    } else {
-                        rm.sweep.record_full_page_items(&page_items);
-                        rm.sweep.mark_complete();
+                    } else if let Some(sweep) = rm.sweep.active_mut() {
+                        sweep.record_full_page_items(&page_items);
+                        sweep.mark_complete();
                     }
                     rm.delta_state = RootDeltaLaneState::Drained(Box::new(lane));
                     delta.root_just_drained = true;
@@ -292,7 +322,7 @@ impl WasmSyncRuntime {
         if is_delta_root {
             delta.root_lane_failed = true;
             if let Some(rm) = root_membership {
-                rm.sweep.mark_failed();
+                rm.sweep.fail(None);
             }
         }
         let empty_parents = BTreeSet::new();
@@ -309,7 +339,7 @@ impl WasmSyncRuntime {
     fn finalize_completed_root_sweep<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut rm: WasmRootMembershipState,
+        rm: WasmRootMembershipState,
         paused_org_ids: &BTreeSet<String>,
         now_ms: u64,
         now_iso: &str,
@@ -339,22 +369,24 @@ impl WasmSyncRuntime {
         };
         merge_parent_lane_crawl_outcome(&mut root_lane.entry.outcome, rm.accumulated_outcome);
         let mut storage = HostStoragePort::new(host);
-        let sweep_err = if rm.sweep.is_completed() {
-            match rm.sweep.finish_and_reconcile(
-                &mut storage,
-                paused_org_ids,
-                &rm.revalidation_revision,
-                now_iso,
-            ) {
-                Ok(Some(reconciled)) => {
-                    apply_reconcile_outcome_to_crawl(&mut root_lane.entry.outcome, reconciled);
-                    None
+        let sweep_err = match rm.sweep {
+            WasmSweepLifecycle::Active(sweep) if sweep.is_completed() => {
+                match sweep.finish_and_reconcile(
+                    &mut storage,
+                    paused_org_ids,
+                    &rm.revalidation_revision,
+                    now_iso,
+                ) {
+                    Ok(Some(reconciled)) => {
+                        apply_reconcile_outcome_to_crawl(&mut root_lane.entry.outcome, reconciled);
+                        None
+                    }
+                    Ok(None) => None,
+                    Err(err) => Some(SyncError::Repo(err)),
                 }
-                Ok(None) => None,
-                Err(err) => Some(SyncError::Repo(err)),
             }
-        } else {
-            rm.sweep_error.take()
+            WasmSweepLifecycle::Active(_) => None,
+            WasmSweepLifecycle::Failed(err) => err,
         };
         let _ = self.engine.record_fenced_root_fallback_results(
             &mut storage,
@@ -385,7 +417,7 @@ impl WasmSyncRuntime {
     fn advance_synthetic_membership_lane<H: EngineHostCallbacks>(
         &self,
         storage: &mut HostStoragePort<'_, H>,
-        lane: ParentLaneAdmittedEntry,
+        mut lane: ParentLaneAdmittedEntry,
         step_res: Result<ContainerLanePageStep, SyncError>,
         paused_org_ids: &BTreeSet<String>,
         root_membership: Option<&mut WasmRootMembershipState>,
@@ -394,6 +426,13 @@ impl WasmSyncRuntime {
         any_partial_doc_updates: &mut bool,
     ) {
         let Some(rm) = root_membership else {
+            return;
+        };
+        let Some(sweep) = rm.sweep.active_mut() else {
+            let entry_outcome = std::mem::take(&mut lane.entry.outcome);
+            *any_partial_doc_updates |=
+                entry_outcome.access_changed || entry_outcome.updated_document_count > 0;
+            merge_parent_lane_crawl_outcome(&mut rm.accumulated_outcome, entry_outcome);
             return;
         };
         let prev_access_changed = rm.accumulated_outcome.access_changed;
@@ -409,7 +448,7 @@ impl WasmSyncRuntime {
             step_res,
             &step_ctx,
             &mut rm.accumulated_outcome,
-            &mut rm.sweep,
+            sweep,
         );
         *any_partial_doc_updates |= (rm.accumulated_outcome.access_changed && !prev_access_changed)
             || rm.accumulated_outcome.updated_document_count > prev_doc_count;
@@ -422,10 +461,8 @@ impl WasmSyncRuntime {
                     entry: *next_entry,
                 });
             }
-            MembershipLanePageAction::Completed | MembershipLanePageAction::Failed(None) => {}
-            MembershipLanePageAction::Failed(Some(err)) => {
-                let _ = rm.sweep_error.get_or_insert(err);
-            }
+            MembershipLanePageAction::Completed => {}
+            MembershipLanePageAction::Failed(err) => rm.sweep.fail(err),
         }
     }
 }

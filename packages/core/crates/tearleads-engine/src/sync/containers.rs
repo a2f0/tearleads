@@ -267,6 +267,9 @@ pub struct ParentLaneBatchEntry {
     pub mode: ParentLaneMode,
     /// Organizations currently paused locally (excluded from access propagation).
     pub paused_org_ids: BTreeSet<String>,
+    /// Live root IDs already observed by a paired membership sweep across earlier
+    /// rounds (preserved when an ancestor tombstone lands on a later `"root"` page).
+    pub preserved_root_ids: BTreeSet<String>,
     /// Compact root items observed on the most recent applied root-lane page.
     pub last_page_root_items: Vec<ContainerParentIdItemWire>,
     /// Container IDs tombstoned on the most recent applied parent-lane page.
@@ -292,6 +295,7 @@ impl ParentLaneBatchEntry {
             revalidation_revision,
             mode: ParentLaneMode::Delta,
             paused_org_ids,
+            preserved_root_ids: BTreeSet::new(),
             last_page_root_items: Vec::new(),
             last_page_tombstoned_ids: Vec::new(),
             outcome: ParentLaneCrawlOutcome::default(),
@@ -467,8 +471,19 @@ where
             ))));
             continue;
         };
+        let combined_preserved;
         let preserved = if entry.parent_id.is_none() {
-            &batch_live_root_ids
+            if entry.preserved_root_ids.is_empty() {
+                &batch_live_root_ids
+            } else {
+                combined_preserved = tearleads_core::canonical::collect_btree_set(
+                    batch_live_root_ids
+                        .iter()
+                        .chain(entry.preserved_root_ids.iter())
+                        .cloned(),
+                );
+                &combined_preserved
+            }
         } else {
             &empty_preserved
         };
