@@ -1,11 +1,10 @@
-import {
-  type ContainerDocumentQueries,
-  type ContainerItemRow,
-  type ContainerItemSort,
-  type ContainerItemSortKey,
-  type ContainerNode,
-  type DomainScope,
-  subscribeToPersistedDocuments,
+import type {
+  ContainerDocumentQueries,
+  ContainerItemRow,
+  ContainerItemSort,
+  ContainerItemSortKey,
+  ContainerNode,
+  DomainScope,
 } from "@tearleads/client-sdk";
 import {
   useCallback,
@@ -41,8 +40,6 @@ import {
 import { loadVisibleFavoriteDocumentRows } from "./resolveFavoriteDocuments";
 import { useFavoritesContainerContext } from "./useFavoritesContainerContext";
 
-const DOCUMENT_SUBSCRIPTION_FLUSH_MS = 150;
-
 export interface FavoritesModel {
   readonly currentSelfContactLocalId: string | null;
   readonly currentSigningFingerprint: string | null;
@@ -62,11 +59,7 @@ export interface FavoritesModel {
   readonly toggleSort: (key: ContainerItemSortKey) => void;
 }
 
-function useFavoriteDocumentRevision(
-  domainScope: DomainScope,
-  dbStatus: string,
-  documentLocalIds: ReadonlyArray<string>,
-): {
+function useFavoriteDocumentRevision(): {
   readonly bumpRevision: () => void;
   readonly manualRefreshRevision: number | null;
   readonly revision: number;
@@ -75,14 +68,6 @@ function useFavoriteDocumentRevision(
     readonly manualRefreshRevision: number | null;
     readonly revision: number;
   }>({ manualRefreshRevision: null, revision: 0 });
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const favoritedDocumentIds = useMemo(
-    () => new Set(documentLocalIds),
-    [documentLocalIds],
-  );
-  const favoritedDocumentIdsRef = useRef(favoritedDocumentIds);
-  favoritedDocumentIdsRef.current = favoritedDocumentIds;
-  const hasDocumentFavorites = documentLocalIds.length > 0;
 
   const bumpRevision = useCallback(() => {
     setRevisionState((current) => {
@@ -90,39 +75,6 @@ function useFavoriteDocumentRevision(
       return { manualRefreshRevision: next, revision: next };
     });
   }, []);
-
-  useEffect(() => {
-    if (dbStatus !== "ready" || !hasDocumentFavorites) {
-      return;
-    }
-
-    const unsubscribe = subscribeToPersistedDocuments(
-      domainScope,
-      (document) => {
-        if (
-          !favoritedDocumentIdsRef.current.has(document.id) ||
-          flushTimerRef.current !== null
-        ) {
-          return;
-        }
-        flushTimerRef.current = setTimeout(() => {
-          flushTimerRef.current = null;
-          setRevisionState((current) => ({
-            manualRefreshRevision: current.manualRefreshRevision,
-            revision: current.revision + 1,
-          }));
-        }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
-      },
-    );
-
-    return () => {
-      unsubscribe();
-      if (flushTimerRef.current !== null) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-    };
-  }, [dbStatus, domainScope, hasDocumentFavorites]);
 
   return {
     bumpRevision,
@@ -409,11 +361,7 @@ export function useFavoritesModel(): FavoritesModel {
     engineFavorites?.ready ?? containerContext.containersReady;
 
   const { bumpRevision, manualRefreshRevision, revision } =
-    useFavoriteDocumentRevision(
-      appData.state.domainScope,
-      appData.infra.dbStatus,
-      documentLocalIds,
-    );
+    useFavoriteDocumentRevision();
   const documentLoadState = useResolvedFavoriteDocuments({
     containersReady: engineFavorites ? false : containerContext.containersReady,
     currentOrganizationId: appData.auth.organizationId ?? null,

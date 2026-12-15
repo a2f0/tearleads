@@ -1,17 +1,24 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
-  getOrCreateDomainSyncCoordinator,
   type RecoverySummary,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import * as EngineDocumentQueries from "../../providers/engine/engineDocumentQueries";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import {
   EMPTY_RECOVERY_SUMMARY,
   useRecoverySummary,
 } from "./useRecoverySummary";
 
-afterEach(cleanup);
+const spies: Array<{ mockRestore: () => void }> = [];
+
+afterEach(() => {
+  cleanup();
+  for (const spy of spies.splice(0)) spy.mockRestore();
+});
 
 function summary(overrides: Partial<RecoverySummary> = {}): RecoverySummary {
   return {
@@ -20,15 +27,24 @@ function summary(overrides: Partial<RecoverySummary> = {}): RecoverySummary {
   };
 }
 
-test("coalesces bursts of sync and document events into a single recovery summary read", async () => {
+test("reloads recovery summary on engine sync-queues updates", async () => {
   const domainScope = createDomainScope();
   let reads = 0;
-  const getRecoverySummary = mock(async () => {
-    reads += 1;
-    return summary({ orphanedDocumentCount: reads, totalCount: reads });
-  });
+  const mockEngine = createMockEngineClient();
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+    spyOn(
+      EngineDocumentQueries,
+      "loadEngineRecoverySummary",
+    ).mockImplementation(async () => {
+      reads += 1;
+      return summary({ orphanedDocumentCount: reads, totalCount: reads });
+    }),
+  );
   const documentQueries = {
-    getRecoverySummary,
+    getRecoverySummary: mock(async () => EMPTY_RECOVERY_SUMMARY),
   } as unknown as Pick<ContainerDocumentQueries, "getRecoverySummary">;
 
   const { result } = renderHook(() =>
@@ -45,17 +61,11 @@ test("coalesces bursts of sync and document events into a single recovery summar
   expect(reads).toBe(1);
   expect(result.current.summary.totalCount).toBe(1);
 
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  act(() => {
-    for (let index = 0; index < 4; index += 1) {
-      coordinator
-        .registerLane(`burst-${index}`, { run: async () => undefined })
-        .requestSync();
-    }
+  await act(async () => {
+    mockEngine.emitSlice("sync-queues");
   });
 
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  expect(reads).toBe(2);
+  await waitFor(() => expect(reads).toBe(2));
   expect(result.current.summary.totalCount).toBe(2);
 });
 

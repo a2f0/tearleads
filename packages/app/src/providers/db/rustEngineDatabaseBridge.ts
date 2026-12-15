@@ -388,7 +388,7 @@ export function useRustEngineDatabaseBridge(
     engineHost,
     hostConfig?.releaseDatabaseOnPageHide ?? true,
   );
-  useWarnBeforeUnloadWithPendingDocumentWrites(tearleads);
+  useWarnBeforeUnloadWithPendingDocumentWrites(engineHost.client);
 
   const ensureIdentityReady = useEnsureRustEngineIdentityReady(
     engineHost,

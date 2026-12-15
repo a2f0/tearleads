@@ -1,11 +1,8 @@
-import {
-  type BlobStore,
-  type DomainScope,
-  hasPendingLocalDocumentWrites,
-} from "@tearleads/client-sdk";
+import type { BlobStore, EngineClient } from "@tearleads/client-sdk";
 import { useState } from "react";
 import { MiniAppButton } from "../../components/mini-app/controls/MiniAppButton";
 import { MiniAppStatus } from "../../components/mini-app/controls/MiniAppStatus";
+import { hasPendingEngineDocumentWrites } from "../../providers/db/engineDocumentWritesRegistry";
 import { retryFailedPreviewReads } from "./attachmentPreviewReads";
 import { usePreviewReadHealth } from "./useAttachmentImageUrls";
 
@@ -28,14 +25,14 @@ const SAVE_WAIT_MS = 10_000;
  * page's before-unload guard asks before discarding them.
  */
 export async function reloadAfterSavingDocuments(
-  domainScope: DomainScope,
+  engineClient: EngineClient | null,
   reload: () => void = () => window.location.reload(),
   hasPendingWrites: (
-    scope: DomainScope,
-  ) => boolean = hasPendingLocalDocumentWrites,
+    client: EngineClient | null,
+  ) => boolean = hasPendingEngineDocumentWrites,
 ): Promise<void> {
   const deadline = Date.now() + SAVE_WAIT_MS;
-  while (hasPendingWrites(domainScope) && Date.now() < deadline) {
+  while (hasPendingWrites(engineClient) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, SAVE_POLL_MS));
   }
   reload();
@@ -44,11 +41,11 @@ export async function reloadAfterSavingDocuments(
 /** What a gallery needs to report unresponsive or unreadable previews. */
 export interface AttachmentPreviewNoticeSource {
   readonly blobStore: BlobStore;
-  readonly domainScope: DomainScope;
+  readonly engineClient?: EngineClient | null | undefined;
 }
 
 export function AttachmentPreviewNotice(params: AttachmentPreviewNoticeSource) {
-  const { blobStore, domainScope } = params;
+  const { blobStore, engineClient = null } = params;
   const health = usePreviewReadHealth(blobStore);
   const [reloading, setReloading] = useState(false);
   if (health.stalledReads > 0) {
@@ -59,7 +56,7 @@ export function AttachmentPreviewNotice(params: AttachmentPreviewNoticeSource) {
           disabled={reloading}
           onClick={() => {
             setReloading(true);
-            void reloadAfterSavingDocuments(domainScope);
+            void reloadAfterSavingDocuments(engineClient);
           }}
         >
           {reloading

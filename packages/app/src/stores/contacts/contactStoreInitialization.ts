@@ -2,7 +2,6 @@ import type {
   DocumentStore,
   DocumentStructuredFieldPatch,
 } from "@tearleads/client-sdk";
-import { loadProjectedContacts } from "./contactProjection";
 import { sortContactEntries } from "./contactSnapshot";
 import { contactEntryFromDocumentStore } from "./contactStoreLookup";
 import {
@@ -93,18 +92,17 @@ async function initializeContactsStore(
   if (!containerId) {
     return;
   }
-  const execSql = documentsRuntime.infra.execSql;
   const engineClient = state.runtime.engineClient ?? null;
+  if (!engineClient) {
+    return;
+  }
 
-  const entries = engineClient
-    ? await loadEngineProjectedContacts(engineClient, containerId)
-    : await loadProjectedContacts(execSql, containerId);
+  const entries = await loadEngineProjectedContacts(engineClient, containerId);
   if (
     state.initializationGeneration !== generation ||
     state.runtime.documents.state.containerId !== containerId ||
     state.runtime.documents.infra.dbStatus !== "ready" ||
-    (state.runtime.engineClient ?? null) !== engineClient ||
-    state.runtime.documents.infra.execSql !== execSql
+    (state.runtime.engineClient ?? null) !== engineClient
   ) {
     return;
   }

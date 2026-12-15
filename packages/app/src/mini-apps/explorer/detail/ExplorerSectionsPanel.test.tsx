@@ -6,11 +6,10 @@ import type {
   DomainScope,
   Tearleads,
 } from "@tearleads/client-sdk";
-import {
-  createDomainScope,
-  getOrCreateDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
+import { createDomainScope } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
@@ -286,11 +285,15 @@ test("Incoming opens its route and shows an empty durable queue", async () => {
 
 test("a document lane's Label opens the document, not its info", async () => {
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  coordinator.registerLane("documents:local-1", {
-    label: "Notes",
-    run: async () => undefined,
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      pendingDocumentSyncs: [{ documentId: "remote-1", localId: "local-1" }],
+    },
   });
+  const engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
   const opened: string[] = [];
   try {
     const view = renderSectionsPanel(
@@ -308,15 +311,14 @@ test("a document lane's Label opens the document, not its info", async () => {
 
     fireEvent.click(
       await view.findByRole("button", {
-        name: `${EXPLORER_LABELS.syncLanesOpenDocumentAction}: Notes`,
+        name: `${EXPLORER_LABELS.syncLanesOpenDocumentAction}: local-1`,
       }),
     );
 
     expect(opened).toEqual(["document folder-1/local-1"]);
   } finally {
-    // Unmount first, so the coordinator's disposal does not update the panel.
     cleanup();
-    coordinator.dispose();
+    engineSpy.mockRestore();
   }
 });
 

@@ -1,11 +1,12 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
-  type ContainerInfo,
   type ContainerNode,
   createDomainScope,
+  type EngineClient,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerContainerInfoLoader } from "./containerInfo";
 
@@ -27,35 +28,38 @@ const SAMPLE_NODE: ContainerNode = {
   syncState: syncedContainerDocumentObjectSyncState,
 };
 
-const EMPTY_INFO: ContainerInfo = {
-  local: {
-    createdAt: "2026-05-18T10:00:00.000Z",
-    updatedAt: "2026-05-18T11:00:00.000Z",
-  },
-  remoteInfo: null,
-};
-
 test("useExplorerContainerInfoLoader keeps callback identity when auth/state objects rotate without mode changes", async () => {
-  const calls: Array<{
-    containerId: string;
-    parentId: string | null;
-    remoteInfoMode: string;
+  const dispatched: Array<{
+    readonly method?: string;
+    readonly [key: string]: unknown;
   }> = [];
-  const tearleads = {
-    containerContents: {
-      loadContainerInfo: async (input: {
-        containerId: string;
-        parentId: string | null;
-        remoteInfoMode: string;
-      }) => {
-        calls.push(input);
-        return EMPTY_INFO;
-      },
+  const engineClient = {
+    dispatch: async (command: {
+      readonly method?: string;
+      readonly [key: string]: unknown;
+    }) => {
+      dispatched.push(command);
+      if (command.method === "getContainer") {
+        return {
+          container: {
+            id: "container-1",
+            localCreatedAt: "2026-05-18T10:00:00.000Z",
+            localUpdatedAt: "2026-05-18T11:00:00.000Z",
+            metadataDocumentId: null,
+            organizationId: "org-1",
+            parentId: "root",
+          },
+          kind: "container",
+        };
+      }
+      return { kind: "ok" };
     },
-  };
+  } as unknown as EngineClient;
+  const tearleads = {} as ReturnType<typeof TearleadsProvider.useTearleads>;
   activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-      tearleads as unknown as ReturnType<typeof TearleadsProvider.useTearleads>,
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
     ),
   );
 
@@ -92,22 +96,21 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   view.rerender({ isAuthenticated: true, online: true });
   expect(view.result.current).toBe(initialLoader);
 
-  await view.result.current("container-1");
-  expect(calls).toEqual([
-    {
-      containerId: "container-1",
-      parentId: "root",
-      remoteInfoMode: "if-synced",
+  const firstInfo = await view.result.current("container-1");
+  expect(firstInfo).toEqual({
+    local: {
+      createdAt: "2026-05-18T10:00:00.000Z",
+      updatedAt: "2026-05-18T11:00:00.000Z",
     },
+    remoteInfo: null,
+  });
+  expect(dispatched).toEqual([
+    { containerId: "container-1", method: "getContainer" },
   ]);
 
-  // Going offline updates the loader and switches remoteInfoMode to "never".
+  // Going offline updates the loader identity and stays local-only.
   view.rerender({ isAuthenticated: true, online: false });
   expect(view.result.current).not.toBe(initialLoader);
-  await view.result.current("container-1");
-  expect(calls[1]).toEqual({
-    containerId: "container-1",
-    parentId: "root",
-    remoteInfoMode: "never",
-  });
+  const offlineInfo = await view.result.current("container-1");
+  expect(offlineInfo.remoteInfo).toBeNull();
 });

@@ -9,7 +9,6 @@ import { syncEngineOrgReadModelOnce } from "../engine/engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
-import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
 
@@ -195,23 +194,15 @@ export function useOrganizationReadModelDemand(input: {
         scope: activeScope,
       }));
     };
-    if (engineClient) {
-      return subscribeEngineOrgReadModelDemand(
-        engineClient,
-        tearleads,
-        activeScope,
-        apiBaseUrl,
-        applyProjection,
-      );
+    if (!engineClient) {
+      return;
     }
-    return subscribeOrganizationReadModelRealtime(
+    return subscribeEngineOrgReadModelDemand(
+      engineClient,
       tearleads,
-      organizationId,
-      async () => {
-        applyProjection(
-          await tearleads.organizations.loadLocalDirectoryAndGroups(),
-        );
-      },
+      activeScope,
+      apiBaseUrl,
+      applyProjection,
     );
   }, [
     apiBaseUrl,

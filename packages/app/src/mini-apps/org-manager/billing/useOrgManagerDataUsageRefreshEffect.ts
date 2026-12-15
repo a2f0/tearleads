@@ -1,9 +1,6 @@
-import {
-  getDomainSyncCoordinatorSnapshot,
-  subscribeToDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
-import { useEffect } from "react";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import type { EngineWasmSyncStatus } from "@tearleads/client-sdk";
+import { useEffect, useRef } from "react";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { DataUsageRefreshOptions } from "../refresh";
 
 interface DataUsageRefreshInput {
@@ -27,6 +24,20 @@ function scheduleDataUsageQuietWindow(
 ): () => void {
   const timeout = setTimeout(callback, delayMs);
   return () => clearTimeout(timeout);
+}
+
+function hasPendingEngineSyncWork(
+  status: EngineWasmSyncStatus | null,
+): boolean {
+  if (status?.lifecycle !== "active" || !status.authenticated) {
+    return false;
+  }
+  return (
+    status.pendingHttpRequestId !== null ||
+    status.pendingDocumentSyncs.length > 0 ||
+    status.pendingAttachmentSyncs.length > 0 ||
+    status.rootRefreshInProgress === true
+  );
 }
 
 export async function refreshDataUsageOnEntry(input: {
@@ -95,8 +106,8 @@ export function useOrgManagerDataUsageRefreshEffect({
   refreshDataUsage,
   visible,
 }: DataUsageRefreshInput): void {
-  const tearleads = useTearleads();
-  const domainScope = tearleads.domainScope;
+  const engineClient = useIdentityEngineClient();
+  const pendingRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !visible) {
@@ -105,17 +116,17 @@ export function useOrgManagerDataUsageRefreshEffect({
     let cancelled = false;
     void refreshDataUsageOnEntry({
       cancelled: () => cancelled,
-      readPending: () =>
-        getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork,
+      readPending: () => pendingRef.current,
       refreshDataUsage,
     });
     return () => {
       cancelled = true;
     };
-  }, [domainScope, enabled, refreshDataUsage, visible]);
+  }, [enabled, refreshDataUsage, visible]);
 
   useEffect(() => {
-    if (!enabled || !visible) {
+    if (!enabled || !visible || !engineClient) {
+      pendingRef.current = false;
       return;
     }
 
@@ -124,26 +135,25 @@ export function useOrgManagerDataUsageRefreshEffect({
       onSettled: () => {
         void refreshDataUsage({ clearError: true, manageLoading: false });
       },
-      readPending: () =>
-        getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork,
+      readPending: () => pendingRef.current,
     });
-    const readPendingState = () => {
-      const pending =
-        getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork;
+    const applyStatus = (status: EngineWasmSyncStatus | null) => {
+      if (cancelled) return;
+      const pending = hasPendingEngineSyncWork(status);
+      pendingRef.current = pending;
       settleController.observe(pending);
     };
-    readPendingState();
-    const unsubscribe = subscribeToDomainSyncCoordinator(domainScope, () => {
-      queueMicrotask(() => {
-        if (!cancelled) {
-          readPendingState();
-        }
-      });
-    });
+    const unsubscribe = engineClient.onSyncStatus(applyStatus);
+    void engineClient
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (res.kind === "syncStatus") applyStatus(res.status);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       settleController.dispose();
       unsubscribe();
     };
-  }, [domainScope, enabled, refreshDataUsage, visible]);
+  }, [enabled, engineClient, refreshDataUsage, visible]);
 }

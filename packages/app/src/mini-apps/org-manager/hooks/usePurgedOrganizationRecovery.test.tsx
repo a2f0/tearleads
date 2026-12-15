@@ -11,11 +11,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { type PropsWithChildren, useState } from "react";
+import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
+import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -65,6 +68,22 @@ function stubSourceBilling() {
   spies.push(
     spyOn(BillingProvider, "useOrganizationBilling").mockReturnValue(
       billingState("purged", SOURCE_ORGANIZATION_ID),
+    ),
+  );
+}
+
+function stubReplacementEngineBilling(
+  loadBillingForOrganization: (
+    organizationId: string,
+  ) => Promise<ReturnType<typeof billing> | null>,
+) {
+  const mockEngine = createMockEngineClient();
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+      (_client, organizationId) => loadBillingForOrganization(organizationId),
     ),
   );
 }
@@ -138,6 +157,7 @@ test("bills the durable replacement and resumes purge recovery after payment", a
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing(replacementStatus, organizationId)),
   );
+  stubReplacementEngineBilling(loadBillingForOrganization);
   const persistSession = mock(() => Promise.resolve(true));
   const purchaseSync = mock(async (_input: { organizationId: string }) => {
     replacementStatus = "active";
@@ -316,6 +336,7 @@ test("reopens the same durable replacement after the panel remounts", async () =
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing("local", organizationId)),
   );
+  stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession: () => Promise.resolve(true),
@@ -376,6 +397,7 @@ test("an identity change cannot publish the previous identity's replacement", as
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing("local", organizationId)),
   );
+  stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession: () => Promise.resolve(true),

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import {
   type ExplorerUploadHistory,
@@ -235,6 +236,7 @@ export function useExplorerUploadManager(params: {
   importDroppedFiles: ImportExplorerDroppedFiles;
 }): ExplorerUploadManager {
   const { documentQueries, domainScope, importDroppedFiles } = params;
+  const engineClient = useIdentityEngineClient();
   const history = getOrCreateExplorerUploadHistory(domainScope);
   const items = useTearleadsExternalStoreSnapshot(history);
   const [run, setRun] = useState<ExplorerFileImportRunState | null>(null);
@@ -247,7 +249,8 @@ export function useExplorerUploadManager(params: {
   const importDroppedFilesRef = useLatestImporter(importDroppedFiles);
   useEffect(() => {
     history.setDocumentQueries(documentQueries);
-  }, [documentQueries, history]);
+    history.setEngineClient(engineClient);
+  }, [documentQueries, engineClient, history]);
   // Abort any in-flight import on unmount so it can't keep creating documents
   // with no UI reporting on it; queued selections are cancelled with it, and
   // the aborted run cancels its own unimported files when it settles.

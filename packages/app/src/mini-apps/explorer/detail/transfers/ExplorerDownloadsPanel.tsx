@@ -1,12 +1,10 @@
-import {
-  type ContainerDocumentQueries,
-  clearDomainDownloadHistory,
-  type DomainScope,
-  type PendingDownloadQueueItem,
-  type RetryDocumentDownloadInput,
-  requestAllDomainSyncLanes,
-  type SyncLaneSnapshot,
-  type SyncLaneStatus,
+import type {
+  ContainerDocumentQueries,
+  DomainScope,
+  PendingDownloadQueueItem,
+  RetryDocumentDownloadInput,
+  SyncLaneSnapshot,
+  SyncLaneStatus,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
@@ -26,6 +24,8 @@ import {
   MiniAppTableFrame,
   MiniAppTableRow,
 } from "../../../../components/mini-app/MiniAppTable";
+import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
+import { clearAppDomainDownloadHistory } from "../../../../providers/sdk/domainDownloadHistory";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { EXPLORER_LABELS, getExplorerDownloadsCountLabel } from "../../labels";
@@ -315,6 +315,7 @@ export function ExplorerDownloadsPanel(params: {
 }) {
   const { domainScope, isAuthenticated, online } = params;
   const { documents } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const snapshot = useDomainSyncSnapshot(domainScope);
   const { entries, readNow, state } = useDownloadHistory({
     dbReady: params.dbReady,
@@ -333,14 +334,14 @@ export function ExplorerDownloadsPanel(params: {
     (entry) => entry.status === "complete",
   );
   const handleRefresh = useCallback(() => {
-    requestAllDomainSyncLanes(domainScope);
+    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
     retryPendingFileDownloads(entries.slice(0, limit), (input) =>
       documents.retryDownload(input),
     );
     readNow();
-  }, [documents, domainScope, entries, limit, readNow]);
+  }, [documents, engineClient, entries, limit, readNow]);
   const handleClearCompleted = useCallback(() => {
-    clearDomainDownloadHistory(domainScope);
+    clearAppDomainDownloadHistory(domainScope);
   }, [domainScope]);
   useWindowRefreshMenuItem({
     disabled: !online || !isAuthenticated,

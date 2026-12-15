@@ -1,11 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as ClientSdk from "@tearleads/client-sdk";
 import {
   type ContainerDocumentQueries,
   type ContainerNode,
   createDomainScope,
   type DocumentSummary,
-  type PersistedDocumentListener,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import {
@@ -21,13 +19,16 @@ import {
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import * as ContactsStoreHook from "../../stores/contacts/useContactsStoreForContainer";
 import * as SelfContactIdentityHook from "../../stores/contacts/useCurrentSelfContactIdentity";
+import * as DeviceFirstProvider from "../../stores/device-first/DeviceFirstProvider";
 import {
   FavoritesStorageProvider,
   useFavorites,
@@ -123,13 +124,12 @@ function createMutableRuntimeHarness(initial: {
     nodes: initial.nodes,
     ready: initial.containersReady,
   };
-  let loadDocumentSummaryCalls = 0;
-  let pendingSummaryLoad: Promise<DocumentSummary | null> | null = null;
   let refreshFn = initial.refreshContainers ?? (async () => undefined);
   let domainScope = createDomainScope();
   let signingFingerprint = initial.signingFingerprint ?? "fp-alice";
   const documents = initial.documents ?? new Map<string, DocumentSummary>();
   const contactsSnapshot = { entries: [], ready: true };
+  let loadDocumentSummaryCalls = 0;
 
   const makeStore = () => ({
     getSnapshot: () => containerSnapshot,
@@ -156,11 +156,6 @@ function createMutableRuntimeHarness(initial: {
     },
     loadDocumentSummary: async (localId) => {
       loadDocumentSummaryCalls += 1;
-      if (pendingSummaryLoad) {
-        const nextPromise = pendingSummaryLoad;
-        pendingSummaryLoad = null;
-        return nextPromise;
-      }
       return documents.get(localId) ?? null;
     },
     loadDocumentSyncState: async () => syncedContainerDocumentObjectSyncState,
@@ -213,6 +208,18 @@ function createMutableRuntimeHarness(initial: {
       waitingForAnotherTab: false,
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(
+      DeviceFirstProvider,
+      "useOptionalDeviceFirstContainerContents",
+    ).mockImplementation(
+      () =>
+        ({
+          containerStore: currentStore,
+          documentQueries,
+        }) as unknown as ReturnType<
+          typeof DeviceFirstProvider.useOptionalDeviceFirstContainerContents
+        >,
+    ),
+    spyOn(
       UserSystemContainersProvider,
       "useUserSystemContainers",
     ).mockReturnValue([]),
@@ -230,9 +237,6 @@ function createMutableRuntimeHarness(initial: {
 
   return {
     getLoadDocumentSummaryCalls: () => loadDocumentSummaryCalls,
-    setNextDocumentSummaryLoad: (promise: Promise<DocumentSummary | null>) => {
-      pendingSummaryLoad = promise;
-    },
     rotateScope: (next: {
       readonly refreshContainers: () => Promise<void>;
       readonly signingFingerprint: string;
@@ -413,22 +417,42 @@ test("clamps virtual row offset when a scrolled favorites list shrinks", async (
   });
 });
 
-test("ignores unrelated persisted documents and keeps background reloads quiet while manual refresh stays busy", async () => {
-  const listeners = new Set<PersistedDocumentListener>();
+test("reloads quietly on engine favorites updates while manual refresh stays busy", async () => {
+  const workContainer = {
+    displayName: "Work",
+    effectiveAccessLevel: "admin",
+    icon: null,
+    id: "work-folder",
+    localCreatedAt: "2026-01-01T00:00:00.000Z",
+    localUpdatedAt: "2026-02-01T00:00:00.000Z",
+    organizationId: "org-1",
+    parentId: null,
+    primaryDocumentId: null,
+    syncState: "synced",
+    systemSlot: null,
+  };
+  const makeEngineDoc = (title: string) => ({
+    avatar: null,
+    containerId: "work-folder",
+    createdAt: "2026-01-05T00:00:00.000Z",
+    documentId: "remote-budget",
+    documentKind: "note",
+    icon: null,
+    localId: BUDGET_SUMMARY.id,
+    syncState: "synced",
+    title,
+    updatedAt: "2026-02-10T00:00:00.000Z",
+  });
+  const mockEngine = createMockEngineClient();
+  mockEngine.emitSlice("favorites", {
+    containers: [workContainer],
+    documents: [makeEngineDoc("Q4 Budget")],
+  });
   activeSpies.push(
-    spyOn(ClientSdk, "subscribeToPersistedDocuments").mockImplementation(
-      (_scope, listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
     ),
   );
-  const emitDocument = (summary: DocumentSummary) =>
-    act(() => {
-      for (const listener of listeners) {
-        listener(summary, { placementChanged: false });
-      }
-    });
 
   saveLocalFavorites(getFavoritesStorageKey("fp-alice"), [
     {
@@ -437,11 +461,12 @@ test("ignores unrelated persisted documents and keeps background reloads quiet w
       kind: "document",
     },
   ]);
-  const documents = new Map([[BUDGET_SUMMARY.id, BUDGET_SUMMARY]]);
-  const harness = createMutableRuntimeHarness({
+  const manualRefresh = Promise.withResolvers<void>();
+  createMutableRuntimeHarness({
     containersReady: true,
-    documents,
+    documents: new Map([[BUDGET_SUMMARY.id, BUDGET_SUMMARY]]),
     nodes: [makeNode("work-folder", "Work")],
+    refreshContainers: () => manualRefresh.promise,
   });
 
   const view = renderHarness();
@@ -450,44 +475,22 @@ test("ignores unrelated persisted documents and keeps background reloads quiet w
   await waitFor(() =>
     expect(view.getByRole("button", { name: "Q4 Budget" })).toBeTruthy(),
   );
-  expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
-  expect(listeners.size).toBe(1);
 
-  // An unrelated write must not reload even past DOCUMENT_SUBSCRIPTION_FLUSH_MS (150ms).
-  emitDocument({ ...BUDGET_SUMMARY, id: "doc-unrelated", title: "Other" });
-  await new Promise((resolve) => setTimeout(resolve, 220));
-  expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
-  expect(refreshButton("idle")).toBeTruthy();
-
-  // Manual Refresh keeps Refresh Probe busy while its document reload is in flight.
-  const manualLoad = Promise.withResolvers<DocumentSummary | null>();
-  harness.setNextDocumentSummaryLoad(manualLoad.promise);
+  // Manual Refresh keeps Refresh Probe busy while container refresh is in flight.
   fireEvent.click(refreshButton("idle"));
-  await waitFor(() => {
-    expect(harness.getLoadDocumentSummaryCalls()).toBe(2);
-    expect(refreshButton("busy")).toBeTruthy();
-  });
+  await waitFor(() => expect(refreshButton("busy")).toBeTruthy());
   await act(async () => {
-    manualLoad.resolve(BUDGET_SUMMARY);
-    await manualLoad.promise;
+    manualRefresh.resolve();
+    await manualRefresh.promise;
   });
   await waitFor(() => expect(refreshButton("idle")).toBeTruthy());
 
-  // Updating the favorited document reloads quietly without flipping Refresh busy.
-  const updatedBudget: DocumentSummary = {
-    ...BUDGET_SUMMARY,
-    title: "Q4 Budget Final",
-  };
-  documents.set(BUDGET_SUMMARY.id, updatedBudget);
-  const nextSummaryLoad = Promise.withResolvers<DocumentSummary | null>();
-  harness.setNextDocumentSummaryLoad(nextSummaryLoad.promise);
-  emitDocument(updatedBudget);
-  await waitFor(() => expect(harness.getLoadDocumentSummaryCalls()).toBe(3));
-  expect(refreshButton("idle")).toBeTruthy();
-
-  await act(async () => {
-    nextSummaryLoad.resolve(updatedBudget);
-    await nextSummaryLoad.promise;
+  // Updating the favorited document via engine favorites slice updates quietly without flipping Refresh busy.
+  act(() => {
+    mockEngine.emitSlice("favorites", {
+      containers: [workContainer],
+      documents: [makeEngineDoc("Q4 Budget Final")],
+    });
   });
   await waitFor(() =>
     expect(view.getByRole("button", { name: "Q4 Budget Final" })).toBeTruthy(),

@@ -1,6 +1,5 @@
 import {
   type OrganizationBillingView,
-  requestAllDomainSyncLanes,
   resolveOrganizationBillingView,
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
@@ -364,9 +363,9 @@ export function BillingProvider({ children }: PropsWithChildren) {
     if (!syncBillingBlockAppliesToOrganization(gate, billing.organizationId)) {
       return;
     }
-    requestAllDomainSyncLanes(tearleads.domainScope);
+    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
     gate.clearBlock(billing.organizationId);
-  }, [billing, tearleads]);
+  }, [billing, engineClient, tearleads]);
 
   return (
     <OrganizationBillingContext.Provider value={value}>

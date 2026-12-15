@@ -7,10 +7,6 @@ import type {
   SyncLaneSnapshot,
   SyncLaneStatus,
 } from "@tearleads/client-sdk";
-import {
-  getDomainSyncCoordinatorSnapshot,
-  subscribeToDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
 import { useCallback, useEffect, useState } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
@@ -68,7 +64,10 @@ function resolveStructuralLaneTimestamps(input: {
       : (previous?.lastRequestedAt ?? lastStartedAt);
   const lastFailedAt = resolveLastFailedAt(input.lastError, previous, now);
   const lastActionAt =
-    previous?.status === input.status ? previous.lastActionAt : now;
+    previous?.status === input.status &&
+    previous.lastCompletedAt === lastCompletedAt
+      ? previous.lastActionAt
+      : now;
   return {
     lastActionAt,
     lastCompletedAt,
@@ -210,11 +209,11 @@ function projectEngineSyncSnapshot(
   );
   const docLanes = (status?.pendingDocumentSyncs ?? []).map((item, index) =>
     buildPendingEngineLane({
-      key: `engine:document:${item.localId}`,
+      key: `documents:${item.localId}`,
       label: item.localId,
       now,
       phase: "document",
-      previous: prevByKey.get(`engine:document:${item.localId}`),
+      previous: prevByKey.get(`documents:${item.localId}`),
       registrationIndex: index + 1,
     }),
   );
@@ -236,38 +235,6 @@ function projectEngineSyncSnapshot(
     pumpActive: structural.running,
     updatedAt: now,
   };
-}
-
-/**
- * Subscribes to the scope's sync coordinator. Lanes can register while a
- * provider renders (the SDK builds its runtimes in render-time memos), so a
- * snapshot can publish in the middle of another component's render. Telling
- * React then would update that view during the render, so the change is
- * handed over in a microtask, once per burst, and React reads the latest
- * snapshot.
- */
-function useDomainSyncSubscription(
-  domainScope: DomainScope,
-): (listener: () => void) => () => void {
-  return useCallback(
-    (listener: () => void) => {
-      let subscribed = true;
-      let scheduled = false;
-      const unsubscribe = subscribeToDomainSyncCoordinator(domainScope, () => {
-        if (scheduled) return;
-        scheduled = true;
-        queueMicrotask(() => {
-          scheduled = false;
-          if (subscribed) listener();
-        });
-      });
-      return () => {
-        subscribed = false;
-        unsubscribe();
-      };
-    },
-    [domainScope],
-  );
 }
 
 function useSubscribeEngineSyncStatus(
@@ -299,40 +266,92 @@ function useSubscribeEngineSyncStatus(
   }, [engineClient, onStatus]);
 }
 
-/** The scope's sync coordinator snapshot, on every lane change. */
+const EMPTY_ENGINE_SYNC_SNAPSHOT: DomainSyncSnapshot =
+  projectEngineSyncSnapshot(null, null);
+
+interface EngineSyncSnapshotStore {
+  getSnapshot: () => DomainSyncSnapshot;
+  subscribe: (listener: () => void) => () => void;
+}
+
+const syncSnapshotStoresByClient = new WeakMap<
+  EngineClient,
+  EngineSyncSnapshotStore
+>();
+
+function getOrCreateEngineSyncSnapshotStore(
+  engineClient: EngineClient,
+): EngineSyncSnapshotStore {
+  const existing = syncSnapshotStoresByClient.get(engineClient);
+  if (existing) return existing;
+
+  let snapshot = projectEngineSyncSnapshot(null, null);
+  let hydrated = false;
+  let unsubscribeEngine: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+
+  const apply = (status: EngineWasmSyncStatus | null) => {
+    hydrated = true;
+    snapshot = projectEngineSyncSnapshot(status, snapshot);
+    for (const listener of [...listeners]) {
+      listener();
+    }
+  };
+
+  const ensureSubscribed = () => {
+    if (unsubscribeEngine !== null) return;
+    unsubscribeEngine = engineClient.onSyncStatus(apply);
+    void engineClient
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (listeners.size === 0) return;
+        if (res.kind === "syncStatus") apply(res.status);
+      })
+      .catch(() => {
+        if (listeners.size === 0) return;
+        if (!hydrated) apply(null);
+      });
+  };
+
+  const store: EngineSyncSnapshotStore = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      ensureSubscribed();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          unsubscribeEngine?.();
+          unsubscribeEngine = null;
+        }
+      };
+    },
+  };
+  syncSnapshotStoresByClient.set(engineClient, store);
+  return store;
+}
+
+const NOOP_SUBSCRIBE = () => () => undefined;
+
+const GET_EMPTY_ENGINE_SYNC_SNAPSHOT = () => EMPTY_ENGINE_SYNC_SNAPSHOT;
+
+/** The active engine's sync snapshot, projected into domain sync lanes. */
 export function useDomainSyncSnapshot(
-  domainScope: DomainScope,
+  _domainScope: DomainScope,
 ): DomainSyncSnapshot {
   const engineClient = useIdentityEngineClient();
-  const subscribe = useDomainSyncSubscription(domainScope);
-  const getSnapshot = useCallback(
-    () => getDomainSyncCoordinatorSnapshot(domainScope),
-    [domainScope],
+  const store = engineClient
+    ? getOrCreateEngineSyncSnapshotStore(engineClient)
+    : null;
+  return useTearleadsExternalValue(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    store ? store.getSnapshot : GET_EMPTY_ENGINE_SYNC_SNAPSHOT,
   );
-  const legacySnapshot = useTearleadsExternalValue(subscribe, getSnapshot);
-  const [engineSnapshot, setEngineSnapshot] = useState<DomainSyncSnapshot>(() =>
-    projectEngineSyncSnapshot(null, null),
-  );
-  const handleStatus = useCallback((status: EngineWasmSyncStatus | null) => {
-    setEngineSnapshot((previous) =>
-      projectEngineSyncSnapshot(status, previous),
-    );
-  }, []);
-  useSubscribeEngineSyncStatus(engineClient, handleStatus);
-
-  return engineClient ? engineSnapshot : legacySnapshot;
 }
 
 /**
  * Whether the scope's structural sync, which lists the container tree and
- * pulls each container's details, is still working: a structural lane is
- * running or requested and its last run did not fail (a run the watchdog
- * abandons records a failure too). A failing lane re-arms on a timer for the
- * rest of the session, so counting it would keep the tree from ever looking
- * settled; it counts again once a run completes. That includes the retry
- * after a single transient failure, which reads as settled until it
- * succeeds. Document lanes are left out: they bring content, not containers,
- * and they wait behind a structural lane that is backing off.
+ * pulls each container's details, is still working.
  */
 export function hasActiveStructuralSync(snapshot: DomainSyncSnapshot): boolean {
   return snapshot.lanes.some(
@@ -347,7 +366,13 @@ function isEngineStructuralSyncActive(
   status: EngineWasmSyncStatus | null,
 ): boolean {
   if (status === null) return true;
-  if (status.lifecycle !== "active" || !status.authenticated) return false;
+  if (
+    status.lifecycle !== "active" ||
+    !status.authenticated ||
+    status.primaryAttention !== null
+  ) {
+    return false;
+  }
   return (
     !status.credentialsInstalled ||
     !status.treeReady ||
@@ -358,20 +383,13 @@ function isEngineStructuralSyncActive(
 }
 
 /**
- * {@link hasActiveStructuralSync} for the scope's coordinator. A view that
+ * {@link hasActiveStructuralSync} for the active engine client. A view that
  * only needs that re-renders when it flips, not on every lane's progress.
  */
 export function useDomainStructuralSyncActive(
-  domainScope: DomainScope,
+  _domainScope: DomainScope,
 ): boolean {
   const engineClient = useIdentityEngineClient();
-  const subscribe = useDomainSyncSubscription(domainScope);
-  const getActive = useCallback(
-    () =>
-      hasActiveStructuralSync(getDomainSyncCoordinatorSnapshot(domainScope)),
-    [domainScope],
-  );
-  const legacyActive = useTearleadsExternalValue(subscribe, getActive);
   const [engineActive, setEngineActive] = useState<boolean>(
     () => engineClient !== null,
   );
@@ -385,5 +403,5 @@ export function useDomainStructuralSyncActive(
   }, []);
   useSubscribeEngineSyncStatus(engineClient, handleStatus);
 
-  return engineClient ? engineActive : legacyActive;
+  return engineActive;
 }

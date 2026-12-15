@@ -1,28 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
   type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-  waitForDomainSyncCoordinatorToSettle,
 } from "@tearleads/client-sdk";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { getOrCreateExplorerUploadHistory } from "./explorerUploadHistory";
 import type { ExplorerUploadItem } from "./explorerUploadItemMachine";
 
 type SyncStatus = "synced" | "pending" | "missing";
 
-const scopes: DomainScope[] = [];
-
-afterEach(() => {
-  for (const scope of scopes.splice(0)) {
-    getOrCreateDomainSyncCoordinator(scope).dispose();
-  }
-});
-
 function createScope(): DomainScope {
-  const scope = createDomainScope();
-  scopes.push(scope);
-  return scope;
+  return createDomainScope();
 }
 
 function queriesWith(statusByLocalId: Map<string, SyncStatus>) {
@@ -77,65 +66,52 @@ function settleConfirmations(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function runLane(domainScope: DomainScope, localId: string) {
-  getOrCreateDomainSyncCoordinator(domainScope).requestLane(
-    `documents:${localId}`,
-  );
-  await waitForDomainSyncCoordinatorToSettle(domainScope, {
-    quietMs: 0,
-    timeoutMs: 1_000,
-  });
-  await settleConfirmations();
-}
-
-function laneStatus(domainScope: DomainScope, localId: string) {
-  return getOrCreateDomainSyncCoordinator(domainScope)
-    .getSnapshot()
-    .lanes.find((lane) => lane.key === `documents:${localId}`)?.status;
-}
-
-test("a completed lane confirmed as synced latches the upload, with no view open", async () => {
+test("a completed sync cycle confirmed as synced latches the upload, with no view open", async () => {
   const domainScope = createScope();
   const statuses = new Map<string, SyncStatus>([["a", "pending"]]);
   const { queries, reads } = queriesWith(statuses);
-  getOrCreateExplorerUploadHistory(domainScope).setDocumentQueries(queries);
-  let fail = false;
-  getOrCreateDomainSyncCoordinator(domainScope).registerLane("documents:a", {
-    // Records the run as failed without logging the intended error.
-    onUnexpectedError: () => undefined,
-    run: async () => {
-      if (fail) throw new Error("later edit failed");
-    },
-  });
+  const mockEngine = createMockEngineClient();
+  const history = getOrCreateExplorerUploadHistory(domainScope);
+  history.setDocumentQueries(queries);
+  history.setEngineClient(mockEngine.client);
   const id = addImported(domainScope, "a");
 
-  // The lane completes but the SDK still holds the attachment.
-  await runLane(domainScope, "a");
+  // While the engine still lists `a` as pending, confirmation waits.
+  mockEngine.emitSyncStatus({
+    pendingDocumentSyncs: [{ documentId: "doc-a", localId: "a" }],
+  });
+  await settleConfirmations();
+  expect(reads).toEqual([]);
+  expect(statusOf(domainScope, id)).toBe("imported");
+
+  // Once the engine drops `a` from pending, check runs; still pending in SQLite stays imported.
+  mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
+  await settleConfirmations();
   expect(reads).toEqual(["a"]);
   expect(statusOf(domainScope, id)).toBe("imported");
 
-  // The next completed run is checked again, and now confirms.
+  // Next idle sync notification confirms as uploaded.
   statuses.set("a", "synced");
-  await runLane(domainScope, "a");
+  mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
+  await settleConfirmations();
   expect(reads).toEqual(["a", "a"]);
   expect(statusOf(domainScope, id)).toBe("uploaded");
 
-  // A later failed run of the same lane does not undo the finished upload.
-  fail = true;
-  await runLane(domainScope, "a");
-  expect(laneStatus(domainScope, "a")).toBe("error");
+  // A later sync error does not undo the finished upload.
+  mockEngine.emitSyncStatus({ primaryAttention: "later edit failed" });
+  await settleConfirmations();
   expect(statusOf(domainScope, id)).toBe("uploaded");
 });
 
-test("a file imported after its lane completed is confirmed at once", async () => {
+test("a file imported while already synced confirms on the next engine update", async () => {
   const domainScope = createScope();
   const { queries } = queriesWith(new Map([["b", "synced"]]));
-  getOrCreateExplorerUploadHistory(domainScope).setDocumentQueries(queries);
-  getOrCreateDomainSyncCoordinator(domainScope).registerLane("documents:b", {
-    run: async () => undefined,
-  });
-  await runLane(domainScope, "b");
+  const mockEngine = createMockEngineClient();
+  const history = getOrCreateExplorerUploadHistory(domainScope);
+  history.setDocumentQueries(queries);
+  history.setEngineClient(mockEngine.client);
   const id = addImported(domainScope, "b");
+  mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
   await settleConfirmations();
   expect(statusOf(domainScope, id)).toBe("uploaded");
 });
@@ -143,15 +119,17 @@ test("a file imported after its lane completed is confirmed at once", async () =
 test("a document deleted before confirmation ends the upload as removed", async () => {
   const domainScope = createScope();
   const { queries, reads } = queriesWith(new Map());
-  getOrCreateExplorerUploadHistory(domainScope).setDocumentQueries(queries);
-  getOrCreateDomainSyncCoordinator(domainScope).registerLane("documents:c", {
-    run: async () => undefined,
-  });
+  const mockEngine = createMockEngineClient();
+  const history = getOrCreateExplorerUploadHistory(domainScope);
+  history.setDocumentQueries(queries);
+  history.setEngineClient(mockEngine.client);
   const id = addImported(domainScope, "c");
-  await runLane(domainScope, "c");
+  mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
+  await settleConfirmations();
   expect(statusOf(domainScope, id)).toBe("removed");
-  // Nothing awaits confirmation, so later runs are not checked.
-  await runLane(domainScope, "c");
+  // Nothing awaits confirmation, so later sync notifications are not checked.
+  mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
+  await settleConfirmations();
   expect(reads).toEqual(["c"]);
 });
 

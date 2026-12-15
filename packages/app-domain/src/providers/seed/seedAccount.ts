@@ -4,12 +4,7 @@ import {
   hkdfSha256,
   hmacSha256,
 } from "@tearleads/crypto";
-import { loadFolderTree } from "./folderTree";
-import {
-  type SeedSession,
-  sleepWithAbort,
-  throwIfSeedAborted,
-} from "./seedSession";
+import { sleepWithAbort, throwIfSeedAborted } from "./seedSession";
 
 // Roster and organization membership writes settle as the read model catches up,
 // which takes a few round trips.
@@ -91,51 +86,4 @@ export function seedLocalId(
     "tearleads.continuity",
     `${rootId}/${datasetSha256}/${key}`,
   );
-}
-
-/**
- * The signed-in account's personal root, organization, signing key, and
- * folders. `command` names the command in the refusal when another
- * organization is active.
- */
-export async function resolveSeedAccount(
-  session: SeedSession,
-  organizationId: string | undefined,
-  command = "Seed",
-) {
-  const { sdk } = session;
-  if (
-    organizationId !== undefined &&
-    organizationId !== sdk.session.defaultOrganizationId
-  ) {
-    throw new Error(
-      `${command} requires the signed-in account's personal organization.`,
-    );
-  }
-  const { memberships, nodes } = await loadFolderTree(session);
-  const org = memberships.find((m) => m.isPersonalOrganizationOwner);
-  if (!org || org.organizationId !== sdk.session.organizationId) {
-    throw new Error(
-      `${command} requires the signed-in account's personal organization.`,
-    );
-  }
-  const rootId = sdk.runtime.input().auth.rootContainerId;
-  const root = nodes.find(
-    (node) =>
-      node.id === rootId &&
-      node.organizationId === org.organizationId &&
-      node.parentId === null,
-  );
-  const keys = sdk.identity.signingKeyPair;
-  if (!root || !keys) {
-    throw new Error(
-      "Could not resolve the account's root and signing identity.",
-    );
-  }
-  return {
-    organizationId: org.organizationId,
-    rootId: root.id,
-    signingPrivateKey: keys.signingPrivateKey,
-    folders: nodes.filter((node) => node.organizationId === org.organizationId),
-  };
 }

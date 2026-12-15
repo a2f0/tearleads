@@ -1,12 +1,20 @@
 import { expect, test } from "bun:test";
 import { projectStoredDocumentState } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
+import { seedDigest } from "./continuityAssets";
 import {
   resolveSeedCalendarDate,
   resolveSeedCalendarDocument,
 } from "./seedCalendar";
 import type { SeedCalendar } from "./seedTypes";
-import { continuitySeedTag } from "./writeContinuityDocument";
+
+function continuitySeedTag(
+  document: ReturnType<typeof resolveSeedCalendarDocument>,
+) {
+  return seedDigest(
+    JSON.stringify([document.relativeDates?.seedTagBasis ?? document, []]),
+  );
+}
 
 test("resolveSeedCalendarDate resolves offset, monthDay, and firstWeekdayOfMonth specs", () => {
   expect(
@@ -134,5 +142,5 @@ test("resolveSeedCalendarDocument produces a valid calendar document in the cale
   );
   const { startDate: laterStart } = laterDay.rows?.[2] ?? {};
   expect(laterStart).toBe("2027-02-14");
-  expect(continuitySeedTag(laterDay, [])).toBe(continuitySeedTag(document, []));
+  expect(continuitySeedTag(laterDay)).toBe(continuitySeedTag(document));
 });

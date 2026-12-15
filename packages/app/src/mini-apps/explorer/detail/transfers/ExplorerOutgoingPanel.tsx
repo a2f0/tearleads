@@ -1,10 +1,9 @@
-import {
-  type ContainerDocumentQueries,
-  type ContainerNode,
-  type DomainScope,
-  type DomainSyncSnapshot,
-  type PendingWriteQueueItem,
-  requestAllDomainSyncLanes,
+import type {
+  ContainerDocumentQueries,
+  ContainerNode,
+  DomainScope,
+  DomainSyncSnapshot,
+  PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +13,7 @@ import {
   MiniAppPanel,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
+import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import { getQueueItems } from "../../../../stores/sync-queues/queueReadMachine";
@@ -363,7 +363,8 @@ export function ExplorerOutgoingPanel({
     getOrCreatePendingWriteQueueStore(domainScope),
     dbReady ? documentQueries : null,
   );
-  const actions = useWriteQueueActions(documentQueries, domainScope);
+  const engineClient = useIdentityEngineClient();
+  const actions = useWriteQueueActions(documentQueries);
   const writes = state.status === "failed" ? NO_ITEMS : getQueueItems(state);
   // Only standalone completed uploads render as Complete in the table; an
   // uploaded file whose document later acquired a pending write reads as that
@@ -380,10 +381,9 @@ export function ExplorerOutgoingPanel({
   useLayoutEffect(() => {
     completedUploadIdsRef.current = completedUploadIds;
   }, [completedUploadIds]);
-  const handleRefresh = useCallback(
-    () => requestAllDomainSyncLanes(domainScope),
-    [domainScope],
-  );
+  const handleRefresh = useCallback(() => {
+    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+  }, [engineClient]);
   const handleClearCompleted = useCallback(() => {
     const ids = completedUploadIdsRef.current;
     if (ids.length === 0) return;

@@ -153,7 +153,7 @@ async function migrateSingleLegacyContactDocument(input: {
  * The empty local-only container row stays in local SQLite (system-slot
  * containers are non-deletable) and is hidden from Explorer by `activeSlots`.
  */
-export async function migrateLocalLegacyContactsContainer(input: {
+async function migrateLocalLegacyContactsContainer(input: {
   readonly engineClient?: EngineClient | null | undefined;
   readonly isCurrent: () => boolean;
   readonly localLegacyContainerId: string;

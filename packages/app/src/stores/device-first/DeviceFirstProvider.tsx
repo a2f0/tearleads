@@ -20,7 +20,6 @@ import {
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { updateEngineContainerStoreApiBaseUrl } from "../explorer/engineContainerContentsStore";
 import { getOrCreateEngineDeviceFirst } from "./engineDeviceFirst";
-import { useDeviceFirstBinding } from "./useDeviceFirstBinding";
 import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
 
@@ -62,18 +61,15 @@ function useEngineOverlaidContainerRuntime(
 }
 
 export function DeviceFirstProvider({ children }: PropsWithChildren) {
-  const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const runtime =
     useEngineOverlaidContainerRuntime(engineClient, true) ??
     tearleads.containerContents.workflowRuntime();
-  const legacyDeviceFirst = useDeviceFirstBinding({
-    enabled: engineClient === null,
-    events: appData.state.events,
-    logLabel: "Container contents",
-    runtime,
-  });
+  const idleDeviceFirst = useRuntimeScopedMemo(
+    () => (engineClient === null ? tearleads.deviceFirst.open() : null),
+    [engineClient, tearleads],
+  );
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const engineDeviceFirst = useMemo(
     () =>
@@ -90,7 +86,8 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     engineDeviceFirst?.view.updateRuntime(runtime);
   }, [apiBaseUrl, engineClient, engineDeviceFirst, runtime]);
 
-  const activeDeviceFirst = engineDeviceFirst ?? legacyDeviceFirst;
+  const activeDeviceFirst =
+    engineDeviceFirst ?? idleDeviceFirst ?? tearleads.deviceFirst.open();
   useDocumentIndexMaintenance(activeDeviceFirst.documentIndexes);
   const value = useMemo(
     () => ({ ...activeDeviceFirst, runtime }),

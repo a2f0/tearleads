@@ -1,9 +1,5 @@
 import { afterEach, expect, jest, test } from "bun:test";
-import {
-  type BlobStore,
-  createDomainScope,
-  type DomainScope,
-} from "@tearleads/client-sdk";
+import type { BlobStore, EngineClient } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
   ATTACHMENT_PREVIEW_NOTICE_LABELS,
@@ -34,11 +30,9 @@ test("an unresponsive read offers a reload, and a failed read a retry", async ()
           });
     },
   } as unknown as BlobStore;
+  const engineClient = {} as EngineClient;
   const view = render(
-    <AttachmentPreviewNotice
-      blobStore={store}
-      domainScope={createDomainScope()}
-    />,
+    <AttachmentPreviewNotice blobStore={store} engineClient={engineClient} />,
   );
   expect(view.queryByRole("status")).toBeNull();
 
@@ -73,17 +67,17 @@ test("an unresponsive read offers a reload, and a failed read a retry", async ()
 });
 
 test("reload waits for open documents to save their edits", async () => {
-  const domainScope = createDomainScope();
+  const engineClient = {} as EngineClient;
   let pending = true;
-  const checked: DomainScope[] = [];
+  const checked: Array<EngineClient | null> = [];
   let reloaded = false;
   const reloading = reloadAfterSavingDocuments(
-    domainScope,
+    engineClient,
     () => {
       reloaded = true;
     },
-    (scope) => {
-      checked.push(scope);
+    (client) => {
+      checked.push(client);
       return pending;
     },
   );
@@ -92,5 +86,5 @@ test("reload waits for open documents to save their edits", async () => {
   pending = false;
   await reloading;
   expect(reloaded).toBe(true);
-  expect(checked.every((scope) => scope === domainScope)).toBe(true);
+  expect(checked.every((client) => client === engineClient)).toBe(true);
 });
