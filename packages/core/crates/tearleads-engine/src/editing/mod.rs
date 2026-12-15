@@ -23,8 +23,10 @@ pub mod document_restore;
 pub mod error;
 /// Document history timeline replay (`DocumentHistoryViewer`).
 pub mod history;
+mod history_canonical;
 /// Pure snapshot comparison between adjacent history stops.
 pub mod history_diff;
+mod history_unit_runs;
 /// Founding-update replay and scratch-state history verification.
 pub mod history_verify;
 /// Device-first local projection coordinator (`LocalProjectionStore` semantics).

@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use loro::{ExportMode, IdSpan, LoroDoc, VersionVector};
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
 use zeroize::Zeroizing;
@@ -16,6 +15,7 @@ use crate::crdt::{
 
 use super::error::EditingError;
 use super::history::{DocumentHistoryViewer, HistoryVersionEntry, read_document_history_view};
+use super::history_canonical::canonical_history_identity;
 use super::history_diff::DocumentHistoryView;
 
 /// The first update of a document replayed alone in a scratch `LoroDoc`.
@@ -156,44 +156,6 @@ fn meet_vv(left: &VersionVector, right: &VersionVector) -> VersionVector {
     meet
 }
 
-fn canonicalize_change_value(change: &mut Value) {
-    if let Some(obj) = change.as_object_mut()
-        && let Some(deps) = obj.get_mut("deps").and_then(Value::as_array_mut)
-    {
-        tearleads_core::canonical::sort_stable_by(deps, |a, b| {
-            a.as_str().unwrap_or("").cmp(b.as_str().unwrap_or(""))
-        });
-    }
-}
-
-fn canonical_history_identity(
-    doc: &LoroDoc,
-    end_vv: &VersionVector,
-) -> Result<String, EditingError> {
-    let schema = doc
-        .export_json_updates_without_peer_compression(&VersionVector::new(), end_vv)
-        .map_err(EngineCrdtError::from)?;
-    let mut val = serde_json::to_value(&schema)
-        .map_err(|err| EditingError::Crdt(EngineCrdtError::Loro(err.to_string())))?;
-    // Omit `start_version` (depends on unrelated peers held by the exporter)
-    // and sort change entries & per-change `deps` deterministically.
-    if let Some(root) = val.as_object_mut() {
-        let _ = root.remove("start_version");
-        if let Some(changes) = root.get_mut("changes").and_then(Value::as_array_mut) {
-            for change in changes.iter_mut() {
-                canonicalize_change_value(change);
-            }
-            tearleads_core::canonical::sort_stable_by(changes, |a, b| {
-                let a_id = a.get("id").and_then(Value::as_str).unwrap_or("");
-                let b_id = b.get("id").and_then(Value::as_str).unwrap_or("");
-                a_id.cmp(b_id)
-            });
-        }
-    }
-    serde_json::to_string(&val)
-        .map_err(|err| EditingError::Crdt(EngineCrdtError::Loro(err.to_string())))
-}
-
 fn identity_of_cut(signed: &LoroDoc, meet: &VersionVector) -> Option<String> {
     let mut spans = Vec::new();
     for (&peer, &end) in meet.iter() {
@@ -286,6 +248,9 @@ pub struct DocumentHistoryVerifiedRange {
     pub writer_user_id: String,
 }
 
+/// Returns sub-ranges of `span` not yet covered by `covered`.
+/// Caller invariant: `covered` is sorted ascending by start and non-overlapping
+/// (maintained by `cover_counter_span`).
 fn uncovered_counter_spans(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
     let mut gaps = Vec::new();
     let mut cursor = span.0;

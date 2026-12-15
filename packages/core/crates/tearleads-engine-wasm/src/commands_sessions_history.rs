@@ -25,6 +25,8 @@ fn open_inspect_viewer<H: EngineHostCallbacks>(
     snapshot_base64: Option<&str>,
 ) -> Result<DocumentHistoryViewer, (&'static str, String)> {
     if let Some(encoded_snapshot) = snapshot_base64 {
+        // An empty base64 string decodes to 0 bytes; `open_from_snapshot_bytes`
+        // treats an empty slice as a fresh empty viewer before `import_snapshot`.
         let bytes = if encoded_snapshot.is_empty() {
             Zeroizing::new(Vec::new())
         } else {

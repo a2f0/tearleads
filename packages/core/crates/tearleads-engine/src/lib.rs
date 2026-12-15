@@ -92,6 +92,8 @@ mod editing_backfill_projection_tests;
 #[cfg(test)]
 mod editing_history_blame_tests;
 #[cfg(test)]
+mod editing_history_verify_tests;
+#[cfg(test)]
 mod editing_local_projection_tests;
 #[cfg(test)]
 mod editing_projection_edge_tests;

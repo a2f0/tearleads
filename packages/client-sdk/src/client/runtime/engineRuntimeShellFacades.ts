@@ -35,93 +35,90 @@ const RESOLVE_NULL = async (): Promise<null> => null;
 const RESOLVE_EMPTY_ARRAY = async <T>(): Promise<T[]> => [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
+const EMPTY_BLOB_INFO = async () => ({ rows: [], totalCount: 0 });
+const EMPTY_CALENDAR_SOURCES = async () => ({
+  sources: [],
+  unhydratedDocumentCount: 0,
+});
+const EMPTY_CALENDAR_ITEMS = async () => ({
+  items: [],
+  unhydratedDocumentCount: 0,
+});
+const EMPTY_CALENDAR_SEARCH = async () => ({
+  items: [],
+  totalCount: 0,
+  unhydratedDocumentCount: 0,
+});
+const EMPTY_DOCUMENT_SEARCH = async () => ({
+  rows: [],
+  totalCount: 0,
+  unhydratedDocumentCount: 0,
+});
+
+function retiredLegacyMessage(facade: string, method: string): string {
+  return `Legacy Tearleads.${facade}.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`;
+}
+
 function retiredLegacyMethod(facade: string, method: string): () => never {
   return () => {
-    throw new Error(
-      `Legacy Tearleads.${facade}.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`,
-    );
+    throw new Error(retiredLegacyMessage(facade, method));
   };
+}
+
+function retiredLegacyAsyncMethod(
+  facade: string,
+  method: string,
+): () => Promise<never> {
+  return () => Promise.reject(new Error(retiredLegacyMessage(facade, method)));
 }
 
 /** Plain-object `UserDevices` facade whose own methods fail closed cleanly. */
 export function createRetiredDevicesFacade(): UserDevices {
+  const m = (name: string) => retiredLegacyAsyncMethod("devices", name);
   return {
-    approvePairing: retiredLegacyMethod("devices", "approvePairing"),
-    cancelPairing: retiredLegacyMethod("devices", "cancelPairing"),
-    finishPairing: retiredLegacyMethod("devices", "finishPairing"),
-    inspectPairing: retiredLegacyMethod("devices", "inspectPairing"),
-    list: retiredLegacyMethod("devices", "list"),
-    pollPairing: retiredLegacyMethod("devices", "pollPairing"),
-    recoverWithSeedPhrase: retiredLegacyMethod(
-      "devices",
-      "recoverWithSeedPhrase",
-    ),
-    remove: retiredLegacyMethod("devices", "remove"),
-    rename: retiredLegacyMethod("devices", "rename"),
-    startPairing: retiredLegacyMethod("devices", "startPairing"),
-    updateDescriptor: retiredLegacyMethod("devices", "updateDescriptor"),
+    approvePairing: m("approvePairing"),
+    cancelPairing: m("cancelPairing"),
+    finishPairing: m("finishPairing"),
+    inspectPairing: m("inspectPairing"),
+    list: m("list"),
+    pollPairing: m("pollPairing"),
+    recoverWithSeedPhrase: m("recoverWithSeedPhrase"),
+    remove: m("remove"),
+    rename: m("rename"),
+    startPairing: m("startPairing"),
+    updateDescriptor: m("updateDescriptor"),
   };
 }
 
 function createRetiredOrganizationMemberships(): OrganizationMemberships {
+  const m = (name: string) =>
+    retiredLegacyAsyncMethod("organizations.memberships", name);
   return {
     appliedRevision: () => undefined,
     loadPausedOrganizationIds: async () => EMPTY_STRING_SET,
-    refresh: retiredLegacyMethod("organizations.memberships", "refresh"),
-    setLeaveRequested: retiredLegacyMethod(
-      "organizations.memberships",
-      "setLeaveRequested",
-    ),
-    setSyncPaused: retiredLegacyMethod(
-      "organizations.memberships",
-      "setSyncPaused",
-    ),
+    refresh: RESOLVE_NULL,
+    setLeaveRequested: m("setLeaveRequested"),
+    setSyncPaused: m("setSyncPaused"),
     subscribeToMemberships: NOOP_UNSUBSCRIBE,
     subscribeToSyncPauses: NOOP_UNSUBSCRIBE,
   };
 }
 
 function createRetiredOrganizationBillingMethods() {
+  const m = (name: string) => retiredLegacyAsyncMethod("organizations", name);
   return {
-    cancelStripeSubscription: retiredLegacyMethod(
-      "organizations",
-      "cancelStripeSubscription",
-    ),
-    changeStripePlan: retiredLegacyMethod("organizations", "changeStripePlan"),
-    checkNativePurchaseEligibility: retiredLegacyMethod(
-      "organizations",
-      "checkNativePurchaseEligibility",
-    ),
-    claimNativeSubscription: retiredLegacyMethod(
-      "organizations",
-      "claimNativeSubscription",
-    ),
-    createStripeCheckout: retiredLegacyMethod(
-      "organizations",
-      "createStripeCheckout",
-    ),
-    createStripeCheckoutSession: retiredLegacyMethod(
-      "organizations",
-      "createStripeCheckoutSession",
-    ),
-    loadBilling: retiredLegacyMethod("organizations", "loadBilling"),
-    loadBillingForOrganization: retiredLegacyMethod(
-      "organizations",
-      "loadBillingForOrganization",
-    ),
-    loadBillingHistory: retiredLegacyMethod(
-      "organizations",
-      "loadBillingHistory",
-    ),
-    loadBillingManagementUrl: retiredLegacyMethod(
-      "organizations",
-      "loadBillingManagementUrl",
-    ),
-    loadStripeCheckoutOptions: retiredLegacyMethod(
-      "organizations",
-      "loadStripeCheckoutOptions",
-    ),
-    startTrial: retiredLegacyMethod("organizations", "startTrial"),
+    cancelStripeSubscription: m("cancelStripeSubscription"),
+    changeStripePlan: m("changeStripePlan"),
+    checkNativePurchaseEligibility: m("checkNativePurchaseEligibility"),
+    claimNativeSubscription: m("claimNativeSubscription"),
+    createStripeCheckout: m("createStripeCheckout"),
+    createStripeCheckoutSession: m("createStripeCheckoutSession"),
+    loadBilling: m("loadBilling"),
+    loadBillingForOrganization: m("loadBillingForOrganization"),
+    loadBillingHistory: m("loadBillingHistory"),
+    loadBillingManagementUrl: m("loadBillingManagementUrl"),
+    loadStripeCheckoutOptions: m("loadStripeCheckoutOptions"),
+    startTrial: m("startTrial"),
   };
 }
 
@@ -131,69 +128,39 @@ function createRetiredOrganizationBillingMethods() {
  * properties so spies and callers observe fail-closed behavior cleanly.
  */
 export function createRetiredOrganizationsFacade(): Organizations {
+  const m = (name: string) => retiredLegacyAsyncMethod("organizations", name);
   return {
     ...createRetiredOrganizationBillingMethods(),
-    abandonPendingPolicyMutation: retiredLegacyMethod(
-      "organizations",
-      "abandonPendingPolicyMutation",
-    ),
-    addUserToGroup: retiredLegacyMethod("organizations", "addUserToGroup"),
-    createGroup: retiredLegacyMethod("organizations", "createGroup"),
-    deleteGroup: retiredLegacyMethod("organizations", "deleteGroup"),
-    discardUnreadablePolicyMutation: retiredLegacyMethod(
-      "organizations",
-      "discardUnreadablePolicyMutation",
-    ),
+    abandonPendingPolicyMutation: m("abandonPendingPolicyMutation"),
+    addUserToGroup: m("addUserToGroup"),
+    createGroup: m("createGroup"),
+    deleteGroup: m("deleteGroup"),
+    discardUnreadablePolicyMutation: m("discardUnreadablePolicyMutation"),
     listLocalOrganizations: RESOLVE_EMPTY_ARRAY,
-    listPendingBlobDeletions: retiredLegacyMethod(
-      "organizations",
-      "listPendingBlobDeletions",
-    ),
+    listPendingBlobDeletions: m("listPendingBlobDeletions"),
     loadAppliedReadModelCursor: RESOLVE_NULL,
-    loadDataUsage: retiredLegacyMethod("organizations", "loadDataUsage"),
+    loadDataUsage: m("loadDataUsage"),
     loadDeviceDataUsage: RESOLVE_NULL,
-    loadDirectoryAndGroups: retiredLegacyMethod(
-      "organizations",
-      "loadDirectoryAndGroups",
-    ),
-    loadDirectoryAndGroupsAfterMutation: retiredLegacyMethod(
-      "organizations",
+    loadDirectoryAndGroups: m("loadDirectoryAndGroups"),
+    loadDirectoryAndGroupsAfterMutation: m(
       "loadDirectoryAndGroupsAfterMutation",
     ),
     loadGrants: RESOLVE_NULL,
     loadGroupContainers: RESOLVE_NULL,
     loadGroupMembers: RESOLVE_NULL,
-    loadGroupPresentationDetails: retiredLegacyMethod(
-      "organizations",
-      "loadGroupPresentationDetails",
-    ),
+    loadGroupPresentationDetails: m("loadGroupPresentationDetails"),
     loadLocalDataUsage: RESOLVE_NULL,
     loadLocalDirectoryAndGroups: RESOLVE_NULL,
-    loadPolicyHistory: retiredLegacyMethod(
-      "organizations",
-      "loadPolicyHistory",
-    ),
+    loadPolicyHistory: m("loadPolicyHistory"),
     loadUserDetail: RESOLVE_NULL,
     memberships: createRetiredOrganizationMemberships(),
     readPendingPolicyMutation: RESOLVE_NULL,
-    removeUserFromGroup: retiredLegacyMethod(
-      "organizations",
-      "removeUserFromGroup",
-    ),
-    retryPendingPolicyMutation: retiredLegacyMethod(
-      "organizations",
-      "retryPendingPolicyMutation",
-    ),
-    revokeGrant: retiredLegacyMethod("organizations", "revokeGrant"),
-    setRosterTwoFactorRequired: retiredLegacyMethod(
-      "organizations",
-      "setRosterTwoFactorRequired",
-    ),
-    updateProfile: retiredLegacyMethod("organizations", "updateProfile"),
-    updateRosterEntry: retiredLegacyMethod(
-      "organizations",
-      "updateRosterEntry",
-    ),
+    removeUserFromGroup: m("removeUserFromGroup"),
+    retryPendingPolicyMutation: m("retryPendingPolicyMutation"),
+    revokeGrant: m("revokeGrant"),
+    setRosterTwoFactorRequired: m("setRosterTwoFactorRequired"),
+    updateProfile: m("updateProfile"),
+    updateRosterEntry: m("updateRosterEntry"),
   };
 }
 
@@ -303,17 +270,20 @@ export function createShellDocuments(input: {
   >[0];
 }): Documents {
   return {
-    createSeeded: retiredLegacyMethod("documents", "createSeeded"),
-    delete: retiredLegacyMethod("documents", "delete"),
+    createSeeded: retiredLegacyAsyncMethod("documents", "createSeeded"),
+    delete: retiredLegacyAsyncMethod("documents", "delete"),
     findLocalIdByDocumentId: RESOLVE_NULL,
     list: RESOLVE_NULL,
     open: (openInput) => createIdleDocumentStore(openInput),
-    openHistory: retiredLegacyMethod("documents", "openHistory"),
-    readFoundingUpdate: retiredLegacyMethod("documents", "readFoundingUpdate"),
-    retryDownload: retiredLegacyMethod("documents", "retryDownload"),
+    openHistory: retiredLegacyAsyncMethod("documents", "openHistory"),
+    readFoundingUpdate: retiredLegacyAsyncMethod(
+      "documents",
+      "readFoundingUpdate",
+    ),
+    retryDownload: retiredLegacyAsyncMethod("documents", "retryDownload"),
     subscribe: (listener) =>
       subscribeToPersistedDocuments(input.getDomainScope(), listener),
-    verifyHistory: retiredLegacyMethod("documents", "verifyHistory"),
+    verifyHistory: retiredLegacyAsyncMethod("documents", "verifyHistory"),
     workflowRuntime: (containerId) => input.documentsRuntime(containerId),
   };
 }
@@ -379,7 +349,7 @@ export function createShellContainerContents(input: {
   } = input;
   const idleDocumentQueries = createIdleContainerDocumentQueries();
   return {
-    discoverContainerDocuments: retiredLegacyMethod(
+    discoverContainerDocuments: retiredLegacyAsyncMethod(
       "containerContents",
       "discoverContainerDocuments",
     ),
@@ -388,19 +358,16 @@ export function createShellContainerContents(input: {
         documentsRuntime(containerId),
       ),
     documentQueries: () => idleDocumentQueries,
-    ensureDocumentCalendarIndex: retiredLegacyMethod(
+    ensureDocumentCalendarIndex: retiredLegacyAsyncMethod(
       "containerContents",
       "ensureDocumentCalendarIndex",
     ),
-    ensureDocumentSearchIndex: retiredLegacyMethod(
+    ensureDocumentSearchIndex: retiredLegacyAsyncMethod(
       "containerContents",
       "ensureDocumentSearchIndex",
     ),
-    listBlobInfo: retiredLegacyMethod("containerContents", "listBlobInfo"),
-    listCalendarSources: retiredLegacyMethod(
-      "containerContents",
-      "listCalendarSources",
-    ),
+    listBlobInfo: EMPTY_BLOB_INFO,
+    listCalendarSources: EMPTY_CALENDAR_SOURCES,
     loadContainerInfo: (infoInput) =>
       loadShellContainerInfo(apiClient, infoInput),
     loadDocumentAttributionRanges: (query) =>
@@ -422,22 +389,10 @@ export function createShellContainerContents(input: {
       });
     },
     openTree: () => idleDeviceFirst.containerStore,
-    pullDocumentContent: retiredLegacyMethod(
-      "containerContents",
-      "pullDocumentContent",
-    ),
-    queryCalendarItems: retiredLegacyMethod(
-      "containerContents",
-      "queryCalendarItems",
-    ),
-    searchCalendarItems: retiredLegacyMethod(
-      "containerContents",
-      "searchCalendarItems",
-    ),
-    searchDocuments: retiredLegacyMethod(
-      "containerContents",
-      "searchDocuments",
-    ),
+    pullDocumentContent: NOOP,
+    queryCalendarItems: EMPTY_CALENDAR_ITEMS,
+    searchCalendarItems: EMPTY_CALENDAR_SEARCH,
+    searchDocuments: EMPTY_DOCUMENT_SEARCH,
     workflowRuntime: () => containerRuntime(),
   };
 }
@@ -495,6 +450,6 @@ export function createShellUserIdentities(input: {
         userId: validated.userId,
       };
     },
-    verifyLink: retiredLegacyMethod("userIdentities", "verifyLink"),
+    verifyLink: retiredLegacyAsyncMethod("userIdentities", "verifyLink"),
   };
 }
