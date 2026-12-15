@@ -301,6 +301,7 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(p, "writerUserId")) &&
         isNonEmptyString(prop(p, "signingPrivateKeyBase64")) &&
         isOptNullableStr(prop(p, "epoch1UserEncryptionSecretKeyBase64")) &&
+        isOptNullableStr(prop(p, "identityTrustDomain")) &&
         isOptStr(prop(p, "referenceDate")) &&
         isOptBool(prop(p, "applyMemberAdditions")) &&
         isValidSeedAssets(prop(p, "assets")) &&
@@ -333,6 +334,7 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(p, "writerUserId")) &&
         isNonEmptyString(prop(p, "signingPrivateKeyBase64")) &&
         isOptNullableStr(prop(p, "epoch1UserEncryptionSecretKeyBase64")) &&
+        isOptNullableStr(prop(p, "identityTrustDomain")) &&
         isOptStr(prop(p, "verifyFoldersReferenceDate")) &&
         isOptBool(prop(p, "expectMemberAdditions")) &&
         isValidSeedAssets(prop(p, "assets")) &&

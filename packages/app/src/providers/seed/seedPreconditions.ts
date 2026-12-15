@@ -138,8 +138,10 @@ export function useSeedPreconditions(state: SeedRunnerState) {
   const peerSharingSupported =
     hostConfig.profile.features.panePeerUserIds && !rustEngineBacked;
 
+  const apiBaseUrl = hostConfig.apiBaseUrl;
   return useMemo(
     () => ({
+      apiBaseUrl,
       canRunContinuity: !isBusy && reasons.continuityBlockedReason === null,
       canRunDisasterRecovery:
         !isBusy && reasons.disasterRecoveryBlockedReason === null,
@@ -158,6 +160,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
       syncRefusalsRemoteBlockedReason: reasons.syncRefusalsRemoteBlockedReason,
     }),
     [
+      apiBaseUrl,
       continuityAssetsAvailable,
       continuityAssetsUrl,
       isBusy,

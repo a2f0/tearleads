@@ -377,6 +377,7 @@ function useSeedActions(
         "Downloading Continuity dataset",
         async (runId, signal, trace) =>
           runBrowserContinuitySeed({
+            apiBaseUrl: preconditions.apiBaseUrl,
             continuityAssetsUrl,
             engineClient,
             log,

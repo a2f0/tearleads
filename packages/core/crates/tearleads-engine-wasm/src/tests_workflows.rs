@@ -5,9 +5,7 @@ use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
-};
+use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
@@ -20,7 +18,7 @@ use tearleads_engine::sync::hex_lower;
 use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
 
 fn call_state(
     host: &NativeCallbackHost,
@@ -317,25 +315,15 @@ fn seed_org_runtime_fixtures(host: &NativeCallbackHost) {
         },
     )
     .unwrap();
-    let _ = save_user_device_enrollment(
+    save_test_device_enrollment(
         &mut storage,
-        &UserDeviceEnrollment {
-            identity_trust_domain: "https://api.example".to_owned(),
-            user_id: "alice".to_owned(),
-            status: DeviceEnrollmentStatus::Enrolled,
-            device_id: "dev-1".to_owned(),
-            signing_public_key: "pub-sign".to_owned(),
-            signing_private_key: "SECRET-SIGN-KEY".to_owned(),
-            encapsulation_public_key: "pub-enc".to_owned(),
-            encapsulation_secret_key: "SECRET-ENC-KEY".to_owned(),
-            key_epoch_secrets: "[\"SECRET-EPOCH\"]".to_owned(),
-            chain_version: 2,
-            chain_state_hash: "a".repeat(64),
-            updated_at: "2026-04-01T00:00:03Z".to_owned(),
-        },
-        false,
-    )
-    .unwrap();
+        "https://api.example",
+        "alice",
+        DeviceEnrollmentStatus::Enrolled,
+        "dev-1",
+        "[\"SECRET-EPOCH\"]".to_owned(),
+        2,
+    );
 }
 
 #[test]

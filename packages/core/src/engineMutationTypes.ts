@@ -173,18 +173,23 @@ export interface EngineRestoreDocumentContentResult {
   readonly calendarChanged: boolean;
 }
 
-export interface EngineSeedLocalContinuityInput {
-  readonly organizationId: string;
+interface EngineSeedLocalCommonInput {
   readonly rootId: string;
   readonly writerUserId: string;
   readonly signingPrivateKeyBase64: string;
   readonly epoch1UserEncryptionSecretKeyBase64?: string | null;
-  readonly referenceDate?: string;
-  readonly applyMemberAdditions?: boolean;
+  readonly identityTrustDomain?: string | null;
   /** Map from relative genesis asset path (e.g. `manifest.json`, `tearleads/seed.json`) to canonical base64 bytes. */
   readonly assets: Readonly<Record<string, string>>;
   readonly blobKeyBase64?: string;
   readonly blobNamespace?: string;
+}
+
+export interface EngineSeedLocalContinuityInput
+  extends EngineSeedLocalCommonInput {
+  readonly organizationId: string;
+  readonly referenceDate?: string;
+  readonly applyMemberAdditions?: boolean;
 }
 
 export interface EngineSeedLocalContinuityResult {
@@ -236,16 +241,9 @@ export interface EngineSeedLocalSyncRefusalsResult {
   readonly noticeId: string | null;
 }
 
-export interface EngineSeedVerifyLocalInput {
-  readonly rootId: string;
-  readonly writerUserId: string;
-  readonly signingPrivateKeyBase64: string;
-  readonly epoch1UserEncryptionSecretKeyBase64?: string | null;
+export interface EngineSeedVerifyLocalInput extends EngineSeedLocalCommonInput {
   readonly verifyFoldersReferenceDate?: string;
   readonly expectMemberAdditions?: boolean;
-  readonly assets: Readonly<Record<string, string>>;
-  readonly blobKeyBase64?: string;
-  readonly blobNamespace?: string;
 }
 
 export interface EngineSeedVerifyLocalResult {
