@@ -12,7 +12,6 @@ import type { BrowserMemorySnapshot } from "./benchClientMemory";
 import type {
   BenchmarkCliOptions,
   BrowserId,
-  CandidateId,
   ColdInitSample,
   MemoryFootprint,
 } from "./benchmarkEngineWorkerReport";
@@ -219,20 +218,11 @@ async function withFreshContext<T>(
   }
 }
 
-async function gotoBenchPage(
-  page: Page,
-  candidate: CandidateId,
-): Promise<void> {
-  const path =
-    candidate === "engine-worker" ? "/bench/engine" : "/bench/sqlite";
-  const expectedText =
-    candidate === "engine-worker"
-      ? "Engine benchmark ready"
-      : "SQLite benchmark ready";
-  await page.goto(path, { waitUntil: "domcontentloaded" });
+async function gotoBenchPage(page: Page): Promise<void> {
+  await page.goto("/bench/engine", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(
     (expected) => document.querySelector("output")?.textContent === expected,
-    expectedText,
+    "Engine benchmark ready",
     { timeout: 15_000 },
   );
 }
@@ -241,7 +231,6 @@ export async function runOneColdInit(
   browserId: BrowserId,
   sharedBrowser: Browser | null,
   baseURL: string,
-  candidate: CandidateId,
   iteration: number,
 ): Promise<ColdInitSample> {
   return withFreshContext(
@@ -249,36 +238,21 @@ export async function runOneColdInit(
     sharedBrowser,
     baseURL,
     async (_, page) => {
-      await gotoBenchPage(page, candidate);
+      await gotoBenchPage(page);
       const suffix = `${browserId}-cold-${iteration}-${crypto.randomUUID().slice(0, 8)}`;
-      if (candidate === "engine-worker") {
-        return page.evaluate(
-          (params) => {
-            const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
-              runColdInit(p: typeof params): Promise<ColdInitSample>;
-            };
-            return api.runColdInit(params);
-          },
-          {
-            dbName: `bench-engine-${suffix}`,
-            key: BENCH_KEY,
-            runtimePeerSeed: `peer-${suffix}`,
-            scopeKey: `scope-${suffix}`,
-            workerUrl: "/engine-worker.js",
-          },
-        );
-      }
       return page.evaluate(
         (params) => {
-          const api = Reflect.get(globalThis, "__tearleadsSqliteBench") as {
+          const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
             runColdInit(p: typeof params): Promise<ColdInitSample>;
           };
           return api.runColdInit(params);
         },
         {
-          dbName: `bench-sqlite-${suffix}`,
+          dbName: `bench-engine-${suffix}`,
           key: BENCH_KEY,
-          workerUrl: "/worker.js",
+          runtimePeerSeed: `peer-${suffix}`,
+          scopeKey: `scope-${suffix}`,
+          workerUrl: "/engine-worker.js",
         },
       );
     },
@@ -289,7 +263,6 @@ export async function runWarmWorkload(
   browserId: BrowserId,
   sharedBrowser: Browser | null,
   baseURL: string,
-  candidate: CandidateId,
   options: BenchmarkCliOptions,
 ): Promise<RawWorkloadOutput> {
   return withFreshContext(
@@ -297,46 +270,26 @@ export async function runWarmWorkload(
     sharedBrowser,
     baseURL,
     async (_, page) => {
-      await gotoBenchPage(page, candidate);
+      await gotoBenchPage(page);
       const suffix = `${browserId}-warm-${crypto.randomUUID().slice(0, 8)}`;
-      if (candidate === "engine-worker") {
-        return page.evaluate(
-          (params) => {
-            const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
-              runWorkload(p: typeof params): Promise<RawWorkloadOutput>;
-            };
-            return api.runWorkload(params);
-          },
-          {
-            dbName: `bench-engine-${suffix}`,
-            key: BENCH_KEY,
-            probeMemory: false,
-            queryOps: options.queryOps,
-            runtimePeerSeed: `peer-${suffix}`,
-            scopeKey: `scope-${suffix}`,
-            seedDocuments: options.seedDocuments,
-            txOps: options.txOps,
-            warmupOps: options.warmupOps,
-            workerUrl: "/engine-worker.js",
-          },
-        );
-      }
       return page.evaluate(
         (params) => {
-          const api = Reflect.get(globalThis, "__tearleadsSqliteBench") as {
+          const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
             runWorkload(p: typeof params): Promise<RawWorkloadOutput>;
           };
           return api.runWorkload(params);
         },
         {
-          dbName: `bench-sqlite-${suffix}`,
+          dbName: `bench-engine-${suffix}`,
           key: BENCH_KEY,
           probeMemory: false,
           queryOps: options.queryOps,
+          runtimePeerSeed: `peer-${suffix}`,
+          scopeKey: `scope-${suffix}`,
           seedDocuments: options.seedDocuments,
           txOps: options.txOps,
           warmupOps: options.warmupOps,
-          workerUrl: "/worker.js",
+          workerUrl: "/engine-worker.js",
         },
       );
     },
@@ -345,45 +298,24 @@ export async function runWarmWorkload(
 
 async function evaluateMemoryPass(
   page: Page,
-  candidate: CandidateId,
   suffix: string,
   workerUrl: string,
   options: BenchmarkCliOptions,
 ): Promise<BrowserMemorySnapshot> {
-  if (candidate === "engine-worker") {
-    return page.evaluate(
-      (params) => {
-        const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
-          runMemoryPass(p: typeof params): Promise<BrowserMemorySnapshot>;
-        };
-        return api.runMemoryPass(params);
-      },
-      {
-        dbName: `bench-engine-${suffix}`,
-        key: BENCH_KEY,
-        probeMemory: true,
-        queryOps: options.queryOps,
-        runtimePeerSeed: `peer-${suffix}`,
-        scopeKey: `scope-${suffix}`,
-        seedDocuments: options.seedDocuments,
-        txOps: options.txOps,
-        warmupOps: options.warmupOps,
-        workerUrl,
-      },
-    );
-  }
   return page.evaluate(
     (params) => {
-      const api = Reflect.get(globalThis, "__tearleadsSqliteBench") as {
+      const api = Reflect.get(globalThis, "__tearleadsEngineBench") as {
         runMemoryPass(p: typeof params): Promise<BrowserMemorySnapshot>;
       };
       return api.runMemoryPass(params);
     },
     {
-      dbName: `bench-sqlite-${suffix}`,
+      dbName: `bench-engine-${suffix}`,
       key: BENCH_KEY,
       probeMemory: true,
       queryOps: options.queryOps,
+      runtimePeerSeed: `peer-${suffix}`,
+      scopeKey: `scope-${suffix}`,
       seedDocuments: options.seedDocuments,
       txOps: options.txOps,
       warmupOps: options.warmupOps,
@@ -396,7 +328,6 @@ export async function runMemoryFootprintPass(
   browserId: BrowserId,
   sharedBrowser: Browser | null,
   baseURL: string,
-  candidate: CandidateId,
   options: BenchmarkCliOptions,
 ): Promise<MemoryFootprint> {
   return withFreshContext(
@@ -404,16 +335,10 @@ export async function runMemoryFootprintPass(
     sharedBrowser,
     baseURL,
     async (context, page) => {
-      await gotoBenchPage(page, candidate);
+      await gotoBenchPage(page);
       const suffix = `${browserId}-mem-${crypto.randomUUID().slice(0, 8)}`;
-      const workerUrl =
-        candidate === "engine-worker"
-          ? "/mem-probe-engine-worker.js"
-          : "/mem-probe-worker.js";
-      const globalKey =
-        candidate === "engine-worker"
-          ? "__tearleadsEngineBench"
-          : "__tearleadsSqliteBench";
+      const workerUrl = "/mem-probe-engine-worker.js";
+      const globalKey = "__tearleadsEngineBench";
       const cdpTracker =
         browserId === "chromium"
           ? await attachChromiumCdpTracker(context, page, workerUrl)
@@ -421,7 +346,6 @@ export async function runMemoryFootprintPass(
       try {
         const snapshot = await evaluateMemoryPass(
           page,
-          candidate,
           suffix,
           workerUrl,
           options,

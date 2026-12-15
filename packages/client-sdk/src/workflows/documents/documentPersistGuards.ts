@@ -12,7 +12,7 @@ import {
 } from "./documentMutationPreparation";
 
 /** Refuse a queued update after another subsystem deleted its canonical row. */
-export async function refuseDeletedDocumentPersist(input: {
+async function refuseDeletedDocumentPersist(input: {
   currentRecord: StoredDocumentRecord | null;
   deleteDocumentPlacements: DocumentPlacementCleanup;
   documentProjectors: DocumentProjectorRegistry;

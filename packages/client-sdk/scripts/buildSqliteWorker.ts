@@ -4,7 +4,6 @@ import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  getDefaultDatabaseWorkerEntrypointUrl,
   getSqliteLicensesUrl,
   getSqliteWasmAssetUrl,
 } from "@tearleads/sqlite-worker/assets";
@@ -77,24 +76,17 @@ async function buildBundledWorker(
   return source;
 }
 
-// Writes the files a host serves for createSQLiteRuntime and the co-located
-// Rust engine worker: each worker as one self-contained module, the SQLite and
-// Rust engine WebAssembly modules they load beside themselves (resolved against
-// each module's own URL), and the SQLite licenses.
+// Writes the files a host serves for the co-located Rust engine worker: one
+// self-contained module, the SQLite and Rust engine WebAssembly modules it
+// loads beside itself (resolved against the module's own URL), and the SQLite
+// licenses.
 export async function buildSqliteWorker(outDir: string): Promise<void> {
   buildSqliteInstance();
-  const [workerSource, engineWorkerSource] = await Promise.all([
-    buildBundledWorker(
-      fileURLToPath(getDefaultDatabaseWorkerEntrypointUrl()),
-      "the SQLite worker",
-    ),
-    buildBundledWorker(
-      engineWorkerEntrypointPath,
-      "the co-located Rust engine worker",
-    ),
-  ]);
+  const engineWorkerSource = await buildBundledWorker(
+    engineWorkerEntrypointPath,
+    "the co-located Rust engine worker",
+  );
   await mkdir(outDir, { recursive: true });
-  await Bun.write(join(outDir, "worker.js"), workerSource);
   await Bun.write(join(outDir, "engine-worker.js"), engineWorkerSource);
   await copyFile(
     fileURLToPath(getSqliteWasmAssetUrl()),

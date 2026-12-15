@@ -25,17 +25,16 @@ import {
 import { buildMemoryProbeWorkerSource } from "./benchmarkEngineWorkerServer";
 
 function sampleCandidate(
-  candidate: "engine-worker" | "sqlite-worker",
   scale: number,
   includeHeap: boolean,
 ): CandidateBrowserReport {
   return {
-    candidate,
+    candidate: "engine-worker",
     coldInit: {
       open: summarizeLatencies([100 * scale, 110 * scale, 120 * scale]),
       migrate: summarizeLatencies([20 * scale, 25 * scale, 30 * scale]),
       total: summarizeLatencies([120 * scale, 135 * scale, 150 * scale]),
-      tableCount: candidate === "engine-worker" ? 74 : 62,
+      tableCount: 74,
     },
     queries: {
       indexedLookup: summarizeLatencies([0.5 * scale, 0.7 * scale]),
@@ -48,7 +47,7 @@ function sampleCandidate(
     },
     memory: {
       workerWasmLinearMemoryBytes: 16 * 1024 * 1024 * scale,
-      workerWasmMemoryCount: candidate === "engine-worker" ? 2 : 1,
+      workerWasmMemoryCount: 2,
       workerJsHeapUsedBytes: includeHeap ? 4 * 1024 * 1024 : null,
       workerJsHeapTotalBytes: includeHeap ? 8 * 1024 * 1024 : null,
       pageJsHeapUsedBytes: includeHeap ? 10 * 1024 * 1024 : null,
@@ -181,43 +180,19 @@ describe("benchmarkEngineWorker helpers", () => {
     try {
       const files = {
         engineWorkerJs: join(dir, "engine-worker.js"),
-        workerJs: join(dir, "worker.js"),
         sqliteWasm: join(dir, "sqlite3.wasm"),
         engineWasm: join(dir, "tearleads_engine_wasm.wasm"),
-        coreWasm: join(dir, "tearleads_wasm_bg.wasm"),
-        loroWasm: join(dir, "loro_wasm_bg.wasm"),
       };
       await Promise.all([
         writeFile(files.engineWorkerJs, "a".repeat(1000)),
-        writeFile(files.workerJs, "b".repeat(800)),
         writeFile(files.sqliteWasm, "c".repeat(4000)),
         writeFile(files.engineWasm, "d".repeat(6000)),
-        writeFile(files.coreWasm, "e".repeat(2000)),
-        writeFile(files.loroWasm, "f".repeat(3000)),
       ]);
       const sizes = await measureArtifactSizes(files, dir);
-      expect(sizes.assets).toHaveLength(6);
+      expect(sizes.assets).toHaveLength(3);
       expect(sizes.assets[0]?.path).toBe("engine-worker.js");
       expect(sizes.totals.engineWorkerBundle.rawBytes).toBe(11_000);
-      expect(sizes.totals.sqliteWorkerOnly.rawBytes).toBe(4_800);
-      expect(sizes.totals.sqliteWorkerPlusCoreWasm?.rawBytes).toBe(6_800);
-      expect(sizes.totals.sqliteWorkerPlusCoreAndLoroWasm?.rawBytes).toBe(
-        9_800,
-      );
       expect(sizes.totals.engineWorkerBundle.gzipBytes).toBeGreaterThan(0);
-
-      const minimal = await measureArtifactSizes(
-        {
-          engineWorkerJs: files.engineWorkerJs,
-          workerJs: files.workerJs,
-          sqliteWasm: files.sqliteWasm,
-          engineWasm: files.engineWasm,
-        },
-        dir,
-      );
-      expect(minimal.assets).toHaveLength(4);
-      expect(minimal.totals.sqliteWorkerPlusCoreWasm).toBeNull();
-      expect(minimal.totals.sqliteWorkerPlusCoreAndLoroWasm).toBeNull();
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
@@ -253,12 +228,6 @@ describe("benchmarkEngineWorker helpers", () => {
         ],
         totals: {
           engineWorkerBundle: { rawBytes: 5_000_000, gzipBytes: 1_500_000 },
-          sqliteWorkerOnly: { rawBytes: 1_300_000, gzipBytes: 500_000 },
-          sqliteWorkerPlusCoreWasm: { rawBytes: 2_900_000, gzipBytes: 980_000 },
-          sqliteWorkerPlusCoreAndLoroWasm: {
-            rawBytes: 4_500_000,
-            gzipBytes: 1_600_000,
-          },
         },
       },
       browsers: [
@@ -266,15 +235,13 @@ describe("benchmarkEngineWorker helpers", () => {
           browser: "chromium",
           browserVersion: "145.0",
           persistence: "opfs-sahpool",
-          engineWorker: sampleCandidate("engine-worker", 1, true),
-          sqliteWorker: sampleCandidate("sqlite-worker", 2, true),
+          engineWorker: sampleCandidate(1, true),
         },
         {
           browser: "webkit",
           browserVersion: "26.0",
           persistence: "opfs-sahpool",
-          engineWorker: sampleCandidate("engine-worker", 1, false),
-          sqliteWorker: sampleCandidate("sqlite-worker", 2, false),
+          engineWorker: sampleCandidate(1, false),
         },
       ],
     };
@@ -283,7 +250,6 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(md).toContain("# Cross-Browser Engine Worker Benchmark");
     expect(md).toContain("Chromium");
     expect(md).toContain("WebKit (Safari)");
-    expect(md).toContain("2.00x");
     expect(md).toContain("| N/A |");
     expect(md).toContain("Combined Totals");
   });

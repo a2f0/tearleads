@@ -9,10 +9,9 @@ behavior into the SDK rather than duplicate its setup.
 | Entry point | Use for |
 | --- | --- |
 | `@tearleads/client-sdk` | `Tearleads`, SDK service types, local keyring helpers, document contracts, sync diagnostics, stores, purchase capabilities, and public workflow symbols |
-| `@tearleads/client-sdk/sqlite` | Default SQLite worker runtime factory (`createSQLiteRuntime`), opt-in co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, executor contracts, the lost-connection error (`DatabaseConnectionLostError`, `isDatabaseConnectionLostError`, also raised when the worker revokes an idle transaction), `isDatabaseTransactionBusyError` for a statement refused behind another tab's transaction, `classifyDatabaseFailure` (`DatabaseFailureKind`) and `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs) to keep such refusals out of retry budgets, and adapter helpers |
-| `@tearleads/client-sdk/sqlite/worker.js` | The default SQLite worker module to serve |
-| `@tearleads/client-sdk/sqlite/engine-worker.js` | The opt-in co-located browser Rust engine Dedicated Worker module to serve |
-| `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `worker.js` and `engine-worker.js` |
+| `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), executor contracts, `isDatabaseTransactionBusyError`, `classifyDatabaseFailure` (`DatabaseFailureKind`), `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs), and adapter helpers |
+| `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located browser Rust engine Dedicated Worker module to serve |
+| `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the SQLite files |
 | `@tearleads/client-sdk/testing` | Trusted-identity fixtures for integration tests; never production code |
@@ -31,40 +30,43 @@ using persistence, sync, or identity generation. Here `localKeys` comes from the
 host's [local keyring](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/local-keyring.md#local-keyring):
 
 ```ts
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
+import { createBrowserRustEngineClient } from "@tearleads/client-sdk";
 
-const sqliteRuntime = createSQLiteRuntime();
-await sqliteRuntime.client.init({
-  dbName: "/app-identity.db",
-  cipher: "chacha20",
-  key: localKeys.sqliteKey,
-  persistence: "opfs-sahpool",
+const engine = createBrowserRustEngineClient({
+  workerUrl: "/engine-worker.js",
+  blobKey: localKeys.blobStoreKey,
 });
-tearleads.database.configure({
-  client: sqliteRuntime.client,
-  id: sqliteRuntime.id,
+await engine.open({
+  dbName: "/app-identity.db",
+  sqliteKey: localKeys.sqliteKey,
+  persistence: "opfs-sahpool",
 });
 ```
 
-`createSQLiteRuntime` runs SQLite in a module worker that it starts from
-`/worker.js`, or from the URL you pass as `workerUrl`. Serve the package's
-SQLite files from your app's origin, side by side: the worker loads
-`sqlite3.wasm` from beside itself, with the `application/wasm` content type.
-Ship `sqlite3-licenses.md` with them. For example, in a build script:
+`createBrowserRustEngineClient` runs the Rust engine together with SQLite in a
+Dedicated Worker started from `/engine-worker.js`, or from the URL you pass as
+`workerUrl`. Serve the package's SQLite and engine WASM files from your app's
+origin, side by side, with the `application/wasm` content type for `.wasm`
+files. Ship `sqlite3-licenses.md` with them. For example, in a build script:
 
 ```ts
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-for (const file of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
+for (const file of [
+  "engine-worker.js",
+  "sqlite3.wasm",
+  "tearleads_engine_wasm.wasm",
+  "sqlite3-licenses.md",
+]) {
   const source = import.meta.resolve(`@tearleads/client-sdk/sqlite/${file}`);
   await copyFile(fileURLToPath(source), `public/${file}`);
 }
 ```
 
-Hosts opting into `createBrowserRustEngineCoordinator` also copy
-`engine-worker.js` and `tearleads_engine_wasm.wasm` beside `sqlite3.wasm` (see
-[SQLite setup](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/sqlite-setup.md#co-located-browser-rust-engine-worker)).
+See
+[SQLite setup](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/sqlite-setup.md#co-located-browser-rust-engine-worker)
+for host asset and leader-coordination details.
 
 SQLite defaults to `persistence: "memory"`, which loses the database on worker
 restart or page reload. The example opts into `"opfs-sahpool"` to persist it in

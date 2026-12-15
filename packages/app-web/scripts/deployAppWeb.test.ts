@@ -139,7 +139,6 @@ case "$1 $2" in
     fi
     printf 'engine' > dist/engine-worker.js
     printf 'wasm' > dist/tearleads_engine_wasm.wasm
-    printf 'sqlite' > dist/worker.js
     printf 'cache' > dist/sw.js
     printf 'vendor' > dist/pdfjs/current/pdf.worker.js
     ;;

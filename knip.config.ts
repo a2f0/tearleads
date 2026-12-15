@@ -87,7 +87,6 @@ const baseConfig = {
         "e2e/fixtures/rustEngineWorkerFixture.ts",
         // Bundled dynamically by scripts/benchmarkEngineWorkerServer.ts.
         "scripts/benchClientEngine.ts",
-        "scripts/benchClientSqlite.ts",
         "screenshots/**/*.spec.ts",
       ],
       project: [

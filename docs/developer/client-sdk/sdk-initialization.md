@@ -29,57 +29,32 @@ exists but is still initializing (`"idle"`) or a failed initialization
 (`"error"`). Publish a destroyed runtime with
 `tearleads.database.clear("terminated")`.
 
-Browser hosts (as well as shipped Capacitor builds without a linked mobile
-native library, and Electrobun fallback builds) create worker-backed SQLite
-runtimes with `createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`.
-Electrobun builds with `libtearleads_native` (and Capacitor builds that link the
-mobile native library) instead boot native Rust `SQLite3MultipleCiphers` +
-atomic disk blobs
+Browser hosts (as well as Capacitor web fallback dev shells) run SQLite inside
+the co-located Rust engine Dedicated Worker via
+[`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)
+and `createBrowserRustEngineClient()`.
+Electrobun desktop builds and native Capacitor builds instead boot native Rust
+`SQLite3MultipleCiphers` + atomic disk blobs
 ([storage layout](../../storage-layout.md#native-desktop-and-mobile-storage)).
-[`SQLiteRuntime`](../../../packages/client-sdk/src/sqlite/index.ts) is the host
-lifecycle object with required `id`, `client`, `destroy()`, `deleteData()`, and
-`terminateNow()` members and optional `renewClient()` and
-[`subscribeWorkerError(listener)`](../../../packages/sqlite-worker/src/runtime.ts)
-methods. Use the exported type when implementing a host adapter; the factories
-provide these methods according to their worker capabilities. The runtime starts
-its worker from `/worker.js` unless `workerUrl` names another URL. The host
-serves the SDK's `sqlite/worker.js` there, with `sqlite/sqlite3.wasm` beside it
-(the worker loads it from its own URL), and ships `sqlite/sqlite3-licenses.md`
-with both. Every Tearleads host copies these exports, so npm consumers run the
-same worker the apps do.
+Browser hosts serve the SDK's `sqlite/engine-worker.js` with
+`sqlite/sqlite3.wasm` and `sqlite/tearleads_engine_wasm.wasm` beside it, and
+ship `sqlite/sqlite3-licenses.md`.
 
 The SQLite facade exposes lower-level database runtime capabilities through SDK
 SQLite vocabulary:
 
 | SDK export | Use for |
 | --- | --- |
-| `createSQLiteRuntime(options?)` | Creating the default module-worker runtime, optionally with `workerUrl` or a custom `workerConstructor` |
-| [`createSQLiteRuntimeFromWorker(worker)`](../../../packages/client-sdk/src/sqlite/index.ts) | Wrapping a host-created terminable worker-like object |
-| `SQLiteRuntime` | The lifecycle contract described above, returned by both runtime factories |
-| [`SQLiteWorkerClient`](../../../packages/client-sdk/src/sqlite/index.ts) | The worker client contract accepted by `database.client` through [`ExecSqlClientLike`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) |
-| [`CreateSQLiteRuntimeOptions`](../../../packages/client-sdk/src/sqlite/index.ts), [`SQLiteModuleWorkerConstructor`](../../../packages/client-sdk/src/sqlite/index.ts), [`SQLiteModuleWorkerLike`](../../../packages/client-sdk/src/sqlite/index.ts) | Host adapter types for custom module-worker construction |
-| `getSQLitePersistenceRuntime(execSql)` | Building typed Drizzle queries against the active SDK SQLite executor |
+| `getSQLitePersistenceRuntime(execSql)` | Building typed Drizzle queries against an explicit SDK SQLite executor |
 | `defineSqlTableSchema(table)` | Rendering app-owned Drizzle SQLite table definitions for [`ensureSqlTables`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts) |
 | `ExecSql`, [`SqlTableSchema`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts), `ensureSqlTables`, [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit executor, schema (including optional idempotent `migrate` hooks for host-owned projection tables), and mutation helpers for host-owned persistence edges |
 | [`resetConnectionSchemaMemo(execSql)`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Forgetting the connection's completed schema-ensure memo after a host operation rebuilds tables out from under the runtime (local backup restore) |
-| [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Device reset: removing every entry in the origin's OPFS. It resolves `"unavailable"` where the calling thread has no OPFS (a WKWebView main thread); there the worker client's `wipeStorage()`, sent before the first `init`, does the same |
-| [`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) | Opt-in co-located browser Rust engine Dedicated Worker runtime (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) with multi-tab Web Locks leader election and dual-pack `TLB2` OPFS blob storage ([co-located engine worker](co-located-engine-worker.md)) |
+| [`purgeOpfsSqliteDatabase(dbName)`](../../../packages/sqlite-worker/src/purgeOpfsDatabase.ts), [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Purging one OPFS SAHPool database or removing every entry in the origin's OPFS (`wipeOpfsStorage` resolves `"unavailable"` where the calling thread has no OPFS) |
+| [`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) | Co-located browser Rust engine Dedicated Worker runtime (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) with multi-tab Web Locks leader election and dual-pack `TLB2` OPFS blob storage ([co-located engine worker](co-located-engine-worker.md)) |
 
 Host runtime code should use this facade instead of importing
-[`createDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
-[`createModuleDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
-[`DatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts), or
-[`DatabaseWorkerClient`](../../../packages/sqlite-worker/src/client.ts) from
 `@tearleads/sqlite-worker` directly. Low-level SQLite tests import the
-underlying worker package to exercise the worker itself.
-
-`destroy()` closes the connection gracefully and preserves its data.
-`deleteData()` deletes the persisted database and terminates its worker, even
-if deletion fails. `terminateNow()` terminates synchronously for page-unload
-handlers. Optional `renewClient()` replaces the client and ID on the same
-worker; `subscribeWorkerError()` observes worker crashes and returns an
-unsubscribe function. See the [underlying runtime contract](../../../packages/sqlite-worker/src/runtime.ts)
-for the exact signatures.
+underlying worker primitives package to exercise WASM SQLite and OPFS cleanup.
 
 ## Identity and local root setup
 

@@ -60,7 +60,6 @@ const clientSdkSupportedPackageExports = {
 } as const;
 // The SQLite worker files a host serves, exported by path.
 const clientSdkSupportedAssetExports = {
-  "./sqlite/worker.js": "./dist/sqlite/worker.js",
   "./sqlite/engine-worker.js": "./dist/sqlite/engine-worker.js",
   "./sqlite/sqlite3.wasm": "./dist/sqlite/sqlite3.wasm",
   "./sqlite/sqlite3-licenses.md": "./dist/sqlite/sqlite3-licenses.md",
