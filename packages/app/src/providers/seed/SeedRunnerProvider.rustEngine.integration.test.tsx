@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { sha256Hex } from "@tearleads/crypto";
+import { deriveContainerSystemSlot } from "@tearleads/client-sdk";
+import { deriveUserEncryptionKeyPair, sha256Hex } from "@tearleads/crypto";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { bootRealWasmAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
@@ -8,6 +9,41 @@ import { useSeedRunner } from "./SeedRunnerProvider";
 import { isSeedRunnerBusy } from "./seedRunnerMachine";
 
 afterEach(cleanup);
+
+function deriveContactsSlot(version: 1 | 2, secretKey: Uint8Array) {
+  return deriveContainerSystemSlot({
+    definition: {
+      namespace: "tearleads.contacts",
+      projectorId: "contact",
+      slotId: "contacts",
+      version,
+    },
+    secretKey,
+  });
+}
+
+function createMapAssetReader(assetMap: ReadonlyMap<string, Uint8Array>) {
+  return async (relativePath: string) => {
+    const bytes = assetMap.get(relativePath);
+    if (!bytes) throw new Error(`Missing test asset ${relativePath}`);
+    return bytes.slice();
+  };
+}
+
+async function readSeededContactsSlot(
+  booted: Awaited<ReturnType<typeof bootRealWasmAppRuntime>>,
+): Promise<string | null> {
+  const containersRes = await booted.client.dispatch({
+    method: "listContainers",
+  });
+  expect(containersRes.kind).toBe("containers");
+  if (containersRes.kind !== "containers") return null;
+  const contactsNode = containersRes.containers.find(
+    (c) =>
+      c.parentId === booted.rootContainerId && c.displayName === "Contacts",
+  );
+  return contactsNode?.systemSlot ?? null;
+}
 
 function createMinimalContinuityAssetMap(): ReadonlyMap<string, Uint8Array> {
   const encoder = new TextEncoder();
@@ -105,19 +141,30 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
     ).rejects.toThrow(/not yet supported/i);
 
     // 1. Local Continuity seeding + seedVerifyLocal against real WASM
-    const assetMap = createMinimalContinuityAssetMap();
     const continuityOutcome = await runBrowserContinuitySeed({
-      assetReader: async (relativePath) => {
-        const bytes = assetMap.get(relativePath);
-        if (!bytes) throw new Error(`Missing test asset ${relativePath}`);
-        return bytes.slice();
-      },
+      assetReader: createMapAssetReader(createMinimalContinuityAssetMap()),
       continuityAssetsUrl: "/continuity",
       engineClient: booted.client,
       sdk: booted.tearleads,
       signal: new AbortController().signal,
     });
     expect(continuityOutcome.summary).toContain("Seeded Continuity dataset");
+
+    // Unenrolled local seed uses v1 (signing key), never a bogus v2 slot from
+    // the root recovery key (`sdk.identity.encapsulationKeyPair.secretKey`).
+    const signingPrivateKey =
+      booted.tearleads.identity.signingKeyPair?.signingPrivateKey;
+    const rootRecoverySecret =
+      booted.tearleads.identity.encapsulationKeyPair?.secretKey;
+    expect(signingPrivateKey).toBeDefined();
+    expect(rootRecoverySecret).toBeDefined();
+    if (signingPrivateKey && rootRecoverySecret) {
+      const contactsSlot = await readSeededContactsSlot(booted);
+      expect(contactsSlot).toBe(await deriveContactsSlot(1, signingPrivateKey));
+      expect(contactsSlot).not.toBe(
+        await deriveContactsSlot(2, rootRecoverySecret),
+      );
+    }
 
     const docsRes = await booted.client.dispatch({
       method: "listAllDocuments",
@@ -200,3 +247,58 @@ test("SeedRunnerProvider fails closed when Rust engine is opened without allowLo
     booted.unmount();
   }
 }, 20_000);
+
+test("runBrowserContinuitySeed uses epoch-1 user encryption key (at(-1)) rather than epoch-2 or root recovery key", async () => {
+  const booted = await bootRealWasmAppRuntime({
+    allowLocalSeeding: true,
+    authenticated: true,
+    children: null,
+    continuityAssetsUrl: "/continuity",
+    runtimePeerSeed: "wave8a-seed-epoch1-peer",
+  });
+
+  try {
+    const epoch1Secret = deriveUserEncryptionKeyPair(
+      new Uint8Array(32).fill(0x51),
+    ).secretKey;
+    const epoch2Secret = deriveUserEncryptionKeyPair(
+      new Uint8Array(32).fill(0x62),
+    ).secretKey;
+    const baseRuntime = booted.tearleads.runtime.input();
+    // `userEncryptionSecretKeys` is ordered newest-first; `.at(-1)` is epoch 1.
+    const sdkWithEpochs = Object.assign(Object.create(booted.tearleads), {
+      runtime: {
+        ...booted.tearleads.runtime,
+        input: () => ({
+          ...baseRuntime,
+          crypto: {
+            ...baseRuntime.crypto,
+            userEncryptionSecretKeys: [epoch2Secret, epoch1Secret],
+          },
+        }),
+      },
+    });
+
+    await runBrowserContinuitySeed({
+      assetReader: createMapAssetReader(createMinimalContinuityAssetMap()),
+      continuityAssetsUrl: "/continuity",
+      engineClient: booted.client,
+      sdk: sdkWithEpochs,
+      signal: new AbortController().signal,
+    });
+
+    const rootRecoverySecret =
+      booted.tearleads.identity.encapsulationKeyPair?.secretKey;
+    expect(rootRecoverySecret).toBeDefined();
+    if (rootRecoverySecret) {
+      const contactsSlot = await readSeededContactsSlot(booted);
+      expect(contactsSlot).toBe(await deriveContactsSlot(2, epoch1Secret));
+      expect(contactsSlot).not.toBe(await deriveContactsSlot(2, epoch2Secret));
+      expect(contactsSlot).not.toBe(
+        await deriveContactsSlot(2, rootRecoverySecret),
+      );
+    }
+  } finally {
+    booted.unmount();
+  }
+}, 25_000);

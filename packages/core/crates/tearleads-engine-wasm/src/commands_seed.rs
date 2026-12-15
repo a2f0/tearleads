@@ -3,15 +3,24 @@
 //! `seedVerifyLocal`) backed by `tearleads-engine::seed` with zero `std::fs`.
 
 use serde_json::{Map, Value};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
+use tearleads_engine::blobs::{EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::seed::refusals::{SeedSyncRefusalsLocalInput, seed_sync_refusals_local};
 use tearleads_engine::seed::runner::{SeedContinuityLocalInput, seed_continuity_local};
 use tearleads_engine::seed::spec::MemoryAssetSource;
 use tearleads_engine::seed::verify::{VerifySeedLocalInput, verify_seed_local};
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_bool, opt_str, req_str};
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{
+    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
+};
 use crate::remote_tape::req_b64_secret;
 use crate::session_state::WasmEngineState;
 
@@ -42,6 +51,56 @@ fn parse_opt_b64_secret(
         None | Some(Value::Null) => Ok(None),
         Some(_) => req_b64_secret(params, field).map(Some),
     }
+}
+
+/// Resolves the epoch-1 ML-KEM-1024 user encryption secret key for local
+/// Continuity seeding/verification: prefers an explicit parameter, then falls
+/// back to the locally enrolled `user_device_enrollments` row (resolved via
+/// explicit `identityTrustDomain` or the active sync runtime's `api_origin`)
+/// so secret keys never need to cross the JS boundary.
+fn resolve_seed_epoch1_user_encryption_key<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    state: &WasmEngineState,
+    params: &Value,
+    writer_user_id: &str,
+) -> Result<Option<Zeroizing<Vec<u8>>>, (&'static str, String)> {
+    if let Some(explicit) = parse_opt_b64_secret(params, "epoch1UserEncryptionSecretKeyBase64")? {
+        if explicit.len() != ML_KEM1024_SECRET_KEY_BYTES {
+            return Err((
+                "invalid_params",
+                format!(
+                    "'epoch1UserEncryptionSecretKeyBase64' must decode to {ML_KEM1024_SECRET_KEY_BYTES} bytes (got {})",
+                    explicit.len()
+                ),
+            ));
+        }
+        return Ok(Some(explicit));
+    }
+    let trust_domain = opt_str(params, "identityTrustDomain")?.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|rt| rt.engine.config().api_origin.as_str())
+    });
+    let Some(trust_domain) = trust_domain else {
+        return Ok(None);
+    };
+    let Some(row) = get_user_device_enrollment(storage, trust_domain, writer_user_id)
+        .map_err(crate::cmd_errors::repo_err)?
+    else {
+        return Ok(None);
+    };
+    if row.status != DeviceEnrollmentStatus::Enrolled {
+        return Ok(None);
+    }
+    let secrets = decode_key_epoch_secrets(&row.key_epoch_secrets)
+        .map_err(|e| ("seed_error", e.to_string()))?;
+    let Some(epoch1) = secrets.first() else {
+        return Ok(None);
+    };
+    let pair =
+        derive_user_encryption_key_pair(epoch1).map_err(|e| ("seed_error", e.to_string()))?;
+    Ok(Some(Zeroizing::new(pair.secret_key.to_vec())))
 }
 
 fn parse_memory_assets(params: &Value) -> Result<MemoryAssetSource, (&'static str, String)> {
@@ -102,6 +161,40 @@ fn require_local_seeding_enabled(state: &WasmEngineState) -> Result<(), (&'stati
     }
 }
 
+struct PreparedLocalSeed<'a, 'h, H: EngineHostCallbacks> {
+    root_id: &'a str,
+    writer_user_id: &'a str,
+    signing_private_key: Zeroizing<Vec<u8>>,
+    epoch1_enc: Option<Zeroizing<Vec<u8>>>,
+    assets: MemoryAssetSource,
+    blob_store: EncryptedBlobStore<HostBlobStore<'h, H>, PureRustBulkCrypto, HostRng<'h, H>>,
+    storage: HostStoragePort<'h, H>,
+}
+
+fn prepare_local_seed<'a, 'h, H: EngineHostCallbacks>(
+    host: &'h H,
+    state: &WasmEngineState,
+    params: &'a Value,
+) -> Result<PreparedLocalSeed<'a, 'h, H>, (&'static str, String)> {
+    let root_id = req_str(params, "rootId")?;
+    let writer_user_id = req_str(params, "writerUserId")?;
+    let signing_private_key = req_b64_secret(params, "signingPrivateKeyBase64")?;
+    let assets = parse_memory_assets(params)?;
+    let blob_store = state.resolve_blob_encryption(params)?.open_store(host)?;
+    let mut storage = HostStoragePort::new(host);
+    let epoch1_enc =
+        resolve_seed_epoch1_user_encryption_key(&mut storage, state, params, writer_user_id)?;
+    Ok(PreparedLocalSeed {
+        root_id,
+        writer_user_id,
+        signing_private_key,
+        epoch1_enc,
+        assets,
+        blob_store,
+        storage,
+    })
+}
+
 #[inline(never)]
 pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
     host: &H,
@@ -110,28 +203,21 @@ pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     require_local_seeding_enabled(state)?;
     let organization_id = req_str(params, "organizationId")?;
-    let root_id = req_str(params, "rootId")?;
-    let writer_user_id = req_str(params, "writerUserId")?;
-    let signing_private_key = req_b64_secret(params, "signingPrivateKeyBase64")?;
-    let epoch1_enc = parse_opt_b64_secret(params, "epoch1UserEncryptionSecretKeyBase64")?;
     let reference_date = opt_str(params, "referenceDate")?;
     let apply_member_additions = opt_bool(params, "applyMemberAdditions", false)?;
-    let mut assets = parse_memory_assets(params)?;
-
-    let mut blob_store = state.resolve_blob_encryption(params)?.open_store(host)?;
-    let mut storage = HostStoragePort::new(host);
+    let mut ctx = prepare_local_seed(host, state, params)?;
     let clock = FixedClock(host.now_ms());
     let r = seed_continuity_local(
-        &mut storage,
-        &mut blob_store,
+        &mut ctx.storage,
+        &mut ctx.blob_store,
         &clock,
-        &mut assets,
+        &mut ctx.assets,
         &SeedContinuityLocalInput {
             organization_id,
-            root_id,
-            writer_user_id,
-            signing_private_key: &signing_private_key,
-            epoch1_user_encryption_secret_key: epoch1_enc.as_deref().map(Vec::as_slice),
+            root_id: ctx.root_id,
+            writer_user_id: ctx.writer_user_id,
+            signing_private_key: &ctx.signing_private_key,
+            epoch1_user_encryption_secret_key: ctx.epoch1_enc.as_deref().map(Vec::as_slice),
             reference_date,
             apply_member_additions,
         },
@@ -265,25 +351,18 @@ pub(crate) fn cmd_seed_verify_local<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let root_id = req_str(params, "rootId")?;
-    let writer_user_id = req_str(params, "writerUserId")?;
-    let signing_private_key = req_b64_secret(params, "signingPrivateKeyBase64")?;
-    let epoch1_enc = parse_opt_b64_secret(params, "epoch1UserEncryptionSecretKeyBase64")?;
     let verify_folders_reference_date = opt_str(params, "verifyFoldersReferenceDate")?;
     let expect_member_additions = opt_bool(params, "expectMemberAdditions", false)?;
-    let mut assets = parse_memory_assets(params)?;
-
-    let mut blob_store = state.resolve_blob_encryption(params)?.open_store(host)?;
-    let mut storage = HostStoragePort::new(host);
+    let mut ctx = prepare_local_seed(host, state, params)?;
     let r = verify_seed_local(
-        &mut storage,
-        &mut blob_store,
-        &mut assets,
+        &mut ctx.storage,
+        &mut ctx.blob_store,
+        &mut ctx.assets,
         &VerifySeedLocalInput {
-            root_id,
-            writer_user_id,
-            signing_private_key: &signing_private_key,
-            epoch1_user_encryption_secret_key: epoch1_enc.as_deref().map(Vec::as_slice),
+            root_id: ctx.root_id,
+            writer_user_id: ctx.writer_user_id,
+            signing_private_key: &ctx.signing_private_key,
+            epoch1_user_encryption_secret_key: ctx.epoch1_enc.as_deref().map(Vec::as_slice),
             verify_folders_reference_date,
             expect_member_additions,
         },

@@ -463,5 +463,37 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
       expect(extractMalformedRequestId(sample)).toBeNull();
     }
+
+    const seedBase = {
+      assets: { "manifest.json": "e30=" },
+      rootId: "r",
+      signingPrivateKeyBase64: "c2s=",
+      writerUserId: "u",
+    };
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 301,
+        method: "seedLocalContinuity",
+        params: {
+          ...seedBase,
+          identityTrustDomain: "https://api.example.test",
+          organizationId: "o",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 302,
+        method: "seedVerifyLocal",
+        params: { ...seedBase, identityTrustDomain: null },
+      }),
+    ).toBe(true);
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 303,
+        method: "seedLocalContinuity",
+        params: { ...seedBase, identityTrustDomain: 42, organizationId: "o" },
+      }),
+    ).toBe(false);
   });
 });

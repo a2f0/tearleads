@@ -10,6 +10,7 @@ import {
 import { SYNC_REFUSALS_NAMESPACE } from "@tearleads/app-domain/providers/seed/seedSyncRefusalsRemote";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { resolveCanonicalApiOrigin } from "../engine/engineLiveSyncCredentials";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
@@ -78,10 +79,15 @@ async function resolveEngineSeedScope(
       "Cannot seed Continuity fixtures without an initialized identity.",
     );
   }
-  const encSecret = sdk.identity.encapsulationKeyPair?.secretKey ?? null;
+  // `userEncryptionSecretKeys` is ordered newest-first (`deriveUserEncryptionSecretKeys`),
+  // so `.at(-1)` is always epoch 1. Never pass `sdk.identity.encapsulationKeyPair.secretKey`
+  // (the root recovery key): when absent here, Rust resolves epoch-1 from its
+  // enrolled `user_device_enrollments` row or falls back to v1 offline.
+  const epoch1EncSecret =
+    runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   return {
-    epoch1UserEncryptionSecretKeyBase64: encSecret
-      ? encodeSecretBytesZeroizingCopy(encSecret)
+    epoch1UserEncryptionSecretKeyBase64: epoch1EncSecret
+      ? encodeSecretBytesZeroizingCopy(epoch1EncSecret)
       : null,
     organizationId,
     rootId,
@@ -112,6 +118,7 @@ async function loadRawContinuityAssetsForEngine(
 }
 
 export interface RunEngineContinuitySeedInput {
+  readonly apiBaseUrl?: string | undefined;
   readonly assetReader?: ContinuityAssetReader | undefined;
   readonly continuityAssetsUrl: string;
   readonly engineClient: EngineClient;
@@ -187,6 +194,9 @@ export async function runEngineContinuitySeed(
   throwIfSeedAborted(signal);
   trace?.phase("account-ready");
 
+  const identityTrustDomain = input.apiBaseUrl
+    ? resolveCanonicalApiOrigin(input.apiBaseUrl)
+    : null;
   const sharedSeedParams = {
     assets: rawAssets,
     ...(scope.epoch1UserEncryptionSecretKeyBase64
@@ -195,6 +205,7 @@ export async function runEngineContinuitySeed(
             scope.epoch1UserEncryptionSecretKeyBase64,
         }
       : {}),
+    ...(identityTrustDomain ? { identityTrustDomain } : {}),
     rootId: scope.rootId,
     signingPrivateKeyBase64: scope.signingPrivateKeyBase64,
     writerUserId: scope.writerUserId,

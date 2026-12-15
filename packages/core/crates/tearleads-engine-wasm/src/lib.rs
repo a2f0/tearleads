@@ -166,6 +166,8 @@ mod tests_remote_purge_fixtures;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]
+mod tests_seed_contacts_slot;
+#[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]
 mod tests_sessions_guards;

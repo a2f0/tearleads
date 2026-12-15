@@ -19,6 +19,7 @@ import {
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
 export interface RunBrowserContinuitySeedInput {
+  readonly apiBaseUrl?: string | undefined;
   /** Override the default HTTP asset fetcher (used in tests). */
   readonly assetReader?: ContinuityAssetReader | undefined;
   readonly continuityAssetsUrl: string;
