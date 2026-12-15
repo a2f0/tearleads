@@ -9,7 +9,8 @@ use tearleads_client::repos::container_access::{
 };
 use tearleads_client::repos::containers::{
     get_container, has_unsynced_container_structural_intent,
-    quarantine_containers_discovery_preserving, upsert_container,
+    quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
+    upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
@@ -161,9 +162,15 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
         let has_pending_structural =
             existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?;
-        let effective_parent_matches = existing
-            .as_ref()
-            .is_some_and(|e| has_pending_structural || e.parent_id == item.parent_id);
+        let move_source_changed = has_pending_structural
+            && update_unsynced_container_move_source(tx, &item.id, item.parent_id.as_deref())?;
+        let effective_parent_matches = existing.as_ref().is_some_and(|e| {
+            if has_pending_structural {
+                !move_source_changed
+            } else {
+                e.parent_id == item.parent_id
+            }
+        });
         let was_held_and_synced = existing.as_ref().is_some_and(|e| {
             e.server_created_at.is_some()
                 && e.metadata_document_id.is_some()
@@ -176,10 +183,13 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
                 normalize_effective_access_level(&e.effective_access_level)
                     != normalize_effective_access_level(&item.effective_access_level)
             });
-        let parent_changed = !has_pending_structural
-            && existing
+        let parent_changed = if has_pending_structural {
+            move_source_changed
+        } else {
+            existing
                 .as_ref()
-                .is_some_and(|e| e.parent_id != item.parent_id);
+                .is_some_and(|e| e.parent_id != item.parent_id)
+        };
         let access_or_parent_changed = access_changed || parent_changed;
         let root_member_gained =
             is_root_lane && existing.as_ref().is_some_and(|e| !e.root_lane_member);

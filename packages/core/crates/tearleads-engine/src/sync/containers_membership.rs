@@ -11,7 +11,7 @@ use tearleads_client::repos::container_access::{
     reconcile_root_membership_and_effective_access,
 };
 use tearleads_client::repos::containers::{
-    TombstoneReason, get_container, get_container_tombstone,
+    TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
 
@@ -73,8 +73,13 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     if let Some(held) = get_container(storage, &item.id)? {
-        let parent_mismatch = held.parent_id != item.parent_id
-            && !has_unsynced_container_structural_intent(storage, &item.id)?;
+        let parent_mismatch =
+            if let Some(move_source) = get_unsynced_container_move_source(storage, &item.id)? {
+                move_source != item.parent_id
+            } else {
+                held.parent_id != item.parent_id
+                    && !has_unsynced_container_structural_intent(storage, &item.id)?
+            };
         return Ok(held.server_created_at.is_none()
             || held.metadata_document_id.is_none()
             || held.organization_id != item.organization_id

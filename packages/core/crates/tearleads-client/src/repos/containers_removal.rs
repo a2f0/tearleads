@@ -373,6 +373,61 @@ pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
     Ok(!res.rows.is_empty())
 }
 
+/// Returns `Some(source_container_id)` when `container_id` owns an unsynced
+/// `container.move` intent (`sync_status <> 'synced'`), or `None` otherwise.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn get_unsynced_container_move_source<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<Option<String>>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT source_container_id FROM "local_intents"
+           WHERE lane = 'container.move'
+             AND subject_id = ?1
+             AND sync_status <> 'synced'
+           LIMIT 1"#,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(super::opt_text(
+        row,
+        "local_intents",
+        "source_container_id",
+    )?))
+}
+
+/// Updates `source_container_id` on an unsynced `container.move` intent for
+/// `container_id` when remote discovery reports a newer server-accepted parent,
+/// returning `true` when a row was modified.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    server_parent_id: Option<&str>,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "local_intents"
+           SET source_container_id = ?2
+           WHERE lane = 'container.move'
+             AND subject_id = ?1
+             AND sync_status <> 'synced'
+             AND source_container_id IS NOT ?2"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            super::opt_text_bind(server_parent_id),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
 /// Lists `(subject_id, source_container_id)` for every unsynced `container.move`
 /// intent (`sync_status <> 'synced'`, including `pending`, `blocked`, `denied`,
 /// and `unavailable`) in `local_intents`, taking the earliest move per subject

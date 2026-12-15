@@ -1,15 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::super::containers::{
     RootMembershipSweepEvent, RootMembershipSweepPhase, crawl_container_document_lane,
-    transition_root_membership_sweep,
+    crawl_container_parent_lane, transition_root_membership_sweep,
 };
 use super::{iso_timestamp_is_strictly_newer, parse_iso8601_utc_nanos};
-use crate::sync_root_membership_tests::{T0, T2, assert_doc_lvl, open_test_db, seed_ctr, seed_doc};
+use crate::editing::container_move::{cancel_container_move, move_container};
+use crate::sync_root_membership_tests::{
+    T0, T1, T2, assert_ctr_lvl, assert_doc_lvl, full_item, open_test_db, seed_ctr, seed_doc,
+};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::test_support::TestRng;
 
 #[test]
 fn parse_iso8601_validates_calendar_leap_days_signs_and_fractions() {
@@ -73,4 +80,71 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
     )
     .unwrap();
     assert_doc_lvl(&mut db, "documents", "loc-shared", "read");
+}
+
+#[test]
+fn remote_move_updates_unsynced_move_source_and_cancel_restores_remote_parent() {
+    let (_dir, mut db, clock) = open_test_db("root-membership-remote-move-cancel", 0x5d);
+
+    seed_ctr(&mut db, "parent-a", None, "admin", true, None);
+    seed_ctr(&mut db, "parent-b", None, "write", true, None);
+    seed_ctr(&mut db, "parent-z", None, "read", true, None);
+    seed_ctr(&mut db, "moving-f", Some("parent-a"), "admin", false, None);
+    seed_ctr(&mut db, "grand-g", Some("moving-f"), "admin", false, None);
+    let mut rng = TestRng(0x5d);
+    let moved = move_container(&mut db, &mut rng, "moving-f", "parent-b", T0).unwrap();
+    assert!(moved.moved && moved.intent_enqueued);
+
+    // Another device moved `moving-f` from `parent-a` to `parent-z` (`read`).
+    let mut moved_item = full_item("moving-f", "read", None);
+    moved_item["parentId"] = json!("parent-z");
+    let parent_z_page = json!({
+        "results": [{
+            "laneId": "parent:parent-z",
+            "page": {
+                "items": [moved_item],
+                "tombstones": [],
+                "hasMore": false,
+                "nextWatermark": { "id": "moving-f", "updatedAt": T1 }
+            }
+        }]
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &parent_z_page)]);
+    let mut client = authed_client(&mut http, &clock);
+    let _ = crawl_container_parent_lane(&mut db, &mut client, Some("parent-z"), "r1", T1).unwrap();
+
+    // Optimistic local move target stays `parent-b`, while `source_container_id`
+    // tracks server truth `parent-z` and derived access reflects `parent-z`.
+    assert_eq!(
+        get_container(&mut db, "moving-f")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("parent-b")
+    );
+    assert_eq!(
+        get_local_intent(&mut db, LocalIntentLane::ContainerMove, "moving-f")
+            .unwrap()
+            .unwrap()
+            .source_container_id
+            .as_deref(),
+        Some("parent-z")
+    );
+    assert_ctr_lvl(&mut db, "moving-f", "read");
+    assert_ctr_lvl(&mut db, "grand-g", "read");
+
+    // Cancelling the local move restores server truth `parent-z`, not stale `parent-a`.
+    let cancelled = cancel_container_move(&mut db, "moving-f", T2).unwrap();
+    assert!(cancelled.cancelled);
+    assert_eq!(cancelled.restored_parent_id.as_deref(), Some("parent-z"));
+    assert_eq!(
+        get_container(&mut db, "moving-f")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("parent-z")
+    );
+    assert_ctr_lvl(&mut db, "grand-g", "read");
 }
