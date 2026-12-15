@@ -2,16 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type ContainerNode,
   type DocumentSearchContainerRow,
-  defaultContainerContentsPersistence,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
+import {
+  createRealSearchSdkFixture,
+  seedEngineSearchContainer,
+} from "../../../test/helpers/realSearchSdkFixture";
 import { MiniAppBusProvider } from "../shared/bus/bus";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import { SearchResultGrid } from "../shared/search/SearchResultGrid";
@@ -201,22 +202,11 @@ describe("Search folder (container) results", () => {
     activeSpies.push(...fixture.spies);
     let view: ReturnType<typeof render> | null = null;
     try {
-      const execSql = fixture.database.execSql as ExecSql;
-      await defaultContainerContentsPersistence.saveContainer(
-        execSql,
-        {
-          effectiveAccessLevel: "admin",
-          icon: null,
-          id: "folder-roadmap",
-          metadataDocumentId: null,
-          name: "Roadmap Archive",
-          organizationId: "org-1",
-          parentId: "folder-root",
-          systemSlot: null,
-        },
-        null,
-        { localUpdatedAt: "2026-01-03T00:00:00.000Z" },
-      );
+      await seedEngineSearchContainer(fixture.engineClient, {
+        id: "folder-roadmap",
+        name: "Roadmap Archive",
+        parentId: "folder-root",
+      });
 
       const happyDomWindow = window as typeof window & {
         happyDOM?: { setURL: (url: string) => void };

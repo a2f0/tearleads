@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import {
   createDirectEngineTransport,
   createEngineClient,
+  createEngineRuntimeShell,
   createMemoryBlobStore,
   type EngineClient,
   type EngineClientCommand,
@@ -9,7 +10,7 @@ import {
   type EngineTransport,
   type EngineTransportPushHandlers,
   type EngineWasmSyncStatus,
-  Tearleads,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   createEngineWasmHost,
@@ -56,6 +57,13 @@ export async function openWasmEngineClientForTest(options?: {
   readonly database?: Database | undefined;
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
+  readonly syncNetwork?: Parameters<
+    typeof createDirectEngineTransport
+  >[1] extends infer O
+    ? O extends { readonly syncNetwork?: infer S }
+      ? S
+      : never
+    : never | undefined;
 }): Promise<EngineClient> {
   const wasmModule = await loadEngineWasmModule();
   const db = options?.database ?? new Database(":memory:");
@@ -76,6 +84,7 @@ export async function openWasmEngineClientForTest(options?: {
   }
   const transport = createDirectEngineTransport(host, {
     ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
+    ...(options?.syncNetwork ? { syncNetwork: options.syncNetwork } : {}),
     closeHostOnClose: true,
   });
   return createEngineClient({
@@ -209,7 +218,7 @@ export async function createTestTearleads(options?: {
   readonly organizationId?: string | null | undefined;
   readonly userId?: string | null | undefined;
 }): Promise<Tearleads> {
-  const tearleads = new Tearleads({
+  const tearleads = createEngineRuntimeShell({
     apiBaseUrl: "https://api.example.test",
     blobStoreFactory: () => createMemoryBlobStore(),
   });

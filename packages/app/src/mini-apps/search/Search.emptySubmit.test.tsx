@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { defaultContainerContentsPersistence } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
+import {
+  createRealSearchSdkFixture,
+  seedEngineSearchContainer,
+} from "../../../test/helpers/realSearchSdkFixture";
 import {
   clickHistoryButton,
   createSearchShellFixture,
@@ -81,73 +82,41 @@ describe("Search mini-app empty-query Enter submission", () => {
     activeSpies.push(...fixture.spies);
     let view: ReturnType<typeof render> | null = null;
     try {
-      const execSql = fixture.database.execSql as ExecSql;
-      await defaultContainerContentsPersistence.saveContainer(
-        execSql,
-        {
-          effectiveAccessLevel: "admin",
-          icon: null,
-          id: "folder-work",
-          metadataDocumentId: null,
-          name: "Work",
-          organizationId: "org-1",
-          parentId: "folder-root",
-          systemSlot: null,
-        },
-        null,
-        { localUpdatedAt: "2026-01-02T00:00:00.000Z" },
-      );
-      await defaultContainerContentsPersistence.saveContainer(
-        execSql,
-        {
-          effectiveAccessLevel: "admin",
-          icon: null,
-          id: "folder-work-sub",
-          metadataDocumentId: null,
-          name: "Specs",
-          organizationId: "org-1",
-          parentId: "folder-work",
-          systemSlot: null,
-        },
-        null,
-        { localUpdatedAt: "2026-01-03T00:00:00.000Z" },
-      );
-      await defaultContainerContentsPersistence.saveContainer(
-        execSql,
-        {
-          effectiveAccessLevel: "admin",
-          icon: "theme:trash",
-          id: "folder-trash",
-          metadataDocumentId: null,
-          name: "Trash",
-          organizationId: "org-1",
-          parentId: "folder-root",
-          systemSlot: trashSlot,
-        },
-        null,
-        { localUpdatedAt: "2026-01-04T00:00:00.000Z" },
-      );
-      await seedSearchNote(execSql, {
+      await seedEngineSearchContainer(fixture.engineClient, {
+        id: "folder-work",
+        name: "Work",
+        parentId: "folder-root",
+      });
+      await seedEngineSearchContainer(fixture.engineClient, {
+        id: "folder-work-sub",
+        name: "Specs",
+        parentId: "folder-work",
+      });
+      await seedEngineSearchContainer(fixture.engineClient, {
+        icon: "theme:trash",
+        id: "folder-trash",
+        name: "Trash",
+        parentId: "folder-root",
+        systemSlot: trashSlot,
+      });
+      await seedSearchNote(fixture.engineClient, {
         containerId: "folder-work",
         id: "doc-work",
         text: "Work Plan\nQ4 deliverables",
         title: "Work Plan",
       });
-      await seedSearchNote(execSql, {
+      await seedSearchNote(fixture.engineClient, {
         containerId: "folder-work-sub",
         id: "doc-sub",
         text: "Nested Spec\nArchitecture notes",
         title: "Nested Spec",
       });
-      await seedSearchNote(execSql, {
+      await seedSearchNote(fixture.engineClient, {
         containerId: "folder-trash",
         id: "doc-trash",
         text: "Old Draft\nDiscarded draft",
         title: "Old Draft",
       });
-      await fixture.sdk.deviceFirst
-        .open()
-        .containerStore.refreshLocalContainers();
 
       const mounted = renderStandaloneSearch();
       view = mounted;
@@ -293,7 +262,7 @@ describe("Search mini-app empty-query Enter submission", () => {
 
   test("supports Escape, Clear button, and routed Back restoration after empty-query Enter submission", async () => {
     const history = installBrowserHistoryHarness("/app/search");
-    const { database, execSql, sdk } = await createSearchShellFixture(
+    const { database, engineClient, sdk } = await createSearchShellFixture(
       "search-empty-enter-restore",
       activeSpies,
     );
@@ -354,7 +323,7 @@ describe("Search mini-app empty-query Enter submission", () => {
         );
       });
 
-      await seedSearchNote(execSql, {
+      await seedSearchNote(engineClient, {
         containerId: "folder-root",
         id: "doc-new-while-away",
         text: "Added Note\nCreated while away",

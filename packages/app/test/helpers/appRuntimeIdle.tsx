@@ -1,15 +1,8 @@
-import {
-  type DomainScope,
-  getDomainSyncCoordinatorSnapshot,
-  hasDomainSyncCoordinatorPendingWork,
-  waitForDomainSyncCoordinatorToSettle,
-} from "@tearleads/client-sdk";
+import type { EngineClient, EngineWasmSyncStatus } from "@tearleads/client-sdk";
 import { act } from "@testing-library/react";
 import { useEffect } from "react";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../src/providers/sdk/TearleadsProvider";
+import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
+import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
 import { observeIdentityLinkRuntime } from "./identityLinkFixtures";
 import { getProxiedApiNetworkActivitySnapshot } from "./msw/server";
 
@@ -28,13 +21,18 @@ const DEFAULT_APP_TEST_RUNTIME_TIMEOUT_MS = 500;
 // exits, so one long scope can withhold a commit the runtime is waiting on.
 const APP_TEST_RUNTIME_ACT_SLICE_MS = 250;
 
-const activeDomainScopeMountCounts = new Map<DomainScope, number>();
+interface ActiveEngineObservation {
+  mountCount: number;
+  status: EngineWasmSyncStatus | null;
+  readonly errors: AppTestSyncLaneError[];
+  readonly unsubscribeError: () => void;
+  readonly unsubscribeStatus: () => void;
+}
+
+const activeEngineClients = new Map<EngineClient, ActiveEngineObservation>();
 
 export interface AppTestSyncLaneErrorBaseline {
-  readonly errorCountsByScope: ReadonlyMap<
-    DomainScope,
-    ReadonlyMap<string, number>
-  >;
+  readonly errorCountsByClient: ReadonlyMap<EngineClient, number>;
 }
 
 interface AppTestSyncLaneError {
@@ -47,48 +45,24 @@ interface AppTestSyncLaneError {
 }
 
 export function captureAppTestSyncLaneErrorBaseline(): AppTestSyncLaneErrorBaseline {
-  const errorCountsByScope = new Map<
-    DomainScope,
-    ReadonlyMap<string, number>
-  >();
-  for (const domainScope of activeDomainScopeMountCounts.keys()) {
-    errorCountsByScope.set(
-      domainScope,
-      new Map(
-        getDomainSyncCoordinatorSnapshot(domainScope).lanes.map((lane) => [
-          lane.key,
-          lane.errorCount,
-        ]),
-      ),
-    );
+  const errorCountsByClient = new Map<EngineClient, number>();
+  for (const [client, obs] of activeEngineClients.entries()) {
+    errorCountsByClient.set(client, obs.errors.length);
   }
-
-  return { errorCountsByScope };
+  return { errorCountsByClient };
 }
 
 export function listAppTestSyncLaneErrorsSince(
   baseline: AppTestSyncLaneErrorBaseline,
 ): AppTestSyncLaneError[] {
   const errors: AppTestSyncLaneError[] = [];
-  for (const domainScope of activeDomainScopeMountCounts.keys()) {
-    const baselineCounts = baseline.errorCountsByScope.get(domainScope);
-    for (const lane of getDomainSyncCoordinatorSnapshot(domainScope).lanes) {
-      const baselineErrorCount = baselineCounts?.get(lane.key) ?? 0;
-      if (lane.errorCount <= baselineErrorCount) {
-        continue;
-      }
-
-      errors.push({
-        errorCount: lane.errorCount,
-        errorCountIncrease: lane.errorCount - baselineErrorCount,
-        key: lane.key,
-        label: lane.label,
-        lastError: lane.lastError,
-        lastFailedAt: lane.lastFailedAt,
-      });
+  for (const [client, obs] of activeEngineClients.entries()) {
+    const startIndex = baseline.errorCountsByClient.get(client) ?? 0;
+    for (let i = startIndex; i < obs.errors.length; i += 1) {
+      const entry = obs.errors[i];
+      if (entry) errors.push(entry);
     }
   }
-
   return errors;
 }
 
@@ -100,13 +74,27 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function hasObservedDomainSyncPendingWork(): boolean {
-  for (const domainScope of activeDomainScopeMountCounts.keys()) {
-    if (hasDomainSyncCoordinatorPendingWork(domainScope)) {
+function isEngineStatusBusy(status: EngineWasmSyncStatus | null): boolean {
+  if (status?.lifecycle !== "active" || !status.authenticated) {
+    return false;
+  }
+  if (status.primaryAttention !== null) {
+    return false;
+  }
+  return (
+    status.pendingHttpRequestId !== null ||
+    status.rootRefreshInProgress === true ||
+    status.pendingDocumentSyncs.length > 0 ||
+    status.pendingAttachmentSyncs.length > 0
+  );
+}
+
+function hasObservedEnginePendingWork(): boolean {
+  for (const obs of activeEngineClients.values()) {
+    if (isEngineStatusBusy(obs.status)) {
       return true;
     }
   }
-
   return false;
 }
 
@@ -116,41 +104,33 @@ function reportSettleTimeout(phase: string): false {
     JSON.stringify({
       phase,
       network: getProxiedApiNetworkActivitySnapshot(),
-      scopes: [...activeDomainScopeMountCounts.keys()].map((scope) =>
-        getDomainSyncCoordinatorSnapshot(scope),
-      ),
+      engines: [...activeEngineClients.values()].map((obs) => obs.status),
     }),
   );
   return false;
 }
 
-async function waitForObservedDomainSyncScopesToSettle(
+async function waitForObservedEnginesToSettle(
   deadline: number,
   options: Required<
     Pick<AppTestRuntimeSettleOptions, "intervalMs" | "syncQuietMs">
   >,
 ): Promise<boolean> {
-  const domainScopes = [...activeDomainScopeMountCounts.keys()];
-  if (domainScopes.length === 0) {
+  if (activeEngineClients.size === 0) {
     return true;
   }
-
-  const timeoutMs = remainingTimeoutMs(deadline);
-  if (timeoutMs <= 0) {
-    return false;
+  let quietStartedAt = Date.now();
+  while (Date.now() <= deadline) {
+    if (!hasObservedEnginePendingWork()) {
+      if (Date.now() - quietStartedAt >= options.syncQuietMs) {
+        return true;
+      }
+    } else {
+      quietStartedAt = Date.now();
+    }
+    await delay(options.intervalMs);
   }
-
-  const results = await Promise.all(
-    domainScopes.map((domainScope) =>
-      waitForDomainSyncCoordinatorToSettle(domainScope, {
-        intervalMs: options.intervalMs,
-        quietMs: options.syncQuietMs,
-        timeoutMs,
-      }),
-    ),
-  );
-
-  return results.every(Boolean);
+  return false;
 }
 
 async function waitForAppTestRuntimeFinalDrain(input: {
@@ -168,7 +148,7 @@ async function waitForAppTestRuntimeFinalDrain(input: {
     if (
       activity.activeRequestCount === 0 &&
       activity.completedRequestCount === lastCompletedRequestCount &&
-      !hasObservedDomainSyncPendingWork()
+      !hasObservedEnginePendingWork()
     ) {
       if (Date.now() - quietStartedAt >= quietMs) {
         return true;
@@ -186,27 +166,56 @@ async function waitForAppTestRuntimeFinalDrain(input: {
 
 export function AppTestRuntimeScopeProbe() {
   const tearleads = useTearleads();
-  const {
-    state: { domainScope },
-  } = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
 
   useEffect(() => observeIdentityLinkRuntime(tearleads), [tearleads]);
 
   useEffect(() => {
-    activeDomainScopeMountCounts.set(
-      domainScope,
-      (activeDomainScopeMountCounts.get(domainScope) ?? 0) + 1,
-    );
+    if (!engineClient) return;
+    let obs = activeEngineClients.get(engineClient);
+    if (!obs) {
+      const errors: AppTestSyncLaneError[] = [];
+      const created: ActiveEngineObservation = {
+        errors,
+        mountCount: 0,
+        status: null,
+        unsubscribeError: engineClient.onSyncError((message) => {
+          errors.push({
+            errorCount: errors.length + 1,
+            errorCountIncrease: 1,
+            key: "engine-sync",
+            label: "Engine sync",
+            lastError: message,
+            lastFailedAt: new Date().toISOString(),
+          });
+        }),
+        unsubscribeStatus: engineClient.onSyncStatus((status) => {
+          created.status = status;
+        }),
+      };
+      void engineClient
+        .dispatch({ method: "syncStatus" })
+        .then((res) => {
+          if (res.kind === "syncStatus" && created.status === null) {
+            created.status = res.status;
+          }
+        })
+        .catch(() => undefined);
+      activeEngineClients.set(engineClient, created);
+      obs = created;
+    }
+    obs.mountCount += 1;
     return () => {
-      const nextCount =
-        (activeDomainScopeMountCounts.get(domainScope) ?? 1) - 1;
-      if (nextCount > 0) {
-        activeDomainScopeMountCounts.set(domainScope, nextCount);
-      } else {
-        activeDomainScopeMountCounts.delete(domainScope);
+      const current = activeEngineClients.get(engineClient);
+      if (!current) return;
+      current.mountCount -= 1;
+      if (current.mountCount <= 0) {
+        current.unsubscribeStatus();
+        current.unsubscribeError();
+        activeEngineClients.delete(engineClient);
       }
     };
-  }, [domainScope]);
+  }, [engineClient]);
 
   return null;
 }
@@ -224,7 +233,7 @@ async function settleAppTestRuntime(
   const deadline = Date.now() + timeoutMs;
   const syncOptions = { intervalMs, syncQuietMs };
 
-  if (!(await waitForObservedDomainSyncScopesToSettle(deadline, syncOptions))) {
+  if (!(await waitForObservedEnginesToSettle(deadline, syncOptions))) {
     return reportTimeout("sync");
   }
 
@@ -251,8 +260,6 @@ export function waitForAppTestRuntimeToSettle(
 export async function settleAppTestRuntimeInAct(
   options: AppTestRuntimeSettleOptions = {},
 ): Promise<boolean> {
-  // Each slice waits out the sync and then the API quiet window, so it must
-  // fit both or no slice could ever report settled.
   const quietMs =
     (options.apiQuietMs ?? DEFAULT_APP_TEST_RUNTIME_API_QUIET_MS) +
     (options.syncQuietMs ?? DEFAULT_APP_TEST_RUNTIME_SYNC_QUIET_MS);

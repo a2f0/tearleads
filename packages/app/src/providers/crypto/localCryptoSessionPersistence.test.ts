@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+} from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { encryptLocalIdentityPayload } from "../identity/localIdentityPackageCrypto";
@@ -292,7 +295,7 @@ test("server root acknowledgements survive encrypted session restore", async () 
   });
   expect(restored).toEqual(context);
   if (!restored) throw new Error("expected persisted session");
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
   });
   try {
@@ -356,7 +359,7 @@ test("an unacknowledged user id is never persisted across an identity switch", a
     storage: createMemoryStorage(),
     storageKey: localCryptoSessionStorageKey(namespace, signingFingerprint),
   };
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
   });
   try {

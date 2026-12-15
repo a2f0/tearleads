@@ -3,7 +3,6 @@ import {
   addDaysIso,
   localTodayIso,
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
-import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
@@ -16,6 +15,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
+import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(async () => {
   cleanup();
@@ -53,7 +53,7 @@ test(
   "Calendar mini-app creates a calendar and event, switches views, overlays vault expirations, and opens source documents in Explorer",
   async () => {
     const today = localTodayIso();
-    const { view, sdk } = renderLifecyclePane(
+    const { view } = renderLifecyclePane(
       createTestHostConfig({ localIdentityNamespace: "calendar-mini-app-e2e" }),
     );
     await generateIdentityAndWaitForDb(view);
@@ -75,9 +75,7 @@ test(
     fireEvent.change(explorerPanel.getByLabelText("Passport expiration date"), {
       target: { value: today },
     });
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
     // Close Explorer so the later "Open in Explorer" hand-off proves it
     // opens Explorer directly to the Passport document.
     fireEvent.click(
@@ -360,9 +358,7 @@ test(
         expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
       );
     }
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
     // Switch to Agenda view: Today renders with "No events" AND all past/future
     // events across years are immediately present in chronological order!

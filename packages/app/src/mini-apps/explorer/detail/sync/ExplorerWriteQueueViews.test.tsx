@@ -1,8 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  createDomainScope,
-  getDomainSyncCoordinatorSnapshot,
-} from "@tearleads/client-sdk";
+import type { DomainSyncSnapshot } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import {
@@ -32,7 +29,12 @@ function renderEntry(overrides: Partial<EntryViewProps> = {}) {
     online: true,
     organizationNamesById: new Map([["personal-org", "Personal"]]),
     selectedEntryKey: "document::document-local-id",
-    snapshot: getDomainSyncCoordinatorSnapshot(createDomainScope()),
+    snapshot: {
+      hasPendingWork: false,
+      lanes: [],
+      pumpActive: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    } satisfies DomainSyncSnapshot,
     ...overrides,
   };
   return render(<ExplorerWriteQueueEntryView {...props} />);

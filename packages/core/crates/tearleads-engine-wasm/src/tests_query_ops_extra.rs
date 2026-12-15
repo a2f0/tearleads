@@ -203,3 +203,53 @@ fn blob_thumbnails_crud_and_needing_pagination() {
             .is_null()
     );
 }
+
+#[test]
+fn folder_scoped_container_search_excludes_scoped_folder_itself() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    for (id, parent_id, name) in [
+        ("f-root", None, "Home"),
+        ("f-child", Some("f-root"), "Home Child"),
+        ("f-grand", Some("f-child"), "Home Grandchild"),
+    ] {
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "upsertContainer",
+            &json!({
+                "id": id,
+                "parentId": parent_id,
+                "organizationId": "org-a",
+                "displayName": name
+            }),
+        );
+    }
+    let mut query_ids = |include_subfolders: bool| -> Vec<String> {
+        let res = call_ok(
+            &host,
+            &mut state,
+            "searchDocuments",
+            &json!({
+                "query": "Home",
+                "itemKinds": ["container"],
+                "scope": {
+                    "kind": "folder",
+                    "containerId": "f-root",
+                    "includeSubfolders": include_subfolders
+                }
+            }),
+        );
+        let mut ids: Vec<String> = res["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str().map(str::to_owned))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(query_ids(false), vec!["f-child"]);
+    assert_eq!(query_ids(true), vec!["f-child", "f-grand"]);
+}

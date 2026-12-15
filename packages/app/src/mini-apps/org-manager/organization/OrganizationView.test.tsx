@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { type OrganizationDirectory, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  type OrganizationDirectory,
+} from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -18,7 +21,7 @@ import { OrganizationView } from "./OrganizationView";
 
 let closeSdkHost = () => {};
 beforeEach(() => {
-  const sdk = new Tearleads();
+  const sdk = createEngineRuntimeShell();
   sdk.network.setOnline(false);
   const restoreRuntime = installProfileEditorRuntime(sdk);
   const mockEngine = createMockEngineClient({
