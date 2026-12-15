@@ -40,6 +40,10 @@ mod admin_org_read_model_edge_tests;
 #[cfg(test)]
 mod admin_org_read_model_tests;
 #[cfg(test)]
+mod admin_personal_org_rotation_fixtures;
+#[cfg(test)]
+mod admin_personal_org_rotation_tests;
+#[cfg(test)]
 mod admin_policy_history_security_tests;
 #[cfg(test)]
 mod admin_policy_history_tests;
@@ -51,6 +55,10 @@ mod admin_policy_tests;
 mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
+#[cfg(test)]
+mod admin_roster_vouching_fixtures;
+#[cfg(test)]
+mod admin_roster_vouching_tests;
 #[cfg(test)]
 mod auth_device_descriptor_peer_tests;
 #[cfg(test)]

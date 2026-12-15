@@ -193,7 +193,7 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
     Ok(resp)
 }
 
-pub(super) fn verify_principal_member_envelopes_response(
+pub(crate) fn verify_principal_member_envelopes_response(
     resp: &Value,
     principal_type: &str,
     principal_id: &str,

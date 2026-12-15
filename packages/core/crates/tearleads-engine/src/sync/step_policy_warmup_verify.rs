@@ -13,14 +13,16 @@ use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{
     StagedPolicyCheckpoint, build_external_authority_json, extract_bundle_external_authority_id,
-    extract_projection_user_ids, group_epoch_id,
+    extract_projection_user_ids, group_epoch_id, unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
-use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+use super::principal_sync::verify_principal_member_envelopes_response;
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_policy_warmup::{
     BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, PolicyWarmupSubPhase,
     verify_group_bundle_core,
 };
+use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
@@ -75,6 +77,18 @@ impl GroupPolicyWarmupStep {
         existing_cp: PrincipalPolicyCheckpoint,
         bundle: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        if !self.refreshed_self_keys
+            && bundle_needs_self_key_refresh(&bundle, author_uid, &self.working_caller)
+        {
+            self.refreshed_self_keys = true;
+            self.sub = PolicyWarmupSubPhase::RefreshSelfKeys {
+                kind,
+                existing_cp,
+                bundle,
+                refresh: Box::new(SelfKeyEpochRefreshStep::new()),
+            };
+            return Ok(None);
+        }
         match kind {
             BundleTargetKind::ExternalAuthority {
                 principal_id,
@@ -259,6 +273,122 @@ impl GroupPolicyWarmupStep {
         Ok(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn handle_historical_envelopes_response(
+        &mut self,
+        author_uid: &str,
+        target: ReferencedGroupTarget,
+        ver_i64: i64,
+        head_state_hash: String,
+        policy_ref: GroupPrincipalPolicyRef,
+        epoch_id: String,
+        enc_pk_b64: String,
+        expected_root: &str,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<(), SyncError> {
+        let resp = decode_step_json_response(raw)?;
+        verify_principal_member_envelopes_response(
+            &resp,
+            "group",
+            &target.head.principal_id,
+            target.head.key_epoch,
+            &target.head.state_hash,
+            expected_root,
+        )?;
+        let envs = resp
+            .get("envelopes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(sk) =
+            unwrap_matching_member_envelope(&envs, author_uid, &enc_pk_b64, &self.working_caller)?
+        {
+            let _ = self
+                .working_caller
+                .group_secret_keys_by_epoch_id
+                .insert(epoch_id, sk);
+        } else if !self.refreshed_self_keys
+            && envs
+                .iter()
+                .any(|e| e.get("userId").and_then(Value::as_str) == Some(author_uid))
+        {
+            self.refreshed_self_keys = true;
+            self.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
+                target,
+                ver_i64,
+                head_state_hash,
+                policy_ref,
+                epoch_id,
+                enc_pk_b64,
+                envelopes: envs,
+                refresh: Box::new(SelfKeyEpochRefreshStep::new()),
+            };
+            return Ok(());
+        }
+        self.record_staged_group(
+            &target.head.principal_id,
+            &target.organization_id,
+            ver_i64,
+            head_state_hash,
+            policy_ref,
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_refresh_historical<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        author_uid: &str,
+        target: ReferencedGroupTarget,
+        ver_i64: i64,
+        head_state_hash: String,
+        policy_ref: GroupPrincipalPolicyRef,
+        epoch_id: String,
+        enc_pk_b64: String,
+        envelopes: Vec<Value>,
+        mut refresh: Box<SelfKeyEpochRefreshStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match refresh.step(deps, incoming)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
+                    target,
+                    ver_i64,
+                    head_state_hash,
+                    policy_ref,
+                    epoch_id,
+                    enc_pk_b64,
+                    envelopes,
+                    refresh,
+                };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(_) => {
+                self.sync_working_caller_user_keys(deps.exec);
+                if let Some(sk) = unwrap_matching_member_envelope(
+                    &envelopes,
+                    author_uid,
+                    &enc_pk_b64,
+                    &self.working_caller,
+                )? {
+                    let _ = self
+                        .working_caller
+                        .group_secret_keys_by_epoch_id
+                        .insert(epoch_id, sk);
+                }
+                self.record_staged_group(
+                    &target.head.principal_id,
+                    &target.organization_id,
+                    ver_i64,
+                    head_state_hash,
+                    policy_ref,
+                );
+                Ok(None)
+            }
+        }
+    }
+
     pub(super) fn record_staged_group(
         &mut self,
         principal_id: &str,
@@ -315,4 +445,31 @@ fn find_historical_envelope_target(
     let root = st.get("memberEnvelopesRoot").and_then(Value::as_str)?;
     let enc_pk = st.get("encapsulationPublicKey").and_then(Value::as_str)?;
     Some((root.to_owned(), enc_pk.to_owned()))
+}
+
+fn bundle_needs_self_key_refresh(
+    bundle: &Value,
+    author_uid: &str,
+    caller: &super::mutations::wraps::CallerUnwrapKeys,
+) -> bool {
+    let Some(envs) = bundle.get("currentMemberEnvelopes").and_then(|v| {
+        v.get("envelopes")
+            .and_then(Value::as_array)
+            .or_else(|| v.as_array())
+    }) else {
+        return false;
+    };
+    let mut has_self = false;
+    for env in envs {
+        if env.get("userId").and_then(Value::as_str) != Some(author_uid) {
+            continue;
+        }
+        has_self = true;
+        if let Some(fp) = env.get("memberKeyFingerprint").and_then(Value::as_str)
+            && caller.user_secret_keys_by_fingerprint.contains_key(fp)
+        {
+            return false;
+        }
+    }
+    has_self
 }

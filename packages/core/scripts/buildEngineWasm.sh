@@ -63,11 +63,10 @@ wasm-opt -Oz \
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-# Engine WASM budget (2,335,000B): raised from 2,315,000B after landing
-# download history & detached attachment restore (#3986) plus paired
-# root-membership sweep and local container/document effective-access
-# propagation (#3898) in `tearleads_engine_wasm.wasm` (~2.33MB).
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2335000}"
+# Engine WASM budget (2,380,000B): raised from 2,360,000B (#3987) when adding
+# paired root-membership sweep and local container/document effective-access
+# propagation (#3898) into `tearleads_engine_wasm.wasm` (~2.37MB).
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2380000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2

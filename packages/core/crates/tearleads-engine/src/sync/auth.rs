@@ -286,15 +286,11 @@ pub struct ExpectedUserIdentityFingerprints<'a> {
     pub bundle_fingerprint: Option<&'a str>,
 }
 
-/// Fetches a user's root identity keys from `GET /auth/user-identity/{userId}`,
-/// validates ML-DSA-87 and ML-KEM-1024 public keys against their SHA-256
-/// fingerprints, and pins/checks them in `trusted_user_identity_pins`.
-///
-/// Any conflict with an already-pinned identity raises
-/// [`tearleads_client::repos::RepoError::EquivocationDetected`] (`DurableIdentityBinding.tla`).
+/// Fetches a user's root identity from `GET /auth/user-identity/{userId}`,
+/// validates ML-DSA-87 / ML-KEM-1024 keys, and pins them in `trusted_user_identity_pins`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, malformed/mismatched keys, or pin equivocation.
+/// Returns [`SyncError`] on HTTP failure, invalid keys, or pin equivocation.
 pub fn fetch_and_pin_user_identity<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -317,14 +313,11 @@ where
     )
 }
 
-/// Variant of [`fetch_and_pin_user_identity`] that validates optional
-/// caller-supplied signing, encapsulation, and identity-link bundle
-/// fingerprints BEFORE writing to `trusted_user_identity_pins`, preventing a
-/// dishonest server from poisoning local pins on a mismatched identity link.
+/// Variant of [`fetch_and_pin_user_identity`] validating caller-supplied
+/// fingerprints BEFORE writing `trusted_user_identity_pins`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, malformed/mismatched keys, expected
-/// fingerprint mismatch, or pin equivocation.
+/// Returns [`SyncError`] on HTTP error, invalid keys, mismatch, or equivocation.
 pub fn fetch_and_pin_verified_user_identity<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -360,19 +353,13 @@ pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
     provenance: IdentityPinProvenance,
     now_iso: &str,
 ) -> Result<TrustedUserIdentityPin, SyncError> {
+    let expected = ExpectedUserIdentityFingerprints::default();
     verify_and_pin_user_identity_response_with_expected(
-        storage,
-        api_origin,
-        user_id,
-        resp,
-        provenance,
-        now_iso,
-        ExpectedUserIdentityFingerprints::default(),
+        storage, api_origin, user_id, resp, provenance, now_iso, expected,
     )
 }
 
-fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
-    storage: &mut S,
+pub(crate) fn verify_user_identity_response_unpinned(
     api_origin: &str,
     user_id: &str,
     resp: &Value,
@@ -390,7 +377,6 @@ fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
     let signing_fp = req_non_empty_str(resp, "signingKeyFingerprint")?;
     let enc_pk_b64 = req_non_empty_str(resp, "encapsulationPublicKey")?;
     let enc_fp = req_non_empty_str(resp, "encapsulationKeyFingerprint")?;
-
     let signing_pk = decode_canonical_base64(&signing_pk_b64)
         .ok_or_else(|| SyncError::crypto("user signingPublicKey is not canonical base64"))?;
     if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
@@ -403,7 +389,6 @@ fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
             "user signingKeyFingerprint does not match signingPublicKey",
         ));
     }
-
     let enc_pk = decode_canonical_base64(&enc_pk_b64)
         .ok_or_else(|| SyncError::crypto("user encapsulationPublicKey is not canonical base64"))?;
     if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
@@ -416,7 +401,6 @@ fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
             "user encapsulationKeyFingerprint does not match encapsulationPublicKey",
         ));
     }
-
     verify_expected_identity_fingerprints(
         api_origin,
         user_id,
@@ -426,8 +410,7 @@ fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
         &enc_fp,
         expected,
     )?;
-
-    let pin = TrustedUserIdentityPin {
+    Ok(TrustedUserIdentityPin {
         identity_trust_domain: api_origin.to_owned(),
         user_id: user_id.to_owned(),
         format_version: 1,
@@ -439,7 +422,21 @@ fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
         encapsulation_key_fingerprint: enc_fp,
         first_seen_at: now_iso.to_owned(),
         provenance,
-    };
+    })
+}
+
+fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    resp: &Value,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+    expected: ExpectedUserIdentityFingerprints<'_>,
+) -> Result<TrustedUserIdentityPin, SyncError> {
+    let pin = verify_user_identity_response_unpinned(
+        api_origin, user_id, resp, provenance, now_iso, expected,
+    )?;
     Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 

@@ -32,6 +32,11 @@ pub mod org_replacement;
 pub mod org_usage;
 /// Pending blob deletions wire parser and organization listing.
 pub mod pending_blobs;
+/// Personal-organization key rotation after device removal and surviving-device auto-flush.
+pub mod personal_org_rotation;
+mod personal_org_rotation_rekey;
+mod personal_org_rotation_remat;
+mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
 mod policy_history_bundle;
@@ -63,4 +68,8 @@ pub mod root_ops_types;
 mod root_parse;
 /// Typed models for root admin identities, organizations, usage, RevenueCat, and audit trail.
 pub mod root_types;
+/// Transitive signed-roster vouching for unpinned share and group recipients.
+pub mod roster_vouching;
+mod roster_vouching_cache;
+mod roster_vouching_history;
 mod wire;

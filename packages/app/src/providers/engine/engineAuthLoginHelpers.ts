@@ -13,6 +13,7 @@ import {
   buildRootKeysFromIdentity,
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
+import { flushEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
 import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
@@ -391,11 +392,24 @@ export async function ensureRootLoginDeviceEnrolled(input: {
         },
       });
     });
-    await runEngineRemoteAuthWorkflow(input.client, {
+    const enrolledData = await runEngineRemoteAuthWorkflow(input.client, {
       operation: "enrollDevice",
       rootKeys,
       userId,
     });
+    const keyEpochCount = readRecordField(enrolledData, "keyEpochCount");
+    const organizationId = readNonEmptyString(
+      readRecordField(input.data, "organizationId"),
+    );
+    if (
+      organizationId &&
+      typeof keyEpochCount === "number" &&
+      keyEpochCount > 1
+    ) {
+      await flushEnginePersonalOrgRotation(input.client, input.tearleads, {
+        organizationId,
+      }).catch(() => undefined);
+    }
   })().finally(() => {
     if (rootLoginEnrollmentInFlight.get(input.client) === run) {
       rootLoginEnrollmentInFlight.delete(input.client);

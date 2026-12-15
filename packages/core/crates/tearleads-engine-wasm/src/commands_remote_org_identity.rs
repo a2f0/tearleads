@@ -139,7 +139,7 @@ fn verify_cached_user_identity_pin(
     )
 }
 
-fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
+pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
     let mut val = json!({
         "identityTrustDomain": pin.identity_trust_domain,
         "userId": pin.user_id,

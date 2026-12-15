@@ -1,0 +1,212 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+};
+use tearleads_client::repos::incidents::list_security_incidents;
+
+use crate::admin::policy_mutations_ops::{
+    GroupPolicyUpdateContext, InitialOrgPolicyInput, RemoveGroupMemberInput,
+    build_initial_organization_policy, build_remove_group_member_policy,
+};
+use crate::admin::policy_types::PrincipalSigner;
+use crate::admin::roster_vouching::RosterRecipientAdmission;
+use crate::admin_policy_tests::snapshot_from_output;
+use crate::admin_roster_vouching_fixtures::{
+    ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN,
+    RosterUser, add_member, init_group, run_verify,
+};
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+
+#[test]
+fn roster_vouching_returns_verified_immediately_for_link_pinned_user() {
+    let mut rng = TestRng(41);
+    let dave = RosterUser::create(&mut rng, DAVE);
+    let dir = TempTestDir::new("roster-direct-pin");
+    let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+    let _ =
+        upsert_trusted_user_identity_pin(&mut db, &dave.pin(IdentityPinProvenance::Link)).unwrap();
+    let mut http = MockRosterHttp::new();
+    let res = run_verify(&mut db, &mut http, DAVE, None, None).unwrap();
+    assert!(matches!(res, RosterRecipientAdmission::Verified { .. }));
+    assert_eq!(http.requests.len(), 0);
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
+    let mut rng = TestRng(42);
+    let alice = RosterUser::create(&mut rng, ALICE);
+    let carol = RosterUser::create(&mut rng, CAROL);
+    let dave = RosterUser::create(&mut rng, DAVE);
+
+    let m1 = init_group(&mut rng, &alice.root_signer(), MEMBER_GRP, &alice);
+    let alice_dev_name = alice.device_signer_id();
+    let alice_dev_signer = PrincipalSigner {
+        user_id: ALICE,
+        device_id: &alice_dev_name,
+        signing_public_key: &alice.device_sig_pk,
+        signing_secret_key: &alice.device_sig_sk,
+    };
+    let m2 = add_member(
+        &mut rng,
+        &alice_dev_signer,
+        &m1,
+        &[(&alice, "admin")],
+        (&carol, "admin"),
+        &alice.enc_sk,
+    );
+    let m3 = add_member(
+        &mut rng,
+        &carol.root_signer(),
+        &m2,
+        &[(&alice, "admin"), (&carol, "admin")],
+        (&dave, "member"),
+        &carol.enc_sk,
+    );
+    let s3 = snapshot_from_output(
+        &m3,
+        vec![
+            alice.projection("admin"),
+            carol.projection("admin"),
+            dave.projection("member"),
+        ],
+        vec![],
+    );
+    let mut rng_m4 = TestRng(77);
+    let m4 = build_remove_group_member_policy(
+        &mut rng_m4,
+        &alice.root_signer(),
+        &RemoveGroupMemberInput {
+            context: GroupPolicyUpdateContext {
+                current: &s3,
+                external_authority: None,
+                signed_at: NOW_ISO,
+                container_mutations: None,
+            },
+            removed_user_id: CAROL,
+            remaining_member_targets: &[alice.target(), dave.target()],
+        },
+    )
+    .unwrap();
+    let admins = init_group(&mut rng, &alice.root_signer(), ADMIN_GRP, &alice);
+    let org = build_initial_organization_policy(
+        &mut rng,
+        &alice.root_signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: ADMIN_GRP,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[admins.head.clone(), m4.head.clone()],
+            founder_projection: &alice.projection("admin"),
+            founder_target: &alice.target(),
+            signed_at: NOW_ISO,
+        },
+    )
+    .unwrap();
+
+    let mut http = MockRosterHttp::new();
+    for u in [&alice, &carol, &dave] {
+        http.register_user(u);
+    }
+    http.register_policy("organization", ORG_ID, &[&org]);
+    http.register_policy("group", ADMIN_GRP, &[&admins]);
+    http.register_policy("group", MEMBER_GRP, &[&m1, &m2, &m3, &m4]);
+
+    let dir = TempTestDir::new("roster-two-hop");
+    let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+    let _ =
+        upsert_trusted_user_identity_pin(&mut db, &alice.pin(IdentityPinProvenance::Link)).unwrap();
+    let admission = run_verify(&mut db, &mut http, DAVE, None, None).unwrap();
+    match admission {
+        RosterRecipientAdmission::RosterVouched { pin, members_head } => {
+            assert_eq!(pin.user_id, DAVE);
+            assert_eq!(pin.provenance, IdentityPinProvenance::Observed);
+            assert_eq!(members_head.state_hash, m4.head.state_hash);
+        }
+        other => panic!("expected RosterVouched, got {other:?}"),
+    }
+    assert_eq!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, CAROL)
+            .unwrap()
+            .unwrap()
+            .provenance,
+        IdentityPinProvenance::Observed
+    );
+    assert_eq!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+            .unwrap()
+            .unwrap()
+            .provenance,
+        IdentityPinProvenance::Observed
+    );
+}
+
+#[test]
+fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
+    let mut rng = TestRng(43);
+    let eve = RosterUser::create(&mut rng, EVE);
+    let dave = RosterUser::create(&mut rng, DAVE);
+    let m1 = init_group(&mut rng, &eve.root_signer(), MEMBER_GRP, &eve);
+    let m2 = add_member(
+        &mut rng,
+        &eve.root_signer(),
+        &m1,
+        &[(&eve, "admin")],
+        (&dave, "member"),
+        &eve.enc_sk,
+    );
+
+    let mut http = MockRosterHttp::new();
+    http.register_user(&eve);
+    http.register_user(&dave);
+    http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    let dir = TempTestDir::new("roster-unvouched");
+    let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+
+    let res = run_verify(
+        &mut db,
+        &mut http,
+        DAVE,
+        Some(MEMBER_GRP),
+        Some(&m2.head.state_hash),
+    )
+    .unwrap();
+    assert_eq!(res, RosterRecipientAdmission::Unvouched);
+    assert!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, EVE)
+            .unwrap()
+            .is_none()
+    );
+
+    // Server substitutes Dave's identity keys -> Keying refusal + security incident + zero pins!
+    let impostor = RosterUser::create(&mut rng, DAVE);
+    let mut http2 = MockRosterHttp::new();
+    http2.register_user(&eve);
+    http2.register_user(&impostor);
+    http2.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    let _ =
+        upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+    let err = run_verify(
+        &mut db,
+        &mut http2,
+        DAVE,
+        Some(MEMBER_GRP),
+        Some(&m2.head.state_hash),
+    )
+    .unwrap_err();
+    assert!(matches!(err, crate::sync::SyncError::Keying(_)));
+    assert!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+            .unwrap()
+            .is_none()
+    );
+    let incidents = list_security_incidents(&mut db, 20).unwrap();
+    assert_ne!(incidents.len(), 0);
+    assert_eq!(incidents[0].operation, "container.share.roster_vouch");
+}

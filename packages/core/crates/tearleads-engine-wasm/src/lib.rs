@@ -44,6 +44,7 @@ mod commands_remote_containers_parse;
 mod commands_remote_containers_rotate;
 mod commands_remote_dispatch;
 mod commands_remote_org;
+mod commands_remote_org_admission;
 mod commands_remote_org_billing;
 mod commands_remote_org_groups;
 mod commands_remote_org_groups_parse;
@@ -168,6 +169,8 @@ mod tests_remote_pairing_recovery;
 mod tests_remote_purge;
 #[cfg(test)]
 mod tests_remote_purge_fixtures;
+#[cfg(test)]
+mod tests_remote_roster_rotation;
 #[cfg(test)]
 mod tests_root_membership;
 #[cfg(test)]

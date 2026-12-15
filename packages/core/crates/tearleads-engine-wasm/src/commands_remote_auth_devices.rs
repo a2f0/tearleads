@@ -21,10 +21,25 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::step_self_keys::install_user_key_epochs_into_executor;
+use zeroize::Zeroizing;
 
 use crate::commands_remote_auth::{AuthExecCtx, AuthWorkflowSpec};
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::host_bridge::EngineHostCallbacks;
+
+fn install_zeroized_user_epochs(
+    executor: Option<&mut tearleads_engine::sync::executor::DefaultSyncLaneExecutor>,
+    user_id: &str,
+    chain_state_hash: &str,
+    secrets: &[Zeroizing<[u8; 32]>],
+) -> Result<(), SyncError> {
+    if let Some(exec) = executor {
+        let raw = Zeroizing::new(secrets.iter().map(|s| **s).collect::<Vec<[u8; 32]>>());
+        let _ = install_user_key_epochs_into_executor(exec, user_id, chain_state_hash, &raw)?;
+    }
+    Ok(())
+}
 
 fn load_enrolled_actor<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
@@ -249,13 +264,21 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                     chain_version,
                     chain_state_hash,
                     key_epoch_secrets,
-                } => json!({
-                    "outcome": "enrolled",
-                    "deviceId": enrollment.device_id,
-                    "chainVersion": chain_version,
-                    "chainStateHash": chain_state_hash,
-                    "keyEpochCount": key_epoch_secrets.len(),
-                }),
+                } => {
+                    install_zeroized_user_epochs(
+                        ctx.executor.as_deref_mut(),
+                        user_id,
+                        &chain_state_hash,
+                        &key_epoch_secrets,
+                    )?;
+                    json!({
+                        "outcome": "enrolled",
+                        "deviceId": enrollment.device_id,
+                        "chainVersion": chain_version,
+                        "chainStateHash": chain_state_hash,
+                        "keyEpochCount": key_epoch_secrets.len(),
+                    })
+                }
                 DeviceEnrollmentOutcome::Removed { enrollment } => json!({
                     "outcome": "removed",
                     "deviceId": enrollment.device_id,
@@ -399,6 +422,14 @@ pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
                 target_device_id,
                 ctx.now_iso,
             )?;
+            if !res.removed_current_device {
+                install_zeroized_user_epochs(
+                    ctx.executor.as_deref_mut(),
+                    user_id,
+                    &res.state_hash,
+                    &res.key_epoch_secrets,
+                )?;
+            }
             Ok((
                 json!({
                     "removedDeviceId": res.removed_device_id,
@@ -433,6 +464,12 @@ pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
                 root_recovery_public_key,
                 borrowed_actor,
                 ctx.now_iso,
+            )?;
+            install_zeroized_user_epochs(
+                ctx.executor.as_deref_mut(),
+                user_id,
+                &res.state_hash,
+                &res.key_epoch_secrets,
             )?;
             Ok((
                 json!({

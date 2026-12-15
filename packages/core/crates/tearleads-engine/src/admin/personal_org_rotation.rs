@@ -1,0 +1,452 @@
+//! Personal-organization key rotation after device removal and surviving-device
+//! auto-flush (port of `deviceRemovalRotation.ts`).
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::device_enrollments::{
+    clear_pending_personal_org_rotation, get_pending_personal_org_rotation,
+    get_user_device_enrollment,
+};
+use tearleads_core::canonical::StringMap;
+use zeroize::Zeroizing;
+
+use crate::auth::device_enrollment::decode_key_epoch_secrets;
+use crate::sync::SyncError;
+use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+use crate::sync::projections_wire::HeldProjectionCitations;
+
+use super::http::AdminHttpClient;
+use super::personal_org_rotation_rekey::{rotate_one_personal_group, should_rotate_group};
+use super::personal_org_rotation_remat::recover_pending_rotation_journal;
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
+    load_org_and_descriptor, parse_snapshot_from_summary,
+};
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_mutations::OrganizationAuthorityDescriptor;
+
+/// Authenticated signing & unwrap credentials for rotating a personal organization.
+pub struct PersonalOrgRotationActor<'a> {
+    /// Authenticated user ID.
+    pub user_id: &'a str,
+    /// User's pinned root ML-DSA-87 public key (`2,592` bytes).
+    pub root_signing_public_key: &'a [u8],
+    /// User's pinned root ML-KEM-1024 public key (`1,568` bytes).
+    pub root_recovery_public_key: &'a [u8],
+    /// Artifact signer name (`"root"` or `device:<uuid>:<state_hash>`).
+    pub signer_device_id: &'a str,
+    /// Enrolled device UUID when signing with an enrolled device key.
+    pub device_id: Option<&'a str>,
+    /// Active ML-DSA-87 signing public key (`2,592` bytes).
+    pub signer_signing_public_key: &'a [u8],
+    /// Active ML-DSA-87 signing secret key (`4,896` bytes).
+    pub signer_signing_secret_key: &'a [u8],
+    /// Available user ML-KEM-1024 secret keys across epochs (`fingerprint -> 3168B sk`).
+    pub user_secret_keys_by_fingerprint: StringMap<Zeroizing<Vec<u8>>>,
+}
+
+impl std::fmt::Debug for PersonalOrgRotationActor<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersonalOrgRotationActor")
+            .field("user_id", &self.user_id)
+            .field("signer_device_id", &self.signer_device_id)
+            .field("device_id", &self.device_id)
+            .field(
+                "user_key_count",
+                &self.user_secret_keys_by_fingerprint.len(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// Runtime side effects produced by personal-org rotation so callers (e.g.
+/// `WasmSyncRuntime`) can warm `DefaultSyncLaneExecutor` and persist bundles.
+#[derive(Default)]
+pub struct PersonalOrgRotationEffects {
+    /// Newly minted container KEKs (`containerKeyEpochId -> 32B KEK`).
+    pub new_keks: StringMap<Zeroizing<[u8; 32]>>,
+    /// Container IDs whose projections were mutated and should be evicted from cache.
+    pub evicted_container_ids: BTreeSet<String>,
+    /// `(compound_request, server_response)` pairs committed for `Admins` / `Members`.
+    pub committed_requests: Vec<(Value, Value)>,
+}
+
+impl std::fmt::Debug for PersonalOrgRotationEffects {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersonalOrgRotationEffects")
+            .field("new_kek_count", &self.new_keks.len())
+            .field("evicted_container_ids", &self.evicted_container_ids)
+            .field("committed_requests", &self.committed_requests.len())
+            .finish()
+    }
+}
+
+/// Result of [`rotate_personal_org_after_device_removal`].
+#[derive(Debug)]
+pub struct PersonalOrgRotationOutcome {
+    /// `true` when both `Admins` and `Members` already satisfied `min_user_key_epoch`.
+    pub skipped: bool,
+    /// Whether `Admins` group was rotated.
+    pub rotated_admins: bool,
+    /// Whether `Members` group was rotated.
+    pub rotated_members: bool,
+    /// Cache/executor warming side effects.
+    pub effects: PersonalOrgRotationEffects,
+}
+
+/// Result of [`flush_pending_personal_org_rotation`].
+#[derive(Debug)]
+pub enum PendingPersonalOrgRotationFlushOutcome {
+    /// Neither a satisfied pending marker nor stale personal-org envelopes existed.
+    None,
+    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current).
+    Rotated {
+        /// Whether `Admins` group was rotated.
+        rotated_admins: bool,
+        /// Whether `Members` group was rotated.
+        rotated_members: bool,
+        /// Cache/executor warming side effects.
+        effects: PersonalOrgRotationEffects,
+    },
+}
+
+/// Rotates the user's personal organization `Admins` and `Members` reserved
+/// groups (plus directory policy and all granted containers, including the
+/// personal root container) when their self member envelope targets an older
+/// user key epoch than `min_user_key_epoch` (or unconditionally when `None`).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
+#[allow(clippy::too_many_arguments)]
+pub fn rotate_personal_org_after_device_removal<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+    min_user_key_epoch: Option<u64>,
+    now_ms: u64,
+    now_iso: &str,
+) -> Result<PersonalOrgRotationOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let mut effects = PersonalOrgRotationEffects::default();
+    let recovered_group_id =
+        recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
+    let mut trust = ResolvedRotationTrust::new();
+    let self_chain = sync_user_device_chain(
+        storage,
+        client.as_sync_client_mut(),
+        SyncUserDeviceChainParams {
+            user_id: actor.user_id,
+            root_signing_public_key: actor.root_signing_public_key,
+            root_recovery_public_key: actor.root_recovery_public_key,
+            starting_chain: None,
+            now_iso,
+        },
+    )?;
+    trust.register_verified_user_chain(
+        actor.user_id,
+        actor.root_signing_public_key,
+        &self_chain,
+    )?;
+
+    let (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
+        storage,
+        client,
+        &trust,
+        organization_id,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let rotate_admins = should_rotate_group(
+        &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
+        actor.user_id,
+        min_user_key_epoch,
+    );
+    let rotate_members = cur_desc.member_group_id != cur_desc.admin_group_id
+        && should_rotate_group(
+            &parse_snapshot_from_summary(&members_summary)?.member_envelopes,
+            actor.user_id,
+            min_user_key_epoch,
+        );
+    let recovered_admins = recovered_group_id.as_deref() == Some(cur_desc.admin_group_id.as_str());
+    let recovered_members =
+        recovered_group_id.as_deref() == Some(cur_desc.member_group_id.as_str());
+    if !rotate_admins && !rotate_members {
+        return Ok(PersonalOrgRotationOutcome {
+            skipped: !recovered_admins && !recovered_members,
+            rotated_admins: recovered_admins,
+            rotated_members: recovered_members,
+            effects,
+        });
+    }
+    execute_selected_personal_rotations(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        actor,
+        &mut trust,
+        organization_id,
+        cur_org,
+        cur_desc,
+        cur_admins,
+        rotate_admins,
+        rotate_members,
+        now_iso,
+        now_epoch_ms,
+        &mut effects,
+    )?;
+    Ok(PersonalOrgRotationOutcome {
+        skipped: false,
+        rotated_admins: rotate_admins || recovered_admins,
+        rotated_members: rotate_members || recovered_members,
+        effects,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_selected_personal_rotations<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+    trust: &mut ResolvedRotationTrust,
+    organization_id: &str,
+    mut cur_org: VerifiedPrincipalHistorySummary,
+    mut cur_desc: OrganizationAuthorityDescriptor,
+    mut cur_admins: VerifiedPrincipalHistorySummary,
+    rotate_admins: bool,
+    rotate_members: bool,
+    now_iso: &str,
+    now_epoch_ms: i64,
+    effects: &mut PersonalOrgRotationEffects,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    if rotate_admins {
+        rotate_one_personal_group(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            actor,
+            trust,
+            organization_id,
+            &cur_org,
+            &cur_desc,
+            &cur_admins,
+            &cur_admins,
+            None,
+            now_iso,
+            now_epoch_ms,
+            effects,
+        )?;
+        if rotate_members {
+            (cur_org, cur_desc) = load_org_and_descriptor(
+                storage,
+                client,
+                trust,
+                organization_id,
+                now_iso,
+                now_epoch_ms,
+            )?;
+            cur_admins = load_group_summary(
+                storage,
+                client,
+                trust,
+                organization_id,
+                &cur_desc.admin_group_id,
+                find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
+                None,
+                now_iso,
+                now_epoch_ms,
+            )?;
+        }
+    }
+    if rotate_members {
+        let latest_admins_ext = build_ext_auth_json(&cur_admins);
+        let latest_members = load_group_summary(
+            storage,
+            client,
+            trust,
+            organization_id,
+            &cur_desc.member_group_id,
+            find_group_head_hash(&cur_desc, &cur_desc.member_group_id),
+            Some(&latest_admins_ext),
+            now_iso,
+            now_epoch_ms,
+        )?;
+        let ext_head = cur_admins.head.clone();
+        rotate_one_personal_group(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            actor,
+            trust,
+            organization_id,
+            &cur_org,
+            &cur_desc,
+            &cur_admins,
+            &latest_members,
+            Some(&ext_head),
+            now_iso,
+            now_epoch_ms,
+            effects,
+        )?;
+    }
+    Ok(())
+}
+
+/// Retries any pending personal-organization rotation marker once this install
+/// holds enrolled keys covering the pending epoch, and on any surviving
+/// enrolled install at `current_key_epoch > 1` rotates stale personal-org
+/// `Admins`/`Members` envelopes even without a local marker.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
+#[allow(clippy::too_many_arguments)]
+pub fn flush_pending_personal_org_rotation<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+    explicit_current_key_epoch: Option<u64>,
+    now_ms: u64,
+    now_iso: &str,
+) -> Result<PendingPersonalOrgRotationFlushOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let current_key_epoch = if let Some(ep) = explicit_current_key_epoch {
+        ep
+    } else {
+        let Some(row) = get_user_device_enrollment(storage, &api_origin, actor.user_id)? else {
+            return Ok(PendingPersonalOrgRotationFlushOutcome::None);
+        };
+        u64::try_from(decode_key_epoch_secrets(&row.key_epoch_secrets)?.len()).unwrap_or(0)
+    };
+    if current_key_epoch < 1 {
+        return Ok(PendingPersonalOrgRotationFlushOutcome::None);
+    }
+    let pending_epoch = get_pending_personal_org_rotation(storage, &api_origin, actor.user_id)?
+        .and_then(|v| u64::try_from(v).ok());
+    let has_satisfied_pending_marker = pending_epoch.is_some_and(|p| current_key_epoch >= p);
+    let should_inspect_stale_envelopes = pending_epoch.is_none() && current_key_epoch > 1;
+    if !has_satisfied_pending_marker && !should_inspect_stale_envelopes {
+        return Ok(PendingPersonalOrgRotationFlushOutcome::None);
+    }
+    let target_key_epoch = pending_epoch.map_or(current_key_epoch, |p| p.max(current_key_epoch));
+    let outcome = rotate_personal_org_after_device_removal(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        actor,
+        organization_id,
+        Some(target_key_epoch),
+        now_ms,
+        now_iso,
+    )?;
+    if has_satisfied_pending_marker && let Ok(ep_i64) = i64::try_from(target_key_epoch) {
+        let _ = clear_pending_personal_org_rotation(storage, &api_origin, actor.user_id, ep_i64)?;
+    }
+    if outcome.skipped && !has_satisfied_pending_marker {
+        return Ok(PendingPersonalOrgRotationFlushOutcome::None);
+    }
+    Ok(PendingPersonalOrgRotationFlushOutcome::Rotated {
+        rotated_admins: outcome.rotated_admins,
+        rotated_members: outcome.rotated_members,
+        effects: outcome.effects,
+    })
+}
+
+fn load_initial_personal_groups<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    organization_id: &str,
+    now_iso: &str,
+    now_epoch_ms: i64,
+) -> Result<
+    (
+        VerifiedPrincipalHistorySummary,
+        OrganizationAuthorityDescriptor,
+        VerifiedPrincipalHistorySummary,
+        VerifiedPrincipalHistorySummary,
+    ),
+    SyncError,
+>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let (cur_org, cur_desc) = load_org_and_descriptor(
+        storage,
+        client,
+        trust,
+        organization_id,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let cur_admins = load_group_summary(
+        storage,
+        client,
+        trust,
+        organization_id,
+        &cur_desc.admin_group_id,
+        find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
+        None,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let admins_ext = build_ext_auth_json(&cur_admins);
+    let members_summary = if cur_desc.member_group_id == cur_desc.admin_group_id {
+        cur_admins.clone()
+    } else {
+        load_group_summary(
+            storage,
+            client,
+            trust,
+            organization_id,
+            &cur_desc.member_group_id,
+            find_group_head_hash(&cur_desc, &cur_desc.member_group_id),
+            Some(&admins_ext),
+            now_iso,
+            now_epoch_ms,
+        )?
+    };
+    Ok((cur_org, cur_desc, cur_admins, members_summary))
+}
