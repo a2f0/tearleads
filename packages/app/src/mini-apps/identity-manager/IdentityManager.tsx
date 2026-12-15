@@ -2,7 +2,10 @@ import { useCompactRoutedMode } from "@tearleads/windowing";
 import { useEffect, useState } from "react";
 import { AccountBootstrapProgressPanel } from "../../components/identity/AccountBootstrapProgressPanel";
 import { RecoveryKeyBackupConfirmation } from "../../components/identity/recovery-key/RecoveryKeyBackupConfirmation";
-import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
+import {
+  MiniAppRoot,
+  MiniAppStatus,
+} from "../../components/mini-app/MiniAppLayout";
 import { DestroyKeyPackageConfirmationDialog } from "../../components/shared/DestroyKeyPackageConfirmationDialog";
 import { LogoutConfirmationDialog } from "../../components/shared/LogoutConfirmationDialog";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
@@ -159,6 +162,11 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     <MiniAppRoot className="identity-manager">
       <IdentitySwitcher switcher={identitySwitcher} />
       <main className="identity-manager-main">
+        {model.logoutNotice && (
+          <MiniAppStatus role="alert" tone="error">
+            {model.logoutNotice}
+          </MiniAppStatus>
+        )}
         {view === "active-sessions" && canManageSessions && selectedSession ? (
           <SessionDetailSection
             handleEndSession={sessionMutations.endSession}

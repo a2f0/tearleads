@@ -124,6 +124,28 @@ export function makeDeviceEnrollmentFixture(overrides: {
   };
 }
 
+export function makeEnrolledDeviceCommandHandler(
+  deviceId = "paired-dev-1",
+): (command: EngineClientCommand) => EngineClientCommandResult {
+  return (command) => {
+    if (command.method === "syncStatus") {
+      return { kind: "syncStatus", status: makeBaseSyncStatus() };
+    }
+    if (command.method === "getDeviceEnrollment") {
+      return {
+        enrollment: makeDeviceEnrollmentFixture({
+          deviceId,
+          identityTrustDomain: command.identityTrustDomain,
+          status: "enrolled",
+          userId: command.userId,
+        }),
+        kind: "deviceEnrollment",
+      };
+    }
+    return { kind: "closed" };
+  };
+}
+
 export function makeInspectPairingDataFixture(overrides?: {
   readonly commitmentHex?: string;
   readonly deviceId?: string;

@@ -15,7 +15,10 @@ import {
 } from "../../../test/helpers/engineIntegrationHarness";
 import { runConfirmedLogout } from "../../components/shared/useLogoutConfirmation";
 import { logoutRemoteViaEngine, registerViaEngine } from "./engineAuthActions";
-import { runEngineRemoteAuthWorkflow } from "./engineRemoteWorkflow";
+import {
+  enqueueClientWorkflow,
+  runEngineRemoteAuthWorkflow,
+} from "./engineRemoteWorkflow";
 
 test("registerViaEngine refuses locally bound key before network dispatch and aborted workflow IDs stay consumed", async () => {
   const tearleads = await createTestTearleads({ authenticated: false });
@@ -263,6 +266,52 @@ test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips re
     expect(tearleads.session.authToken).toBe("tok-b");
     expect(tearleads.session.userId).toBe("user-b");
     await slowClient.close();
+  } finally {
+    await harness.client.close();
+    tearleads.dispose();
+  }
+});
+
+test("logoutRemoteViaEngine never dispatches a late syncStart after timing out behind a stuck workflow", async () => {
+  const tearleads = await createTestTearleads({ authenticated: true });
+  const harness = createWorkflowTransportHarness({
+    onCommand: (command) => ({
+      kind: "syncStatus",
+      status: makeBaseSyncStatus({
+        authenticated: command.method === "syncStart",
+        lifecycle: "active",
+      }),
+    }),
+  });
+
+  try {
+    const releaseQueueRef: { current: (() => void) | null } = { current: null };
+    const heldQueue = enqueueClientWorkflow(
+      harness.client,
+      () =>
+        new Promise<void>((resolve) => {
+          releaseQueueRef.current = resolve;
+        }),
+    );
+    await Promise.resolve();
+
+    const remoteOk = await logoutRemoteViaEngine(
+      harness.client,
+      tearleads,
+      undefined,
+      40,
+      "https://api.example.test",
+      { revokeCurrentDevice: false },
+    );
+    expect(remoteOk).toBe(false);
+    expect(tearleads.session.isAuthenticated).toBe(false);
+
+    releaseQueueRef.current?.();
+    await heldQueue;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(harness.commands.some((cmd) => cmd.method === "syncStart")).toBe(
+      false,
+    );
   } finally {
     await harness.client.close();
     tearleads.dispose();
