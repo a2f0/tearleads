@@ -401,16 +401,26 @@ test("defaults to the preferred active organization root when another org root s
   });
 });
 
-test("falls back to preferred organization root and skips the orphaned-documents virtual root", async () => {
+test("falls back to preferred organization root and skips virtual and system roots", async () => {
   const orphanedRoot = createExplorerOrphanedDocumentsNode(
     "org-personal",
     "Orphaned Documents",
   );
+  const metadataRoot = containerNode("0001-metadata-root", {
+    name: "Metadata",
+    organizationId: "org-personal",
+    parentId: null,
+    systemSlot: "metadata-slot",
+  });
   const view = renderHook(() =>
-    useExplorerSelection([otherOrgRoot, orphanedRoot, personalRoot], [], {
-      preferredOrganizationId: "org-personal",
-      preferredRootContainerId: "0000-ops-root",
-    }),
+    useExplorerSelection(
+      [otherOrgRoot, orphanedRoot, metadataRoot, personalRoot],
+      [],
+      {
+        preferredOrganizationId: "org-personal",
+        preferredRootContainerId: "0000-ops-root",
+      },
+    ),
   );
 
   await waitFor(() => {

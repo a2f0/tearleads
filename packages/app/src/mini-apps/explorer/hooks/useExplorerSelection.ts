@@ -49,49 +49,48 @@ type ExplorerSelectionTarget =
   | { readonly id: string; readonly status: "explicit" };
 
 function isSelectableRootNode(node: ContainerNode): boolean {
-  return node.parentId === null && !isExplorerOrphanedDocumentsId(node.id);
+  return (
+    node.parentId === null &&
+    !node.systemSlot &&
+    !isExplorerOrphanedDocumentsId(node.id)
+  );
+}
+
+interface ResolvedDefaultSelectionPreference {
+  readonly preferredOrganizationId: string | null;
+  readonly preferredRootContainerId: string | null;
 }
 
 function getDefaultSelectedNode(
   nodes: ReadonlyArray<ContainerNode>,
-  preferredRootContainerId: string | null,
-  preferredOrganizationId: string | null,
+  preference: ResolvedDefaultSelectionPreference,
 ): ContainerNode | undefined {
-  if (preferredRootContainerId) {
-    const preferredRoot = nodes.find(
-      (node) =>
-        isSelectableRootNode(node) &&
-        node.id === preferredRootContainerId &&
-        (!preferredOrganizationId ||
-          node.organizationId === preferredOrganizationId),
-    );
-    if (preferredRoot) {
-      return preferredRoot;
-    }
+  const { preferredOrganizationId, preferredRootContainerId } = preference;
+  const preferredRoot = preferredRootContainerId
+    ? nodes.find(
+        (node) =>
+          isSelectableRootNode(node) && node.id === preferredRootContainerId,
+      )
+    : undefined;
+  if (
+    preferredRoot &&
+    (!preferredOrganizationId ||
+      preferredRoot.organizationId === preferredOrganizationId)
+  ) {
+    return preferredRoot;
   }
 
-  if (preferredOrganizationId) {
-    const preferredOrgRoot = nodes.find(
-      (node) =>
-        isSelectableRootNode(node) &&
-        node.organizationId === preferredOrganizationId,
-    );
-    if (preferredOrgRoot) {
-      return preferredOrgRoot;
-    }
-  }
-
-  if (preferredRootContainerId) {
-    const fallbackPreferredRoot = nodes.find(
-      (node) =>
-        isSelectableRootNode(node) && node.id === preferredRootContainerId,
-    );
-    if (fallbackPreferredRoot) {
-      return fallbackPreferredRoot;
-    }
-  }
+  const preferredOrgRoot = preferredOrganizationId
+    ? nodes.find(
+        (node) =>
+          isSelectableRootNode(node) &&
+          node.organizationId === preferredOrganizationId,
+      )
+    : undefined;
 
   return (
+    preferredOrgRoot ??
+    preferredRoot ??
     nodes.find(isSelectableRootNode) ??
     nodes.find((node) => node.parentId === null) ??
     nodes[0]
@@ -165,11 +164,10 @@ function resolveContainerSelection(input: {
   const followedSlot = replacement === "ambiguous" ? null : slot;
   if (input.selectionMissing || input.selection.status === "default") {
     const defaultId =
-      getDefaultSelectedNode(
-        input.nodes,
-        input.preferredRootContainerId,
-        input.preferredOrganizationId,
-      )?.id ?? null;
+      getDefaultSelectedNode(input.nodes, {
+        preferredOrganizationId: input.preferredOrganizationId,
+        preferredRootContainerId: input.preferredRootContainerId,
+      })?.id ?? null;
     return defaultId === input.selection.id &&
       input.selection.status === "default"
       ? { followedSlot }
@@ -427,11 +425,10 @@ export function useExplorerSelection(
     () =>
       selectedId !== null
         ? nodes.find((node) => node.id === selectedId)
-        : getDefaultSelectedNode(
-            nodes,
-            preferredRootContainerId,
+        : getDefaultSelectedNode(nodes, {
             preferredOrganizationId,
-          ),
+            preferredRootContainerId,
+          }),
     [nodes, preferredOrganizationId, preferredRootContainerId, selectedId],
   );
   const selectedDocument = useMemo(
