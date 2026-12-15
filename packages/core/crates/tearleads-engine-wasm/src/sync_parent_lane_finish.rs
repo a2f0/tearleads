@@ -53,11 +53,17 @@ impl WasmSyncRuntime {
                 return;
             }
         };
+        if entries.iter().any(|e| e.outcome.access_changed) {
+            let citations = self.engine.held_citations_mut();
+            citations.bundles.clear();
+            citations.kek_levels.clear();
+        }
 
         let mut next_lanes = Vec::new();
         let mut completed_children = Vec::new();
         let mut completed_root = Vec::new();
         let mut any_partial_progress = false;
+        let mut any_partial_doc_updates = false;
 
         for (mut lane, (entry, step_res)) in
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
@@ -68,6 +74,8 @@ impl WasmSyncRuntime {
                     if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
                 {
                     any_partial_progress = true;
+                    any_partial_doc_updates |= lane.entry.outcome.access_changed
+                        || lane.entry.outcome.updated_document_count > 0;
                     lane.entry.watermark = step.next_watermark;
                     next_lanes.push(lane);
                 }
@@ -103,34 +111,46 @@ impl WasmSyncRuntime {
             self.complete_parent_lane(host, &lane, &batch_crawled_parents, now_ms, effects);
         }
         if any_partial_progress && !any_completed {
-            effects.push(HostEffect::InvalidateSlices {
-                slice_keys: vec!["containers".to_owned()],
-            });
+            let mut slice_keys = vec!["containers".to_owned()];
+            if any_partial_doc_updates {
+                slice_keys.push("documents".to_owned());
+            }
+            effects.push(HostEffect::InvalidateSlices { slice_keys });
         }
         if !next_lanes.is_empty() {
-            let request = match self.capture_parent_lanes_request(host, now_ms, &next_lanes) {
-                Ok(req) => req,
-                Err((code, msg)) => {
-                    let err = SyncError::Protocol(format!("{code}: {msg}"));
-                    self.fail_parent_lanes(&next_lanes, now_ms, &err);
-                    return;
-                }
-            };
-            let request_id = self.driver.alloc_request_id();
-            self.driver.transition(
-                DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(
-                    ParentLanePageState {
-                        request_id,
-                        lanes: next_lanes,
-                    },
-                ))),
-                effects,
-            );
-            effects.push(HostEffect::SendHttp {
-                request_id,
-                request,
-            });
+            self.dispatch_next_parent_lanes_page(host, now_ms, next_lanes, effects);
         }
+    }
+
+    fn dispatch_next_parent_lanes_page<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        next_lanes: Vec<ParentLaneAdmittedEntry>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let request = match self.capture_parent_lanes_request(host, now_ms, &next_lanes) {
+            Ok(req) => req,
+            Err((code, msg)) => {
+                let err = SyncError::Protocol(format!("{code}: {msg}"));
+                self.fail_parent_lanes(&next_lanes, now_ms, &err);
+                return;
+            }
+        };
+        let request_id = self.driver.alloc_request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(
+                ParentLanePageState {
+                    request_id,
+                    lanes: next_lanes,
+                },
+            ))),
+            effects,
+        );
+        effects.push(HostEffect::SendHttp {
+            request_id,
+            request,
+        });
     }
 
     fn complete_parent_lane<H: EngineHostCallbacks>(
@@ -158,6 +178,9 @@ impl WasmSyncRuntime {
             &remaining_child_crawls,
             &lane.entry.outcome.metadata_sync_container_ids,
         );
+        for cid in &lane.entry.outcome.roster_profile_admin_promoted_ids {
+            self.engine.request_document_lane_crawl(cid.clone());
+        }
         if let Some(crawl_id) = lane.root_crawl_id {
             let complete = lane.entry.outcome.lane_failure.is_none();
             let refresh_out = if complete {
@@ -208,9 +231,11 @@ impl WasmSyncRuntime {
             Ok(()) => self.engine.record_lane_refusal("realtime:interest", None),
             Err(err) => self.engine.record_interest_sync_error(&err),
         }
-        effects.push(HostEffect::InvalidateSlices {
-            slice_keys: vec!["containers".to_owned(), "explorer".to_owned()],
-        });
+        let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
+        if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
+            slice_keys.push("documents".to_owned());
+        }
+        effects.push(HostEffect::InvalidateSlices { slice_keys });
         self.on_parent_lane_completed(host, lane, now_ms);
         self.engine
             .scheduler_mut()

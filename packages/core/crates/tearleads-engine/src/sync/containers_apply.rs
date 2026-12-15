@@ -8,7 +8,7 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::containers::{
-    get_container, quarantine_containers_discovery, upsert_container,
+    get_container, quarantine_containers_discovery_preserving, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
@@ -247,13 +247,26 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             ParentLaneGate::Fenced => return Ok(false),
             ParentLaneGate::Open(cleared) => cleared,
         };
-        if !tombstones.is_empty() {
+        // Unwatermarked fallback pages (`skip_watermark_write == true`) only
+        // exist to hydrate missing/structurally changed live roots during a
+        // warm catch-up where the paired watermarked `"root"` delta lane
+        // already processed all tombstones since the saved watermark. Skipping
+        // historical tombstones here prevents replaying an old ancestor
+        // tombstone over an independently shared descendant.
+        if !opts.skip_watermark_write && !tombstones.is_empty() {
             let removals: Vec<(&str, &str)> = tombstones
                 .iter()
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
+            let preserved_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+                items.iter().map(|item| item.id.clone()),
+            );
             buf.tombstoned
-                .extend(quarantine_containers_discovery(tx, &removals)?);
+                .extend(quarantine_containers_discovery_preserving(
+                    tx,
+                    &removals,
+                    &preserved_ids,
+                )?);
         }
         let owed = apply_parent_lane_items_in_tx(
             tx,

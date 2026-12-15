@@ -175,6 +175,21 @@ impl RootMembershipSweep {
         }
     }
 
+    /// Merges live root observations from the paired watermarked `"root"` delta
+    /// lane so grants delivered on later delta pages are not overwritten by an
+    /// earlier `idsOnly` sweep snapshot.
+    pub fn merge_delta_root_items(&mut self, items: &[ContainerParentIdItemWire]) {
+        self.record_full_page_items(items);
+    }
+
+    /// Removes root IDs tombstoned by the paired watermarked `"root"` delta lane
+    /// after an earlier sweep page observed them.
+    pub fn remove_observed_roots(&mut self, container_ids: &[String]) {
+        for cid in container_ids {
+            let _ = self.observed_access_by_id.remove(cid);
+        }
+    }
+
     /// Transfers sweep ownership to the unwatermarked full-summary fallback,
     /// clearing partial `idsOnly` observations.
     pub fn start_fallback(&mut self) {
@@ -315,6 +330,7 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
         let step = step_res?;
         let page_items = std::mem::take(&mut entry.last_page_root_items);
         let lane_failed = entry.outcome.lane_failure.is_some() || !step.applied;
+        let entry_tombstoned = entry.outcome.tombstoned_container_ids.clone();
         let entry_outcome = std::mem::take(&mut entry.outcome);
         merge_parent_lane_crawl_outcome(combined, entry_outcome);
 
@@ -328,7 +344,10 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
         }
 
         if is_delta_root {
-            if !ctx.paired_ids_only {
+            if ctx.paired_ids_only {
+                sweep.remove_observed_roots(&entry_tombstoned);
+                sweep.merge_delta_root_items(&page_items);
+            } else {
                 sweep.record_full_page_items(&page_items);
                 if !step.has_more {
                     sweep.mark_complete();
@@ -460,33 +479,4 @@ where
     Err(SyncError::Protocol(format!(
         "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
     )))
-}
-
-#[cfg(test)]
-mod iso_tests {
-    use super::super::containers_types::{
-        iso_timestamp_is_strictly_newer, parse_iso8601_utc_nanos,
-    };
-
-    #[test]
-    fn parse_iso8601_validates_calendar_leap_days_signs_and_fractions() {
-        assert!(parse_iso8601_utc_nanos("2024-02-29T23:59:59.123456789123Z").is_some());
-        assert_eq!(parse_iso8601_utc_nanos("2026-02-29T00:00:00Z"), None);
-        assert_eq!(parse_iso8601_utc_nanos("2026-02-31T00:00:00Z"), None);
-        assert_eq!(parse_iso8601_utc_nanos("2026-04-31T00:00:00Z"), None);
-        assert_eq!(parse_iso8601_utc_nanos("2026-04-01T+1:00:00Z"), None);
-        assert_eq!(
-            parse_iso8601_utc_nanos("2026-04-01T02:00:01+02:00"),
-            parse_iso8601_utc_nanos("2026-04-01T00:00:01.000Z")
-        );
-        assert!(!iso_timestamp_is_strictly_newer(
-            "2026-04-01T00:00:01.000Z",
-            "2026-04-01T02:00:01+02:00"
-        ));
-        assert!(iso_timestamp_is_strictly_newer(
-            "2026-04-01T00:00:01.001Z",
-            "2026-04-01T00:00:01Z"
-        ));
-        assert!(iso_timestamp_is_strictly_newer("not-iso-b", "not-iso-a"));
-    }
 }

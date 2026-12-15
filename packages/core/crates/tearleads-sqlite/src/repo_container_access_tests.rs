@@ -7,8 +7,8 @@ use tearleads_client::repos::container_access::{
     propagate_container_effective_access_change, reconcile_root_membership_and_effective_access,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, delete_containers_cascade, get_container, quarantine_containers_discovery,
-    upsert_container,
+    ContainerRecord, delete_containers_cascade, get_container, get_container_tombstone,
+    quarantine_containers_discovery, quarantine_containers_discovery_preserving, upsert_container,
 };
 use tearleads_client::repos::documents::{
     get_document, replace_document_container_links, upsert_document,
@@ -378,4 +378,56 @@ fn incremental_propagation_respects_root_lane_members() {
     .unwrap();
     assert_eq!(ctr_lvl(&mut db, "p-child"), "read");
     assert_eq!(ctr_lvl(&mut db, "p-direct"), "admin");
+}
+
+#[test]
+fn quarantine_preserves_live_preserved_ids_while_fencing_unpreserved_descendants() {
+    let mut db = open_db();
+    seed_synced(&mut db, "p", None, "read", true);
+    seed_synced(&mut db, "inherited", Some("p"), "read", false);
+    seed_synced(&mut db, "sticky-root", Some("p"), "write", true);
+    seed_synced(&mut db, "live-promoted", Some("p"), "read", false);
+    seed_synced(
+        &mut db,
+        "live-promoted-child",
+        Some("live-promoted"),
+        "read",
+        false,
+    );
+
+    let preserved = BTreeSet::from(["live-promoted".to_owned()]);
+    let mut removed =
+        quarantine_containers_discovery_preserving(&mut db, &[("p", T1)], &preserved).unwrap();
+    removed.sort();
+    assert_eq!(
+        removed,
+        vec![
+            "inherited".to_owned(),
+            "p".to_owned(),
+            "sticky-root".to_owned()
+        ]
+    );
+    assert!(get_container(&mut db, "p").unwrap().is_none());
+    assert!(get_container(&mut db, "inherited").unwrap().is_none());
+    assert!(get_container(&mut db, "sticky-root").unwrap().is_none());
+    assert!(get_container(&mut db, "live-promoted").unwrap().is_some());
+    assert!(
+        get_container(&mut db, "live-promoted-child")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        get_container_tombstone(&mut db, "live-promoted")
+            .unwrap()
+            .is_none()
+    );
+    // An explicit tombstone overrides `preserved_ids` so explicit revocations still fence.
+    let mut removed_explicit =
+        quarantine_containers_discovery_preserving(&mut db, &[("live-promoted", T2)], &preserved)
+            .unwrap();
+    removed_explicit.sort();
+    assert_eq!(
+        removed_explicit,
+        vec!["live-promoted".to_owned(), "live-promoted-child".to_owned(),]
+    );
 }

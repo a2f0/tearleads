@@ -279,6 +279,8 @@ impl WasmSyncRuntime {
             let root_crawl_id = pid
                 .is_none()
                 .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
+            // Paired `root:membership` (`idsOnly: true`) `RootMembershipSweep`
+            // support for `WasmSyncRuntime` is wired in the follow-up `#3898` PR.
             active_lanes.push(ParentLaneAdmittedEntry {
                 admitted_key: lane_admitted.key,
                 admitted_token: lane_admitted.token,

@@ -164,6 +164,8 @@ mod tests_remote_purge;
 #[cfg(test)]
 mod tests_remote_purge_fixtures;
 #[cfg(test)]
+mod tests_root_membership;
+#[cfg(test)]
 mod tests_security;
 #[cfg(test)]
 mod tests_sessions;

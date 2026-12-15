@@ -31,15 +31,15 @@ use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container, seed_document_stub,
 };
 
-const T0: &str = "2026-04-01T00:00:00.000Z";
-const T1: &str = "2026-04-01T00:01:00.000Z";
-const T2: &str = "2026-04-01T00:02:00.000Z";
+pub(crate) const T0: &str = "2026-04-01T00:00:00.000Z";
+pub(crate) const T1: &str = "2026-04-01T00:01:00.000Z";
+pub(crate) const T2: &str = "2026-04-01T00:02:00.000Z";
 
 fn req_json(req: &HttpRequest) -> Value {
     serde_json::from_slice(&req.body).unwrap()
 }
 
-fn seed_ctr(
+pub(crate) fn seed_ctr(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     id: &str,
     parent_id: Option<&str>,
@@ -81,11 +81,11 @@ fn save_wm(
     let _ = save_container_sync_watermark(db, lane, &wm, Some(ts)).unwrap();
 }
 
-fn save_root_wm(db: &mut tearleads_sqlite::NativeSqliteConnection, id: &str, ts: &str) {
+pub(crate) fn save_root_wm(db: &mut tearleads_sqlite::NativeSqliteConnection, id: &str, ts: &str) {
     save_wm(db, &ContainerSyncLane::Parent(None), id, ts);
 }
 
-fn ids_item(id: &str, level: &str) -> Value {
+pub(crate) fn ids_item(id: &str, level: &str) -> Value {
     json!({
         "id": id,
         "organizationId": "org-1",
@@ -95,7 +95,7 @@ fn ids_item(id: &str, level: &str) -> Value {
     })
 }
 
-fn full_item(id: &str, level: &str, restoration_id: Option<&str>) -> Value {
+pub(crate) fn full_item(id: &str, level: &str, restoration_id: Option<&str>) -> Value {
     json!({
         "id": id,
         "organizationId": "org-1",
@@ -110,7 +110,7 @@ fn full_item(id: &str, level: &str, restoration_id: Option<&str>) -> Value {
     })
 }
 
-fn paired_resp(ids_items: &[Value], has_more: bool, next_wm: &Value) -> Value {
+pub(crate) fn paired_resp(ids_items: &[Value], has_more: bool, next_wm: &Value) -> Value {
     json!({
         "results": [
             { "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } },
@@ -119,7 +119,7 @@ fn paired_resp(ids_items: &[Value], has_more: bool, next_wm: &Value) -> Value {
     })
 }
 
-fn crawl_root(
+pub(crate) fn crawl_root(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     http: &mut ScriptedHttp,
     clock: &FixedClock,
@@ -130,7 +130,11 @@ fn crawl_root(
     crawl_root_parent_lane_with_membership(db, &mut client, &BTreeSet::new(), rev, ts).unwrap()
 }
 
-fn assert_ctr_lvl(db: &mut tearleads_sqlite::NativeSqliteConnection, id: &str, expected: &str) {
+pub(crate) fn assert_ctr_lvl(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    id: &str,
+    expected: &str,
+) {
     let row = get_container(db, id).unwrap().unwrap();
     assert_eq!(row.effective_access_level, expected, "container {id}");
 }

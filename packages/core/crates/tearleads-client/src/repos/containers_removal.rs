@@ -13,7 +13,7 @@
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use tearleads_core::canonical::StringMap;
 
@@ -27,7 +27,7 @@ use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
     save_container_sync_watermark,
 };
-use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 
 /// Quarantines containers named by an unsigned discovery hint (parent-lane
 /// tombstone or unsigned `404 container_not_found`) alongside all cached
@@ -50,38 +50,62 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
 ) -> Result<Vec<String>, RepoError> {
+    quarantine_containers_discovery_preserving(storage, removals, &BTreeSet::new())
+}
+
+/// Variant of [`quarantine_containers_discovery`] that stops descendant
+/// cascades at any container ID present in `preserved_ids` (such as live
+/// containers returned alongside an ancestor's tombstone on the same discovery
+/// page) unless that container is also explicitly named in `removals`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    removals: &[(&str, &str)],
+    preserved_ids: &BTreeSet<String>,
+) -> Result<Vec<String>, RepoError> {
     if removals.is_empty() {
         return Ok(Vec::new());
     }
     let explicit_roots: BTreeSet<String> =
         tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
+    let effective_preserved: BTreeSet<&str> = preserved_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !explicit_roots.contains(*id))
+        .collect();
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
         for &(root_id, updated_at) in removals {
-            // `UNION` (rather than `UNION ALL`) deduplicates visited
-            // `(id, fenced_by)` pairs in SQLite so traversal always terminates
-            // even on cyclic `parent_id` graphs from a hostile or buggy server.
-            let subtree_res = exec_sql(
-                tx,
-                r#"WITH RECURSIVE subtree(id, fenced_by) AS (
-                     SELECT ?1, NULL
-                     UNION
-                     SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
-                   )
-                   SELECT id, fenced_by FROM subtree"#,
-                vec![SqlValue::Text(root_id.to_owned())],
-            )?;
-            for row in &subtree_res.rows {
-                let cid = req_text(row, "containers", "id")?;
-                let fenced_by = opt_text(row, "containers", "fenced_by")?;
-                if seen.insert(cid.clone()) {
-                    let parent_link = if explicit_roots.contains(cid.as_str()) {
-                        None
-                    } else {
-                        fenced_by
-                    };
-                    entries.push((cid, parent_link, updated_at));
+            let mut queue: VecDeque<(String, Option<String>)> =
+                VecDeque::from([(root_id.to_owned(), None)]);
+            while let Some((cur, fenced_by)) = queue.pop_front() {
+                if !seen.insert(cur.clone()) {
+                    continue;
+                }
+                let parent_link = if explicit_roots.contains(cur.as_str()) {
+                    None
+                } else {
+                    fenced_by
+                };
+                entries.push((cur.clone(), parent_link, updated_at));
+                // Walk all cached descendants (stopping only at containers
+                // explicitly preserved live on the current page), preserving
+                // `ContainerTombstoneRecovery.tla` for sticky descendants.
+                let child_res = exec_sql(
+                    tx,
+                    r#"SELECT id FROM "containers" WHERE parent_id = ?1"#,
+                    vec![SqlValue::Text(cur.clone())],
+                )?;
+                for row in &child_res.rows {
+                    let child_id = req_text(row, "containers", "id")?;
+                    if !effective_preserved.contains(child_id.as_str())
+                        && !seen.contains(child_id.as_str())
+                    {
+                        queue.push_back((child_id, Some(cur.clone())));
+                    }
                 }
             }
         }

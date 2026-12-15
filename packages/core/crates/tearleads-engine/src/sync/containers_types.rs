@@ -474,3 +474,7 @@ fn parse_ascii_digits_u32(slice: &str) -> Option<u32> {
     }
     slice.parse().ok()
 }
+
+#[cfg(test)]
+#[path = "containers_types_tests.rs"]
+mod tests;
