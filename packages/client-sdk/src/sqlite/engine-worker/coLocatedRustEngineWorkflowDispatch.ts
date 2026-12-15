@@ -147,6 +147,49 @@ function dispatchRemoteWorkflowCommand(
   }
 }
 
+type PolicyOrKeyCommand = Extract<
+  ProjectionAndRemoteCommand,
+  {
+    readonly method:
+      | "getPolicyJournalStatus"
+      | "abandonPolicyJournal"
+      | "discardUnreadablePolicyJournal"
+      | "unwrapContainerKeks";
+  }
+>;
+
+function dispatchPolicyOrKeyCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: PolicyOrKeyCommand,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "getPolicyJournalStatus":
+      return {
+        kind: "policyJournalStatus",
+        status: engine.getPolicyJournalStatus(
+          request.scope,
+          request.signingPublicKeyBase64,
+        ),
+      };
+    case "abandonPolicyJournal":
+      return {
+        abandoned: engine.abandonPolicyJournal(request.params).abandoned,
+        kind: "policyJournalAbandoned",
+      };
+    case "discardUnreadablePolicyJournal":
+      return {
+        discarded: engine.discardUnreadablePolicyJournal(request.params)
+          .discarded,
+        kind: "policyJournalDiscarded",
+      };
+    case "unwrapContainerKeks":
+      return {
+        keysByEpochId: engine.unwrapContainerKeks(request.params).keysByEpochId,
+        kind: "containerKeksUnwrapped",
+      };
+  }
+}
+
 function dispatchProjectionAndRemoteCommand(
   engine: EngineDomainMethods & EngineWasmSyncMethods,
   request: ProjectionAndRemoteCommand,
@@ -159,6 +202,11 @@ function dispatchProjectionAndRemoteCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchRemoteWorkflowCommand(engine, request, syncRunner);
+    case "getPolicyJournalStatus":
+    case "abandonPolicyJournal":
+    case "discardUnreadablePolicyJournal":
+    case "unwrapContainerKeks":
+      return dispatchPolicyOrKeyCommand(engine, request);
     case "setContainerPrimaryDocument": {
       const result = engine.setContainerPrimaryDocument(
         pickPrimaryDocParams(request.params),
@@ -195,6 +243,16 @@ function dispatchProjectionAndRemoteCommand(
         items: engine.listPendingDownloads(),
         kind: "pendingDownloads",
       };
+    case "listDownloadHistory":
+      return {
+        items: engine.listDownloadHistory(),
+        kind: "downloadHistory",
+      };
+    case "clearDownloadHistory":
+      return {
+        cleared: engine.clearDownloadHistory().cleared,
+        kind: "downloadHistoryCleared",
+      };
     case "listBlobInfo":
       return {
         kind: "blobInfoList",
@@ -209,30 +267,6 @@ function dispatchProjectionAndRemoteCommand(
       return {
         kind: "orgDeviceDataUsage",
         usage: engine.measureOrgDeviceDataUsage(request.organizationId),
-      };
-    case "getPolicyJournalStatus":
-      return {
-        kind: "policyJournalStatus",
-        status: engine.getPolicyJournalStatus(
-          request.scope,
-          request.signingPublicKeyBase64,
-        ),
-      };
-    case "abandonPolicyJournal":
-      return {
-        abandoned: engine.abandonPolicyJournal(request.params).abandoned,
-        kind: "policyJournalAbandoned",
-      };
-    case "discardUnreadablePolicyJournal":
-      return {
-        discarded: engine.discardUnreadablePolicyJournal(request.params)
-          .discarded,
-        kind: "policyJournalDiscarded",
-      };
-    case "unwrapContainerKeks":
-      return {
-        keysByEpochId: engine.unwrapContainerKeks(request.params).keysByEpochId,
-        kind: "containerKeksUnwrapped",
       };
   }
 }

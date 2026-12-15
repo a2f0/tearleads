@@ -345,6 +345,8 @@ export function dispatchExtraEngineCommand(
     case "listRecoveryFolders":
     case "discardRecoveryFolder":
     case "listPendingDownloads":
+    case "listDownloadHistory":
+    case "clearDownloadHistory":
     case "listBlobInfo":
     case "inspectDocumentBlame":
     case "measureOrgDeviceDataUsage":

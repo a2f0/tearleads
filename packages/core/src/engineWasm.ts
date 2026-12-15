@@ -265,6 +265,7 @@ export type {
   EngineBlobInfoItem,
   EngineBlobInfoListResult,
   EngineBlobInfoSortInput,
+  EngineCompletedDownloadItem,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,

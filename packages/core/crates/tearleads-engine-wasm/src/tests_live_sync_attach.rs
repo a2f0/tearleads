@@ -251,6 +251,11 @@ fn live_attachment_sync_uploads_binds_and_hydrates_over_encrypted_blob_store() {
         Some(trace.expected_blob_id.as_str())
     );
     assert_eq!(projections[0].content_sha256, sha);
+    assert_eq!(
+        call_ok(&host, &mut state, "listDownloadHistory", &json!({}))["items"],
+        json!([]),
+        "uploading an attachment must never record it in completed download history"
+    );
 }
 
 fn seed_removable_attachment_doc(

@@ -5,6 +5,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
@@ -19,6 +20,10 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_download_history::{
+    is_content_queued_for_download, record_completed_attachment_downloads,
+    record_completed_content_download,
+};
 use crate::sync_effects::{
     AttachmentSyncOpState, DocumentSyncOpState, MAX_SYNC_HTTP_BLOB_BODY_BYTES, PendingHttpOp,
     StepHttpPort,
@@ -118,12 +123,20 @@ impl WasmSyncRuntime {
             self.select_meta_prefetch_targets(host, &app_kind, local_id, document_id, &ready_lanes);
         let extra_prefetch_ids =
             self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
+        let was_queued_for_download = {
+            let mut storage = HostStoragePort::new(host);
+            get_document(&mut storage, &app_kind, local_id)
+                .ok()
+                .flatten()
+                .is_some_and(|rec| is_content_queued_for_download(&rec))
+        };
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
             admitted_token: admitted.token,
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
+            was_queued_for_download,
             machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id)
                 .with_prefetch_doc_ids(extra_prefetch_ids)
                 .with_prefetch_meta_containers(extra_prefetch_meta)
@@ -242,17 +255,40 @@ impl WasmSyncRuntime {
                     .scheduler_mut()
                     .settle_success(op.admitted_key(), op.admitted_token());
                 self.engine.record_lane_refusal(op.admitted_key(), None);
-                if let LiveSyncOp::Document(ref doc_op) = op
-                    && doc_op.machine.app_kind() != CONTAINER_METADATA_APP_KIND
-                {
-                    let mut storage = HostStoragePort::new(host);
-                    let app_kind = doc_op.machine.app_kind().to_owned();
-                    self.enqueue_unhydrated_attachments_for_doc(
-                        &mut storage,
-                        &app_kind,
-                        &doc_op.local_id,
-                        &doc_op.document_id,
-                    );
+                match op {
+                    LiveSyncOp::Document(ref doc_op) => {
+                        let mut storage = HostStoragePort::new(host);
+                        let app_kind = doc_op.machine.app_kind().to_owned();
+                        record_completed_content_download(
+                            &mut self.download_history,
+                            &mut storage,
+                            &app_kind,
+                            &doc_op.local_id,
+                            doc_op.was_queued_for_download,
+                            doc_op.machine.pulled_multiple_pages(),
+                        );
+                        if app_kind != CONTAINER_METADATA_APP_KIND {
+                            self.enqueue_unhydrated_attachments_for_doc(
+                                &mut storage,
+                                &app_kind,
+                                &doc_op.local_id,
+                                &doc_op.document_id,
+                            );
+                        }
+                    }
+                    LiveSyncOp::Attachment(ref mut att_op) => {
+                        let downloads = att_op.machine.take_completed_downloads();
+                        if !downloads.is_empty() {
+                            let mut storage = HostStoragePort::new(host);
+                            record_completed_attachment_downloads(
+                                &mut self.download_history,
+                                &mut storage,
+                                &att_op.local_id,
+                                &att_op.document_id,
+                                downloads,
+                            );
+                        }
+                    }
                 }
                 LaneStartOutcome::Settled
             }

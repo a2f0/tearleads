@@ -20,6 +20,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "abortBackupSession",
       "listRecoveryFolders",
       "listPendingDownloads",
+      "listDownloadHistory",
       "inspectDocumentBlame",
       "measureOrgDeviceDataUsage",
       "getPolicyJournalStatus",
@@ -31,6 +32,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "finishBackupRestore",
       "setContainerPrimaryDocument",
       "discardRecoveryFolder",
+      "clearDownloadHistory",
       "abandonPolicyJournal",
       "discardUnreadablePolicyJournal",
       "remoteContainerMutation",
@@ -96,6 +98,25 @@ describe("EngineClient workflow read-only classification and worker protocol val
         organizationId: "org-1",
       },
       { id: 11, method: "listPendingDownloads" },
+      { id: 111, method: "listDownloadHistory" },
+      { id: 112, method: "clearDownloadHistory" },
+      {
+        id: 113,
+        input: {
+          attachments: [
+            {
+              byteLength: 10,
+              contentSha256: "a".repeat(64),
+              name: "file.txt",
+              slotId: "slot-1",
+            },
+          ],
+          documentId: "doc-1",
+          localId: "local-1",
+          operation: "recoverDetachedAttachments",
+        },
+        method: "remoteContainerMutation",
+      },
       {
         id: 12,
         method: "inspectDocumentBlame",

@@ -13,6 +13,8 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listRecoveryFolders",
   "discardRecoveryFolder",
   "listPendingDownloads",
+  "listDownloadHistory",
+  "clearDownloadHistory",
   "listBlobInfo",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
@@ -114,6 +116,7 @@ const REMOTE_CONTAINER_OPS = new Set([
   "rekey",
   "revoke",
   "verifyDocumentHistory",
+  "recoverDetachedAttachments",
 ]);
 const REMOTE_AUTH_OPS = new Set([
   "login",
@@ -290,6 +293,8 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       isNonEmptyString(prop(obj, "expectedRevision")),
   ],
   ["listPendingDownloads", () => true],
+  ["listDownloadHistory", () => true],
+  ["clearDownloadHistory", () => true],
   [
     "listBlobInfo",
     (obj) => {

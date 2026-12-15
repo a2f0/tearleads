@@ -22,7 +22,7 @@ use crate::remote_tape::{
     encode_diverged_result, http_request_digest, is_mutating_http_request,
     push_invalidation_effect,
 };
-use crate::session_state::WasmEngineState;
+use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -67,8 +67,29 @@ pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    if opt_str(params, "operation")? == Some("verifyDocumentHistory") {
-        return require_sync(state)?.start_verify_document_history(host, params);
+    match opt_str(params, "operation")? {
+        Some("verifyDocumentHistory") => {
+            return require_sync(state)?.start_verify_document_history(host, params);
+        }
+        Some("recoverDetachedAttachments") => {
+            let WasmEngineState {
+                ref blob_encryption,
+                ref mut sync,
+                ..
+            } = *state;
+            let runtime = sync.as_mut().ok_or_else(|| {
+                (
+                    "sync_not_initialized",
+                    "sync runtime is not initialized; call syncInit first".to_owned(),
+                )
+            })?;
+            return runtime.start_recover_detached_attachments(
+                host,
+                blob_encryption.as_ref(),
+                params,
+            );
+        }
+        _ => {}
     }
     let spec = RemoteTapeSpec::ContainerMutation(Box::new(parse_container_mutation_spec(params)?));
     start_tape_cmd(host, state, params, spec, true)
@@ -272,6 +293,7 @@ impl WasmSyncRuntime {
     pub(crate) fn deliver_remote_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         op: RemoteWorkflowOpState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
@@ -286,6 +308,14 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::VerifyDocumentHistory(st) => {
                 self.deliver_verify_document_history(host, *st, response, effects)
             }
+            RemoteWorkflowOpState::RecoverDetachedAttachments(st) => self
+                .deliver_recover_detached_attachments(
+                    host,
+                    blob_encryption,
+                    *st,
+                    response,
+                    effects,
+                ),
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
+use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
 pub(crate) use crate::remote_tape_codec::{
@@ -200,6 +201,7 @@ pub(crate) enum RemoteWorkflowOpState {
     Tape(Box<TapeWorkflowOpState>),
     OrgReadModel(Box<OrgReadModelSyncOpState>),
     VerifyDocumentHistory(Box<VerifyDocumentHistoryOpState>),
+    RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
 }
 
 impl RemoteWorkflowOpState {
@@ -208,6 +210,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(st) => st.workflow_id,
             Self::OrgReadModel(st) => st.workflow_id,
             Self::VerifyDocumentHistory(st) => st.workflow_id,
+            Self::RecoverDetachedAttachments(st) => st.workflow_id,
         }
     }
 
@@ -216,6 +219,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(st) => st.request_id,
             Self::OrgReadModel(st) => st.request_id,
             Self::VerifyDocumentHistory(st) => st.request_id,
+            Self::RecoverDetachedAttachments(st) => st.request_id,
         }
     }
 
@@ -223,7 +227,9 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.spec.workflow_kind(),
             Self::OrgReadModel(_) => "remoteOrgWorkflow",
-            Self::VerifyDocumentHistory(_) => "remoteContainerMutation",
+            Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
+                "remoteContainerMutation"
+            }
         }
     }
 
@@ -236,7 +242,9 @@ impl RemoteWorkflowOpState {
                         .iter()
                         .any(RecordedHttpStep::server_may_have_committed)
             }
-            Self::OrgReadModel(_) | Self::VerifyDocumentHistory(_) => false,
+            Self::OrgReadModel(_)
+            | Self::VerifyDocumentHistory(_)
+            | Self::RecoverDetachedAttachments(_) => false,
         }
     }
 
@@ -245,6 +253,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(st) => st.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
+            Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
         }
     }
 
@@ -269,6 +278,9 @@ impl fmt::Debug for RemoteWorkflowOpState {
             ),
             Self::VerifyDocumentHistory(st) => {
                 write!(f, "VerifyDocumentHistory(req={})", st.request_id)
+            }
+            Self::RecoverDetachedAttachments(st) => {
+                write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }
         }
     }

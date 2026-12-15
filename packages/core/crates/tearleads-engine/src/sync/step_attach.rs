@@ -15,7 +15,7 @@ use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
-pub use super::step_attach_hydrate_download::MAX_HYDRATE_BLOB_BYTES;
+pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -40,6 +40,7 @@ pub struct AttachmentSyncStepMachine {
     document_id: String,
     warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
+    completed_downloads: Vec<HydratedAttachmentDownload>,
     phase: AttachPhase,
 }
 
@@ -61,8 +62,14 @@ impl AttachmentSyncStepMachine {
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
+            completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
+    }
+
+    /// Drains first-time attachment downloads persisted during hydration in this pass.
+    pub fn take_completed_downloads(&mut self) -> Vec<HydratedAttachmentDownload> {
+        std::mem::take(&mut self.completed_downloads)
     }
 
     /// Configures the upper bound in bytes for total downloaded blob size on
@@ -225,6 +232,8 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(()) => {
+                        self.completed_downloads
+                            .extend(sub.take_completed_downloads());
                         deps.exec.stats_mut().incr_attachment_sync();
                         Ok(Some(SyncStepProgress::Done(())))
                     }

@@ -141,6 +141,35 @@ async function countRestoredAttachmentBlobs(
   return { failedCount, missingCount, recoveredCount };
 }
 
+async function recoverMissingRestoredAttachments(
+  ctx: EngineDocumentOpsContext,
+  missing: ReadonlyArray<
+    NonNullable<DocumentRestoreContent["attachments"]>[number]
+  >,
+  documentId: string | null,
+): Promise<void> {
+  if (!documentId || missing.length === 0) return;
+  try {
+    await ctx.client.dispatch({
+      input: {
+        attachments: missing.map((att) => ({
+          byteLength: att.byteLength,
+          contentSha256: att.contentSha256,
+          ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+          name: att.name,
+          slotId: att.slotId,
+        })),
+        documentId,
+        localId: ctx.localId,
+        operation: "recoverDetachedAttachments",
+      },
+      method: "remoteContainerMutation",
+    });
+  } catch {
+    // Best-effort grace-period recovery; offline/unauthenticated restores keep local state.
+  }
+}
+
 export async function runEngineRestoreDocumentContent(
   ctx: EngineDocumentOpsContext,
   content: DocumentRestoreContent,
@@ -150,8 +179,10 @@ export async function runEngineRestoreDocumentContent(
   const ready = await ctx.ensureInitialized();
   if (!ready || !ctx.getSnapshot().canWrite) return false;
   if (options?.stillCurrent && !options.stillCurrent()) return false;
+  let liveBeforeRestore = ctx.getSnapshot().attachments;
   try {
     const restoreRes = await ctx.runExclusiveWhileClosed(() => {
+      liveBeforeRestore = ctx.getSnapshot().attachments;
       const userId = ctx.getUserId();
       return ctx.client.dispatch({
         method: "restoreDocumentContent",
@@ -163,10 +194,32 @@ export async function runEngineRestoreDocumentContent(
       });
     });
     if (restoreRes.kind !== "documentContentRestored") return false;
-    if (content.attachments && options?.onAttachmentsRestored) {
-      options.onAttachmentsRestored(
-        await countRestoredAttachmentBlobs(ctx.client, content.attachments),
+    if (content.attachments) {
+      const missingBeforeRestore = content.attachments.filter(
+        (target) =>
+          !liveBeforeRestore.some(
+            (live) =>
+              live.slotId === target.slotId &&
+              live.contentSha256 === target.contentSha256,
+          ),
       );
+      const targetDocId =
+        restoreRes.result.documentId ??
+        ctx.getSnapshot().documentId ??
+        ctx.getDocumentId();
+      await recoverMissingRestoredAttachments(
+        ctx,
+        missingBeforeRestore,
+        targetDocId,
+      );
+      if (missingBeforeRestore.length > 0) {
+        await runEngineCheckHeldAttachments(ctx);
+      }
+      if (options?.onAttachmentsRestored) {
+        options.onAttachmentsRestored(
+          await countRestoredAttachmentBlobs(ctx.client, content.attachments),
+        );
+      }
     }
     return true;
   } catch {

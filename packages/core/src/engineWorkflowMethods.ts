@@ -1,3 +1,7 @@
+import {
+  decodeClearDownloadHistory,
+  decodeCompletedDownloads,
+} from "./engineDownloadHistoryDecoders";
 import { encodeBase64 } from "./engineWasmCodec";
 import { decodeBackupRestoreResult, reqBoolean } from "./engineWasmDecoders";
 import {
@@ -151,6 +155,12 @@ export function createEngineWorkflowMethods(
         callJson("listBlobInfo", input ? { ...input } : {}),
       );
     },
+    clearDownloadHistory() {
+      return decodeClearDownloadHistory(callJson("clearDownloadHistory", {}));
+    },
+    listDownloadHistory() {
+      return decodeCompletedDownloads(callJson("listDownloadHistory", {}));
+    },
     listPendingDownloads() {
       return decodePendingDownloads(callJson("listPendingDownloads", {}));
     },
@@ -284,6 +294,16 @@ export function createAsyncWorkflowMethods(
     async listBlobInfo(input) {
       return decodeBlobInfoList(
         await callJson("listBlobInfo", input ? { ...input } : {}),
+      );
+    },
+    async clearDownloadHistory() {
+      return decodeClearDownloadHistory(
+        await callJson("clearDownloadHistory", {}),
+      );
+    },
+    async listDownloadHistory() {
+      return decodeCompletedDownloads(
+        await callJson("listDownloadHistory", {}),
       );
     },
     async listPendingDownloads() {

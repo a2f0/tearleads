@@ -139,6 +139,51 @@ async function dispatchAsyncRemoteWorkflowCommand(
   }
 }
 
+type AsyncPolicyOrKeyCommand = Extract<
+  AsyncProjectionAndRemoteCommand,
+  {
+    readonly method:
+      | "getPolicyJournalStatus"
+      | "abandonPolicyJournal"
+      | "discardUnreadablePolicyJournal"
+      | "unwrapContainerKeks";
+  }
+>;
+
+async function dispatchAsyncPolicyOrKeyCommand(
+  engine: AsyncEngineHost,
+  command: AsyncPolicyOrKeyCommand,
+): Promise<EngineClientCommandResult> {
+  switch (command.method) {
+    case "getPolicyJournalStatus":
+      return {
+        kind: "policyJournalStatus",
+        status: await engine.getPolicyJournalStatus(
+          command.scope,
+          command.signingPublicKeyBase64,
+        ),
+      };
+    case "abandonPolicyJournal":
+      return {
+        abandoned: (await engine.abandonPolicyJournal(command.params))
+          .abandoned,
+        kind: "policyJournalAbandoned",
+      };
+    case "discardUnreadablePolicyJournal":
+      return {
+        discarded: (await engine.discardUnreadablePolicyJournal(command.params))
+          .discarded,
+        kind: "policyJournalDiscarded",
+      };
+    case "unwrapContainerKeks":
+      return {
+        keysByEpochId: (await engine.unwrapContainerKeks(command.params))
+          .keysByEpochId,
+        kind: "containerKeksUnwrapped",
+      };
+  }
+}
+
 async function dispatchAsyncProjectionAndRemoteCommand(
   engine: AsyncEngineHost,
   command: AsyncProjectionAndRemoteCommand,
@@ -155,6 +200,11 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchAsyncRemoteWorkflowCommand(engine, command, applyIfOpen);
+    case "getPolicyJournalStatus":
+    case "abandonPolicyJournal":
+    case "discardUnreadablePolicyJournal":
+    case "unwrapContainerKeks":
+      return dispatchAsyncPolicyOrKeyCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await engine.setContainerPrimaryDocument(
         pickPrimaryDocParams(command.params),
@@ -191,6 +241,16 @@ async function dispatchAsyncProjectionAndRemoteCommand(
         items: await engine.listPendingDownloads(),
         kind: "pendingDownloads",
       };
+    case "listDownloadHistory":
+      return {
+        items: await engine.listDownloadHistory(),
+        kind: "downloadHistory",
+      };
+    case "clearDownloadHistory":
+      return {
+        cleared: (await engine.clearDownloadHistory()).cleared,
+        kind: "downloadHistoryCleared",
+      };
     case "listBlobInfo":
       return {
         kind: "blobInfoList",
@@ -205,32 +265,6 @@ async function dispatchAsyncProjectionAndRemoteCommand(
       return {
         kind: "orgDeviceDataUsage",
         usage: await engine.measureOrgDeviceDataUsage(command.organizationId),
-      };
-    case "getPolicyJournalStatus":
-      return {
-        kind: "policyJournalStatus",
-        status: await engine.getPolicyJournalStatus(
-          command.scope,
-          command.signingPublicKeyBase64,
-        ),
-      };
-    case "abandonPolicyJournal":
-      return {
-        abandoned: (await engine.abandonPolicyJournal(command.params))
-          .abandoned,
-        kind: "policyJournalAbandoned",
-      };
-    case "discardUnreadablePolicyJournal":
-      return {
-        discarded: (await engine.discardUnreadablePolicyJournal(command.params))
-          .discarded,
-        kind: "policyJournalDiscarded",
-      };
-    case "unwrapContainerKeks":
-      return {
-        keysByEpochId: (await engine.unwrapContainerKeks(command.params))
-          .keysByEpochId,
-        kind: "containerKeksUnwrapped",
       };
   }
 }

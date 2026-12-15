@@ -125,6 +125,32 @@ export type EnginePendingDownloadItem =
       readonly fileName: string;
     };
 
+export type EngineCompletedDownloadItem =
+  | {
+      readonly localId: string;
+      readonly documentId: string;
+      readonly objectKind: "document";
+      readonly title: string | null;
+      readonly containerId: string | null;
+    }
+  | {
+      readonly localId: string;
+      readonly documentId: string;
+      readonly objectKind: "container";
+      readonly title: string | null;
+    }
+  | {
+      readonly localId: string;
+      readonly documentId: string;
+      readonly objectKind: "attachment";
+      readonly slotId: string;
+      readonly fileName: string;
+      readonly title: string;
+      readonly containerId: string | null;
+      readonly storageKey: string;
+      readonly blobId: string | null;
+    };
+
 export interface EngineInspectDocumentBlameInput {
   readonly localId: string;
   readonly appKind?: string;
@@ -311,6 +337,8 @@ export interface EngineWorkflowMethods {
     expectedRevision: string,
   ): EngineDiscardRecoveryFolderResult;
   listPendingDownloads(): ReadonlyArray<EnginePendingDownloadItem>;
+  listDownloadHistory(): ReadonlyArray<EngineCompletedDownloadItem>;
+  clearDownloadHistory(): { readonly cleared: boolean };
   listBlobInfo(input?: EngineBlobInfoInput): EngineBlobInfoListResult;
   inspectDocumentBlame(
     params: EngineInspectDocumentBlameInput,
