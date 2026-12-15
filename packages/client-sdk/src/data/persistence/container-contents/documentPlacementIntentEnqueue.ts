@@ -45,7 +45,10 @@ async function loadDocumentIntentLinkTargets(
     .where(eq(documentIntentLinkTargets.intentId, intentId));
 }
 
-type LinkTarget = { containerId: string; operation: "link" | "unlink" };
+type LinkTarget = {
+  containerId: string;
+  operation: "link" | "unlink" | "keep";
+};
 
 async function loadSurvivingMoveTarget(
   tx: ClientSQLiteTransactionScope,
@@ -72,7 +75,9 @@ function resolveTargets(
   previousMoveTarget: string | null,
 ): LinkTarget[] {
   const targets = new Map(
-    previous.map((target) => [target.containerId, target.operation]),
+    previous
+      .filter((target) => target.operation !== "keep")
+      .map((target) => [target.containerId, target.operation]),
   );
   if (operation === "link") targets.set(input.targetContainerId, "link");
   else if (operation === "unlink") {

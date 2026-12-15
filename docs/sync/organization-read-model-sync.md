@@ -294,8 +294,12 @@ root access, while bound profile ids and contents remain withheld from
 updated roster profiles in the background through normal container-document
 sync, while non-admin `read`/`write` callers neither owe document-lane listings
 for that container nor treat its empty listing as coverage. If a caller is
-later promoted to `admin`, the `Roster Profiles` container becomes reconcilable
-in the local projection and catches up through normal reconciliation (with Org
+later promoted to `admin`, the paired unwatermarked `idsOnly: true`
+root-membership sweep propagates `admin` to `Roster Profiles`, resets its
+document-lane watermark, and records an owed listing
+([`TLP-03-R15`](../protocol-specification/container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15),
+[`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla))
+so the container catches up through normal reconciliation (with Org
 Manager's missing-profile fallback covering any profile not yet pulled). When
 Org Manager mounts for an admin before background sync has persisted every
 profile, it still falls back to pulling missing rows (one at a time, at most 32

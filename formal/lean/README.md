@@ -21,7 +21,7 @@ tests fit together.
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Their proofs |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
-| [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs) and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
+| [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`reconcile_root_membership_and_effective_access`](../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`recompute_documents_effective_access_for_server_ids`](../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs), and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
 | [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
 | [`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) | [`utf16_rank`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) and [`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) |
@@ -75,6 +75,8 @@ and key-epoch histories:
 | Theorem | Statement | Module |
 | --- | --- | --- |
 | `resolvePathAccess_append` | Effective path access is additive across root-to-leaf path concatenation via `maxLevel` | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `resolvePathAccess_snoc`, `resolvePathAccess_inherited_child` | One-step parent-to-child access recurrence (`max(parent, direct)`) and exact inheritance for children without direct grants, grounding local root-to-descendant propagation | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `resolveDocumentAccess_append`, `resolveDocumentAccess_monotone_grant` | Linked-document effective access is additive across server-accepted linked containers and monotone under grant additions | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
 | `resolvePathAccess_monotone_grant` | Adding grants to any container along a path cannot lower effective access | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
 | `ancestor_revoke_removes_access` | Revoking grants on an ancestor prefix removes access unless a descendant re-grants (`ancestor_revoke_no_access_iff`) | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
 | `descends_refl`, `descends_trans`, `descends_antisymm` | Verified checkpoint descendancy (`DescendsFrom`) forms a partial order | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |

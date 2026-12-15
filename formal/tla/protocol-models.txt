@@ -43,6 +43,7 @@ formal/tla/document-sync/MetadataListingConvergence.tla|formal/tla/document-sync
 formal/tla/document-sync/OutgoingQueueMerge.tla|formal/tla/document-sync/OutgoingQueueMerge.cfg
 formal/tla/document-sync/PeerOwnership.tla|formal/tla/document-sync/PeerOwnership.cfg
 formal/tla/document-sync/RestartProbeConvergence.tla|formal/tla/document-sync/RestartProbeConvergence.cfg
+formal/tla/document-sync/RootAccessPropagation.tla|formal/tla/document-sync/RootAccessPropagation.cfg
 formal/tla/document-sync/SharedCopyReclaim.tla|formal/tla/document-sync/SharedCopyReclaim.cfg
 formal/tla/document-sync/SharedDatabaseListing.tla|formal/tla/document-sync/SharedDatabaseListing.cfg
 formal/tla/document-sync/SyncLaneConcurrency.tla|formal/tla/document-sync/SyncLaneConcurrency.cfg

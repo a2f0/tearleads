@@ -55,13 +55,15 @@ const DOCUMENT_DISCOVERY_SEQUENCE: TableDefinition = TableDefinition {
 /// Columns:
 /// - `intent_id`: `localIntents.id` of the intent's current revision. Each
 ///   enqueue rewrites the intent's targets under its new id.
-/// - `operation`: `link` adds the document to the container; `unlink`
-///   removes it from the container.
-/// - `container_id`: Container the document is linked to or unlinked from,
-///   besides the intent's target container.
+/// - `operation`: `link` adds the document to the container (optimistic, not
+///   yet accepted by the server); `unlink` removes a server-accepted link;
+///   `keep` retains an already-server-accepted link during a
+///   `replace_linked_containers` placement.
+/// - `container_id`: Container the document is linked to, unlinked from, or
+///   retained in, besides the intent's target container.
 ///
 /// Enums:
-/// - `operation`: `link`, `unlink`
+/// - `operation`: `link`, `unlink`, `keep`
 const DOCUMENT_INTENT_LINK_TARGETS: TableDefinition = TableDefinition {
     name: "document_intent_link_targets",
     kind: TableKind::Table,

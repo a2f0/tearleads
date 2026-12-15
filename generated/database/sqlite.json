@@ -1961,9 +1961,10 @@
           "unique": false,
           "enumValues": [
             "link",
-            "unlink"
+            "unlink",
+            "keep"
           ],
-          "description": "`link` adds the document to the container; `unlink`\nremoves it from the container."
+          "description": "`link` adds the document to the container (optimistic, not\nyet accepted by the server); `unlink` removes a server-accepted link;\n`keep` retains an already-server-accepted link during a\n`replace_linked_containers` placement."
         },
         {
           "name": "container_id",
@@ -1973,7 +1974,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Container the document is linked to or unlinked from,\nbesides the intent's target container."
+          "description": "Container the document is linked to, unlinked from, or\nretained in, besides the intent's target container."
         }
       ],
       "primaryKeys": [

@@ -86,9 +86,12 @@ the lane, one other touch of the container, two crashes, one disconnect, one
 failed listing, and one outside tree listing. TLC explores 4,257,295 generated
 states, 1,013,488 distinct states, and depth 33.
 
-The model has one container and one lane that serves its row. The root lane
-is also listed from no watermark, for the containers it holds now; that
-listing owes nothing and saves no cursor, and is not modeled. A crawl that
+The model has one container and one lane that serves its row. Warm catch-up
+also pairs the watermarked root lane with an unwatermarked `idsOnly: true`
+root-membership sweep that saves no cursor and derives policy-driven access
+changes below the root (owing a `Roster Profiles` listing upon promotion to
+`admin`); that sweep is modeled separately in
+[RootAccessPropagation](./RootAccessPropagation.md). A crawl that
 did not complete vouches for nothing: the catch-up then falls back to listing
 every known lane except those listed cleanly after the latest acknowledgement
 with no candidate left pending (fenced per container by `pendingGenerations`
@@ -101,10 +104,8 @@ watermark" mean "not yet served" is
 [DiscoveryPublication](./DiscoveryPublication.tla)'s subject. Access gained or
 lost through a principal policy changes each row's effective access level
 without republishing descendant rows, so it remains outside this single-lane
-TLA+ model: in production, the paired unwatermarked `idsOnly: true`
-root-membership sweep derives descendant container and linked-document
-`effective_access_level` updates locally in SQLite and owes a fresh listing for
-`Roster Profiles` upon promotion to `admin`.
+TLA+ model and is checked in
+[RootAccessPropagation](./RootAccessPropagation.md).
 
 The model has one server that answers every listing from its current state.
 Two things production does are assumptions here, not checked properties. A

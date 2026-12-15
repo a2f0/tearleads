@@ -255,6 +255,57 @@ statement text):
 | `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Terminal; **MUST NOT** retry create; fold local copy into listed container |
 | `409 container_unavailable` | Cited path element's `containers` row was deleted (distinct from `404 container_not_found`, `TLP-03-R11`) | Terminal refusal on mutation |
 
+### Root-Membership Access Propagation And `idsOnly` Discovery (`TLP-03-R15`)
+
+Principal-policy membership or grant changes alter effective access on
+descendant containers and linked documents without republishing descendant
+container rows or document rows. To propagate those access changes on warm
+catch-up without full-tree re-listing:
+
+- **`TLP-03-R15` (Paired unwatermarked root-membership sweep & local access
+  derivation):**
+  1. `POST /containers/parent-lanes/query` accepts an unwatermarked root lane
+     with `idsOnly: true` (`parentId: null`, `watermark: null`), returning
+     compact `idsPage` entries carrying `{id, organizationId, parentId,
+     effectiveAccessLevel, systemSlot}` without advancing any watermark or
+     replaying tombstones. Warm catch-up **SHOULD** pair this lane alongside
+     the watermarked `"root"` delta lane inside the same batch request.
+  2. When an `idsPage` entry for a non-paused organization names a container
+     that is unheld locally, lacks server metadata/creation timestamps, or
+     structurally mismatches local state (organization, `systemSlot`, or
+     server-accepted parent), the client **MUST** fall back to one
+     unwatermarked full-summary root listing (`idsOnly: false`, without
+     persisting a watermark or replaying historical tombstones) to hydrate or
+     refresh it; pure `effectiveAccessLevel` changes on already-held synced
+     containers **MUST NOT** trigger a full fallback, and an `AccessRevoked`
+     fence already attempted at its current generation **MAY** suppress
+     repeated fallbacks until the fence generation advances or clears.
+  3. Clients **MUST** reconcile local access only after the unwatermarked sweep
+     drains completely (`hasMore: false` across all pages without error): an
+     incomplete or failed sweep **MUST NOT** demote unseen roots or overwrite
+     effective access from partial observations.
+  4. Upon sweep completion, the client **MUST** derive each non-paused synced
+     container's `effective_access_level` and `root_lane_member` in one
+     savepoint via the additive path-access law
+     (`effective(C) = max(directGrant(C), effective(serverParent(C)))`, proved
+     in [`PathAccess.lean`](../../formal/lean/Tearleads/Access/PathAccess.lean))
+     and recompute ordinary synced documents' `effective_access_level` as the
+     maximum across their server-accepted linked containers. While a local
+     `container.move` or `document.placement` intent is unsynced, derivation
+     **MUST** anchor to the server-accepted `source_container_id` (updated
+     atomically if remote discovery observes a server-side reparent) and
+     server-accepted link baseline (`document_intent_link_targets` `link` /
+     `unlink` / `keep`), never to optimistic targets; settling a placement
+     intent atomically clears the intent and recomputes document access.
+  5. Paused organizations **MUST** defer access updates until organization sync
+     resumes, at which point the client **MUST** request a fresh root crawl.
+     Any committed access change **MUST** evict cached writer-projection
+     `knownCitations` (`TLP-03-R08`), and transitioning an organization's
+     `Roster Profiles` container from non-`admin` to `admin` **MUST** reset its
+     document-lane watermark and record an owed listing so previously withheld
+     roster profiles synchronize
+     ([`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)).
+
 ## Document Link And Sync Protocol
 
 The normative link-set, write-verification, DEK-rotation, pagination,
@@ -273,5 +324,7 @@ extended client sync scheduling notes in
   [`InaccessibleIntermediateRepair.tla`](../../formal/tla/container-keying/InaccessibleIntermediateRepair.tla),
   [`KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla),
   [`ManifestHistory.tla`](../../formal/tla/container-keying/ManifestHistory.tla),
+  [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla),
   and Lean 4 Gate F4
-  ([`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json)).
+  ([`PathAccess.lean`](../../formal/lean/Tearleads/Access/PathAccess.lean),
+  [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json)).

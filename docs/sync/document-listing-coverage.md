@@ -259,17 +259,24 @@ crawl that the same acknowledgement starts already says which folders moved.
   savepoint using container access monotonicity
   (`effective(C) = max(directGrant(C), effective(parent))`,
   `effective(D) = max_{C in links(D)} effective(C)`; unobserved containers
-  with no held synced parent retain their stored level), evicts cached writer
+  with no held synced parent retain their stored level, and pending local
+  `container.move` / `document.placement` intents stay anchored to their
+  server-accepted `source_container_id` and `link`/`unlink`/`keep` link
+  baselines), evicts cached writer
   projection citations on access changes, and resets an organization's
   `Roster Profiles` document-lane watermark (recording an owed listing) when it
-  transitions from non-`admin` to `admin`. Rebuild Sync State remains the
+  transitions from non-`admin` to `admin`
+  ([`TLP-03-R15`](../protocol-specification/container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
+  Rebuild Sync State remains the
   on-demand action that re-lists the full tree from no watermark and re-reads
   every registered document.
 
-[DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md) and
-[CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md) model
-this, and `PaneRestartRequestVolume.test.tsx` holds a restart with nothing
-changed to no catch-up listing at all.
+[DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md),
+[CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md),
+and
+[RootAccessPropagation](../../formal/tla/document-sync/RootAccessPropagation.md)
+model this, and `PaneRestartRequestVolume.test.tsx` holds a restart with
+nothing changed to no catch-up listing at all.
 
 An SDK that predates the debt advanced lane watermarks without this check, so
 a local schema migration forgets every document-lane cursor once. Each lane

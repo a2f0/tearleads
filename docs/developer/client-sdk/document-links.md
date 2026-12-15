@@ -17,8 +17,14 @@ revision gives additions the same protections as moves: stale discovery cannot
 replace pending placement, and an older response cannot settle a newer action.
 An explicit `document.link` discriminator distinguishes additive edits from
 coalesced round-trip moves. Multiple additions coalesce. Ordinary moves retain
-them; a replace move supersedes prior additions. Unlink records a removal under
-a new revision and cancels any queued addition for that target. A partially
+them; a replace move (`replace_linked_containers = 1`, such as moving to Trash)
+preserves prior server-accepted `unlink` rows and marks any retained
+server-accepted container as `keep` while cancelling ephemeral optimistic
+`link` rows so local access derivation stays anchored to server-accepted links
+until settlement
+([`TLP-03-R15`](../../protocol-specification/container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
+Unlink records a removal under a new revision and cancels any queued addition
+for that target. A partially
 successful replay cannot resurrect the removed link. Replay reads the parent and
 its targets in one serialized transaction.
 
