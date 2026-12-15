@@ -88,6 +88,7 @@ async function runReplacementResetAndFinalize(input: {
   readonly apiOrigin: string;
   readonly client: EngineClient;
   readonly isCurrent: () => boolean;
+  readonly isSameUserSession: () => boolean;
   readonly organizationId: string;
   readonly replacement: SessionCreateOrganizationResult;
   readonly tearleads: Tearleads;
@@ -108,13 +109,19 @@ async function runReplacementResetAndFinalize(input: {
   if (resetRes.kind !== "remoteSyncStateCleared") {
     throw new Error("Unexpected engine response from clearRemoteSyncState");
   }
-  if (!input.isCurrent()) return null;
+  // Local SQLite is now atomically rebound to the replacement organization.
+  // As long as the same signed-in user session is still active (even if the
+  // user navigated to another organization or refreshed identity state), finish
+  // server finalization so local SQLite and the server cannot split-brain.
+  if (!input.isSameUserSession()) return null;
   await finalizeReplacementOnServer({
     client: input.client,
     organizationId: input.organizationId,
     replacement: input.replacement,
     userId: input.userId,
   });
+  // Only switch the active UI org context when the caller is still viewing the
+  // original purged org under the same identity snapshot.
   if (!input.isCurrent()) return null;
   input.tearleads.session.setContext({
     containerId: input.replacement.containerId,
@@ -154,11 +161,12 @@ export async function recoverEnginePurgedOrganization(
     );
   }
   const sameSignIn = tearleads.session.captureSignIn();
+  const isSameUserSession = () =>
+    sameSignIn() && tearleads.session.userId === userId;
   const isCurrent = () =>
-    sameSignIn() &&
+    isSameUserSession() &&
     tearleads.identity.snapshot === identitySnapshot &&
-    tearleads.session.organizationId === sessionOrganizationId &&
-    tearleads.session.userId === userId;
+    tearleads.session.organizationId === sessionOrganizationId;
 
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   if (!isCurrent()) return null;
@@ -190,6 +198,7 @@ export async function recoverEnginePurgedOrganization(
     apiOrigin,
     client,
     isCurrent,
+    isSameUserSession,
     organizationId,
     replacement,
     tearleads,

@@ -271,6 +271,11 @@ where
     }
     let api_origin = client.as_sync_client().api_origin().to_owned();
     let Some(pin) = get_trusted_user_identity_pin(storage, &api_origin, user_id)? else {
+        if local_signer_pk.is_empty() {
+            return Err(SyncError::protocol(
+                "organization replacement verification requires an authorized signer public key",
+            ));
+        }
         return Ok(local_signer_pk.to_vec());
     };
     let root_sig_pk = decode_canonical_base64(&pin.signing_public_key)
@@ -310,6 +315,11 @@ where
         && hex_lower(&sha256_bytes(pk)) == auth.signer_key_fingerprint
     {
         return Ok(pk.clone());
+    }
+    if local_signer_pk.is_empty() {
+        return Err(SyncError::protocol(
+            "organization replacement verification requires an authorized signer public key",
+        ));
     }
     Ok(local_signer_pk.to_vec())
 }

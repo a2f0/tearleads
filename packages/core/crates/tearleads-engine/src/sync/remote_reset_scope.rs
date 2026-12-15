@@ -21,7 +21,7 @@ pub(super) const CONTAINER_ID_LANES: &[&str] = &[
 ];
 
 /// Purged personal-organization replacement destination for [`RemoteResetInput`].
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RemoteResetReplacement {
     /// Fresh replacement organization UUID.
     pub organization_id: String,
@@ -32,7 +32,7 @@ pub struct RemoteResetReplacement {
 }
 
 /// Inputs for [`super::remote_reset::clear_remote_sync_state`].
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RemoteResetInput {
     /// Organization whose remote sync state is being cleared.
     pub organization_id: String,
