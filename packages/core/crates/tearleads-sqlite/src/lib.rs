@@ -12,6 +12,8 @@ mod json_exec;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod migration_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_container_access_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_containers_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_device_chain_tests;

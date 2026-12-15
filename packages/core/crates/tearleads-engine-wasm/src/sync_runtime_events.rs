@@ -262,7 +262,7 @@ impl WasmSyncRuntime {
         self.online = online;
         let mut effects = Vec::new();
         if !online {
-            let cancelled_workflow = self.release_inflight_http_for_offline();
+            let cancelled_workflow = self.release_inflight_http_for_offline(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
             let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
@@ -277,16 +277,15 @@ impl WasmSyncRuntime {
         self.status_json(&effects)
     }
 
-    fn release_inflight_http_for_offline(&mut self) -> Option<Value> {
+    fn release_inflight_http_for_offline<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
         let op = self.driver.take_any_http()?;
         match op {
             PendingHttpOp::ParentLanePage(page) => {
-                for lane in page.lanes {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&lane.admitted_key, lane.admitted_token);
-                    self.engine.request_container_crawl(lane.entry.parent_id);
-                }
+                self.release_parent_lane_page_for_offline(host, *page, effects);
                 None
             }
             PendingHttpOp::DocumentLanePage(page) => {

@@ -33,3 +33,24 @@ fn organization_metadata_system_slot_matches_typescript_derivation() {
     assert!(is_container_system_slot(&derive("organization-1")));
     assert_ne!(derive("organization-1"), derive("organization-2"));
 }
+
+#[test]
+fn organization_roster_profile_system_slot_matches_typescript_derivation() {
+    let derive =
+        |org_id: &str| derive_organization_roster_profile_container_system_slot(org_id).unwrap();
+    // Matches `packages/core/crates/tearleads-core/src/hash/tests.rs` vector for
+    // `"00000000-0000-4000-8000-000000000001"`
+    // (sha256 `243dfcfddfe8f07668113d86ecaea06b45e8a7aaa34ea4f4875c387dbd912b87`).
+    assert_eq!(
+        derive("00000000-0000-4000-8000-000000000001"),
+        "sys_v1_JD38_d_o8HZoET2G7K6ga0Xop6qjTqT0h1w4fb2RK4c"
+    );
+    assert!(is_container_system_slot(&derive(
+        "00000000-0000-4000-8000-000000000001"
+    )));
+    assert_ne!(derive("organization-1"), derive("organization-2"));
+    assert_ne!(
+        derive("organization-1"),
+        derive_organization_metadata_container_system_slot("organization-1").unwrap()
+    );
+}

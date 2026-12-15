@@ -243,8 +243,9 @@ fn handle_parent_lanes(srv: &mut SimServer, device_id: &str, req: &HttpRequest) 
         .unwrap_or_default();
     let mut results = Vec::new();
     for lane in &lanes {
-        let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-        let parent_id = lane.get("parentId").and_then(Value::as_str);
+        let lane_id = lane["laneId"].as_str().unwrap_or("");
+        let parent_id = lane["parentId"].as_str();
+        let ids_only = lane["idsOnly"].as_bool().unwrap_or(false);
         if let Some(pid) = parent_id
             && let Some(c) = srv.containers.get(pid).cloned()
         {
@@ -256,10 +257,8 @@ fn handle_parent_lanes(srv: &mut SimServer, device_id: &str, req: &HttpRequest) 
             if c.parent_id.as_deref() != parent_id {
                 continue;
             }
-            if c.revoked {
-                if srv.faults.dishonest_replay_revoked_containers {
-                    items.push(container_summary_json(c));
-                } else {
+            if c.revoked && !srv.faults.dishonest_replay_revoked_containers {
+                if !ids_only {
                     tombstones.push(json!({
                         "containerId": c.id,
                         "parentId": c.parent_id,
@@ -268,30 +267,47 @@ fn handle_parent_lanes(srv: &mut SimServer, device_id: &str, req: &HttpRequest) 
                     }));
                 }
             } else {
-                items.push(container_summary_json(c));
+                items.push(container_lane_item_json(c, ids_only));
             }
         }
-        results.push(json!({
-            "laneId": lane_id,
-            "page": {
-                "items": items,
-                "tombstones": tombstones,
-                "hasMore": false,
-                "nextWatermark": Value::Null,
-            },
-        }));
+        let lane_res = if ids_only {
+            json!({
+                "laneId": lane_id,
+                "idsPage": { "items": items, "hasMore": false, "nextWatermark": Value::Null },
+            })
+        } else {
+            json!({
+                "laneId": lane_id,
+                "page": {
+                    "items": items,
+                    "tombstones": tombstones,
+                    "hasMore": false,
+                    "nextWatermark": Value::Null,
+                },
+            })
+        };
+        results.push(lane_res);
     }
     json_response(200, &json!({ "results": results }))
 }
 
-fn container_summary_json(c: &SimServerContainer) -> Value {
+fn container_lane_item_json(c: &SimServerContainer, ids_only: bool) -> Value {
+    if ids_only {
+        return json!({
+            "id": c.id,
+            "organizationId": c.organization_id,
+            "parentId": c.parent_id,
+            "effectiveAccessLevel": "admin",
+            "systemSlot": Value::Null,
+        });
+    }
     json!({
         "id": c.id,
         "organizationId": c.organization_id,
         "parentId": c.parent_id,
-        "effectiveAccessLevel": "admin",
-        "metadataDocumentId": format!("meta-{}", c.id),
         "systemSlot": Value::Null,
+        "metadataDocumentId": format!("meta-{}", c.id),
+        "effectiveAccessLevel": "admin",
         "restorationId": c.restoration_id,
         "createdAt": "2026-04-01T00:00:00.000Z",
         "updatedAt": c.updated_at,

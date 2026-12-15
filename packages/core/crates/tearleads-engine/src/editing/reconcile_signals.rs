@@ -9,11 +9,9 @@ use tearleads_client::subsystems::containers::{
     transition_connect_attempt_wait,
 };
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
-use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use super::local_projection_queries::ProjectionContainerNode;
-
-const ORGANIZATION_ROSTER_PROFILE_SLOT_NAMESPACE: &str = "tearleads.organization-roster-profiles";
 
 /// Explicit hydration lifecycle for [`super::local_projection::LocalProjectionCoordinator`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -232,41 +230,6 @@ impl ReconcileSignalState {
     }
 }
 
-const fn base64url_char(sextet: u8) -> char {
-    match sextet & 0x3f {
-        v @ 0..=25 => (b'A' + v) as char,
-        v @ 26..=51 => (b'a' + (v - 26)) as char,
-        v @ 52..=61 => (b'0' + (v - 52)) as char,
-        62 => '-',
-        _ => '_',
-    }
-}
-
-fn derive_organization_roster_profile_slot(organization_id: &str) -> String {
-    let label = serde_json::json!({
-        "namespace": ORGANIZATION_ROSTER_PROFILE_SLOT_NAMESPACE,
-        "organizationId": organization_id,
-        "version": 1,
-    })
-    .to_string();
-    let digest = sha256_bytes(label.as_bytes());
-    let mut slot = String::with_capacity(7 + 43);
-    slot.push_str("sys_v1_");
-    let (triples, tail) = digest.as_chunks::<3>();
-    for &[a, b, c] in triples {
-        slot.push(base64url_char(a >> 2));
-        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
-        slot.push(base64url_char(((b & 0x0f) << 2) | (c >> 6)));
-        slot.push(base64url_char(c & 0x3f));
-    }
-    if let [a, b] = *tail {
-        slot.push(base64url_char(a >> 2));
-        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
-        slot.push(base64url_char((b & 0x0f) << 2));
-    }
-    slot
-}
-
 /// Returns `true` when `node` has a remote `metadata_document_id`.
 #[must_use]
 pub fn is_remote_backed_container_node(node: &ProjectionContainerNode) -> bool {
@@ -287,7 +250,10 @@ pub fn is_reconcilable_container_node(
     }
     if let Some(ref slot) = node.system_slot
         && !node.organization_id.is_empty()
-        && *slot == derive_organization_roster_profile_slot(&node.organization_id)
+        && derive_organization_roster_profile_container_system_slot(&node.organization_id)
+            .ok()
+            .as_deref()
+            == Some(slot.as_str())
         && node.effective_access_level != "admin"
     {
         return false;

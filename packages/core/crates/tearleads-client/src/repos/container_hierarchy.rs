@@ -178,7 +178,7 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
         r#"UPDATE "local_intents"
            SET target_container_id = COALESCE(
              (SELECT container_id FROM "document_intent_link_targets"
-              WHERE intent_id = "local_intents".id AND operation = 'link'
+              WHERE intent_id = "local_intents".id AND operation IN ('link', 'keep')
               ORDER BY container_id LIMIT 1),
              (SELECT container_id FROM "document_container_projection"
               WHERE document_id = "local_intents".subject_id AND container_id != ?1
@@ -187,7 +187,7 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
            WHERE lane = 'document.placement' AND target_container_id = ?1
              AND EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)
              AND (
-               EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id AND operation = 'link')
+               EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id AND operation IN ('link', 'keep'))
                OR EXISTS (SELECT 1 FROM "document_container_projection" WHERE document_id = "local_intents".subject_id AND container_id != ?1)
              )"#,
         r#"DELETE FROM "local_intents"

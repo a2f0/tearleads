@@ -15,7 +15,7 @@ use crate::crdt::{
     encode_version_vector, export_updates_since, merge_version_vectors, version_vectors_equal,
 };
 use crate::sync::containers::{
-    DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, ParentLaneBatchEntry, ParentLaneCrawlOutcome,
+    DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, ParentLaneBatchEntry,
     step_container_document_lanes_batch, step_container_parent_lanes_batch,
 };
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
@@ -134,13 +134,13 @@ fn run_parent_lane<S: StoragePort>(db: &mut S, payload: &Value) -> Vec<(String, 
     let clock = FixedClock(1_765_000_000_000);
     let mut http = ScriptedHttp::new(vec![json_resp(200, payload)]);
     let mut client = authed_client(&mut http, &clock);
-    let mut entries = [ParentLaneBatchEntry {
-        parent_id: None,
-        lane_id: "parent:root".to_owned(),
-        watermark: None,
-        revalidation_revision: "rev-1".to_owned(),
-        outcome: ParentLaneCrawlOutcome::default(),
-    }];
+    let mut entries = [ParentLaneBatchEntry::new(
+        None,
+        "parent:root".to_owned(),
+        None,
+        "rev-1".to_owned(),
+        std::collections::BTreeSet::new(),
+    )];
     let _ = step_container_parent_lanes_batch(db, &mut client, NOW_ISO, &mut entries).unwrap();
     std::mem::take(&mut entries[0].outcome.metadata_sync_container_ids)
 }

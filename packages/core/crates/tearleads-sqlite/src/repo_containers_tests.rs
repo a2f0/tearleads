@@ -24,35 +24,42 @@ use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
 
-fn open_migrated_db() -> NativeSqliteConnection {
+pub(crate) fn open_migrated_db() -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
     conn
 }
 
-fn seed_root_and_child_containers(conn: &mut NativeSqliteConnection) {
-    let root = ContainerRecord {
-        id: "root-1".to_owned(),
+pub(crate) fn sample_container(
+    id: &str,
+    parent_id: Option<&str>,
+    level: &str,
+    root_lane_member: bool,
+) -> ContainerRecord {
+    ContainerRecord {
+        id: id.to_owned(),
         organization_id: "org-1".to_owned(),
-        parent_id: None,
-        metadata_document_id: Some("md-1".to_owned()),
+        parent_id: parent_id.map(str::to_owned),
+        metadata_document_id: Some(format!("meta-{id}")),
         system_slot: None,
-        display_name: Some("Root".to_owned()),
+        display_name: Some(id.to_owned()),
         icon: None,
-        effective_access_level: "admin".to_owned(),
-        root_lane_member: true,
+        effective_access_level: level.to_owned(),
+        root_lane_member,
         local_created_at: "2026-01-01".to_owned(),
         local_updated_at: "2026-01-01".to_owned(),
         server_created_at: None,
         server_updated_at: None,
-    };
-    let child = ContainerRecord {
-        id: "child-1".to_owned(),
-        parent_id: Some("root-1".to_owned()),
-        root_lane_member: false,
-        display_name: Some("Folder".to_owned()),
-        ..root.clone()
-    };
+    }
+}
+
+fn seed_root_and_child_containers(conn: &mut NativeSqliteConnection) {
+    let mut root = sample_container("root-1", None, "admin", true);
+    root.metadata_document_id = Some("md-1".to_owned());
+    root.display_name = Some("Root".to_owned());
+    let mut child = sample_container("child-1", Some("root-1"), "admin", false);
+    child.metadata_document_id = Some("md-1".to_owned());
+    child.display_name = Some("Folder".to_owned());
     upsert_container(conn, &root).unwrap();
     upsert_container(conn, &child).unwrap();
 }
