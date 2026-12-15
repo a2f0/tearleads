@@ -60,20 +60,71 @@ for (const entry of readdirSync(join(continuityGenesisRoot, "tearleads"), {
   );
 }
 
+function matchesIfNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  return header
+    .split(",")
+    .some((candidate) => candidate.trim().replace(/^W\//, "") === etag);
+}
+
+function compressedWasmRoute(file: ReturnType<typeof sqliteAsset>) {
+  let cached: Promise<{
+    readonly etag: string;
+    readonly gzipped: Uint8Array<ArrayBuffer>;
+  }> | null = null;
+  const load = () => {
+    cached ??= file.arrayBuffer().then((buffer) => {
+      const raw = new Uint8Array(buffer);
+      return {
+        etag: `"${Bun.hash(raw).toString(16)}"`,
+        gzipped: Bun.gzipSync(raw),
+      };
+    });
+    return cached;
+  };
+  return async (request: Request): Promise<Response> => {
+    const { etag, gzipped } = await load();
+    if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
+      return new Response(null, {
+        headers: {
+          "Cache-Control": "no-cache",
+          ETag: etag,
+          Vary: "Accept-Encoding",
+        },
+        status: 304,
+      });
+    }
+    if (request.headers.get("accept-encoding")?.includes("gzip")) {
+      return new Response(gzipped, {
+        headers: {
+          "Cache-Control": "no-cache",
+          "Content-Encoding": "gzip",
+          "Content-Type": "application/wasm",
+          ETag: etag,
+          Vary: "Accept-Encoding",
+        },
+      });
+    }
+    return new Response(file, {
+      headers: {
+        "Cache-Control": "no-cache",
+        "Content-Type": "application/wasm",
+        ETag: etag,
+        Vary: "Accept-Encoding",
+      },
+    });
+  };
+}
+
 export const coreRoutes = {
   ...pdfAssetRoutes,
   ...continuityAssetRoutes,
   "/engine-worker.js": new Response(sqliteAsset("engine-worker.js"), {
     headers: { "Content-Type": "application/javascript" },
   }),
-  "/sqlite3.wasm": new Response(sqliteAsset("sqlite3.wasm"), {
-    headers: { "Content-Type": "application/wasm" },
-  }),
-  "/tearleads_engine_wasm.wasm": new Response(
+  "/sqlite3.wasm": compressedWasmRoute(sqliteAsset("sqlite3.wasm")),
+  "/tearleads_engine_wasm.wasm": compressedWasmRoute(
     sqliteAsset("tearleads_engine_wasm.wasm"),
-    {
-      headers: { "Content-Type": "application/wasm" },
-    },
   ),
   [`/pdfjs/${pdfjsVersion}/pdf.worker.js`]: new Response(pdfWorker, {
     headers: { "Content-Type": "application/javascript" },

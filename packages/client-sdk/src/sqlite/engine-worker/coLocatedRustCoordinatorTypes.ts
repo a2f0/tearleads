@@ -14,7 +14,19 @@ import type {
 } from "./protocol";
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
+export const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;
 export const DEFAULT_RUST_RETRY_BASE_DELAY_MS = 250;
+
+export function resolveRustOpenTimeoutMs(options: {
+  readonly commandTimeoutMs?: number;
+  readonly openTimeoutMs?: number;
+}): number {
+  return (
+    options.openTimeoutMs ??
+    options.commandTimeoutMs ??
+    DEFAULT_RUST_OPEN_TIMEOUT_MS
+  );
+}
 const MAX_RUST_RETRY_DELAY_MS = 4_000;
 
 export function computeRustRetryDelayMs(
@@ -58,6 +70,7 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions {
   readonly channelName?: string;
   readonly lockName?: string;
   readonly commandTimeoutMs?: number;
+  readonly openTimeoutMs?: number;
   readonly retryBaseDelayMs?: number;
   readonly locks?: CoLocatedLockManager;
   readonly createBroadcastChannel?: (
