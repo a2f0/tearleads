@@ -1,52 +1,28 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { ContainerMutationService } from "@tearleads/client-sdk";
-import {
-  deriveContainerKekWrappingPublicKey,
-  wrapContentKeyToContainerPublicKey,
-} from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   isCitedContainerKekLevel,
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import { writerResolver } from "../../../test/helpers/coldSdkRematerialization";
-import {
-  withCreatedDocumentArtifacts,
-  withDocumentMutationArtifacts,
-} from "../../../test/helpers/documentAcknowledgementFixture";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
 import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
-import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
-  createSdkRemoteDocument as createRemoteDocument,
-  syncSdkRemoteDocument as syncRemoteDocument,
-} from "../../../test/helpers/sdkRemoteDocuments";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
+  createPureApiChild,
+  rekeyPureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
+  createPureApiDocument,
+  linkPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
 
 test("real document projections cite held manifests through links, rotations and cold recovery", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
-  const device = await createAncestorSdkContext(owner, organizationId);
-  const cold = await createAncestorSdkContext(owner, organizationId);
-  // Rotate from another device: the reader holds both children, so using it
-  // here schedules background re-citations that can advance its checkpoints
-  // during both the initial read and its one permitted projection refresh.
-  const rotator = await createAncestorSdkContext(owner, organizationId);
+  const root = await bootstrapRoot(owner);
   const recitedContainerIds: string[] = [];
   const samples: {
     hinted: boolean;
@@ -108,124 +84,39 @@ test("real document projections cite held manifests through links, rotations and
   client.setAuthToken(owner.token);
   const held = createHeldManifestCitations();
   client.setVerifiedManifestCitations(held.citations);
-  const common = {
-    ...device.common,
-    apiClient: client,
-    reportSecurityIncident: async () => undefined,
-    resolveTrustedUserIdentity: device.resolveTrustedUserIdentity,
-  };
-  const containers = new ContainerMutationService({
-    api: client,
-    encapsulationSecretKey: device.common.targetSecretKey,
-    execSql: device.common.execSql,
-    reportSecurityIncident: common.reportSecurityIncident,
-    resolveTrustedUserIdentity: device.resolveTrustedUserIdentity,
-  });
   try {
-    const created = await createRemoteDocument({
-      ...common,
+    const created = await createPureApiDocument({
       containerId: root.kekState.containerId,
+      owner,
     });
-    if (!created?.response) throw new Error("Expected encrypted document");
-    const createdResponse = created.response;
-    if (!created.plan) throw new Error("Expected a fresh create plan");
-    let current = await withCreatedDocumentArtifacts(
-      created.plan.request,
-      createdResponse,
-    );
     const linkChild = async () => {
-      const child = await containers.createRemoteContainer({
-        ...device.mutation,
-        parentContainerId: root.kekState.containerId,
-      });
-      if (!child) throw new Error("Expected encrypted child");
-      const request = await buildDocumentLinkRequest({
-        child: await withStoredContainerMutation(child.response),
-        createdDocument: current,
+      const childId = await createPureApiChild(
         owner,
-        root,
-      });
-      const target = request.contentKeyBundle.targets.find(
-        (entry) => entry.containerId === child.containerId,
+        root.kekState.containerId,
       );
-      if (!target) throw new Error("Expected child target");
-      const wrapped = await wrapContentKeyToContainerPublicKey({
-        binding: {
-          kind: "Document",
-          objectId: created.documentId,
-          contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
-          containerId: target.containerId,
-          containerKeyEpochId: target.containerKeyEpochId,
-        },
-        containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-          containerId: target.containerId,
-          keyMaterial: child.containerKey,
-        }),
-        contentKey: created.contentKey,
-      });
-      const signedRequest = {
-        ...request,
-        contentKeyBundle: {
-          ...request.contentKeyBundle,
-          targets: request.contentKeyBundle.targets.map((entry) =>
-            entry === target
-              ? {
-                  ...entry,
-                  ...wrapped,
-                }
-              : entry,
-          ),
-        },
-      };
-      const linked = await client.linkDocument(
-        created.documentId,
-        signedRequest,
-      );
-      if (!linked) throw new Error("Expected document link");
-      current = withDocumentMutationArtifacts(signedRequest, {
-        ...linked,
-        createdAt: createdResponse.createdAt,
+      await linkPureApiDocument({
+        documentId: created.documentId,
+        owner,
+        targetContainerId: childId,
       });
     };
-    const read = async (apiClient = client, context = device) => {
+    const read = async (apiClient = client) => {
       apiClient.clearWriterProjectionCaches();
       const projection = await apiClient.getDocumentWriterProjection(
         created.documentId,
       );
       if (!projection) throw new Error("Expected document projection");
-      const result = await syncRemoteDocument({
-        ...context.common,
-        apiClient,
-        documentId: created.documentId,
-        writerProjection: projection,
-        localVersionVector: null,
-        pendingUpdates: [],
-        resolveWriterPublicKey: writerResolver(owner),
-        // Accepts every served update without judging it.
-        validateIncomingUpdates: () => ({
-          deferredUpdateIds: [],
-          heldUpdateIds: [],
-          runtimeFailures: [],
-          voided: [],
-        }),
-      });
-      if (!result) throw new Error("Expected verified document read");
-      expect(result.contentKey).toEqual(created.contentKey);
       if (apiClient === client) held.holdDocument(projection);
-      return { projection, result };
+      return projection;
     };
     await linkChild();
     const first = await read();
-    expect(first.projection.authorizingContainerPaths).toHaveLength(2);
+    expect(first.authorizingContainerPaths).toHaveLength(2);
     expect(
-      first.projection.documentManifestContainerPaths.some(
-        (path) => path.length > 1,
-      ),
+      first.documentManifestContainerPaths.some((path) => path.length > 1),
     ).toBe(true);
     const repeated = await read();
-    expect(repeated.projection.documentManifest).toEqual(
-      first.projection.documentManifest,
-    );
+    expect(repeated.documentManifest).toEqual(first.documentManifest);
     expect(samples[0]?.hinted).toBe(false);
     expect(samples[1]?.hinted).toBe(true);
     expect(samples[1]?.omitted).toBe(samples[0]?.served);
@@ -235,46 +126,30 @@ test("real document projections cite held manifests through links, rotations and
     expect(samples[1]?.levels).toBeGreaterThan(0);
     await linkChild();
     const grown = await read();
-    expect(grown.projection.authorizingContainerPaths).toHaveLength(3);
-    expect(grown.projection.documentManifestHistory).toHaveLength(2);
+    expect(grown.authorizingContainerPaths).toHaveLength(3);
+    expect(grown.documentManifestHistory).toHaveLength(2);
     expect(samples[2]?.documentHistory).toBe(2);
     expect(samples[2]?.omitted).toBeGreaterThan(0);
     expect(
-      await new ContainerMutationService({
-        api: client,
-        encapsulationSecretKey: rotator.common.targetSecretKey,
-        execSql: rotator.common.execSql,
-        reportSecurityIncident: async () => undefined,
-        resolveTrustedUserIdentity: rotator.resolveTrustedUserIdentity,
-      }).rekeyRemoteContainer({
-        ...rotator.mutation,
-        containerId: root.kekState.containerId,
-      }),
+      await rekeyPureApiContainer(owner, root.kekState.containerId),
     ).not.toBeNull();
     const rotated = await read();
-    expect(rotated.projection.contentKeyBundleStale).toBe(true);
+    expect(rotated.contentKeyBundleStale).toBe(true);
     expect(samples[3]?.omitted).toBeGreaterThan(0);
     // The rotated root's level is new; levels below it may still be held.
     expect(samples[3]?.citedLevels).toBeLessThan(samples[3]?.levels ?? 0);
     const fresh = new ApiClient(server.url.origin);
     fresh.setAuthToken(owner.token);
-    const recovered = await read(fresh, cold);
+    const recovered = await read(fresh);
     expect(samples).toHaveLength(5);
     expect(recitedContainerIds).toEqual([]);
     expect(samples.at(-1)?.hinted).toBe(false);
     expect(samples.at(-1)?.omitted).toBe(0);
     expect(samples.at(-1)?.citedLevels).toBe(0);
     expect(samples.at(-1)?.served).toBeGreaterThan(samples[3]?.served ?? 0);
-    expect(recovered.projection.documentManifest).toEqual(
-      rotated.projection.documentManifest,
-    );
-    expect(recovered.projection.policyEvidence).toEqual(
-      rotated.projection.policyEvidence,
-    );
+    expect(recovered.documentManifest).toEqual(rotated.documentManifest);
+    expect(recovered.policyEvidence).toEqual(rotated.policyEvidence);
   } finally {
     server.stop(true);
-    rotator.close();
-    cold.close();
-    device.close();
   }
 }, 120_000);

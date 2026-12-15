@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  buildMaterializedContainerRekeyPlan,
-  cacheReferencedPrincipalPolicies,
-} from "@tearleads/client-sdk";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createSignedPrincipalState } from "../../../test/helpers/principalPolicy";
 import {
@@ -18,13 +13,16 @@ import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../test/helpers/principalState";
-import { withProjectionHistoryRecovery } from "../../../test/helpers/projectionHistoryRecovery";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import {
+  decodeServedContainerProjection,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import { parseOrganizationAuthorityDescriptor } from "../../workflows/organizations/organizationAuthorityDescriptor";
 
-// Exercise the actual loader and cold SDK at substantially more than the app's
-// two-group fixture. Byte/count bounds are stable; timings are diagnostic only.
+// Exercise the actual loader at substantially more than the app's two-group
+// fixture. Byte/count bounds are stable; timings are diagnostic only.
 test("historical proofs scale across 64 groups and 128 directory successors", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
@@ -94,62 +92,45 @@ test("historical proofs scale across 64 groups and 128 directory successors", as
     );
     previous = { ...previous, ...successor.state, stateHash: stored.stateHash };
     if (index !== 64 && index !== 128) continue;
-    const cold = await createAncestorSdkContext(owner, organizationId);
-    try {
-      const start = performance.now();
-      const projection =
-        await cold.common.apiClient.getContainerWriterProjection(
-          root.kekState.containerId,
-        );
-      const servedAt = performance.now();
-      if (!projection) throw new Error("Missing projection");
-      const bytes = new TextEncoder().encode(
-        JSON.stringify(projection.policyEvidence),
-      ).byteLength;
-      expect(projection.policyEvidence.organizationPayloads).toHaveLength(1);
-      expect(projection.policyEvidence.organization?.head.version).toBe(
-        organization.currentState.version + index,
-      );
-      expect(projection.policyEvidence.groups).toHaveLength(1); // Only cited Admins, not all 66 groups.
-      expect(bytes).toBeLessThan(40_000);
-      if (index === 64) halfBytes = bytes;
-      else expect(bytes).toBeLessThan(halfBytes * 1.05);
-      await buildMaterializedContainerRekeyPlan({
-        ...cold.common,
-        previousProjection: projection,
-        warmReferencedPrincipalPolicies: withProjectionHistoryRecovery({
-          apiClient: cold.common.apiClient,
-          execSql: cold.execSql,
-          resolveTrustedUserIdentity: cold.resolveTrustedUserIdentity,
-          warmer: (request) =>
-            cacheReferencedPrincipalPolicies({
-              ...request,
-              execSql: cold.execSql,
-              currentPolicyReader: cold.common.apiClient,
-              resolveTrustedUserIdentity: cold.resolveTrustedUserIdentity,
-              reportSecurityIncident: async () => undefined,
-              log: (message) => {
-                throw new Error(message);
-              },
-            }),
-        }),
-      });
-      const verifiedAt = performance.now();
-      const repeated = await cold.common.apiClient.getContainerWriterProjection(
+    const start = performance.now();
+    let firstRes = await queryContainerWriterProjectionRequest(
+      root.kekState.containerId,
+      owner.token,
+    );
+    while (firstRes.status === 202) {
+      firstRes = await queryContainerWriterProjectionRequest(
         root.kekState.containerId,
+        owner.token,
       );
-      expect(repeated?.policyEvidence).toEqual(projection.policyEvidence);
-      samples.push({
-        successors: index,
-        groups: groupHeads.length,
-        bytes,
-        apiMs: Math.round(servedAt - start),
-        coldSdkMs: Math.round(verifiedAt - servedAt),
-        warmApiMs: Math.round(performance.now() - verifiedAt),
-      });
-    } finally {
-      cold.close();
     }
+    expect(firstRes.status).toBe(200);
+    const projection = decodeServedContainerProjection(await firstRes.json());
+    const servedAt = performance.now();
+    const bytes = new TextEncoder().encode(
+      JSON.stringify(projection.policyEvidence),
+    ).byteLength;
+    expect(projection.policyEvidence.organizationPayloads).toHaveLength(1);
+    expect(projection.policyEvidence.organization?.head.version).toBe(
+      organization.currentState.version + index,
+    );
+    expect(projection.policyEvidence.groups).toHaveLength(1); // Only cited Admins, not all 66 groups.
+    expect(bytes).toBeLessThan(40_000);
+    if (index === 64) halfBytes = bytes;
+    else expect(bytes).toBeLessThan(halfBytes * 1.05);
+    const repeatRes = await queryContainerWriterProjectionRequest(
+      root.kekState.containerId,
+      owner.token,
+    );
+    expect(repeatRes.status).toBe(200);
+    const repeated = decodeServedContainerProjection(await repeatRes.json());
+    expect(repeated.policyEvidence).toEqual(projection.policyEvidence);
+    samples.push({
+      successors: index,
+      groups: groupHeads.length,
+      bytes,
+      apiMs: Math.round(servedAt - start),
+      warmApiMs: Math.round(performance.now() - servedAt),
+    });
   }
-  console.info("Historical policy load samples", JSON.stringify(samples));
+  console.info("historical-policy-projection-load", JSON.stringify(samples));
 }, 120_000);

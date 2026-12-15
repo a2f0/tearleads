@@ -4,6 +4,7 @@ import type { TestUser } from "@tearleads/test-utils";
 import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
+  ContainerRotationRequest,
 } from "@tearleads/validators/request";
 import {
   isContainerCreateWithMetadataDocumentResponse,
@@ -50,7 +51,7 @@ export function kekStateFromResponse(
 
 export async function postMutation(input: {
   readonly path: string;
-  readonly request: ContainerMutationRequest;
+  readonly request: ContainerMutationRequest | ContainerRotationRequest;
   readonly token: string;
 }): Promise<Response> {
   return postJson(input);
@@ -94,6 +95,7 @@ export async function expectMutationSuccess(
 
 export async function createChild(input: {
   readonly containerId?: string;
+  readonly metadataDocumentId?: string;
   readonly parent: AccessManifestBundleWire;
   readonly parentContainerPath?: readonly AccessManifestBundleWire[];
   readonly parentKekState: VerifiedContainerKekState;
@@ -102,6 +104,9 @@ export async function createChild(input: {
   const containerId = input.containerId ?? crypto.randomUUID();
   const container = await buildCreateRequest({
     containerId,
+    ...(input.metadataDocumentId === undefined
+      ? {}
+      : { metadataDocumentId: input.metadataDocumentId }),
     parent: input.parent,
     ...(input.parentContainerPath === undefined
       ? {}

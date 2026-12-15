@@ -3,8 +3,8 @@ import {
   getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import {
   queryContainerWriterProjectionRequest,
   queryDocumentWriterProjectionRequest,
@@ -39,9 +39,8 @@ test("container create and writer projections stay within their statement budget
     } finally {
       spy.mockRestore();
     }
-    const document = await createEncryptedColdDocument({
+    const document = await createPureApiDocument({
       containerId: grandchild,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
     const project = (call: () => Promise<Response>) =>

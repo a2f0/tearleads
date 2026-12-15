@@ -5,8 +5,8 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { documentManifestObservations } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import {
   decodeServedDocumentProjection,
   queryDocumentWriterProjectionRequest,
@@ -15,9 +15,8 @@ import {
 test("document projections insert only a new served observation for this user and head", async () => {
   const tree = await createOwnedTree(0);
   try {
-    const { documentId } = await createEncryptedColdDocument({
+    const { documentId } = await createPureApiDocument({
       containerId: tree.rootId,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
     const project = async () => {
@@ -79,9 +78,8 @@ for (const foreignKey of ["user", "head"] as const) {
   test(`a ${foreignKey}-mismatched observation cannot mark the served head observed`, async () => {
     const tree = await createOwnedTree(0);
     try {
-      const { documentId } = await createEncryptedColdDocument({
+      const { documentId } = await createPureApiDocument({
         containerId: tree.rootId,
-        organizationId: tree.organizationId,
         owner: tree.owner,
       });
       const project = async () => {

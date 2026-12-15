@@ -77,7 +77,7 @@ export async function createChildContainerArtifacts(input: {
   const managedGrant = input.managedGrant;
   const managedHead = managedGrant
     ? await principalHeadFromInitialGroupPolicy({
-        adminGroup: managedGrant.group,
+        group: managedGrant.group,
       })
     : null;
   const body: ContainerCreateAccessEventBody = {
@@ -201,7 +201,7 @@ export async function createChildContainerArtifacts(input: {
       ? [
           ...input.parent.principalPolicies,
           await principalPolicyRefFromInitialGroupPolicy({
-            adminGroup: managedGrant.group,
+            group: managedGrant.group,
           }),
         ]
       : input.parent.principalPolicies;

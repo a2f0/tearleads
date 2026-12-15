@@ -25,6 +25,13 @@ import {
 import { createSignerDeviceId } from "../registration/signing";
 
 async function createInitialOrganizationPolicy(input: {
+  artifactSigner?:
+    | {
+        readonly signerDeviceId: string;
+        readonly signingPrivateKey: Uint8Array;
+        readonly signingPublicKey: Uint8Array;
+      }
+    | undefined;
   identityTrustDomain: string;
   adminGroupId: string;
   encapsulationPublicKey: Uint8Array;
@@ -83,7 +90,11 @@ async function createInitialOrganizationPolicy(input: {
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },
   ];
-  const signerUserKeyFingerprint = await toFingerprint(input.signingPublicKey);
+  const signerPublicKey =
+    input.artifactSigner?.signingPublicKey ?? input.signingPublicKey;
+  const signerPrivateKey =
+    input.artifactSigner?.signingPrivateKey ?? input.signingPrivateKey;
+  const signerUserKeyFingerprint = await toFingerprint(signerPublicKey);
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
       principalType: "organization",
@@ -100,11 +111,13 @@ async function createInitialOrganizationPolicy(input: {
       payloadCiphertext,
       externalAuthority: null,
       signedAt: new Date("2026-04-07T00:00:00.000Z").toISOString(),
-      signerDeviceId: createSignerDeviceId(signerUserKeyFingerprint),
+      signerDeviceId:
+        input.artifactSigner?.signerDeviceId ??
+        createSignerDeviceId(signerUserKeyFingerprint),
       signerUserId: input.userId,
       signerUserKeyFingerprint,
     }),
-    input.signingPrivateKey,
+    signerPrivateKey,
   );
 
   return {
@@ -146,6 +159,13 @@ export async function createRegistrationRequestBody(
   signingPrivateKey: Uint8Array,
   encapsulationPublicKey: Uint8Array,
   options: {
+    artifactSigner?:
+      | {
+          readonly signerDeviceId: string;
+          readonly signingPrivateKey: Uint8Array;
+          readonly signingPublicKey: Uint8Array;
+        }
+      | undefined;
     identityTrustDomain?: string;
     userId?: string | undefined;
     organizationId?: string | undefined;
@@ -211,6 +231,7 @@ export async function createRegistrationRequestBody(
     options.existingUserEncryption?.userDeviceStateHash ?? genesisStateHash;
   const targetUserKeyEpoch = options.existingUserEncryption?.userKeyEpoch ?? 1;
   const initialAdminGroup = await createInitialAdminGroupRequest({
+    artifactSigner: options.artifactSigner,
     identityTrustDomain,
     encapsulationPublicKey,
     userEncryptionPublicKey: targetUserEncryptionPublicKey,
@@ -225,6 +246,7 @@ export async function createRegistrationRequestBody(
     userId,
   });
   const initialMemberGroup = await createInitialMemberGroupRequest({
+    artifactSigner: options.artifactSigner,
     identityTrustDomain,
     encapsulationPublicKey,
     userEncryptionPublicKey: targetUserEncryptionPublicKey,
@@ -239,6 +261,7 @@ export async function createRegistrationRequestBody(
   });
   const rootBootstrap = await createRegistrationBootstrap({
     adminGroup: initialAdminGroup,
+    artifactSigner: options.artifactSigner,
     encapsulationPublicKey: targetUserEncryptionPublicKey,
     memberGroup: initialMemberGroup,
     organizationId,
@@ -267,6 +290,7 @@ export async function createRegistrationRequestBody(
     initialAdminGroup,
     initialMemberGroup,
     initialOrganizationPolicy: await createInitialOrganizationPolicy({
+      artifactSigner: options.artifactSigner,
       identityTrustDomain,
       adminGroupId: initialAdminGroup.groupId,
       encapsulationPublicKey,

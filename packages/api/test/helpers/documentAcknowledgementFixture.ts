@@ -1,4 +1,3 @@
-import { deriveDocumentLinkSetManifest } from "@tearleads/crypto";
 import type {
   DocumentCreateRequest,
   DocumentLinkSetMutationRequest,
@@ -9,13 +8,9 @@ import {
   type DocumentCreateResponse,
   type DocumentKekTargetsResponse,
   type DocumentLinkSetMutationResponse,
-  type DocumentWriterProjectionResponse,
   documentKekTargetsFromContentKeyBundle,
 } from "@tearleads/validators/response";
-import {
-  rememberedRequestManifest,
-  rememberRequestManifest,
-} from "./requestManifests";
+import { rememberedRequestManifest } from "./requestManifests";
 
 /**
  * A document create or link-set acknowledgement plus the committed material a
@@ -128,47 +123,4 @@ export function withDocumentMutationArtifacts<
     contentKeyBundle,
     documentKekTargets: kekTargets,
   };
-}
-
-/** The same material from the writer projection an SDK create returned. */
-export function documentFixtureFromWriterProjection<
-  R extends DocumentLinkSetMutationResponse,
->(
-  response: R,
-  writerProjection: DocumentWriterProjectionResponse,
-): DocumentMutationFixture<R> {
-  return {
-    ...response,
-    accessManifest: writerProjection.documentManifest,
-    contentKeyBundle: writerProjection.contentKeyBundle,
-    documentKekTargets: writerProjection.documentKekTargets,
-  };
-}
-
-/**
- * As {@link withDocumentMutationArtifacts} for a create a client built (such
- * as the SDK's plan), which carries only its manifest hash: the initial
- * link-set manifest is derived from the signed event and the acknowledgement.
- */
-export async function withCreatedDocumentArtifacts(
-  request: DocumentCreateRequest,
-  response: DocumentCreateResponse,
-): Promise<CreatedDocumentFixture> {
-  if (!rememberedRequestManifest(request)) {
-    const { organizationId } = readRecord(request.event, "event");
-    const { containerId } = readRecord(request.body, "body");
-    rememberRequestManifest(
-      request,
-      await deriveDocumentLinkSetManifest({
-        version: 1,
-        documentId: response.id,
-        organizationId: String(organizationId),
-        epoch: 1,
-        previousManifestHash: null,
-        eventHash: response.eventHash,
-        linkedContainerIds: [String(containerId)],
-      }),
-    );
-  }
-  return withDocumentMutationArtifacts(request, response);
 }

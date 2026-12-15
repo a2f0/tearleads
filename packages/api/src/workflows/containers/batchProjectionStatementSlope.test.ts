@@ -6,8 +6,8 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { documentManifestObservations } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { getCurrentDocumentHeadsWithObservations } from "../../access/read/accessManifestStore";
 import {
   getDocumentWithCurrentHeadAndLinks,
@@ -35,9 +35,8 @@ test("batch writer projections read each kind of row once, however many items th
     for (let index = 0; index < ITEMS; index += 1) {
       const folderId = await tree.createChild(tree.rootId);
       folderIds.push(folderId);
-      const { documentId } = await createEncryptedColdDocument({
+      const { documentId } = await createPureApiDocument({
         containerId: folderId,
-        organizationId: tree.organizationId,
         owner: tree.owner,
       });
       documentIds.push(documentId);

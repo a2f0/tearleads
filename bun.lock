@@ -44,7 +44,6 @@
       "devDependencies": {
         "@sentry/cli": "3.8.2",
         "@tearleads/api-client": "workspace:*",
-        "@tearleads/client-sdk": "workspace:*",
         "@tearleads/test-utils": "workspace:*",
         "@types/bun": "catalog:",
         "wrangler": "4.123.0",

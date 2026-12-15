@@ -26,6 +26,13 @@ import { createSignerDeviceId } from "./signing";
 
 interface RegistrationBootstrapInput {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
+  artifactSigner?:
+    | {
+        readonly signerDeviceId: string;
+        readonly signingPrivateKey: Uint8Array;
+        readonly signingPublicKey: Uint8Array;
+      }
+    | undefined;
   encapsulationPublicKey: Uint8Array;
   includeTrashSystemContainer?: boolean | undefined;
   // Gives org metadata a Members read grant.
@@ -55,13 +62,19 @@ export async function createRegistrationBootstrap(
   input: RegistrationBootstrapInput,
 ): Promise<RegistrationBootstrap> {
   const rootMetadataDocumentId = crypto.randomUUID();
-  const signerKeyFingerprint = await toFingerprint(input.signingPublicKey);
-  const signerDeviceId = createSignerDeviceId(signerKeyFingerprint);
+  const signerPublicKey =
+    input.artifactSigner?.signingPublicKey ?? input.signingPublicKey;
+  const signerPrivateKey =
+    input.artifactSigner?.signingPrivateKey ?? input.signingPrivateKey;
+  const signerKeyFingerprint = await toFingerprint(signerPublicKey);
+  const signerDeviceId =
+    input.artifactSigner?.signerDeviceId ??
+    createSignerDeviceId(signerKeyFingerprint);
   const documentAuthor = {
     organizationId: input.organizationId,
     signerDeviceId,
     signerKeyFingerprint,
-    signingPrivateKey: input.signingPrivateKey,
+    signingPrivateKey: signerPrivateKey,
     userId: input.userId,
   };
   const rootContainer = await createRootContainerArtifacts({
@@ -72,7 +85,7 @@ export async function createRegistrationBootstrap(
     rootMetadataDocumentId,
     signerDeviceId,
     signerKeyFingerprint,
-    signingPrivateKey: input.signingPrivateKey,
+    signingPrivateKey: signerPrivateKey,
     userId: input.userId,
   });
   const rootContainerProjection =
@@ -91,107 +104,76 @@ export async function createRegistrationBootstrap(
     fixtureLabel: "root-metadata",
     initialName: "/",
   });
-  const trashContainer = input.includeTrashSystemContainer
-    ? await createChildContainerArtifacts({
-        systemSlot: await deriveOrganizationSystemSlot(
+  async function provisionChildWithMetadata(systemSlot: string) {
+    const child = await createChildContainerArtifacts({
+      metadataDocumentId: crypto.randomUUID(),
+      parent: rootContainer,
+      parentProjection: rootContainerProjection,
+      signerDeviceId,
+      signerKeyFingerprint,
+      signingPrivateKey: signerPrivateKey,
+      systemSlot,
+      userId: input.userId,
+    });
+    const projection = childContainerProjectionFromArtifacts({
+      child,
+      parentProjection: rootContainerProjection,
+    });
+    const metadataDocument = await createRootMetadataDocumentRequest({
+      ...documentAuthor,
+      containerKey: child.containerKey,
+      containerProjection: projection,
+      rootMetadataDocumentId: child.metadataDocumentId,
+    });
+    return { child, metadataDocument, projection, systemSlot };
+  }
+  const trash = input.includeTrashSystemContainer
+    ? await provisionChildWithMetadata(
+        await deriveOrganizationSystemSlot(
           "tearleads.trash",
           input.organizationId,
         ),
-        metadataDocumentId: crypto.randomUUID(),
-        parent: rootContainer,
-        parentProjection: rootContainerProjection,
-        signerDeviceId,
-        signerKeyFingerprint,
-        signingPrivateKey: input.signingPrivateKey,
-        userId: input.userId,
+      )
+    : undefined;
+  const trashSystemContainer = trash
+    ? await createProvisionedTrashFixture({
+        ...documentAuthor,
+        container: trash.child.request,
+        containerProjection: trash.projection,
+        metadataDocument: trash.metadataDocument,
+        metadataDocumentId: trash.child.metadataDocumentId,
       })
     : undefined;
-  const trashContainerProjection = trashContainer
-    ? childContainerProjectionFromArtifacts({
-        child: trashContainer,
-        parentProjection: rootContainerProjection,
+  const roster = input.rosterProfileDocumentId
+    ? await provisionChildWithMetadata(
+        await deriveRosterProfileContainerSystemSlot(input.organizationId),
+      )
+    : undefined;
+  const initialRosterProfileContainer = roster
+    ? await createProvisionedMetadataContainerFixture({
+        ...documentAuthor,
+        container: roster.child.request,
+        containerProjection: roster.projection,
+        documentId: roster.child.metadataDocumentId,
+        fixtureLabel: "roster-profile-container-metadata",
+        initialName: "Roster Profiles",
+        metadataDocument: roster.metadataDocument,
+        systemSlot: roster.systemSlot,
       })
     : undefined;
-  const trashMetadataDocument =
-    trashContainer && trashContainerProjection
-      ? await createRootMetadataDocumentRequest({
-          ...documentAuthor,
-          containerKey: trashContainer.containerKey,
-          containerProjection: trashContainerProjection,
-          rootMetadataDocumentId: trashContainer.metadataDocumentId,
-        })
-      : undefined;
-  const trashSystemContainer =
-    trashContainer && trashContainerProjection && trashMetadataDocument
-      ? await createProvisionedTrashFixture({
-          ...documentAuthor,
-          container: trashContainer.request,
-          containerProjection: trashContainerProjection,
-          metadataDocument: trashMetadataDocument,
-          metadataDocumentId: trashContainer.metadataDocumentId,
-        })
-      : undefined;
-  const rosterProfileContainer = input.rosterProfileDocumentId
-    ? await createChildContainerArtifacts({
-        systemSlot: await deriveRosterProfileContainerSystemSlot(
-          input.organizationId,
-        ),
-        metadataDocumentId: crypto.randomUUID(),
-        parent: rootContainer,
-        parentProjection: rootContainerProjection,
-        signerDeviceId,
-        signerKeyFingerprint,
-        signingPrivateKey: input.signingPrivateKey,
-        userId: input.userId,
-      })
-    : undefined;
-  const rosterProfileContainerProjection = rosterProfileContainer
-    ? childContainerProjectionFromArtifacts({
-        child: rosterProfileContainer,
-        parentProjection: rootContainerProjection,
-      })
-    : undefined;
-  const rosterProfileContainerMetadataDocument =
-    rosterProfileContainer && rosterProfileContainerProjection
-      ? await createRootMetadataDocumentRequest({
-          ...documentAuthor,
-          containerKey: rosterProfileContainer.containerKey,
-          containerProjection: rosterProfileContainerProjection,
-          rootMetadataDocumentId: rosterProfileContainer.metadataDocumentId,
-        })
-      : undefined;
-  const initialRosterProfileContainer =
-    rosterProfileContainer &&
-    rosterProfileContainerProjection &&
-    rosterProfileContainerMetadataDocument
-      ? await createProvisionedMetadataContainerFixture({
-          ...documentAuthor,
-          container: rosterProfileContainer.request,
-          containerProjection: rosterProfileContainerProjection,
-          metadataDocument: rosterProfileContainerMetadataDocument,
-          documentId: rosterProfileContainer.metadataDocumentId,
-          fixtureLabel: "roster-profile-container-metadata",
-          initialName: "Roster Profiles",
-          systemSlot: await deriveRosterProfileContainerSystemSlot(
-            input.organizationId,
-          ),
-        })
-      : undefined;
   const rosterProfileDocument =
-    input.rosterProfileDocumentId &&
-    rosterProfileContainer &&
-    rosterProfileContainerProjection
+    input.rosterProfileDocumentId && roster
       ? await createRootMetadataDocumentRequest({
           ...documentAuthor,
-          containerKey: rosterProfileContainer.containerKey,
-          containerProjection: rosterProfileContainerProjection,
+          containerKey: roster.child.containerKey,
+          containerProjection: roster.projection,
           rootMetadataDocumentId: input.rosterProfileDocumentId,
         })
       : undefined;
   const initialRosterProfileDocument =
     await createOptionalProvisionedDocumentFixture({
       ...documentAuthor,
-      containerProjection: rosterProfileContainerProjection,
+      containerProjection: roster?.projection,
       document: rosterProfileDocument,
       documentId: input.rosterProfileDocumentId,
       fixtureLabel: "roster-profile",
@@ -201,6 +183,7 @@ export async function createRegistrationBootstrap(
     ...input,
     signerDeviceId,
     signerKeyFingerprint,
+    signingPrivateKey: signerPrivateKey,
   });
   const organizationMetadataContainerProjection =
     organizationMetadataContainer.projection;

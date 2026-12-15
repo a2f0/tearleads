@@ -5,12 +5,9 @@ import {
   principalHistoryIndexNodes,
   principalHistoryProgress,
 } from "@tearleads/api-shared/schema";
-import { recoverProjectionPolicyHistory } from "@tearleads/client-sdk";
-import { principalPolicyMatchesReference } from "@tearleads/crypto";
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
-import { createTestExecSql, createTestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
-import { trustedResolver } from "../../../test/helpers/coldSdkRematerialization";
 import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
 import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
@@ -26,13 +23,12 @@ import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalS
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 
 test.each([1, 8])(
-  "a fresh SDK recovers deleted-group display sources over real HTTP with %i groups",
+  "organization policy history serves deleted-group display sources over real HTTP with %i groups",
   async (groupCount) => {
     const actor = createTestUser();
     await registerAndAuthenticateUsers(actor);
     const organizationId = await getDefaultOrganizationId(actor.userId);
     const probe = startPrincipalHistoryHttpProbe();
-    const sqlite = await createTestExecSql("org-history-http");
     const client = new ApiClient(probe.url.origin);
     client.setAuthToken(actor.token);
     try {
@@ -83,42 +79,20 @@ test.each([1, 8])(
       );
       if (!result.ok) throw new Error(result.message);
       expect(result.data.evidence.organizationPayloads).toHaveLength(33);
-      const reference = result.data.evidence.groups.find(
-        ({ head }) => head.principalId === groupId,
-      )?.head;
-      if (!reference) throw new Error("Deleted group source is missing");
-      const recovered = await recoverProjectionPolicyHistory({
-        historyReader: client,
-        execSql: sqlite.execSql,
-        organizationId,
-        evidence: result.data.evidence,
-        references: [
-          ...result.data.evidence.groups.map(({ head }) => head),
-          ...result.data.evidence.organizationPayloads.map(
-            ({ reference }) => reference,
-          ),
-        ],
-        protection: {
-          localKey: new Uint8Array(32).fill(7),
-          context: "org-history-http",
-        },
-        stillCurrent: () => true,
-        resolveTrustedUserIdentity: trustedResolver(actor),
-      });
-      expect(
-        recovered.some((policy) =>
-          principalPolicyMatchesReference({ policy, reference }),
-        ),
-      ).toBe(true);
       for (const id of groupIds) {
         const source = result.data.evidence.groups.find(
           ({ head }) => head.principalId === id,
         );
         expect(source).toBeDefined();
         if (!source) throw new Error("Missing group source");
+        const pages = await Array.fromAsync(
+          client.getProjectionPolicyHistoryPages(source),
+        );
         expect(
-          recovered.some((policy) =>
-            principalPolicyMatchesReference({ policy, reference: source.head }),
+          pages.some(
+            (page) =>
+              page.ok &&
+              page.data.currentState.stateHash === source.head.stateHash,
           ),
         ).toBe(true);
       }
@@ -148,7 +122,6 @@ test.each([1, 8])(
       );
     } finally {
       await probe.stop();
-      sqlite.close();
       console.info(
         "organization-history HTTP metrics",
         groupCount,

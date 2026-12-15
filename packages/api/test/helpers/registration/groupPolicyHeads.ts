@@ -9,13 +9,13 @@ import type {
 import { principalPolicyRef } from "../principalPolicyRefs";
 
 export async function principalHeadFromInitialGroupPolicy(input: {
-  adminGroup: CreateOrganizationGroupRequest;
+  group: CreateOrganizationGroupRequest;
 }): Promise<ContainerGrantPrincipalHead> {
-  const { initialGroupPolicy } = input.adminGroup;
+  const { initialGroupPolicy } = input.group;
 
   return {
     principalType: "group",
-    principalId: input.adminGroup.groupId,
+    principalId: input.group.groupId,
     version: initialGroupPolicy.state.version,
     keyEpoch: initialGroupPolicy.state.keyEpoch,
     stateHash: await computePrincipalStateHash(initialGroupPolicy.state),
@@ -24,7 +24,7 @@ export async function principalHeadFromInitialGroupPolicy(input: {
 }
 
 export async function principalPolicyRefFromInitialGroupPolicy(input: {
-  adminGroup: CreateOrganizationGroupRequest;
+  group: CreateOrganizationGroupRequest;
 }): Promise<PrincipalPolicyRef> {
   return principalPolicyRef(await principalHeadFromInitialGroupPolicy(input));
 }

@@ -6,14 +6,12 @@ import {
   containerKeyWraps,
   organizationBilling,
 } from "@tearleads/api-shared/schema";
-import { buildMaterializedDocumentCreatePlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   isContainerWriterProjectionResponse,
   isOrganizationReadModelResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { buildRootGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import {
@@ -22,6 +20,7 @@ import {
   createReciteScenario as scenario,
 } from "../../../test/helpers/containerRecite";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
@@ -277,19 +276,20 @@ test("the SDK verifies and unwraps an API recitation without new KEK material", 
   );
   if (!isContainerWriterProjectionResponse(projection))
     throw new Error("Expected projection");
-  const context = await createAncestorSdkContext(
-    owner,
-    projection.organizationId,
+  expect(projection.path.at(-1)?.manifestHash).toBe(
+    signed.expectedManifestHash,
   );
-  try {
-    const materialized = await buildMaterializedDocumentCreatePlan({
-      ...context.common,
-      containerProjection: projection,
-    });
-    expect(
-      materialized.plan.request.targetContainerPathRefs?.at(-1)?.manifestHash,
-    ).toBe(signed.expectedManifestHash);
-  } finally {
-    context.close();
-  }
+  expect(projection.containerKeks.at(-1)?.containerKeyEpoch).toBe(
+    root.kekState.containerKeyEpoch,
+  );
+  expect(projection.containerKeks.at(-1)?.containerKeyEpochId).toBe(
+    root.kekState.containerKeyEpochId,
+  );
+  const createdDoc = await createPureApiDocument({
+    containerId: root.kekState.containerId,
+    owner,
+  });
+  expect(createdDoc.contentKeyBundle.targets[0]?.containerManifestHash).toBe(
+    signed.expectedManifestHash,
+  );
 });

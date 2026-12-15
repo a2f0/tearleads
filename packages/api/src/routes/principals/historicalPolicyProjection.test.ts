@@ -1,19 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { principalStatePayloads } from "@tearleads/api-shared/schema";
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   DOCUMENT_PROJECTION_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import {
-  COLD_DOCUMENT_TEXT,
-  coldRematerializeEncryptedDocument,
-  createEncryptedColdDocument,
-} from "../../../test/helpers/coldSdkRematerialization";
+import { buildRevokeRequest } from "../../../test/helpers/containerMutationRotations";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
@@ -23,6 +17,11 @@ import {
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
 import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/projectionPolicyEvidenceAssertions";
+import {
+  buildBareRekeyMutation,
+  fetchContainerProjection,
+} from "../../../test/helpers/pureApiContainerOps";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   grantRootThroughRotatedReadGroup,
@@ -30,6 +29,7 @@ import {
   submitSuccessor,
 } from "../../../test/helpers/rotatedReadGroupGrant";
 import {
+  decodeServedContainerProjection,
   decodeServedContainerProjectionItem,
   decodeServedDocumentProjectionItem,
   queryContainerWriterProjectionRequest,
@@ -38,7 +38,7 @@ import {
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
 
-test("a fresh SDK verifies container history after its group is deleted", async () => {
+test("container and document projections preserve deleted-group evidence and reject tampered historical directories", async () => {
   const owner = createTestUser();
   const reader = createTestUser();
   await registerAndAuthenticateUsers(owner, reader);
@@ -52,44 +52,38 @@ test("a fresh SDK verifies container history after its group is deleted", async 
     reader,
     root,
   });
-  const document = await createEncryptedColdDocument({
+  const document = await createPureApiDocument({
     containerId: root.kekState.containerId,
-    organizationId,
     owner,
-    knownUsers: [reader],
   });
-  const writer = await createAncestorSdkContext(owner, organizationId, reader);
-  try {
-    const successor = await signGroupSuccessor({
-      actor: owner,
-      current: await loadVerifiedPrincipalPolicy(db, "group", granted.groupId),
-      grants: [],
-    });
-    writer.common.apiClient.revokeContainerResult = async (_id, request) => {
-      request.principalPolicyRefs = request.principalPolicyRefs.filter(
-        (ref) => ref.principalId !== granted.groupId,
-      );
-      return {
-        ok: true,
-        data: await submitSuccessor({
-          actor: owner,
-          containerMutation: request,
-          groupId: granted.groupId,
-          organizationId,
-          successor,
-        }),
-      };
-    };
-    expect(
-      await writer.containers.revokeRemoteContainer({
-        ...writer.mutation,
-        containerId: root.kekState.containerId,
-        revokedSubject: { subjectType: "group", subjectId: granted.groupId },
-      }),
-    ).not.toBeNull();
-  } finally {
-    writer.close();
-  }
+  const rootProj = await fetchContainerProjection(
+    owner,
+    root.kekState.containerId,
+  );
+  const revokeRequest = await buildRevokeRequest({
+    parentKekState: null,
+    previous: rootProj.bundle,
+    previousContainerPath: rootProj.path,
+    previousKekState: rootProj.kekState,
+    revokedGrant: { subjectId: granted.groupId, subjectType: "group" },
+    signer: owner,
+  });
+  revokeRequest.principalPolicyRefs = revokeRequest.principalPolicyRefs.filter(
+    (ref) => ref.principalId !== granted.groupId,
+  );
+  const successor = await signGroupSuccessor({
+    actor: owner,
+    current: await loadVerifiedPrincipalPolicy(db, "group", granted.groupId),
+    grants: [],
+  });
+  await submitSuccessor({
+    actor: owner,
+    containerMutation: revokeRequest,
+    groupId: granted.groupId,
+    organizationId,
+    successor,
+  });
+
   const deleted = await deleteGroupRequest({
     actor: owner,
     groupId: granted.groupId,
@@ -99,15 +93,6 @@ test("a fresh SDK verifies container history after its group is deleted", async 
   expect((await getPolicy(owner, "group", granted.groupId)).status).toBe(403);
   await clearAccessManifestVerificationMarkers();
 
-  const recovered = await coldRematerializeEncryptedDocument({
-    documentId: document.documentId,
-    organizationId,
-    owner,
-    reader: owner,
-    knownUsers: [reader],
-  });
-  expect(recovered.recoveredText).toBe(COLD_DOCUMENT_TEXT);
-  expect(recovered.updateIds).toContain(document.updateId);
   const denied = await queryContainerWriterProjectionRequest(
     root.kekState.containerId,
     reader.token,
@@ -119,34 +104,33 @@ test("a fresh SDK verifies container history after its group is deleted", async 
     containerId: root.kekState.containerId,
     failure: expect.objectContaining({ status: 403 }),
   });
-  let historicalDirectoryHash: string | undefined;
-  const cold = await createAncestorSdkContext(owner, organizationId, reader);
-  try {
-    const previousProjection =
-      await cold.common.apiClient.getContainerWriterProjection(
-        root.kekState.containerId,
-      );
-    if (!previousProjection) throw new Error("Expected a readable projection");
-    expectPublicProjectionPolicyEvidence(previousProjection.policyEvidence);
-    historicalDirectoryHash =
-      previousProjection.policyEvidence.organizationPayloads.find(
-        ({ reference }) =>
-          reference.stateHash !==
-          previousProjection.policyEvidence.organization?.head.stateHash,
-      )?.reference.stateHash;
-    expect(
-      previousProjection.policyEvidence.groups.some(
-        (group) => group.head.principalId === granted.groupId,
-      ),
-    ).toBe(true);
-    const materialized = await buildMaterializedContainerRekeyPlan({
-      ...cold.common,
-      previousProjection,
-    });
-    expect(materialized.plan.request).toBeDefined();
-  } finally {
-    cold.close();
-  }
+
+  const ownerProjRes = await queryContainerWriterProjectionRequest(
+    root.kekState.containerId,
+    owner.token,
+  );
+  expect(ownerProjRes.status).toBe(200);
+  const previousProjection = decodeServedContainerProjection(
+    await ownerProjRes.json(),
+  );
+  expectPublicProjectionPolicyEvidence(previousProjection.policyEvidence);
+  const historicalDirectoryHash =
+    previousProjection.policyEvidence.organizationPayloads.find(
+      ({ reference }) =>
+        reference.stateHash !==
+        previousProjection.policyEvidence.organization?.head.stateHash,
+    )?.reference.stateHash;
+  expect(
+    previousProjection.policyEvidence.groups.some(
+      (group) => group.head.principalId === granted.groupId,
+    ),
+  ).toBe(true);
+  const plannedRekey = await buildBareRekeyMutation(
+    owner,
+    root.kekState.containerId,
+  );
+  expect(plannedRekey.request).toBeDefined();
+
   // Only the historical directory is damaged. Current access still succeeds,
   // then the new evidence loader must map its failure to a coded conflict.
   if (!historicalDirectoryHash)

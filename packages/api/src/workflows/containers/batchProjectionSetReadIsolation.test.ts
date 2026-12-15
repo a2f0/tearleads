@@ -10,8 +10,8 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { runQueryDocumentWriterProjectionsWorkflow } from "../documents/queryWriterProjections";
 import { runQueryContainerWriterProjectionsWorkflow } from "./queryWriterProjections";
 
@@ -222,16 +222,14 @@ test("a document the batch set reads cannot serve is refused alone, as its own r
     const folderIds = await createFolders(tree, 3 + DAMAGES.length);
     const created: string[] = [];
     for (const containerId of folderIds) {
-      const { documentId } = await createEncryptedColdDocument({
+      const { documentId } = await createPureApiDocument({
         containerId,
-        organizationId: tree.organizationId,
         owner: tree.owner,
       });
       created.push(documentId);
     }
-    const foreign = await createEncryptedColdDocument({
+    const foreign = await createPureApiDocument({
       containerId: stranger.rootId,
-      organizationId: stranger.organizationId,
       owner: stranger.owner,
     });
     const [healthy, sibling, epochless, ...damaged] = created;
@@ -314,9 +312,8 @@ test("a retained manifest that does not convert refuses only the items whose key
     if (!member || !healthy || !shared) throw new Error("Expected fixtures");
     const documentIds: string[] = [];
     for (const containerId of [healthy, shared]) {
-      const { documentId } = await createEncryptedColdDocument({
+      const { documentId } = await createPureApiDocument({
         containerId,
-        organizationId: tree.organizationId,
         owner: tree.owner,
       });
       documentIds.push(documentId);
