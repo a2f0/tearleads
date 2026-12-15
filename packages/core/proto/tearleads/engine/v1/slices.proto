@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+// ViewModel slice revision tracking for the stateful client engine.
+service EngineSliceService {
+  rpc ListSliceRevisions(ListSliceRevisionsRequest) returns (ListSliceRevisionsResponse);
+}
+
+message ListSliceRevisionsRequest {}
+
+message SliceRevisionEntry {
+  string slice = 1;
+  uint64 revision = 2;
+}
+
+message ListSliceRevisionsResponse {
+  repeated SliceRevisionEntry revisions = 1;
+}

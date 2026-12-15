@@ -9,6 +9,7 @@ Protobuf-generated TypeScript bindings.
 | --- | --- |
 | `proto/tearleads/core/v1/` | Core trust-kernel Protobuf v3 schemas (`rpc.proto` + one file per service) |
 | `proto/tearleads/client/v1/` | Client-engine Protobuf v3 schemas (`engine.proto`, `sync.proto`, `backup.proto`, `persistence.proto`, `storage_session.proto`, `subsystems.proto`, `subsystems_identity.proto`) |
+| `proto/tearleads/engine/v1/` | Stateful client-engine Protobuf v3 schemas (`system.proto`, `blobs.proto`, `thumbnails.proto`, `slices.proto`) compiled into `&mut self` Rust handler traits and dispatchers |
 | `proto/tearleads/viewmodels/v1/` | Headless slice-scoped ViewModel Protobuf v3 schemas (`documents.proto`, `runtime.proto`, `slices.proto`, `slices_history.proto`, `viewmodel.proto`) |
 | `crates/tearleads-proto/` | Generated Rust message types, service handler traits, and RPC dispatchers (`protox` + `prost-build`), plus `Drop` zeroization for secret-bearing messages |
 | `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol trust kernel (no WASM/JS/I/O) |
@@ -54,9 +55,9 @@ already: see [porting a keying verifier](#porting-a-keying-verifier).
    [`handlers/mod.rs`](crates/tearleads-core/src/handlers/mod.rs) add
    `mod <name>;` and one `route_services!` line:
    `dispatch_<name>_service => <name>::<Name>Handler,`.
-5. **Zeroization**: add a `Drop` impl in
-   [`tearleads-proto`](crates/tearleads-proto/src/lib.rs) for every message
-   that carries a secret.
+5. **Zeroization**: register every message that carries a secret in the
+   `zeroize_on_drop!` list (or add a custom `Drop` impl for `oneof`/`Option`
+   fields) in [`tearleads-proto`](crates/tearleads-proto/src/lib.rs).
 6. **TypeScript**: run `generate:proto`, commit `src/generated`, and export
    `create<Name>ServiceClient` and its client type from
    [`src/index.ts`](src/index.ts) (when a service needs a hardened host wrapper

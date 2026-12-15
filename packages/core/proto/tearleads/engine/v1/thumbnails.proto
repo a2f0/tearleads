@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Device-local attachment thumbnail outcome cache and candidate queries.
+service EngineThumbnailService {
+  rpc GetBlobThumbnail(GetBlobThumbnailRequest) returns (GetBlobThumbnailResponse);
+  rpc RecordBlobThumbnail(RecordBlobThumbnailRequest) returns (RecordBlobThumbnailResponse);
+  rpc DeleteBlobThumbnail(DeleteBlobThumbnailRequest) returns (DeleteBlobThumbnailResponse);
+  rpc ListBlobsNeedingThumbnails(ListBlobsNeedingThumbnailsRequest)
+      returns (ListBlobsNeedingThumbnailsResponse);
+}
+
+enum BlobThumbnailStatus {
+  BLOB_THUMBNAIL_STATUS_UNSPECIFIED = 0;
+  BLOB_THUMBNAIL_STATUS_READY = 1;
+  BLOB_THUMBNAIL_STATUS_UNRENDERABLE = 2;
+}
+
+message BlobThumbnailEntry {
+  string storage_key = 1;
+  BlobThumbnailStatus status = 2;
+  optional string mime_type = 3;
+}
+
+message GetBlobThumbnailRequest {
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message GetBlobThumbnailResponse {
+  optional BlobThumbnailEntry thumbnail = 1;
+}
+
+message RecordBlobThumbnailRequest {
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
+  BlobThumbnailStatus status = 2;
+  optional string mime_type = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RecordBlobThumbnailResponse {
+  string storage_key = 1;
+  BlobThumbnailStatus status = 2;
+  optional string mime_type = 3;
+}
+
+message DeleteBlobThumbnailRequest {
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DeleteBlobThumbnailResponse {
+  string storage_key = 1;
+  bool deleted = 2;
+}
+
+message BlobThumbnailCandidate {
+  string storage_key = 1;
+  string mime_type = 2;
+}
+
+message ListBlobsNeedingThumbnailsRequest {
+  optional string after = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 2;
+}
+
+message ListBlobsNeedingThumbnailsResponse {
+  repeated BlobThumbnailCandidate candidates = 1;
+  uint64 total_count = 2;
+}

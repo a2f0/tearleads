@@ -17,6 +17,7 @@ tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 bolero.workspace = true
 serde_json.workspace = true
 tearleads-engine = { path = "../tearleads-engine" }
+tearleads-engine-wasm = { path = "../tearleads-engine-wasm" }
 tearleads-ffi = { path = "../tearleads-ffi" }
 tearleads-proto = { path = "../tearleads-proto" }
 
