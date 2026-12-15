@@ -9,6 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, replace_document_container_links, upsert_document,
@@ -409,6 +410,10 @@ where
         &intent.id,
         &intent.updated_at,
     )?;
+    if settled {
+        let _ =
+            recompute_documents_effective_access_for_server_ids(storage, &[&intent.subject_id])?;
+    }
     Ok(settled)
 }
 

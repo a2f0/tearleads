@@ -65,8 +65,11 @@ pub(super) fn is_roster_profiles_container(
         == Some(slot)
 }
 
-/// Lists all distinct server `document_id`s currently linked in
-/// `document_container_projection` to any container in `container_ids`.
+/// Lists all distinct server `document_id`s linked to any container in
+/// `container_ids` via `document_container_projection` or via an unsynced
+/// `document.placement` intent that optimistically unlinked one of those
+/// containers (`document_intent_link_targets.operation = 'unlink'` or
+/// `local_intents.source_container_id`).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -88,8 +91,33 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
             storage,
             &format!(
                 r#"SELECT DISTINCT document_id
-                   FROM "document_container_projection"
-                   WHERE container_id IN ({placeholders})"#
+                   FROM (
+                       SELECT document_id
+                       FROM "document_container_projection"
+                       WHERE container_id IN ({placeholders})
+                       UNION
+                       SELECT li.subject_id AS document_id
+                       FROM "local_intents" li
+                       JOIN "document_intent_link_targets" t ON t.intent_id = li.id
+                       WHERE li.lane = 'document.placement'
+                         AND li.sync_status <> 'synced'
+                         AND t.operation = 'unlink'
+                         AND t.container_id IN ({placeholders})
+                       UNION
+                       SELECT li.subject_id AS document_id
+                       FROM "local_intents" li
+                       WHERE li.lane = 'document.placement'
+                         AND li.sync_status <> 'synced'
+                         AND li.source_container_id IN ({placeholders})
+                         AND (
+                             li.replace_linked_containers <> 0
+                             OR NOT EXISTS (
+                                 SELECT 1
+                                 FROM "document_intent_link_targets" t2
+                                 WHERE t2.intent_id = li.id
+                             )
+                         )
+                   )"#
             ),
             bindings,
         )?;
@@ -104,10 +132,81 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
     Ok(doc_ids.into_iter().collect())
 }
 
+fn build_server_doc_access_query(placeholders: &str) -> String {
+    format!(
+        r#"SELECT links.document_id AS document_id,
+                  MAX(CASE c.effective_access_level
+                        WHEN 'admin' THEN 3
+                        WHEN 'write' THEN 2
+                        ELSE 1
+                      END) AS max_rank
+           FROM (
+               SELECT dcp.document_id AS document_id, dcp.container_id AS container_id
+               FROM "document_container_projection" dcp
+               WHERE dcp.document_id IN ({placeholders})
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM "local_intents" li
+                     WHERE li.lane = 'document.placement'
+                       AND li.subject_id = dcp.document_id
+                       AND li.sync_status <> 'synced'
+                       AND (
+                           EXISTS (
+                               SELECT 1
+                               FROM "document_intent_link_targets" t
+                               WHERE t.intent_id = li.id
+                                 AND t.operation = 'link'
+                                 AND t.container_id = dcp.container_id
+                           )
+                           OR (
+                               li.target_container_id = dcp.container_id
+                               AND NOT EXISTS (
+                                   SELECT 1
+                                   FROM "document_intent_link_targets" t2
+                                   WHERE t2.intent_id = li.id
+                               )
+                           )
+                       )
+                 )
+               UNION ALL
+               SELECT li.subject_id AS document_id, t.container_id AS container_id
+               FROM "local_intents" li
+               JOIN "document_intent_link_targets" t ON t.intent_id = li.id
+               WHERE li.lane = 'document.placement'
+                 AND li.sync_status <> 'synced'
+                 AND li.subject_id IN ({placeholders})
+                 AND t.operation = 'unlink'
+               UNION ALL
+               SELECT li.subject_id AS document_id, li.source_container_id AS container_id
+               FROM "local_intents" li
+               WHERE li.lane = 'document.placement'
+                 AND li.sync_status <> 'synced'
+                 AND li.subject_id IN ({placeholders})
+                 AND li.source_container_id IS NOT NULL
+                 AND (
+                     li.replace_linked_containers <> 0
+                     OR NOT EXISTS (
+                         SELECT 1
+                         FROM "document_intent_link_targets" t2
+                         WHERE t2.intent_id = li.id
+                     )
+                 )
+           ) links
+           JOIN "containers" c ON c.id = links.container_id
+           GROUP BY links.document_id"#
+    )
+}
+
 /// Recomputes `documents.effective_access_level` for ordinary synced documents
 /// (`app_kind <> 'container-metadata' AND document_id IS NOT NULL`) whose server
 /// ID is in `server_document_ids`, taking the maximum `effective_access_level`
-/// across surviving readable rows in `document_container_projection JOIN containers`.
+/// across surviving readable server-accepted container links.
+///
+/// For any document with an unsynced `document.placement` intent, optimistic
+/// `document_intent_link_targets` (`operation = 'link'`) are excluded and
+/// optimistically unlinked server containers (`operation = 'unlink'`, or
+/// `source_container_id` for replace/legacy rows) are restored so pending
+/// local moves neither lock out editing nor over-promote access.
 ///
 /// Documents with no remaining readable container row are left unchanged.
 /// Returns the number of modified `documents` rows.
@@ -140,18 +239,7 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
             .collect();
         let res = exec_sql(
             storage,
-            &format!(
-                r#"SELECT dcp.document_id,
-                          MAX(CASE c.effective_access_level
-                                WHEN 'admin' THEN 3
-                                WHEN 'write' THEN 2
-                                ELSE 1
-                              END) AS max_rank
-                   FROM "document_container_projection" dcp
-                   JOIN "containers" c ON c.id = dcp.container_id
-                   WHERE dcp.document_id IN ({placeholders})
-                   GROUP BY dcp.document_id"#
-            ),
+            &build_server_doc_access_query(&placeholders),
             bindings,
         )?;
         let mut updates: Vec<Vec<SqlValue>> = Vec::with_capacity(res.rows.len());

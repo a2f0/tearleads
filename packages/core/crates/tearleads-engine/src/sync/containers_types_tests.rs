@@ -12,8 +12,10 @@ use super::super::containers::{
 };
 use super::{iso_timestamp_is_strictly_newer, parse_iso8601_utc_nanos};
 use crate::editing::container_move::{cancel_container_move, move_container};
+use crate::editing::document_relink::{RelinkDocumentInput, relink_document};
 use crate::sync_root_membership_tests::{
-    T0, T1, T2, assert_ctr_lvl, assert_doc_lvl, full_item, open_test_db, seed_ctr, seed_doc,
+    T0, T1, T2, assert_ctr_lvl, assert_doc_lvl, crawl_root, full_item, ids_item, open_test_db,
+    paired_resp, save_root_wm, seed_ctr, seed_doc,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::TestRng;
@@ -147,4 +149,111 @@ fn remote_move_updates_unsynced_move_source_and_cancel_restores_remote_parent() 
         Some("parent-z")
     );
     assert_ctr_lvl(&mut db, "grand-g", "read");
+}
+
+#[test]
+fn pending_document_placement_derives_access_from_server_links() {
+    let (_dir, mut db, clock) = open_test_db("root-membership-doc-relink-access", 0x5e);
+
+    seed_ctr(&mut db, "ctr-a", None, "write", true, None);
+    seed_ctr(&mut db, "ctr-b", None, "write", true, None);
+    seed_ctr(&mut db, "ctr-admin", None, "write", true, None);
+    seed_doc(&mut db, "documents", "loc-1", "srv-1", "write");
+    replace_document_container_links(&mut db, "srv-1", &["ctr-a"], T0).unwrap();
+    save_root_wm(&mut db, "ctr-admin", T0);
+
+    let mut rng = TestRng(0x5e);
+    let do_relink = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                     rng: &mut TestRng,
+                     target: Option<&str>,
+                     source: Option<&str>,
+                     adds: &[String],
+                     ts: &str| {
+        relink_document(
+            db,
+            rng,
+            &RelinkDocumentInput {
+                local_id: Some("loc-1"),
+                document_id: Some("srv-1"),
+                target_container_id: target,
+                source_container_id: source,
+                add_container_ids: adds,
+                remove_container_ids: &[],
+                replace_linked_containers: false,
+                now_iso: ts,
+            },
+        )
+        .unwrap()
+    };
+    let sweep_lvls = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                      a: &str,
+                      b: &str,
+                      adm: &str,
+                      rev: &str,
+                      ts: &str| {
+        let resp = paired_resp(
+            &[
+                ids_item("ctr-a", a),
+                ids_item("ctr-b", b),
+                ids_item("ctr-admin", adm),
+            ],
+            false,
+            &Value::Null,
+        );
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &resp)]);
+        let _ = crawl_root(db, &mut http, &clock, rev, ts);
+    };
+
+    // 1. Queue move A(write) -> B(write); target B downgrading to `read` keeps doc `write`.
+    let moved = do_relink(&mut db, &mut rng, Some("ctr-b"), Some("ctr-a"), &[], T0);
+    assert!(moved.changed && moved.intent_enqueued);
+    sweep_lvls(&mut db, "write", "read", "write", "r1", T1);
+    assert_ctr_lvl(&mut db, "ctr-b", "read");
+    assert_doc_lvl(&mut db, "documents", "loc-1", "write");
+
+    // 2. Source A downgrading to `read` while move is pending downgrades doc to `read`.
+    sweep_lvls(&mut db, "read", "read", "write", "r2", T2);
+    assert_ctr_lvl(&mut db, "ctr-a", "read");
+    assert_doc_lvl(&mut db, "documents", "loc-1", "read");
+
+    // 3. Restore A to `write`, cancel move back to A, then queue an optimistic link
+    // into `ctr-admin` and promote `ctr-admin` to `admin`: MUST NOT over-promote doc.
+    sweep_lvls(
+        &mut db,
+        "write",
+        "read",
+        "write",
+        "r3",
+        "2026-04-01T00:03:00.000Z",
+    );
+    assert_doc_lvl(&mut db, "documents", "loc-1", "write");
+    let back = do_relink(
+        &mut db,
+        &mut rng,
+        Some("ctr-a"),
+        Some("ctr-b"),
+        &[],
+        "2026-04-01T00:03:01.000Z",
+    );
+    assert!(back.changed && !back.intent_enqueued);
+
+    let linked_admin = do_relink(
+        &mut db,
+        &mut rng,
+        None,
+        None,
+        &["ctr-admin".to_owned()],
+        "2026-04-01T00:03:02.000Z",
+    );
+    assert!(linked_admin.changed && linked_admin.intent_enqueued);
+    sweep_lvls(
+        &mut db,
+        "write",
+        "write",
+        "admin",
+        "r4",
+        "2026-04-01T00:04:00.000Z",
+    );
+    assert_ctr_lvl(&mut db, "ctr-admin", "admin");
+    assert_doc_lvl(&mut db, "documents", "loc-1", "write");
 }
