@@ -66,6 +66,10 @@ function nativeLibraryName(): string {
   }
 }
 
+function cliBinaryName(): string {
+  return process.platform === "win32" ? "tearleads.exe" : "tearleads";
+}
+
 function runCargo(cwd: string, args: readonly string[]): void {
   const proc = Bun.spawnSync(["cargo", ...args], {
     cwd,
@@ -131,7 +135,11 @@ function main(): void {
     "-p",
     "tearleads-native",
     "-p",
+    "tearleads-host",
+    "-p",
     "tearleads-cli",
+    "-p",
+    "tearleads-sim",
     "-p",
     "tearleads-fuzz",
   ]);
@@ -165,11 +173,21 @@ function main(): void {
     "-p",
     "tearleads-native",
   ]);
+  runCargo(pkgRoot, [
+    "build",
+    "--locked",
+    "--profile",
+    "release-native",
+    "--no-default-features",
+    "-p",
+    "tearleads-cli",
+  ]);
 
   verifyArtifacts([
     resolve(targetDir, "wasm32-unknown-unknown/release/tearleads_wasm.wasm"),
     resolve(targetDir, "wasm32-wasip1/release/tearleads_engine_wasm.wasm"),
     resolve(targetDir, "release-native", nativeLibraryName()),
+    resolve(targetDir, "release-native", cliBinaryName()),
   ]);
 }
 

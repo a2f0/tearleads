@@ -78,7 +78,7 @@ pub mod host_bridge;
 #[cfg(feature = "billing")]
 mod proto_billing;
 mod proto_blobs;
-/// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.v1.*`).
+/// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
 mod proto_system;
 mod remote_secrets;

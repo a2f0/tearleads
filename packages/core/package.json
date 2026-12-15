@@ -23,7 +23,7 @@
   "scripts": {
     "bench:rust": "cargo run --locked --profile release-native -p tearleads-bench --",
     "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildEngineWasm.sh && bash ./scripts/buildNative.sh",
-    "build:cli-rust": "cargo build --locked --profile release-native -p tearleads-cli",
+    "build:cli-rust": "sh -c 'if [ -n \"${TEARLEADS_CORE_OSS:-}\" ]; then exec cargo build --locked --profile release-native -p tearleads-cli --no-default-features; else exec cargo build --locked --profile release-native -p tearleads-cli; fi'",
     "build:engine-wasm": "bash ./scripts/buildEngineWasm.sh",
     "build:mobile:android": "bash ./scripts/buildMobileNative.sh android",
     "build:mobile:ios": "bash ./scripts/buildMobileNative.sh ios",
