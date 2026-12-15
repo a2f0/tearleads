@@ -22,6 +22,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
 use super::containers::{ContainerLanePageStep, quarantine_authoritative_404};
+use super::containers_apply::frontier_covers_through_version;
 use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, iso_timestamp_is_strictly_newer,
 };
@@ -214,7 +215,10 @@ fn is_discovered_doc_caught_up<S: StoragePort + ?Sized>(
                 && prog
                     .through_update_count
                     .is_some_and(|c| c >= item.update_count)
-                && prog.through_version.as_deref() == Some(record.snapshot_end_version.as_str())
+                && frontier_covers_through_version(
+                    &record.snapshot_end_version,
+                    prog.through_version.as_deref(),
+                )
         }) && list_queued_history_updates(tx, app_kind, &record.local_id)?.is_empty(),
     )
 }

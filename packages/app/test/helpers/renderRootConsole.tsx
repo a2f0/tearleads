@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { Root } from "../../src/mini-apps/root/Root";
 import {
   createIdentityManagerHostConfig,
@@ -17,11 +18,14 @@ import {
   TestWebSocket,
 } from "./identityManagerTestRuntime";
 
-const TEST_HOST_CONFIG = createIdentityManagerHostConfig();
-
 /**
  * Renders the root console for a logged-in session, root or not, under the
  * window toolbar that carries its Back, Refresh, and Audit activity.
+ *
+ * Omits the Rust engine host so tests that spy directly on `tearleads.root` do
+ * not race an asynchronous engine boot switching `useRootAdminClient()` over
+ * to `createEngineRootAdmin` mid-test; the Rust engine adapter is covered in
+ * `engineBillingAndRoot.integration.test.tsx`.
  */
 export async function renderRootWithSession(isRoot: boolean): Promise<{
   readonly restore: () => void;
@@ -30,15 +34,22 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
 }> {
   const originalWebSocket = globalThis.WebSocket;
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const hostConfig = createIdentityManagerHostConfig().withOverrides({
+    createEngineClient: undefined,
+    deleteEngineDatabase: undefined,
+  });
   const tearleadsRef: { current: Tearleads | null } = { current: null };
-  const view = render(
+  const runtimeElement = (children?: ReactNode) => (
     <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
+      hostConfig={hostConfig}
       onTearleadsReady={(sdk) => {
         tearleadsRef.current = sdk;
       }}
-    />,
+    >
+      {children}
+    </IdentityManagerTestRuntime>
   );
+  const view = render(runtimeElement());
   await waitFor(() => {
     expect(tearleadsRef.current).toBeTruthy();
   });
@@ -65,17 +76,12 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
     });
   });
   view.rerender(
-    <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+    runtimeElement(
       <WindowMenuProvider>
         <WindowToolBar />
         <Root />
-      </WindowMenuProvider>
-    </IdentityManagerTestRuntime>,
+      </WindowMenuProvider>,
+    ),
   );
   return {
     tearleads,

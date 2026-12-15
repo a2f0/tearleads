@@ -39,6 +39,12 @@ async function createExplorerNote(page: Page): Promise<Locator> {
   const newDocument = window.getByRole("button", { name: "New Document" });
   await expect(newDocument).toBeEnabled({ timeout: 60_000 });
   await loggedIn;
+  // Wait for post-login sync (root lane, Contacts, Trash, and self-contact
+  // promotion) to settle before opening the sidebar and moving a new note to
+  // Trash; otherwise Move to Trash can race container/identity convergence.
+  await expect(
+    page.getByRole("button", { exact: true, name: "All changes synced" }),
+  ).toBeVisible({ timeout: 60_000 });
   await expect(window.locator(".explorer-sidebar-viewport")).toHaveCount(0);
   await showExplorerSidebar(window);
   await newDocument.click();
@@ -46,6 +52,9 @@ async function createExplorerNote(page: Page): Promise<Locator> {
   const editor = window.getByRole("textbox", { name: "Notes editor" });
   await expect(editor).toBeEditable();
   await editor.fill(NOTE_TEXT);
+  await expect(
+    page.getByRole("button", { exact: true, name: "All changes synced" }),
+  ).toBeVisible({ timeout: 60_000 });
   return window;
 }
 

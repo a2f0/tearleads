@@ -37,6 +37,7 @@ import {
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleDisconnect,
+  waitForLifecycleQuiet,
   waitForLifecycleTreeCrawl,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -156,9 +157,13 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   expect(observerSdk.session.authToken).not.toBe(peerSdk.session.authToken);
   await waitForLifecycleConnection(observerSdk, 1, observerEngine);
   await waitForLifecycleConnection(peerSdk, 1, peerEngine);
+  // Let peer's recovery-key restore and bootstrap writes settle and propagate
+  // to observer before disconnecting observer, matching PaneRefreshRequestVolume.
+  await waitForLifecycleQuiet();
   expect(
     await listLifecyclePendingWritesCount(observerSdk, observerEngine),
   ).toBe(0);
+  expect(await listLifecyclePendingWritesCount(peerSdk, peerEngine)).toBe(0);
   using sweep = observeReconnectSweep(observerSdk, observerEngine);
   await setLifecycleNetworkMode(observer, true);
   await waitForLifecycleDisconnect(observerSdk, observerEngine);
