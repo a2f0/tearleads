@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+} from "@tearleads/client-sdk";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -43,7 +46,7 @@ test("DatabaseProvider outside EngineProvider exposes status='disabled' and fail
 });
 
 test("destroyKey fails closed against disabled DatabaseProvider without deleting saved keys or favorites", async () => {
-  const tearleads = new Tearleads({
+  const tearleads = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
     logger: { log: () => {}, logError: () => {} },
   });

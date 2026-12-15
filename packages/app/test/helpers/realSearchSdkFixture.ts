@@ -1,51 +1,71 @@
 import { spyOn } from "bun:test";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import {
+  createEngineRuntimeShell,
   createMemoryBlobStore,
-  defaultContainerContentsPersistence,
-  defaultDocumentsPersistence,
-  Tearleads,
+  type EngineClient,
+  type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { createTestExecSql } from "@tearleads/test-utils";
 import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
+import * as UseIdentityEngineClient from "../../src/providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
-import { buildRustLoroSnapshotForTest } from "./inMemoryEngineClientFactory";
+import { openWasmEngineClientForTest } from "./engineIntegrationHarness";
 
-async function seedRoadmapNote(execSql: ExecSql) {
-  const checkpoint = await buildRustLoroSnapshotForTest({
-    documentKind: "note",
-    localId: "doc-roadmap",
-    text: "Quarterly Roadmap\nShip hybrid search with SN994411",
-  });
-  await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-    execSql,
-    {
-      accessEpoch: 1,
-      containerId: "folder-root",
-      documentId: null,
-      documentKind: "note",
-      id: "doc-roadmap",
-      snapshotEndVersion: checkpoint.endVersionVector,
-      text: "Quarterly Roadmap",
-      title: "Quarterly Roadmap",
+export async function seedEngineSearchContainer(
+  engineClient: EngineClient,
+  input: {
+    readonly icon?: string | null | undefined;
+    readonly id: string;
+    readonly name: string;
+    readonly parentId: string | null;
+    readonly systemSlot?: string | null | undefined;
+  },
+): Promise<void> {
+  await engineClient.dispatch({
+    method: "upsertContainer",
+    params: {
+      displayName: input.name,
+      effectiveAccessLevel: "admin",
+      ...(input.icon ? { icon: input.icon } : {}),
+      id: input.id,
+      organizationId: "org-1",
+      ...(input.parentId ? { parentId: input.parentId } : {}),
+      ...(input.systemSlot ? { systemSlot: input.systemSlot } : {}),
     },
-    checkpoint,
-    { updatedAt: "2026-01-02T00:00:00.000Z" },
-    async () => undefined,
-  );
+  });
+}
+
+export async function seedEngineSearchDocument(
+  engineClient: EngineClient,
+  input: {
+    readonly containerId: string;
+    readonly documentKind?: StoredDocumentKind | undefined;
+    readonly fields?: Readonly<Record<string, string>> | undefined;
+    readonly id: string;
+    readonly text: string;
+    readonly title?: string | undefined;
+  },
+): Promise<void> {
+  await engineClient.dispatch({
+    method: "saveDocument",
+    params: {
+      containerId: input.containerId,
+      documentKind: input.documentKind ?? "note",
+      ...(input.fields ? { fields: input.fields } : {}),
+      localId: input.id,
+      text: input.text,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+    },
+  });
 }
 
 /**
- * A real Tearleads SDK over an in-memory SQLite database, with one root
- * folder ("folder-root", named Home, in org-1) and optionally a note in it
- * ("doc-roadmap", titled Quarterly Roadmap, whose text holds SN994411). The
- * app's SDK, runtime, database, and bootstrap hooks are spied onto it, with
- * no user system containers unless given; the caller restores `spies` and
- * disposes `sdk` and `database`.
+ * A real Rust WASM `EngineClient` + `EngineRuntimeShell` over an in-memory
+ * SQLite database, with one root folder ("folder-root", named Home, in org-1)
+ * and optionally a note in it ("doc-roadmap", titled Quarterly Roadmap, whose
+ * text holds SN994411).
  */
 export async function createRealSearchSdkFixture(
   dbName: string,
@@ -56,40 +76,27 @@ export async function createRealSearchSdkFixture(
       | undefined;
   },
 ) {
-  const database = await createTestExecSql(dbName);
-  const execSql = database.execSql as ExecSql;
-  const sdk = new Tearleads({
+  const engineClient = await openWasmEngineClientForTest();
+  const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
-    database: { execSql, id: dbName },
-    documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   });
-  await defaultContainerContentsPersistence.ensureSchema(execSql);
-  await defaultDocumentsPersistence.ensureSchema(execSql);
-  await defaultContainerContentsPersistence.saveContainer(
-    execSql,
-    {
-      effectiveAccessLevel: "admin",
-      icon: null,
-      id: "folder-root",
-      metadataDocumentId: null,
-      name: "Home",
-      organizationId: "org-1",
-      parentId: null,
-      systemSlot: null,
-    },
-    null,
-    { localUpdatedAt: "2026-01-01T00:00:00.000Z" },
-  );
+  await seedEngineSearchContainer(engineClient, {
+    id: "folder-root",
+    name: "Home",
+    parentId: null,
+  });
   if (options?.includeRoadmapDoc) {
-    await seedRoadmapNote(execSql);
+    await seedEngineSearchDocument(engineClient, {
+      containerId: "folder-root",
+      id: "doc-roadmap",
+      text: "Quarterly Roadmap\nShip hybrid search with SN994411",
+      title: "Quarterly Roadmap",
+    });
   }
   sdk.session.setContext({
     containerId: "folder-root",
     organizationId: "org-1",
   });
-  sdk.deviceFirst
-    .open()
-    .view.updateRuntime(sdk.containerContents.workflowRuntime());
 
   const loggedErrors: Array<{ error: unknown; message: string }> = [];
   const runtimeInput = sdk.runtime.input();
@@ -125,7 +132,20 @@ export async function createRealSearchSdkFixture(
         typeof TearleadsProvider.useTearleadsRuntime
       >,
     ),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
   ];
 
-  return { database, execSql, loggedErrors, sdk, spies };
+  return {
+    database: {
+      close: () => {
+        void engineClient.close();
+      },
+    },
+    engineClient,
+    loggedErrors,
+    sdk,
+    spies,
+  };
 }

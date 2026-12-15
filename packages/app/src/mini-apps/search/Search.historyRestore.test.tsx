@@ -357,7 +357,7 @@ describe("Search routed Back/Forward restoration", () => {
 
   test("shows restored rows immediately on Back and refreshes from SQLite for edits made while away", async () => {
     const history = installBrowserHistoryHarness("/app/search");
-    const { database, execSql, sdk } = await createSearchShellFixture(
+    const { database, engineClient, sdk } = await createSearchShellFixture(
       "search-restore-refresh",
       activeSpies,
     );
@@ -389,13 +389,12 @@ describe("Search routed Back/Forward restoration", () => {
       });
 
       // Simulate adding another matching note while away in Explorer.
-      await seedSearchNote(execSql, {
+      await seedSearchNote(engineClient, {
         containerId: "folder-root",
         id: "doc-roadmap-v2",
         text: "Updated Roadmap\nSecond roadmap note",
         title: "Updated Roadmap",
       });
-      await sdk.containerContents.ensureDocumentSearchIndex();
 
       clickHistoryButton(mounted, "Back");
       // Frame 0 already renders the restored result without flashing the empty prompt.

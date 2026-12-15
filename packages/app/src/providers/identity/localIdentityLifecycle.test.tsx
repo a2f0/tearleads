@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
@@ -36,7 +40,7 @@ function createMemoryStorage(): LocalIdentityStorage {
 }
 
 function createTestTearleads(): Tearleads {
-  return new Tearleads({ blobStore: createMemoryBlobStore() });
+  return createEngineRuntimeShell({ blobStore: createMemoryBlobStore() });
 }
 
 test("identity generation stays in flight until registry persistence finishes", async () => {

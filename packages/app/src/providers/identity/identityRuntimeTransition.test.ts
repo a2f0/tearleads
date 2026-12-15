@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { Tearleads } from "@tearleads/client-sdk";
+import { createEngineRuntimeShell } from "@tearleads/client-sdk";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 
 test("identity transition clears the full session and prior server events", () => {
-  const tearleads = new Tearleads();
+  const tearleads = createEngineRuntimeShell();
   tearleads.session.setContext({
     authToken: "token-a",
     containerId: "container-a",

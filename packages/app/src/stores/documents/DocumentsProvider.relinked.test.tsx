@@ -1,8 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
+  createEngineRuntimeShell,
   createMemoryBlobStore,
   type DocumentStore,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useContext, useEffect } from "react";
@@ -16,8 +16,33 @@ import {
 
 afterEach(cleanup);
 
+function createEditableStoreWithSupersede(
+  base: DocumentStore,
+): DocumentStore & { supersede: () => void } {
+  const listeners = new Set<() => void>();
+  let snapshot = { ...base.getSnapshot(), canWrite: true };
+  return {
+    ...base,
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    supersede: () => {
+      snapshot = { ...snapshot, canWrite: false, relinkedElsewhere: true };
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
+  };
+}
+
 test("a view another pane relinked goes read-only and reopens on request", async () => {
-  const client = new Tearleads({ blobStore: createMemoryBlobStore() });
+  const client = createEngineRuntimeShell({
+    blobStore: createMemoryBlobStore(),
+  });
   client.network.setOnline(false);
   const sdk = spyOn(SdkProvider, "useTearleads").mockReturnValue(client);
   const input = client.runtime.input();
@@ -26,6 +51,19 @@ test("a view another pane relinked goes read-only and reopens on request", async
     auth: { ...input.auth, authToken: null },
     infra: { ...input.infra, dbId: null },
   });
+  const initialStore = createEditableStoreWithSupersede(
+    client.documents.open({
+      documentId: "remote-note",
+      localId: "relinked-note",
+    }),
+  );
+  const replacement = createEditableStoreWithSupersede(
+    client.documents.open({
+      documentId: "replacement-remote-note",
+      localId: "replacement-note",
+    }),
+  );
+  const openSpy = spyOn(client.documents, "open").mockReturnValue(initialStore);
   const stores: DocumentStore[] = [];
   let mounts = 0;
   function Editor() {
@@ -45,9 +83,8 @@ test("a view another pane relinked goes read-only and reopens on request", async
     );
     expect(view.queryByRole("status")).toBeNull();
     expect(view.getByText("editable")).toBeTruthy();
-    const store = stores[0] as DocumentStore & { supersede: () => void };
     await act(async () => {
-      store.supersede();
+      initialStore.supersede();
     });
     expect(view.getByRole("status").textContent).toContain(
       DOCUMENT_RELINKED_LABELS.message,
@@ -56,30 +93,22 @@ test("a view another pane relinked goes read-only and reopens on request", async
     expect(mounts).toBe(1);
 
     // The relinked record's store now answers for this document.
-    const replacement = client.documents.open({
-      documentId: "replacement-remote-note",
-      localId: "replacement-note",
+    expect(replacement).not.toBe(initialStore);
+    openSpy.mockReturnValue(replacement);
+    await act(async () => {
+      fireEvent.click(
+        view.getByRole("button", { name: DOCUMENT_RELINKED_LABELS.reopen }),
+      );
     });
-    expect(replacement).not.toBe(store);
-    const resolve = spyOn(client.documents, "open").mockReturnValue(
-      replacement,
-    );
-    try {
-      await act(async () => {
-        fireEvent.click(
-          view.getByRole("button", { name: DOCUMENT_RELINKED_LABELS.reopen }),
-        );
-      });
-    } finally {
-      resolve.mockRestore();
-    }
     // Reopening remounts the view on the store resolved again.
     expect(mounts).toBe(2);
     expect(stores.at(-1)).toBe(replacement);
     expect(view.queryByRole("status")).toBeNull();
     expect(view.getByText("editable")).toBeTruthy();
   } finally {
+    openSpy.mockRestore();
     runtime.mockRestore();
     sdk.mockRestore();
+    client.dispose();
   }
 });

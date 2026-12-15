@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
   LEGAL_TERMS_VERSION,
-  registerIdentity as registerClientIdentity,
 } from "@tearleads/client-sdk";
-import type { ExecSql, ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import {
   authChallengeSigningBytes,
   type EncapsulationKeyPair,
@@ -14,15 +14,15 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestExecSql } from "@tearleads/test-utils";
-import { isRegistrationResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
+import { openWasmEngineClientForTest } from "../../test/helpers/engineIntegrationHarness";
 import {
   getProxiedApiNetworkActivitySnapshot,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
+import { registerViaEngine } from "../providers/engine/engineAuthActions";
 
 const apiBaseUrl = "http://localhost:3001";
 
@@ -32,16 +32,6 @@ afterEach(async () => {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function createDbClient(execSql: ExecSql): ExecSqlClientLike {
-  return {
-    async exec({ bind, rowMode, sql }) {
-      return {
-        rows: await execSql(sql, bind, rowMode ? { rowMode } : undefined),
-      };
-    },
-  };
 }
 
 async function waitForActiveProxiedApiRequest(): Promise<void> {
@@ -62,75 +52,33 @@ async function registerIdentity(
   signingKeyPair: SigningKeyPair,
   encapsulationKeyPair: EncapsulationKeyPair,
 ): Promise<{ userId: string }> {
-  const { close, execSql } = await createTestExecSql("app-msw-registration");
+  const client = await openWasmEngineClientForTest({
+    syncNetwork: { fetchImpl: globalThis.fetch },
+  });
+  const tearleads = createEngineRuntimeShell({
+    apiBaseUrl,
+    blobStore: createMemoryBlobStore(),
+    identityProvisioning: "manual",
+  });
   try {
-    const registration = await registerClientIdentity({
-      acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-      apiClient: {
-        async registerUser(
-          userId,
-          organizationId,
-          rootContainerId,
-          signingPublicKey,
-          encapsulationPublicKey,
-          initialAdminGroup,
-          initialMemberGroup,
-          initialOrganizationPolicy,
-          initialRootContainer,
-          initialRootMetadataDocument,
-          initialRosterProfileContainer,
-          initialRosterProfileDocument,
-          initialOrganizationMetadataContainer,
-          initialOrganizationProfileDocument,
-          initialSystemContainers,
-          acceptedLegalTermsVersion,
-          initialUserDeviceState,
-        ) {
-          const response = await fetch(`${apiBaseUrl}/auth/register`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              acceptedLegalTermsVersion,
-              userId,
-              organizationId,
-              rootContainerId,
-              signingPublicKey: bytesToBase64(signingPublicKey),
-              encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
-              initialUserDeviceState,
-              initialAdminGroup,
-              initialMemberGroup,
-              initialOrganizationPolicy,
-              initialRootContainer,
-              initialRootMetadataDocument,
-              initialRosterProfileContainer,
-              initialRosterProfileDocument,
-              initialOrganizationMetadataContainer,
-              initialOrganizationProfileDocument,
-              initialSystemContainers,
-            }),
-          });
-          if (!response.ok) {
-            return null;
-          }
-
-          const body: unknown = await response.json();
-          return isRegistrationResponse(body) ? body : null;
-        },
-      },
-      containerId: crypto.randomUUID(),
-      dbClient: createDbClient(execSql),
+    await tearleads.identity.setKeyPairs({
       encapsulationKeyPair,
-      identityTrustDomain: apiBaseUrl,
-      pinLocalUserIdentity: async () => undefined,
       signingKeyPair,
     });
-    invariant(registration, "Expected registration response.");
-
-    return {
-      userId: registration.userId,
-    };
+    const outcome = await registerViaEngine(client, tearleads, apiBaseUrl, {
+      acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
+      deviceDescriptor: { os: "test", platform: "desktop" },
+    });
+    invariant(
+      outcome !== null && "challenge" in outcome,
+      "Expected registration challenge.",
+    );
+    const userId = tearleads.session.userId;
+    invariant(userId, "Expected registered userId.");
+    return { userId };
   } finally {
-    close();
+    await client.close();
+    tearleads.dispose();
   }
 }
 

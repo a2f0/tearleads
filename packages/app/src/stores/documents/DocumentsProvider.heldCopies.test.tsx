@@ -1,5 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+} from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import * as SdkProvider from "../../providers/sdk/TearleadsProvider";
 import { DocumentsProvider } from "./DocumentsProvider";
@@ -7,7 +10,9 @@ import { DocumentsProvider } from "./DocumentsProvider";
 afterEach(cleanup);
 
 test("opening a document checks its held attachment files", () => {
-  const client = new Tearleads({ blobStore: createMemoryBlobStore() });
+  const client = createEngineRuntimeShell({
+    blobStore: createMemoryBlobStore(),
+  });
   client.network.setOnline(false);
   const sdk = spyOn(SdkProvider, "useTearleads").mockReturnValue(client);
   const input = client.runtime.input();

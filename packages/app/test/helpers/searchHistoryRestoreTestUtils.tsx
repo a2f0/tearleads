@@ -1,13 +1,9 @@
 import { spyOn } from "bun:test";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
+  createEngineRuntimeShell,
   createMemoryBlobStore,
-  defaultContainerContentsPersistence,
-  defaultDocumentsPersistence,
-  Tearleads,
+  type EngineClient,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { createTestExecSql } from "@tearleads/test-utils";
 import {
   RoutedPane,
   useMiniAppRouteSegments,
@@ -25,12 +21,17 @@ import {
   useMiniAppBusActions,
 } from "../../src/mini-apps/shared/bus/bus";
 import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
+import * as UseIdentityEngineClient from "../../src/providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
 import { AppNavigationTestProvider } from "./appNavigationTestProvider";
-import { buildRustLoroSnapshotForTest } from "./inMemoryEngineClientFactory";
+import { openWasmEngineClientForTest } from "./engineIntegrationHarness";
 import { createMiniApps, EmptyMiniApp } from "./miniAppBusFixtures";
+import {
+  seedEngineSearchContainer,
+  seedEngineSearchDocument,
+} from "./realSearchSdkFixture";
 
 interface HistoryRecord {
   readonly path: string;
@@ -106,7 +107,7 @@ export function installBrowserHistoryHarness(initialPath: string) {
 }
 
 export async function seedSearchNote(
-  execSql: ExecSql,
+  engineClient: EngineClient,
   input: {
     readonly containerId: string;
     readonly id: string;
@@ -114,72 +115,39 @@ export async function seedSearchNote(
     readonly title: string;
   },
 ) {
-  const checkpoint = await buildRustLoroSnapshotForTest({
+  await seedEngineSearchDocument(engineClient, {
+    containerId: input.containerId,
     documentKind: "note",
-    localId: input.id,
+    id: input.id,
     text: input.text,
+    title: input.title,
   });
-  await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-    execSql,
-    {
-      accessEpoch: 1,
-      containerId: input.containerId,
-      documentId: null,
-      documentKind: "note",
-      id: input.id,
-      snapshotEndVersion: checkpoint.endVersionVector,
-      text: input.title,
-      title: input.title,
-    },
-    checkpoint,
-    { updatedAt: "2026-01-02T00:00:00.000Z" },
-    async () => undefined,
-  );
 }
 
 export async function createSearchShellFixture(
   dbName: string,
   activeSpies: Array<{ mockRestore: () => void }>,
 ) {
-  const database = await createTestExecSql(dbName);
-  const execSql = database.execSql as ExecSql;
+  const engineClient = await openWasmEngineClientForTest();
   // An explicit origin, so background sync reaches the MSW handlers whatever
   // URL an earlier file in the same test process left the window at.
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     apiBaseUrl: "http://localhost:3001",
     blobStoreFactory: () => createMemoryBlobStore(),
-    database: { execSql, id: dbName },
-    documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   });
-  await defaultContainerContentsPersistence.ensureSchema(execSql);
-  await defaultDocumentsPersistence.ensureSchema(execSql);
   for (const folder of [
     { id: "folder-root", name: "Home", parentId: null },
     { id: "folder-work", name: "Work", parentId: "folder-root" },
   ]) {
-    await defaultContainerContentsPersistence.saveContainer(
-      execSql,
-      {
-        effectiveAccessLevel: "admin",
-        icon: null,
-        id: folder.id,
-        metadataDocumentId: null,
-        name: folder.name,
-        organizationId: "org-1",
-        parentId: folder.parentId,
-        systemSlot: null,
-      },
-      null,
-      { localUpdatedAt: "2026-01-01T00:00:00.000Z" },
-    );
+    await seedEngineSearchContainer(engineClient, folder);
   }
-  await seedSearchNote(execSql, {
+  await seedSearchNote(engineClient, {
     containerId: "folder-root",
     id: "doc-roadmap",
     text: "Quarterly Roadmap\nShip hybrid search SN994411",
     title: "Quarterly Roadmap",
   });
-  await seedSearchNote(execSql, {
+  await seedSearchNote(engineClient, {
     containerId: "folder-work",
     id: "doc-budget",
     text: "Work Budget\nReview Q4 budget plan",
@@ -192,9 +160,6 @@ export async function createSearchShellFixture(
     organizationId: "org-1",
     userId: "user-1",
   });
-  sdk.deviceFirst
-    .open()
-    .view.updateRuntime(sdk.containerContents.workflowRuntime());
 
   const runtimeInput = sdk.runtime.input();
   const buildSnapshot = (domainScope: typeof runtimeInput.state.domainScope) =>
@@ -230,11 +195,18 @@ export async function createSearchShellFixture(
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
       () => runtimeSnapshot,
     ),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
   );
 
   return {
-    database,
-    execSql,
+    database: {
+      close: () => {
+        void engineClient.close();
+      },
+    },
+    engineClient,
     rotateDomainScope: () => {
       sdk.session.setContext({
         authToken: null,

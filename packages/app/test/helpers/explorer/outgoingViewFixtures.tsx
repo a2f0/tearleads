@@ -1,7 +1,4 @@
-import {
-  createDomainScope,
-  getDomainSyncCoordinatorSnapshot,
-} from "@tearleads/client-sdk";
+import type { DomainSyncSnapshot } from "@tearleads/client-sdk";
 import { type RenderResult, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { ExplorerOutgoingView } from "../../../src/mini-apps/explorer/detail/transfers/ExplorerOutgoingPanel";
@@ -9,7 +6,12 @@ import { ARCHIVE_NODE, uploadManager } from "./syncPanelFixtures";
 
 export type OutgoingViewProps = ComponentProps<typeof ExplorerOutgoingView>;
 
-const EMPTY_SNAPSHOT = getDomainSyncCoordinatorSnapshot(createDomainScope());
+const EMPTY_SNAPSHOT: DomainSyncSnapshot = {
+  hasPendingWork: false,
+  lanes: [],
+  pumpActive: false,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
 
 /** The Outgoing tab's view, from what its panel would have read. */
 export function renderOutgoingView(

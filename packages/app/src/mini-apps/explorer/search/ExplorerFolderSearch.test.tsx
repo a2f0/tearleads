@@ -7,10 +7,8 @@ import {
 } from "@tearleads/app-domain/stores/systemContainers";
 import {
   type ContainerNode,
-  defaultContainerContentsPersistence,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
@@ -22,7 +20,10 @@ import {
   renderContainerDetail,
   settlePendingItemWindow,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
-import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
+import {
+  createRealSearchSdkFixture,
+  seedEngineSearchContainer,
+} from "../../../../test/helpers/realSearchSdkFixture";
 import { SEARCH_RESULT_LABELS } from "../../shared/search/searchResultLabels";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
@@ -351,16 +352,16 @@ test("the folder search sees the system containers Explorer lists, built-in ones
     { userSystemContainers, visibleSystemSlots },
   );
   const searchedSlots: Array<ReadonlyArray<string>> = [];
-  const searchDocuments = fixture.sdk.containerContents.searchDocuments.bind(
-    fixture.sdk.containerContents,
+  const originalDispatch = fixture.engineClient.dispatch.bind(
+    fixture.engineClient,
   );
   activeSpies.push(
-    spyOn(fixture.sdk.containerContents, "searchDocuments").mockImplementation(
-      (input) => {
-        searchedSlots.push(input.visibleSystemSlots ?? []);
-        return searchDocuments(input);
-      },
-    ),
+    spyOn(fixture.engineClient, "dispatch").mockImplementation((command) => {
+      if (command.method === "searchDocumentsDetailed") {
+        searchedSlots.push(command.options.visibleSystemSlots ?? []);
+      }
+      return originalDispatch(command);
+    }),
   );
   try {
     fireEvent.change(input, { target: { value: "Roadmap" } });
@@ -379,10 +380,16 @@ test("a failed folder search shows its error instead of searching forever", asyn
   const { dispose, fixture, input, view } = await renderHomeFolder(
     "explorer-folder-search-failure",
   );
+  const originalDispatch = fixture.engineClient.dispatch.bind(
+    fixture.engineClient,
+  );
   activeSpies.push(
-    spyOn(fixture.sdk.containerContents, "searchDocuments").mockRejectedValue(
-      new Error("search index exploded"),
-    ),
+    spyOn(fixture.engineClient, "dispatch").mockImplementation((command) => {
+      if (command.method === "searchDocumentsDetailed") {
+        return Promise.reject(new Error("search index exploded"));
+      }
+      return originalDispatch(command);
+    }),
   );
   try {
     fireEvent.change(input, { target: { value: "Roadmap" } });
@@ -438,22 +445,11 @@ test("folder search matches child folders, excludes the scoped folder itself, an
   const { autoFocusedFolders, dispose, fixture, input, openedFolders, view } =
     await renderHomeFolder("explorer-folder-search-containers");
   try {
-    const execSql = fixture.database.execSql as ExecSql;
-    await defaultContainerContentsPersistence.saveContainer(
-      execSql,
-      {
-        effectiveAccessLevel: "admin",
-        icon: null,
-        id: "folder-home-sub",
-        metadataDocumentId: null,
-        name: "Home Subfolder",
-        organizationId: "org-1",
-        parentId: "folder-root",
-        systemSlot: null,
-      },
-      null,
-      { localUpdatedAt: "2026-01-03T00:00:00.000Z" },
-    );
+    await seedEngineSearchContainer(fixture.engineClient, {
+      id: "folder-home-sub",
+      name: "Home Subfolder",
+      parentId: "folder-root",
+    });
 
     fireEvent.change(input, { target: { value: "Home" } });
     const subfolderMatch = await waitFor(() => {

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import {
+  createEngineRuntimeShell,
   type OrganizationDirectory,
   type OrganizationDirectoryUser,
   type OrganizationUserDetail,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
@@ -30,7 +30,7 @@ const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
 
 let closeSdkHost = () => {};
 beforeEach(() => {
-  const sdk = new Tearleads();
+  const sdk = createEngineRuntimeShell();
   sdk.network.setOnline(false);
   const restoreRuntime = installProfileEditorRuntime(sdk);
   closeSdkHost = () => {
