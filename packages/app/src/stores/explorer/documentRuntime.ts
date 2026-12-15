@@ -3,13 +3,13 @@ import {
   isDatabaseUnavailableError,
   isProjectionVerificationCancelledError,
 } from "@tearleads/client-sdk";
+import { createEngineDocumentLinks } from "@tearleads/client-sdk/engine-workflows";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { createEngineDocumentLinks } from "./engineDocumentLinks";
 
 // Teardown rather than a failed action: the runtime is released under
 // in-flight callers on every identity switch, logout, and Explorer retry, and

@@ -4,6 +4,11 @@ import {
   type EngineClient,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import {
+  bootstrapEngineLocalRootContainer,
+  readEngineBoundUserId,
+  recordEngineIdentityAccountBinding,
+} from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   createRustEngineHostConfigForTest,
@@ -25,11 +30,6 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import {
-  bootstrapEngineLocalRootContainer,
-  readEngineBoundUserId,
-  recordEngineIdentityAccountBinding,
-} from "./engineAuthSessionHelpers";
 import { getOrCreateEngineDocumentIndexes } from "./engineDocumentIndexes";
 
 const restorers: Array<() => void> = [];

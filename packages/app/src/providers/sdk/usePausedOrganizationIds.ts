@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
 import {
   listEngineOrgSyncPauses,
   subscribeEngineOrgSyncPauses,
-} from "../engine/engineOrgQueries";
+} from "@tearleads/client-sdk/engine-workflows";
+import { useEffect, useRef, useState } from "react";
 import { useOptionalEngineSlice } from "../engine/useEngineSlice";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads, useTearleadsRuntime } from "./TearleadsProvider";

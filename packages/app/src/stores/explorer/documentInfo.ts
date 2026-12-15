@@ -9,9 +9,11 @@ import type {
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoLocalDetails = DocumentInfo["local"];
 
+import {
+  loadEngineDocumentSummary,
+  parseSyncRefusalCode,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
-import { parseSyncRefusalCode } from "../../providers/engine/engineDocumentQueryMappers";
 import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {

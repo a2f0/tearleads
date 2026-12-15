@@ -3,6 +3,7 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   type SessionRecoverOrganizationResult,
 } from "@tearleads/client-sdk";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -17,8 +18,6 @@ import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
-import * as EnginePurgedOrgRecovery from "../../../providers/engine/enginePurgedOrgRecovery";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
@@ -83,17 +82,16 @@ function stubReplacementEngineBilling(
     spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
       mockEngine.client,
     ),
-    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+    spyOn(engineWorkflows, "loadEngineBilling").mockImplementation(
       (_client, organizationId) => loadBillingForOrganization(organizationId),
     ),
-    spyOn(EngineOrgBilling, "loadEngineBillingHistory").mockResolvedValue(null),
-    spyOn(EngineOrgBilling, "loadEngineBillingManagementUrl").mockResolvedValue(
+    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
+    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue(
       null,
     ),
-    spyOn(
-      EngineOrgBilling,
-      "loadEngineStripeCheckoutOptions",
-    ).mockResolvedValue({ options: [] }),
+    spyOn(engineWorkflows, "loadEngineStripeCheckoutOptions").mockResolvedValue(
+      { options: [] },
+    ),
   );
 }
 
@@ -154,9 +152,7 @@ test("bills the durable replacement and resumes purge recovery after payment", a
     reset: { clearedOrganizationId: SOURCE_ORGANIZATION_ID } as never,
   };
   const recoverPurgedOrganization = mock(
-    async (
-      _input: EnginePurgedOrgRecovery.RecoverEnginePurgedOrganizationInput,
-    ) => {
+    async (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) => {
       if (replacementStatus === "local") {
         throw new PurgedOrganizationRecoveryBillingRequiredError(
           REPLACEMENT_ORGANIZATION_ID,
@@ -178,7 +174,7 @@ test("bills the durable replacement and resumes purge recovery after payment", a
   });
   spies.push(
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
@@ -267,7 +263,7 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
   );
   spies.push(
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(recoverPurgedOrganization),
     spyOn(BillingProvider, "useOrganizationBilling").mockImplementation(() =>
@@ -349,7 +345,7 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
 test("reopens the same durable replacement after the panel remounts", async () => {
   stubSourceBilling();
   const recoverPurgedOrganization = mock(
-    (_input: EnginePurgedOrgRecovery.RecoverEnginePurgedOrganizationInput) =>
+    (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) =>
       Promise.reject(
         new PurgedOrganizationRecoveryBillingRequiredError(
           REPLACEMENT_ORGANIZATION_ID,
@@ -364,7 +360,7 @@ test("reopens the same durable replacement after the panel remounts", async () =
   stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
@@ -418,7 +414,7 @@ test("an identity change cannot publish the previous identity's replacement", as
   stubSourceBilling();
   const rejectAttempts: Array<(error: Error) => void> = [];
   const recoverPurgedOrganization = mock(
-    (_input: EnginePurgedOrgRecovery.RecoverEnginePurgedOrganizationInput) =>
+    (_input: engineWorkflows.RecoverEnginePurgedOrganizationInput) =>
       new Promise<SessionRecoverOrganizationResult | null>((_resolve, reject) =>
         rejectAttempts.push(reject),
       ),
@@ -429,7 +425,7 @@ test("an identity change cannot publish the previous identity's replacement", as
   stubReplacementEngineBilling(loadBillingForOrganization);
   spies.push(
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({

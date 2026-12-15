@@ -2,9 +2,9 @@ import type {
   ContainerDocumentQueries,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import { discardEngineDocumentLocalState } from "@tearleads/client-sdk/engine-workflows";
 import { useCurrentWindow } from "@tearleads/windowing";
 import { useCallback } from "react";
-import { discardEngineDocumentLocalState } from "../../../../providers/engine/engineDocumentQueries";
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
 

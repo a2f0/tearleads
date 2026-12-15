@@ -10,9 +10,8 @@ import {
   TestWebSocket,
 } from "../../test/helpers/identityManagerTestRuntime";
 import "../../test/helpers/msw/server";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
-import * as engineAuthSessionHelpers from "../providers/engine/engineAuthSessionHelpers";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import {
   AutoProvisioningStatusContext,
@@ -88,14 +87,11 @@ test("without an agreement, a key this device already binds signs back in, and a
     const { view } = await renderRegistration();
     // A key made here has no account, so Register asks first.
     expect(view.result.current.registration.legalTermsRequired).toBe(true);
-    const register = spyOn(engineAuthActions, "registerViaEngine");
-    const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
+    const register = spyOn(engineWorkflows, "registerViaEngine");
+    const login = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
       async () => true,
     );
-    const boundUserId = spyOn(
-      engineAuthSessionHelpers,
-      "readEngineBoundUserId",
-    );
+    const boundUserId = spyOn(engineWorkflows, "readEngineBoundUserId");
     try {
       // Nothing registers or signs in for a key no account holds.
       await act(async () => {
@@ -137,10 +133,10 @@ test("Register asks a recovered identity for the agreement, then registers with 
     expect(view.result.current.registration.legalTermsRequired).toBe(true);
     // The account it already has answers the registration as a duplicate.
     const register = spyOn(
-      engineAuthActions,
+      engineWorkflows,
       "registerViaEngine",
     ).mockResolvedValue(null);
-    const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
+    const login = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
       async () => true,
     );
     try {

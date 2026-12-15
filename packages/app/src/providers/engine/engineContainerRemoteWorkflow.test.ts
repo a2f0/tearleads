@@ -4,9 +4,9 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
+import { runEngineRefreshRootLane } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
-import { runEngineRefreshRootLane } from "./engineContainerRemoteWorkflow";
 
 describe("runEngineRefreshRootLane", () => {
   test("ignores a stale pre-dispatch rootRefreshInProgress=false status buffered before syncRefreshRootLane resolves", async () => {

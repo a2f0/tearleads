@@ -3,10 +3,12 @@ import {
   createContainerDocumentObjectSyncState,
   type EngineSliceView,
 } from "@tearleads/client-sdk";
+import {
+  mapEngineDocumentSummary,
+  parseEngineAccessLevel,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
 import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { mapEngineDocumentSummary } from "../../../providers/engine/engineDocumentQueries";
-import { parseEngineAccessLevel } from "../../../providers/engine/engineDocumentQueryMappers";
 import {
   documentSummaryToFavoriteRow,
   type FavoriteDocumentRow,

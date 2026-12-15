@@ -362,6 +362,7 @@ export const securityIncidentSurface = [
 ];
 
 export const rustEngineClientSurface = [`${sdk}/engine/index.ts`];
+export const rustEngineWorkflowsSurface = [`${sdk}/engine-workflows/index.ts`];
 
 export const runtimeRootSurface = [
   `${sdk}/client/index.ts`,

@@ -4,6 +4,7 @@ import {
   createMemoryBlobStore,
   LEGAL_TERMS_VERSION,
 } from "@tearleads/client-sdk";
+import { registerViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import {
   authChallengeSigningBytes,
   type EncapsulationKeyPair,
@@ -22,7 +23,6 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
-import { registerViaEngine } from "../providers/engine/engineAuthActions";
 
 const apiBaseUrl = "http://localhost:3001";
 

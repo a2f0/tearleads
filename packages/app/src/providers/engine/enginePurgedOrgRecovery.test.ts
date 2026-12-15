@@ -3,13 +3,10 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
+import { recoverEnginePurgedOrganization } from "@tearleads/client-sdk/engine-workflows";
 import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../test/helpers/organizationBillingTestFixtures";
-import * as EngineAuthSessionHelpers from "./engineAuthSessionHelpers";
-import * as EngineOrgBilling from "./engineOrgBilling";
-import * as EngineOrgProvision from "./engineOrgProvision";
-import { recoverEnginePurgedOrganization } from "./enginePurgedOrgRecovery";
-import * as EngineRemoteWorkflow from "./engineRemoteWorkflow";
 
 const spies: Array<{ mockRestore: () => void }> = [];
 
@@ -70,16 +67,16 @@ function billingFor(
 function stubRecoveryDeps(replacementStatus: "active" | "local") {
   spies.push(
     spyOn(
-      EngineAuthSessionHelpers,
+      engineWorkflows,
       "ensureAuthenticatedEngineSyncSession",
     ).mockResolvedValue(undefined),
-    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+    spyOn(engineWorkflows, "loadEngineBilling").mockImplementation(
       async (_client, organizationId) =>
         organizationId === "purged-org"
           ? billingFor("purged-org", "purged")
           : billingFor(organizationId, replacementStatus),
     ),
-    spyOn(EngineOrgProvision, "createOrganizationViaEngine").mockResolvedValue({
+    spyOn(engineWorkflows, "createOrganizationViaEngine").mockResolvedValue({
       containerId: "rep-root",
       organizationId: "rep-org",
     }),
@@ -127,14 +124,14 @@ test("fails closed when user has no active enrolled device", async () => {
         ? { enrollment: null, kind: "deviceEnrollment" }
         : undefined,
   });
-  const provisionSpy = spyOn(EngineOrgProvision, "createOrganizationViaEngine");
+  const provisionSpy = spyOn(engineWorkflows, "createOrganizationViaEngine");
   spies.push(
     provisionSpy,
     spyOn(
-      EngineAuthSessionHelpers,
+      engineWorkflows,
       "ensureAuthenticatedEngineSyncSession",
     ).mockResolvedValue(undefined),
-    spyOn(EngineOrgBilling, "loadEngineBilling").mockResolvedValue(
+    spyOn(engineWorkflows, "loadEngineBilling").mockResolvedValue(
       billingFor("purged-org", "purged"),
     ),
   );
@@ -154,7 +151,7 @@ test("runs clearRemoteSyncState, finalizes replacement, and switches session con
   const mockEngine = createEnrolledEngine();
   const setContext = mock(() => undefined);
   const finalizeSpy = spyOn(
-    EngineRemoteWorkflow,
+    engineWorkflows,
     "runEngineRemoteOrgWorkflow",
   ).mockResolvedValue({
     organizationId: "rep-org",
@@ -197,7 +194,7 @@ test("surfaces finalize failure without switching context and succeeds on retry"
   const setContext = mock(() => undefined);
   let finalizeAttempt = 0;
   const finalizeSpy = spyOn(
-    EngineRemoteWorkflow,
+    engineWorkflows,
     "runEngineRemoteOrgWorkflow",
   ).mockImplementation(async () => {
     finalizeAttempt += 1;
@@ -244,7 +241,7 @@ test("still finalizes replacement on server when active org changes after local 
     session.organizationId = "other-org";
   });
   const finalizeSpy = spyOn(
-    EngineRemoteWorkflow,
+    engineWorkflows,
     "runEngineRemoteOrgWorkflow",
   ).mockResolvedValue({
     organizationId: "rep-org",

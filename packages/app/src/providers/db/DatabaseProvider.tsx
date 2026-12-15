@@ -1,6 +1,6 @@
 import { type PropsWithChildren, useContext } from "react";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
-import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
+import { resolveReadyEngineClientForIdentity } from "../engine/resolveReadyEngineClientForIdentity";
 import { DatabaseContext, type DatabaseContextValue } from "./databaseContext";
 
 export type { DatabaseContextValue };

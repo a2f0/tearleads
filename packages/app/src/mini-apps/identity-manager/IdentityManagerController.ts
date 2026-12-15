@@ -1,4 +1,5 @@
 import type { EngineClient, UserSession } from "@tearleads/client-sdk";
+import { revokeEngineSession } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
@@ -21,7 +22,6 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import { revokeEngineSession } from "../../providers/engine/engineAuthActions";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {

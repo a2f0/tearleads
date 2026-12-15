@@ -3,10 +3,10 @@ import type {
   BlobInfoList,
   BlobStore,
 } from "@tearleads/client-sdk";
+import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useCallback } from "react";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
-import { listEngineLocalOrganizations } from "../../providers/engine/engineOrgQueries";
 import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {

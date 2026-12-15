@@ -4,6 +4,21 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import {
+  approveEngineDevicePairing,
+  finishEngineDevicePairing,
+  inspectEngineDevicePairing,
+  listEngineDevices,
+  loginViaEngine,
+  logoutRemoteViaEngine,
+  readRecordField,
+  recoverEngineWithSeedPhrase,
+  registerViaEngine,
+  removeEngineDevice,
+  renameEngineDevice,
+  runEngineRemoteAuthWorkflow,
+  updateEngineDeviceDescriptor,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
@@ -15,27 +30,6 @@ import {
   makeDeviceEnrollmentFixture,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
-import {
-  loginViaEngine,
-  logoutRemoteViaEngine,
-  registerViaEngine,
-} from "./engineAuthActions";
-import {
-  listEngineDevices,
-  removeEngineDevice,
-  renameEngineDevice,
-  updateEngineDeviceDescriptor,
-} from "./engineDevicesAndTwoFactor";
-import {
-  approveEngineDevicePairing,
-  finishEngineDevicePairing,
-  inspectEngineDevicePairing,
-  recoverEngineWithSeedPhrase,
-} from "./enginePairingAndDevices";
-import {
-  readRecordField,
-  runEngineRemoteAuthWorkflow,
-} from "./engineRemoteWorkflow";
 
 async function switchToFreshIdentity(
   tearleads: Awaited<ReturnType<typeof createTestTearleads>>,

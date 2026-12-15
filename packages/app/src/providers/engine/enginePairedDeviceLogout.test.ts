@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createEngineClient } from "@tearleads/client-sdk";
+import { logoutRemoteViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -12,9 +13,8 @@ import {
   makeBaseSyncStatus,
   makeEnrolledDeviceCommandHandler,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { logoutRemoteViaEngine } from "./engineAuthActions";
-import { waitForEngineClientForLogout } from "./engineDeviceLogout";
 import { INITIAL_LIFECYCLE_SNAPSHOT } from "./engineProviderTeardown";
+import { waitForEngineClientForLogout } from "./resolveReadyEngineClientForIdentity";
 
 const API_BASE_URL = "https://api.example.test/v1";
 const handlePairedEnrollmentCommand =

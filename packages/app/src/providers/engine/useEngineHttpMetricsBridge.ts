@@ -1,4 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import {
   documentSyncOperation,
   type HttpOperation,
@@ -8,7 +9,6 @@ import {
 } from "@tearleads/validators/operation";
 import { useEffect, useRef } from "react";
 import { getApiRequestMetrics } from "../api/apiRequestMetrics";
-import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 
 interface CompiledOperationRoute {
   readonly method: string;

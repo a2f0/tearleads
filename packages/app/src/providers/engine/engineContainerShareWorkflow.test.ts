@@ -3,6 +3,7 @@ import {
   type EngineClientCommand,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
+import { runEngineShareContainerWithGroup } from "@tearleads/client-sdk/engine-workflows";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -17,7 +18,6 @@ import {
   makeOrgReadModelResult,
   shareWithBob,
 } from "../../../test/helpers/engineContainerShareWorkflowTestHarness";
-import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 
 describe("engineContainerShareWorkflow", () => {
   test("shareWithUser resolves rotated headKeyEpoch, active epoch key, and pins root key when enrolled device signs", async () => {

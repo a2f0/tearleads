@@ -4,6 +4,7 @@ import {
   type EngineClient,
   getRosterProfileDocumentLocalId,
 } from "@tearleads/client-sdk";
+import { createEngineDocumentLinks } from "@tearleads/client-sdk/engine-workflows";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { type ComponentProps, useLayoutEffect } from "react";
@@ -35,7 +36,6 @@ import { useUserSystemContainers } from "../../../providers/system-bootstrap/Use
 import { getSelfContactLocalId } from "../../../stores/contacts/contactStore";
 import { loadCurrentSelfContactIdentityFromEngine } from "../../../stores/contacts/currentSelfContactIdentity";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
-import { createEngineDocumentLinks } from "../../../stores/explorer/engineDocumentLinks";
 import { usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 

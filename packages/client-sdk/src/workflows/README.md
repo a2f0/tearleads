@@ -1,7 +1,10 @@
 # Client SDK Workflows
 
 Workflow facades compose API, storage, verification, and sync without React or
-UI. Private leases stay hidden; authority loaders take exact heads. See [history
+UI. Rust-engine hosts consume the React-free typed workflow facades exported at
+`@tearleads/client-sdk/engine-workflows`
+([`engine-workflows/index.ts`](../engine-workflows/index.ts)). Private leases
+stay hidden; authority loaders take exact heads. See [history
 recovery](../../../../docs/developer/principals/principal-history-recovery.md)
 and [authored mutation
 journals](../../../../docs/developer/principals/principal-policy-outcomes.md).

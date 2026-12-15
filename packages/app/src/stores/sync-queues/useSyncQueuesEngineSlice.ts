@@ -4,7 +4,7 @@ import type {
   EngineSliceView,
   RecoverySummary,
 } from "@tearleads/client-sdk";
-import { countOrgScopedItems } from "../../providers/engine/engineDocumentQueries";
+import { countOrgScopedItems } from "@tearleads/client-sdk/engine-workflows";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**

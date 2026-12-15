@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createOrganizationViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -25,7 +26,6 @@ import {
 } from "../../../../test/helpers/msw/server";
 import { ORG_MANAGER_LABELS } from "../../../mini-apps/org-manager/labels";
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
-import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
   OrgManagerProvider,

@@ -22,6 +22,7 @@ import {
   rootConsoleSurface,
   runtimeRootSurface,
   rustEngineClientSurface,
+  rustEngineWorkflowsSurface,
   securityIncidentClientSurface,
   securityIncidentSurface,
   syncCoordinationSurface,
@@ -393,6 +394,15 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "createEngineClient; createWorkerEngineTransport; createDirectEngineTransport; createRemoteEngineTransport; deriveRemoteEngineBlobKey",
     paths: [`${sdk}/engine/`],
     surface: rustEngineClientSurface,
+  },
+  {
+    name: "Rust Engine Workflows",
+    package: "client-sdk",
+    responsibility:
+      "React-free typed workflow facades and stores over EngineClient for auth, pairing, two-factor, organizations, policy mutations, container sharing, documents, and purged-organization recovery.",
+    seam: "@tearleads/client-sdk/engine-workflows subpath",
+    paths: [`${sdk}/engine-workflows/`],
+    surface: rustEngineWorkflowsSurface,
   },
   {
     name: "SDK Runtime & Composition Root",

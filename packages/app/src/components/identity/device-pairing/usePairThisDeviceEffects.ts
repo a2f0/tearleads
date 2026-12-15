@@ -4,18 +4,18 @@ import type {
   RootPublicIdentity,
   SessionTwoFactorCode,
 } from "@tearleads/client-sdk";
+import {
+  cancelEngineDevicePairing,
+  type EnginePollDevicePairingOutcome,
+  pollEngineDevicePairing,
+  startEngineDevicePairing,
+} from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, type MutableRefObject, useEffect, useRef } from "react";
 import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
-import {
-  cancelEngineDevicePairing,
-  type EnginePollDevicePairingOutcome,
-  pollEngineDevicePairing,
-  startEngineDevicePairing,
-} from "../../../providers/engine/enginePairingAndDevices";
 import {
   openEphemeralPairingEngineClient,
   type RustPairingHandoffProvider,

@@ -4,40 +4,36 @@ import {
   TwoFactorLoginError,
 } from "@tearleads/client-sdk";
 import {
+  approveEngineDevicePairing,
+  beginEngineTwoFactorSetup,
+  cancelEngineDevicePairing,
+  disableEngineTwoFactor,
+  enableEngineTwoFactor,
+  finishEngineDevicePairing,
+  getEngineTwoFactorStatus,
+  inspectEngineDevicePairing,
+  listEngineDevices,
+  listEngineSessions,
+  loginViaEngine,
+  logoutRemoteViaEngine,
+  pollEngineDevicePairing,
+  readRecordField,
+  recoverEngineWithSeedPhrase,
+  regenerateEngineTwoFactorRecoveryCodes,
+  registerViaEngine,
+  removeEngineDevice,
+  renameEngineDevice,
+  revokeEngineSession,
+  startEngineDevicePairing,
+  updateEngineDeviceDescriptor,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
   makeDeviceEnrollmentFixture,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
-import {
-  listEngineSessions,
-  loginViaEngine,
-  logoutRemoteViaEngine,
-  registerViaEngine,
-  revokeEngineSession,
-} from "./engineAuthActions";
-import {
-  beginEngineTwoFactorSetup,
-  disableEngineTwoFactor,
-  enableEngineTwoFactor,
-  getEngineTwoFactorStatus,
-  listEngineDevices,
-  regenerateEngineTwoFactorRecoveryCodes,
-  removeEngineDevice,
-  renameEngineDevice,
-  updateEngineDeviceDescriptor,
-} from "./engineDevicesAndTwoFactor";
-import {
-  approveEngineDevicePairing,
-  cancelEngineDevicePairing,
-  finishEngineDevicePairing,
-  inspectEngineDevicePairing,
-  pollEngineDevicePairing,
-  recoverEngineWithSeedPhrase,
-  startEngineDevicePairing,
-} from "./enginePairingAndDevices";
-import { readRecordField } from "./engineRemoteWorkflow";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
   const tearleads = await createTestTearleads();

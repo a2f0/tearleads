@@ -4,15 +4,17 @@ import type {
   ResolvedUserIdentity,
   Tearleads,
 } from "@tearleads/client-sdk";
+import {
+  createEngineDocumentLinks,
+  createEngineDocumentQueries,
+  getOrCreateEngineDocumentStore,
+  loadEngineDocumentSummary,
+  resolveEngineVerifiedIdentity,
+  withEngineWorkflowInfraOverlay,
+} from "@tearleads/client-sdk/engine-workflows";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo, useRef } from "react";
-import {
-  createEngineDocumentQueries,
-  loadEngineDocumentSummary,
-} from "../../providers/engine/engineDocumentQueries";
-import { resolveEngineVerifiedIdentity } from "../../providers/engine/engineIdentityLinks";
-import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
@@ -21,9 +23,7 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { getOrCreateEngineDocumentStore } from "../documents/engineDocumentStore";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
-import { createEngineDocumentLinks } from "../explorer/engineDocumentLinks";
 import {
   type ContactsRuntime,
   type ContactsStore,

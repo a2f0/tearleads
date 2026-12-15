@@ -1,11 +1,11 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { ensureUnauthenticatedEngineSyncActive } from "@tearleads/client-sdk/engine-workflows";
 import {
   requestPersistentStorage,
   type StoragePersistencePolicy,
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import { ensureUnauthenticatedEngineSyncActive } from "./engineAuthSessionHelpers";
 
 async function logRustEnginePreSchemaCharacteristics(
   client: EngineClient,

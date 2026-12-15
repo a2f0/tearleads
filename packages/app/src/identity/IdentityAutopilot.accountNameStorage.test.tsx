@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
 import { type RenderResult, waitFor, within } from "@testing-library/react";
 import {
   answerAccountNamePrompt,
@@ -26,7 +27,6 @@ import {
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
 import { ACCOUNT_NAME_UNREADABLE_MESSAGE } from "./accountNamingMachine";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

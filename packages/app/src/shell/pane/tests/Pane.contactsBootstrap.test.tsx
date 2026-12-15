@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { createOrganizationViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -26,7 +27,6 @@ import {
   systemMonitorModeStorageKey,
 } from "../../../mini-apps/system-monitor/systemMonitorMode";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
-import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";

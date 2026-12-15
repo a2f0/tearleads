@@ -186,7 +186,11 @@ export type {
   EngineSystemMonitorSliceState,
   EngineWasmHost,
 } from "./engineSliceTypes";
-export { ENGINE_SLICE_IDS, isEngineSliceId } from "./engineSliceTypes";
+export {
+  CONTAINER_TREE_ENGINE_SLICE_ID,
+  ENGINE_SLICE_IDS,
+  isEngineSliceId,
+} from "./engineSliceTypes";
 export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,

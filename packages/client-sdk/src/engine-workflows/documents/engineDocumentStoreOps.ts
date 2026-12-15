@@ -1,0 +1,329 @@
+import type {
+  EngineDocumentSessionEdit,
+  EngineDocumentSessionSnapshot,
+} from "@tearleads/core/engine-wasm";
+import type {
+  DocumentAttachmentStatus,
+  DocumentAttachmentUpload,
+} from "../../client";
+import type {
+  DocumentRestoreContent,
+  DocumentSummary,
+} from "../../data/documents";
+import type { EngineClient } from "../../engine";
+import type {
+  DocumentRestoreOptions,
+  DocumentSnapshot,
+  DocumentStoreRelinkInput,
+} from "../../stores/documents";
+import { loadEngineDocumentSummary } from "./engineDocumentQueries";
+import {
+  buildEngineRestorePayload,
+  prepareAttachmentUploadPayload,
+  probeEngineAttachmentBlobKey,
+} from "./engineDocumentStoreHelpers";
+
+export interface EngineDocumentOpsContext {
+  readonly applyEdit: (
+    edit: EngineDocumentSessionEdit,
+    options?: {
+      readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
+      readonly onBeforeApplySnapshot?: (() => void) | undefined;
+      readonly stillCurrent?: (() => boolean) | undefined;
+    },
+  ) => Promise<boolean>;
+  readonly applySessionSnapshot: (
+    session: EngineDocumentSessionSnapshot,
+  ) => void;
+  readonly beginOptimisticFields: (
+    kind: string,
+    patch: Readonly<Record<string, string | null>>,
+  ) => number | null;
+  readonly beginOptimisticText: (value: string) => number | null;
+  readonly clearOptimisticFields: (seq: number) => void;
+  readonly clearOptimisticText: (seq: number) => void;
+  readonly client: EngineClient;
+  readonly ensureInitialized: () => Promise<boolean>;
+  readonly getContainerId: () => string | null;
+  readonly getDocumentId: () => string | null;
+  readonly getSnapshot: () => DocumentSnapshot;
+  readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
+  readonly getStatusBySlot: () => Readonly<
+    Record<string, DocumentAttachmentStatus>
+  >;
+  readonly getUserId: () => string | null;
+  readonly isDeferredBirth: () => boolean;
+  readonly isLatestOptimisticText: (seq: number) => boolean;
+  readonly localId: string;
+  readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
+  readonly setAttachmentMeta: (
+    storageKeys: Readonly<Record<string, string>>,
+    statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
+  ) => void;
+  readonly setContainerId: (containerId: string | null) => void;
+}
+
+export async function runEngineAttachFiles(
+  ctx: EngineDocumentOpsContext,
+  files: ReadonlyArray<DocumentAttachmentUpload>,
+): Promise<void> {
+  const ready = await ctx.ensureInitialized();
+  if (!ready || !ctx.getSnapshot().canWrite) return;
+  if (files.length === 0) {
+    const settled = await ctx.client.dispatch({
+      method: "applyDocumentSessionEdit",
+      params: { action: "settleDeferredInitialUpdate", localId: ctx.localId },
+    });
+    if (settled.kind === "documentSessionSnapshot") {
+      ctx.applySessionSnapshot(settled.snapshot);
+    }
+    return;
+  }
+  const prepared = await Promise.all(
+    files.map((file) =>
+      prepareAttachmentUploadPayload(file, crypto.randomUUID()),
+    ),
+  );
+  const nextKeys = { ...ctx.getStorageKeysBySlot() };
+  for (const item of prepared) {
+    await ctx.client.dispatch({
+      bytes: item.bytes,
+      method: "writeBlob",
+      storageKey: item.storageKey,
+    });
+    nextKeys[item.attachment.slotId] = item.storageKey;
+  }
+  ctx.setAttachmentMeta(nextKeys, ctx.getStatusBySlot());
+  await ctx.applyEdit({
+    attachments: prepared.map((item) => item.attachment),
+    kind: "addAttachments",
+    settleDeferredInitialUpdate: true,
+  });
+}
+
+export async function runEngineReplaceAttachment(
+  ctx: EngineDocumentOpsContext,
+  slotId: string,
+  file: DocumentAttachmentUpload,
+): Promise<void> {
+  const ready = await ctx.ensureInitialized();
+  if (!ready || !ctx.getSnapshot().canWrite) return;
+  const prepared = await prepareAttachmentUploadPayload(file, slotId);
+  await ctx.client.dispatch({
+    bytes: prepared.bytes,
+    method: "writeBlob",
+    storageKey: prepared.storageKey,
+  });
+  ctx.setAttachmentMeta(
+    { ...ctx.getStorageKeysBySlot(), [slotId]: prepared.storageKey },
+    ctx.getStatusBySlot(),
+  );
+  await ctx.applyEdit({
+    attachment: prepared.attachment,
+    kind: "replaceAttachment",
+    settleDeferredInitialUpdate: true,
+  });
+}
+
+async function countRestoredAttachmentBlobs(
+  client: EngineClient,
+  attachments: NonNullable<DocumentRestoreContent["attachments"]>,
+): Promise<{
+  readonly failedCount: number;
+  readonly missingCount: number;
+  readonly recoveredCount: number;
+}> {
+  let recoveredCount = 0;
+  let missingCount = 0;
+  let failedCount = 0;
+  for (const att of attachments) {
+    const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
+    if (probe.status === "found") recoveredCount += 1;
+    else if (probe.status === "failed") failedCount += 1;
+    else missingCount += 1;
+  }
+  return { failedCount, missingCount, recoveredCount };
+}
+
+async function recoverMissingRestoredAttachments(
+  ctx: EngineDocumentOpsContext,
+  missing: ReadonlyArray<
+    NonNullable<DocumentRestoreContent["attachments"]>[number]
+  >,
+  documentId: string | null,
+): Promise<void> {
+  if (!documentId || missing.length === 0) return;
+  try {
+    await ctx.client.dispatch({
+      input: {
+        attachments: missing.map((att) => ({
+          byteLength: att.byteLength,
+          contentSha256: att.contentSha256,
+          ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+          name: att.name,
+          slotId: att.slotId,
+        })),
+        documentId,
+        localId: ctx.localId,
+        operation: "recoverDetachedAttachments",
+      },
+      method: "remoteContainerMutation",
+    });
+  } catch {
+    // Best-effort grace-period recovery; offline/unauthenticated restores keep local state.
+  }
+}
+
+export async function runEngineRestoreDocumentContent(
+  ctx: EngineDocumentOpsContext,
+  content: DocumentRestoreContent,
+  options?: DocumentRestoreOptions | undefined,
+): Promise<boolean> {
+  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  const ready = await ctx.ensureInitialized();
+  if (!ready || !ctx.getSnapshot().canWrite) return false;
+  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  let liveBeforeRestore = ctx.getSnapshot().attachments;
+  try {
+    const restoreRes = await ctx.runExclusiveWhileClosed(() => {
+      liveBeforeRestore = ctx.getSnapshot().attachments;
+      const userId = ctx.getUserId();
+      return ctx.client.dispatch({
+        method: "restoreDocumentContent",
+        params: {
+          content: buildEngineRestorePayload(content),
+          localId: ctx.localId,
+          ...(userId ? { userId } : {}),
+        },
+      });
+    });
+    if (restoreRes.kind !== "documentContentRestored") return false;
+    if (content.attachments) {
+      const missingBeforeRestore = content.attachments.filter(
+        (target) =>
+          !liveBeforeRestore.some(
+            (live) =>
+              live.slotId === target.slotId &&
+              live.contentSha256 === target.contentSha256,
+          ),
+      );
+      const targetDocId =
+        restoreRes.result.documentId ??
+        ctx.getSnapshot().documentId ??
+        ctx.getDocumentId();
+      await recoverMissingRestoredAttachments(
+        ctx,
+        missingBeforeRestore,
+        targetDocId,
+      );
+      if (missingBeforeRestore.length > 0) {
+        await runEngineCheckHeldAttachments(ctx);
+      }
+      if (options?.onAttachmentsRestored) {
+        options.onAttachmentsRestored(
+          await countRestoredAttachmentBlobs(ctx.client, content.attachments),
+        );
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function runEngineRelinkDocument(
+  ctx: EngineDocumentOpsContext,
+  input: DocumentStoreRelinkInput,
+): Promise<DocumentSummary | null> {
+  if (input.stillCurrent && !input.stillCurrent()) return null;
+  try {
+    const resolvedDocId = input.documentId ?? ctx.getDocumentId();
+    const response = await ctx.client.dispatch({
+      method: "relinkDocument",
+      params: {
+        ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
+        localId: input.localId || ctx.localId,
+        ...(input.containerId
+          ? {
+              replaceLinkedContainers: true,
+              targetContainerId: input.containerId,
+            }
+          : {}),
+      },
+    });
+    if (response.kind !== "documentRelinked") return null;
+    ctx.setContainerId(response.result.primaryContainerId);
+    return loadEngineDocumentSummary(ctx.client, input.localId || ctx.localId);
+  } catch {
+    return null;
+  }
+}
+
+export async function runEngineCheckHeldAttachments(
+  ctx: EngineDocumentOpsContext,
+): Promise<void> {
+  const attachments = ctx.getSnapshot().attachments;
+  if (attachments.length === 0) return;
+  let changed = false;
+  const nextKeys = { ...ctx.getStorageKeysBySlot() };
+  const nextStatuses = { ...ctx.getStatusBySlot() };
+  for (const att of attachments) {
+    const probe = await probeEngineAttachmentBlobKey(
+      ctx.client,
+      att.contentSha256,
+      nextKeys[att.slotId],
+    );
+    if (probe.status === "found" && nextKeys[att.slotId] !== probe.storageKey) {
+      nextKeys[att.slotId] = probe.storageKey;
+      delete nextStatuses[att.slotId];
+      changed = true;
+    }
+  }
+  if (changed) {
+    ctx.setAttachmentMeta(nextKeys, nextStatuses);
+  }
+}
+
+export function requestEngineDocumentSync(
+  ctx: EngineDocumentOpsContext,
+  includeAttachments: boolean,
+  ifNeeded = false,
+): Promise<boolean> {
+  const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+  const containerId = ctx.getContainerId();
+  if (targetDocId) {
+    const docPromise = ctx.client.dispatch({
+      documentId: targetDocId,
+      ...(ifNeeded ? { ifNeeded: true } : {}),
+      localId: ctx.localId,
+      method: "syncRequestDocumentSync",
+    });
+    if (includeAttachments) {
+      void ctx.client
+        .dispatch({
+          documentId: targetDocId,
+          localId: ctx.localId,
+          method: "syncRequestAttachmentSync",
+        })
+        .catch(() => undefined);
+    }
+    return docPromise.then(
+      () => true,
+      () => false,
+    );
+  }
+  if (ifNeeded) {
+    // Local-only documents already enqueue `LocalIntents` on commit/recovery;
+    // do not force a container document-lane crawl (`POST /containers/documents/query`).
+    return Promise.resolve(true);
+  }
+  return ctx.client
+    .dispatch({
+      ...(containerId ? { containerId } : {}),
+      method: "syncNow",
+    })
+    .then(
+      () => true,
+      () => false,
+    );
+}

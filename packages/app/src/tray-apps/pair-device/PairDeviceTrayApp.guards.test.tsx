@@ -9,6 +9,7 @@ import {
   TestWebSocket,
 } from "../../../test/helpers/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
+import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   openPairDeviceDialog,
@@ -19,7 +20,6 @@ import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
-import * as enginePairingAndDevices from "../../providers/engine/enginePairingAndDevices";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";

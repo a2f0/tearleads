@@ -1,8 +1,8 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { loadEngineStripeCheckoutOptions } from "@tearleads/client-sdk/engine-workflows";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectCheckout as useDirectCheckoutCapability } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import { loadEngineStripeCheckoutOptions } from "../../../providers/engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";

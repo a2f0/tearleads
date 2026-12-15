@@ -1,4 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { changeEngineStripePlan } from "@tearleads/client-sdk/engine-workflows";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import {
@@ -8,7 +9,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { changeEngineStripePlan } from "../../../providers/engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";

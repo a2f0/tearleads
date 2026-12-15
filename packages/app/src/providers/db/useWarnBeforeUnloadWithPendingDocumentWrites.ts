@@ -1,6 +1,6 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { hasPendingEngineDocumentWrites } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect } from "react";
-import { hasPendingEngineDocumentWrites } from "./engineDocumentWritesRegistry";
 import {
   isReloadDiscardingPageDocumentWrites,
   registerPageDocumentWrites,

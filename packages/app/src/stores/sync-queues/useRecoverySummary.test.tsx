@@ -4,9 +4,9 @@ import {
   createDomainScope,
   type RecoverySummary,
 } from "@tearleads/client-sdk";
+import * as EngineDocumentQueries from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
-import * as EngineDocumentQueries from "../../providers/engine/engineDocumentQueries";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import {
   EMPTY_RECOVERY_SUMMARY,

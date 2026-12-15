@@ -15,6 +15,11 @@ import type {
   LocalProjectionView,
   ReconciliationService,
 } from "@tearleads/client-sdk";
+import {
+  getOrCreateEngineContainerContentsStore,
+  isEngineContainerContentsStoreForClient,
+  updateEngineContainerStoreApiBaseUrl,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   createContext,
@@ -34,11 +39,6 @@ import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import { ensureTrashSystemContainer } from "../systemContainerTrash";
-import {
-  getOrCreateEngineContainerContentsStore,
-  isEngineContainerContentsStoreForClient,
-  updateEngineContainerStoreApiBaseUrl,
-} from "./engineContainerContentsStore";
 import {
   mapEngineContainersToExplorerNodes,
   useExplorerEngineSlice,

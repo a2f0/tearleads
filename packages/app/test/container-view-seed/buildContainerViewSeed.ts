@@ -1,11 +1,11 @@
 import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
 import type { EngineClient } from "@tearleads/client-sdk";
+import { localAttachmentStorageKey } from "@tearleads/client-sdk/engine-workflows";
 import {
   generateSigningSeedAndKeyPair,
   sha256Hex,
   toFingerprint,
 } from "@tearleads/crypto";
-import { localAttachmentStorageKey } from "../../src/stores/documents/engineDocumentStoreHelpers";
 import { openWasmEngineClientForTest } from "../helpers/engineIntegrationHarness";
 
 const AVATAR_SVG_BYTES = new TextEncoder().encode(

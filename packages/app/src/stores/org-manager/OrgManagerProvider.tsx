@@ -7,6 +7,10 @@ import type {
   Organizations,
 } from "@tearleads/client-sdk";
 import {
+  createEngineOrgManagerActions,
+  type EngineOrganizationActions,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   createContext,
   type PropsWithChildren,
   useCallback,
@@ -26,10 +30,6 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import {
-  createEngineOrgManagerActions,
-  type OrgManagerOrganizationActions,
-} from "./engineOrgManagerActions";
 import { useOrganizationProfileContainers } from "./organizationProfileContainers";
 import {
   captureOrgManagerOperationScope,
@@ -72,7 +72,7 @@ interface OrgManagerMembershipActions {
 
 type OrgManagerContextValue = OrgManagerBehavior &
   OrgManagerMembershipActions &
-  OrgManagerOrganizationActions;
+  EngineOrganizationActions;
 
 export const OrgManagerContext = createContext<OrgManagerContextValue | null>(
   null,
@@ -80,31 +80,30 @@ export const OrgManagerContext = createContext<OrgManagerContextValue | null>(
 const OrgManagerEngineSliceContext =
   createContext<EngineSliceView<"org-manager"> | null>(null);
 
-const organizationActionKeys =
-  defineFacadeKeys<OrgManagerOrganizationActions>()([
-    "readPendingPolicyMutation",
-    "retryPendingPolicyMutation",
-    "abandonPendingPolicyMutation",
-    "discardUnreadablePolicyMutation",
-    "createGroup",
-    "deleteGroup",
-    "loadDataUsage",
-    "loadDeviceDataUsage",
-    "loadLocalDataUsage",
-    "loadDirectoryAndGroups",
-    "loadDirectoryAndGroupsAfterMutation",
-    "loadLocalDirectoryAndGroups",
-    "loadGroupMembers",
-    "loadGroupPresentationDetails",
-    "loadGroupContainers",
-    "loadGrants",
-    "loadPolicyHistory",
-    "loadUserDetail",
-    "setRosterTwoFactorRequired",
-    "updateRosterEntry",
-    "updateProfile",
-    "revokeGrant",
-  ]);
+const organizationActionKeys = defineFacadeKeys<EngineOrganizationActions>()([
+  "readPendingPolicyMutation",
+  "retryPendingPolicyMutation",
+  "abandonPendingPolicyMutation",
+  "discardUnreadablePolicyMutation",
+  "createGroup",
+  "deleteGroup",
+  "loadDataUsage",
+  "loadDeviceDataUsage",
+  "loadLocalDataUsage",
+  "loadDirectoryAndGroups",
+  "loadDirectoryAndGroupsAfterMutation",
+  "loadLocalDirectoryAndGroups",
+  "loadGroupMembers",
+  "loadGroupPresentationDetails",
+  "loadGroupContainers",
+  "loadGrants",
+  "loadPolicyHistory",
+  "loadUserDetail",
+  "setRosterTwoFactorRequired",
+  "updateRosterEntry",
+  "updateProfile",
+  "revokeGrant",
+]);
 
 export function createOrgManagerContextValue(
   organizations: Organizations,

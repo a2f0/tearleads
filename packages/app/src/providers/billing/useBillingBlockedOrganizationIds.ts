@@ -3,8 +3,8 @@ import {
   resolveOrganizationBillingView,
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
+import { loadEngineBilling } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { loadEngineBilling } from "../engine/engineOrgBilling";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads } from "../sdk/TearleadsProvider";
 
