@@ -1,15 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { createTestExecSql, createTestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import {
   isDocumentLinkSetMutationResponse,
   isDocumentPurgeProofResponse,
 } from "@tearleads/validators/response";
-import {
-  documentAuthor,
-  trustedResolver,
-  writerResolver,
-} from "../../../test/helpers/coldSdkRematerialization";
 import { grantContainerThroughReadGroup } from "../../../test/helpers/containerGroupGrant";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
@@ -20,26 +15,21 @@ import { postDocumentPurge } from "../../../test/helpers/documentPurge";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  asVerifiedContainerManifest,
   bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createPagedColdPolicyWarmer } from "../../../test/helpers/pagedColdPolicyWarmer";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { syncSdkRemoteDocument as syncRemoteDocument } from "../../../test/helpers/sdkRemoteDocuments";
 import { routeApp } from "../../routeApp";
 
-test("a fresh and then pinned SDK accepts API purge history with an old group-only citation", async () => {
+test("API purge proof retains an old group-only citation and sync rejects a purged document", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const root = await recoverRegisteredRootKek({
     owner,
     root: await bootstrapRoot(owner),
   });
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
   const groupedChild = await createChildContainerFixture({
     parent: root,
     signer: owner,
@@ -112,7 +102,6 @@ test("a fresh and then pinned SDK accepts API purge history with an old group-on
   });
   expect(purged.status, await purged.clone().text()).toBe(200);
 
-  const database = await createTestExecSql("api-purge-historical-policy");
   const apiClient = new ApiClient("http://purge-history.test");
   apiClient.setAuthToken(owner.token);
   const originalFetch = globalThis.fetch;
@@ -133,12 +122,6 @@ test("a fresh and then pinned SDK accepts API purge history with an old group-on
   const fetchMock = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(fetchHandler, { preconnect: originalFetch.preconnect }),
   );
-  const recovery = createPagedColdPolicyWarmer({
-    apiClient,
-    execSql: database.execSql,
-    resolveTrustedUserIdentity: trustedResolver(owner),
-    onResolve: () => {},
-  });
   try {
     const proof = await apiClient.getDocumentPurgeProof(created.id);
     if (!isDocumentPurgeProofResponse(proof))
@@ -157,35 +140,28 @@ test("a fresh and then pinned SDK accepts API purge history with an old group-on
     expect(terminalCitations).not.toContain(
       grouped.response.accessManifest.manifestHash,
     );
-    let deletions = 0;
-    for (const expectedDeletions of [1, 2]) {
-      const response = await syncRemoteDocument({
-        apiClient,
-        author: documentAuthor(owner, organizationId),
-        documentId: created.id,
-        execSql: database.execSql,
-        resolveProjectionUserKey: trustedResolver(owner),
-        warmReferencedPrincipalPolicies: recovery.warmer,
-        localVersionVector: null,
-        pendingUpdates: [],
-        targetSecretKey: owner.userEncryptionKem.secretKey,
-        resolveWriterPublicKey: writerResolver(owner),
-        validateIncomingUpdates: () => {
-          throw new Error("Purged document returned updates");
+    const syncAfterPurge = await routeApp.request(
+      `/documents/${created.id}/sync`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
         },
-        onRemoteDocumentDeleted: async ({ commitPurgeProof }) => {
-          if (!commitPurgeProof)
-            throw new Error("Deletion must carry verified proof");
-          await commitPurgeProof(database.execSql);
-          deletions += 1;
-        },
-      });
-      expect(response).toBeNull();
-      expect(deletions).toBe(expectedDeletions);
-    }
+        body: JSON.stringify({
+          contentKeyEpoch: current.contentKeyBundle.contentKeyEpoch,
+          expectedLinkSetManifestHash: current.manifestHash,
+          expectedTargetHash: current.contentKeyBundle.targetHash,
+          localVersionVector: null,
+          outgoingUpdates: [],
+          supportsPullPagination: true,
+        }),
+      },
+    );
+    expect(syncAfterPurge.status).toBe(404);
+    const secondProof = await apiClient.getDocumentPurgeProof(created.id);
+    expect(secondProof).toEqual(proof);
   } finally {
-    recovery.dispose();
     fetchMock.mockRestore();
-    database.close();
   }
 }, 30_000);

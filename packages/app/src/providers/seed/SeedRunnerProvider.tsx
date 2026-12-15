@@ -17,7 +17,6 @@ import { useLog } from "../logging/LogProvider";
 import { useDiagnosticBreadcrumb } from "../logging/useDiagnosticBreadcrumb";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
-import { runBrowserDisasterRecoverySeed } from "./browserDisasterRecoverySeed";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
 import type { BrowserSeedOutcome } from "./browserSeedOutcome";
 import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
@@ -236,28 +235,21 @@ function useSeedRunControls(
 
 /** Starts the disaster recovery seed when its preconditions allow. */
 function useDisasterRecoverySeedAction(
-  dispatch: Dispatch<SeedRunnerEvent>,
   canRun: boolean,
   startRun: ReturnType<typeof useSeedRunLauncher>,
 ) {
-  const sdk = useTearleads();
-  const { log } = useLog();
   return useCallback(() => {
     if (!canRun) return;
     startRun(
       "disaster-recovery",
       "Seeding disaster recovery fixtures",
-      async (runId, signal, trace) =>
-        runBrowserDisasterRecoverySeed({
-          log,
-          onProgress: (update) =>
-            dispatch({ ...update, runId, type: "progress" }),
-          sdk,
-          signal,
-          trace,
-        }),
+      async () => {
+        throw new Error(
+          "Disaster recovery seeding is not yet supported on the Rust engine path.",
+        );
+      },
     );
-  }, [canRun, dispatch, log, sdk, startRun]);
+  }, [canRun, startRun]);
 }
 
 function useSyncEnabledRef(): RefObject<boolean> {
@@ -344,7 +336,6 @@ function useSeedActions(
   const { log } = useLog();
   const startRun = useSeedRunLauncher(activeRunRef, dispatch);
   const startDisasterRecoverySeed = useDisasterRecoverySeedAction(
-    dispatch,
     preconditions.canRunDisasterRecovery,
     startRun,
   );
@@ -377,6 +368,7 @@ function useSeedActions(
         "Downloading Continuity dataset",
         async (runId, signal, trace) =>
           runBrowserContinuitySeed({
+            apiBaseUrl: preconditions.apiBaseUrl,
             continuityAssetsUrl,
             engineClient,
             log,

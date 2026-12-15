@@ -279,6 +279,7 @@ impl DrainPullPagesStep {
             )?
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
+            self.pulled_multiple_pages = true;
             let req = build_pull_page_request(deps, &next_frontier)?;
             self.phase = PullPhase::AwaitNextPage {
                 base_frontier,

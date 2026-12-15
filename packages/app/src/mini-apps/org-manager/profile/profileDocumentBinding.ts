@@ -1,7 +1,5 @@
 import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import { resolveProfileDocumentIdentity } from "@tearleads/app-domain/stores/org-manager/profileDocumentIdentity";
 import {
-  type Documents,
   deriveStableDocumentId,
   type EngineClient,
   type Tearleads,
@@ -112,44 +110,13 @@ async function resolveEngineProfileBinding(
 
 async function resolveBinding(
   request: ProfileDocumentBindingInput,
-  documents: Documents,
   engineClient: EngineClient | null,
   stillCurrent: () => boolean,
 ): Promise<ProfileBindingResolution> {
-  if (engineClient) {
-    return resolveEngineProfileBinding(request, engineClient, stillCurrent);
-  }
-  const targetDocumentId =
-    request.documentId ?? (await request.ensureDocument?.(null)) ?? null;
-  if (!stillCurrent() || !targetDocumentId) return { status: "unavailable" };
-  const container = await request.ensureContainer();
-  if (!stillCurrent()) return { status: "unavailable" };
-  if (!container?.id) return { status: "retry" };
-  const identity = await resolveProfileDocumentIdentity({
-    containerId: container.id,
-    documentId: targetDocumentId,
-    documents,
-    preferredLocalId: request.preferredLocalId,
-    stillCurrent,
-  });
-  if (!stillCurrent()) return { status: "unavailable" };
-  if (identity.status === "create")
-    return {
-      status: "missing",
-      containerId: container.id,
-      documentId: targetDocumentId,
-    };
-  if (identity.status !== "existing") return { status: "unavailable" };
-  if (identity.documentId !== null && identity.documentId !== targetDocumentId)
+  if (!engineClient) {
     return { status: "unavailable" };
-  return {
-    status: "ready",
-    value: {
-      containerId: container.id,
-      documentId: targetDocumentId,
-      localId: identity.localId,
-    },
-  };
+  }
+  return resolveEngineProfileBinding(request, engineClient, stillCurrent);
 }
 
 interface ProfileBindingRequest extends ProfileDocumentBindingInput {
@@ -280,7 +247,6 @@ function startBindingResolution(
     observe({ type: "resolving", documentId: request.documentId });
     const result = await resolveBinding(
       request,
-      request.tearleads.documents,
       request.engineClient,
       stillCurrent,
     );

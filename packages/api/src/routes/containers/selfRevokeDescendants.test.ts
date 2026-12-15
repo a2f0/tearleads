@@ -1,154 +1,110 @@
 import { expect, test } from "bun:test";
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import {
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-} from "@tearleads/crypto";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import { createSignedAccessEvent } from "../../../test/helpers/keyingWriterProjectionKit";
+  buildRekeyRequest,
+  buildRevokeRequest,
+} from "../../../test/helpers/containerMutationRotations";
+import { postMutation } from "../../../test/helpers/containerMutationRoutes";
 import {
   createOwnedTree,
   isPathCurrent,
 } from "../../../test/helpers/ownedContainerTree";
+import {
+  deriveRotatedContainerState,
+  fetchContainerProjection,
+  revokePureApiContainer,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
 
 test("self-revoke refuses clearly without stranding a deeper grantee", async () => {
   const tree = await createOwnedTree(2);
   const [revoker, writer] = tree.members;
   if (!revoker || !writer) throw new Error("Expected members");
-  const owner = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-    ...tree.members,
-  );
-  const actor = await createAncestorSdkContext(
-    revoker,
-    tree.organizationId,
-    tree.owner,
-    writer,
-  );
   try {
     const container = await tree.createChild(tree.rootId);
     const intermediate = await tree.createChild(container);
     const leaf = await tree.createChild(intermediate);
     await tree.share(leaf, writer.userId);
-    expect(
-      await owner.containers.shareRemoteContainer({
-        ...owner.mutation,
-        containerId: container,
-        accessLevel: "admin",
-        recipientUserId: revoker.userId,
-      }),
-    ).not.toBeNull();
-    const before = await tree.keksOf(leaf);
-    const refusals: unknown[] = [];
-    const submit = actor.common.apiClient.revokeContainerResult;
-    if (!submit) throw new Error("Expected status-bearing revoke");
-    actor.common.apiClient.revokeContainerResult = async (id, request) => {
-      const result = await submit(id, request);
-      refusals.push(result);
-      return result;
-    };
-    const revokeInput = {
-      ...actor.mutation,
+    await sharePureApiContainer({
+      accessLevel: "admin",
       containerId: container,
-      revokedSubject: {
-        subjectId: revoker.userId,
-        subjectType: "user" as const,
-      },
-    };
-    expect(
-      await actor.containers.revokeRemoteContainer(revokeInput),
-    ).toBeNull();
-    expect(refusals).toHaveLength(1);
-    expect(refusals[0]).toMatchObject({
-      ok: false,
+      recipient: revoker,
+      signer: tree.owner,
+    });
+    const before = await tree.keksOf(leaf);
+
+    const containerProj = await fetchContainerProjection(revoker, container);
+    const bareRevoke = await buildRevokeRequest({
+      parentKekState: containerProj.parentKekState,
+      previous: containerProj.bundle,
+      previousContainerPath: containerProj.path,
+      previousKekState: containerProj.kekState,
+      revokedUser: revoker,
+      signer: revoker,
+    });
+    const bareResponse = await postMutation({
+      path: `/containers/${container}/revoke`,
+      request: bareRevoke,
+      token: revoker.token,
+    });
+    expect(bareResponse.status).toBe(409);
+    const bareBody = await bareResponse.json();
+    expect(bareBody).toMatchObject({
       code: "container_descendant_rekeys_inaccessible",
-      status: 409,
       requiredContainerIds: [intermediate],
     });
-    expect(JSON.stringify(refusals[0])).toContain(
+    expect(JSON.stringify(bareBody)).toContain(
       "Ask an administrator or another writer",
     );
     expect(await tree.keksOf(leaf)).toEqual(before);
 
-    // A custom client can skip the empty first submit. Re-sign the carried
-    // rekey against the post-revoke path, bypassing the SDK's access guard.
-    // Existing cryptographic batch preflight must reject its lost authority.
-    const intermediateProjection =
-      await actor.common.apiClient.getContainerWriterProjection(intermediate);
-    if (!intermediateProjection) throw new Error("Expected intermediate");
-    const carried = await buildMaterializedContainerRekeyPlan({
-      ...actor.common,
-      persistVerificationCheckpoints: false,
-      previousProjection: intermediateProjection,
+    // A custom client can skip the empty first submit and attach a carried
+    // rekey signed against the post-revoke path. Existing cryptographic batch
+    // preflight must reject its lost authority with 403.
+    const rotatedContainer = await deriveRotatedContainerState({
+      parentBundle: containerProj.path.at(-2) ?? null,
+      parentKekState: containerProj.parentKekState,
+      paths: [containerProj.path],
+      previous: containerProj.bundle,
+      request: bareRevoke,
     });
-    actor.common.apiClient.revokeContainerResult = async (id, request) => {
-      if (!request.expectedManifestHash)
-        throw new Error("Expected revoke hash");
-      const revokeHash = request.expectedManifestHash;
-      // The carried rekey cites its parent at the head this revoke commits
-      // first in the same batch, which the server resolves by hash.
-      const previousContainerPathRefs =
-        carried.plan.request.previousContainerPathRefs?.map((ref, index) =>
-          index === 1 ? { ...ref, manifestHash: revokeHash } : ref,
-        ) ?? [];
-      const body = {
-        ...carried.plan.body,
-        parentManifestHash: request.expectedManifestHash,
-      };
-      const event = await createSignedAccessEvent({
-        body,
-        dependencyManifestHashes: previousContainerPathRefs.map(
-          (ref) => ref.manifestHash,
-        ),
-        objectId: intermediate,
-        objectKind: "container",
-        organizationId: tree.organizationId,
-        previousManifestHash: carried.plan.state.previousManifestHash,
-        signer: revoker,
-      });
-      const manifest = await deriveContainerAccessManifest({
-        ...carried.plan.state,
-        parentManifestHash: request.expectedManifestHash,
-        eventHash: event.eventHash,
-      });
-      const result = await submit(id, {
-        ...request,
-        containerRekeys: [
-          {
-            ...carried.plan.request,
-            body,
-            event: { ...event.event },
-            expectedManifestHash: await computeAccessManifestHash(manifest),
-            previousContainerPathRefs,
-          },
-        ],
-      });
-      refusals.push(result);
-      return result;
-    };
-    expect(
-      await actor.containers.revokeRemoteContainer(revokeInput),
-    ).toBeNull();
-    expect(refusals).toHaveLength(2);
-    expect(refusals[1]).toMatchObject({
-      ok: false,
-      status: 403,
+    const intermediateProj = await fetchContainerProjection(
+      revoker,
+      intermediate,
+    );
+    const postRevokePath = [
+      ...containerProj.path.slice(0, -1),
+      rotatedContainer.bundle,
+      intermediateProj.bundle,
+    ];
+    const forgedCarriedRekey = await buildRekeyRequest({
+      parentKekState: rotatedContainer.kekState,
+      previous: intermediateProj.bundle,
+      previousContainerPath: postRevokePath,
+      previousKekState: intermediateProj.kekState,
+      signer: revoker,
     });
+    const forgedResponse = await postMutation({
+      path: `/containers/${container}/revoke`,
+      request: {
+        ...bareRevoke,
+        containerRekeys: [forgedCarriedRekey],
+      },
+      token: revoker.token,
+    });
+    expect(forgedResponse.status).toBe(403);
     expect(await tree.keksOf(leaf)).toEqual(before);
 
     // The same revoke succeeds when an authorized member carries the repairs.
-    const completed = await owner.containers.revokeRemoteContainer({
-      ...revokeInput,
-      ...owner.mutation,
+    const completed = await revokePureApiContainer({
+      containerId: container,
+      revokedUser: revoker,
+      signer: tree.owner,
     });
     expect(
-      completed?.response.containerRekeys?.map((rekey) => rekey.containerId),
+      completed?.containerRekeys?.map((rekey) => rekey.containerId),
     ).toEqual([intermediate]);
     expect(isPathCurrent((await tree.keksOf(leaf)).slice(0, -1))).toBe(true);
   } finally {
-    actor.close();
-    owner.close();
     tree.close();
   }
 }, 180_000);
@@ -157,43 +113,28 @@ test("self-revoke can carry repairs through a retained descendant grant", async 
   const tree = await createOwnedTree(2);
   const [revoker, writer] = tree.members;
   if (!revoker || !writer) throw new Error("Expected members");
-  const owner = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-    ...tree.members,
-  );
-  const actor = await createAncestorSdkContext(
-    revoker,
-    tree.organizationId,
-    tree.owner,
-    writer,
-  );
   try {
     const container = await tree.createChild(tree.rootId);
     const intermediate = await tree.createChild(container);
     const leaf = await tree.createChild(intermediate);
     await tree.share(leaf, writer.userId);
     await tree.share(intermediate, revoker.userId);
-    expect(
-      await owner.containers.shareRemoteContainer({
-        ...owner.mutation,
-        containerId: container,
-        accessLevel: "admin",
-        recipientUserId: revoker.userId,
-      }),
-    ).not.toBeNull();
-    const completed = await actor.containers.revokeRemoteContainer({
-      ...actor.mutation,
+    await sharePureApiContainer({
+      accessLevel: "admin",
       containerId: container,
-      revokedSubject: { subjectId: revoker.userId, subjectType: "user" },
+      recipient: revoker,
+      signer: tree.owner,
+    });
+    const completed = await revokePureApiContainer({
+      containerId: container,
+      revokedUser: revoker,
+      signer: revoker,
     });
     expect(
-      completed?.response.containerRekeys?.map((rekey) => rekey.containerId),
+      completed?.containerRekeys?.map((rekey) => rekey.containerId),
     ).toEqual([intermediate]);
     expect(isPathCurrent((await tree.keksOf(leaf)).slice(0, -1))).toBe(true);
   } finally {
-    actor.close();
-    owner.close();
     tree.close();
   }
 }, 180_000);

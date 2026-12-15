@@ -37,7 +37,7 @@ ls:
   # combining their fixtures would exceed the 500-line source-file budget.
   packages/app/src/mini-apps/explorer/hooks:
     .*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-33
-    .*.*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-17
+    .*.*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-18
     .*.*.*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-4
 
   packages/app/src/mini-apps/explorer/detail:

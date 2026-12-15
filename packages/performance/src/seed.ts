@@ -1,11 +1,9 @@
 import { parseArgs } from "node:util";
-import { LEGAL_TERMS_VERSION } from "@tearleads/client-sdk";
 import { openCloudflareTail } from "./cloudflare";
 import { sourceIdentity } from "./database/artifacts";
-import { openLocalDatabase } from "./localDatabase";
+import { generatePerfIdentity, openPerfEngineHost } from "./engineHost";
 import { targets } from "./options";
 import { saveJson } from "./reportFiles";
-import { createSdkHost } from "./sdkHost";
 import { runSeedProcess } from "./seedProcess";
 import { createMeasuredFetch, type RequestMeasurement } from "./transport";
 
@@ -14,40 +12,31 @@ async function provisionSeedAccount(
   runId: string,
   requests: RequestMeasurement[],
 ) {
-  const db = await openLocalDatabase();
-  const originalFetch = globalThis.fetch;
+  const measuredFetch = createMeasuredFetch({
+    fetch: globalThis.fetch,
+    origin,
+    runId,
+    sampleId: `${runId}-1`,
+    phase: () => "registration",
+    startedAt: performance.now(),
+    signal: AbortSignal.timeout(60_000),
+    requests,
+  });
+  const host = await openPerfEngineHost({
+    fetchImpl: measuredFetch,
+    origin,
+  });
   try {
-    globalThis.fetch = createMeasuredFetch({
-      fetch: originalFetch,
-      origin,
-      runId,
-      sampleId: `${runId}-1`,
-      phase: () => "registration",
-      startedAt: performance.now(),
-      signal: AbortSignal.timeout(60_000),
-      requests,
-    });
-    const sdk = createSdkHost(origin, runId, db.client);
-    try {
-      const { seedPhrase } = await sdk.identity.generate();
-      // The operator running the probe agrees to the terms for its accounts.
-      const account = await sdk.session.registerIdentity({
-        acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-      });
-      if (!seedPhrase || !account || "status" in account)
-        throw new Error("Registration failed.");
-      console.log(`Test account ${account.userId}`);
-      return {
-        seedPhrase,
-        userId: account.userId,
-        localSql: { ...db.measurements },
-      };
-    } finally {
-      sdk.dispose();
-    }
+    const identity = await generatePerfIdentity();
+    const account = await host.register(identity);
+    console.log(`Test account ${account.userId}`);
+    return {
+      seedPhrase: identity.seedPhrase,
+      userId: account.userId,
+      localSql: { ...host.measurements },
+    };
   } finally {
-    globalThis.fetch = originalFetch;
-    db.close();
+    await host.close();
   }
 }
 

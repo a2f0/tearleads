@@ -1,9 +1,7 @@
-import { loadDocumentIdentityCandidates } from "@tearleads/app-domain/stores/documents/documentIdentityCandidates";
 import {
   deriveStableDocumentId,
   type EngineClient,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { getSelfContactLocalId } from "./selfContact";
 
 export interface CurrentSelfContactIdentity {
@@ -33,22 +31,6 @@ function collectSelfContactLocalIds(
     }
   }
   return localIds;
-}
-
-export async function loadCurrentSelfContactIdentity(
-  execSql: ExecSql,
-  fingerprint: string,
-): Promise<CurrentSelfContactIdentity> {
-  const localId = getSelfContactLocalId(fingerprint);
-  const documentId = await deriveStableDocumentId(localId);
-  const aliases = await loadDocumentIdentityCandidates(execSql, documentId, [
-    localId,
-  ]);
-  return {
-    documentId,
-    localId,
-    localIds: collectSelfContactLocalIds(localId, documentId, aliases),
-  };
 }
 
 export async function loadCurrentSelfContactIdentityFromEngine(

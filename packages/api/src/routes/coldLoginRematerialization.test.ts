@@ -4,25 +4,24 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   isDocumentEditAttributionResponse,
+  isDocumentSyncResponse,
   isDocumentWriterProjectionResponse,
   isPrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import {
-  COLD_DOCUMENT_TEXT,
-  coldRematerializeEncryptedDocument,
-  createEncryptedColdDocument,
-} from "../../test/helpers/coldSdkRematerialization";
 import { listContainerDocumentPage } from "../../test/helpers/containerDocumentLaneQuery";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
 } from "../../test/helpers/containerParentLaneQuery";
 import {
-  asVerifiedContainerManifest,
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../test/helpers/keyingWriterProjectionKit";
+import {
+  createPureApiDocument,
+  syncPureApiDocument,
+} from "../../test/helpers/pureApiDocumentOps";
 import {
   type DecryptableStoredRootFixture,
   recoverRegisteredRootKek,
@@ -102,13 +101,15 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
       owner,
       root: await bootstrapRoot(owner),
     });
-    const organizationId = asVerifiedContainerManifest(root.bundle).state
-      .organizationId;
-    const created = await createEncryptedColdDocument({
+    const created = await createPureApiDocument({
       containerId: root.kekState.containerId,
-      organizationId,
       owner,
     });
+    const pushed = await syncPureApiDocument({
+      documentId: created.documentId,
+      writer: owner,
+    });
+    expect(pushed.status).toBe(200);
 
     const grantedGroupId = await grantColdReader({
       grantKind,
@@ -205,15 +206,27 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
       expect(currentRootKek.keyring).not.toBeNull();
     }
 
-    const rematerialized = await coldRematerializeEncryptedDocument({
-      documentId: created.documentId,
-      organizationId,
-      owner,
-      reader,
-    });
-    expect(rematerialized.policyFetchCount).toBeGreaterThan(0);
-    expect(rematerialized.recoveredText).toBe(COLD_DOCUMENT_TEXT);
-    expect(rematerialized.updateIds).toContain(created.updateId);
+    const syncResponse = await postJson(
+      `/documents/${created.documentId}/sync`,
+      reader.token,
+      {
+        contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
+        expectedLinkSetManifestHash: projection.documentManifest.manifestHash,
+        expectedTargetHash: projection.contentKeyBundle.targetHash,
+        localVersionVector: null,
+        outgoingUpdates: [],
+        supportsPullPagination: true,
+      },
+    );
+    expect(syncResponse.status, await syncResponse.clone().text()).toBe(200);
+    const synced: unknown = await syncResponse.json();
+    invariant(
+      isDocumentSyncResponse(synced),
+      "expected a cold reader document sync response",
+    );
+    expect(synced.updates.map((update) => update.id)).toContain(
+      pushed.updateId,
+    );
 
     const attributionResponse = await routeApp.request(
       `/documents/${created.documentId}/attribution`,

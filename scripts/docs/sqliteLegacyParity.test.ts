@@ -57,29 +57,20 @@ function effectivePrimaryKeyColumns(table: {
 }
 
 /**
- * Keeps the legacy TypeScript Drizzle SQLite schema in `packages/client-sdk`
- * and `packages/app-domain` aligned with the Rust-generated
+ * Tables whose legacy TypeScript Drizzle schema has already been retired as
+ * part of #3840 and are now owned exclusively by Rust (`packages/core`).
+ */
+const RETIRED_LEGACY_TS_TABLES = new Set(["contact_projection"]);
+
+/**
+ * Keeps the remaining legacy TypeScript Drizzle SQLite schema in
+ * `packages/client-sdk` aligned with the Rust-generated
  * `generated/database/sqlite.json` until Section 3 of #3840 retires the TS schemas.
  */
 describe("legacy TS Drizzle SQLite schema parity", () => {
   test("matches Rust-generated generated/database/sqlite.json without drift", () => {
-    const extraFiles = [
-      ...new Bun.Glob(
-        "packages/app-domain/src/document-projectors/*Schema.ts",
-      ).scanSync(repositoryRoot),
-    ]
-      .filter((file) => !/\.test(Utils)?\.ts$/.test(file))
-      .sort()
-      .map((file) => resolve(repositoryRoot, file));
-
     const result = Bun.spawnSync({
-      cmd: [
-        process.execPath,
-        "run",
-        "--silent",
-        "schema:describe",
-        ...extraFiles,
-      ],
+      cmd: [process.execPath, "run", "--silent", "schema:describe"],
       cwd: resolve(repositoryRoot, "packages/client-sdk"),
       stderr: "inherit",
       stdout: "pipe",
@@ -102,12 +93,15 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
     const legacyTables = [...legacy.tables].sort((left, right) =>
       left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
     );
+    const expectedTables = canonical.tables.filter(
+      (table) => !RETIRED_LEGACY_TS_TABLES.has(table.name),
+    );
     expect(legacyTables.map((table) => table.name)).toEqual(
-      canonical.tables.map((table) => table.name),
+      expectedTables.map((table) => table.name),
     );
 
-    for (let index = 0; index < canonical.tables.length; index += 1) {
-      const expected = canonical.tables[index];
+    for (let index = 0; index < expectedTables.length; index += 1) {
+      const expected = expectedTables[index];
       const actual = legacyTables[index];
       if (expected === undefined || actual === undefined) {
         throw new Error(`Missing table at index ${index}`);

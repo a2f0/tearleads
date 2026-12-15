@@ -351,3 +351,35 @@ export function createEngineDocumentQueries(
     },
   };
 }
+
+/**
+ * Discards local-only queued edits for a synced document on the Rust engine:
+ * verifies the document is still bound to `remoteId`, closes any open session
+ * discarding unsaved edits, deletes the local copy, and requests sync so the
+ * server copy re-hydrates cleanly.
+ */
+export async function discardEngineDocumentLocalState(
+  client: EngineClient | null,
+  localId: string,
+  remoteId: string,
+): Promise<boolean> {
+  if (!client) return false;
+  const summary = await loadEngineDocumentSummary(client, localId);
+  if (!summary || summary.documentId !== remoteId) {
+    return false;
+  }
+  await client
+    .dispatch({ discardUnsaved: true, localId, method: "closeDocumentSession" })
+    .catch(() => undefined);
+  const deleted = await client.dispatch({
+    force: true,
+    localId,
+    method: "deleteDocument",
+    purgeBlobs: true,
+  });
+  if (deleted.kind !== "documentDeleted" || !deleted.result.deleted) {
+    return false;
+  }
+  void client.dispatch({ method: "syncNow" }).catch(() => undefined);
+  return true;
+}

@@ -1,15 +1,15 @@
-import {
-  type ContainerDocumentLinks,
-  type ContainerDocumentQueries,
-  type ContainerNode,
-  type DocumentSummary,
-  type DomainScope,
-  discardRegisteredDocumentLocalState,
-  requestAllDomainSyncLanes,
-  requestContainerContentsDocumentPriming,
+import type {
+  ContainerDocumentLinks,
+  ContainerDocumentQueries,
+  ContainerNode,
+  DocumentSummary,
+  DomainScope,
+  EngineClient,
 } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useAppNavigationActions } from "../../../../navigation/AppNavigationProvider";
+import { discardEngineDocumentLocalState } from "../../../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,
   isExplorerOrphanedDocumentsId,
@@ -68,14 +68,19 @@ interface ExplorerRecoveryDocumentActionsParams {
   ) => void;
 }
 
+function triggerEngineSyncNow(engineClient: EngineClient | null): void {
+  void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+}
+
 async function discardLocalDocumentByState(params: {
   documentLinks: ContainerDocumentLinks;
-  domainScope: DomainScope;
+  engineClient: EngineClient | null;
   expectedKind?: "local-edits" | "local-copy" | undefined;
   localId: string;
   summary: DocumentSummary | null;
 }): Promise<boolean> {
-  const { documentLinks, domainScope, expectedKind, localId, summary } = params;
+  const { documentLinks, engineClient, expectedKind, localId, summary } =
+    params;
   const isRegisteredPlaced =
     summary !== null &&
     summary.documentId !== null &&
@@ -89,13 +94,11 @@ async function discardLocalDocumentByState(params: {
   if (summary.containerId === null) {
     return documentLinks.discardOrphanedDocument(localId);
   }
-  const discarded = await discardRegisteredDocumentLocalState(
-    domainScope,
+  return discardEngineDocumentLocalState(
+    engineClient,
     localId,
     summary.documentId,
   );
-  if (discarded) requestContainerContentsDocumentPriming(domainScope);
-  return discarded;
 }
 
 function shouldAllowCrossOrganizationCopy(params: {
@@ -173,12 +176,12 @@ function useDocumentCopyAction(params: ExplorerRecoveryDocumentActionsParams) {
 
 function useDocumentDiscardActions(
   params: ExplorerRecoveryDocumentActionsParams,
+  engineClient: EngineClient | null,
 ) {
   const {
     bumpDocumentListRevision,
     documentLinks,
     documentQueries,
-    domainScope,
     logError,
     onDocumentLinksChanged,
     reportBackgroundError,
@@ -194,7 +197,7 @@ function useDocumentDiscardActions(
         const summary = await documentQueries.loadDocumentSummary(localId);
         const discarded = await discardLocalDocumentByState({
           documentLinks,
-          domainScope,
+          engineClient,
           expectedKind,
           localId,
           summary,
@@ -205,7 +208,7 @@ function useDocumentDiscardActions(
         }
         bumpDocumentListRevision();
         if (summary?.containerId) onDocumentLinksChanged([summary.containerId]);
-        requestAllDomainSyncLanes(domainScope);
+        triggerEngineSyncNow(engineClient);
         if (selectedDocumentId === localId) {
           selectExplorerItem(
             summary?.containerId ?? EXPLORER_ORPHANED_DOCUMENTS_ID,
@@ -222,7 +225,7 @@ function useDocumentDiscardActions(
       bumpDocumentListRevision,
       documentLinks,
       documentQueries,
-      domainScope,
+      engineClient,
       logError,
       onDocumentLinksChanged,
       reportBackgroundError,
@@ -236,18 +239,17 @@ function useDocumentDiscardActions(
   >(
     async (localId, remoteId) => {
       try {
-        const discarded = await discardRegisteredDocumentLocalState(
-          domainScope,
+        const discarded = await discardEngineDocumentLocalState(
+          engineClient,
           localId,
           remoteId,
         );
         if (discarded) {
-          requestContainerContentsDocumentPriming(domainScope);
           bumpDocumentListRevision();
         } else {
           reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardRefusedStatus);
         }
-        requestAllDomainSyncLanes(domainScope);
+        triggerEngineSyncNow(engineClient);
         return discarded;
       } catch (error) {
         logError("Failed to discard document local edits", error);
@@ -255,18 +257,20 @@ function useDocumentDiscardActions(
         return false;
       }
     },
-    [bumpDocumentListRevision, domainScope, logError, reportBackgroundError],
+    [bumpDocumentListRevision, engineClient, logError, reportBackgroundError],
   );
 
   return { discardDocumentEdits, discardLocalDocument };
 }
 
-function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
+function useMoveCancelActions(
+  params: ExplorerRecoveryDocumentActionsParams,
+  engineClient: EngineClient | null,
+) {
   const {
     bumpDocumentListRevision,
     cancelContainerMove: storeCancelContainerMove,
     documentLinks,
-    domainScope,
     logError,
     mergeDocumentSummary,
     onDocumentLinksChanged,
@@ -294,7 +298,7 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
         if (result.restoredContainerId) {
           onDocumentLinksChanged([result.restoredContainerId]);
         }
-        requestAllDomainSyncLanes(domainScope);
+        triggerEngineSyncNow(engineClient);
         return true;
       } catch (error) {
         logError("Failed to cancel document move", error);
@@ -305,7 +309,7 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
     [
       bumpDocumentListRevision,
       documentLinks,
-      domainScope,
+      engineClient,
       logError,
       mergeDocumentSummary,
       onDocumentLinksChanged,
@@ -330,7 +334,7 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
           );
         } else {
           bumpDocumentListRevision();
-          requestAllDomainSyncLanes(domainScope);
+          triggerEngineSyncNow(engineClient);
         }
         return cancelled;
       } catch (error) {
@@ -341,7 +345,7 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
     },
     [
       bumpDocumentListRevision,
-      domainScope,
+      engineClient,
       logError,
       reportBackgroundError,
       storeCancelContainerMove,
@@ -353,11 +357,11 @@ function useMoveCancelActions(params: ExplorerRecoveryDocumentActionsParams) {
 
 function useDiscardBlockedContainerCreateAction(
   params: ExplorerRecoveryDocumentActionsParams,
+  engineClient: EngineClient | null,
 ) {
   const {
     bumpDocumentListRevision,
     discardBlockedContainerCreate: storeDiscardBlockedContainerCreate,
-    domainScope,
     logError,
     reportBackgroundError,
   } = params;
@@ -371,7 +375,7 @@ function useDiscardBlockedContainerCreateAction(
         const discarded = await storeDiscardBlockedContainerCreate(containerId);
         if (discarded) {
           bumpDocumentListRevision();
-          requestAllDomainSyncLanes(domainScope);
+          triggerEngineSyncNow(engineClient);
         } else {
           reportBackgroundError(EXPLORER_LABELS.writeQueueDiscardRefusedStatus);
         }
@@ -384,7 +388,7 @@ function useDiscardBlockedContainerCreateAction(
     },
     [
       bumpDocumentListRevision,
-      domainScope,
+      engineClient,
       logError,
       reportBackgroundError,
       storeDiscardBlockedContainerCreate,
@@ -396,19 +400,21 @@ export function useExplorerRecoveryDocumentActions(
   params: ExplorerRecoveryDocumentActionsParams,
 ): ExplorerRecoveryActions {
   const { openMiniApp } = useAppNavigationActions();
+  const engineClient = useIdentityEngineClient();
   const {
     bumpDocumentListRevision,
     documentQueries,
-    domainScope,
     logError,
     reportBackgroundError,
     selectExplorerItem,
   } = params;
   const copyDocument = useDocumentCopyAction(params);
-  const discardActions = useDocumentDiscardActions(params);
-  const moveActions = useMoveCancelActions(params);
-  const discardBlockedContainerCreate =
-    useDiscardBlockedContainerCreateAction(params);
+  const discardActions = useDocumentDiscardActions(params, engineClient);
+  const moveActions = useMoveCancelActions(params, engineClient);
+  const discardBlockedContainerCreate = useDiscardBlockedContainerCreateAction(
+    params,
+    engineClient,
+  );
 
   const retryDocumentSync = useCallback<
     ExplorerRecoveryActions["retryDocumentSync"]
@@ -424,15 +430,14 @@ export function useExplorerRecoveryDocumentActions(
         logError("Failed to retry document sync", error);
         reportBackgroundError(EXPLORER_LABELS.writeQueueRetryFailedStatus);
       } finally {
-        requestAllDomainSyncLanes(domainScope);
-        requestContainerContentsDocumentPriming(domainScope);
+        triggerEngineSyncNow(engineClient);
         bumpDocumentListRevision();
       }
     },
     [
       bumpDocumentListRevision,
       documentQueries,
-      domainScope,
+      engineClient,
       logError,
       reportBackgroundError,
     ],

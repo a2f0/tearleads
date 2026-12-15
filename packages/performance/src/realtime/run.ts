@@ -23,13 +23,13 @@ export async function seedTree(input: {
       database: input.database,
       userId: account.userId,
       fanout: input.fanout,
-      containerIds: account.declarationOrder(),
-      rootContainerIds: account.rootContainerIds(),
+      containerIds: await account.declarationOrder(),
+      rootContainerIds: await account.rootContainerIds(),
       seededAt: new Date().toISOString(),
       seedMs: Math.round(performance.now() - started),
     };
   } finally {
-    account.close();
+    await account.close();
   }
 }
 

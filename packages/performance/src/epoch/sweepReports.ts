@@ -14,9 +14,9 @@ function field(value: unknown, name: string): unknown {
 export type SweepReportPaths = Partial<Record<SweepSuiteName, string>>;
 
 /**
- * The nine report paths of a snapshot: each from `flags` when a flag named
- * it, otherwise from the `perf:sweep` manifest at `path`. A flag wins, so a
- * suite rerun after the sweep replaces or completes it. Every suite must
+ * The five sweep report paths of a snapshot: each from `flags` when a flag
+ * named it, otherwise from the `perf:sweep` manifest at `path`. A flag wins,
+ * so a suite rerun after the sweep replaces or completes it. Every suite must
  * have a report from one or the other: a suite that failed, was skipped, or
  * never ran would otherwise leave its dimension out of the snapshot without
  * saying so.

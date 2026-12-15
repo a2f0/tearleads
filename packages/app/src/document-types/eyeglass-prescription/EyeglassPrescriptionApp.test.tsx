@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
@@ -15,6 +14,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
+import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -26,7 +26,7 @@ test(
     const hostConfig = createTestHostConfig({
       localIdentityNamespace,
     }).withOverrides(storage.hostOverrides());
-    const { view, sdk } = renderLifecyclePane(hostConfig);
+    const { view } = renderLifecyclePane(hostConfig);
     await generateIdentityAndWaitForDb(view);
     const explorer = await openExplorer(view);
     const panel = within(explorer);
@@ -50,9 +50,7 @@ test(
       await waitFor(() => expect(input.value).toBe(value));
     }
     fireEvent.click(panel.getByRole("button", { name: "Done" }));
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
     await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
     view.unmount();
     await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {

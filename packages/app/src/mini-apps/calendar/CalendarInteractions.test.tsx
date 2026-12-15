@@ -3,7 +3,6 @@ import {
   addDaysIso,
   localTodayIso,
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
-import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
@@ -16,6 +15,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
+import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(async () => {
   cleanup();
@@ -74,7 +74,7 @@ test(
   "Open in Calendar hand-off opens Calendar, un-hides hidden target calendar, and clears route segments",
   async () => {
     const today = localTodayIso();
-    const { view, sdk } = renderLifecyclePane(
+    const { view } = renderLifecyclePane(
       createTestHostConfig({
         localIdentityNamespace: "calendar-open-in-calendar",
       }),
@@ -105,9 +105,7 @@ test(
       target: { value: today },
     });
     fireEvent.click(createRegion.getByRole("button", { name: "Add Event" }));
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
     // Click "Open in Calendar" from the Calendar document toolbar.
     fireEvent.click(

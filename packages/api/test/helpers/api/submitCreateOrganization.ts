@@ -13,6 +13,13 @@ import { createRegistrationRequestBody } from "./submitRegistration";
 export async function createOrganizationRequestBody(
   user: TestUser,
   options: {
+    artifactSigner?:
+      | {
+          readonly signerDeviceId: string;
+          readonly signingPrivateKey: Uint8Array;
+          readonly signingPublicKey: Uint8Array;
+        }
+      | undefined;
     includeOrganizationProfileDocument?: boolean | undefined;
     includeRosterProfileDocument?: boolean | undefined;
     includeTrashSystemContainer?: boolean | undefined;

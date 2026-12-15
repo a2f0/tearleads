@@ -4,9 +4,8 @@ import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
-import * as PrimaryOrg from "../../providers/sdk/usePrimaryLocalOrganization";
 import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
 import { ContactsProvider } from "./ContactsProvider";
@@ -22,15 +21,29 @@ const V1_SLOT =
 const V2_SLOT =
   "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as UserSystemContainer["systemSlot"];
 
-function contactsNode(input: {
-  id: string;
-  slot: UserSystemContainer["systemSlot"];
-  status: ContainerNode["syncState"]["status"];
-}): ContainerNode {
+function contactsSpec(
+  systemSlot: UserSystemContainer["systemSlot"],
+  legacySystemSlots?: ReadonlyArray<UserSystemContainer["systemSlot"]>,
+): UserSystemContainer {
+  return {
+    icon: "theme:address-book",
+    kind: "contacts",
+    ...(legacySystemSlots ? { legacySystemSlots } : {}),
+    name: "Contacts",
+    provisionedAtOrganizationCreation: false,
+    systemSlot,
+  };
+}
+
+function contactsNode(
+  id: string,
+  slot: UserSystemContainer["systemSlot"],
+  status: ContainerNode["syncState"]["status"],
+): ContainerNode {
   return {
     effectiveAccessLevel: "admin",
     icon: "theme:address-book",
-    id: input.id,
+    id,
     kind: "container",
     name: "Contacts",
     organizationId: "org-1",
@@ -42,9 +55,9 @@ function contactsNode(input: {
       pendingAttachmentCount: 0,
       pendingUpdateCount: 0,
       refusalCode: null,
-      status: input.status,
+      status,
     },
-    systemSlot: input.slot,
+    systemSlot: slot,
   };
 }
 
@@ -89,10 +102,6 @@ function mountContactsProvider(input: {
       typeof TearleadsProvider.useTearleadsRuntime
     >,
   );
-  spyOn(PrimaryOrg, "usePrimaryLocalOrganization").mockReturnValue({
-    organizationId: "org-1",
-    ready: true,
-  });
   spyOn(DeviceFirstProvider, "useDeviceFirstContainerContents").mockReturnValue(
     {
       containerStore,
@@ -121,65 +130,36 @@ function mountContactsProvider(input: {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
 
-test("ContactsProvider skips bootstrapping Contacts while user encryption keys are still hydrating", async () => {
-  const { ensureSystemContainer } = mountContactsProvider({
-    nodes: [
-      contactsNode({ id: "local-v1", slot: V1_SLOT, status: "local-only" }),
-    ],
-    systemContainers: [
-      {
-        icon: "theme:address-book",
-        kind: "contacts",
-        name: "Contacts",
-        provisionedAtOrganizationCreation: false,
-        systemSlot: V1_SLOT,
-      },
-    ],
-    userEncryptionSecretKeys: [],
-  });
-
-  await flush();
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("ContactsProvider skips promoting a local-only legacy v1 Contacts node when v2 keys are present", async () => {
-  const { ensureSystemContainer } = mountContactsProvider({
-    nodes: [
-      contactsNode({ id: "local-v1", slot: V1_SLOT, status: "local-only" }),
-    ],
-    systemContainers: [
-      {
-        icon: "theme:address-book",
-        kind: "contacts",
-        legacySystemSlots: [V1_SLOT],
-        name: "Contacts",
-        provisionedAtOrganizationCreation: false,
-        systemSlot: V2_SLOT,
-      },
-    ],
-    userEncryptionSecretKeys: [new Uint8Array(32).fill(0x22)],
-  });
-
-  await flush();
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("ContactsProvider queues v2 Contacts bootstrap when encryption keys are ready and no local-only legacy node blocks it", async () => {
-  const { ensureSystemContainer } = mountContactsProvider({
-    nodes: [],
-    systemContainers: [
-      {
-        icon: "theme:address-book",
-        kind: "contacts",
-        legacySystemSlots: [V1_SLOT],
-        name: "Contacts",
-        provisionedAtOrganizationCreation: false,
-        systemSlot: V2_SLOT,
-      },
-    ],
-    userEncryptionSecretKeys: [new Uint8Array(32).fill(0x22)],
-  });
-
-  await waitFor(() => expect(ensureSystemContainer).toHaveBeenCalledTimes(1));
-  expect(ensureSystemContainer.mock.calls[0]?.[0]).toBe(V2_SLOT);
+test("ContactsProvider never creates Contacts on its own and waits for SystemBootstrapProvider", async () => {
+  const v2Key = [new Uint8Array(32).fill(0x22)];
+  const localV1 = [contactsNode("local-v1", V1_SLOT, "local-only")];
+  const scenarios = [
+    // Fresh sign-in with v2 keys ready before the account's Contacts folder
+    // (which may sit on v1 or v2) has been listed: opening Contacts must not
+    // race SystemBootstrapProvider by queuing a second folder on v2.
+    {
+      nodes: [],
+      systemContainers: [contactsSpec(V2_SLOT, [V1_SLOT])],
+      userEncryptionSecretKeys: v2Key,
+    },
+    // While user encryption keys are still hydrating over a local-only v1 node.
+    {
+      nodes: localV1,
+      systemContainers: [contactsSpec(V1_SLOT)],
+      userEncryptionSecretKeys: [],
+    },
+    // When a local-only legacy v1 node exists alongside v2 keys.
+    {
+      nodes: localV1,
+      systemContainers: [contactsSpec(V2_SLOT, [V1_SLOT])],
+      userEncryptionSecretKeys: v2Key,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const { ensureSystemContainer } = mountContactsProvider(scenario);
+    await flush();
+    expect(ensureSystemContainer).not.toHaveBeenCalled();
+    cleanup();
+    mock.restore();
+  }
 });

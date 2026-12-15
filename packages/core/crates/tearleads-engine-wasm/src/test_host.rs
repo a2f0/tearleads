@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, SqlQuery, StoragePort};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
+};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -214,4 +217,34 @@ impl EngineHostCallbacks for FaultySqlHost {
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
         self.inner.fill_random(dst)
     }
+}
+
+pub(crate) fn save_test_device_enrollment(
+    storage: &mut impl StoragePort,
+    trust_domain: &str,
+    user_id: &str,
+    status: DeviceEnrollmentStatus,
+    device_id: &str,
+    key_epoch_secrets: String,
+    chain_version: i64,
+) {
+    let row = UserDeviceEnrollment {
+        identity_trust_domain: trust_domain.to_owned(),
+        user_id: user_id.to_owned(),
+        status,
+        device_id: device_id.to_owned(),
+        signing_public_key: "pub-sign".to_owned(),
+        signing_private_key: "SECRET-SIGN-KEY".to_owned(),
+        encapsulation_public_key: "pub-enc".to_owned(),
+        encapsulation_secret_key: "SECRET-ENC-KEY".to_owned(),
+        key_epoch_secrets,
+        chain_version,
+        chain_state_hash: if chain_version == 0 {
+            String::new()
+        } else {
+            "a".repeat(64)
+        },
+        updated_at: "2026-04-01T00:00:03Z".to_owned(),
+    };
+    let _ = save_user_device_enrollment(storage, &row, false).expect("save test enrollment");
 }

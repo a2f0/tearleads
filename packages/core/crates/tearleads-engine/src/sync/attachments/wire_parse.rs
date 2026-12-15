@@ -8,6 +8,7 @@ use super::super::{SyncError, is_sha256_hex};
 use super::wire_types::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
     MultipartPartUploadGrantWire, MultipartStageStatusWire, MultipartUploadedPartWire,
+    RecoverableBlobAttachmentSummaryWire,
 };
 
 pub(super) fn parse_attachment_summary(
@@ -42,6 +43,27 @@ pub(super) fn parse_attachment_summary(
         content_key_epoch: u32::try_from(ep_u64)
             .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?,
     })
+}
+
+pub(crate) fn parse_recoverable_document_attachments_list(
+    resp: &Value,
+) -> Result<Vec<RecoverableBlobAttachmentSummaryWire>, SyncError> {
+    let arr = resp.as_array().ok_or_else(|| {
+        SyncError::protocol("recoverable document attachments response must be array")
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let obj = entry
+            .as_object()
+            .ok_or_else(|| SyncError::protocol("recoverable attachment summary must be object"))?;
+        let detached_at = req_str(obj, "detachedAt")?.to_owned();
+        let summary = parse_attachment_summary(entry)?;
+        out.push(RecoverableBlobAttachmentSummaryWire {
+            summary,
+            detached_at,
+        });
+    }
+    Ok(out)
 }
 
 fn refill_write_authorization_targets(

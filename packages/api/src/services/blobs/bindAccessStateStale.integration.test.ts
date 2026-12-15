@@ -1,14 +1,7 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import {
-  BlobAttachmentService,
-  type BlobBytes,
-  cacheReferencedPrincipalPolicies,
-} from "@tearleads/client-sdk";
-import { createTestExecSql, createTestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { trustedResolver } from "../../../test/helpers/coldSdkRematerialization";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
 import {
   buildReciteRequest,
   postRecite,
@@ -17,33 +10,20 @@ import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { withProjectionHistoryRecovery } from "../../../test/helpers/projectionHistoryRecovery";
+import {
+  buildBindFromProjection,
+  buildDetachFromProjection,
+  stageRouteBlob,
+} from "../../../test/helpers/pureApiBlobOps";
+import {
+  createPureApiDocument,
+  fetchDocumentProjection,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { createSdkRemoteDocument as createRemoteDocument } from "../../../test/helpers/sdkRemoteDocuments";
 import { routeApp } from "../../routeApp";
+import { sha256Hex } from "../../utils/sha256";
 
-function createRouteFetchMock(origin: string) {
-  const originalFetch = globalThis.fetch;
-  const fetchHandler = (
-    input: Parameters<typeof fetch>[0],
-    init?: Parameters<typeof fetch>[1],
-  ) => {
-    const url = input instanceof Request ? input.url : String(input);
-    return url.startsWith(`${origin}/`)
-      ? Promise.resolve(
-          routeApp.request(
-            input instanceof URL ? input.toString() : input,
-            init,
-          ),
-        )
-      : originalFetch(input, init);
-  };
-  return spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(fetchHandler, { preconnect: originalFetch.preconnect }),
-  );
-}
-
-test("SDK recovers from container recite between staging and bind without re-uploading bytes, and retries stale detach", async () => {
+test("blob bind and detach return 409 attachment_access_state_stale after recite and reuse staged bytes on retry", async () => {
   const alice = createTestUser();
   await registerUser(alice);
   await authenticate(alice);
@@ -51,123 +31,89 @@ test("SDK recovers from container recite between staging and bind without re-upl
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
 
-  const origin = "http://bind-access-state-stale.test";
-  const fetchMock = createRouteFetchMock(origin);
-  const aliceDb = await createTestExecSql("alice-bind-access-stale");
-  const aliceApi = new ApiClient(origin);
+  const server = Bun.serve({
+    fetch: (request) => routeApp.fetch(request),
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  const aliceApi = new ApiClient(server.url.origin);
   aliceApi.setAuthToken(alice.token);
 
-  const resolveProjectionUserKey = trustedResolver(alice);
-  const aliceWarm = withProjectionHistoryRecovery({
-    apiClient: aliceApi,
-    execSql: aliceDb.execSql,
-    resolveTrustedUserIdentity: resolveProjectionUserKey,
-    warmer: async (input) =>
-      cacheReferencedPrincipalPolicies({
-        ...input,
-        execSql: aliceDb.execSql,
-        currentPolicyReader: aliceApi,
-        reportSecurityIncident: async () => undefined,
-        resolveTrustedUserIdentity: resolveProjectionUserKey,
-      }),
-  });
-  const author = {
-    organizationId,
-    signerDeviceId: "alice-device",
-    signerKeyFingerprint: alice.fingerprint,
-    signerPrivateKey: alice.signing.signingPrivateKey,
-    signerUserId: alice.userId,
-  };
-  const logs: string[] = [];
-  const aliceBlobs = new BlobAttachmentService({
-    api: aliceApi,
-    encapsulationSecretKey: alice.userEncryptionKem.secretKey,
-    execSql: aliceDb.execSql,
-    log: (message) => logs.push(message),
-    reportSecurityIncident: async () => undefined,
-  });
-
   try {
-    const doc = await createRemoteDocument({
-      apiClient: aliceApi,
-      author,
+    const doc = await createPureApiDocument({
       containerId: root.kekState.containerId,
-      execSql: aliceDb.execSql,
-      resolveProjectionUserKey,
-      targetSecretKey: alice.userEncryptionKem.secretKey,
-      warmReferencedPrincipalPolicies: aliceWarm,
+      owner: alice,
     });
-    if (!doc?.response) throw new Error("Expected created document");
     const documentId = doc.documentId;
-
-    const initialProjection =
-      await aliceApi.getDocumentWriterProjection(documentId);
-    if (!initialProjection) throw new Error("Expected writer projection");
+    const initialProjection = await fetchDocumentProjection(alice, documentId);
     const initialRootBundle =
       initialProjection.authorizingContainerPaths[0]?.path[0];
     if (!initialRootBundle) throw new Error("Expected root manifest bundle");
 
-    let stageInitiations = 0;
-    const originalInitiate = aliceApi.initiateMultipartBlobStage.bind(aliceApi);
-    aliceApi.initiateMultipartBlobStage = async (...args) => {
-      stageInitiations += 1;
-      return originalInitiate(...args);
-    };
-
-    let staleRetries = 0;
-    let recited = false;
-    const plaintext = new TextEncoder().encode(
-      "household-refrigerator-fixture-bytes",
-    ) as BlobBytes;
-    const uploaded = await aliceBlobs.uploadDocumentAttachment({
-      author,
-      bytes: plaintext,
-      documentId,
-      expectedBindingId: null,
-      onAccessStateStaleRetry: () => {
-        staleRetries += 1;
-      },
-      onStageResolved: async () => {
-        // Advance the root container manifest head mid-upload (just like adding
-        // an admin / reciting after a group policy commit).
-        if (recited) return;
-        recited = true;
-        const reciteBody = await buildReciteRequest({
-          path: [root.bundle],
-          signer: alice,
-        });
-        const reciteResponse = await postRecite(
-          root.kekState.containerId,
-          alice,
-          reciteBody,
-        );
-        expect(reciteResponse.status).toBe(200);
-      },
-      resolveProjectionUserKey,
-      slotId: "photo-1",
-      verifiedDocumentVersion: async () =>
-        committedDocumentVersionVector(documentId),
-      warmReferencedPrincipalPolicies: aliceWarm,
-      writerProjection: initialProjection,
+    // Stage bytes ONCE before container recite.
+    const staged = await stageRouteBlob({
+      apiClient: aliceApi,
+      organizationId,
     });
 
-    expect(recited).toBe(true);
-    expect(uploaded).not.toBeNull();
-    if (!uploaded) throw new Error("Expected recovered attachment upload");
-    // The completed stage was reused without opening a second multipart stage.
-    expect(stageInitiations).toBe(1);
-    expect(staleRetries).toBe(1);
+    // Advance the root container manifest head mid-upload via recite.
+    const reciteResponse = await postRecite(
+      root.kekState.containerId,
+      alice,
+      await buildReciteRequest({
+        path: [root.bundle],
+        signer: alice,
+      }),
+    );
+    expect(reciteResponse.status).toBe(200);
+
+    // Bind citing the pre-recite projection fails with 409 attachment_access_state_stale.
+    const staleBind = await buildBindFromProjection({
+      blobId: staged.blobId,
+      owner: alice,
+      projection: initialProjection,
+      slotId: "photo-1",
+      stagedBlob: staged,
+    });
+    const staleBindRes = await routeApp.request(
+      `/blobs/${staged.blobId}/attachment-bindings`,
+      {
+        body: JSON.stringify(staleBind.request),
+        headers: {
+          Authorization: `Bearer ${alice.token}`,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      },
+    );
+    expect(staleBindRes.status).toBe(409);
+    expect(await staleBindRes.json()).toMatchObject({
+      code: "attachment_access_state_stale",
+    });
+
+    // Retry bind with fresh projection reusing the exact same completed stage.
+    const recitedProjection = await fetchDocumentProjection(alice, documentId);
     const recitedRootBundle =
-      uploaded.writerProjection.authorizingContainerPaths[0]?.path[0];
+      recitedProjection.authorizingContainerPaths[0]?.path[0];
     if (!recitedRootBundle) throw new Error("Expected recited root bundle");
     expect(recitedRootBundle.manifestHash).not.toBe(
       initialRootBundle.manifestHash,
     );
-    expect(logs).toEqual([
-      `Documents: blob bind failed document=${documentId} blob=${uploaded.blobId} status=409 code=attachment_access_state_stale carried=false action=retry-projection`,
-    ]);
 
-    // Verify committed blob bytes hydrate and decrypt back to original plaintext.
+    const freshBind = await buildBindFromProjection({
+      blobId: staged.blobId,
+      owner: alice,
+      projection: recitedProjection,
+      slotId: "photo-1",
+      stagedBlob: staged,
+    });
+    const bound = await aliceApi.bindBlobAttachment(
+      staged.blobId,
+      freshBind.request,
+    );
+    expect(bound?.bindingId).toBe(freshBind.binding.bindingId);
+
+    // Verify committed blob bytes are served verbatim.
     const bindings = await aliceApi.listDocumentAttachments(documentId, {
       refresh: true,
     });
@@ -176,51 +122,60 @@ test("SDK recovers from container recite between staging and bind without re-upl
     if (!binding) throw new Error("Expected committed binding");
     const downloaded = await aliceApi.getBlobBytes(binding.blobId);
     if (!downloaded) throw new Error("Expected blob bytes");
-    const encryptedBytes = new Uint8Array(
+    const downloadedBytes = new Uint8Array(
       await new Response(downloaded.encryptedBytes).arrayBuffer(),
-    ) as BlobBytes;
-    const decrypted = await aliceBlobs.decryptDocumentAttachmentBlob({
-      binding,
-      encryptedBytes,
-      expectedDocumentId: documentId,
-      expectedSlotId: "photo-1",
-      resolveProjectionUserKey,
-      warmReferencedPrincipalPolicies: aliceWarm,
-      writerProjection: uploaded.writerProjection,
-    });
-    expect(decrypted).toEqual(plaintext);
+    );
+    expect(sha256Hex(downloadedBytes)).toBe(staged.sha256);
 
-    // Recite the root container again so `uploaded.writerProjection` is stale,
-    // and prove detach also recovers via `409 attachment_access_state_stale`.
-    const secondReciteBody = await buildReciteRequest({
-      path: [recitedRootBundle],
-      signer: alice,
-    });
+    // Recite root again so `recitedProjection` is stale, proving detach also
+    // returns 409 attachment_access_state_stale and succeeds on fresh retry.
     const secondReciteResponse = await postRecite(
       root.kekState.containerId,
       alice,
-      secondReciteBody,
+      await buildReciteRequest({
+        path: [recitedRootBundle as unknown as typeof root.bundle],
+        signer: alice,
+      }),
     );
     expect(secondReciteResponse.status).toBe(200);
 
-    const detached = await aliceBlobs.detachDocumentAttachment({
-      author,
-      bindingId: uploaded.bindingId,
-      blobId: uploaded.blobId,
-      documentId,
-      documentVersionVector: await committedDocumentVersionVector(documentId),
-      resolveProjectionUserKey,
-      slotId: "photo-1",
-      warmReferencedPrincipalPolicies: aliceWarm,
-      writerProjection: uploaded.writerProjection,
+    const staleDetachReq = await buildDetachFromProjection({
+      binding: freshBind.binding,
+      owner: alice,
+      projection: recitedProjection,
     });
-    expect(detached?.response.bindingId).toBe(uploaded.bindingId);
+    const staleDetachRes = await routeApp.request(
+      `/blobs/${staged.blobId}/attachment-bindings/${freshBind.binding.bindingId}/detach`,
+      {
+        body: JSON.stringify(staleDetachReq),
+        headers: {
+          Authorization: `Bearer ${alice.token}`,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      },
+    );
+    expect(staleDetachRes.status).toBe(409);
+    expect(await staleDetachRes.json()).toMatchObject({
+      code: "attachment_access_state_stale",
+    });
+
+    const latestProjection = await fetchDocumentProjection(alice, documentId);
     expect(
-      detached?.writerProjection.authorizingContainerPaths[0]?.path[0]
-        ?.manifestHash,
+      latestProjection.authorizingContainerPaths[0]?.path[0]?.manifestHash,
     ).not.toBe(recitedRootBundle.manifestHash);
+    const freshDetachReq = await buildDetachFromProjection({
+      binding: freshBind.binding,
+      owner: alice,
+      projection: latestProjection,
+    });
+    const detached = await aliceApi.detachBlobAttachment(
+      staged.blobId,
+      freshBind.binding.bindingId,
+      freshDetachReq,
+    );
+    expect(detached?.bindingId).toBe(freshBind.binding.bindingId);
   } finally {
-    fetchMock.mockRestore();
-    aliceDb.close();
+    await server.stop(true);
   }
 });

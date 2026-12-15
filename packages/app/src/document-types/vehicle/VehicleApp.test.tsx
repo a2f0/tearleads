@@ -3,7 +3,6 @@ import {
   readVehicleFieldValues,
   type VehicleDocumentFields,
 } from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
-import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import {
   cleanup,
   fireEvent,
@@ -25,6 +24,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
+import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 import { VehicleFields } from "./VehicleApp";
 
 afterEach(async () => {
@@ -70,7 +70,7 @@ test(
     const hostConfig = createTestHostConfig({
       localIdentityNamespace,
     }).withOverrides(storage.hostOverrides());
-    const { view, sdk } = renderLifecyclePane(hostConfig);
+    const { view } = renderLifecyclePane(hostConfig);
     await generateIdentityAndWaitForDb(view);
     const explorer = await openExplorer(view);
     const panel = within(explorer);
@@ -116,9 +116,7 @@ test(
     await panel.findByDisplayValue("Oil change");
     fireEvent.click(panel.getByRole("button", { name: "Save" }));
     expect(await panel.findByText("PDF document")).toBeTruthy();
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
     await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
     view.unmount();
     await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {

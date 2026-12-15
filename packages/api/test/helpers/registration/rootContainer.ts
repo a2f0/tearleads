@@ -13,8 +13,11 @@ import {
   computeContainerKeyEpochHash,
   deriveContainerAccessManifest,
   deriveContainerKekWrappingPublicKey,
+  normalizeContainerAccessEventBody,
+  readKeyingCanonicalJson,
   toFingerprint,
 } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type {
   ContainerMutationRequest,
   CreateOrganizationGroupRequest,
@@ -53,6 +56,8 @@ export interface RootContainerCreateArtifacts {
 
 export async function createRootContainerArtifacts(input: {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
+  memberGroup?: CreateOrganizationGroupRequest | undefined;
+  systemSlot?: ContainerSystemSlot | null | undefined;
   encapsulationPublicKey: Uint8Array;
   userDeviceStateHash?: string | undefined;
   userKeyEpoch?: number | undefined;
@@ -72,16 +77,30 @@ export async function createRootContainerArtifacts(input: {
   });
   const adminPrincipalHead = input.adminGroup
     ? await principalHeadFromInitialGroupPolicy({
-        adminGroup: input.adminGroup,
+        group: input.adminGroup,
       })
     : null;
-  const principalPolicies = input.adminGroup
-    ? [
-        await principalPolicyRefFromInitialGroupPolicy({
-          adminGroup: input.adminGroup,
-        }),
-      ]
-    : [];
+  const memberPrincipalHead = input.memberGroup
+    ? await principalHeadFromInitialGroupPolicy({
+        group: input.memberGroup,
+      })
+    : null;
+  const principalPolicies = [
+    ...(input.adminGroup
+      ? [
+          await principalPolicyRefFromInitialGroupPolicy({
+            group: input.adminGroup,
+          }),
+        ]
+      : []),
+    ...(input.memberGroup
+      ? [
+          await principalPolicyRefFromInitialGroupPolicy({
+            group: input.memberGroup,
+          }),
+        ]
+      : []),
+  ];
   const userDeviceStateHash = input.userDeviceStateHash ?? "0".repeat(64);
   const userKeyEpoch = input.userKeyEpoch ?? 1;
   const directUserDeviceHeads = adminPrincipalHead
@@ -94,12 +113,13 @@ export async function createRootContainerArtifacts(input: {
           keyFingerprint: await toFingerprint(input.encapsulationPublicKey),
         },
       ];
-  const body: ContainerCreateAccessEventBody = {
-    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-      containerId: input.rootContainerId,
-      keyMaterial: containerKey,
-    }),
-    systemSlot: null,
+  const containerKeyPublicKey = await deriveContainerKekWrappingPublicKey({
+    containerId: input.rootContainerId,
+    keyMaterial: containerKey,
+  });
+  const rawBody: ContainerCreateAccessEventBody = {
+    containerKeyPublicKey,
+    systemSlot: input.systemSlot ?? null,
     eventType: "container.create",
     parentContainerId: null,
     parentManifestHash: null,
@@ -111,10 +131,29 @@ export async function createRootContainerArtifacts(input: {
         subjectId: adminPrincipalHead?.principalId ?? input.userId,
         subjectType: adminPrincipalHead?.principalType ?? "user",
       },
+      ...(memberPrincipalHead
+        ? [
+            {
+              accessLevel: "read" as const,
+              subjectId: memberPrincipalHead.principalId,
+              subjectType: "group" as const,
+            },
+          ]
+        : []),
     ],
-    referencedPrincipalHeads: adminPrincipalHead ? [adminPrincipalHead] : [],
+    referencedPrincipalHeads: [
+      ...(adminPrincipalHead ? [adminPrincipalHead] : []),
+      ...(memberPrincipalHead ? [memberPrincipalHead] : []),
+    ],
     referencedUserDeviceHeads: directUserDeviceHeads,
   };
+  const normalizedBody = normalizeContainerAccessEventBody(
+    readKeyingCanonicalJson(rawBody, "root container create body"),
+  );
+  if (normalizedBody.eventType !== "container.create") {
+    throw new Error("Expected normalized container.create body");
+  }
+  const body = normalizedBody;
   const { event, eventHash } = await signRegistrationEvent({
     body,
     eventType: "container.create",
@@ -128,11 +167,8 @@ export async function createRootContainerArtifacts(input: {
     signerUserId: input.userId,
   });
   const state: ContainerAccessManifestState = {
-    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-      containerId: input.rootContainerId,
-      keyMaterial: containerKey,
-    }),
-    systemSlot: null,
+    containerKeyPublicKey,
+    systemSlot: body.systemSlot,
     version: 1,
     containerId: input.rootContainerId,
     organizationId: input.organizationId,
@@ -180,9 +216,28 @@ export async function createRootContainerArtifacts(input: {
           userKeyEpoch,
           userId: input.userId,
         });
-  const { recipientTarget, userRecipientKey, wrap } = rootRecipient;
-  const recipientTargets = [recipientTarget];
-  const userRecipientKeys = userRecipientKey ? [userRecipientKey] : [];
+  const memberRecipient =
+    memberPrincipalHead && input.memberGroup
+      ? await wrapRootContainerKeyForManagedPrincipal({
+          containerKey,
+          containerKeyEpochId,
+          manifestHash,
+          principalEncapsulationPublicKey:
+            input.memberGroup.initialGroupPolicy.state.encapsulationPublicKey,
+          principalHead: memberPrincipalHead,
+        })
+      : null;
+  const recipientTargets = [
+    rootRecipient.recipientTarget,
+    ...(memberRecipient ? [memberRecipient.recipientTarget] : []),
+  ];
+  const wraps = [
+    rootRecipient.wrap,
+    ...(memberRecipient ? [memberRecipient.wrap] : []),
+  ];
+  const userRecipientKeys = rootRecipient.userRecipientKey
+    ? [rootRecipient.userRecipientKey]
+    : [];
   const keyTargetHash =
     await computeContainerKekRecipientTargetHash(recipientTargets);
   const keyEpochHash = await computeContainerKeyEpochHash(keyEpoch);
@@ -211,7 +266,7 @@ export async function createRootContainerArtifacts(input: {
       keyEpoch: toWireRecord(keyEpoch, "root container request key epoch"),
       predecessorBridge: null,
       keyring: null,
-      wraps: toWireRecords([wrap], "root container request wraps"),
+      wraps: toWireRecords(wraps, "root container request wraps"),
       userRecipientKeys: toWireRecords(
         userRecipientKeys,
         "root container request user recipient keys",
@@ -219,6 +274,6 @@ export async function createRootContainerArtifacts(input: {
     },
     state,
     userRecipientKeys,
-    wraps: [wrap],
+    wraps,
   };
 }

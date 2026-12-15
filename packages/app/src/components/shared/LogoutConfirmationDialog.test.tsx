@@ -110,8 +110,12 @@ test("a device that always wipes offers no choice to keep local data and says wh
 
   expect(view.queryByRole("checkbox")).toBeNull();
   expect(view.queryByText("Keep local data on this device")).toBeNull();
-  // The warning is up front, with what a paired device needs afterwards.
-  expect(view.getByText(/permanently destroyed/u).textContent).toMatch(
+  // The warning is up front, with best-effort removal and what a paired device needs afterwards.
+  const warning = view.getByText(/permanently destroyed/u).textContent;
+  expect(warning).toMatch(
+    /try to remove this device from your account's Devices list/u,
+  );
+  expect(warning).toMatch(
     /pair this device again or restore your recovery key/u,
   );
 

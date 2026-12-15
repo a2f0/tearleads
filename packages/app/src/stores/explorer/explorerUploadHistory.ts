@@ -1,8 +1,7 @@
-import {
-  type ContainerDocumentQueries,
-  type DomainScope,
-  getDomainSyncCoordinatorSnapshot,
-  subscribeToDomainSyncCoordinator,
+import type {
+  ContainerDocumentQueries,
+  DomainScope,
+  EngineClient,
 } from "@tearleads/client-sdk";
 import {
   type ExplorerUploadItem,
@@ -22,9 +21,9 @@ const MAX_RETAINED_UPLOAD_ITEMS = 2000;
 
 /**
  * Every file uploaded in one domain scope, oldest first. Upload managers add
- * and advance items; the history itself confirms an imported file once its
- * document lane completes and the SDK reports nothing left to sync, so a
- * finished upload turns Complete even while no Uploads view is open.
+ * and advance items; the history itself confirms an imported file once the
+ * engine reports nothing left to sync, so a finished upload turns Complete even
+ * while no Uploads view is open.
  */
 export interface ExplorerUploadHistory {
   add: (items: ReadonlyArray<ExplorerUploadItem>) => void;
@@ -39,6 +38,8 @@ export interface ExplorerUploadHistory {
   nextItemId: () => string;
   /** The queries confirmations read; the newest manager's win. */
   setDocumentQueries: (queries: UploadConfirmationQueries) => void;
+  /** The engine client watched while imported uploads await confirmation. */
+  setEngineClient: (client: EngineClient | null) => void;
   subscribe: (listener: () => void) => () => void;
 }
 
@@ -81,33 +82,80 @@ async function confirmUpload(
   itemId: string,
   localId: string,
   dispatch: (itemIds: Iterable<string>, event: ExplorerUploadItemEvent) => void,
+  checkingItemIds: Set<string>,
 ) {
   try {
     const syncState = await source.loadDocumentSyncState(localId);
-    // The transition ignores a confirmation for an item that has since
-    // failed or already been settled.
     if (syncState === null) {
-      // Deleted before it synced: nothing is left to confirm or watch.
       dispatch([itemId], { type: "document-missing" });
     } else if (syncState.status === "synced") {
       dispatch([itemId], { type: "upload-confirmed" });
     }
   } catch {
-    // The next completed run of the lane checks again.
+    // The next engine sync notification checks again.
+  } finally {
+    checkingItemIds.delete(itemId);
   }
 }
 
-function createExplorerUploadHistory(
-  domainScope: DomainScope,
-): ExplorerUploadHistory {
+function subscribeUploadHistoryEngine(
+  client: EngineClient,
+  onCheck: (pendingLocalIds?: ReadonlySet<string>) => void,
+): () => void {
+  const unsubSlice = client.subscribe("sync-queues", () => {
+    onCheck();
+  });
+  const unsubStatus = client.onSyncStatus((status) => {
+    const pending = new Set<string>();
+    for (const entry of status.pendingDocumentSyncs) {
+      pending.add(entry.localId);
+    }
+    for (const entry of status.pendingAttachmentSyncs) {
+      pending.add(entry.localId);
+    }
+    onCheck(pending);
+  });
+  return () => {
+    unsubSlice();
+    unsubStatus();
+  };
+}
+
+function checkImportedUploadItems(input: {
+  readonly checkingItemIds: Set<string>;
+  readonly dispatch: (
+    itemIds: Iterable<string>,
+    event: ExplorerUploadItemEvent,
+  ) => void;
+  readonly items: ReadonlyArray<ExplorerUploadItem>;
+  readonly pendingLocalIds?: ReadonlySet<string> | undefined;
+  readonly queries: UploadConfirmationQueries;
+}): void {
+  const { checkingItemIds, dispatch, items, pendingLocalIds, queries } = input;
+  for (const item of items) {
+    if (item.status !== "imported" || item.localId === null) continue;
+    if (pendingLocalIds?.has(item.localId)) continue;
+    if (checkingItemIds.has(item.id)) continue;
+    checkingItemIds.add(item.id);
+    void confirmUpload(
+      queries,
+      item.id,
+      item.localId,
+      dispatch,
+      checkingItemIds,
+    );
+  }
+}
+
+function createExplorerUploadHistory(): ExplorerUploadHistory {
   let items: ReadonlyArray<ExplorerUploadItem> = [];
   const listeners = new Set<() => void>();
   let nextId = 0;
   let queries: UploadConfirmationQueries | null = null;
+  let engineClient: EngineClient | null = null;
+  let watchedClient: EngineClient | null = null;
   let stopWatching: (() => void) | null = null;
-  // The lane run each imported item was last checked after, so one completed
-  // run is confirmed at most once.
-  const checkedRunByItemId = new Map<string, number>();
+  const checkingItemIds = new Set<string>();
 
   function publish(next: ReadonlyArray<ExplorerUploadItem>) {
     if (Object.is(items, next)) return;
@@ -123,39 +171,39 @@ function createExplorerUploadHistory(
     if (next !== null) publish(next);
   }
 
-  // Follow the sync coordinator only while an imported item awaits its
-  // confirmation, so a settled history costs nothing.
-  function watchWhileImported() {
-    const awaiting = items.some((item) => item.status === "imported");
-    if (awaiting) {
-      stopWatching ??= subscribeToDomainSyncCoordinator(
-        domainScope,
-        checkLanes,
-      );
-      // A lane may already be complete when its item is imported.
-      checkLanes();
-    } else if (stopWatching !== null) {
-      stopWatching();
-      stopWatching = null;
-      checkedRunByItemId.clear();
-    }
+  function checkImportedUploads(pendingLocalIds?: ReadonlySet<string>) {
+    if (queries === null || engineClient === null) return;
+    checkImportedUploadItems({
+      checkingItemIds,
+      dispatch,
+      items,
+      pendingLocalIds,
+      queries,
+    });
   }
 
-  function checkLanes() {
-    if (queries === null) return;
-    const lanes = new Map(
-      getDomainSyncCoordinatorSnapshot(domainScope).lanes.map((lane) => [
-        lane.key,
-        lane,
-      ]),
-    );
-    for (const item of items) {
-      if (item.status !== "imported" || item.localId === null) continue;
-      const lane = lanes.get(`documents:${item.localId}`);
-      if (lane?.status !== "complete") continue;
-      if (checkedRunByItemId.get(item.id) === lane.runCount) continue;
-      checkedRunByItemId.set(item.id, lane.runCount);
-      void confirmUpload(queries, item.id, item.localId, dispatch);
+  function stopEngineWatch() {
+    stopWatching?.();
+    stopWatching = null;
+    watchedClient = null;
+    checkingItemIds.clear();
+  }
+
+  // Follow engine sync updates only while an imported item awaits confirmation.
+  function watchWhileImported() {
+    if (!items.some((item) => item.status === "imported")) {
+      if (stopWatching !== null) stopEngineWatch();
+      return;
+    }
+    if (engineClient !== watchedClient) {
+      stopEngineWatch();
+      if (engineClient !== null) {
+        watchedClient = engineClient;
+        stopWatching = subscribeUploadHistoryEngine(
+          engineClient,
+          checkImportedUploads,
+        );
+      }
     }
   }
 
@@ -185,6 +233,11 @@ function createExplorerUploadHistory(
       queries = next;
       watchWhileImported();
     },
+    setEngineClient(next) {
+      if (next === engineClient) return;
+      engineClient = next;
+      watchWhileImported();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -194,8 +247,6 @@ function createExplorerUploadHistory(
   };
 }
 
-// Kept for exactly the domain scope's lifetime, like the Downloads history and
-// the sync coordinator whose lanes Sync Lanes lists.
 const historiesByScope = new WeakMap<DomainScope, ExplorerUploadHistory>();
 
 export function getOrCreateExplorerUploadHistory(
@@ -203,7 +254,7 @@ export function getOrCreateExplorerUploadHistory(
 ): ExplorerUploadHistory {
   const existing = historiesByScope.get(domainScope);
   if (existing) return existing;
-  const created = createExplorerUploadHistory(domainScope);
+  const created = createExplorerUploadHistory();
   historiesByScope.set(domainScope, created);
   return created;
 }

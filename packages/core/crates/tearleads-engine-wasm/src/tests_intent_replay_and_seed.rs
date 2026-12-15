@@ -30,7 +30,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex_lower(&sha256_bytes(bytes))
 }
 
-fn minimal_continuity_assets() -> Value {
+pub(crate) fn minimal_continuity_assets() -> Value {
     let seed_json = json!({
         "schemaVersion": 8,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -83,7 +83,11 @@ fn minimal_continuity_assets() -> Value {
     })
 }
 
-fn install_blob_key(host: &NativeCallbackHost, state: &mut WasmEngineState, allow_seed: bool) {
+pub(crate) fn install_blob_key(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    allow_seed: bool,
+) {
     let key = [0x3C_u8; 32];
     let _ = call_ok(
         host,

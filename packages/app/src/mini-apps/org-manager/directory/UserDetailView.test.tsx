@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { type OrganizationUserDetail, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  type OrganizationUserDetail,
+} from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
   WindowMenuProvider,
@@ -19,7 +22,7 @@ import { UserDetailView } from "./UserDetailView";
 
 let closeSdkHost = () => {};
 beforeEach(() => {
-  const sdk = new Tearleads();
+  const sdk = createEngineRuntimeShell();
   sdk.network.setOnline(false);
   const restoreHost = installProfileEditorHost(sdk, {
     ensureRosterProfileContainer: async () => null,

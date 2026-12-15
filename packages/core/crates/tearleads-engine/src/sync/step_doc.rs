@@ -109,6 +109,7 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
     pub(super) pass_count: u32,
+    pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
     pub(super) phase: DocSyncPhase,
 }
@@ -142,9 +143,16 @@ impl DocumentSyncStepMachine {
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
             pass_count: 0,
+            pulled_multiple_pages: false,
             budget: PushLoopBudget::default(),
             phase: DocSyncPhase::Init,
         }
+    }
+
+    /// Returns `true` when any pull during this sync pass spanned multiple pages.
+    #[must_use]
+    pub const fn pulled_multiple_pages(&self) -> bool {
+        self.pulled_multiple_pages
     }
 
     /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).
@@ -400,6 +408,9 @@ impl DocumentSyncStepMachine {
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             SyncStepProgress::Done(updated_proj) => {
+                if sub.pulled_multiple_pages {
+                    self.pulled_multiple_pages = true;
+                }
                 self.doc_projection = Some(updated_proj);
                 match after {
                     PullFinishAction::ContinuePass => {

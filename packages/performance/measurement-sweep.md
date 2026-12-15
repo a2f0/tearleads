@@ -13,7 +13,7 @@ bun run perf:sweep --suite canaries --suite inventory --suite plans
 bun run perf:sweep --suite plans --canaries .test_files/performance/canaries-<run>.json
 ```
 
-A sweep runs nine suites one at a time, since two heavy runs at once skew
+A sweep runs five suites one at a time, since two heavy runs at once skew
 each other's timings and lock holds. Each gets the same arguments on every
 run, so one checkpoint compares with the next and one epoch with the one
 before it:
@@ -24,11 +24,11 @@ before it:
 | `inventory` | `perf:inventory --canaries <the sweep's canary report>` | none |
 | `plans` | `perf:plans --limit 25` over every canary's API statements | `tearleads_plans_probe` |
 | `scenarios` | `perf:scenarios` with the same four flags, over the eleven core scenarios | none (PGlite) |
-| `reload` | `perf:reload --documents 10,100 --samples 2 --peer-edits 3` | `tearleads_reload_probe` |
 | `realtime` | `perf:realtime --sizes 100 --samples 3` | `tearleads_realtime_probe` |
-| `rotations` | `perf:rotations --rotations 1,4 --depth 3 --samples 1` | `tearleads_rotations_probe` |
-| `baselines` | `perf:baselines --sizes-mb 1,5 --chunk-mb 6 --samples 1` | `tearleads_baselines_probe` |
-| `hydration` | `perf:hydration --folders 54 --samples 2 --latency-ms 300` | `tearleads_hydration_probe` |
+
+The legacy TS-SDK scaled probes (`reload`, `refresh`, `rotations`, `baselines`,
+and `hydration`) were retired during the Rust engine cutover (`#3840`).
+Historical epoch snapshots retain their recorded fields for reference.
 
 The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 `concurrentFirstWriters`, `deviceFirstCatchUp`, `documentPurge`,
@@ -46,7 +46,7 @@ probe runs, on `postgres://$USER@localhost:5432` unless `--postgres` names
 another local server, without a database name. A probe starts the API, which
 applies every migration, and a migration that adds a required column cannot
 apply to the rows an earlier sweep left; an empty database also keeps one
-run's rows out of the next run's plans. Only the six names in the table are
+run's rows out of the next run's plans. Only the two names in the table are
 ever dropped, through the server's `postgres` database. A probe run on its
 own, outside a sweep, keeps the database it is given: recreate that one by
 hand when its migrations fail. Each probe gets its own `DATABASE_URL`, and
@@ -71,17 +71,17 @@ Interrupting, hanging up on, or terminating the sweep kills the running
 suite's group as well and saves no manifest: the reports of the suites that
 had finished are still under `.test_files/performance/`, to pass by flag.
 
-`perf:epoch record --sweep <manifest>` records the nine reports of one
+`perf:epoch record --sweep <manifest>` records the reports of one
 snapshot: each from the manifest unless a flag (`--plans <path>`) names it.
 It refuses when a suite has neither, naming the suites, so a snapshot never
 silently lacks a dimension. That covers a suite that failed, one that was
-skipped, and one a `--suite` run left out. To finish a sweep whose reload
+skipped, and one a `--suite` run left out. To finish a sweep whose realtime
 probe failed:
 
 ```sh
-bun run perf:sweep --suite reload
+bun run perf:sweep --suite realtime
 bun run perf:epoch record --sweep .test_files/performance/sweep-<first-run>.json \
-  --reload .test_files/performance/reload-<rerun>.json \
+  --realtime .test_files/performance/realtime-<rerun>.json \
   --id 001-<slug> --label '<description>'
 ```
 

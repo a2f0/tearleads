@@ -25,7 +25,6 @@ identify leads, not elapsed time. The known expensive files are:
   and
   [`src/workflows/containers/writerProjection/storedManifestHistory.test.ts`](../../../packages/api/src/workflows/containers/writerProjection/storedManifestHistory.test.ts)
   (4,098-entry signed histories),
-  [`src/routes/documents/automaticAncestorRepair.test.ts`](../../../packages/api/src/routes/documents/automaticAncestorRepair.test.ts),
   the container mutation route tests (`mutations.*.test.ts` in
   [`packages/api/src/routes/containers/`](../../../packages/api/src/routes/containers/)),
   [writer projections](../../glossary/sync.md#writer-projection), and
@@ -64,13 +63,12 @@ Some of that cost is deliberate:
   preload's registry reset, and opens a fresh database. No checkpoint or
   mutation response is shared between cases.
 - **Thread acknowledged state through setup chains.**
-  [`automaticAncestorRepair.test.ts`](../../../packages/api/src/routes/documents/automaticAncestorRepair.test.ts)
-  passes each child's acknowledged manifest and key record into the next parent
-  projection instead of refetching the growing parent path at every level. Setup
-  uses real SDK creation, API writes, crypto verification, and acknowledgement;
-  the root is fetched again before rotation, and repair and reads use
-  independent cold SDK databases. The deep cases create 18 descendants and
-  assert the [16-repair prefix boundary](../../limits-hard.md#container-keying).
+  [`packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts`](../../../packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts)
+  builds a `MAX_INLINE_CONTAINER_REKEYS + 2` descendant chain to exercise the
+  [16-repair prefix boundary](../../limits-hard.md#container-keying), while the
+  container mutation fixtures pass each child's manifest and key record into
+  the next parent projection instead of refetching the growing parent path at
+  every level.
 - **Settle the app runtime in short `act` slices.** React holds commits
   scheduled inside an async `act` scope until the scope exits. A wait inside one
   long scope can therefore block the commit it waits for: Org Manager keeps its
@@ -84,10 +82,7 @@ Some of that cost is deliberate:
   [`shareContainerWithGroup`](../../../packages/app/test/helpers/dual-pane/dualPaneSharingKit.tsx)
   use it and assert the result, so a stall fails at the step that caused it.
   Other call sites wrap `waitForAppTestRuntimeToSettle` in one `act` scope; a
-  stall there shows up as `App runtime settle timed out` in the app log. The
-  short timeouts in
-  [`organizationReadModelRealtime.idle.test.ts`](../../../packages/app/src/providers/sdk/organizationReadModelRealtime.idle.test.ts)
-  emit that diagnostic on purpose.
+  stall there shows up as `App runtime settle timed out` in the app log.
 - **Sign a single successor in-process.**
   [`test/helpers/longPrincipalHistory.ts`](../../../packages/api/test/helpers/longPrincipalHistory.ts)
   in the API signs one new [principal

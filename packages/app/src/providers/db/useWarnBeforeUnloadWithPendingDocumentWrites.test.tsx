@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import {
   hasPendingPageDocumentWrites,
@@ -9,13 +9,18 @@ import { useWarnBeforeUnloadWithPendingDocumentWrites } from "./useWarnBeforeUnl
 
 afterEach(cleanup);
 
-function renderGuard(hasPendingWrites: (scope: DomainScope) => boolean) {
-  const sdk = { domainScope: createDomainScope() };
+function renderGuard(
+  hasPendingWrites: (client: EngineClient | null) => boolean,
+) {
+  const engineClient = {} as EngineClient;
   function Harness() {
-    useWarnBeforeUnloadWithPendingDocumentWrites(sdk, hasPendingWrites);
+    useWarnBeforeUnloadWithPendingDocumentWrites(
+      engineClient,
+      hasPendingWrites,
+    );
     return null;
   }
-  return { domainScope: sdk.domainScope, ...render(<Harness />) };
+  return { engineClient, ...render(<Harness />) };
 }
 
 function dispatchBeforeUnload(): Event {
@@ -25,16 +30,16 @@ function dispatchBeforeUnload(): Event {
 }
 
 test("prevents unload while local document writes are pending", () => {
-  const checkedScopes: DomainScope[] = [];
-  const { domainScope } = renderGuard((scope) => {
-    checkedScopes.push(scope);
+  const checkedClients: Array<EngineClient | null> = [];
+  const { engineClient } = renderGuard((client) => {
+    checkedClients.push(client);
     return true;
   });
 
   const event = dispatchBeforeUnload();
 
   expect(event.defaultPrevented).toBe(true);
-  expect(checkedScopes).toEqual([domainScope]);
+  expect(checkedClients).toEqual([engineClient]);
 });
 
 test("does not prevent unload when no local document writes are pending", () => {
@@ -60,8 +65,8 @@ test("removes the listener on unmount", () => {
 // mounted.
 test("lets a page-wide reload ask for pending writes while mounted", () => {
   let pending = true;
-  const { domainScope, unmount } = renderGuard((scope) => {
-    expect(scope).toBe(domainScope);
+  const { engineClient, unmount } = renderGuard((client) => {
+    expect(client).toBe(engineClient);
     return pending;
   });
 

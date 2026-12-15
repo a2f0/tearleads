@@ -154,6 +154,12 @@ pub(crate) fn opt_offset(params: &Value) -> Result<usize, (&'static str, String)
 /// `listCalendarSources`.
 pub(crate) struct ScopeFilter {
     pub(crate) allowed_container_ids: Option<BTreeSet<String>>,
+    /// Containers eligible to appear as folder-search results themselves.
+    /// Differs from `allowed_container_ids` in folder scope: a folder-scoped
+    /// search excludes the scoped folder itself and includes either its direct
+    /// visible children (`!include_subfolders`) or its visible descendants
+    /// (`include_subfolders`).
+    pub(crate) allowed_search_container_ids: Option<BTreeSet<String>>,
     pub(crate) all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
 }
 
@@ -261,6 +267,7 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
     if !has_any_scope {
         return Ok(ScopeFilter {
             allowed_container_ids: None,
+            allowed_search_container_ids: None,
             all_containers,
         });
     }
@@ -290,24 +297,40 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
     );
 
     let mut allowed = BTreeSet::new();
+    let mut allowed_search_containers = BTreeSet::new();
     if let Some(root_cid) = parsed.folder_cid {
+        let skip = (!trash_roots.contains(root_cid)).then_some(&excluded_containers);
         if parsed.include_subfolders {
-            let skip = (!trash_roots.contains(root_cid)).then_some(&excluded_containers);
             collect_descendants(
                 &children_by_parent,
                 vec![root_cid.to_owned()],
                 skip,
                 &mut allowed,
             );
+            for cid in &allowed {
+                if cid != root_cid {
+                    allowed_search_containers.insert(cid.clone());
+                }
+            }
         } else {
             allowed.insert(root_cid.to_owned());
+            if let Some(kids) = children_by_parent.get(root_cid) {
+                for kid in kids {
+                    if skip.is_some_and(|ex| ex.contains(kid)) {
+                        continue;
+                    }
+                    allowed_search_containers.insert(kid.clone());
+                }
+            }
         }
         if let Some(org) = parsed.org_id {
-            allowed.retain(|cid| {
+            let matches_org = |cid: &String| {
                 all_containers
                     .get(cid)
                     .is_some_and(|c| c.organization_id.is_empty() || c.organization_id == org)
-            });
+            };
+            allowed.retain(matches_org);
+            allowed_search_containers.retain(matches_org);
         }
     } else {
         for c in &all_vec {
@@ -321,11 +344,13 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
                 continue;
             }
             allowed.insert(c.id.clone());
+            allowed_search_containers.insert(c.id.clone());
         }
     }
 
     Ok(ScopeFilter {
         allowed_container_ids: Some(allowed),
+        allowed_search_container_ids: Some(allowed_search_containers),
         all_containers,
     })
 }

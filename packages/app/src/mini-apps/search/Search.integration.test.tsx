@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  type DocumentSearchInput,
-  type DocumentSearchResult,
-  defaultDocumentsPersistence,
+import type {
+  EngineClientCommand,
+  EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { WindowStateProvider } from "@tearleads/windowing";
 import {
@@ -13,9 +12,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
-import { buildRustLoroSnapshotForTest } from "../../../test/helpers/inMemoryEngineClientFactory";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
+import {
+  createRealSearchSdkFixture,
+  seedEngineSearchDocument,
+} from "../../../test/helpers/realSearchSdkFixture";
 import { MiniAppBusProvider } from "../shared/bus/bus";
 import { SEARCH_LABELS } from "./labels";
 import { Search } from "./Search";
@@ -140,7 +141,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
 
   test("settles without infinite re-renders and keeps measured tall-viewport limit across matched and empty queries", async () => {
     const restoreViewport = mockViewportSize(700, 900);
-    const { database, sdk } = await createRealSearchFixture(
+    const { database, engineClient, sdk } = await createRealSearchFixture(
       "search-mini-app-empty-loop",
       { includeRoadmapDoc: true },
     );
@@ -150,20 +151,20 @@ describe("Search mini-app real Tearleads SDK integration", () => {
         limit?: number | undefined;
         query: string;
       }> = [];
-      const originalSearchDocuments =
-        sdk.containerContents.searchDocuments.bind(sdk.containerContents);
+      const originalDispatch = engineClient.dispatch.bind(engineClient);
       activeSpies.push(
-        spyOn(sdk.containerContents, "searchDocuments").mockImplementation(
-          async (input) => {
-            if (input.query.trim().length > 0) {
-              nonEmptySearchCalls.push({
-                limit: input.limit,
-                query: input.query,
-              });
-            }
-            return originalSearchDocuments(input);
-          },
-        ),
+        spyOn(engineClient, "dispatch").mockImplementation(async (command) => {
+          if (
+            command.method === "searchDocumentsDetailed" &&
+            command.options.query.trim().length > 0
+          ) {
+            nonEmptySearchCalls.push({
+              limit: command.options.limit,
+              query: command.options.query,
+            });
+          }
+          return originalDispatch(command);
+        }),
       );
 
       view = renderSearchApp();
@@ -213,33 +214,33 @@ describe("Search mini-app real Tearleads SDK integration", () => {
   });
 
   test("keeps the empty state and match count steady without flickering while typing or backspacing on a zero-match search", async () => {
-    const { database, sdk } = await createRealSearchFixture(
+    const { database, engineClient, sdk } = await createRealSearchFixture(
       "search-mini-app-no-flicker",
     );
     let view: ReturnType<typeof render> | null = null;
     try {
-      const originalSearchDocuments =
-        sdk.containerContents.searchDocuments.bind(sdk.containerContents);
+      const originalDispatch = engineClient.dispatch.bind(engineClient);
       const pending: Array<{
-        readonly input: DocumentSearchInput;
+        readonly command: EngineClientCommand;
         readonly release: () => void;
       }> = [];
       activeSpies.push(
-        spyOn(sdk.containerContents, "searchDocuments").mockImplementation(
-          (input) => {
-            if (input.query.trim().length === 0) {
-              return originalSearchDocuments(input);
-            }
-            return new Promise<DocumentSearchResult>((resolve, reject) => {
-              pending.push({
-                input,
-                release: () => {
-                  void originalSearchDocuments(input).then(resolve, reject);
-                },
-              });
+        spyOn(engineClient, "dispatch").mockImplementation((command) => {
+          if (
+            command.method !== "searchDocumentsDetailed" ||
+            command.options.query.trim().length === 0
+          ) {
+            return originalDispatch(command);
+          }
+          return new Promise<EngineClientCommandResult>((resolve, reject) => {
+            pending.push({
+              command,
+              release: () => {
+                void originalDispatch(command).then(resolve, reject);
+              },
             });
-          },
-        ),
+          });
+        }),
       );
 
       view = renderSearchApp();
@@ -317,36 +318,23 @@ describe("Search mini-app real Tearleads SDK integration", () => {
   });
 
   test("finds to-do lists when typing 'todo' into the search box", async () => {
-    const { database, execSql, sdk } = await createRealSearchFixture(
+    const { database, engineClient, sdk } = await createRealSearchFixture(
       "search-mini-app-todo-type",
       { includeRoadmapDoc: true },
     );
     let view: ReturnType<typeof render> | null = null;
     try {
-      const checkpoint = await buildRustLoroSnapshotForTest({
+      await seedEngineSearchDocument(engineClient, {
+        containerId: "folder-root",
         documentKind: "todo_list",
         fields: {
           description: "Milk and eggs",
           listName: "Weekend Errands",
         },
-        localId: "doc-todo-errands",
+        id: "doc-todo-errands",
+        text: "",
+        title: "Weekend Errands",
       });
-      await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-        execSql,
-        {
-          accessEpoch: 1,
-          containerId: "folder-root",
-          documentId: null,
-          documentKind: "todo_list",
-          id: "doc-todo-errands",
-          snapshotEndVersion: checkpoint.endVersionVector,
-          text: "",
-          title: "Weekend Errands",
-        },
-        checkpoint,
-        { updatedAt: "2026-01-03T00:00:00.000Z" },
-        async () => undefined,
-      );
 
       view = renderSearchApp();
       fireEvent.change(view.getByRole("searchbox"), {

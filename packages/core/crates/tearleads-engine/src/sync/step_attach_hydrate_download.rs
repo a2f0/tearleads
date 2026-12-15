@@ -66,12 +66,43 @@ pub(super) enum BlobDownloadStep {
     Done(Vec<u8>),
 }
 
+/// Metadata for a first-time attachment download persisted during hydration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HydratedAttachmentDownload {
+    /// Attachment slot ID.
+    pub slot_id: String,
+    /// Original attachment file name from the document CRDT.
+    pub file_name: String,
+    /// Local encrypted blob storage key (`blob-<blobId>`).
+    pub storage_key: String,
+    /// Server blob ID.
+    pub blob_id: String,
+}
+
 pub(super) fn start_blob_download<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     limits: HydrateDownloadLimits,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     desc: &BlobDownloadDescriptorWire,
+) -> Result<(HttpRequest, BlobDownloadMode), SyncError> {
+    start_blob_download_at(
+        deps,
+        limits,
+        slot,
+        binding,
+        desc,
+        &format!("/blobs/{}/bytes", binding.blob_id),
+    )
+}
+
+pub(super) fn start_blob_download_at<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    limits: HydrateDownloadLimits,
+    slot: &DocumentAttachmentSlotIntent,
+    binding: &BlobAttachmentSummaryWire,
+    desc: &BlobDownloadDescriptorWire,
+    api_bytes_path: &str,
 ) -> Result<(HttpRequest, BlobDownloadMode), SyncError> {
     if let Some(limit) = slot.max_encrypted_bytes
         && desc.byte_length > limit
@@ -124,9 +155,7 @@ pub(super) fn start_blob_download<P: StepPorts>(
                     limit_bytes: cap,
                 });
             }
-            let req = deps
-                .env
-                .build_get_raw_bytes(&format!("/blobs/{}/bytes", binding.blob_id), true)?;
+            let req = deps.env.build_get_raw_bytes(api_bytes_path, true)?;
             Ok((req, BlobDownloadMode::SingleGet))
         }
     }
@@ -278,7 +307,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     ciphertext: &[u8],
-) -> Result<(), SyncError> {
+) -> Result<Option<(String, String)>, SyncError> {
     let signers = deps.exec.signer_public_keys().clone();
     let keks = deps.exec.known_container_keks().clone();
     let input = HydrateAttachmentsInput {
@@ -303,7 +332,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
                 &binding.binding_id,
                 &slot.content_sha256,
             ));
-        return Ok(());
+        return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
     let old_key = target
@@ -339,5 +368,5 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     if let Some(old_storage_key) = old_key.filter(|&k| k != storage_key) {
         let _ = blob_store.delete_blob(old_storage_key);
     }
-    Ok(())
+    Ok(Some((storage_key, binding.blob_id.clone())))
 }

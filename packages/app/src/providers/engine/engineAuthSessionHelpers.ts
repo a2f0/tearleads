@@ -20,6 +20,7 @@ import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   enqueueClientWorkflow,
+  raceWithAbort,
   readNonEmptyString,
   readRecordField,
 } from "./engineRemoteWorkflow";
@@ -207,49 +208,72 @@ export async function ensureAuthenticatedEngineSyncSession(
   client: EngineClient,
   apiBaseUrl: string | undefined,
   tearleads: Tearleads,
+  signal?: AbortSignal | undefined,
 ): Promise<void> {
-  if (!apiBaseUrl) return;
+  if (!apiBaseUrl || signal?.aborted) return;
   const apiOrigin = resolveCanonicalApiOrigin(apiBaseUrl);
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   const { authToken, userId } = tearleads.session;
   if (!apiOrigin || !authToken || !userId) return;
-  if (await isEngineSyncAuthenticated(client)) {
+  const isCurrentAndActive = () =>
+    !signal?.aborted &&
+    sameSignIn() &&
+    tearleads.identity.snapshot === identitySnapshot;
+  if (await raceWithAbort(isEngineSyncAuthenticated(client), signal)) {
     return;
   }
-  await enqueueClientWorkflow(client, async () => {
-    if (await isEngineSyncAuthenticated(client)) {
-      return;
-    }
-    const enrolled = await client
-      .dispatch({
-        identityTrustDomain: apiOrigin,
-        method: "getDeviceEnrollment",
-        userId,
-      })
-      .catch(() => null);
-    const enrolledDeviceId =
-      enrolled?.kind === "deviceEnrollment" &&
-      enrolled.enrollment?.status === "enrolled" &&
-      enrolled.enrollment.deviceId.length > 0
-        ? enrolled.enrollment.deviceId
-        : null;
-    const signingFingerprint = tearleads.identity.signingFingerprint;
-    const session = { issuedAtMs: Date.now(), token: authToken, userId };
-    await client.dispatch({
-      config: {
-        apiOrigin,
-        appKind: DOCUMENTS_APP_KIND,
-        deviceId:
-          enrolledDeviceId ??
-          (signingFingerprint
-            ? createDocumentSignerDeviceId(signingFingerprint)
-            : "pre-auth-device"),
-        userId,
-      },
-      initialCrawl: false,
-      method: "syncStart",
-      session,
-    });
-  });
+  if (!isCurrentAndActive()) {
+    return;
+  }
+  await enqueueClientWorkflow(
+    client,
+    async () => {
+      if (!isCurrentAndActive()) {
+        return;
+      }
+      if (await raceWithAbort(isEngineSyncAuthenticated(client), signal)) {
+        return;
+      }
+      const enrolled = await raceWithAbort(
+        client
+          .dispatch({
+            identityTrustDomain: apiOrigin,
+            method: "getDeviceEnrollment",
+            userId,
+          })
+          .catch(() => null),
+        signal,
+      );
+      if (!isCurrentAndActive()) {
+        return;
+      }
+      const enrolledDeviceId =
+        enrolled?.kind === "deviceEnrollment" &&
+        enrolled.enrollment?.status === "enrolled" &&
+        enrolled.enrollment.deviceId.length > 0
+          ? enrolled.enrollment.deviceId
+          : null;
+      const signingFingerprint = tearleads.identity.signingFingerprint;
+      const session = { issuedAtMs: Date.now(), token: authToken, userId };
+      await client.dispatch({
+        config: {
+          apiOrigin,
+          appKind: DOCUMENTS_APP_KIND,
+          deviceId:
+            enrolledDeviceId ??
+            (signingFingerprint
+              ? createDocumentSignerDeviceId(signingFingerprint)
+              : "pre-auth-device"),
+          userId,
+        },
+        initialCrawl: false,
+        method: "syncStart",
+        session,
+      });
+    },
+    signal,
+  );
 }
 
 async function findExistingLocalRootContainer(client: EngineClient): Promise<{

@@ -1,12 +1,10 @@
-import {
-  type ContainerDocumentQueries,
-  type DomainScope,
-  type PendingDownloadQueueItem,
-  type PendingWriteQueueItem,
-  subscribeToDomainDownloadHistory,
-  subscribeToDomainSyncCoordinator,
-  subscribeToPersistedDocuments,
+import type {
+  ContainerDocumentQueries,
+  DomainScope,
+  PendingDownloadQueueItem,
+  PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import { subscribeToAppDomainDownloadHistory } from "../../providers/sdk/domainDownloadHistory";
 import { createQueueReadStore, type QueueReadStore } from "./queueReadStore";
 
 export type PendingWriteQueueStore = QueueReadStore<
@@ -19,40 +17,18 @@ export type PendingDownloadQueueStore = QueueReadStore<
   PendingDownloadQueueItem
 >;
 
-// `listPendingWrites()` is an identity-wide scan (multiple tables plus
-// deferred Loro tails), and the always-mounted Sync Status tray app keeps it
-// watched, so a burst of changes reads at most once per window.
+// `listPendingWrites()` is an identity-wide scan, and the always-mounted Sync
+// Status tray app keeps it watched, so a burst of changes reads at most once
+// per window.
 const WRITE_QUEUE_COALESCE_MS = 750;
 
 // Downloads is read only while something shows it, so it can follow faster.
 const DOWNLOAD_QUEUE_COALESCE_MS = 300;
 
-function subscribeToAll(
-  subscriptions: ReadonlyArray<() => () => void>,
-): () => void {
-  const unsubscribes = subscriptions.map((subscribe) => subscribe());
-  return () => {
-    for (const unsubscribe of unsubscribes) unsubscribe();
-  };
-}
+const NOOP_UNSUBSCRIBE = () => {};
 
-// Both queues change when a lane is requested, runs, or settles, and when a
-// document persists: a deferred write (e.g. `deferRemoteSync` during system
-// bootstrap) enqueues durable work without requesting a lane, so the
-// coordinator alone would miss it.
-function syncQueueSignals(
-  domainScope: DomainScope,
-  onChange: () => void,
-): ReadonlyArray<() => () => void> {
-  return [
-    () => subscribeToDomainSyncCoordinator(domainScope, onChange),
-    () => subscribeToPersistedDocuments(domainScope, onChange),
-  ];
-}
-
-// Each store lives exactly as long as its domain scope, which the SDK rotates
-// with the database, signing identity, and sign-in, like the sync coordinator
-// and download history whose signals it follows.
+// Each store lives as long as its domain scope and is driven by engine slice
+// revisions via `useQueueRead.ts` (`syncEngineRevision`).
 const writeStoresByScope = new WeakMap<DomainScope, PendingWriteQueueStore>();
 const downloadStoresByScope = new WeakMap<
   DomainScope,
@@ -68,8 +44,7 @@ export function getOrCreatePendingWriteQueueStore(
   const created = createQueueReadStore({
     coalesceMs: WRITE_QUEUE_COALESCE_MS,
     read: (queries: ContainerDocumentQueries) => queries.listPendingWrites(),
-    subscribeToChanges: (onChange) =>
-      subscribeToAll(syncQueueSignals(domainScope, onChange)),
+    subscribeToChanges: () => NOOP_UNSUBSCRIBE,
   });
   writeStoresByScope.set(domainScope, created);
   return created;
@@ -89,10 +64,7 @@ export function getOrCreatePendingDownloadQueueStore(
     coalesceMs: DOWNLOAD_QUEUE_COALESCE_MS,
     read: (queries: ContainerDocumentQueries) => queries.listPendingDownloads(),
     subscribeToChanges: (onChange) =>
-      subscribeToAll([
-        ...syncQueueSignals(domainScope, onChange),
-        () => subscribeToDomainDownloadHistory(domainScope, onChange),
-      ]),
+      subscribeToAppDomainDownloadHistory(domainScope, onChange),
   });
   downloadStoresByScope.set(domainScope, created);
   return created;

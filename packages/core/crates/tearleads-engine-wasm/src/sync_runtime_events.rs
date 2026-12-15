@@ -244,6 +244,7 @@ impl WasmSyncRuntime {
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
         self.memberships.clear();
+        let _ = self.download_history.clear();
     }
 
     pub(crate) fn set_online<H: EngineHostCallbacks>(

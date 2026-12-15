@@ -24,7 +24,8 @@ use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
-    advance_blob_download, persist_hydrated_attachment_slot, start_blob_download,
+    HydratedAttachmentDownload, advance_blob_download, persist_hydrated_attachment_slot,
+    start_blob_download,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -79,6 +80,8 @@ pub(super) struct HydrateAttachmentsStep {
     document_id: String,
     doc_projection: Value,
     limits: HydrateDownloadLimits,
+    slot_names: StringMap<String>,
+    completed_downloads: Vec<HydratedAttachmentDownload>,
     phase: HydratePhase,
 }
 
@@ -104,8 +107,14 @@ impl HydrateAttachmentsStep {
             document_id,
             doc_projection,
             limits,
+            slot_names: StringMap::new(),
+            completed_downloads: Vec::new(),
             phase: HydratePhase::Init,
         }
+    }
+
+    pub(super) fn take_completed_downloads(&mut self) -> Vec<HydratedAttachmentDownload> {
+        std::mem::take(&mut self.completed_downloads)
     }
 
     #[inline(never)]
@@ -237,7 +246,7 @@ impl HydrateAttachmentsStep {
                 Ok(Some(req))
             }
             BlobDownloadStep::Done(ciphertext) => {
-                persist_hydrated_attachment_slot(
+                if let Some((storage_key, blob_id)) = persist_hydrated_attachment_slot(
                     deps,
                     &HydrateSlotTarget {
                         local_id: &self.local_id,
@@ -250,7 +259,20 @@ impl HydrateAttachmentsStep {
                     &slot,
                     &binding,
                     &ciphertext,
-                )?;
+                )? && !state.held_slots.contains_key(&slot.slot_id)
+                {
+                    let file_name = self
+                        .slot_names
+                        .get(&slot.slot_id)
+                        .cloned()
+                        .unwrap_or_else(|| slot.slot_id.clone());
+                    self.completed_downloads.push(HydratedAttachmentDownload {
+                        slot_id: slot.slot_id,
+                        file_name,
+                        storage_key,
+                        blob_id,
+                    });
+                }
                 self.phase = HydratePhase::DriveSlots(state);
                 Ok(None)
             }
@@ -338,6 +360,11 @@ impl HydrateAttachmentsStep {
         if all_held {
             return Ok(false);
         }
+        self.slot_names = StringMap::from_pairs(
+            doc_attachments
+                .iter()
+                .map(|a| (a.slot_id.clone(), a.name.clone())),
+        );
         let slots = doc_attachments
             .into_iter()
             .map(|a| DocumentAttachmentSlotIntent {

@@ -1,6 +1,6 @@
-import { requestAllDomainSyncLanes } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../providers/sdk/useDomainDocumentQueries";
 import { SyncStatusPopoverBody } from "./SyncStatusPopoverBody";
@@ -20,6 +20,7 @@ export function SyncStatusPopoverContent({
   sync: SyncStatusResult;
 }) {
   const runtime = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const { openMiniApp } = useAppNavigationActions();
   const domainScope = runtime.state.domainScope;
   const dbReady = runtime.infra.dbStatus === "ready";
@@ -29,10 +30,9 @@ export function SyncStatusPopoverContent({
     documentQueries,
     domainScope,
   });
-  const syncNow = useCallback(
-    () => requestAllDomainSyncLanes(domainScope),
-    [domainScope],
-  );
+  const syncNow = useCallback(() => {
+    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+  }, [engineClient]);
   return (
     <SyncStatusPopoverBody
       canSync={dbReady && runtime.state.online && runtime.auth.isAuthenticated}

@@ -44,7 +44,6 @@
       "devDependencies": {
         "@sentry/cli": "3.8.2",
         "@tearleads/api-client": "workspace:*",
-        "@tearleads/client-sdk": "workspace:*",
         "@tearleads/test-utils": "workspace:*",
         "@types/bun": "catalog:",
         "wrangler": "4.123.0",
@@ -106,7 +105,6 @@
         "@tearleads/ui": "workspace:*",
         "@tearleads/validators": "workspace:*",
         "@tearleads/windowing": "workspace:*",
-        "drizzle-orm": "0.45.4",
         "pdfjs-dist": "6.5.438",
         "qr": "0.7.2",
         "react": "catalog:react",
@@ -120,6 +118,7 @@
         "@types/bun": "catalog:",
         "@types/react": "catalog:react",
         "@types/react-dom": "catalog:react",
+        "drizzle-orm": "0.45.4",
         "invariant": "catalog:",
         "msw": "catalog:testing",
       },
@@ -171,10 +170,8 @@
         "@tearleads/crypto": "workspace:*",
         "@tearleads/encoding": "workspace:*",
         "@tearleads/validators": "workspace:*",
-        "drizzle-orm": "0.45.4",
       },
       "devDependencies": {
-        "@tearleads/test-utils": "workspace:*",
         "@types/bun": "catalog:",
       },
     },
@@ -338,7 +335,6 @@
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
-        "@tearleads/sqlite-worker": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -2158,6 +2154,8 @@
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
+
+    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#c614c5a", {}, "a2f0-continuity-c614c5a", "sha512-C1JmiKMyRioNuTG54d7N12N3ub2YZ+Q3TRG+qe0tsMQ7MDFZ9mDAEjDDkHnDrL6adFSMhOJBXloR0I7C9fLNvw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

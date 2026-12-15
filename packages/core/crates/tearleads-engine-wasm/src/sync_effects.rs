@@ -75,6 +75,7 @@ pub(crate) struct DocumentSyncOpState {
     pub(crate) admitted_token: u64,
     pub(crate) local_id: String,
     pub(crate) document_id: String,
+    pub(crate) was_queued_for_download: bool,
     pub(crate) machine: DocumentSyncStepMachine,
     pub(crate) cancelled: bool,
 }

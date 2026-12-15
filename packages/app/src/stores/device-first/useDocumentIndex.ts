@@ -1,8 +1,7 @@
-import {
-  type DocumentIndexes,
-  type DocumentIndexName,
-  type DocumentIndexSnapshot,
-  getOrCreateDomainSyncCoordinator,
+import type {
+  DocumentIndexes,
+  DocumentIndexName,
+  DocumentIndexSnapshot,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo } from "react";
 import { getOrCreateEngineDocumentIndexes } from "../../providers/engine/engineDocumentIndexes";
@@ -20,19 +19,16 @@ import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubsc
  */
 export function useDocumentIndexes(): DocumentIndexes {
   const tearleads = useTearleads();
+  const {
+    state: { domainScope },
+  } = useTearleadsRuntime();
   const engineClient = useIdentityEngineClient();
-  const domainScope = useTearleadsRuntime().state.domainScope;
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  // Disposal retires the scope's device-first handle, and its indexes with
-  // it, while the scope stays mounted; reopen when it does.
-  useTearleadsExternalValue(coordinator.subscribe, coordinator.isDisposed);
-  const documentIndexes = useMemo(
-    () =>
-      engineClient
-        ? getOrCreateEngineDocumentIndexes(engineClient, tearleads.logError)
-        : tearleads.deviceFirst.open().documentIndexes,
-    [coordinator, engineClient, tearleads],
-  );
+  const documentIndexes = useMemo(() => {
+    void domainScope;
+    return engineClient
+      ? getOrCreateEngineDocumentIndexes(engineClient, tearleads.logError)
+      : tearleads.deviceFirst.open().documentIndexes;
+  }, [domainScope, engineClient, tearleads]);
   useEffect(() => documentIndexes.retain(), [documentIndexes]);
   return documentIndexes;
 }

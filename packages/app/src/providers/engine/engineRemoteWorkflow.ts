@@ -44,12 +44,15 @@ const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
 const clientWorkflowQueues = new WeakMap<EngineClient, Promise<void>>();
 const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
 
-function raceWithAbort<T>(
+export function raceWithAbort<T>(
   promise: Promise<T>,
   signal: AbortSignal | undefined,
 ): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
+    // Attach a handler so an already-started rejected promise never surfaces
+    // as an unhandled rejection after we return the abort error immediately.
+    void promise.catch(() => undefined);
     return Promise.reject(new Error("Remote engine workflow aborted."));
   }
   return new Promise<T>((resolve, reject) => {

@@ -5,6 +5,7 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { DocumentContextValue } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 import type { DocumentAttachmentSlots } from "./DocumentAttachmentSlots";
@@ -87,7 +88,8 @@ export function useStructuredDocumentAttachments(
     readonly isEditing: boolean;
   },
 ): DocumentAttachmentSlotsProps {
-  const { infra, state } = useTearleadsRuntime();
+  const { infra } = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const {
     attachments,
     attachmentStatusBySlotId,
@@ -139,7 +141,7 @@ export function useStructuredDocumentAttachments(
     onSelectedAttachment: handleSelectedAttachment,
     previewNotice: {
       blobStore: infra.blobStore,
-      domainScope: state.domainScope,
+      engineClient,
     },
     slots,
   };

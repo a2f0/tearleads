@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { type OrganizationDirectory, Tearleads } from "@tearleads/client-sdk";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  createEngineRuntimeShell,
+  type OrganizationDirectory,
+} from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -9,17 +12,32 @@ import {
   within,
 } from "@testing-library/react";
 import type { ContextType } from "react";
+import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { OrganizationView } from "./OrganizationView";
 
 let closeSdkHost = () => {};
 beforeEach(() => {
-  const sdk = new Tearleads();
+  const sdk = createEngineRuntimeShell();
   sdk.network.setOnline(false);
   const restoreRuntime = installProfileEditorRuntime(sdk);
+  const mockEngine = createMockEngineClient({
+    dispatch: (cmd) => {
+      if (cmd.method === "listDocuments") {
+        return { documents: [], kind: "documents" };
+      }
+      return undefined;
+    },
+  });
+  const engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
   closeSdkHost = () => {
+    engineSpy.mockRestore();
     restoreRuntime();
     sdk.dispose();
   };

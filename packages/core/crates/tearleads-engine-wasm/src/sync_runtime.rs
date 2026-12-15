@@ -20,6 +20,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
 use crate::sync_memberships::{OrganizationMembershipsState, load_org_pauses_from_storage};
 use crate::sync_state::{
@@ -63,6 +64,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_ack_discovery_recovery: bool,
     /// Background `GET /organization-memberships` refresh state and last applied list.
     pub(crate) memberships: OrganizationMembershipsState,
+    /// Session-scoped bounded history of completed content and attachment downloads.
+    pub(crate) download_history: CompletedDownloadHistory,
 }
 
 impl WasmSyncRuntime {
@@ -89,6 +92,7 @@ impl WasmSyncRuntime {
             online: true,
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
+            download_history: CompletedDownloadHistory::default(),
         }
     }
 
@@ -122,6 +126,7 @@ impl WasmSyncRuntime {
             self.rejected_reconcile_targets.clear();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
+            let _ = self.download_history.clear();
             self.engine
                 .realtime_mut()
                 .set_applied_memberships_revision(None);
@@ -279,7 +284,7 @@ impl WasmSyncRuntime {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
             PendingHttpOp::RemoteWorkflow(op) => {
-                self.deliver_remote_workflow(host, *op, response, &mut effects)
+                self.deliver_remote_workflow(host, blob_encryption, *op, response, &mut effects)
             }
             PendingHttpOp::RefreshOrganizationMemberships {
                 session_user_id, ..

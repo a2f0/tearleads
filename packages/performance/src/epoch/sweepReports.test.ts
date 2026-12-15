@@ -30,7 +30,7 @@ function sweptReports(omit: readonly string[] = []): Record<string, string> {
   );
 }
 
-test("names all nine reports from a full sweep, a flag replacing one", async () => {
+test("names all five reports from a full sweep, a flag replacing one", async () => {
   const sweep = await writeManifest({
     scenario: "measurement-sweep",
     reports: sweptReports(),
@@ -49,26 +49,26 @@ test("a flag completes a sweep whose suite failed, was skipped, or never ran", a
       { suite: "canaries", status: "failed" },
       { suite: "inventory", status: "skipped" },
     ],
-    reports: sweptReports(["canaries", "inventory", "baselines"]),
+    reports: sweptReports(["canaries", "inventory", "realtime"]),
   });
 
   await expect(reportPathsWithSweep(sweep, {})).rejects.toThrow(
-    /no report for canaries, inventory, baselines/,
+    /no report for canaries, inventory, realtime/,
   );
   await expect(
     reportPathsWithSweep(sweep, { canaries: "/rerun/canaries.json" }),
-  ).rejects.toThrow(/no report for inventory, baselines:/);
+  ).rejects.toThrow(/no report for inventory, realtime:/);
   expect(
     await reportPathsWithSweep(sweep, {
       canaries: "/rerun/canaries.json",
       inventory: "/rerun/inventory.json",
-      baselines: "/rerun/baselines.json",
+      realtime: "/rerun/realtime.json",
     }),
   ).toEqual({
     ...sweptReports(),
     canaries: "/rerun/canaries.json",
     inventory: "/rerun/inventory.json",
-    baselines: "/rerun/baselines.json",
+    realtime: "/rerun/realtime.json",
   });
 });
 
@@ -90,11 +90,11 @@ test("refuses a file that is not a manifest and a report it cannot name", async 
   ).rejects.toThrow(/'bogus'/);
 });
 
-test("record refuses a sweep of one suite instead of dropping eight dimensions", async () => {
+test("record refuses a sweep of one suite instead of dropping four dimensions", async () => {
   const sweep = await writeManifest({
     scenario: "measurement-sweep",
-    suites: [{ suite: "reload", status: "passed" }],
-    reports: { reload: "/reports/reload.json" },
+    suites: [{ suite: "realtime", status: "passed" }],
+    reports: { realtime: "/reports/realtime.json" },
   });
   const resultsDir = join(tempDirs[0] ?? "", "results");
 
@@ -103,7 +103,5 @@ test("record refuses a sweep of one suite instead of dropping eight dimensions",
       ["record", "--id", "001-partial", "--label", "Partial", "--sweep", sweep],
       { repoRoot: tempDirs[0] ?? "", resultsDir, print: () => {} },
     ),
-  ).rejects.toThrow(
-    /no report for canaries, inventory, plans, scenarios, realtime, rotations, baselines, hydration/,
-  );
+  ).rejects.toThrow(/no report for canaries, inventory, plans, scenarios/);
 });

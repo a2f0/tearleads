@@ -4,10 +4,9 @@ import {
   addMonthsAnchoredIso,
   localTodayIso,
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
-import {
-  type CalendarSearchResultRow,
-  hasPendingLocalDocumentWrites,
-  type SearchCalendarItemsResult,
+import type {
+  CalendarSearchResultRow,
+  SearchCalendarItemsResult,
 } from "@tearleads/client-sdk";
 import {
   act,
@@ -27,6 +26,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
+import { hasPendingPageDocumentWrites } from "../../../providers/db/pageDocumentWrites";
 import * as engineCalendarSearch from "../../../providers/engine/engineCalendarSearch";
 import { formatCalendarHeading } from "../model/calendarViewModel";
 
@@ -176,7 +176,7 @@ test(
     const today = localTodayIso();
     const futureDate = addMonthsAnchoredIso(today, 3);
     const pastDate = addDaysIso(today, -10);
-    const { sdk, view } = renderLifecyclePane(
+    const { view } = renderLifecyclePane(
       createTestHostConfig({ localIdentityNamespace: "calendar-search-e2e" }),
     );
     await generateIdentityAndWaitForDb(view);
@@ -198,9 +198,7 @@ test(
     fireEvent.change(explorerPanel.getByLabelText("Passport expiration date"), {
       target: { value: addDaysIso(today, 5) },
     });
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
     fireEvent.click(
       explorerPanel.getByRole("button", { name: "Close window" }),
     );
@@ -240,9 +238,7 @@ test(
       title: "Trail Packing",
       view,
     });
-    await waitFor(() =>
-      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
-    );
+    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
     const calendarRoot =
       calendarWindow.querySelector<HTMLElement>(".calendar-app");

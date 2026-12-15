@@ -1,9 +1,7 @@
-import {
-  buildRootContainerCreatePlan,
-  rootContainerWriterProjectionFromCreatePlan,
-} from "@tearleads/client-sdk";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
+import { createRootContainerArtifacts } from "./rootContainer";
+import { rootContainerProjectionFromArtifacts } from "./rootProjection";
 
 export async function createRegistrationMetadataRoot(input: {
   adminGroup?: CreateOrganizationGroupRequest | undefined;
@@ -20,26 +18,25 @@ export async function createRegistrationMetadataRoot(input: {
     throw new Error("Metadata root requires both reserved groups");
   const containerId =
     input.organizationMetadataContainerId ?? crypto.randomUUID();
-  const materialized = await buildRootContainerCreatePlan({
+  const artifacts = await createRootContainerArtifacts({
     adminGroup: input.adminGroup,
+    encapsulationPublicKey: input.encapsulationPublicKey,
     memberGroup: input.memberGroup,
-    author: {
-      organizationId: input.organizationId,
-      signerUserId: input.userId,
-      signerDeviceId: input.signerDeviceId,
-      signerKeyFingerprint: input.signerKeyFingerprint,
-      signerPrivateKey: input.signingPrivateKey,
-    },
-    containerId,
-    metadataDocumentId: containerId,
+    organizationId: input.organizationId,
+    rootContainerId: containerId,
+    rootMetadataDocumentId: containerId,
+    signerDeviceId: input.signerDeviceId,
+    signerKeyFingerprint: input.signerKeyFingerprint,
+    signingPrivateKey: input.signingPrivateKey,
     systemSlot: await deriveOrganizationMetadataContainerSystemSlot({
       organizationId: input.organizationId,
     }),
+    userId: input.userId,
   });
   return {
-    containerKey: materialized.containerKey,
+    containerKey: artifacts.containerKey,
     metadataDocumentId: containerId,
-    request: materialized.plan.request,
-    projection: rootContainerWriterProjectionFromCreatePlan(materialized.plan),
+    request: artifacts.request,
+    projection: rootContainerProjectionFromArtifacts(artifacts),
   };
 }

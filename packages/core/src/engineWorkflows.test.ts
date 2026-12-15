@@ -180,6 +180,19 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         engine.listRecoveryFolders({ currentOrganizationId: "org-p1" }),
       ).toEqual([]);
       expect(engine.listPendingDownloads()).toEqual([]);
+      expect(engine.listDownloadHistory()).toEqual([]);
+      assertParity(
+        "clearDownloadHistory(false)",
+        dirtyEngineSlicesForMethod("clearDownloadHistory", {
+          cleared: false,
+        }),
+        () => {
+          expect(engine.clearDownloadHistory()).toEqual({ cleared: false });
+        },
+      );
+      expect(
+        dirtyEngineSlicesForMethod("clearDownloadHistory", { cleared: true }),
+      ).toEqual(["sync-queues"]);
 
       const explorer = engine.getSliceSnapshot("explorer", {
         organizationId: "org-p1",

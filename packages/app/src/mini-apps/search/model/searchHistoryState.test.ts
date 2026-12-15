@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createEngineRuntimeShell,
   createMemoryBlobStore,
   type DocumentSearchResultRow,
   type DomainScope,
-  Tearleads,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { createTestExecSql } from "@tearleads/test-utils";
 import {
   INITIAL_SEARCH_QUERY_STATE,
   type SearchQueryState,
@@ -105,11 +103,13 @@ describe("searchHistoryState", () => {
   });
 
   test("drops cached plaintext snapshots across a real Tearleads lock and same-identity unlock", async () => {
-    const database = await createTestExecSql("search-history-lock-boundary");
-    const execSql = database.execSql as ExecSql;
-    const tearleads = new Tearleads({
+    const tearleads = createEngineRuntimeShell({
       blobStoreFactory: () => createMemoryBlobStore(),
-      database: { execSql, id: "search-history-lock-boundary" },
+    });
+    tearleads.database.configure({
+      execSql: async () => [],
+      id: "search-history-lock-boundary",
+      status: "ready",
     });
     try {
       tearleads.session.setContext({
@@ -154,7 +154,7 @@ describe("searchHistoryState", () => {
 
       // Even after unlocking the same database and user, pre-lock plaintext must stay gone.
       tearleads.database.configure({
-        execSql,
+        execSql: async () => [],
         id: "search-history-lock-boundary",
         status: "ready",
       });
@@ -172,7 +172,6 @@ describe("searchHistoryState", () => {
       expect(readSearchHistorySnapshot(unlockedScope, "entry-1")).toBeNull();
     } finally {
       tearleads.dispose();
-      database.close();
     }
   });
 

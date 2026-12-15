@@ -415,7 +415,7 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
             .map_err(crate::cmd_errors::repo_err)?
     };
     for cid in c_ids {
-        if let Some(ref allowed) = scope.allowed_container_ids
+        if let Some(ref allowed) = scope.allowed_search_container_ids
             && !allowed.contains(&cid)
         {
             continue;

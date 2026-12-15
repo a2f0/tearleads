@@ -26,6 +26,12 @@ import {
   rethrowKnownEngineLoginError,
 } from "./engineAuthSessionHelpers";
 import {
+  finalizeLocalEngineLogout,
+  performRemoteEngineLogout,
+  type RemoteEngineLogoutOutcome,
+  trackSubsequentAuthenticatedSignIn,
+} from "./engineDeviceLogout";
+import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
@@ -163,53 +169,72 @@ export async function loginViaEngine(
   );
 }
 
+export interface LogoutRemoteViaEngineOptions {
+  /**
+   * Called whenever `revokeCurrentDevice` was requested and removing this
+   * device from the account's device chain could not be confirmed (failed,
+   * timed out, skipped, or offline).
+   */
+  readonly onDeviceRevokeNotConfirmed?: (() => void) | undefined;
+  /**
+   * When `true` (a paired or recovered install whose log out wipes its device
+   * key), revoke this device's own entry on the account's device chain before
+   * wiping local data so no orphaned entry stays in the Devices list.
+   */
+  readonly revokeCurrentDevice?: boolean | undefined;
+}
+
+const DEFAULT_LOGOUT_TIMEOUT_MS = 5_000;
+export const DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS = 10_000;
+
 export async function logoutRemoteViaEngine(
   client: EngineClient,
   tearleads: Tearleads,
   onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
-  timeoutMs = 5_000,
+  timeoutMs?: number,
   apiBaseUrl?: string,
+  options?: LogoutRemoteViaEngineOptions,
 ): Promise<boolean> {
+  const revokeCurrentDevice = options?.revokeCurrentDevice === true;
+  const effectiveTimeoutMs =
+    timeoutMs ??
+    (revokeCurrentDevice
+      ? DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS
+      : DEFAULT_LOGOUT_TIMEOUT_MS);
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const hadAuthToken = Boolean(tearleads.session.authToken);
-  let remoteSucceeded = !hadAuthToken;
-  let wallClockTimer: ReturnType<typeof setTimeout> | null = null;
+  const subsequentSignIn = trackSubsequentAuthenticatedSignIn(
+    tearleads,
+    sameSignIn,
+  );
+  let remoteOutcome: RemoteEngineLogoutOutcome = {
+    revoke: revokeCurrentDevice ? "unconfirmed" : "not_requested",
+    session: hadAuthToken ? "unconfirmed" : "ended",
+  };
   try {
     if (hadAuthToken) {
-      // Bound wall-clock logout wait *before* entering the per-client workflow
-      // queue so a slow or hung head-of-line request (30s default timeout)
-      // never traps the user signed in locally.
-      const controller = new AbortController();
-      wallClockTimer = setTimeout(() => controller.abort(), timeoutMs);
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-      await runEngineRemoteAuthWorkflow(
+      remoteOutcome = await performRemoteEngineLogout({
+        apiBaseUrl,
         client,
-        { operation: "logout" },
-        { signal: controller.signal, timeoutMs },
-      );
-      remoteSucceeded = true;
+        revokeCurrentDevice,
+        tearleads,
+        timeoutMs: effectiveTimeoutMs,
+      });
     }
-  } catch {
-    remoteSucceeded = false;
   } finally {
-    if (wallClockTimer !== null) clearTimeout(wallClockTimer);
-    const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
-    const clearedHere = sameIdentity() && sameSignIn();
-    if (clearedHere) {
-      tearleads.session.logout();
-    }
-    // Capture post-logout sign-in generation so a later sign-in or logout
-    // supersedes this cleanup, while staying true after return for
-    // `runConfirmedLogout`'s post-logout status reporting.
-    const samePostLogout = tearleads.session.captureSignIn();
-    const current = () =>
-      sameIdentity() && !tearleads.session.isAuthenticated && samePostLogout();
-    if (clearedHere && current() && onAfterLocalLogout) {
-      await onAfterLocalLogout(current);
-    }
+    subsequentSignIn.stop();
+    await finalizeLocalEngineLogout({
+      identitySnapshot,
+      notifyDeviceRevokeNotConfirmed: remoteOutcome.revoke === "unconfirmed",
+      onAfterLocalLogout,
+      onDeviceRevokeNotConfirmed: options?.onDeviceRevokeNotConfirmed,
+      sameSignIn,
+      subsequentSignInOccurred: subsequentSignIn.occurred(),
+      tearleads,
+    });
   }
-  return remoteSucceeded;
+  return remoteOutcome.session === "ended";
 }
 
 export type EngineRegisterOutcome =

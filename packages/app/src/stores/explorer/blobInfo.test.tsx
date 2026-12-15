@@ -1,13 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-  type Tearleads,
-} from "@tearleads/client-sdk";
+import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import * as EngineThumbnails from "../../providers/engine/engineThumbnails";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
+import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "./blobInfo";
 
 const restorers: Array<() => void> = [];
@@ -46,34 +44,30 @@ function createRuntimeInput(
   };
 }
 
-function setupSdkMock() {
-  const listeners = new Set<() => void>();
+function setupEngineMock() {
   const listBlobInfoCalls: Array<unknown> = [];
-  const sdk = {
-    containerContents: {
-      listBlobInfo: async (query?: unknown) => {
-        listBlobInfoCalls.push(query);
-        return { rows: [], totalCount: 0 };
-      },
-    },
-    documents: {
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    },
-  } as unknown as Tearleads;
-  const spy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(sdk);
-  restorers.push(() => spy.mockRestore());
-  return { listBlobInfoCalls, listeners };
+  const mockEngine = createMockEngineClient();
+  const clientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
+  const listSpy = spyOn(
+    EngineThumbnails,
+    "listEngineBlobInfo",
+  ).mockImplementation(async (_client, query) => {
+    listBlobInfoCalls.push(query);
+    return { rows: [], totalCount: 0 };
+  });
+  restorers.push(
+    () => clientSpy.mockRestore(),
+    () => listSpy.mockRestore(),
+  );
+  return { listBlobInfoCalls, mockEngine };
 }
 
-test("useExplorerBlobInfoLoader ignores unrelated state.events and coalesces document updates", async () => {
-  const { listBlobInfoCalls, listeners } = setupSdkMock();
+test("useExplorerBlobInfoLoader ignores unrelated state.events and coalesces engine updates", async () => {
+  const { listBlobInfoCalls, mockEngine } = setupEngineMock();
   const domainScope = createDomainScope();
-  restorers.push(() => getOrCreateDomainSyncCoordinator(domainScope).dispose());
   const baseAppData = createRuntimeInput(domainScope, []);
 
   // Mount a consumer effect like useBlobInfoList so we verify actual refetches.
@@ -119,13 +113,11 @@ test("useExplorerBlobInfoLoader ignores unrelated state.events and coalesces doc
   expect(view.result.current).toBe(initialLoader);
   expect(listBlobInfoCalls).toHaveLength(1);
 
-  // Rapid persisted document notifications coalesce into a single refetch.
+  // Rapid engine slice notifications coalesce into a single refetch.
   act(() => {
-    for (const listener of listeners) {
-      listener();
-      listener();
-      listener();
-    }
+    mockEngine.emitSlice("document-session");
+    mockEngine.emitSlice("explorer");
+    mockEngine.emitSlice("sync-queues");
   });
   expect(view.result.current).toBe(initialLoader);
 
@@ -139,47 +131,4 @@ test("useExplorerBlobInfoLoader ignores unrelated state.events and coalesces doc
   });
   expect(view.result.current).toBe(refreshedLoader);
   expect(listBlobInfoCalls).toHaveLength(2);
-});
-
-test("useExplorerBlobInfoLoader ignores upload progress ticks and refreshes once sync settles", async () => {
-  const { listBlobInfoCalls } = setupSdkMock();
-  const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  restorers.push(() => coordinator.dispose());
-  const appData = createRuntimeInput(domainScope, []);
-
-  const view = renderHook(() => {
-    const loadBlobInfo = useExplorerBlobInfoLoader({ appData, debounceMs: 10 });
-    useEffect(() => {
-      void loadBlobInfo({ limit: 5 });
-    }, [loadBlobInfo]);
-    return loadBlobInfo;
-  });
-
-  const initialLoader = view.result.current;
-  expect(listBlobInfoCalls).toHaveLength(1);
-
-  // Upload progress notifications while work is pending must not trigger reloads.
-  const uploadLane = coordinator.beginUploadLane("upload:blob-1", {
-    blobStorageKey: "storage-1",
-    label: "photo.png",
-  });
-  uploadLane.reportProgress({
-    bytesTotal: 100,
-    bytesUploaded: 50,
-    partsCompleted: 1,
-    partsTotal: 2,
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  });
-  expect(view.result.current).toBe(initialLoader);
-  expect(listBlobInfoCalls).toHaveLength(1);
-
-  // Completing the upload transitions pending work to idle and triggers one refresh.
-  act(() => {
-    uploadLane.complete();
-  });
-  await waitFor(() => expect(listBlobInfoCalls).toHaveLength(2));
-  expect(view.result.current).not.toBe(initialLoader);
 });

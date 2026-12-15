@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useIdentityEngineClient } from "../providers/engine/useIdentityEngineClient";
 import { useLog } from "../providers/logging/LogProvider";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../providers/sdk/TearleadsProvider";
+import { useTearleadsRuntime } from "../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../providers/sdk/useTearleadsSubscription";
 import { usePaneSide } from "../shell/pane/dual-pane";
 import { useDeviceFirstContainerContents } from "../stores/device-first/DeviceFirstProvider";
@@ -220,7 +217,6 @@ export function DemoPeerRootShareSeeder({
   readonly rosterSettledScope: DemoPeerSettledScope | null;
 }): null {
   const side = usePaneSide();
-  const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
   const engineClient = useIdentityEngineClient();
   const { containerStore } = useDeviceFirstContainerContents();
@@ -255,10 +251,7 @@ export function DemoPeerRootShareSeeder({
               organizationId: containerOrgId,
               userId: runtime.auth.userId,
             })
-          : tearleads.containerContents.loadContainerInfo({
-              containerId,
-              remoteInfoMode: "always",
-            });
+          : Promise.resolve(null);
       },
       shareWithUser: (containerId, userId, accessLevel) =>
         containerStore.shareWithUser(containerId, userId, accessLevel),
@@ -268,7 +261,6 @@ export function DemoPeerRootShareSeeder({
       engineClient,
       runtime.auth.organizationId,
       runtime.auth.userId,
-      tearleads,
     ],
   );
 

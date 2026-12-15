@@ -4,6 +4,7 @@ import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,
   explorerDocumentRouteContainerId,
   isExplorerDocumentContainerSelection,
+  isExplorerOrphanedDocumentsId,
 } from "../../../stores/explorer/orphanedDocuments";
 import { getDocumentByLocalId } from "../model/documentSummaries";
 
@@ -38,10 +39,62 @@ interface PendingSelectedDocument {
   id: string;
 }
 
+export interface ExplorerDefaultSelectionPreference {
+  readonly preferredOrganizationId?: string | null | undefined;
+  readonly preferredRootContainerId?: string | null | undefined;
+}
+
+type ExplorerSelectionTarget =
+  | { readonly id: string | null; readonly status: "default" }
+  | { readonly id: string; readonly status: "explicit" };
+
+function isSelectableRootNode(node: ContainerNode): boolean {
+  return (
+    node.parentId === null &&
+    !node.systemSlot &&
+    !isExplorerOrphanedDocumentsId(node.id)
+  );
+}
+
+interface ResolvedDefaultSelectionPreference {
+  readonly preferredOrganizationId: string | null;
+  readonly preferredRootContainerId: string | null;
+}
+
 function getDefaultSelectedNode(
   nodes: ReadonlyArray<ContainerNode>,
+  preference: ResolvedDefaultSelectionPreference,
 ): ContainerNode | undefined {
-  return nodes.find((node) => node.parentId === null) ?? nodes[0];
+  const { preferredOrganizationId, preferredRootContainerId } = preference;
+  const preferredRoot = preferredRootContainerId
+    ? nodes.find(
+        (node) =>
+          isSelectableRootNode(node) && node.id === preferredRootContainerId,
+      )
+    : undefined;
+  if (
+    preferredRoot &&
+    (!preferredOrganizationId ||
+      preferredRoot.organizationId === preferredOrganizationId)
+  ) {
+    return preferredRoot;
+  }
+
+  const preferredOrgRoot = preferredOrganizationId
+    ? nodes.find(
+        (node) =>
+          isSelectableRootNode(node) &&
+          node.organizationId === preferredOrganizationId,
+      )
+    : undefined;
+
+  return (
+    preferredOrgRoot ??
+    preferredRoot ??
+    nodes.find(isSelectableRootNode) ??
+    nodes.find((node) => node.parentId === null) ??
+    nodes[0]
+  );
 }
 
 /**
@@ -78,37 +131,49 @@ function findSystemSlotReplacement(
 interface ContainerSelectionResolution {
   /** The slot still awaiting its replacement after this pass. */
   readonly followedSlot: string | null;
-  /** The id to select, or undefined to keep the current selection. */
-  readonly selectId?: string | null;
+  /** The next selection target, or undefined to keep the current selection. */
+  readonly nextSelection?: ExplorerSelectionTarget;
 }
 
-/** Follow a vanished selection's slot, or fall back to the root. */
+/** Follow a vanished selection's slot, keep an explicit choice, or pick the active org's root. */
 function resolveContainerSelection(input: {
   readonly followedSlot: string | null;
   readonly nodes: ReadonlyArray<ContainerNode>;
-  readonly selectedId: string | null;
+  readonly preferredOrganizationId: string | null;
+  readonly preferredRootContainerId: string | null;
+  readonly selection: ExplorerSelectionTarget;
   readonly selectionMissing: boolean;
   readonly vanished: LastSelectedContainer | null;
 }): ContainerSelectionResolution {
   const slot =
     input.followedSlot ??
     (input.selectionMissing
-      ? getVanishedLocalSystemSlot(input.selectedId, input.vanished)
+      ? getVanishedLocalSystemSlot(input.selection.id, input.vanished)
       : null);
   const replacement =
     slot === null ? undefined : findSystemSlotReplacement(input.nodes, slot);
   if (replacement !== undefined && replacement !== "ambiguous") {
-    return replacement.id === input.selectedId
+    return replacement.id === input.selection.id &&
+      input.selection.status === "explicit"
       ? { followedSlot: null }
-      : { followedSlot: null, selectId: replacement.id };
+      : {
+          followedSlot: null,
+          nextSelection: { id: replacement.id, status: "explicit" },
+        };
   }
   const followedSlot = replacement === "ambiguous" ? null : slot;
-  return input.selectionMissing
-    ? {
-        followedSlot,
-        selectId: getDefaultSelectedNode(input.nodes)?.id ?? null,
-      }
-    : { followedSlot };
+  if (input.selectionMissing || input.selection.status === "default") {
+    const defaultId =
+      getDefaultSelectedNode(input.nodes, {
+        preferredOrganizationId: input.preferredOrganizationId,
+        preferredRootContainerId: input.preferredRootContainerId,
+      })?.id ?? null;
+    return defaultId === input.selection.id &&
+      input.selection.status === "default"
+      ? { followedSlot }
+      : { followedSlot, nextSelection: { id: defaultId, status: "default" } };
+  }
+  return { followedSlot };
 }
 
 function getSelectedDocumentActiveContainerId(
@@ -124,11 +189,101 @@ function getSelectedDocumentActiveContainerId(
     : undefined;
 }
 
+function isPendingDocumentResolved(
+  pending: PendingSelectedDocument | null,
+  selectedId: string | null,
+  selectedDocument: DocumentSummary | undefined,
+): boolean {
+  return (
+    pending !== null &&
+    pending.id === selectedId &&
+    selectedDocument !== undefined &&
+    isExplorerDocumentContainerSelection(
+      pending.containerId,
+      selectedDocument.containerId,
+    )
+  );
+}
+
+function reconcileExplorerSelection(input: {
+  readonly documentSummaries: ReadonlyArray<DocumentSummary>;
+  readonly followedSlot: string | null;
+  readonly lastContainer: LastSelectedContainer | null;
+  readonly nodes: ReadonlyArray<ContainerNode>;
+  readonly pendingSelectedDocument: PendingSelectedDocument | null;
+  readonly preferredOrganizationId: string | null;
+  readonly preferredRootContainerId: string | null;
+  readonly selectedId: string | null;
+  readonly selectionStatus: "default" | "explicit";
+}): {
+  readonly clearPendingDocument: boolean;
+  readonly followedSlot: string | null;
+  readonly lastContainer: LastSelectedContainer | null;
+  readonly nextSelection?: ExplorerSelectionTarget;
+} {
+  if (input.nodes.length === 0) {
+    return {
+      clearPendingDocument: false,
+      followedSlot:
+        input.followedSlot ??
+        getVanishedLocalSystemSlot(input.selectedId, input.lastContainer),
+      lastContainer: input.lastContainer,
+      ...(input.selectedId !== null || input.selectionStatus !== "default"
+        ? { nextSelection: { id: null, status: "default" } as const }
+        : {}),
+    };
+  }
+
+  const selectedNode = input.nodes.find((node) => node.id === input.selectedId);
+  const lastContainer = selectedNode
+    ? lastSelectedContainer(selectedNode, input.lastContainer)
+    : input.lastContainer;
+  const selectedDocument =
+    input.selectedId !== null
+      ? getDocumentByLocalId(input.documentSummaries, input.selectedId)
+      : undefined;
+  const selection: ExplorerSelectionTarget =
+    input.selectionStatus === "explicit" && input.selectedId !== null
+      ? { id: input.selectedId, status: "explicit" }
+      : { id: input.selectedId, status: "default" };
+  const resolution = resolveContainerSelection({
+    followedSlot: input.followedSlot,
+    nodes: input.nodes,
+    preferredOrganizationId: input.preferredOrganizationId,
+    preferredRootContainerId: input.preferredRootContainerId,
+    selection,
+    selectionMissing:
+      !input.selectedId ||
+      (!selectedNode &&
+        !selectedDocument &&
+        input.pendingSelectedDocument?.id !== input.selectedId),
+    vanished: lastContainer,
+  });
+
+  return {
+    clearPendingDocument: isPendingDocumentResolved(
+      input.pendingSelectedDocument,
+      input.selectedId,
+      selectedDocument,
+    ),
+    followedSlot: resolution.followedSlot,
+    lastContainer,
+    ...(resolution.nextSelection !== undefined
+      ? { nextSelection: resolution.nextSelection }
+      : {}),
+  };
+}
+
 function useExplorerSelectedId(
   nodes: ReadonlyArray<ContainerNode>,
   documentSummaries: ReadonlyArray<DocumentSummary>,
+  preferredRootContainerId: string | null,
+  preferredOrganizationId: string | null,
 ) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectionStatus, setSelectionStatus] = useState<
+    "default" | "explicit"
+  >("default");
   const [pendingSelectedDocument, setPendingSelectedDocument] =
     useState<PendingSelectedDocument | null>(null);
   const selectedContainer = useRef<LastSelectedContainer | null>(null);
@@ -136,81 +291,60 @@ function useExplorerSelectedId(
   // explicit selection abandons it.
   const followedSystemSlot = useRef<string | null>(null);
 
-  const selectItem = useCallback((id: string | null) => {
+  const selectTarget = useCallback((nextSelection: ExplorerSelectionTarget) => {
     setPendingSelectedDocument(null);
-    setSelectedId(id);
+    setSelectedId(nextSelection.id);
+    setSelectionStatus(nextSelection.status);
   }, []);
 
   const chooseItem = useCallback(
     (id: string | null) => {
       followedSystemSlot.current = null;
-      selectItem(id);
+      selectTarget(
+        id === null
+          ? { id: null, status: "default" }
+          : { id, status: "explicit" },
+      );
     },
-    [selectItem],
+    [selectTarget],
   );
 
   const selectDocument = useCallback((id: string, containerId: string) => {
     followedSystemSlot.current = null;
     setPendingSelectedDocument({ containerId, id });
     setSelectedId(id);
+    setSelectionStatus("explicit");
   }, []);
 
   useEffect(() => {
-    if (nodes.length === 0) {
-      followedSystemSlot.current ??= getVanishedLocalSystemSlot(
-        selectedId,
-        selectedContainer.current,
-      );
-      selectItem(null);
-      return;
-    }
-
-    const selectedNode = nodes.find((node) => node.id === selectedId);
-    const selectedMatchesContainer = selectedNode !== undefined;
-    if (selectedNode) {
-      selectedContainer.current = lastSelectedContainer(
-        selectedNode,
-        selectedContainer.current,
-      );
-    }
-    const selectedDocument =
-      selectedId !== null
-        ? getDocumentByLocalId(documentSummaries, selectedId)
-        : undefined;
-    const selectedMatchesNote = selectedDocument !== undefined;
-    const selectedMatchesPendingDocument =
-      pendingSelectedDocument?.id === selectedId;
-    if (
-      selectedMatchesPendingDocument &&
-      selectedDocument !== undefined &&
-      pendingSelectedDocument !== null &&
-      isExplorerDocumentContainerSelection(
-        pendingSelectedDocument.containerId,
-        selectedDocument.containerId,
-      )
-    ) {
+    const result = reconcileExplorerSelection({
+      documentSummaries,
+      followedSlot: followedSystemSlot.current,
+      lastContainer: selectedContainer.current,
+      nodes,
+      pendingSelectedDocument,
+      preferredOrganizationId,
+      preferredRootContainerId,
+      selectedId,
+      selectionStatus,
+    });
+    selectedContainer.current = result.lastContainer;
+    followedSystemSlot.current = result.followedSlot;
+    if (result.clearPendingDocument) {
       setPendingSelectedDocument(null);
     }
-
-    const resolution = resolveContainerSelection({
-      followedSlot: followedSystemSlot.current,
-      nodes,
-      selectedId,
-      selectionMissing:
-        !selectedId ||
-        (!selectedMatchesContainer &&
-          !selectedMatchesNote &&
-          !selectedMatchesPendingDocument),
-      vanished: selectedContainer.current,
-    });
-    followedSystemSlot.current = resolution.followedSlot;
-    if (resolution.selectId !== undefined) selectItem(resolution.selectId);
+    if (result.nextSelection !== undefined) {
+      selectTarget(result.nextSelection);
+    }
   }, [
     documentSummaries,
     nodes,
     pendingSelectedDocument,
-    selectItem,
+    preferredOrganizationId,
+    preferredRootContainerId,
+    selectTarget,
     selectedId,
+    selectionStatus,
   ]);
 
   return {
@@ -274,17 +408,28 @@ function useExplorerCollapsedIds(nodes: ReadonlyArray<ContainerNode>) {
 export function useExplorerSelection(
   nodes: ReadonlyArray<ContainerNode>,
   documentSummaries: ReadonlyArray<DocumentSummary>,
+  options?: ExplorerDefaultSelectionPreference,
 ) {
+  const preferredOrganizationId = options?.preferredOrganizationId ?? null;
+  const preferredRootContainerId = options?.preferredRootContainerId ?? null;
   const { pendingSelectedDocument, selectDocument, selectedId, setSelectedId } =
-    useExplorerSelectedId(nodes, documentSummaries);
+    useExplorerSelectedId(
+      nodes,
+      documentSummaries,
+      preferredRootContainerId,
+      preferredOrganizationId,
+    );
   const { collapsedIds, expandNode, toggleCollapsed } =
     useExplorerCollapsedIds(nodes);
   const selectedNode = useMemo(
     () =>
       selectedId !== null
         ? nodes.find((node) => node.id === selectedId)
-        : getDefaultSelectedNode(nodes),
-    [nodes, selectedId],
+        : getDefaultSelectedNode(nodes, {
+            preferredOrganizationId,
+            preferredRootContainerId,
+          }),
+    [nodes, preferredOrganizationId, preferredRootContainerId, selectedId],
   );
   const selectedDocument = useMemo(
     () =>

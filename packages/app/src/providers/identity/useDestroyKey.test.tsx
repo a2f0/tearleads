@@ -1,8 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   blobThumbnailNamespace,
+  createEngineRuntimeShell,
   createMemoryBlobStore,
-  Tearleads,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
 import {
@@ -45,7 +46,7 @@ async function provisionKeys(tearleads: Tearleads) {
 }
 
 async function createFixture() {
-  const tearleads = new Tearleads({
+  const tearleads = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
     logger: { log: () => {}, logError: () => {} },
   });

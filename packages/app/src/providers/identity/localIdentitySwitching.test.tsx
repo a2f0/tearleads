@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -13,7 +17,7 @@ import {
 } from "./localIdentitySwitching";
 
 function createQuietTearleads(logs: string[] = []): Tearleads {
-  return new Tearleads({
+  return createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
     logger: {
       log: (message) => logs.push(message),

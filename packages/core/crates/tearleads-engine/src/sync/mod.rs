@@ -141,6 +141,12 @@ mod step_attach_bind;
 mod step_attach_detach;
 mod step_attach_hydrate;
 mod step_attach_hydrate_download;
+/// Resumable step-phase state machine for detached attachment grace-period recovery.
+pub mod step_attach_recover;
+mod step_attach_recover_candidate;
+mod step_attach_recover_support;
+#[cfg(test)]
+mod step_attach_recover_tests;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;

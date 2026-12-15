@@ -2,8 +2,6 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
-  getOrCreateDomainDownloadHistory,
-  getOrCreateDomainSyncCoordinator,
   type PendingDownloadQueueItem,
   type RetryDocumentDownloadInput,
   type Tearleads,
@@ -20,6 +18,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
+import { recordAppDomainDownloadCompleted } from "../../../../providers/sdk/domainDownloadHistory";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import {
   type ExplorerDownloadDestinations,
@@ -38,6 +39,8 @@ let retryDownload = async (input: RetryDocumentDownloadInput) => {
   return true;
 };
 let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
+let engineClientSpy: ReturnType<typeof spyOn> | null = null;
+let mockEngine = createMockEngineClient();
 
 beforeEach(() => {
   retries = [];
@@ -45,17 +48,30 @@ beforeEach(() => {
     retries.push(input);
     return true;
   };
+  mockEngine = createMockEngineClient({
+    dispatch: (cmd) => {
+      if (cmd.method === "syncNow") {
+        return { kind: "ok" };
+      }
+      return undefined;
+    },
+  });
   tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     documents: {
       retryDownload: (input: RetryDocumentDownloadInput) =>
         retryDownload(input),
     },
   } as unknown as Tearleads);
+  engineClientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 });
 
 afterEach(() => {
   cleanup();
   tearleadsSpy?.mockRestore();
+  engineClientSpy?.mockRestore();
 });
 
 function ToolbarProbe() {
@@ -93,14 +109,6 @@ test("Downloads shows unknown items and failures, then drops a row that left unr
     listPendingDownloads: async () => items,
   } as unknown as ContainerDocumentQueries;
   const domainScope = createDomainScope();
-  const lane = getOrCreateDomainSyncCoordinator(domainScope).registerLane(
-    "documents:local",
-    {
-      run: async () => {
-        items = [];
-      },
-    },
-  );
   const view = render(
     <ExplorerDownloadsPanel
       destinations={noDestinations}
@@ -121,7 +129,8 @@ test("Downloads shows unknown items and failures, then drops a row that left unr
     view.queryByRole("button", { name: /Document awaiting content/ }),
   ).toBeNull();
   await act(async () => {
-    lane.requestSync();
+    items = [];
+    mockEngine.emitSlice("sync-queues");
   });
   await waitFor(() =>
     expect(view.getByText("No pending downloads.")).toBeTruthy(),
@@ -174,9 +183,7 @@ test("Downloads distinguishes waiting offline from a failed queue read", async (
   view.rerender(renderPanel({ isAuthenticated: false }));
   // Sync activity re-reads the queue.
   await act(async () => {
-    getOrCreateDomainSyncCoordinator(domainScope)
-      .registerLane("documents:folder", { run: async () => undefined })
-      .requestSync();
+    mockEngine.emitSlice("sync-queues");
   });
   await waitFor(() =>
     expect(view.getByRole("alert").textContent).toBe("Storage unavailable"),
@@ -252,26 +259,23 @@ test("Downloads lists first file downloads, retries each document once, and keep
     listPendingDownloads: async () => items,
   } as unknown as ContainerDocumentQueries;
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  // The saw's photos arrive on retry while the receipt is still unbound; the
-  // SDK records each stored photo as it leaves the queue.
-  const sawLane = coordinator.registerLane("documents:saw", {
-    run: async () => {
-      const history = getOrCreateDomainDownloadHistory(domainScope);
-      for (const item of items)
-        if (item.objectKind === "attachment" && item.localId === "saw")
-          history.recordCompleted({
-            ...saw,
-            blobId: null,
-            containerId: "garage",
-            fileName: item.fileName,
-            objectKind: "attachment",
-            slotId: item.slotId,
-            storageKey: `blob-${item.slotId}`,
-          });
-      items = items.filter((item) => item.localId !== "saw");
-    },
-  });
+  const completeSawDownloads = () => {
+    for (const item of items) {
+      if (item.objectKind === "attachment" && item.localId === "saw") {
+        recordAppDomainDownloadCompleted(domainScope, {
+          ...saw,
+          blobId: null,
+          containerId: "garage",
+          fileName: item.fileName,
+          objectKind: "attachment",
+          slotId: item.slotId,
+          storageKey: `blob-${item.slotId}`,
+        });
+      }
+    }
+    items = items.filter((item) => item.localId !== "saw");
+    mockEngine.emitSlice("sync-queues");
+  };
   const view = render(
     <WithToolbar>
       <ExplorerDownloadsPanel
@@ -294,7 +298,7 @@ test("Downloads lists first file downloads, retries each document once, and keep
 
   retryDownload = async (input) => {
     retries.push(input);
-    if (input.localId === "saw") sawLane.requestSync();
+    if (input.localId === "saw") completeSawDownloads();
     return true;
   };
   await act(async () => {

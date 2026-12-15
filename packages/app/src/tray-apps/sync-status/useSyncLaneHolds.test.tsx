@@ -1,25 +1,16 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
+import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import { useSyncLaneHolds } from "./useSyncLaneHolds";
 
-const scopes: DomainScope[] = [];
+const spies: Array<{ mockRestore: () => void }> = [];
 
 afterEach(() => {
   cleanup();
-  for (const scope of scopes.splice(0))
-    getOrCreateDomainSyncCoordinator(scope).dispose();
+  for (const spy of spies.splice(0)) spy.mockRestore();
 });
-
-function createScope(): DomainScope {
-  const scope = createDomainScope();
-  scopes.push(scope);
-  return scope;
-}
 
 const NO_PAUSES: ReadonlySet<string> = new Set();
 
@@ -39,26 +30,30 @@ function renderHolds(domainScope: DomainScope) {
 }
 
 test("a running lane shows as held activity and a failing one as a failure", async () => {
-  const domainScope = createScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
+  const domainScope = createDomainScope();
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      rootRefreshInProgress: true,
+      treeReady: false,
+    },
+  });
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+  );
   const holds = renderHolds(domainScope);
 
-  const { promise: running, resolve: finish } = Promise.withResolvers<void>();
-  coordinator
-    .registerLane("documents:slow", { run: () => running })
-    .requestSync();
   await waitFor(() => expect(holds.result.current.lanes.running).toBe(1));
   await waitFor(() => expect(holds.result.current.syncActive).toBe(true));
 
-  // The coordinator logs each failed run; the test expects that line.
-  const consoleError = spyOn(console, "error").mockImplementation(() => {});
-  coordinator
-    .registerLane("documents:broken", {
-      run: async () => {
-        throw new Error("Sync failed (500)");
-      },
-    })
-    .requestSync();
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      primaryAttention: "Sync failed (500)",
+      rootRefreshInProgress: false,
+      treeReady: false,
+    });
+  });
   await waitFor(() =>
     expect(holds.result.current.lanes).toEqual({
       failed: 1,
@@ -66,8 +61,6 @@ test("a running lane shows as held activity and a failing one as a failure", asy
       running: 1,
     }),
   );
-  expect(String(consoleError.mock.calls[0]?.[0])).toContain("documents:broken");
-  consoleError.mockRestore();
 
   // Offline, the same lanes are neither activity nor failures.
   holds.rerender({ online: false });
@@ -77,30 +70,44 @@ test("a running lane shows as held activity and a failing one as a failure", asy
     running: 0,
   });
 
-  await act(async () => finish());
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      primaryAttention: null,
+      rootRefreshInProgress: false,
+      treeReady: true,
+    });
+  });
   holds.rerender({ online: true });
   await waitFor(() => expect(holds.result.current.syncActive).toBe(false));
 });
 
 test("a publish that changes no count keeps the same lane summary", async () => {
-  const domainScope = createScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  const holds = renderHolds(domainScope);
-  const upload = coordinator.beginUploadLane("upload:photo", {
-    blobStorageKey: "blob-photo",
+  const domainScope = createDomainScope();
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      rootRefreshInProgress: true,
+      treeReady: false,
+    },
   });
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+  );
+  const holds = renderHolds(domainScope);
   await waitFor(() => expect(holds.result.current.lanes.running).toBe(1));
   const before = holds.result.current.lanes;
 
-  // Progress ticks publish a new coordinator snapshot each time.
+  // Repeated sync status emissions with unchanged counts preserve summary identity.
   await act(async () => {
-    for (let part = 1; part <= 3; part += 1)
-      upload.reportProgress({
-        bytesTotal: 300,
-        bytesUploaded: part * 100,
-        partsCompleted: part,
-        partsTotal: 3,
-      });
+    mockEngine.emitSyncStatus({
+      rootRefreshInProgress: true,
+      treeReady: false,
+    });
+    mockEngine.emitSyncStatus({
+      rootRefreshInProgress: true,
+      treeReady: false,
+    });
     await Promise.resolve();
   });
   expect(holds.result.current.lanes).toBe(before);

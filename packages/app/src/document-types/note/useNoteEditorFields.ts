@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useLog } from "../../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
@@ -274,12 +275,12 @@ export function useNoteEditorFields(
   params: { containerId?: string | null; localId?: string | undefined } = {},
 ): NoteEditorFieldsModel {
   const { containerId = null, localId = DEFAULT_DOCUMENT_ID } = params;
-  const { infra, state } = useTearleadsRuntime();
+  const { infra } = useTearleadsRuntime();
   const { blobStore } = infra;
-  const { domainScope } = state;
+  const engineClient = useIdentityEngineClient();
   const previewNotice = useMemo(
-    () => ({ blobStore, domainScope }),
-    [blobStore, domainScope],
+    () => ({ blobStore, engineClient }),
+    [blobStore, engineClient],
   );
   const { logError } = useLog();
   const {

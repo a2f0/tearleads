@@ -25,7 +25,6 @@ import type { AppDocumentProjectorDefinition } from "../document-types/types";
 import { vehicleDocumentProjectorDefinition } from "../document-types/vehicle/vehicleDocumentDefinition";
 import { videoDocumentProjectorDefinition } from "../document-types/video/videoDocumentDefinition";
 import { weightDocumentProjectorDefinition } from "../document-types/weight/weightDocumentDefinition";
-import { contactClientProjection } from "./contactClientProjection";
 import { organizationProfileDocumentProjectorDefinition } from "./organizationProfileDocumentProjector";
 
 // A kind with a photo gallery reads its attachments to resolve its avatar.
@@ -43,10 +42,7 @@ function withAvatarInput(
 export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentProjectorDefinition> =
   [
     noteDocumentProjectorDefinition,
-    {
-      ...contactDocumentProjectorDefinition,
-      clientProjection: contactClientProjection,
-    },
+    contactDocumentProjectorDefinition,
     driverLicenseDocumentProjectorDefinition,
     creditCardDocumentProjectorDefinition,
     passportDocumentProjectorDefinition,

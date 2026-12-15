@@ -1,76 +1,63 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createDomainScope,
-  type DomainScope,
   type DomainSyncSnapshot,
-  getOrCreateDomainSyncCoordinator,
+  type EngineClient,
   type SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import { act, render, renderHook, waitFor } from "@testing-library/react";
-import { useRef } from "react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import {
   hasActiveStructuralSync,
   useDomainStructuralSyncActive,
   useDomainSyncSnapshot,
 } from "./useDomainSyncSnapshot";
 
-test("a mounted sync panel observes the replacement coordinator's lanes", async () => {
-  const scope = createDomainScope();
-  const panel = renderHook(() => useDomainSyncSnapshot(scope));
-  try {
-    await act(async () => getOrCreateDomainSyncCoordinator(scope).dispose());
-    await act(async () => {
-      getOrCreateDomainSyncCoordinator(scope).registerLane("replacement", {
-        run: async () => {},
-      });
-    });
-    expect(
-      panel.result.current.lanes.some((lane) => lane.key === "replacement"),
-    ).toBe(true);
-  } finally {
-    panel.unmount();
-    getOrCreateDomainSyncCoordinator(scope).dispose();
-  }
+const spies: Array<{ mockRestore: () => void }> = [];
+
+afterEach(() => {
+  cleanup();
+  for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
-function LaneCount({ scope }: { scope: DomainScope }) {
-  return <output>{useDomainSyncSnapshot(scope).lanes.length}</output>;
-}
-
-// Registers a lane while rendering, as a provider that builds its SDK runtime
-// in a render-time memo does.
-function RegistersWhileRendering({ scope }: { scope: DomainScope }) {
-  const registered = useRef(false);
-  if (!registered.current) {
-    registered.current = true;
-    getOrCreateDomainSyncCoordinator(scope).registerLane("from-render", {
-      run: async () => {},
-    });
-  }
-  return null;
-}
-
-test("a lane published while another component renders reaches views after that render", async () => {
+test("a mounted sync panel observes a replacement engine client's lanes", async () => {
   const scope = createDomainScope();
-  const consoleError = spyOn(console, "error").mockImplementation(() => {});
-  try {
-    const view = render(<LaneCount scope={scope} />);
-    view.rerender(
-      <>
-        <LaneCount scope={scope} />
-        <RegistersWhileRendering scope={scope} />
-      </>,
-    );
-    await waitFor(() => expect(view.getByRole("status").textContent).toBe("1"));
-    const updatesDuringRender = consoleError.mock.calls.filter((call) =>
-      String(call[0]).includes("Cannot update a component"),
-    );
-    expect(updatesDuringRender).toEqual([]);
-    view.unmount();
-  } finally {
-    consoleError.mockRestore();
-    getOrCreateDomainSyncCoordinator(scope).dispose();
-  }
+  const engineA = createMockEngineClient({
+    initialSyncStatus: { treeReady: true },
+  });
+  const engineB = createMockEngineClient({
+    initialSyncStatus: {
+      pendingDocumentSyncs: [{ documentId: "doc-1", localId: "replacement" }],
+      treeReady: true,
+    },
+  });
+  let activeClient: EngineClient = engineA.client;
+  spies.push(
+    spyOn(
+      UseIdentityEngineClient,
+      "useIdentityEngineClient",
+    ).mockImplementation(() => activeClient),
+  );
+
+  const panel = renderHook(() => useDomainSyncSnapshot(scope));
+  await waitFor(() =>
+    expect(
+      panel.result.current.lanes.some(
+        (lane) => lane.key === "engine:containers",
+      ),
+    ).toBe(true),
+  );
+
+  activeClient = engineB.client;
+  panel.rerender();
+  await waitFor(() =>
+    expect(
+      panel.result.current.lanes.some(
+        (lane) => lane.key === "documents:replacement",
+      ),
+    ).toBe(true),
+  );
 });
 
 function lane(overrides: Partial<SyncLaneSnapshot>): SyncLaneSnapshot {
@@ -131,11 +118,8 @@ test("structural sync is working while a structural lane is requested or running
 });
 
 test("a failing structural lane does not count, nor the lanes queued behind it", () => {
-  // Backing off holds the phase barrier, so document lanes stay requested.
   const backingOff = lane({ lastError: "Network error", status: "queued" });
   expect(hasActiveStructuralSync(lanes(backingOff, lane(NOTE)))).toBe(false);
-  // Its retry is not told apart from one that keeps failing, so it reads as
-  // settled until a run completes.
   expect(
     hasActiveStructuralSync(
       lanes(lane({ lastError: "Network error", running: true })),
@@ -143,45 +127,51 @@ test("a failing structural lane does not count, nor the lanes queued behind it",
   ).toBe(false);
 });
 
-test("structural sync activity follows a lane's run and settles while a failing lane retries", async () => {
+test("structural sync activity follows the engine's status and settles while a failing lane retries", async () => {
   const scope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(scope);
-  const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  // Re-requested on every pass, as a durable owner re-drives it, so it
-  // fails and re-arms for as long as the session lasts.
-  coordinator.registerLane("failing", {
-    phase: "structural",
-    run: async () => {
-      coordinator.requestLane("failing");
-      throw new Error("Network error");
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      authenticated: true,
+      credentialsInstalled: true,
+      primaryAttention: null,
+      rootRefreshInProgress: false,
+      treeReady: true,
     },
   });
-  const consoleError = spyOn(console, "error").mockImplementation(() => {});
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+  );
   const view = renderHook(() => useDomainStructuralSyncActive(scope));
-  try {
-    expect(view.result.current).toBe(false);
-    await act(async () => coordinator.requestLane("failing"));
-    await waitFor(() =>
-      expect(
-        coordinator
-          .getSnapshot()
-          .lanes.some((entry) => entry.lastError !== null && entry.requested),
-      ).toBe(true),
-    );
-    expect(coordinator.getSnapshot().hasPendingWork).toBe(true);
-    await waitFor(() => expect(view.result.current).toBe(false));
+  await waitFor(() => expect(view.result.current).toBe(false));
 
-    coordinator.registerLane("pull", {
-      phase: "structural",
-      run: () => released,
+  // Failing structural sync settles as inactive while retrying.
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      primaryAttention: "Network error",
+      rootRefreshInProgress: true,
+      treeReady: false,
     });
-    await act(async () => coordinator.requestLane("pull"));
-    await waitFor(() => expect(view.result.current).toBe(true));
-    await act(async () => release());
-    await waitFor(() => expect(view.result.current).toBe(false));
-  } finally {
-    view.unmount();
-    coordinator.dispose();
-    consoleError.mockRestore();
-  }
+  });
+  expect(view.result.current).toBe(false);
+
+  // Healthy structural sync activates and then settles when treeReady becomes true.
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      primaryAttention: null,
+      rootRefreshInProgress: true,
+      treeReady: false,
+    });
+  });
+  expect(view.result.current).toBe(true);
+
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      primaryAttention: null,
+      rootRefreshInProgress: false,
+      treeReady: true,
+    });
+  });
+  expect(view.result.current).toBe(false);
 });

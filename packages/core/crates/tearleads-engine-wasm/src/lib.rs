@@ -55,6 +55,7 @@ mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_rewrap;
+mod commands_remote_recover_attachments;
 mod commands_remote_root;
 mod commands_remote_tape_step;
 mod commands_remote_verify_history;
@@ -78,6 +79,7 @@ pub mod session_state;
 mod slice_dirty;
 mod sql_codec;
 mod sync_doc_lane;
+mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
 mod sync_intent_eligible;
@@ -110,6 +112,8 @@ mod tests_backup_stream;
 mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_delete_cleanup;
+#[cfg(test)]
+mod tests_download_history;
 #[cfg(test)]
 mod tests_intent_replay_and_seed;
 #[cfg(test)]
@@ -170,6 +174,8 @@ mod tests_root_membership;
 mod tests_root_membership_sweep;
 #[cfg(test)]
 mod tests_security;
+#[cfg(test)]
+mod tests_seed_contacts_slot;
 #[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]

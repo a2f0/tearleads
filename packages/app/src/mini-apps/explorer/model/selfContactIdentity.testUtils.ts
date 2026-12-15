@@ -9,7 +9,7 @@ import { getSelfContactLocalId } from "../../../stores/contacts/selfContact";
 import { createExplorerContainerRulesContext } from "./containerRules";
 
 const SELF_IDENTITY_FINGERPRINT = "explorer-canonical-me";
-export const SELF_IDENTITY_UPDATED_AT = "2026-06-01T00:00:00.000Z";
+const SELF_IDENTITY_UPDATED_AT = "2026-06-01T00:00:00.000Z";
 
 export const selfIdentityNodes: ReadonlyArray<ContainerNode> = [
   "contacts",

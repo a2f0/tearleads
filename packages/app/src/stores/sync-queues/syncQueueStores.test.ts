@@ -2,10 +2,8 @@ import { expect, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
-  type DomainScope,
-  getOrCreateDomainDownloadHistory,
-  getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
+import { recordAppDomainDownloadCompleted } from "../../providers/sdk/domainDownloadHistory";
 import {
   getOrCreatePendingDownloadQueueStore,
   getOrCreatePendingWriteQueueStore,
@@ -29,16 +27,7 @@ function countingQueries(counter: { reads: number }): ContainerDocumentQueries {
   } as unknown as ContainerDocumentQueries;
 }
 
-function syncBurst(domainScope: DomainScope, prefix: string) {
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  for (let index = 0; index < 5; index += 1) {
-    coordinator
-      .registerLane(`${prefix}-${index}`, { run: async () => undefined })
-      .requestSync();
-  }
-}
-
-test("one burst of sync activity reads the write queue once for every watcher", async () => {
+test("engine revision advances read the write queue once for every watcher", async () => {
   const domainScope = createDomainScope();
   const store = getOrCreatePendingWriteQueueStore(domainScope);
   expect(getOrCreatePendingWriteQueueStore(domainScope)).toBe(store);
@@ -50,15 +39,19 @@ test("one burst of sync activity reads the write queue once for every watcher", 
     store.watch(countingQueries(counter)),
     store.watch(countingQueries(counter)),
   ];
+  store.syncEngineRevision(1);
   await afterCoalescing();
   const settled = counter.reads;
 
-  syncBurst(domainScope, "write-burst");
+  // Duplicate revision notifications from all 3 mounted views trigger one read.
+  store.syncEngineRevision(2);
+  store.syncEngineRevision(2);
+  store.syncEngineRevision(2);
   await afterCoalescing();
   expect(counter.reads).toBe(settled + 1);
 
   for (const stop of stops) stop();
-  syncBurst(domainScope, "write-unwatched");
+  store.syncEngineRevision(3);
   await afterCoalescing();
   expect(counter.reads).toBe(settled + 1);
 });
@@ -71,7 +64,7 @@ test("a recorded download completion re-reads the download queue", async () => {
   await afterCoalescing();
   expect(counter.reads).toBe(1);
 
-  getOrCreateDomainDownloadHistory(domainScope).recordCompleted({
+  recordAppDomainDownloadCompleted(domainScope, {
     containerId: null,
     documentId: "remote-note",
     localId: "note",
@@ -90,6 +83,6 @@ test("each domain scope has its own queues", () => {
     getOrCreatePendingWriteQueueStore(second),
   );
   expect(getOrCreatePendingDownloadQueueStore(first)).not.toBe(
-    getOrCreatePendingWriteQueueStore(first),
+    getOrCreatePendingDownloadQueueStore(second),
   );
 });

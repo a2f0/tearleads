@@ -13,19 +13,17 @@ suite a snapshot holds.
 
 The [database experiment](database-experiment.md) (`bun run perf:database`)
 measures Hyperdrive round trips; the
-[realtime hub probe](#realtime-hub-interest-authorization) (`perf:realtime`),
-[contention probe](#realtime-hub-contention) (`perf:realtime-contention`),
-[document reload probe](#document-reload) (`perf:reload`), and
-[refresh probe](explorer-refresh.md) (`perf:refresh`) measure local PostgreSQL
-scaling.
+[realtime hub probe](#realtime-hub-interest-authorization) (`perf:realtime`) and
+[contention probe](#realtime-hub-contention) (`perf:realtime-contention`)
+measure local PostgreSQL scaling (legacy TypeScript-SDK reload, refresh,
+hydration, rotation, and baseline probes were retired during the Rust engine
+cutover in #3840).
 
 The [request-volume canaries](#request-volume-canaries) record app canary traffic,
 payload audit (`--payload-audit`, `--stacks`), API SQL (`--statements`), and
 SQLite (`--client-statements`) via `bun run perf:canaries`. The
-[scenario profiler and probes](scenarios-and-probes.md) profile
-`packages/bob-and-alice` (`perf:scenarios`), key rotations (`perf:rotations`),
-unlink rotations (`perf:baselines`), and a new device's first folder pull
-(`perf:hydration`). The [statement capture](#statement-capture) records API and
+[scenario profiler](scenarios-and-probes.md) profiles `packages/bob-and-alice`
+(`perf:scenarios`). The [statement capture](#statement-capture) records API and
 SQLite statements for any package (`bun run perf:statements`).
 
 The [Rust core benchmarks](rust-core-benchmarks.md) (`bun run perf:rust-core`)
@@ -46,10 +44,10 @@ as this README describes, and record a run that supports a shipped change in
 
 | Skill | Tasks |
 | --- | --- |
-| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, consults `rust-core-optimization` when `@tearleads/core` is in scope, records architectural choices in [`decisions/`](decisions/README.md), and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, `perf:baselines`, and `perf:hydration` |
+| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, consults `rust-core-optimization` when `@tearleads/core` is in scope, records architectural choices in [`decisions/`](decisions/README.md), and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, and `perf:realtime` |
 | `rust-core-optimization` | `perf:wasm-size` (`--symbols --diff`) for WASM section/crate/function size attribution under the 600 KB gzip ceiling; `perf:rust-native` (`bench:rust`, `profile:rust -- --duration-ms`) for native Rust latency, heap/peak-memory churn, and symbolicated CPU profiling; `perf:rust-core` (`--ffi-profile`, `--native`, `--record`) for WASM cold-init timing, JS vs Rust FFI breakdown, native AES-256-GCM/SQLite comparisons, and ledger checkpoints |
-| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:refresh` (`--modes`, `--peer-edits`), `perf:hydration` (`--latency-ms`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, Explorer Refresh and Rebuild, new-device folder pull, rotation/revocation, and unlink-rotation costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
-| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:hydration`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:rust-native -- --filter sqlite` and `perf:rust-core -- --native` for native `tearleads-sqlite` costs; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
+| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
+| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:rust-native -- --filter sqlite` and `perf:rust-core -- --native` for native `tearleads-sqlite` costs; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
 
 The audits run local tasks themselves. A task that touches a deployed tier
 (`perf:provision`, `perf:seed`, `perf:database`) creates accounts or a
@@ -223,66 +221,6 @@ longest synchronous stretch between two awaits, which depends on the engine:
 Bun's JavaScriptCore here, workerd's V8 in production. Lag is clamped at zero,
 since a timer can fire a fraction of a millisecond early. Reports are saved
 as `.test_files/performance/realtime-contention-<run>.json` and recorded in the
-[results ledger](results/README.md).
-
-## Document reload
-
-Issue #3256 found that every full page load re-synced every document. Its
-phase 1 stopped that, and the
-[pane canaries](../../docs/sync/request-budgets.md#restart-and-reconnect) pin a
-reload's requests at two and eight notes. This probe asks the same question at
-sizes those fixtures do not reach: which of a reload's requests still grow,
-and with what.
-
-```sh
-createdb tearleads_reload_probe
-DATABASE_URL="postgres://$USER@localhost:5432/tearleads_reload_probe" \
-  bun run perf:reload
-DATABASE_URL="postgres://$USER@localhost:5432/tearleads_reload_probe" \
-  bun run perf:reload --documents 100,1000 --per-folder 1000 \
-    --ack-delay-ms 250 --peer-edits 5
-```
-
-It boots the API in this process, as the realtime probes do, and registers a
-new account through the SDK on every run. For each `--documents` size, the
-account grows to that many notes, `--per-folder` (default 10) to a folder
-under its root. Folders and notes are created the way the app creates them,
-through the device-first container store and `documentLinks().openDocument`,
-in batches of 25, each note synced before the next batch starts.
-
-A reload keeps what a browser profile keeps: the local SQLite database and
-the key the app derives from its keyring for stored principal history. It
-disposes the SDK and builds a new one over that database, then launches as
-the app does: it opens the device-first view, restores the session, begins a
-connect attempt, binds the view to the root, and marks the connection
-acknowledged, which starts the HTTP catch-up. That order arms the initial
-document probe, so its listing is counted. No socket is opened. The reload is
-counted until the SDK is idle and none moved for `--quiet-ms` (default 1000).
-
-Each size gets one `first` reload, the first after its notes were created,
-then `--samples` (default 3) `settled` reloads with nothing changed. Growing
-ends with the same quiet window, so no work the creates started is counted
-against the first reload.
-
-| Field | What it measures |
-| --- | --- |
-| `requests`, `byRoute` | The SDK's API requests, by route template, from `ApiRequestMetrics` |
-| `http` | Requests on the wire with request and response body bytes per route, from a loopback counting proxy |
-| `settledMs` | From building the SDK until a request was last seen starting, running or finishing; the probe looks 25 ms after each time the sync coordinator is idle |
-| `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
-| `localSql` | Client SQLite statement count, top normalized queries, mutation-lock waits/holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
-
-Pass `--ack-delay-ms <ms>` to delay marking the connection acknowledged (what
-a launch requests while its connect attempt is pending), and `--peer-edits <n>`
-to apply `n` remote note edits from a second client before a reload.
-
-Request counts should repeat on any machine; times will not, and against a
-local API with no network they are lower bounds. The app shell's own startup
-requests (`POST /auth/ws-ticket`, `GET /organization-memberships` and the
-billing read) are not made. The account has no Contacts folder, which the
-app's system bootstrap creates after sign-in, so nothing the app requests for
-that folder is counted. Reports are saved as
-`.test_files/performance/reload-<run>.json` and recorded in the
 [results ledger](results/README.md).
 
 ## Request-volume canaries

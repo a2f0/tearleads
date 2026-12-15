@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { act, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -33,6 +34,7 @@ export async function bootRealWasmAppRuntime(options: {
   readonly autoProvisionEnabled?: boolean | undefined;
   readonly children: ReactNode;
   readonly continuityAssetsUrl?: string | undefined;
+  readonly database?: Database | undefined;
   readonly organizationId?: string | undefined;
   readonly rootContainerId?: string | undefined;
   readonly runtimePeerSeed?: string | undefined;
@@ -48,6 +50,7 @@ export async function bootRealWasmAppRuntime(options: {
   const baseConfig = createRustEngineHostConfigForTest(async () => {
     openedClient = await openWasmEngineClientForTest({
       allowLocalSeeding: options.allowLocalSeeding,
+      database: options.database,
       migrate: false,
       runtimePeerSeed: options.runtimePeerSeed ?? "wave8a-wasm-peer",
     });

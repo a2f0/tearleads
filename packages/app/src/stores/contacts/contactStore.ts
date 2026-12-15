@@ -287,7 +287,7 @@ function updateContactsStoreRuntime(
   ensureContactsInitialized(state);
 }
 
-export function createContactsStore(
+function createContactsStore(
   initialRuntime: ContactsRuntime,
   dependencies: ContactsStoreDependencies,
 ): ContactsStore {

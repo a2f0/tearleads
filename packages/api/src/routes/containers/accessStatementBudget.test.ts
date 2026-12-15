@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import {
   db,
   getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
 import { toFingerprint } from "@tearleads/crypto";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { readContainerDocumentLaneResults } from "../../../test/helpers/containerDocumentLaneQuery";
 import {
   readContainerParentLanePage,
@@ -15,8 +12,11 @@ import {
 } from "../../../test/helpers/containerParentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
-import { linkEncryptedColdDocument } from "../../../test/helpers/linkEncryptedColdDocument";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import {
+  createPureApiDocument,
+  linkPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
 import { resolveContainerAccessProjectionBatch } from "../../workflows/containers/writerProjection";
 import { resolveReadableDocumentAccess } from "../../workflows/keyingReadAccess";
@@ -202,27 +202,13 @@ test("parent listing lanes share verified policies within one request", async ()
 
 test("readable document access over linked containers stays within its statement budget", async () => {
   const { a, d, e, tree } = await createContainerForest();
-  const context = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-  );
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
   try {
-    const apiClient = new ApiClient(server.url.origin);
-    apiClient.setAuthToken(tree.owner.token);
-    const created = await createEncryptedColdDocument({
+    const created = await createPureApiDocument({
       containerId: a,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
     for (const targetContainerId of [d, e]) {
-      await linkEncryptedColdDocument({
-        apiClient,
-        context,
+      await linkPureApiDocument({
         documentId: created.documentId,
         owner: tree.owner,
         targetContainerId,
@@ -245,8 +231,6 @@ test("readable document access over linked containers stays within its statement
     console.info("document-access", access.statements);
     expect(access.statements).toBeLessThanOrEqual(8);
   } finally {
-    await server.stop(true);
-    context.close();
     tree.close();
   }
 }, 180_000);

@@ -1,10 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
   type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-  waitForDomainSyncCoordinatorToSettle,
 } from "@tearleads/client-sdk";
 import {
   useWindowRefreshMenuItem,
@@ -21,19 +19,25 @@ import {
   within,
 } from "@testing-library/react";
 import { item as createWriteQueueItem } from "../../../../../test/helpers/explorer/syncPanelFixtures";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import type { ImportExplorerDroppedFiles } from "../../../../stores/explorer/useExplorerDroppedFileImport";
 import { useExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerOutgoingPanel } from "./ExplorerOutgoingPanel";
 
-const scopes: DomainScope[] = [];
+let engineSpy: ReturnType<typeof spyOn> | null = null;
+
+beforeEach(() => {
+  engineSpy?.mockRestore();
+  engineSpy = null;
+});
 
 afterEach(() => {
   cleanup();
-  for (const scope of scopes.splice(0)) {
-    getOrCreateDomainSyncCoordinator(scope).dispose();
-  }
+  engineSpy?.mockRestore();
+  engineSpy = null;
 });
 
 function ToolbarProbe() {
@@ -119,7 +123,6 @@ function Harness(props: HarnessProps) {
 
 function createUploadWorld() {
   const domainScope = createDomainScope();
-  scopes.push(domainScope);
   const synced = new Set<string>();
   const documentQueries: Pick<
     ContainerDocumentQueries,
@@ -161,35 +164,45 @@ function createUploadWorld() {
       totalCount: files.length,
     };
   };
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  coordinator.registerLane("documents:alpha", {
-    run: async () => {
-      synced.add("alpha");
+  let syncNowCount = 0;
+  const mockEngine = createMockEngineClient({
+    dispatch: (command) => {
+      if (command.method === "syncNow") {
+        syncNowCount += 1;
+        synced.add("alpha");
+        mockEngine.emitSyncStatus({
+          pendingDocumentSyncs: [{ documentId: "doc-beta", localId: "beta" }],
+          treeReady: true,
+        });
+        return { kind: "ok" };
+      }
+      return undefined;
+    },
+    initialSyncStatus: {
+      pendingDocumentSyncs: [
+        { documentId: "doc-alpha", localId: "alpha" },
+        { documentId: "doc-beta", localId: "beta" },
+      ],
     },
   });
-  coordinator.registerLane("documents:beta", { run: async () => undefined });
-  // Beta's attachment is half sent.
-  coordinator
-    .beginUploadLane("blob-upload:beta", { blobStorageKey: "blob-beta" })
-    .reportProgress({
-      bytesTotal: 1024,
-      bytesUploaded: 512,
-      partsCompleted: 1,
-      partsTotal: 2,
-    });
-  return { documentQueries, domainScope, importDroppedFiles, imports };
+  engineSpy?.mockRestore();
+  engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
+  return {
+    documentQueries,
+    domainScope,
+    getSyncNowCount: () => syncNowCount,
+    importDroppedFiles,
+    imports,
+  };
 }
 
-async function refreshAndSettle(
-  view: ReturnType<typeof render>,
-  domainScope: DomainScope,
-) {
+async function refreshAndSettle(view: ReturnType<typeof render>) {
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Refresh" }));
-    await waitForDomainSyncCoordinatorToSettle(domainScope, {
-      quietMs: 0,
-      timeoutMs: 1_000,
-    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -220,22 +233,20 @@ test("the first file to finish stays Complete across a tab switch and refresh", 
   await waitFor(() =>
     expect(view.getByText(/· 2 files · 2 in progress$/)).toBeTruthy(),
   );
-  // Transferred bytes drive Beta's bar before sync is even requested.
-  expectRow(view, "beta.txt", { percent: "50", status: "Pending sync" });
-  expect(view.getByText("1/2 parts · 512 B / 1.0 KB")).toBeTruthy();
+  expectRow(view, "beta.txt", { percent: "25", status: "Sync queued" });
 
-  await refreshAndSettle(view, world.domainScope);
+  await refreshAndSettle(view);
   await waitFor(() =>
     expectRow(view, "alpha.txt", { percent: "100", status: "Complete" }),
   );
-  expectRow(view, "beta.txt", { percent: "50", status: "Pending sync" });
+  expectRow(view, "beta.txt", { percent: "25", status: "Sync queued" });
   expect(view.getByText(/· 2 files · 1 in progress$/)).toBeTruthy();
 
   // Switch to Incoming and back, then refresh again.
   view.rerender(<Harness {...props} showOutgoing={false} />);
   expect(view.queryByText("alpha.txt")).toBeNull();
   view.rerender(<Harness {...props} />);
-  await refreshAndSettle(view, world.domainScope);
+  await refreshAndSettle(view);
   expect(view.getAllByText("alpha.txt")).toHaveLength(1);
   expectRow(view, "alpha.txt", { percent: "100", status: "Complete" });
   expect(view.getAllByText("Complete")).toHaveLength(1);
@@ -260,7 +271,7 @@ test("Outgoing owns the toolbar Refresh while open and keeps it off offline", as
     view.getByRole("button", { name: "Refresh" }).hasAttribute("disabled"),
   ).toBe(true);
   view.rerender(<Harness {...props} />);
-  await refreshAndSettle(view, world.domainScope);
+  await refreshAndSettle(view);
   expect(explorerRefreshes).toBe(0);
   view.rerender(<Harness {...props} showOutgoing={false} />);
   fireEvent.click(view.getByRole("button", { name: "Refresh" }));
@@ -268,7 +279,7 @@ test("Outgoing owns the toolbar Refresh while open and keeps it off offline", as
 });
 
 // The tab registers Refresh, not its table, so an entry's detail, which
-// replaces the table, still re-requests the scope's lanes.
+// replaces the table, still re-requests sync on the engine.
 test("Refresh stays the Outgoing one on a write-queue entry's detail", async () => {
   const world = createUploadWorld();
   const startRef = { current: (_files: ReadonlyArray<File>) => {} };
@@ -283,13 +294,9 @@ test("Refresh stays the Outgoing one on a write-queue entry's detail", async () 
   };
   const view = render(<Harness {...props} />);
   expect(view.queryByRole("table")).toBeNull();
-  await refreshAndSettle(view, world.domainScope);
+  await refreshAndSettle(view);
   expect(explorerRefreshes).toBe(0);
-  expect(
-    getOrCreateDomainSyncCoordinator(world.domainScope)
-      .getSnapshot()
-      .lanes.find((lane) => lane.key === "documents:alpha")?.status,
-  ).toBe("complete");
+  expect(world.getSyncNowCount()).toBe(1);
   expect(
     view.queryByRole("button", {
       name: EXPLORER_LABELS.outgoingClearCompletedAction,
@@ -341,7 +348,7 @@ test("Clear completed uploads drops only Complete rows and preserves non-complet
   await waitFor(() => expect(view.getByText("alpha.txt")).toBeTruthy());
   expect(clearButton.disabled).toBe(true);
 
-  await refreshAndSettle(view, world.domainScope);
+  await refreshAndSettle(view);
   await waitFor(() =>
     expectRow(view, "alpha.txt", { percent: "100", status: "Complete" }),
   );
@@ -352,7 +359,7 @@ test("Clear completed uploads drops only Complete rows and preserves non-complet
   await waitFor(() => expect(view.queryByText("alpha.txt")).toBeNull());
   expect(view.queryByRole("dialog")).toBeNull();
   expect(clearButton.disabled).toBe(true);
-  expectRow(view, "beta.txt", { percent: "50", status: "Pending sync" });
+  expectRow(view, "beta.txt", { percent: "25", status: "Sync queued" });
   expect(view.getByText("failed.txt")).toBeTruthy();
   expect(view.getByText("cancelled.txt")).toBeTruthy();
 });

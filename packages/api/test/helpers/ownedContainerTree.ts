@@ -1,11 +1,20 @@
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { createAncestorSdkContext } from "./ancestorSdkRepair";
 import { authenticate } from "./authenticate";
 import { bootstrapRoot } from "./keyingWriterProjectionKit";
 import { addOrganizationMember } from "./organizationMembership";
+import {
+  buildBareRekeyMutation,
+  createPureApiChild,
+  movePureApiContainer,
+  rekeyPureApiContainer,
+  sharePureApiContainer,
+} from "./pureApiContainerOps";
 import { registerUser } from "./registerUser";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "./servedWriterProjection";
 
 interface PathKek {
   readonly containerId: string;
@@ -22,7 +31,7 @@ export const isPathCurrent = (keks: readonly PathKek[]) =>
   );
 
 /**
- * An owner's organization driven through the real SDK against the real routes.
+ * An owner's organization driven through pure API route helpers.
  * Each rotation answers with the container ids it carried, or null if refused.
  */
 interface OwnedContainerTree {
@@ -74,95 +83,81 @@ export async function createOwnedTree(
   for (const member of members) {
     await addOrganizationMember({ actor: owner, member, organizationId });
   }
-  const context = await createAncestorSdkContext(
-    owner,
-    organizationId,
-    ...members,
-  );
+  const membersById = new Map<string, TestUser>([
+    [owner.userId, owner],
+    ...members.map((member): [string, TestUser] => [member.userId, member]),
+  ]);
+
   const carriedIds = (
-    result: {
-      response: { containerRekeys?: { containerId: string }[] | undefined };
+    response: {
+      containerRekeys?: { containerId: string }[] | undefined;
     } | null,
   ) =>
-    result &&
-    (result.response.containerRekeys ?? []).map((rekey) => rekey.containerId);
-  const bareRekeyRequest = async (containerId: string) => {
-    const previousProjection =
-      await context.common.apiClient.getContainerWriterProjection(containerId);
-    if (!previousProjection) throw new Error("Expected a projection");
-    const bare = await buildMaterializedContainerRekeyPlan({
-      ...context.common,
-      persistVerificationCheckpoints: false,
-      previousProjection,
-    });
-    return bare.plan.request;
-  };
-  const bareRekeyRequestAs = async (member: TestUser, containerId: string) => {
-    const memberContext = await createAncestorSdkContext(
-      member,
-      organizationId,
-      owner,
-      ...members.filter((other) => other !== member),
-    );
-    try {
-      const previousProjection =
-        await memberContext.common.apiClient.getContainerWriterProjection(
-          containerId,
-        );
-      if (!previousProjection) throw new Error("Expected a projection");
-      const bare = await buildMaterializedContainerRekeyPlan({
-        ...memberContext.common,
-        persistVerificationCheckpoints: false,
-        previousProjection,
-      });
-      return bare.plan.request;
-    } finally {
-      memberContext.close();
-    }
-  };
+    response &&
+    (response.containerRekeys ?? []).map((rekey) => rekey.containerId);
+
+  const bareRekeyRequest = async (containerId: string) =>
+    (await buildBareRekeyMutation(owner, containerId)).request;
+
+  const bareRekeyRequestAs = async (member: TestUser, containerId: string) =>
+    (await buildBareRekeyMutation(member, containerId)).request;
+
   return {
     bareRekeyRequest,
     bareRekeyRequestAs,
     bareRootRekeyRequest: () => bareRekeyRequest(rootId),
-    close: context.close,
-    createChild: async (parentContainerId) => {
-      const child = await context.containers.createRemoteContainer({
-        ...context.mutation,
-        parentContainerId,
-      });
-      if (!child) throw new Error("Expected child");
-      return child.containerId;
+    close: () => {},
+    createChild: (parentContainerId) =>
+      createPureApiChild(owner, parentContainerId),
+    keksOf: async (containerId) => {
+      const response = await queryContainerWriterProjectionRequest(
+        containerId,
+        owner.token,
+      );
+      if (response.status === 403 || response.status === 404) {
+        return [];
+      }
+      if (response.status !== 200) {
+        throw new Error(
+          `Unexpected container projection failure (${response.status}): ${await response.text()}`,
+        );
+      }
+      const item = decodeServedContainerProjectionItem(await response.json());
+      if ("failure" in item) {
+        if (item.failure.status === 403 || item.failure.status === 404) {
+          return [];
+        }
+        throw new Error(
+          `Unexpected container projection item failure (${item.failure.status}): ${item.failure.error}`,
+        );
+      }
+      return item.projection.containerKeks;
     },
-    keksOf: async (containerId) =>
-      (await context.common.apiClient.getContainerWriterProjection(containerId))
-        ?.containerKeks ?? [],
     members,
     move: async (containerId, destinationParentContainerId) =>
       carriedIds(
-        await context.containers.moveRemoteContainer({
-          ...context.mutation,
+        await movePureApiContainer({
           containerId,
           destinationParentContainerId,
+          signer: owner,
         }),
       ),
     organizationId,
     owner,
     rootId,
     rotateRoot: async () =>
-      carriedIds(
-        await context.containers.rekeyRemoteContainer({
-          ...context.mutation,
-          containerId: rootId,
-        }),
-      ),
+      carriedIds(await rekeyPureApiContainer(owner, rootId)),
     share: async (containerId, userId) => {
-      const shared = await context.containers.shareRemoteContainer({
-        ...context.mutation,
+      const recipient = membersById.get(userId);
+      if (!recipient) {
+        throw new Error(`Unknown member ${userId} for tree.share`);
+      }
+      await sharePureApiContainer({
         accessLevel: "write",
         containerId,
-        recipientUserId: userId,
+        recipient,
+        signer: owner,
       });
-      if (!shared) throw new Error("Expected share");
     },
   };
 }

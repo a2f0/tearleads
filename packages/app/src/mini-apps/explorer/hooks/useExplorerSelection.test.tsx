@@ -375,3 +375,104 @@ test("a synced system container does not follow its slot through a reload", asyn
     expect(view.result.current.selectedId).toBe("replaced-root");
   });
 });
+
+const otherOrgRoot = containerNode("0000-ops-root", {
+  name: "/",
+  organizationId: "org-ops",
+  parentId: null,
+});
+const personalRoot = containerNode("ffff-personal-root", {
+  name: "/",
+  organizationId: "org-personal",
+  parentId: null,
+});
+
+test("defaults to the preferred active organization root when another org root sorts first", async () => {
+  const view = renderHook(() =>
+    useExplorerSelection([otherOrgRoot, personalRoot], [], {
+      preferredOrganizationId: "org-personal",
+      preferredRootContainerId: "ffff-personal-root",
+    }),
+  );
+
+  expect(view.result.current.selectedNode?.id).toBe("ffff-personal-root");
+  await waitFor(() => {
+    expect(view.result.current.selectedId).toBe("ffff-personal-root");
+  });
+});
+
+test("falls back to preferred organization root and skips virtual and system roots", async () => {
+  const orphanedRoot = createExplorerOrphanedDocumentsNode(
+    "org-personal",
+    "Orphaned Documents",
+  );
+  const metadataRoot = containerNode("0001-metadata-root", {
+    name: "Metadata",
+    organizationId: "org-personal",
+    parentId: null,
+    systemSlot: "metadata-slot",
+  });
+  const view = renderHook(() =>
+    useExplorerSelection(
+      [otherOrgRoot, orphanedRoot, metadataRoot, personalRoot],
+      [],
+      {
+        preferredOrganizationId: "org-personal",
+        preferredRootContainerId: "0000-ops-root",
+      },
+    ),
+  );
+
+  await waitFor(() => {
+    expect(view.result.current.selectedId).toBe("ffff-personal-root");
+  });
+});
+
+test("retargets an auto-default selection when active org hydrates, but preserves explicit selection", async () => {
+  const allNodes = [otherOrgRoot, personalRoot];
+  const view = renderHook(
+    ({
+      preferredOrganizationId,
+      preferredRootContainerId,
+    }: {
+      preferredOrganizationId: string | null;
+      preferredRootContainerId: string | null;
+    }) =>
+      useExplorerSelection(allNodes, [], {
+        preferredOrganizationId,
+        preferredRootContainerId,
+      }),
+    {
+      initialProps: {
+        preferredOrganizationId: null as string | null,
+        preferredRootContainerId: null as string | null,
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(view.result.current.selectedId).toBe("0000-ops-root");
+  });
+
+  view.rerender({
+    preferredOrganizationId: "org-personal",
+    preferredRootContainerId: "ffff-personal-root",
+  });
+
+  await waitFor(() => {
+    expect(view.result.current.selectedId).toBe("ffff-personal-root");
+  });
+
+  act(() => {
+    view.result.current.setSelectedId("0000-ops-root");
+  });
+  expect(view.result.current.selectedId).toBe("0000-ops-root");
+
+  view.rerender({
+    preferredOrganizationId: "org-third",
+    preferredRootContainerId: "ffff-personal-root",
+  });
+  await waitFor(() => {
+    expect(view.result.current.selectedId).toBe("0000-ops-root");
+  });
+});

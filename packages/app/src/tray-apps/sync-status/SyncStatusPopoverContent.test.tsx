@@ -2,24 +2,21 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
-  type DomainScope,
-  getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import * as AppNavigationProvider from "../../navigation/AppNavigationProvider";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { SyncStatusPopoverContent } from "./SyncStatusPopoverContent";
 import type { SyncStatusResult } from "./useSyncStatus";
 
-const scopes: DomainScope[] = [];
 const restores: Array<() => void> = [];
 
 afterEach(() => {
   cleanup();
   for (const restore of restores.splice(0)) restore();
-  for (const scope of scopes.splice(0))
-    getOrCreateDomainSyncCoordinator(scope).dispose();
 });
 
 const WAITING: SyncStatusResult = {
@@ -43,7 +40,16 @@ function mountRuntime(input: {
   online: boolean;
 }) {
   const domainScope = createDomainScope();
-  scopes.push(domainScope);
+  const syncNow = mock(() => undefined);
+  const mockEngine = createMockEngineClient({
+    dispatch: (command) => {
+      if (command.method === "syncNow") {
+        syncNow();
+        return { kind: "ok" };
+      }
+      return undefined;
+    },
+  });
   const runtime = {
     auth: { isAuthenticated: input.isAuthenticated },
     infra: { dbStatus: input.dbReady ? "ready" : "opening" },
@@ -51,6 +57,9 @@ function mountRuntime(input: {
   } as unknown as RuntimeSnapshot;
   const openMiniApp = mock(() => {});
   const spies = [
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(runtime),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       containerContents: { documentQueries: () => QUERIES },
@@ -68,22 +77,18 @@ function mountRuntime(input: {
   const view = render(
     <SyncStatusPopoverContent close={close} sync={WAITING} />,
   );
-  return { close, domainScope, openMiniApp, view };
+  return { close, domainScope, openMiniApp, syncNow, view };
 }
 
-test("Sync now requests every lane of the runtime's scope, and links open their views", async () => {
-  const { close, domainScope, openMiniApp, view } = mountRuntime({
+test("Sync now dispatches syncNow on the engine client, and links open their views", async () => {
+  const { close, openMiniApp, syncNow, view } = mountRuntime({
     dbReady: true,
     isAuthenticated: true,
     online: true,
   });
-  const run = mock(async () => {});
-  getOrCreateDomainSyncCoordinator(domainScope).registerLane("documents:note", {
-    run,
-  });
 
   fireEvent.click(view.getByRole("button", { name: "Sync now" }));
-  await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(syncNow).toHaveBeenCalledTimes(1));
   expect(close).toHaveBeenCalledTimes(1);
 
   fireEvent.click(view.getByRole("button", { name: "Open Outgoing" }));

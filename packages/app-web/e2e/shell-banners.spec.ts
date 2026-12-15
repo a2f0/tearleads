@@ -3,12 +3,10 @@ import { expect, test } from "./appTest";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
- * The runtime restart notice and a billing warning each take a row at the
- * top of the shell (Layout.css), so a user who puts off the reload still sees
- * billing warnings. Neither can be raised on demand here: one needs a Loro
- * runtime trap, the other a lapsed organization. So these tests add each
- * banner's markup to the shell and measure the rows the production CSS
- * gives them.
+ * A billing warning takes a row at the top of the shell (Layout.css), owns the
+ * top safe-area inset, and shifts the panes below it. Because a lapsed
+ * organization cannot be raised on demand here, these tests add the banner's
+ * markup to the shell and measure the rows the production CSS gives it.
  */
 
 const SAFE_AREA_TOP = 30;
@@ -59,54 +57,49 @@ async function measureRows(
   }, selectors);
 }
 
-async function expectStackedBanners(page: Page, paneSelector: string) {
+async function expectBillingBannerRow(page: Page, paneSelector: string) {
+  await addBanner(page, "billing-banner billing-banner--warning");
+  const [withoutInset] = await measureRows(page, [".billing-banner"]);
+  if (!withoutInset) throw new Error("Expected the billing warning's box.");
+
   await page.locator("html").evaluate((element, top) => {
     element.style.setProperty("--safe-area-top", `${top}px`);
   }, SAFE_AREA_TOP);
 
-  await addBanner(page, "billing-banner billing-banner--warning");
-  const [alone] = await measureRows(page, [".billing-banner"]);
-  if (!alone) throw new Error("Expected the billing warning's box.");
-  // Alone, the billing warning is the topmost row and owns the inset.
-  expect(alone.top).toBe(0);
-  expect(alone.height).toBeGreaterThan(0);
-
-  await addBanner(page, "runtime-restart-notice");
-  const [notice, billing, pane] = await measureRows(page, [
-    ".runtime-restart-notice",
+  const [billing, pane] = await measureRows(page, [
     ".billing-banner",
     paneSelector,
   ]);
-  if (!notice || !billing || !pane) {
-    throw new Error("Expected the notice, billing warning, and pane boxes.");
+  if (!billing || !pane) {
+    throw new Error("Expected the billing warning and pane boxes.");
   }
-  // The notice takes the top row and the inset; the billing warning still
-  // shows below it, without the inset, and the panes start below both.
-  expect(notice.top).toBe(0);
-  expect(notice.height).toBeGreaterThan(0);
-  expect(notice.paddingTop).toBeCloseTo(alone.paddingTop, 2);
+  // The billing warning takes the top row and owns the safe-area inset, and
+  // the panes start immediately below it.
+  expect(billing.top).toBe(0);
   expect(billing.height).toBeGreaterThan(0);
-  expect(billing.top).toBeCloseTo(notice.bottom, 2);
-  expect(billing.paddingTop).toBeCloseTo(alone.paddingTop - SAFE_AREA_TOP, 2);
+  expect(billing.paddingTop).toBeCloseTo(
+    withoutInset.paddingTop + SAFE_AREA_TOP,
+    2,
+  );
   expect(pane.top).toBeCloseTo(billing.bottom, 2);
 }
 
-test("the restart notice and a billing warning both show in the routed shell", async ({
+test("a billing warning takes the top row with safe-area inset in the routed shell", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 599, height: 800 });
   await page.goto("/app/explorer");
   await expect(page.locator(".routed-pane")).toBeVisible({ timeout: 30_000 });
 
-  await expectStackedBanners(page, ".routed-pane");
+  await expectBillingBannerRow(page, ".routed-pane");
 });
 
-test("the restart notice and a billing warning both show on the desktop", async ({
+test("a billing warning takes the top row with safe-area inset on the desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await switchToWindowedDesktop(page);
 
-  await expectStackedBanners(page, ".pane:not(.pane-hidden)");
+  await expectBillingBannerRow(page, ".pane:not(.pane-hidden)");
 });

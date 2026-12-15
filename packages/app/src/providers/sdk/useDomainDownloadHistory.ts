@@ -2,24 +2,24 @@ import type {
   DomainDownloadHistorySnapshot,
   DomainScope,
 } from "@tearleads/client-sdk";
-import {
-  getDomainDownloadHistorySnapshot,
-  subscribeToDomainDownloadHistory,
-} from "@tearleads/client-sdk";
 import { useCallback } from "react";
+import {
+  getAppDomainDownloadHistorySnapshot,
+  subscribeToAppDomainDownloadHistory,
+} from "./domainDownloadHistory";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
 
-/** The downloads the SDK recorded finishing in this scope, newest first. */
+/** The downloads recorded finishing in this scope, newest first. */
 export function useDomainDownloadHistory(
   domainScope: DomainScope,
 ): DomainDownloadHistorySnapshot {
   const subscribe = useCallback(
     (listener: () => void) =>
-      subscribeToDomainDownloadHistory(domainScope, listener),
+      subscribeToAppDomainDownloadHistory(domainScope, listener),
     [domainScope],
   );
   const getSnapshot = useCallback(
-    () => getDomainDownloadHistorySnapshot(domainScope),
+    () => getAppDomainDownloadHistorySnapshot(domainScope),
     [domainScope],
   );
   return useTearleadsExternalValue(subscribe, getSnapshot);

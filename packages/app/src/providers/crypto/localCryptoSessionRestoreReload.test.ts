@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  createEngineRuntimeShell,
+  createMemoryBlobStore,
+} from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { localIdentityScope } from "../local-keyring/localKeyringScopes";
@@ -107,7 +110,7 @@ test("a restore reload signs out and unpins the root but keeps acknowledgements"
   if (!restored) throw new Error("expected the restore-reload record");
 
   // The acknowledged root still governs the organization after the restore.
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
   });
   try {

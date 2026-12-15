@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Tearleads } from "@tearleads/client-sdk";
+import { createEngineRuntimeShell } from "@tearleads/client-sdk";
 import { sha256Hex } from "@tearleads/crypto";
 import { openWasmEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
 import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
@@ -10,7 +10,7 @@ import { createEngineDocumentLinks } from "./engineDocumentLinks";
 describe("createEngineDocumentLinks (real WASM)", () => {
   test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {
     const client = await openWasmEngineClientForTest();
-    const tearleads = new Tearleads({
+    const tearleads = createEngineRuntimeShell({
       apiBaseUrl: "http://localhost:3001",
       identityProvisioning: "manual",
     });

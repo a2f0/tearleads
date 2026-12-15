@@ -64,6 +64,8 @@ function extractPayloadDirtyHints(
       };
     case "localSyncNoticeDismissed":
       return { dismissed: payload.result.dismissed };
+    case "downloadHistoryCleared":
+      return { cleared: payload.cleared };
     case "documentContentRestored":
       return {
         calendarChanged: payload.result.calendarChanged,

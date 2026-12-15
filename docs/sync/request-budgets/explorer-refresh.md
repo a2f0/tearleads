@@ -47,12 +47,11 @@ served no folder's row and lists no document lane. A reconnect in the first
 Refresh's state, right after local creates, costs one more request, for its
 WebSocket ticket: 3 against 2.
 
-The
-[refresh probe](../../../packages/performance/explorer-refresh.md)
-(`bun run perf:refresh`) runs both actions through the SDK on accounts of 10,
-100 and 1,000 notes, ten to a folder, with no socket, so every remote change
-arrives as a lost hint would. Medians of two samples, then one sample after a
-second client added three notes to a folder the view shows:
+The retired legacy TypeScript refresh probe ran both actions through the
+pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no
+socket, so every remote change arrived as a lost hint would. Historical medians
+of two samples, then one sample after a second client added three notes to a
+folder the view shows:
 
 | Notes (folders) | Action | State | Requests | Response bytes | Settled | PostgreSQL statements | Client SQLite statements |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |

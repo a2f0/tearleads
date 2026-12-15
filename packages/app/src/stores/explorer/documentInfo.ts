@@ -348,11 +348,36 @@ export function useExplorerDocumentInfoLoader(input: {
       void refreshKey;
       const remoteInfoMode = isAuthenticated && online ? "if-synced" : "never";
       if (!engineClient) {
-        return containerContents.loadDocumentInfo({
-          attributionRequestKey: refreshKey,
-          localId,
-          remoteInfoMode,
-        });
+        return {
+          attachments: [],
+          local: {
+            accessEpoch: null,
+            accessStateHash: null,
+            containerId: null,
+            documentId: null,
+            documentKind: null,
+            hasContentKeyBundle: false,
+            hasDocumentKekTargets: false,
+            hasDocumentManifestBundle: false,
+            icon: null,
+            lastCommitLsn: null,
+            localDocumentManifestHash: null,
+            localId,
+            peerPreemptionCount: 0,
+            pendingAttachmentByteLength: 0,
+            pendingAttachmentCount: 0,
+            pendingUpdateCount: 0,
+            syncCategory: null,
+            syncFailureAttemptedAt: null,
+            syncFailureCode: null,
+            syncFailureMessage: null,
+            syncStatus: "local-only",
+            title: null,
+            updatedAt: null,
+            voidUpdateCount: 0,
+          },
+          remoteInfo: null,
+        };
       }
       const localDocumentInfo = await loadEngineLocalDocumentInfo(
         engineClient,

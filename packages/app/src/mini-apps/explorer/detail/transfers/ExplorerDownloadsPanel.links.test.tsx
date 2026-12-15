@@ -3,7 +3,6 @@ import {
   type CompletedDownloadItem,
   type ContainerDocumentQueries,
   createDomainScope,
-  getOrCreateDomainDownloadHistory,
   type PendingDownloadQueueItem,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -14,6 +13,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { recordAppDomainDownloadCompleted } from "../../../../providers/sdk/domainDownloadHistory";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerDownloadsPanel } from "./ExplorerDownloadsPanel";
@@ -150,8 +150,9 @@ test("a finished download opens its blob, document, or folder", async () => {
   // recorded completion re-reads the queue.
   await act(async () => {
     items = PENDING.filter((item) => item.localId === "saw");
-    const history = getOrCreateDomainDownloadHistory(domainScope);
-    for (const item of STORED) history.recordCompleted(item);
+    for (const item of STORED) {
+      recordAppDomainDownloadCompleted(domainScope, item);
+    }
   });
   await waitFor(() => expect(view.getAllByText("Complete")).toHaveLength(4));
 
