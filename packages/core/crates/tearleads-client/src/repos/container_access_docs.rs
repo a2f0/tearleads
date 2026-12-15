@@ -65,10 +65,35 @@ pub(super) fn is_roster_profiles_container(
         == Some(slot)
 }
 
+fn server_placement_baseline_links_sql(
+    target_filter_col: &str,
+    legacy_filter_col: &str,
+    placeholders: &str,
+) -> String {
+    format!(
+        r#"SELECT li.subject_id AS document_id, t.container_id AS container_id
+           FROM "local_intents" li
+           JOIN "document_intent_link_targets" t ON t.intent_id = li.id
+           WHERE li.lane = 'document.placement'
+             AND li.sync_status <> 'synced'
+             AND t.operation IN ('unlink', 'keep')
+             AND {target_filter_col} IN ({placeholders})
+           UNION ALL
+           SELECT li.subject_id AS document_id, li.source_container_id AS container_id
+           FROM "local_intents" li
+           WHERE li.lane = 'document.placement'
+             AND li.sync_status <> 'synced'
+             AND li.source_container_id IS NOT NULL
+             AND {legacy_filter_col} IN ({placeholders})
+             AND NOT EXISTS (
+                 SELECT 1 FROM "document_intent_link_targets" t2 WHERE t2.intent_id = li.id
+             )"#
+    )
+}
+
 /// Lists all distinct server `document_id`s linked to any container in
 /// `container_ids` via `document_container_projection` or via an unsynced
-/// `document.placement` intent that optimistically unlinked one of those
-/// containers (`document_intent_link_targets.operation = 'unlink'` or
+/// `document.placement` intent (`operation IN ('unlink', 'keep')` or legacy
 /// `local_intents.source_container_id`).
 ///
 /// # Errors
@@ -87,36 +112,21 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
             .iter()
             .map(|cid| SqlValue::Text((*cid).to_owned()))
             .collect();
+        let baseline = server_placement_baseline_links_sql(
+            "t.container_id",
+            "li.source_container_id",
+            &placeholders,
+        );
         let res = exec_sql(
             storage,
             &format!(
                 r#"SELECT DISTINCT document_id
                    FROM (
-                       SELECT document_id
+                       SELECT document_id, container_id
                        FROM "document_container_projection"
                        WHERE container_id IN ({placeholders})
-                       UNION
-                       SELECT li.subject_id AS document_id
-                       FROM "local_intents" li
-                       JOIN "document_intent_link_targets" t ON t.intent_id = li.id
-                       WHERE li.lane = 'document.placement'
-                         AND li.sync_status <> 'synced'
-                         AND t.operation = 'unlink'
-                         AND t.container_id IN ({placeholders})
-                       UNION
-                       SELECT li.subject_id AS document_id
-                       FROM "local_intents" li
-                       WHERE li.lane = 'document.placement'
-                         AND li.sync_status <> 'synced'
-                         AND li.source_container_id IN ({placeholders})
-                         AND (
-                             li.replace_linked_containers <> 0
-                             OR NOT EXISTS (
-                                 SELECT 1
-                                 FROM "document_intent_link_targets" t2
-                                 WHERE t2.intent_id = li.id
-                             )
-                         )
+                       UNION ALL
+                       {baseline}
                    )"#
             ),
             bindings,
@@ -133,6 +143,8 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
 }
 
 fn build_server_doc_access_query(placeholders: &str) -> String {
+    let baseline =
+        server_placement_baseline_links_sql("li.subject_id", "li.subject_id", placeholders);
     format!(
         r#"SELECT links.document_id AS document_id,
                   MAX(CASE c.effective_access_level
@@ -160,6 +172,8 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
                            )
                            OR (
                                li.target_container_id = dcp.container_id
+                               AND li.source_container_id IS NOT NULL
+                               AND li.source_container_id <> li.target_container_id
                                AND NOT EXISTS (
                                    SELECT 1
                                    FROM "document_intent_link_targets" t2
@@ -169,28 +183,7 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
                        )
                  )
                UNION ALL
-               SELECT li.subject_id AS document_id, t.container_id AS container_id
-               FROM "local_intents" li
-               JOIN "document_intent_link_targets" t ON t.intent_id = li.id
-               WHERE li.lane = 'document.placement'
-                 AND li.sync_status <> 'synced'
-                 AND li.subject_id IN ({placeholders})
-                 AND t.operation = 'unlink'
-               UNION ALL
-               SELECT li.subject_id AS document_id, li.source_container_id AS container_id
-               FROM "local_intents" li
-               WHERE li.lane = 'document.placement'
-                 AND li.sync_status <> 'synced'
-                 AND li.subject_id IN ({placeholders})
-                 AND li.source_container_id IS NOT NULL
-                 AND (
-                     li.replace_linked_containers <> 0
-                     OR NOT EXISTS (
-                         SELECT 1
-                         FROM "document_intent_link_targets" t2
-                         WHERE t2.intent_id = li.id
-                     )
-                 )
+               {baseline}
            ) links
            JOIN "containers" c ON c.id = links.container_id
            GROUP BY links.document_id"#

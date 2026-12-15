@@ -259,9 +259,11 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
             .unwrap_or_default();
         let mut blocked_local = false;
         for t in &targets {
-            if t.operation == IntentLinkOperation::Link
-                && get_container(&mut storage, &t.container_id)?
-                    .is_some_and(|c| c.server_created_at.is_none())
+            if matches!(
+                t.operation,
+                IntentLinkOperation::Link | IntentLinkOperation::Keep
+            ) && get_container(&mut storage, &t.container_id)?
+                .is_some_and(|c| c.server_created_at.is_none())
             {
                 blocked_local = true;
                 break;

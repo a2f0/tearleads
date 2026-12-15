@@ -257,3 +257,96 @@ fn pending_document_placement_derives_access_from_server_links() {
     assert_ctr_lvl(&mut db, "ctr-admin", "admin");
     assert_doc_lvl(&mut db, "documents", "loc-1", "write");
 }
+
+#[test]
+fn pending_replace_placement_preserves_server_links_across_trash_keep_and_chains() {
+    let (_dir, mut db, clock) = open_test_db("root-membership-doc-replace-access", 0x5f);
+    for cid in ["ctr-a", "ctr-b", "ctr-trash"] {
+        seed_ctr(&mut db, cid, None, "write", true, None);
+    }
+    for (loc, srv, links) in [
+        ("loc-multi", "srv-multi", &["ctr-a", "ctr-b"][..]),
+        ("loc-keep", "srv-keep", &["ctr-a", "ctr-b"][..]),
+        ("loc-chain", "srv-chain", &["ctr-a"][..]),
+        ("loc-nosrc", "srv-nosrc", &["ctr-a"][..]),
+    ] {
+        seed_doc(&mut db, "documents", loc, srv, "write");
+        replace_document_container_links(&mut db, srv, links, T0).unwrap();
+    }
+    save_root_wm(&mut db, "ctr-trash", T0);
+
+    let mut rng = TestRng(0x5f);
+    let mut relink =
+        |loc: &str, srv: &str, target: &str, source: Option<&str>, replace: bool, ts: &str| {
+            let out = relink_document(
+                &mut db,
+                &mut rng,
+                &RelinkDocumentInput {
+                    local_id: Some(loc),
+                    document_id: Some(srv),
+                    target_container_id: Some(target),
+                    source_container_id: source,
+                    add_container_ids: &[],
+                    remove_container_ids: &[],
+                    replace_linked_containers: replace,
+                    now_iso: ts,
+                },
+            )
+            .unwrap();
+            assert!(out.intent_enqueued);
+        };
+    // 1. Multi-linked {A, B} -> Trash (replace, no source).
+    relink("loc-multi", "srv-multi", "ctr-trash", None, true, T0);
+    // 2. Multi-linked {A, B} -> keep A only (replace, no source).
+    relink("loc-keep", "srv-keep", "ctr-a", None, true, T0);
+    // 3. Chained move A -> B, then Trash from B (replace, source = B).
+    relink("loc-chain", "srv-chain", "ctr-b", Some("ctr-a"), false, T0);
+    relink(
+        "loc-chain",
+        "srv-chain",
+        "ctr-trash",
+        Some("ctr-b"),
+        true,
+        T1,
+    );
+    // 4. Single-linked A -> Trash (replace, no source).
+    relink("loc-nosrc", "srv-nosrc", "ctr-trash", None, true, T0);
+
+    let sweep = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                 a: &str,
+                 b: &str,
+                 rev: &str,
+                 ts: &str| {
+        let resp = paired_resp(
+            &[
+                ids_item("ctr-a", a),
+                ids_item("ctr-b", b),
+                ids_item("ctr-trash", "write"),
+            ],
+            false,
+            &Value::Null,
+        );
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &resp)]);
+        let _ = crawl_root(db, &mut http, &clock, rev, ts);
+    };
+
+    // Promote B to `admin` and downgrade A to `read`:
+    // - `loc-multi` & `loc-keep` have server links {A(read), B(admin)} -> `admin`.
+    // - `loc-chain` & `loc-nosrc` have server link {A(read)} only -> `read` (B MUST NOT over-promote!).
+    sweep(&mut db, "read", "admin", "r1", T1);
+    assert_doc_lvl(&mut db, "documents", "loc-multi", "admin");
+    assert_doc_lvl(&mut db, "documents", "loc-keep", "admin");
+    assert_doc_lvl(&mut db, "documents", "loc-chain", "read");
+    assert_doc_lvl(&mut db, "documents", "loc-nosrc", "read");
+
+    // Downgrade B to `read` while A stays `read`: all 4 downgrade to `read`.
+    sweep(&mut db, "read", "read", "r2", T2);
+    for loc in ["loc-multi", "loc-keep", "loc-chain", "loc-nosrc"] {
+        assert_doc_lvl(&mut db, "documents", loc, "read");
+    }
+
+    // Upgrade kept A to `write` while B stays `read`: `loc-keep` upgrades via `Keep(A)`.
+    sweep(&mut db, "write", "read", "r3", "2026-04-01T00:03:00.000Z");
+    assert_doc_lvl(&mut db, "documents", "loc-keep", "write");
+    assert_doc_lvl(&mut db, "documents", "loc-multi", "write");
+}

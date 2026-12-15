@@ -23,6 +23,7 @@ use tearleads_client::repos::intents::{
 use tearleads_client::repos::run_in_savepoint;
 
 use crate::sync::document_write::random_uuid_v4;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::error::EditingError;
 use super::session_types::{DOCUMENTS_APP_KIND, can_write_effective_access_level};
@@ -104,26 +105,24 @@ fn resolve_target_sets(
         }
         set
     };
-    let to_link = tearleads_core::canonical::collect_btree_set(next.difference(current).cloned());
-    let to_unlink =
-        tearleads_core::canonical::collect_btree_set(current.difference(&next).cloned());
+    let to_link = collect_btree_set(next.difference(current).cloned());
+    let to_unlink = collect_btree_set(current.difference(&next).cloned());
     (next, to_link, to_unlink)
 }
 
 fn coalesce_placement_targets(
-    existing_targets: &tearleads_core::canonical::StringMap<IntentLinkOperation>,
+    existing_targets: &StringMap<IntentLinkOperation>,
     to_link: &BTreeSet<String>,
     to_unlink: &BTreeSet<String>,
     next_links: &BTreeSet<String>,
     effective_replace: bool,
 ) -> Vec<(IntentLinkOperation, String)> {
-    if effective_replace {
-        return next_links
+    let mut merged = StringMap::from_pairs(
+        existing_targets
             .iter()
-            .map(|cid| (IntentLinkOperation::Link, cid.clone()))
-            .collect();
-    }
-    let mut merged = existing_targets.clone();
+            .filter(|(_, op)| **op != IntentLinkOperation::Keep)
+            .map(|(cid, op)| (cid.clone(), *op)),
+    );
     for cid in to_link {
         if merged.get(cid) == Some(&IntentLinkOperation::Unlink) {
             merged.remove(cid);
@@ -136,6 +135,13 @@ fn coalesce_placement_targets(
             merged.remove(cid);
         } else {
             merged.insert(cid.clone(), IntentLinkOperation::Unlink);
+        }
+    }
+    if effective_replace {
+        for cid in next_links {
+            if !merged.contains_key(cid) {
+                merged.insert(cid.clone(), IntentLinkOperation::Keep);
+            }
         }
     }
     merged
@@ -187,13 +193,7 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     next_links: &BTreeSet<String>,
     to_link: &BTreeSet<String>,
     proj_org: Option<String>,
-) -> Result<
-    (
-        Option<String>,
-        tearleads_core::canonical::StringMap<ContainerRecord>,
-    ),
-    EditingError,
-> {
+) -> Result<(Option<String>, StringMap<ContainerRecord>), EditingError> {
     let mut expected_org = proj_org;
     if expected_org.is_none() {
         for cid in current_links {
@@ -204,7 +204,7 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
         }
     }
 
-    let mut target_records = tearleads_core::canonical::StringMap::new();
+    let mut target_records = StringMap::new();
     for cid in next_links {
         let ctr = get_container(storage, cid)?
             .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
@@ -237,7 +237,7 @@ struct RelinkIntentWrite<'a> {
     to_link: &'a BTreeSet<String>,
     to_unlink: &'a BTreeSet<String>,
     next_links: &'a BTreeSet<String>,
-    target_records: &'a tearleads_core::canonical::StringMap<ContainerRecord>,
+    target_records: &'a StringMap<ContainerRecord>,
 }
 
 fn persist_relink_intent<S: StoragePort + ?Sized>(
@@ -247,7 +247,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
     let existing_intent =
         get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.server_doc_id)?;
     let existing_targets = if let Some(ref prev) = existing_intent {
-        tearleads_core::canonical::StringMap::from_pairs(
+        StringMap::from_pairs(
             list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
                 .remove(&prev.id)
                 .unwrap_or_default()
@@ -255,7 +255,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
                 .map(|t| (t.container_id, t.operation)),
         )
     } else {
-        tearleads_core::canonical::StringMap::new()
+        StringMap::new()
     };
     let effective_replace = spec.replace_linked_containers
         || existing_intent
@@ -281,7 +281,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
         .iter()
         .any(|(op, _)| *op == IntentLinkOperation::Unlink);
     let blocked_by_local_target = coalesced.iter().any(|(op, cid)| {
-        *op == IntentLinkOperation::Link
+        matches!(*op, IntentLinkOperation::Link | IntentLinkOperation::Keep)
             && spec
                 .target_records
                 .get(cid)
