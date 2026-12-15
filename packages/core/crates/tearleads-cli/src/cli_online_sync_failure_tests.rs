@@ -14,6 +14,36 @@ use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
 
+fn run_backup_expect_err(
+    tmp: &TempDirGuard,
+    filename: &str,
+    phrase: &str,
+    origin: &str,
+    env: &mut CliEnv<MemoryKeychain, NativeHttpFactory>,
+) -> Option<CliError> {
+    let tbu = tmp.path().join(filename);
+    let tbu_s = tbu.to_string_lossy().into_owned();
+    let mut io = MockIo::with_secret(phrase);
+    let err = run_cli(
+        &argv(&[
+            "backup",
+            &tbu_s,
+            "--key-stdin",
+            "--api-url",
+            origin,
+            "--no-password",
+        ]),
+        env,
+        &mut io,
+    )
+    .err();
+    assert!(
+        !tbu.exists(),
+        "partial backup archive {filename} must NOT be written on projection failure"
+    );
+    err
+}
+
 #[test]
 fn online_sync_fails_closed_on_container_and_document_projection_failures() -> Result<(), CliError>
 {
@@ -36,29 +66,10 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
         .counters
         .fail_doc_projection
         .store(true, Ordering::Relaxed);
-    let doc_fail_tbu = tmp.path().join("doc-fail.tbu");
-    let doc_fail_s = doc_fail_tbu.to_string_lossy().into_owned();
-    let mut doc_io = MockIo::with_secret(&id.phrase);
-    let doc_err = run_cli(
-        &argv(&[
-            "backup",
-            &doc_fail_s,
-            "--key-stdin",
-            "--api-url",
-            &server.origin,
-            "--no-password",
-        ]),
-        &mut env,
-        &mut doc_io,
-    )
-    .err();
+    let doc_err = run_backup_expect_err(&tmp, "doc-fail.tbu", &id.phrase, &server.origin, &mut env);
     assert!(
         matches!(doc_err, Some(CliError::Runtime(ref m)) if m.contains("document projection") && m.contains("403")),
         "expected document projection failure error, got {doc_err:?}"
-    );
-    assert!(
-        !doc_fail_tbu.exists(),
-        "partial backup archive must NOT be written when document projection fails"
     );
     assert_eq!(server.counters.logout_calls.load(Ordering::Relaxed), 1);
 
@@ -86,29 +97,10 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
     );
     assert_eq!(server.counters.logout_calls.load(Ordering::Relaxed), 1);
 
-    let ctr_fail_tbu = tmp.path().join("ctr-fail.tbu");
-    let ctr_fail_s = ctr_fail_tbu.to_string_lossy().into_owned();
-    let mut bkp_io = MockIo::with_secret(&id.phrase);
-    let bkp_err = run_cli(
-        &argv(&[
-            "backup",
-            &ctr_fail_s,
-            "--key-stdin",
-            "--api-url",
-            &server.origin,
-            "--no-password",
-        ]),
-        &mut env,
-        &mut bkp_io,
-    )
-    .err();
+    let bkp_err = run_backup_expect_err(&tmp, "ctr-fail.tbu", &id.phrase, &server.origin, &mut env);
     assert!(
         matches!(bkp_err, Some(CliError::Runtime(ref m)) if m.contains("container projection") && m.contains("403")),
         "expected container projection failure error on backup, got {bkp_err:?}"
-    );
-    assert!(
-        !ctr_fail_tbu.exists(),
-        "partial backup archive must NOT be written when container projection fails"
     );
     assert_eq!(server.counters.logout_calls.load(Ordering::Relaxed), 2);
     Ok(())
@@ -174,46 +166,15 @@ fn online_ls_persistent_store_prunes_out_of_scope_roots_and_resets_watermark()
     Ok(())
 }
 
-fn out_of_scope_delta_with_missing_fallback_payload(t1: &str) -> serde_json::Value {
-    use serde_json::json;
-    use tearleads_engine::sync::containers::ROOT_MEMBERSHIP_LANE_ID;
-    json!({
-        "results": [
-            {
-                "laneId": "root",
-                "page": {
-                    "items": [{
-                        "id": "ctr-org-b", "organizationId": "org-b", "parentId": null,
-                        "systemSlot": null, "metadataDocumentId": "meta-b",
-                        "effectiveAccessLevel": "write", "restorationId": null,
-                        "hasChildContainers": false, "createdAt": t1, "updatedAt": t1
-                    }],
-                    "tombstones": [], "hasMore": false,
-                    "nextWatermark": { "id": "ctr-org-b", "updatedAt": t1 }
-                }
-            },
-            {
-                "laneId": ROOT_MEMBERSHIP_LANE_ID,
-                "idsPage": {
-                    "items": [
-                        { "id": "ctr-org-a", "organizationId": "org-a", "parentId": null, "effectiveAccessLevel": "write", "systemSlot": null },
-                        { "id": "ctr-missing-a", "organizationId": "org-a", "parentId": null, "effectiveAccessLevel": "read", "systemSlot": null }
-                    ],
-                    "hasMore": false, "nextWatermark": null
-                }
-            }
-        ]
-    })
-}
-
 #[test]
 fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
 -> Result<(), CliError> {
     use std::collections::{BTreeSet, VecDeque};
 
-    use serde_json::json;
-    use tearleads_client::ports::{HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError};
-    use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+    use tearleads_client::ports::{
+        HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlValue, StoragePort,
+    };
+    use tearleads_client::repos::containers::get_container;
     use tearleads_client::repos::watermarks::{
         ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
         save_container_sync_watermark,
@@ -238,24 +199,17 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
     let db = store.db_mut();
     let t0 = "2026-04-01T00:00:00.000Z";
     let t1 = "2026-04-01T00:01:00.000Z";
-    upsert_container(
-        db,
-        &ContainerRecord {
-            id: "ctr-org-a".to_owned(),
-            organization_id: "org-a".to_owned(),
-            parent_id: None,
-            metadata_document_id: Some("meta-a".to_owned()),
-            system_slot: None,
-            display_name: Some("Org A".to_owned()),
-            icon: None,
-            effective_access_level: "write".to_owned(),
-            root_lane_member: true,
-            server_created_at: Some(t0.to_owned()),
-            server_updated_at: Some(t0.to_owned()),
-            local_created_at: t0.to_owned(),
-            local_updated_at: t0.to_owned(),
-        },
-    )?;
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "containers" (
+                  id, organization_id, metadata_document_id, display_name,
+                  effective_access_level, root_lane_member, server_created_at,
+                  server_updated_at, local_created_at, local_updated_at
+                ) VALUES ('ctr-org-a', 'org-a', 'meta-a', 'Org A', 'write', 1, ?1, ?1, ?1, ?1)"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(t0.to_owned())],
+        })
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
     let _ = save_container_sync_watermark(
         db,
         &ContainerSyncLane::Parent(None),
@@ -267,17 +221,20 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         Some(t0),
     )?;
 
-    let json_http = |status: u16, body: &serde_json::Value| HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap_or_default(),
-    };
+    let round1_body = format!(
+        r#"{{"results":[{{"laneId":"root","page":{{"items":[{{"id":"ctr-org-b","organizationId":"org-b","parentId":null,"systemSlot":null,"metadataDocumentId":"meta-b","effectiveAccessLevel":"write","restorationId":null,"hasChildContainers":false,"createdAt":"{t1}","updatedAt":"{t1}"}}],"tombstones":[],"hasMore":false,"nextWatermark":{{"id":"ctr-org-b","updatedAt":"{t1}"}}}}}},{{"laneId":"root:membership","idsPage":{{"items":[{{"id":"ctr-org-a","organizationId":"org-a","parentId":null,"effectiveAccessLevel":"write","systemSlot":null}},{{"id":"ctr-missing-a","organizationId":"org-a","parentId":null,"effectiveAccessLevel":"read","systemSlot":null}}],"hasMore":false,"nextWatermark":null}}}}]}}"#
+    );
     let mut http = ScriptedHttp(VecDeque::from([
-        json_http(200, &out_of_scope_delta_with_missing_fallback_payload(t1)),
-        json_http(500, &json!({ "error": "fallback_outage" })),
+        HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: round1_body.into_bytes(),
+        },
+        HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: br#"{"error":"fallback_outage"}"#.to_vec(),
+        },
     ]));
     let clock = NativeClock;
     let mut rng = NativeRng;
