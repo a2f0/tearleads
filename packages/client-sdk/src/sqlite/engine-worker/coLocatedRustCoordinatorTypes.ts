@@ -14,7 +14,7 @@ import type {
 } from "./protocol";
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
-export const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;
+const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;
 export const DEFAULT_RUST_RETRY_BASE_DELAY_MS = 250;
 
 export function resolveRustOpenTimeoutMs(options: {
