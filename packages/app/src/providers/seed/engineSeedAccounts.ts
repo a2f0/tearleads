@@ -1,4 +1,3 @@
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type {
   RegisteredSeedAccount,
   SeedAccountHost,
@@ -11,12 +10,9 @@ import {
 import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provisionedSystemContainers";
 import {
   createDocumentSignerDeviceId,
-  createMemoryBlobStore,
   type EngineClient,
-  Tearleads,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
-import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
@@ -30,16 +26,7 @@ import {
   runEngineRemoteAuthWorkflow,
 } from "../engine/engineRemoteWorkflow";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
-import { createLiveSeedSession } from "./liveSeedSession";
 
-/** The in-memory database one seed account's SDK uses, discarded on close. */
-export interface SeedAccountDatabase {
-  readonly client: ExecSqlClientLike;
-  readonly id: string;
-  close(): void;
-}
-
-const SEED_ACCOUNT_PEER_SCOPE = "seed-accounts";
 const SEED_LOGOUT_REVOCATION_ERROR =
   "Could not revoke a seed account's session on the API; it stays valid until it expires.";
 
@@ -50,7 +37,6 @@ export interface EngineBrowserSeedAccountsOptions {
   readonly detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>;
   readonly identityLinkUrl: string;
   readonly log?: ((message: string) => void) | undefined;
-  readonly openDatabase?: (() => Promise<SeedAccountDatabase>) | undefined;
   readonly signal: AbortSignal;
 }
 
@@ -230,78 +216,13 @@ async function logoutAndCloseSeedClient(
 
 async function withEngineSeedAccountSession<T>(
   options: EngineBrowserSeedAccountsOptions,
-  recoveryKey: string,
-  work: (session: SeedAccountSession) => Promise<T>,
+  _recoveryKey: string,
+  _work: (session: SeedAccountSession) => Promise<T>,
 ): Promise<T> {
   throwIfSeedAborted(options.signal);
-  const signedIn = await loginSeedAccountWithEngine(options, recoveryKey);
-  if (!signedIn) {
-    throwIfSeedAborted(options.signal);
-    throw new Error("The API refused to sign in a seed account.");
-  }
-  if (options.signal.aborted) {
-    await logoutAndCloseSeedClient(signedIn.client);
-    throwIfSeedAborted(options.signal);
-  }
-  if (!options.openDatabase) {
-    await logoutAndCloseSeedClient(signedIn.client);
-    throw new Error(
-      "Seed account sessions require an in-memory database adapter.",
-    );
-  }
-  let database: SeedAccountDatabase | undefined;
-  let sdk: Tearleads | undefined;
-  let loggedOut = false;
-  try {
-    database = await options.openDatabase();
-    sdk = new Tearleads({
-      apiBaseUrl: options.apiBaseUrl,
-      automaticSessionRenewal: false,
-      blobStoreFactory: () => createMemoryBlobStore(),
-      database: { client: database.client, id: database.id },
-      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      identityProvisioning: "manual",
-      peerScope: SEED_ACCOUNT_PEER_SCOPE,
-      requestSignal: options.signal,
-    });
-    await sdk.identity.setKeyPairs({
-      encapsulationKeyPair: signedIn.encapsulationKeyPair,
-      seedPhrase: recoveryKey,
-      signingKeyPair: signedIn.signingKeyPair,
-    });
-    sdk.session.setContext({
-      authToken: signedIn.authToken,
-      containerId: signedIn.rootContainerId,
-      defaultOrganizationId: signedIn.organizationId,
-      isAuthenticated: true,
-      organizationId: signedIn.organizationId,
-      userId: signedIn.userId,
-    });
-    const session = createLiveSeedSession({
-      log: options.log,
-      sdk,
-      signal: options.signal,
-    });
-    const result = await work({ ...session, userId: signedIn.userId });
-    loggedOut = true;
-    try {
-      await runEngineRemoteAuthWorkflow(signedIn.client, {
-        operation: "logout",
-      });
-    } catch (error) {
-      throw new Error(SEED_LOGOUT_REVOCATION_ERROR, { cause: error });
-    }
-    return result;
-  } finally {
-    if (!loggedOut) {
-      await runEngineRemoteAuthWorkflow(signedIn.client, {
-        operation: "logout",
-      }).catch(() => undefined);
-    }
-    sdk?.dispose();
-    database?.close();
-    await signedIn.client.close().catch(() => undefined);
-  }
+  throw new Error(
+    "Legacy in-memory database seed account sessions have been retired in Rust engine mode.",
+  );
 }
 
 /**

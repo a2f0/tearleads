@@ -75,13 +75,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: [
-      { find: "@", replacement: resolve(import.meta.dirname, "src") },
-      // Loro's production browser entry loads WASM with synchronous XHR,
-      // which yields an empty response in WKWebView with CapacitorHttp.
-      // The self-contained entry also avoids WASM wrapper chunk cycles.
-      { find: /^loro-crdt$/, replacement: "loro-crdt/base64" },
-    ],
+    alias: [{ find: "@", replacement: resolve(import.meta.dirname, "src") }],
   },
   server: {
     host: "127.0.0.1",

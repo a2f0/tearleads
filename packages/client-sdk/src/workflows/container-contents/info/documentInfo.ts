@@ -1,30 +1,17 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import { exportFullHistorySnapshot } from "@tearleads/loro";
 import type {
-  BlobAttachmentSummary,
-  ContainerKeyingPathResponse,
-  DocumentEditAttributionResponse,
   DocumentWriterProjectionResponse,
   ListDocumentAttachmentsResponse,
 } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
 import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants";
 import {
-  type DocumentBlameRange,
-  type DocumentCharacterBlameSummary,
-  type DocumentContributor,
-  type DocumentFieldBlame,
-  summarizeDocumentContributors,
-} from "../../../data/documents/editAttribution";
-import {
   documentAvatarSql,
   readDocumentListAvatar,
 } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import {
-  reportAndRethrowKeyingVerificationError,
-  type SecurityIncidentReporter,
-} from "../../../data/shared/securityIncidents";
+import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
 import { documentProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -37,16 +24,15 @@ import { computeDocumentBlame } from "../attribution/documentCharacterBlame";
 import { computeFieldBlame } from "../attribution/documentFieldBlame";
 import { loadDocumentInfoAttachments } from "./documentInfoAttachments";
 import {
-  DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS,
-  loadDocumentInfoSyncDiagnostics,
-} from "./documentInfoSyncDiagnostics";
+  createFallbackLocalDocumentInfo,
+  loadRemoteDocumentInfo,
+  readRecordString,
+} from "./documentInfoRemote";
+import { loadDocumentInfoSyncDiagnostics } from "./documentInfoSyncDiagnostics";
 import type {
   DocumentInfo,
   DocumentInfoAttachment,
-  DocumentInfoAuthorizingContainerPath,
   DocumentInfoLocalDetails,
-  DocumentInfoRemoteAttachmentBinding,
-  DocumentInfoRemoteDetails,
   DocumentInfoRemoteMode,
 } from "./documentInfoTypes";
 
@@ -75,37 +61,6 @@ interface DocumentInfoApi extends DocumentAttributionApi {
   ) => Promise<ListDocumentAttachmentsResponse | null>;
 }
 
-function readRecordString(value: unknown, key: string): string | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const nextValue = Reflect.get(value, key);
-  return typeof nextValue === "string" && nextValue.length > 0
-    ? nextValue
-    : null;
-}
-
-function readRecordNumber(value: unknown, key: string): number | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const nextValue = Reflect.get(value, key);
-  return typeof nextValue === "number" && Number.isFinite(nextValue)
-    ? nextValue
-    : null;
-}
-
-function readRecordArrayLength(value: unknown, key: string): number | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const nextValue = Reflect.get(value, key);
-  return Array.isArray(nextValue) ? nextValue.length : null;
-}
-
 function readStoredManifestHash(
   value: string | null | undefined,
 ): string | null {
@@ -119,37 +74,6 @@ function readStoredManifestHash(
   } catch {
     return null;
   }
-}
-
-function createFallbackLocalDocumentInfo(localId: string): {
-  attachments: DocumentInfoAttachment[];
-  contentSnapshot: string | null;
-  local: DocumentInfoLocalDetails;
-} {
-  return {
-    attachments: [],
-    contentSnapshot: null,
-    local: {
-      accessEpoch: null,
-      accessStateHash: null,
-      containerId: null,
-      documentId: null,
-      documentKind: null,
-      hasContentKeyBundle: false,
-      hasDocumentKekTargets: false,
-      hasDocumentManifestBundle: false,
-      icon: null,
-      lastCommitLsn: null,
-      localDocumentManifestHash: null,
-      localId,
-      ...DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS,
-      pendingAttachmentByteLength: 0,
-      pendingAttachmentCount: 0,
-      pendingUpdateCount: 0,
-      title: null,
-      updatedAt: null,
-    },
-  };
 }
 
 async function loadLocalDocumentInfo(input: {
@@ -247,104 +171,6 @@ async function loadLocalDocumentInfo(input: {
   };
 }
 
-function shouldLoadRemoteDocumentInfo(input: {
-  local: DocumentInfoLocalDetails;
-  remoteInfoMode: DocumentInfoRemoteMode;
-}): boolean {
-  return input.remoteInfoMode !== "never" && Boolean(input.local.documentId);
-}
-
-function mapAttachmentBinding(
-  binding: BlobAttachmentSummary,
-): DocumentInfoRemoteAttachmentBinding {
-  return {
-    bindingId: binding.bindingId,
-    blobId: binding.blobId,
-    slotId: binding.slotId,
-  };
-}
-
-function mapAuthorizingContainerPath(
-  projection: ContainerKeyingPathResponse,
-): DocumentInfoAuthorizingContainerPath {
-  const leafBundle = projection.path.at(-1);
-  const leafKek = projection.containerKeks.at(-1);
-
-  return {
-    containerId: projection.containerId,
-    containerKeyEpoch: leafKek?.containerKeyEpoch ?? null,
-    containerKeyEpochId: leafKek?.containerKeyEpochId ?? null,
-    leafManifestHash: leafBundle?.manifestHash ?? null,
-    organizationId: projection.organizationId,
-    pathLength: projection.path.length,
-  };
-}
-
-function getDocumentInfoRemoteDetails(input: {
-  attachmentBindings: ReadonlyArray<BlobAttachmentSummary>;
-  attribution: DocumentEditAttributionResponse | null;
-  blameRanges: DocumentBlameRange[] | null;
-  characterBlame: DocumentCharacterBlameSummary | null;
-  contributors: DocumentContributor[];
-  fieldBlame: DocumentFieldBlame[] | null;
-  projection: DocumentWriterProjectionResponse;
-}): DocumentInfoRemoteDetails {
-  const {
-    attachmentBindings,
-    attribution,
-    blameRanges,
-    characterBlame,
-    contributors,
-    fieldBlame,
-    projection,
-  } = input;
-  const manifestState = projection.documentManifest.state;
-  const manifest = projection.documentManifest.manifest;
-
-  return {
-    activeAttachmentBindings: attachmentBindings.map(mapAttachmentBinding),
-    attributionRevision: attribution?.attributionRevision ?? null,
-    attributionStatus: attribution
-      ? attribution.truncated
-        ? "truncated"
-        : "available"
-      : "unavailable",
-    attributionSegments: attribution?.segments ?? [],
-    authorizingContainerPaths: projection.authorizingContainerPaths.map(
-      mapAuthorizingContainerPath,
-    ),
-    blameRanges,
-    characterBlame,
-    fieldBlame,
-    contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
-    contentKeyTargetCount: projection.contentKeyBundle.targets.length,
-    contentKeyTargetHash: projection.contentKeyBundle.targetHash,
-    contributors,
-    currentManifestHash: projection.documentManifest.manifestHash,
-    documentContainerManifestHistoryCount:
-      projection.documentContainerManifestHistory.length,
-    documentKekTargetCount: projection.documentKekTargets.targets.length,
-    documentKeyTargetHash: projection.documentKekTargets.documentKeyTargetHash,
-    documentManifestContainerPathCount:
-      projection.documentManifestContainerPaths.length,
-    documentManifestHistoryCount: projection.documentManifestHistory.length,
-    linkedContainerKeyEpochCount:
-      projection.documentKekTargets.linkedContainerKeyEpochIds.length,
-    linkedContainerManifestCount:
-      projection.documentKekTargets.linkedContainerManifestHashes.length,
-    linkSetManifestHash: projection.documentKekTargets.linkSetManifestHash,
-    manifestEpoch: readRecordNumber(manifest, "epoch"),
-    previousManifestHash: readRecordString(
-      manifestState,
-      "previousManifestHash",
-    ),
-    referencedPrincipalCount: readRecordArrayLength(
-      manifest,
-      "referencedPrincipalHeads",
-    ),
-  };
-}
-
 export async function loadDocumentInfo(input: {
   apiClient: DocumentInfoApi;
   attributionRequestKey?: string | undefined;
@@ -367,67 +193,28 @@ export async function loadDocumentInfo(input: {
       localId: input.localId,
     }));
 
-  if (
-    !shouldLoadRemoteDocumentInfo({
-      local,
-      remoteInfoMode: input.remoteInfoMode ?? "if-synced",
-    }) ||
-    !local.documentId
-  ) {
-    return { attachments, local, remoteInfo: null };
-  }
-
-  const attributionPromise = loadReaderDocumentEditAttribution({
+  return loadRemoteDocumentInfo({
     apiClient: input.apiClient,
-    documentId: local.documentId,
-    execSql: input.execSql ?? null,
-    requestKey: input.attributionRequestKey,
-  }).catch(async (error: unknown) => {
-    await reportAndRethrowKeyingVerificationError(
-      error,
-      input.reportSecurityIncident,
-      {
-        objectId: local.documentId ?? input.localId,
-        objectKind: "document",
-        operation: "document.info.attribution",
-      },
-    );
-    return null;
-  });
-  const [projection, attachmentBindings, attribution] = await Promise.all([
-    input.apiClient.getDocumentWriterProjection(local.documentId),
-    input.apiClient.listDocumentAttachments(local.documentId),
-    // Attribution is supplementary: a rejection (network/server) must not block
-    // the rest of the document-info load, so swallow it to null (no contributors).
-    attributionPromise,
-  ]);
-
-  if (!projection) {
-    throw new Error(
-      `Document info projection was unavailable for local document ${input.localId} with remote document ${local.documentId}.`,
-    );
-  }
-
-  const attributionComplete = attribution && !attribution.truncated;
-  const attributionSegments = attribution?.segments ?? [];
-  const blame = attributionComplete
-    ? computeDocumentBlame(contentSnapshot, attributionSegments)
-    : null;
-  return {
     attachments,
+    attributionRequestKey: input.attributionRequestKey,
+    computeBlame: (segments) => {
+      const blame = computeDocumentBlame(contentSnapshot, segments);
+      return {
+        blameRanges: blame?.blameRanges ?? null,
+        characterBlame: blame?.characterBlame ?? null,
+        fieldBlame: computeFieldBlame(contentSnapshot, segments),
+      };
+    },
+    loadAttribution: (documentId) =>
+      loadReaderDocumentEditAttribution({
+        apiClient: input.apiClient,
+        documentId,
+        execSql: input.execSql ?? null,
+        requestKey: input.attributionRequestKey,
+      }),
     local,
-    remoteInfo: getDocumentInfoRemoteDetails({
-      attachmentBindings: attachmentBindings ?? [],
-      attribution,
-      blameRanges: blame?.blameRanges ?? null,
-      characterBlame: blame?.characterBlame ?? null,
-      contributors: attributionComplete
-        ? summarizeDocumentContributors(attributionSegments)
-        : [],
-      fieldBlame: attributionComplete
-        ? computeFieldBlame(contentSnapshot, attributionSegments)
-        : null,
-      projection,
-    }),
-  };
+    localId: input.localId,
+    remoteInfoMode: input.remoteInfoMode,
+    reportSecurityIncident: input.reportSecurityIncident,
+  });
 }

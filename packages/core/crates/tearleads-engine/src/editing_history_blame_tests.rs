@@ -9,15 +9,16 @@ use crate::crdt::document_shape::{
     set_document_text, upsert_document_row, write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
-    export_full_history_snapshot, import_updates,
+    create_document_with_peer_id, encode_base64, encode_version_vector,
+    encode_version_vector_counters, export_all_updates, export_full_history_snapshot,
+    import_updates,
 };
 use crate::editing::{
-    DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer,
+    CreditedHistoryUpdate, DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer,
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager, EditingError,
     HistoryVerificationVerdict, MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions,
-    compute_document_blame_report, order_history_stops, order_history_stops_by_lamport,
-    read_founding_update, read_local_founding_update_from_storage,
+    compute_document_blame_report, credit_document_history_updates, order_history_stops,
+    order_history_stops_by_lamport, read_founding_update, read_local_founding_update_from_storage,
     verify_remote_history_against_local, verify_update_sequence_in_scratch,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
@@ -401,5 +402,75 @@ fn blame_covers_text_emoji_fields_rows_ambiguous_peers_and_char_cap()
     // Tight character cap suppresses prose blame cleanly without error.
     let capped = compute_document_blame_report(&doc_c, &segments, 2)?;
     assert!(capped.text_blame.is_none());
+    Ok(())
+}
+
+#[test]
+fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mk = |id: &str,
+              start: &[(&str, i32)],
+              end: &[(&str, i32)]|
+     -> Result<CreditedHistoryUpdate, Box<dyn std::error::Error>> {
+        let s_map: BTreeMap<String, i32> = start.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+        let e_map: BTreeMap<String, i32> = end.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+        Ok(CreditedHistoryUpdate {
+            created_at: format!("2026-11-25T00:00:0{}.000Z", id.len()),
+            partial_end_version_vector: encode_version_vector_counters(&e_map)?,
+            partial_start_version_vector: encode_version_vector_counters(&s_map)?,
+            signed_at: "2026-11-25T00:00:00.000Z".to_owned(),
+            update_id: id.to_owned(),
+            writer_key_fingerprint: format!("{id}-key"),
+            writer_user_id: format!("{id}-user"),
+        })
+    };
+
+    assert_eq!(credit_document_history_updates(&[])?.len(), 0);
+
+    // Overlapping relay + gap filling + numeric peer order ("11" before "222").
+    let ranges = credit_document_history_updates(&[
+        mk("a", &[], &[("222", 1)])?,
+        mk("b", &[], &[("11", 2)])?,
+        mk("relay", &[], &[("11", 4), ("222", 3)])?,
+        mk("gap_hi", &[("11", 6)], &[("11", 8)])?,
+        mk("fill", &[("11", 1)], &[("11", 9)])?,
+    ])?;
+    let summary: Vec<(&str, i32, i32, &str, &str)> = ranges
+        .iter()
+        .map(|r| {
+            (
+                r.peer_id.as_str(),
+                r.start_counter,
+                r.end_counter,
+                r.update_id.as_str(),
+                r.authority_kind,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("11", 0, 2, "b", "direct"),
+            ("11", 2, 4, "relay", "direct"),
+            ("11", 4, 6, "fill", "direct"),
+            ("11", 6, 8, "gap_hi", "direct"),
+            ("11", 8, 9, "fill", "direct"),
+            ("222", 0, 1, "a", "direct"),
+            ("222", 1, 3, "relay", "direct"),
+        ]
+    );
+
+    // Detached snapshot viewer opens empty and non-empty snapshots cleanly.
+    let empty_viewer = DocumentHistoryViewer::open_from_snapshot_bytes(&[])?;
+    assert_eq!(empty_viewer.stops(), []);
+
+    let doc = create_document_with_peer_id(77)?;
+    initialize_document_kind(&doc, "note")?;
+    set_document_text(&doc, "Detached replay")?;
+    doc.commit();
+    let snap = export_full_history_snapshot(&doc)?;
+    let mut viewer = DocumentHistoryViewer::open_from_snapshot_bytes(&snap)?;
+    assert_eq!(viewer.stops().len(), 1);
+    assert_eq!(viewer.view_at(0)?.text, "Detached replay");
     Ok(())
 }

@@ -1,13 +1,18 @@
 //! Founding-update replay and scratch-state history verification
 //! (`documentFoundingUpdate.ts` and `documentHistoryComparison.ts`).
 
+use std::collections::BTreeMap;
+
 use loro::{ExportMode, IdSpan, LoroDoc, VersionVector};
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
 use zeroize::Zeroizing;
 
-use crate::crdt::{EngineCrdtError, decode_base64, encode_version_vector, import_updates};
+use crate::crdt::{
+    EngineCrdtError, decode_base64, encode_version_vector, import_updates,
+    list_version_vector_spans,
+};
 
 use super::error::EditingError;
 use super::history::{DocumentHistoryViewer, HistoryVersionEntry, read_document_history_view};
@@ -224,6 +229,181 @@ fn doc_frontiers(doc: &LoroDoc) -> Vec<HistoryVersionEntry> {
         .collect()
 }
 
+/// Summary of comparing a local [`LoroDoc`] against a reconstructed signed
+/// [`LoroDoc`] on the meet of their operation logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryComparisonOutcome {
+    /// `true` when every shared operation ID matches identically in both docs.
+    pub matches: bool,
+    /// `true` when the signed history contains operations missing locally.
+    pub server_ahead: bool,
+    /// Head frontiers of the local document.
+    pub local_frontiers: Vec<HistoryVersionEntry>,
+    /// Head frontiers of the reconstructed signed document.
+    pub signed_frontiers: Vec<HistoryVersionEntry>,
+}
+
+/// An accepted update of a raw history, as its verified header declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreditedHistoryUpdate {
+    /// Server-recorded upload timestamp (unsigned).
+    pub created_at: String,
+    /// Base64 partial end version vector of the update.
+    pub partial_end_version_vector: String,
+    /// Base64 partial start version vector of the update.
+    pub partial_start_version_vector: String,
+    /// Writer-signed timestamp from the verified write header.
+    pub signed_at: String,
+    /// Server update identifier.
+    pub update_id: String,
+    /// Writer signing key fingerprint from the verified write header.
+    pub writer_key_fingerprint: String,
+    /// Writer user ID from the verified write header.
+    pub writer_user_id: String,
+}
+
+/// One run of a peer's operations credited to the earliest accepted signed
+/// upload that carried it (`DocumentHistoryVerifiedRange`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentHistoryVerifiedRange {
+    /// Attribution authority kind (`"direct"`).
+    pub authority_kind: &'static str,
+    /// Server-recorded upload timestamp (unsigned).
+    pub created_at: String,
+    /// Exclusive end counter of the credited run.
+    pub end_counter: i32,
+    /// Decimal Loro peer identifier.
+    pub peer_id: String,
+    /// Writer-signed timestamp from the verified write header.
+    pub signed_at: String,
+    /// Inclusive start counter of the credited run.
+    pub start_counter: i32,
+    /// Server update identifier that first carried this run.
+    pub update_id: String,
+    /// Writer signing key fingerprint.
+    pub writer_key_fingerprint: String,
+    /// Writer user ID.
+    pub writer_user_id: String,
+}
+
+fn uncovered_counter_spans(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut gaps = Vec::new();
+    let mut cursor = span.0;
+    for &(held_start, held_end) in covered {
+        if cursor >= span.1 || held_start >= span.1 {
+            break;
+        }
+        if held_end <= cursor {
+            continue;
+        }
+        if held_start > cursor {
+            gaps.push((cursor, held_start));
+        }
+        cursor = held_end;
+    }
+    if cursor < span.1 {
+        gaps.push((cursor, span.1));
+    }
+    gaps
+}
+
+fn cover_counter_span(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut ordered = Vec::with_capacity(covered.len().saturating_add(1));
+    ordered.extend_from_slice(covered);
+    ordered.push(span);
+    tearleads_core::canonical::sort_stable_by_key(&mut ordered, |&(start, _)| start);
+    let mut merged: Vec<(i32, i32)> = Vec::with_capacity(ordered.len());
+    for next in ordered {
+        if let Some(last) = merged.last_mut()
+            && next.0 <= last.1
+        {
+            last.1 = last.1.max(next.1);
+        } else {
+            merged.push(next);
+        }
+    }
+    merged
+}
+
+/// Credits every operation of a raw history to the earliest accepted update
+/// that carried it, returning ranges ordered numerically by peer ID, then by
+/// start counter (`creditDocumentHistoryUpdates`).
+///
+/// # Errors
+/// Returns [`EngineCrdtError`] if any update's version vectors fail to decode
+/// or are inverted.
+pub fn credit_document_history_updates(
+    updates: &[CreditedHistoryUpdate],
+) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
+    let mut covered_by_peer: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
+    let mut ranges = Vec::new();
+    for update in updates {
+        let spans = list_version_vector_spans(
+            &update.partial_start_version_vector,
+            &update.partial_end_version_vector,
+        )?;
+        for span in spans {
+            let claim = (span.start_counter, span.end_counter);
+            let covered = covered_by_peer
+                .get(&span.peer_id)
+                .map_or(&[][..], Vec::as_slice);
+            for (start_counter, end_counter) in uncovered_counter_spans(covered, claim) {
+                ranges.push(DocumentHistoryVerifiedRange {
+                    authority_kind: "direct",
+                    created_at: update.created_at.clone(),
+                    end_counter,
+                    peer_id: span.peer_id.clone(),
+                    signed_at: update.signed_at.clone(),
+                    start_counter,
+                    update_id: update.update_id.clone(),
+                    writer_key_fingerprint: update.writer_key_fingerprint.clone(),
+                    writer_user_id: update.writer_user_id.clone(),
+                });
+            }
+            let next_covered = cover_counter_span(covered, claim);
+            let _ = covered_by_peer.insert(span.peer_id, next_covered);
+        }
+    }
+    tearleads_core::canonical::sort_stable_by(&mut ranges, |left, right| {
+        left.peer_id
+            .len()
+            .cmp(&right.peer_id.len())
+            .then_with(|| left.peer_id.cmp(&right.peer_id))
+            .then_with(|| left.start_counter.cmp(&right.start_counter))
+    });
+    Ok(ranges)
+}
+
+/// Compares `local_doc` against `signed_doc` on the meet of their operation
+/// logs without mutating either document (`compareDocumentHistories`).
+#[must_use]
+pub fn compare_local_and_signed_docs(
+    local_doc: &LoroDoc,
+    signed_doc: &LoroDoc,
+) -> HistoryComparisonOutcome {
+    let local_vv = local_doc.oplog_vv();
+    let signed_vv = signed_doc.oplog_vv();
+    let local_frontiers = doc_frontiers(local_doc);
+    let signed_frontiers = doc_frontiers(signed_doc);
+    let server_ahead = !local_vv.includes_vv(&signed_vv);
+    let meet = meet_vv(&local_vv, &signed_vv);
+
+    let matches = if meet.is_empty() {
+        true
+    } else {
+        let local_id = identity_at_meet(local_doc, &local_vv, &meet);
+        let signed_id = identity_at_meet(signed_doc, &signed_vv, &meet);
+        local_id.is_some() && local_id == signed_id
+    };
+
+    HistoryComparisonOutcome {
+        matches,
+        server_ahead,
+        local_frontiers,
+        signed_frontiers,
+    }
+}
+
 /// Compares `local_doc` against `remote_updates` replayed into a fresh scratch
 /// [`LoroDoc`] on the meet of their operation logs, without mutating
 /// `local_doc` (`compareDocumentHistories`).
@@ -237,34 +417,19 @@ pub fn verify_remote_history_against_local<T: AsRef<[u8]>>(
 ) -> Result<HistoryVerificationVerdict, EditingError> {
     let signed = LoroDoc::new();
     import_updates(&signed, remote_updates)?;
-
-    let local_vv = local_doc.oplog_vv();
-    let signed_vv = signed.oplog_vv();
-    let local_frontiers = doc_frontiers(local_doc);
-    let signed_frontiers = doc_frontiers(&signed);
-    let server_ahead = !local_vv.includes_vv(&signed_vv);
-    let meet = meet_vv(&local_vv, &signed_vv);
-
-    let matches = if meet.is_empty() {
-        true
-    } else {
-        let local_id = identity_at_meet(local_doc, &local_vv, &meet);
-        let signed_id = identity_at_meet(&signed, &signed_vv, &meet);
-        local_id.is_some() && local_id == signed_id
-    };
-
-    if matches {
+    let comparison = compare_local_and_signed_docs(local_doc, &signed);
+    if comparison.matches {
         Ok(HistoryVerificationVerdict::Verified {
-            local_frontiers,
-            signed_frontiers,
-            server_ahead,
+            local_frontiers: comparison.local_frontiers,
+            signed_frontiers: comparison.signed_frontiers,
+            server_ahead: comparison.server_ahead,
         })
     } else {
         let signed_viewer = Box::new(DocumentHistoryViewer::from_doc(signed)?);
         Ok(HistoryVerificationVerdict::Mismatch {
-            local_frontiers,
-            signed_frontiers,
-            server_ahead,
+            local_frontiers: comparison.local_frontiers,
+            signed_frontiers: comparison.signed_frontiers,
+            server_ahead: comparison.server_ahead,
             signed_viewer,
         })
     }

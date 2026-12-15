@@ -11,8 +11,15 @@ import {
   Tearleads,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
-import type { SeedAccountDatabase } from "../../src/providers/seed/engineSeedAccounts";
+import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import { createLiveSeedSession } from "../../src/providers/seed/liveSeedSession";
+
+/** The in-memory database one seed account's SDK uses, discarded on close. */
+export interface SeedAccountDatabase {
+  readonly client: ExecSqlClientLike;
+  readonly id: string;
+  close(): void;
+}
 
 export interface BrowserSeedAccountsOptions {
   /** The legal terms revision the person on this page agreed to. */

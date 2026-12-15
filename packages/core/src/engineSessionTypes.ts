@@ -173,11 +173,17 @@ export interface EngineDocumentAttributionInterval {
 export interface EngineInspectDocumentHistoryInput {
   readonly localId: string;
   readonly appKind?: string;
+  readonly snapshotBase64?: string;
   readonly stopIndex?: number;
   readonly includeDiff?: boolean;
   readonly includeFoundingUpdate?: boolean;
   readonly includeBlame?: boolean;
   readonly attributionSegments?: ReadonlyArray<EngineDocumentAttributionInterval>;
+}
+
+export interface EngineDocumentHistoryVersionEntry {
+  readonly peerId: string;
+  readonly counter: number;
 }
 
 export interface EngineDocumentHistoryStop {
@@ -275,6 +281,7 @@ export interface EngineInspectDocumentHistoryResult {
   readonly localId: string;
   readonly stopCount: number;
   readonly stops: ReadonlyArray<EngineDocumentHistoryStop>;
+  readonly headVersion?: ReadonlyArray<EngineDocumentHistoryVersionEntry>;
   readonly view: EngineDocumentHistoryView | null;
   readonly diff: EngineDocumentHistoryChange | null;
   readonly foundingUpdate: EngineDocumentFoundingUpdate | null;

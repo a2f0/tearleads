@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import {
   defaultDocumentsPersistence,
   deriveStableDocumentId,
+  documentReadPersistence,
   Tearleads,
 } from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
@@ -221,7 +222,7 @@ test("profile recovery lookup does not load unrelated records", async () => {
       const id = `unrelated-profile-${index}`;
       await h.seed(id, await deriveStableDocumentId(id));
     }
-    const load = spyOn(defaultDocumentsPersistence, "loadDocument");
+    const load = spyOn(documentReadPersistence, "loadDocument");
     try {
       expect(await resolveProfileDocumentIdentity(h.input)).toMatchObject({
         status: "existing",
@@ -245,9 +246,9 @@ test("profile recovery lookup does not load unrelated records", async () => {
 test("an expired lookup cannot resolve or open a profile after an A-B-A runtime change", async () => {
   const h = await fixture();
   const version = h.sdk.runtime.version;
-  const original = defaultDocumentsPersistence.loadDocument;
+  const original = documentReadPersistence.loadDocument;
   const load = spyOn(
-    defaultDocumentsPersistence,
+    documentReadPersistence,
     "loadDocument",
   ).mockImplementation(async (...args) => {
     const record = await original(...args);

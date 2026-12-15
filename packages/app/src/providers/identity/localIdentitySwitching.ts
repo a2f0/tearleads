@@ -1,7 +1,8 @@
 import {
-  createMemoryBlobStore,
+  createIdentityKeyPackage,
   type IdentityKeyPackage,
-  Tearleads,
+  parseIdentityKeyPackage,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import { type MutableRefObject, useCallback, useMemo } from "react";
 import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
@@ -242,13 +243,14 @@ export function useSwitchLocalIdentity(
 async function validateIdentityKeyPackage(
   keyPackage: unknown,
 ): Promise<IdentityKeyPackage> {
-  const candidate = new Tearleads({ blobStore: createMemoryBlobStore() });
-  try {
-    await candidate.identity.importKeyPackage(keyPackage);
-    return await candidate.identity.exportKeyPackage();
-  } finally {
-    candidate.dispose();
-  }
+  const parsed = await parseIdentityKeyPackage(keyPackage);
+  return createIdentityKeyPackage({
+    encapsulationKeyPair: parsed.encapsulationKeyPair,
+    rootIdentity: parsed.rootIdentity,
+    seedPhrase: parsed.package.version === 1 ? parsed.package.seedPhrase : null,
+    signingFingerprint: parsed.rootIdentity.signingFingerprint,
+    signingKeyPair: parsed.signingKeyPair,
+  });
 }
 
 async function bootstrapImportedIdentityRoot(

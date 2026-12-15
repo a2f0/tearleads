@@ -4,10 +4,11 @@ import {
   type BlobStoreFactory,
   createBrowserNetworkStatusSource,
   createEncryptedBlobStore,
+  createEngineRuntimeShell,
   createLazyEncryptedBlobStore,
   type LocalKeyPurpose,
   type LocalKeyring,
-  Tearleads,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   createContext,
@@ -233,7 +234,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
     localKeyringLock.createLocalKeyring,
   );
   const [tearleads] = useState(() => {
-    const instance = new Tearleads({
+    const instance = createEngineRuntimeShell({
       apiBaseUrl: hostConfig.apiBaseUrl,
       apiRequestMetrics: getApiRequestMetrics(
         hostConfig.apiBaseUrl,

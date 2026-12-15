@@ -55,14 +55,7 @@ export {
   refreshOrganizationMemberships,
   setOrganizationSyncPaused,
 } from "./memberships/organizationMemberships";
-export {
-  buildOrganizationProfileDocumentPatch,
-  createInitializedOrganizationProfileDocument,
-  DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-  getOrganizationProfileDocumentLocalId,
-  ORGANIZATION_PROFILE_DOCUMENT_KIND,
-  readOrganizationProfileName,
-} from "./organizationProfile";
+export { createInitializedOrganizationProfileDocument } from "./organizationProfile";
 export {
   abandonJournaledPrincipalMutation,
   discardUnreadableJournaledPrincipalMutation,
@@ -88,6 +81,22 @@ export {
   removeOrganizationGroupUser,
   rotateOrganizationGroupForAccessSetShrink,
 } from "./principalPolicy";
+export {
+  buildOrganizationProfileDocumentPatch,
+  DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
+  getOrganizationProfileDocumentLocalId,
+  ORGANIZATION_PROFILE_DOCUMENT_KIND,
+  readOrganizationProfileName,
+} from "./profiles/organizationProfileMetadata";
+export {
+  buildRosterProfileDocumentPatch,
+  deriveOrganizationMetadataContainerSystemSlot,
+  deriveOrganizationRosterProfileContainerSystemSlot,
+  getRosterProfileDocumentLocalId,
+  ORGANIZATION_METADATA_CONTAINER_NAME,
+  ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
+  ROSTER_PROFILE_DOCUMENT_KIND,
+} from "./profiles/rosterProfileMetadata";
 export {
   buildOrganizationGroupPolicyHistory,
   type OrganizationContainerGrant,
@@ -158,13 +167,4 @@ export {
   type ReconcileOrganizationDirectoryAndGroupsInput,
   reconcileOrganizationDirectoryAndGroups,
 } from "./readModel/readModelProjection";
-export {
-  buildRosterProfileDocumentPatch,
-  createInitializedRosterProfileDocument,
-  deriveOrganizationMetadataContainerSystemSlot,
-  deriveOrganizationRosterProfileContainerSystemSlot,
-  getRosterProfileDocumentLocalId,
-  ORGANIZATION_METADATA_CONTAINER_NAME,
-  ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
-  ROSTER_PROFILE_DOCUMENT_KIND,
-} from "./rosterProfileContainer";
+export { createInitializedRosterProfileDocument } from "./rosterProfileContainer";

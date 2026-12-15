@@ -39,17 +39,6 @@ export interface DocumentInfoSyncDiagnostics {
   voidUpdateCount: number;
 }
 
-export const DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS: DocumentInfoSyncDiagnostics =
-  {
-    peerPreemptionCount: 0,
-    syncCategory: null,
-    syncFailureAttemptedAt: null,
-    syncFailureCode: null,
-    syncFailureMessage: null,
-    syncStatus: "synced",
-    voidUpdateCount: 0,
-  };
-
 function resolvePlacementIntentRefusalCode(
   intent:
     | {

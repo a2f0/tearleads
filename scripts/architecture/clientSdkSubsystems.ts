@@ -73,6 +73,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/documents/documentContent.ts`,
       `${sdk}/data/documents/documentHistoryImport.ts`,
       `${sdk}/data/documents/documentIcon.ts`,
+      `${sdk}/data/documents/documentKindRegistry.ts`,
       `${sdk}/data/documents/documentKindTypes.ts`,
       `${sdk}/data/documents/documentKinds.ts`,
       `${sdk}/data/documents/documentRestore.ts`,
@@ -81,6 +82,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/documents/documentSearchProjection.ts`,
       `${sdk}/data/documents/documentSummary.ts`,
       `${sdk}/data/documents/documentSync.ts`,
+      `${sdk}/data/documents/documentSyncEvents.ts`,
       `${sdk}/data/documents/editAttribution.ts`,
       `${sdk}/data/documents/editAttributionBlame.ts`,
       `${sdk}/data/documents/editAttributionTypes.ts`,
@@ -400,6 +402,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "new Tearleads(options); the package root index",
     paths: [
       `${sdk}/Tearleads.ts`,
+      `${sdk}/TearleadsImpl.ts`,
       `${sdk}/TearleadsOptions.ts`,
       `${sdk}/client/index.ts`,
       `${sdk}/client/runtime/`,

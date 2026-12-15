@@ -181,6 +181,26 @@ fn verify_history_blame_and_relink(
         full_inspect["blame"]["textBlame"]["writers"][0]["writerUserId"],
         "user-alice"
     );
+    assert_eq!(
+        full_inspect["headVersion"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Inspect an empty detached snapshot without touching storage.
+    let detached_empty = call_cmd_with_state(
+        host,
+        state,
+        "inspectDocumentHistory",
+        &json!({
+            "localId": "detached-doc",
+            "snapshotBase64": "",
+        }),
+    )?;
+    assert_eq!(detached_empty["stopCount"], 0);
+    assert_eq!(
+        detached_empty["headVersion"].as_array().map(Vec::len),
+        Some(0)
+    );
 
     // Mark relinked elsewhere -> subsequent edits rejected with relinked_elsewhere.
     let relinked = call_cmd_with_state(

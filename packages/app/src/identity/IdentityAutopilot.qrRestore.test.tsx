@@ -74,10 +74,10 @@ test(
     fireEvent.click(
       await recovery.findByRole("button", { name: "Restore identity" }),
     );
-    // Onboarding derives the restored key package through the SDK identity.
-    using importSeedPhrase = spyOn(
-      Object.getPrototypeOf(device.sdk().identity),
-      "importSeedPhrase",
+    // Onboarding installs the restored key package through the SDK identity.
+    using importKeyPackage = spyOn(
+      device.sdk().identity,
+      "importKeyPackage",
     ).mockImplementationOnce(async () => {
       throw new Error("Import failed");
     });
@@ -90,7 +90,7 @@ test(
       timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
     });
     expect(alert.textContent).toContain("Could not restore your identity");
-    expect(importSeedPhrase).toHaveBeenCalledTimes(1);
+    expect(importKeyPackage).toHaveBeenCalledTimes(1);
     expect(camera.stopTrack).toHaveBeenCalledTimes(1);
     expect(device.sdk().identity.signingKeyPair).toBeNull();
     expect(

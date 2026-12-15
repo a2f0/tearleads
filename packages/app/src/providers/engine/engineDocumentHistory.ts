@@ -11,6 +11,7 @@ import type {
   EngineDocumentHistoryChange,
   EngineDocumentHistoryItem,
   EngineDocumentHistoryStop,
+  EngineDocumentHistoryVersionEntry,
   EngineDocumentHistoryView,
   EngineInspectDocumentBlameInput,
   EngineWasmDocumentPullResponse,
@@ -119,6 +120,8 @@ export interface AsyncLoadableDocumentHistory extends DocumentHistory {
 class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
   readonly stops: ReadonlyArray<DocumentHistoryStop>;
   private closed = false;
+  private snapshotBase64: string | undefined;
+  private readonly headVersion: DocumentHistoryVersion | undefined;
   private readonly views = new Map<number, DocumentHistoryView>();
   private readonly changes = new Map<number, DocumentHistoryChange>();
 
@@ -131,8 +134,12 @@ class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
       readonly index: number;
       readonly view: DocumentHistoryView;
     },
+    headVersion?: ReadonlyArray<EngineDocumentHistoryVersionEntry>,
+    snapshotBase64?: string,
   ) {
     this.stops = stops;
+    this.headVersion = headVersion;
+    this.snapshotBase64 = snapshotBase64;
     if (initial) {
       this.views.set(initial.index, initial.view);
       this.changes.set(initial.index, initial.change);
@@ -147,6 +154,9 @@ class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
       params: {
         includeDiff: true,
         localId: this.localId,
+        ...(this.snapshotBase64 !== undefined
+          ? { snapshotBase64: this.snapshotBase64 }
+          : {}),
         stopIndex: index,
       },
     });
@@ -167,6 +177,7 @@ class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
 
   close(): void {
     this.closed = true;
+    this.snapshotBase64 = undefined;
     this.views.clear();
     this.changes.clear();
   }
@@ -175,6 +186,9 @@ class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
     if (this.closed) throw new Error("Document history has been closed.");
     if (index < -1 || index >= this.stops.length) {
       throw new RangeError(`History stop index ${index} out of range.`);
+    }
+    if (index === this.stops.length - 1 && this.headVersion !== undefined) {
+      return this.headVersion;
     }
     const maxByPeer = new Map<string, number>();
     for (let i = 0; i <= index; i += 1) {
@@ -232,9 +246,52 @@ export async function openEngineDocumentHistory(
       }
     : undefined;
   return {
-    history: new EngineDocumentHistory(client, localId, stops, initial),
+    history: new EngineDocumentHistory(
+      client,
+      localId,
+      stops,
+      initial,
+      history.headVersion,
+    ),
     supported: true,
   };
+}
+
+export async function openEngineDocumentHistoryFromSnapshot(
+  client: EngineClient,
+  localId: string,
+  snapshotBase64: string,
+): Promise<AsyncLoadableDocumentHistory | null> {
+  const response = await client.dispatch({
+    method: "inspectDocumentHistory",
+    params: {
+      includeDiff: true,
+      localId,
+      snapshotBase64,
+    },
+  });
+  if (response.kind !== "documentHistoryInspected") {
+    return null;
+  }
+  const { result: history } = response;
+  const stops = history.stops.map(mapHistoryStop);
+  const lastIndex = stops.length - 1;
+  const initial =
+    history.view && lastIndex >= 0
+      ? {
+          change: mapHistoryChange(history.diff),
+          index: lastIndex,
+          view: mapHistoryView(history.view),
+        }
+      : undefined;
+  return new EngineDocumentHistory(
+    client,
+    localId,
+    stops,
+    initial,
+    history.headVersion,
+    snapshotBase64,
+  );
 }
 
 export async function inspectEngineDocumentBlame(

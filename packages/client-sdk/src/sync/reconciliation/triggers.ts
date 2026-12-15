@@ -1,7 +1,7 @@
 import {
   isDocumentMutationCreatedEvent,
   isDocumentUpdateCreatedEvent,
-} from "../../data/documents/documentSync";
+} from "../../data/documents/documentSyncEvents";
 import type { DomainScope } from "../../data/shared/domainScope";
 import { consumeOriginatedDocument } from "../../data/sync/originatedDocuments";
 import type { LocalProjectionStore } from "../../stores/local-projection";

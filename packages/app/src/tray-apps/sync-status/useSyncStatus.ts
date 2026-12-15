@@ -1,6 +1,8 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
+import { loadEngineBilling } from "../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import {
@@ -75,10 +77,13 @@ function useSyncUnavailableReason(
 /** Whether an organization other than the active one is billing-blocked. */
 function useOtherBillingBlocked(appData: RuntimeSnapshot): boolean {
   const { organizations, syncBillingGate } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const loadBlockedOrganizationBilling = useCallback(
     (organizationId: string) =>
-      organizations.loadBillingForOrganization(organizationId),
-    [organizations],
+      engineClient
+        ? loadEngineBilling(engineClient, organizationId)
+        : organizations.loadBillingForOrganization(organizationId),
+    [engineClient, organizations],
   );
   return useOtherOrganizationBillingBlocked({
     activeOrganizationId: appData.auth.organizationId,

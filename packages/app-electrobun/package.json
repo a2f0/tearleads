@@ -46,7 +46,6 @@
   },
   "devDependencies": {
     "@sentry/cli": "3.8.2",
-    "@tearleads/loro": "workspace:*",
     "@types/bun": "catalog:",
     "@types/react-dom": "catalog:react"
   },

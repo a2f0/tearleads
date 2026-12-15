@@ -51,9 +51,9 @@ import {
   replaceDocumentQueuedUpdatesInTransaction,
 } from "./documentQueuedUpdateReplacement";
 import {
-  documentRecordSelection,
+  findDocumentLocalIdByDocumentId,
+  loadDocumentRecordRow,
   localIdPreferenceOrder,
-  mapSelectedDocumentRecord,
 } from "./documentRecordPersistence";
 import {
   clearDocumentSyncFailureInTransaction,
@@ -135,37 +135,14 @@ export class DocumentRecordRepository {
   async loadDocumentRecord(
     scope: DocumentScope,
   ): Promise<DocumentRecord | null> {
-    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
-    const rows = await db
-      .select(documentRecordSelection)
-      .from(documents)
-      .where(
-        and(
-          eq(documents.appKind, scope.appKind),
-          eq(documents.localId, scope.localId),
-        ),
-      )
-      .limit(1);
-    return rows[0] ? mapSelectedDocumentRecord(rows[0]) : null;
+    return loadDocumentRecordRow(this.execSql, scope);
   }
 
   async findLocalIdByDocumentId(
     appKind: string,
     documentId: string,
   ): Promise<string | null> {
-    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
-    const rows = await db
-      .select({ localId: documents.localId })
-      .from(documents)
-      .where(
-        and(
-          eq(documents.appKind, appKind),
-          eq(documents.documentId, documentId),
-        ),
-      )
-      .orderBy(...localIdPreferenceOrder())
-      .limit(1);
-    return rows[0]?.localId ?? null;
+    return findDocumentLocalIdByDocumentId(this.execSql, appKind, documentId);
   }
 
   /**

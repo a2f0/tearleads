@@ -1,3 +1,4 @@
+export { DEFAULT_DOCUMENT_ID } from "../data/documents/documentConstants";
 export {
   createDomainScope,
   type DomainScope,
@@ -10,6 +11,7 @@ export {
   enqueueReconciliationForEvents,
   type ReconciliationService,
 } from "../sync/reconciliation";
+export { createContainerDocumentObjectSyncState } from "../workflows/container-contents/syncState";
 export {
   createUnavailableDirectCheckout,
   type DirectCheckoutAppearance,
@@ -121,7 +123,6 @@ export type {
   SetLinkedContainerIdsForDocument,
   UnlinkDocumentFromContainerInput,
 } from "./containerContents";
-export { createContainerDocumentObjectSyncState } from "./containerContents";
 export type {
   DeviceFirst,
   DeviceFirstContainerContents,
@@ -166,7 +167,6 @@ export type {
   RetryDocumentDownloadInput,
   SeededDocumentInput,
 } from "./documents";
-export { DEFAULT_DOCUMENT_ID } from "./documents";
 export type { FileSaver, SaveFileRequest } from "./host/fileSaver";
 export type { Logger } from "./host/logger";
 export type {
@@ -177,9 +177,11 @@ export type {
   IdentitySnapshot,
 } from "./identity";
 export {
+  createIdentityKeyPackage,
   type DeviceBackedIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
+  parseIdentityKeyPackage,
   type RootIdentityKeyPackage,
   type RootPublicIdentity,
 } from "./identity/keyPackage";
@@ -304,6 +306,7 @@ export {
   createDocumentsWorkflowRuntime,
   type DocumentsWorkflowRuntimeInput,
 } from "./runtime/documentsRuntime";
+export { createEngineRuntimeShell } from "./runtime/engineRuntimeShell";
 export {
   Events,
   type EventsListener,
