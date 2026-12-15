@@ -73,18 +73,18 @@ Record options:
   --notes <text>        Optional tradeoff or measurement note
   --agent <text>        Optional agent/model that completed the operation
   --effort <text>       Optional effort level used for the operation (e.g. low, medium, high, max)
-  --sweep <path>        perf:sweep manifest; supplies every report path below
-                        that is not passed explicitly. All nine reports must
-                        come from the manifest or a flag.
+  --sweep <path>        perf:sweep manifest; supplies every active report path
+                        below that is not passed explicitly. All five sweep
+                        reports must come from the manifest or a flag.
   --canaries <path>     Path to perf:canaries JSON report
   --inventory <path>    Path to perf:inventory JSON report
   --plans <path>        Path to perf:plans JSON report
   --scenarios <path>    Path to perf:scenarios JSON report
-  --reload <path>       Path to perf:reload JSON report
   --realtime <path>     Path to perf:realtime JSON report
-  --rotations <path>    Path to perf:rotations JSON report
-  --baselines <path>    Path to perf:baselines JSON report
-  --hydration <path>    Path to perf:hydration JSON report
+  --reload <path>       Optional historical reload JSON report
+  --rotations <path>    Optional historical rotations JSON report
+  --baselines <path>    Optional historical baselines JSON report
+  --hydration <path>    Optional historical hydration JSON report
   --results-dir <path>  Override results directory (default: packages/performance/results)
 
 Annotate sets the pull request, issues, or notes of a snapshot already

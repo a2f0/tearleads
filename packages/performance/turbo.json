@@ -5,7 +5,6 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
-        "$TURBO_ROOT$/packages/app-domain/src/stores/systemContainers.ts",
         "$TURBO_ROOT$/packages/api/wrangler.jsonc",
         "$TURBO_ROOT$/packages/app/test/helpers/proxiedApiRequestBudget.ts",
         "$TURBO_ROOT$/packages/app/test/helpers/workflowRequestBudget.ts",
@@ -19,7 +18,6 @@
         "@tearleads/core#build",
         "@tearleads/core#runtime-sources",
         "@tearleads/crypto#runtime-sources",
-        "@tearleads/sqlite-worker#runtime-sources",
         "@tearleads/api-shared#runtime-sources",
         "@tearleads/api#runtime-sources"
       ]
@@ -37,21 +35,6 @@
       "cache": false
     },
     "realtime:contention": {
-      "cache": false
-    },
-    "reload": {
-      "cache": false
-    },
-    "refresh": {
-      "cache": false
-    },
-    "hydration": {
-      "cache": false
-    },
-    "rotations": {
-      "cache": false
-    },
-    "baselines": {
       "cache": false
     },
     "canaries": {

@@ -29,9 +29,9 @@ const ENGINE_WASM_PATH = fileURLToPath(
 );
 
 const TRASH_SYSTEM_CONTAINER = {
-  icon: "trash-2",
+  icon: "theme:trash",
   name: "Trash",
-  slotNamespace: "explorer.trash",
+  slotNamespace: "tearleads.organization-trash",
 } as const;
 
 let cachedWasmModule: WebAssembly.Module | null = null;
