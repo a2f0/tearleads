@@ -296,12 +296,15 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .map(|item| item.id.clone())
                     .chain(opts.extra_preserved_root_ids.iter().cloned()),
             );
-            buf.tombstoned
-                .extend(quarantine_containers_discovery_preserving(
-                    tx,
-                    &removals,
-                    &preserved_ids,
-                )?);
+            let quarantined =
+                quarantine_containers_discovery_preserving(tx, &removals, &preserved_ids)?;
+            buf.tombstoned.extend(quarantined.quarantined_ids);
+            if quarantined.updated_document_count > 0 {
+                buf.access_changed = true;
+                buf.updated_docs = buf
+                    .updated_docs
+                    .saturating_add(quarantined.updated_document_count);
+            }
         }
         let owed = apply_parent_lane_items_in_tx(
             tx,

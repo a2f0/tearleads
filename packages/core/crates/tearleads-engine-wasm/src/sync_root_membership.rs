@@ -182,9 +182,9 @@ impl WasmSyncRuntime {
             sweep.merge_delta_root_items(&delta.items);
             for next in &mut next_lanes {
                 if !next.is_membership() && next.entry.parent_id.is_none() {
-                    next.entry.preserved_root_ids = tearleads_core::canonical::collect_btree_set(
-                        sweep.observed_root_ids().map(str::to_owned),
-                    );
+                    next.entry
+                        .preserved_root_ids
+                        .extend(sweep.preserved_live_root_ids().map(str::to_owned));
                 }
             }
         }

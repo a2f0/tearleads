@@ -125,34 +125,50 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
     seed_ctr(&mut db, "child-live", Some("parent-p"), "write", true, None);
     save_root_wm(&mut db, "parent-p", T0);
 
-    // Round 1: `idsPage` observes live `child-live` while `"root"` has `hasMore: true`.
-    // Round 2: `"root"` page 2 revokes `parent-p` while granting direct `"write"` on `child-c`;
-    // `child-live` (carried across rounds from Round 1's sweep) MUST still survive!
+    // Round 1: `idsPage` observes live `child-live` AND a missing root (starting
+    // `ROOT_MEMBERSHIP_FULL_LANE_ID` fallback!) while `"root"` has `hasMore: true`.
+    // Round 2: `"root"` page 2 revokes `parent-p` alongside the fallback page;
+    // `child-live` MUST survive `start_fallback()` without getting quarantined!
     let round1 = json!({
         "results": [
             { "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": true, "nextWatermark": { "id": "parent-p", "updatedAt": T1 } } },
-            { "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write")], "hasMore": false, "nextWatermark": Value::Null } }
+            { "laneId": ROOT_MEMBERSHIP_LANE_ID, "idsPage": { "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write"), ids_item("missing-root", "read")], "hasMore": false, "nextWatermark": Value::Null } }
         ]
     });
     let round2 = json!({
-        "results": [{
-            "laneId": "root",
-            "page": {
-                "items": [nested_full_item("child-c", "parent-p", "write")],
-                "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T2 }],
-                "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T2 }
+        "results": [
+            {
+                "laneId": "root",
+                "page": {
+                    "items": [nested_full_item("child-c", "parent-p", "write")],
+                    "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T2 }],
+                    "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T2 }
+                }
+            },
+            {
+                "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
+                "page": {
+                    "items": [nested_full_item("child-c", "parent-p", "write"), nested_full_item("child-live", "parent-p", "write"), full_item("missing-root", "read", None)],
+                    "tombstones": [], "hasMore": false, "nextWatermark": { "id": "missing-root", "updatedAt": T2 }
+                }
             }
-        }]
+        ]
     });
     let mut http = ScriptedHttp::new(vec![json_resp(200, &round1), json_resp(200, &round2)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T2);
 
-    assert_eq!(http.seen.len(), 2, "live idsPage child must avoid fallback");
+    assert_eq!(http.seen.len(), 2);
     assert!(get_container(&mut db, "parent-p").unwrap().is_none());
+    assert!(
+        get_container_tombstone(&mut db, "child-live")
+            .unwrap()
+            .is_none()
+    );
     let child = get_container(&mut db, "child-c").unwrap().unwrap();
     assert!(child.root_lane_member && child.effective_access_level == "write");
     assert_ctr_lvl(&mut db, "grand-d", "write");
     assert_ctr_lvl(&mut db, "child-live", "write");
+    assert_ctr_lvl(&mut db, "missing-root", "read");
 }
 
 #[test]

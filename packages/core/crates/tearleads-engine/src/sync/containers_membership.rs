@@ -165,6 +165,10 @@ pub const fn transition_root_membership_sweep(
 #[derive(Debug, Clone, Default)]
 pub struct RootMembershipSweep {
     observed_access_by_id: BTreeMap<String, String>,
+    /// Live root IDs observed across `idsOnly`, fallback, and paired delta
+    /// pages; intentionally retained across `start_fallback()` so later delta
+    /// pages never quarantine a directly granted child observed before fallback.
+    preserved_live_ids: BTreeSet<String>,
     phase: RootMembershipSweepPhase,
     pages_fetched: usize,
 }
@@ -195,9 +199,17 @@ impl RootMembershipSweep {
         matches!(self.phase, RootMembershipSweepPhase::Completed)
     }
 
-    /// Iterates container IDs currently observed as live roots in this sweep.
-    pub fn observed_root_ids(&self) -> impl Iterator<Item = &str> {
-        self.observed_access_by_id.keys().map(String::as_str)
+    /// Iterates live root IDs observed so far (surviving `start_fallback()`).
+    pub fn preserved_live_root_ids(&self) -> impl Iterator<Item = &str> {
+        self.preserved_live_ids.iter().map(String::as_str)
+    }
+
+    fn record_live_root(&mut self, id: &str, raw_level: &str) {
+        let level = normalize_effective_access_level(raw_level);
+        let _ = self
+            .observed_access_by_id
+            .insert(id.to_owned(), level.to_owned());
+        let _ = self.preserved_live_ids.insert(id.to_owned());
     }
 
     /// Records one `idsOnly` page and inspects SQLite to decide whether a full
@@ -217,10 +229,7 @@ impl RootMembershipSweep {
     ) -> Result<bool, SyncError> {
         validate_root_ids_page_items(items)?;
         for item in items {
-            let level = normalize_effective_access_level(&item.effective_access_level);
-            let _ = self
-                .observed_access_by_id
-                .insert(item.id.clone(), level.to_owned());
+            self.record_live_root(&item.id, &item.effective_access_level);
             if matches!(self.phase, RootMembershipSweepPhase::Collecting)
                 && needs_full_root_fallback_for_ids_item(
                     storage,
@@ -241,10 +250,7 @@ impl RootMembershipSweep {
     /// Records compact root items extracted from a full unwatermarked root page.
     pub fn record_full_page_items(&mut self, items: &[ContainerParentIdItemWire]) {
         for item in items {
-            let level = normalize_effective_access_level(&item.effective_access_level);
-            let _ = self
-                .observed_access_by_id
-                .insert(item.id.clone(), level.to_owned());
+            self.record_live_root(&item.id, &item.effective_access_level);
         }
     }
 
@@ -260,6 +266,7 @@ impl RootMembershipSweep {
     pub fn remove_observed_roots(&mut self, container_ids: &[String]) {
         for cid in container_ids {
             let _ = self.observed_access_by_id.remove(cid);
+            let _ = self.preserved_live_ids.remove(cid);
         }
     }
 

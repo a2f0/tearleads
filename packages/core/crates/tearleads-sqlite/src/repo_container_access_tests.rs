@@ -395,10 +395,28 @@ fn quarantine_preserves_live_preserved_ids_while_fencing_unpreserved_descendants
         false,
     );
 
+    seed_doc(
+        &mut db,
+        "documents",
+        "loc-shared",
+        Some("srv-shared"),
+        "write",
+    );
+    replace_document_container_links(&mut db, "srv-shared", &["sticky-root", "live-promoted"], T0)
+        .unwrap();
+
     let preserved = BTreeSet::from(["live-promoted".to_owned()]);
-    let mut removed =
-        quarantine_containers_discovery_preserving(&mut db, &[("p", T1)], &preserved).unwrap();
+    let q = quarantine_containers_discovery_preserving(&mut db, &[("p", T1)], &preserved).unwrap();
+    let mut removed = q.quarantined_ids;
     removed.sort();
+    assert_eq!(q.updated_document_count, 1);
+    assert_eq!(
+        get_document(&mut db, "documents", "loc-shared")
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "read"
+    );
     assert_eq!(
         removed,
         vec![
@@ -424,7 +442,8 @@ fn quarantine_preserves_live_preserved_ids_while_fencing_unpreserved_descendants
     // An explicit tombstone overrides `preserved_ids` so explicit revocations still fence.
     let mut removed_explicit =
         quarantine_containers_discovery_preserving(&mut db, &[("live-promoted", T2)], &preserved)
-            .unwrap();
+            .unwrap()
+            .quarantined_ids;
     removed_explicit.sort();
     assert_eq!(
         removed_explicit,

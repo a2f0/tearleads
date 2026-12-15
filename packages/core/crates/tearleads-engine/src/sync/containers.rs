@@ -456,8 +456,13 @@ where
                 }
                 lane_id.clone()
             }
-            ContainerParentLaneResult::Failure { lane_id, .. }
-            | ContainerParentLaneResult::Page { lane_id, .. } => lane_id.clone(),
+            ContainerParentLaneResult::Page { lane_id, items, .. } => {
+                if lane_id == ROOT_MEMBERSHIP_FULL_LANE_ID {
+                    batch_live_root_ids.extend(items.iter().map(|i| i.id.clone()));
+                }
+                lane_id.clone()
+            }
+            ContainerParentLaneResult::Failure { lane_id, .. } => lane_id.clone(),
         };
         let _ = by_lane.insert(key, res);
     }

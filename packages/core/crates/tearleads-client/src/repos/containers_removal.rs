@@ -27,48 +27,62 @@ use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
     save_container_sync_watermark,
 };
-use super::{RepoError, exec_sql, in_placeholders, opt_text, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+
+/// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscoveryQuarantineOutcome {
+    /// All quarantined container IDs (explicit removal roots + fenced descendants).
+    pub quarantined_ids: Vec<String>,
+    /// Number of ordinary linked `documents` rows whose `effective_access_level`
+    /// was recomputed after unlinking the quarantined containers.
+    pub updated_document_count: usize,
+}
 
 fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
     root_id: &str,
     effective_preserved: &[&str],
 ) -> Result<Vec<(String, Option<String>)>, RepoError> {
-    let mut bindings = Vec::with_capacity(1 + effective_preserved.len());
-    bindings.push(SqlValue::Text(root_id.to_owned()));
-    let sql = if effective_preserved.is_empty() {
+    let res = exec_sql(
+        tx,
         r#"WITH RECURSIVE subtree(id, fenced_by) AS (
              SELECT ?1, NULL
              UNION
              SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
            )
-           SELECT id, fenced_by FROM subtree"#
-            .to_owned()
-    } else {
-        let placeholders = in_placeholders(2, effective_preserved.len());
-        for id in effective_preserved {
-            bindings.push(SqlValue::Text((*id).to_owned()));
-        }
-        format!(
-            r#"WITH RECURSIVE subtree(id, fenced_by) AS (
-                 SELECT ?1, NULL
-                 UNION
-                 SELECT c.id, s.id FROM "containers" c
-                 JOIN subtree s ON c.parent_id = s.id
-                 WHERE c.id NOT IN ({placeholders})
-               )
-               SELECT id, fenced_by FROM subtree"#
-        )
-    };
-    let res = exec_sql(tx, &sql, bindings)?;
-    let mut out = Vec::with_capacity(res.rows.len());
+           SELECT id, fenced_by FROM subtree"#,
+        vec![SqlValue::Text(root_id.to_owned())],
+    )?;
+    let mut rows = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        out.push((
+        rows.push((
             req_text(row, "containers", "id")?,
             opt_text(row, "containers", "fenced_by")?,
         ));
     }
-    Ok(out)
+    if effective_preserved.is_empty() {
+        return Ok(rows);
+    }
+    // Prune preserved containers and their subtrees in Rust so large root sets
+    // never exceed SQLite's bind-variable limit (`SQLITE_MAX_VARIABLE_NUMBER`).
+    let mut kept: Vec<(String, Option<String>)> = Vec::with_capacity(rows.len());
+    let mut frontier: Vec<String> = vec![root_id.to_owned()];
+    kept.push((root_id.to_owned(), None));
+    let mut cursor = 0;
+    while let Some(parent_id) = frontier.get(cursor).cloned() {
+        cursor += 1;
+        for (cid, fenced_by) in &rows {
+            if fenced_by.as_deref() == Some(parent_id.as_str())
+                && effective_preserved.binary_search(&cid.as_str()).is_err()
+                && !kept.iter().any(|(existing, _)| existing == cid)
+            {
+                kept.push((cid.clone(), Some(parent_id.clone())));
+                frontier.push(cid.clone());
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// Quarantines containers named by an unsigned discovery hint (parent-lane
@@ -93,12 +107,14 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
     removals: &[(&str, &str)],
 ) -> Result<Vec<String>, RepoError> {
     quarantine_containers_discovery_preserving(storage, removals, &BTreeSet::new())
+        .map(|out| out.quarantined_ids)
 }
 
 /// Variant of [`quarantine_containers_discovery`] that stops descendant
 /// cascades at any container ID present in `preserved_ids` (such as live
 /// containers returned alongside an ancestor's tombstone on the same discovery
-/// page) unless that container is also explicitly named in `removals`.
+/// page or paired sweep) unless that container is also explicitly named in
+/// `removals`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
@@ -106,12 +122,13 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
     preserved_ids: &BTreeSet<String>,
-) -> Result<Vec<String>, RepoError> {
+) -> Result<DiscoveryQuarantineOutcome, RepoError> {
     if removals.is_empty() {
-        return Ok(Vec::new());
+        return Ok(DiscoveryQuarantineOutcome::default());
     }
     let explicit_roots: BTreeSet<String> =
         tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
+    // `preserved_ids` is a `BTreeSet<String>`, so iterating produces sorted `&str` slices.
     let effective_preserved: Vec<&str> = preserved_ids
         .iter()
         .map(String::as_str)
@@ -168,8 +185,12 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             &id_rows,
         )?;
         let affected_doc_refs: Vec<&str> = affected_doc_ids.iter().map(String::as_str).collect();
-        let _ = recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
-        Ok(quarantined)
+        let updated_document_count =
+            recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
+        Ok(DiscoveryQuarantineOutcome {
+            quarantined_ids: quarantined,
+            updated_document_count,
+        })
     })
 }
 

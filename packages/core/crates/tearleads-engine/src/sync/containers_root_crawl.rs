@@ -289,9 +289,8 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
         sweep.merge_delta_root_items(&delta_round_items);
         for next in &mut next_entries {
             if next.lane_id == "root" {
-                next.preserved_root_ids = tearleads_core::canonical::collect_btree_set(
-                    sweep.observed_root_ids().map(str::to_owned),
-                );
+                next.preserved_root_ids
+                    .extend(sweep.preserved_live_root_ids().map(str::to_owned));
             }
         }
     }
