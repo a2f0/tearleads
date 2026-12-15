@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Engine runtime lifecycle, schema migration, blob-key installation, and
 // local SQLite diagnostics.
 service EngineSystemService {
@@ -33,7 +35,7 @@ message InstallBlobKeyRequest {
   // Raw 32-byte AES-256-GCM blob encryption key.
   bytes blob_key = 1;
   // Non-empty storage namespace bound into per-blob AAD.
-  string blob_namespace = 2;
+  string blob_namespace = 2 [(tearleads.core.v1.require_well_formed) = true];
   // One-way latch permitting local seed helpers when true at initialization.
   bool allow_local_seeding = 3;
 }

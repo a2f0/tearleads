@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Encrypted local blob I/O and grouped attachment blob inspection queries.
 service EngineBlobService {
   rpc WriteBlob(WriteBlobRequest) returns (WriteBlobResponse);
@@ -20,7 +22,7 @@ message BlobEncryptionOverride {
 }
 
 message WriteBlobRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
   bytes data = 2;
   optional BlobEncryptionOverride encryption = 3;
 }
@@ -31,7 +33,7 @@ message WriteBlobResponse {
 }
 
 message ReadBlobRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional BlobEncryptionOverride encryption = 2;
 }
 
@@ -41,7 +43,7 @@ message ReadBlobResponse {
 }
 
 message DeleteBlobRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional BlobEncryptionOverride encryption = 2;
 }
 

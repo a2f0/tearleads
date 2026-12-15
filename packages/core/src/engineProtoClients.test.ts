@@ -5,6 +5,7 @@ import {
   RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
+import { createEngineBlobServiceClient } from "./generated/tearleads/engine/v1/blobs_client";
 import {
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
@@ -16,24 +17,21 @@ import {
   WriteBlobRequestSchema,
   WriteBlobResponseSchema,
 } from "./generated/tearleads/engine/v1/blobs_pb";
+import { createEngineSliceServiceClient } from "./generated/tearleads/engine/v1/slices_client";
 import { ListSliceRevisionsResponseSchema } from "./generated/tearleads/engine/v1/slices_pb";
+import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
 import {
   GetVersionResponseSchema,
   InstallBlobKeyRequestSchema,
   InstallBlobKeyResponseSchema,
 } from "./generated/tearleads/engine/v1/system_pb";
+import { createEngineThumbnailServiceClient } from "./generated/tearleads/engine/v1/thumbnails_client";
 import {
   BlobThumbnailStatus,
   RecordBlobThumbnailRequestSchema,
   RecordBlobThumbnailResponseSchema,
 } from "./generated/tearleads/engine/v1/thumbnails_pb";
-import {
-  createEngineBlobServiceClient,
-  createEngineSliceServiceClient,
-  createEngineSystemServiceClient,
-  createEngineThumbnailServiceClient,
-  TearleadsCoreError,
-} from "./index";
+import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 
 function encodeOkResponse(payload: Uint8Array): Uint8Array {
@@ -231,6 +229,26 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     ]);
 
     expect(() => system.clearSession({})).toThrow(TearleadsCoreError);
+    expect(calls).toHaveLength(8);
+
+    // Lone UTF-16 surrogates are rejected client-side before Protobuf encoding.
+    const loneSurrogate = "bad-\uD800-key";
+    expect(() =>
+      system.installBlobKey({
+        allowLocalSeeding: false,
+        blobKey: key,
+        blobNamespace: loneSurrogate,
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      blobs.writeBlob({
+        data: new Uint8Array([1]),
+        storageKey: loneSurrogate,
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      thumbnails.getBlobThumbnail({ storageKey: loneSurrogate }),
+    ).toThrow(TearleadsCoreError);
     expect(calls).toHaveLength(8);
   });
 });

@@ -6,7 +6,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { DeleteBlobResponse, ListBlobInfoResponse, ReadBlobResponse, WriteBlobResponse } from "./blobs_pb";
 import { DeleteBlobRequestSchema, DeleteBlobResponseSchema, ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, ReadBlobRequestSchema, ReadBlobResponseSchema, WriteBlobRequestSchema, WriteBlobResponseSchema } from "./blobs_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
  * Encrypted local blob I/O and grouped attachment blob inspection queries.
@@ -23,12 +23,15 @@ export interface EngineBlobServiceClient {
 export function createEngineBlobServiceClient(transport: CoreWasmTransport): EngineBlobServiceClient {
   return {
     writeBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/WriteBlob", WriteBlobRequestSchema, WriteBlobResponseSchema, request);
     },
     readBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/ReadBlob", ReadBlobRequestSchema, ReadBlobResponseSchema, request);
     },
     deleteBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/DeleteBlob", DeleteBlobRequestSchema, DeleteBlobResponseSchema, request);
     },
     listBlobInfo(request) {

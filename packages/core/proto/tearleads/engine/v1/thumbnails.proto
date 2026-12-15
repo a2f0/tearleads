@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Device-local attachment thumbnail outcome cache and candidate queries.
 service EngineThumbnailService {
   rpc GetBlobThumbnail(GetBlobThumbnailRequest) returns (GetBlobThumbnailResponse);
@@ -24,7 +26,7 @@ message BlobThumbnailEntry {
 }
 
 message GetBlobThumbnailRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message GetBlobThumbnailResponse {
@@ -32,9 +34,9 @@ message GetBlobThumbnailResponse {
 }
 
 message RecordBlobThumbnailRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
   BlobThumbnailStatus status = 2;
-  optional string mime_type = 3;
+  optional string mime_type = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RecordBlobThumbnailResponse {
@@ -44,7 +46,7 @@ message RecordBlobThumbnailResponse {
 }
 
 message DeleteBlobThumbnailRequest {
-  string storage_key = 1;
+  string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message DeleteBlobThumbnailResponse {
@@ -58,7 +60,7 @@ message BlobThumbnailCandidate {
 }
 
 message ListBlobsNeedingThumbnailsRequest {
-  optional string after = 1;
+  optional string after = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional uint32 limit = 2;
 }
 

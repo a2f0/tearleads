@@ -6,7 +6,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { DeleteBlobThumbnailResponse, GetBlobThumbnailResponse, ListBlobsNeedingThumbnailsResponse, RecordBlobThumbnailResponse } from "./thumbnails_pb";
 import { DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema } from "./thumbnails_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
  * Device-local attachment thumbnail outcome cache and candidate queries.
@@ -23,15 +23,20 @@ export interface EngineThumbnailServiceClient {
 export function createEngineThumbnailServiceClient(transport: CoreWasmTransport): EngineThumbnailServiceClient {
   return {
     getBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/GetBlobThumbnail", GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, request);
     },
     recordBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("mime type", request?.mimeType);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail", RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema, request);
     },
     deleteBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail", DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, request);
     },
     listBlobsNeedingThumbnails(request) {
+      assertWellFormedString("after", request?.after);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/ListBlobsNeedingThumbnails", ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, request);
     },
   };

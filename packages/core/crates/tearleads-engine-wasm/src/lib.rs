@@ -70,6 +70,7 @@ mod commands_slices;
 mod commands_sync;
 mod commands_sync_creds;
 mod commands_thumbnails;
+mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod proto_blobs;
@@ -139,6 +140,8 @@ mod tests_mutations_container;
 mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_projection;
+#[cfg(test)]
+mod tests_proto_blobs;
 #[cfg(test)]
 mod tests_proto_dispatch;
 #[cfg(test)]

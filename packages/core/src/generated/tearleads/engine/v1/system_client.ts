@@ -6,7 +6,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ClearSessionResponse, GetDatabaseCharacteristicsResponse, GetVersionResponse, InstallBlobKeyResponse, MigrateSchemaResponse } from "./system_pb";
 import { ClearSessionRequestSchema, ClearSessionResponseSchema, GetDatabaseCharacteristicsRequestSchema, GetDatabaseCharacteristicsResponseSchema, GetVersionRequestSchema, GetVersionResponseSchema, InstallBlobKeyRequestSchema, InstallBlobKeyResponseSchema, MigrateSchemaRequestSchema, MigrateSchemaResponseSchema } from "./system_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
  * Engine runtime lifecycle, schema migration, blob-key installation, and
@@ -31,6 +31,7 @@ export function createEngineSystemServiceClient(transport: CoreWasmTransport): E
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSystemService/MigrateSchema", MigrateSchemaRequestSchema, MigrateSchemaResponseSchema, request);
     },
     installBlobKey(request) {
+      assertWellFormedString("blob namespace", request?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSystemService/InstallBlobKey", InstallBlobKeyRequestSchema, InstallBlobKeyResponseSchema, request);
     },
     clearSession(request) {
