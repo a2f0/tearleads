@@ -58,20 +58,14 @@ where
         }
     }
     let rev = random_uuid_v4(rng)?;
-    let root_outcome =
-        crawl_root_parent_lane_with_membership(storage, client, &paused_org_ids, &rev, now_iso)?;
-    if let Some(failure) = root_outcome.lane_failure {
-        return Err(CliError::Runtime(format!(
-            "failed to discover root containers (HTTP {}): {}",
-            failure.status, failure.error
-        )));
-    }
+    let root_res =
+        crawl_root_parent_lane_with_membership(storage, client, &paused_org_ids, &rev, now_iso);
 
     // The root parent lane returns root containers across every organization.
-    // Remove newly inserted roots belonging to non-target or paused orgs so
-    // `--org <id>` and paused-org skipping never leak them into the store or
-    // exported archive, and reset the root watermark so a future unfiltered
-    // sync can discover them cleanly.
+    // Always remove newly inserted roots belonging to non-target or paused orgs
+    // and reset the root watermark BEFORE propagating any sweep/fallback error
+    // so `--org <id>` and paused-org skipping never leak them into the store or
+    // exported archive, and a future unfiltered sync discovers them cleanly.
     let out_of_scope_roots: Vec<String> = list_all_containers(storage)?
         .into_iter()
         .filter(|c| {
@@ -83,6 +77,14 @@ where
         let refs: Vec<&str> = out_of_scope_roots.iter().map(String::as_str).collect();
         delete_containers_cascade(storage, &refs)?;
         let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(None))?;
+    }
+
+    let root_outcome = root_res?;
+    if let Some(failure) = root_outcome.lane_failure {
+        return Err(CliError::Runtime(format!(
+            "failed to discover root containers (HTTP {}): {}",
+            failure.status, failure.error
+        )));
     }
 
     let mut queue = VecDeque::new();

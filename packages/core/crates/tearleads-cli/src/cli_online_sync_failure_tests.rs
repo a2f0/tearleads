@@ -173,3 +173,139 @@ fn online_ls_persistent_store_prunes_out_of_scope_roots_and_resets_watermark()
     assert!(off_full_io.stdout_str().contains("Team Space  (ctr-team)"));
     Ok(())
 }
+
+fn out_of_scope_delta_with_missing_fallback_payload(t1: &str) -> serde_json::Value {
+    use serde_json::json;
+    use tearleads_engine::sync::containers::ROOT_MEMBERSHIP_LANE_ID;
+    json!({
+        "results": [
+            {
+                "laneId": "root",
+                "page": {
+                    "items": [{
+                        "id": "ctr-org-b", "organizationId": "org-b", "parentId": null,
+                        "systemSlot": null, "metadataDocumentId": "meta-b",
+                        "effectiveAccessLevel": "write", "restorationId": null,
+                        "hasChildContainers": false, "createdAt": t1, "updatedAt": t1
+                    }],
+                    "tombstones": [], "hasMore": false,
+                    "nextWatermark": { "id": "ctr-org-b", "updatedAt": t1 }
+                }
+            },
+            {
+                "laneId": ROOT_MEMBERSHIP_LANE_ID,
+                "idsPage": {
+                    "items": [
+                        { "id": "ctr-org-a", "organizationId": "org-a", "parentId": null, "effectiveAccessLevel": "write", "systemSlot": null },
+                        { "id": "ctr-missing-a", "organizationId": "org-a", "parentId": null, "effectiveAccessLevel": "read", "systemSlot": null }
+                    ],
+                    "hasMore": false, "nextWatermark": null
+                }
+            }
+        ]
+    })
+}
+
+#[test]
+fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
+-> Result<(), CliError> {
+    use std::collections::{BTreeSet, VecDeque};
+
+    use serde_json::json;
+    use tearleads_client::ports::{HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError};
+    use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+    use tearleads_client::repos::watermarks::{
+        ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
+        save_container_sync_watermark,
+    };
+    use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+    use tearleads_host::account_store::NativeAccountStore;
+
+    struct ScriptedHttp(VecDeque<HttpResponse>);
+    impl HttpPort for ScriptedHttp {
+        fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
+            self.0
+                .pop_front()
+                .ok_or_else(|| PortError::Io("unexpected HTTP request".to_owned()))
+        }
+    }
+
+    let mut store = NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        "a".repeat(64),
+        1_765_000_000_000,
+    )?;
+    let db = store.db_mut();
+    let t0 = "2026-04-01T00:00:00.000Z";
+    let t1 = "2026-04-01T00:01:00.000Z";
+    upsert_container(
+        db,
+        &ContainerRecord {
+            id: "ctr-org-a".to_owned(),
+            organization_id: "org-a".to_owned(),
+            parent_id: None,
+            metadata_document_id: Some("meta-a".to_owned()),
+            system_slot: None,
+            display_name: Some("Org A".to_owned()),
+            icon: None,
+            effective_access_level: "write".to_owned(),
+            root_lane_member: true,
+            server_created_at: Some(t0.to_owned()),
+            server_updated_at: Some(t0.to_owned()),
+            local_created_at: t0.to_owned(),
+            local_updated_at: t0.to_owned(),
+        },
+    )?;
+    let _ = save_container_sync_watermark(
+        db,
+        &ContainerSyncLane::Parent(None),
+        &ContainerSyncWatermark {
+            watermark_updated_at: t0.to_owned(),
+            watermark_id: "ctr-org-a".to_owned(),
+            updated_at: t0.to_owned(),
+        },
+        Some(t0),
+    )?;
+
+    let json_http = |status: u16, body: &serde_json::Value| HttpResponse {
+        status,
+        headers: vec![HttpHeader {
+            name: "content-type".to_owned(),
+            value: "application/json".to_owned(),
+        }],
+        body: serde_json::to_vec(body).unwrap_or_default(),
+    };
+    let mut http = ScriptedHttp(VecDeque::from([
+        json_http(200, &out_of_scope_delta_with_missing_fallback_payload(t1)),
+        json_http(500, &json!({ "error": "fallback_outage" })),
+    ]));
+    let clock = NativeClock;
+    let mut rng = NativeRng;
+    let mut client = SyncHttpClient::new("https://api.example.test", &mut http, &clock)?;
+    client.set_session(SessionContext {
+        user_id: "user-1".to_owned(),
+        token: "tok".to_owned(),
+        issued_at_ms: 1_765_000_000_000,
+        login_ws_ticket: None,
+    })?;
+    let target_orgs = BTreeSet::from(["org-a".to_owned()]);
+    let res = crate::online_sync_containers::crawl_target_container_tree(
+        db,
+        &mut client,
+        &mut rng,
+        &target_orgs,
+        &[],
+        t1,
+    );
+    assert!(res.is_err(), "expected fallback 500 error to propagate");
+    assert!(
+        get_container(db, "ctr-org-b")?.is_none(),
+        "out-of-scope org-b root must be pruned even when fallback fails"
+    );
+    assert!(get_container(db, "ctr-org-a")?.is_some());
+    assert!(
+        get_container_sync_watermark(db, &ContainerSyncLane::Parent(None))?.is_none(),
+        "root watermark must be reset when out-of-scope roots were pruned"
+    );
+    Ok(())
+}

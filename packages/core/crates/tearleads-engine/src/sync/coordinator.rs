@@ -208,11 +208,6 @@ impl SyncEngine {
         &self.attempted_fenced_root_fallbacks
     }
 
-    /// Clears cached un-clearable fenced fallback attempts (e.g., on realtime invalidation).
-    pub fn clear_attempted_fenced_root_fallbacks(&mut self) {
-        self.attempted_fenced_root_fallbacks.clear();
-    }
-
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(

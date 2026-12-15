@@ -252,10 +252,11 @@ impl WasmSyncRuntime {
         // slice invalidations so a later fallback failure or offline transition
         // can never orphan child crawls, metadata syncs, or UI updates.
         let mut flushed_invalidation = false;
+        let mut root_membership = round.root_membership;
         if round.root_just_drained
             && round.completed_root.is_empty()
-            && let Some(rm) = round.root_membership.as_ref()
-            && let RootDeltaLaneState::Drained(root_lane) = &rm.delta_state
+            && let Some(rm) = root_membership.as_mut()
+            && let RootDeltaLaneState::Drained(root_lane) = &mut rm.delta_state
         {
             flushed_invalidation = self.flush_committed_parent_lane_outcome(
                 host,
@@ -263,6 +264,16 @@ impl WasmSyncRuntime {
                 &batch_crawled_parents,
                 effects,
             );
+            // Clear follow-up lists already dispatched against this round's
+            // `batch_crawled_parents` so `complete_parent_lane` in a later
+            // round does not re-queue children crawled alongside `"root"`.
+            root_lane.entry.outcome.child_crawl_container_ids.clear();
+            root_lane.entry.outcome.metadata_sync_container_ids.clear();
+            root_lane
+                .entry
+                .outcome
+                .roster_profile_admin_promoted_ids
+                .clear();
         }
         // Complete child parent-lanes BEFORE the root lane so `RootListingRefreshState`
         // records completed child roots before evaluating `discovered_root_ids` and
@@ -286,7 +297,7 @@ impl WasmSyncRuntime {
                 host,
                 now_ms,
                 round.next_lanes,
-                round.root_membership,
+                root_membership,
                 effects,
             );
         }

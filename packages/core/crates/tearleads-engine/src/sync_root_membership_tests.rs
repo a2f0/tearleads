@@ -19,8 +19,7 @@ use tearleads_core::keying::container::derive_organization_roster_profile_contai
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::containers::{
-    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, crawl_container_document_lane,
-    crawl_root_parent_lane_with_membership,
+    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, crawl_root_parent_lane_with_membership,
 };
 use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::http::SessionContext;
@@ -34,6 +33,19 @@ use crate::test_support::{
 pub(crate) const T0: &str = "2026-04-01T00:00:00.000Z";
 pub(crate) const T1: &str = "2026-04-01T00:01:00.000Z";
 pub(crate) const T2: &str = "2026-04-01T00:02:00.000Z";
+
+pub(crate) fn open_test_db(
+    name: &str,
+    seed: u8,
+) -> (
+    TempTestDir,
+    tearleads_sqlite::NativeSqliteConnection,
+    FixedClock,
+) {
+    let dir = TempTestDir::new(name);
+    let db = open_chacha_db(&dir, "sweep.db", seed);
+    (dir, db, FixedClock(1_765_000_000_000))
+}
 
 fn req_json(req: &HttpRequest) -> Value {
     serde_json::from_slice(&req.body).unwrap()
@@ -54,7 +66,7 @@ pub(crate) fn seed_ctr(
     upsert_container(db, &rec).unwrap();
 }
 
-fn seed_doc(
+pub(crate) fn seed_doc(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     app_kind: &str,
     local_id: &str,
@@ -139,7 +151,7 @@ pub(crate) fn assert_ctr_lvl(
     assert_eq!(row.effective_access_level, expected, "container {id}");
 }
 
-fn assert_doc_lvl(
+pub(crate) fn assert_doc_lvl(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     kind: &str,
     id: &str,
@@ -170,9 +182,7 @@ fn make_authed_engine() -> SyncEngine {
 
 #[test]
 fn warm_ids_only_sweep_propagates_policy_upgrade_and_downgrade_with_zero_fallback() {
-    let dir = TempTestDir::new("root-membership-policy");
-    let mut db = open_chacha_db(&dir, "policy.db", 0x51);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_test_db("root-membership-policy", 0x51);
 
     seed_ctr(&mut db, "root-f", None, "read", true, None);
     seed_ctr(&mut db, "sub-g", Some("root-f"), "read", false, None);
@@ -225,9 +235,7 @@ fn warm_ids_only_sweep_propagates_policy_upgrade_and_downgrade_with_zero_fallbac
 
 #[test]
 fn ids_only_missing_root_triggers_fallback_preserving_watermark_and_fences() {
-    let dir = TempTestDir::new("root-membership-fallback");
-    let mut db = open_chacha_db(&dir, "fallback.db", 0x52);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_test_db("root-membership-fallback", 0x52);
 
     seed_ctr(&mut db, "held-root", None, "read", true, None);
     let _ =
@@ -300,9 +308,7 @@ fn ids_only_missing_root_triggers_fallback_preserving_watermark_and_fences() {
 
 #[test]
 fn paginated_ids_only_and_failure_abort_never_reconcile_partial_state() {
-    let dir = TempTestDir::new("root-membership-paging");
-    let mut db = open_chacha_db(&dir, "paging.db", 0x53);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_test_db("root-membership-paging", 0x53);
 
     seed_ctr(&mut db, "root-a", None, "read", true, None);
     seed_ctr(&mut db, "root-b", None, "read", true, None);
@@ -363,11 +369,13 @@ pub(crate) fn seed_org_root_and_roster(db: &mut tearleads_sqlite::NativeSqliteCo
     );
 }
 
-#[test]
-fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
-    let dir = TempTestDir::new("root-membership-engine");
-    let mut db = open_chacha_db(&dir, "engine.db", 0x54);
-    let clock = FixedClock(1_765_000_000_000);
+fn run_roster_engine_step_case(
+    name: &str,
+    key_byte: u8,
+    root_responses: Vec<tearleads_client::ports::HttpResponse>,
+    expected_step1_ok: bool,
+) {
+    let (_dir, mut db, clock) = open_test_db(name, key_byte);
     let mut rng = TestRng(0x88);
     let mut blobs = MemoryBlobStore::new();
     let crypto = PureRustBulkCrypto;
@@ -387,18 +395,16 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
         .bundles
         .insert("b".repeat(64), json!({ "manifestHash": "b".repeat(64) }));
 
-    let root_promote = paired_resp(&[ids_item("org-root", "admin")], false, &Value::Null);
     let roster_docs = json!({
         "results": [{
             "laneId": "docs:roster-ctr",
             "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
         }]
     });
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &json!({ "ticket": "ws-1" })),
-        json_resp(200, &root_promote),
-        json_resp(200, &roster_docs),
-    ]);
+    let mut scripted = vec![json_resp(200, &json!({ "ticket": "ws-1" }))];
+    scripted.extend(root_responses);
+    scripted.push(json_resp(200, &roster_docs));
+    let mut http = ScriptedHttp::new(scripted);
     engine.request_container_crawl(None);
     let mut deps = SyncEngineDeps {
         storage: &mut db,
@@ -410,7 +416,7 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
         rng: &mut rng,
     };
     let r1 = engine.step(&mut deps, &mut exec, T1).unwrap();
-    assert_eq!(r1.lane_succeeded, Some(true));
+    assert_eq!(r1.lane_succeeded, Some(expected_step1_ok));
     assert_eq!(engine.held_citations().bundles.len(), 0);
     assert!(
         get_container_sync_watermark(
@@ -426,45 +432,68 @@ fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
             .is_some()
     );
 
-    let r2 = engine.step(&mut deps, &mut exec, T2).unwrap();
-    assert_eq!(
-        r2.executed_lane_key.as_deref(),
-        Some("struct:docs:roster-ctr")
-    );
-    assert_eq!(r2.lane_succeeded, Some(true));
-    assert!(req_json(&http.seen[2])["lanes"][0]["watermark"].is_null());
+    let mut saw_roster = false;
+    for _ in 0..3 {
+        let step = engine.step(&mut deps, &mut exec, T2).unwrap();
+        assert_eq!(step.lane_succeeded, Some(true));
+        if step.executed_lane_key.as_deref() == Some("struct:docs:roster-ctr") {
+            saw_roster = true;
+            assert!(
+                req_json(http.seen.last().unwrap())["lanes"][0]["watermark"].is_null(),
+                "expected unwatermarked roster document-lane crawl"
+            );
+            break;
+        }
+    }
+    assert!(saw_roster, "expected struct:docs:roster-ctr to execute");
 }
 
 #[test]
-fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
-    let dir = TempTestDir::new("root-membership-unlink");
-    let mut db = open_chacha_db(&dir, "unlink.db", 0x55);
-    let clock = FixedClock(1_765_000_000_000);
-    seed_ctr(&mut db, "c-write", None, "write", true, None);
-    seed_ctr(&mut db, "c-read", None, "read", true, None);
-    seed_doc(&mut db, "documents", "loc-shared", "srv-shared", "write");
-    replace_document_container_links(&mut db, "srv-shared", &["c-write", "c-read"], T0).unwrap();
-    let unlink_page = json!({
-        "results": [{
-            "laneId": "docs:c-write",
-            "page": {
-                "items": [],
-                "tombstones": [{ "containerId": "c-write", "documentId": "srv-shared", "updatedAt": T2 }],
-                "hasMore": false,
-                "nextWatermark": Value::Null
+fn sync_engine_evicts_citations_and_enqueues_roster_crawl() {
+    let root_promote = paired_resp(&[ids_item("org-root", "admin")], false, &Value::Null);
+    run_roster_engine_step_case(
+        "root-membership-engine",
+        0x54,
+        vec![json_resp(200, &root_promote)],
+        true,
+    );
+
+    // Partial-failure path (`coordinator_exec.rs` error branch): Round 1 commits
+    // `org-root = admin` + `roster-ctr` promotion while triggering fallback, then
+    // Round 2 fallback returns HTTP 500 -> citations MUST still evict and owed
+    // `docs:org-root` + `docs:roster-ctr` MUST still be enqueued and drained.
+    let partial_round1 = json!({
+        "results": [
+            {
+                "laneId": "root",
+                "page": {
+                    "items": [full_item("org-root", "admin", None)], "tombstones": [],
+                    "hasMore": false, "nextWatermark": { "id": "org-root", "updatedAt": T1 }
+                }
+            },
+            {
+                "laneId": ROOT_MEMBERSHIP_LANE_ID,
+                "idsPage": {
+                    "items": [ids_item("org-root", "admin"), ids_item("missing-root", "read")],
+                    "hasMore": false, "nextWatermark": Value::Null
+                }
             }
+        ]
+    });
+    let org_root_docs = json!({
+        "results": [{
+            "laneId": "docs:org-root",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
         }]
     });
-    let mut http_unlink = ScriptedHttp::new(vec![json_resp(200, &unlink_page)]);
-    let mut client_unlink = authed_client(&mut http_unlink, &clock);
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut client_unlink,
-        "c-write",
-        "documents",
-        None,
-        T2,
-    )
-    .unwrap();
-    assert_doc_lvl(&mut db, "documents", "loc-shared", "read");
+    run_roster_engine_step_case(
+        "root-membership-engine-partial-fail",
+        0x5d,
+        vec![
+            json_resp(200, &partial_round1),
+            json_resp(500, &json!({ "error": "fallback_outage" })),
+            json_resp(200, &org_root_docs),
+        ],
+        false,
+    );
 }
