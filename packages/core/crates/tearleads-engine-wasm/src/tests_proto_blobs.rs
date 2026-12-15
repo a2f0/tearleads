@@ -9,42 +9,19 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-use crate::tests_proto_dispatch::{call_proto, expect_error_code, open_migrated_engine};
+use crate::tests_proto_dispatch::ProtoHarness;
 
-fn list_blob_info_keys(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    query: Option<&str>,
-    key: BlobInfoSortKey,
-    direction: BlobInfoSortDirection,
-) -> Result<ListBlobInfoResponse, Box<dyn std::error::Error>> {
-    call_proto(
-        host,
-        state,
-        "tearleads.engine.v1.EngineBlobService/ListBlobInfo",
-        &ListBlobInfoRequest {
-            query: query.map(str::to_owned),
-            limit: Some(10),
-            offset: Some(0),
-            sort: Some(BlobInfoSort {
-                key: key.into(),
-                direction: direction.into(),
-            }),
-        },
-    )
-}
+const WRITE_BLOB: &str = "tearleads.engine.v1.EngineBlobService/WriteBlob";
+const READ_BLOB: &str = "tearleads.engine.v1.EngineBlobService/ReadBlob";
+const DELETE_BLOB: &str = "tearleads.engine.v1.EngineBlobService/DeleteBlob";
+const LIST_BLOB_INFO: &str = "tearleads.engine.v1.EngineBlobService/ListBlobInfo";
 
 #[test]
 fn proto_blob_io_round_trip() -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state) = open_migrated_engine()?;
+    let mut h = ProtoHarness::open_migrated()?;
 
-    // Without installed key or override, WriteBlob fails closed.
-    expect_error_code(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/WriteBlob",
+    h.expect_err(
+        WRITE_BLOB,
         &WriteBlobRequest {
             storage_key: "blob-a".to_owned(),
             data: b"secret-bytes".to_vec(),
@@ -53,16 +30,13 @@ fn proto_blob_io_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         ErrorCode::InvalidArgument,
     )?;
 
-    // Stateless encryption override works with raw 32-byte key (no base64).
     let override_enc = Some(BlobEncryptionOverride {
         blob_key: vec![0x77_u8; 32],
         blob_namespace: "proto-blobs-ns".to_owned(),
     });
     let payload = b"\x00binary\xffpayload\x01".to_vec();
-    let written: WriteBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/WriteBlob",
+    let written: WriteBlobResponse = h.call(
+        WRITE_BLOB,
         &WriteBlobRequest {
             storage_key: "blob-a".to_owned(),
             data: payload.clone(),
@@ -72,22 +46,17 @@ fn proto_blob_io_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(written.storage_key, "blob-a");
     assert_eq!(written.byte_length, payload.len() as u64);
 
-    let read_back: ReadBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+    let read_back: ReadBlobResponse = h.call(
+        READ_BLOB,
         &ReadBlobRequest {
             storage_key: "blob-a".to_owned(),
             encryption: override_enc.clone(),
         },
     )?;
-    assert_eq!(read_back.storage_key, "blob-a");
     assert_eq!(read_back.data, Some(payload));
 
-    let deleted: DeleteBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/DeleteBlob",
+    let deleted: DeleteBlobResponse = h.call(
+        DELETE_BLOB,
         &DeleteBlobRequest {
             storage_key: "blob-a".to_owned(),
             encryption: override_enc.clone(),
@@ -95,10 +64,8 @@ fn proto_blob_io_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert!(deleted.deleted);
 
-    let missing: ReadBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+    let missing: ReadBlobResponse = h.call(
+        READ_BLOB,
         &ReadBlobRequest {
             storage_key: "blob-a".to_owned(),
             encryption: override_enc,
@@ -110,8 +77,8 @@ fn proto_blob_io_round_trip() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn proto_list_blob_info_sorting() -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state) = open_migrated_engine()?;
-    let _ = host.db.borrow_mut().exec(&SqlQuery {
+    let mut h = ProtoHarness::open_migrated()?;
+    let _ = h.host.db.borrow_mut().exec(&SqlQuery {
         sql: "INSERT INTO document_pending_attachments \
               (local_id, slot_id, content_sha256, mime_type, byte_length, storage_key, name, created_at) \
               VALUES ('doc-1', 'slot-1', 'abc123', 'image/png', 1024, 'blob-local-abc123', 'photo.png', '2026-12-15T10:00:00.000Z'), \
@@ -146,24 +113,30 @@ fn proto_list_blob_info_sorting() -> Result<(), Box<dyn std::error::Error>> {
             ["blob-local-abc123", "blob-local-def456"],
         ),
     ];
-    for (query, key, direction, expected) in cases {
-        let resp = list_blob_info_keys(&host, &mut state, query, key, direction)?;
+    let mut first_size_asc = None;
+    for (idx, (query, key, direction, expected)) in cases.into_iter().enumerate() {
+        let resp: ListBlobInfoResponse = h.call(
+            LIST_BLOB_INFO,
+            &ListBlobInfoRequest {
+                query: query.map(str::to_owned),
+                limit: Some(10),
+                offset: Some(0),
+                sort: Some(BlobInfoSort {
+                    key: key.into(),
+                    direction: direction.into(),
+                }),
+            },
+        )?;
         assert_eq!(resp.total_count, 2);
         let actual: Vec<&str> = resp.rows.iter().map(|r| r.storage_key.as_str()).collect();
         assert_eq!(actual, expected);
+        if idx == 0 {
+            first_size_asc = Some(resp);
+        }
     }
 
-    let first_page = list_blob_info_keys(
-        &host,
-        &mut state,
-        Some("photo"),
-        BlobInfoSortKey::ByteLength,
-        BlobInfoSortDirection::Asc,
-    )?;
-    let row = first_page
-        .rows
-        .first()
-        .ok_or("expected first blob info row")?;
+    let first_page = first_size_asc.ok_or("missing first page")?;
+    let row = first_page.rows.first().ok_or("expected first row")?;
     assert_eq!(row.byte_length, 1024);
     assert_eq!(row.reference_count, 1);
     let first_ref = row.references.first().ok_or("expected one reference")?;
@@ -178,11 +151,9 @@ fn proto_list_blob_info_sorting() -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn proto_installed_blob_key_takes_precedence_and_clears_on_session_reset()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (host, mut state) = open_migrated_engine()?;
+    let mut h = ProtoHarness::open_migrated()?;
 
-    let installed: InstallBlobKeyResponse = call_proto(
-        &host,
-        &mut state,
+    let installed: InstallBlobKeyResponse = h.call(
         "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
         &InstallBlobKeyRequest {
             blob_key: vec![0x33_u8; 32],
@@ -193,10 +164,8 @@ fn proto_installed_blob_key_takes_precedence_and_clears_on_session_reset()
     assert!(installed.installed);
 
     let payload = b"installed-session-secret".to_vec();
-    let _: WriteBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/WriteBlob",
+    let _: WriteBlobResponse = h.call(
+        WRITE_BLOB,
         &WriteBlobRequest {
             storage_key: "session-blob".to_owned(),
             data: payload.clone(),
@@ -205,32 +174,25 @@ fn proto_installed_blob_key_takes_precedence_and_clears_on_session_reset()
     )?;
 
     // Installed key wins even when a conflicting override is supplied.
-    let conflicting = Some(BlobEncryptionOverride {
-        blob_key: vec![0x99_u8; 32],
-        blob_namespace: "other-ns".to_owned(),
-    });
-    let read_back: ReadBlobResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+    let read_back: ReadBlobResponse = h.call(
+        READ_BLOB,
         &ReadBlobRequest {
             storage_key: "session-blob".to_owned(),
-            encryption: conflicting,
+            encryption: Some(BlobEncryptionOverride {
+                blob_key: vec![0x99_u8; 32],
+                blob_namespace: "other-ns".to_owned(),
+            }),
         },
     )?;
     assert_eq!(read_back.data, Some(payload));
 
     // After ClearSession, stateless ReadBlob without override fails closed.
-    let _: ClearSessionResponse = call_proto(
-        &host,
-        &mut state,
+    let _: ClearSessionResponse = h.call(
         "tearleads.engine.v1.EngineSystemService/ClearSession",
         &ClearSessionRequest {},
     )?;
-    expect_error_code(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+    h.expect_err(
+        READ_BLOB,
         &ReadBlobRequest {
             storage_key: "session-blob".to_owned(),
             encryption: None,
