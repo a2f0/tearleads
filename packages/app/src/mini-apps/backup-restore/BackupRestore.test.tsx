@@ -28,8 +28,8 @@ import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { BackupRestoreApp } from "./BackupRestoreApp";
 
 const originalWebSocket = globalThis.WebSocket;
-// Real Rust WASM Argon2id (64 MiB) backup encryption/decryption can exceed
-// Testing Library's default 1,000ms waitFor timeout on shared CI runners.
+// Real Rust WASM PBKDF2-HMAC-SHA-256 (600,000 iterations) backup key derivation
+// can exceed Testing Library's default 1,000ms waitFor timeout on shared CI runners.
 const BACKUP_CRYPTO_WAIT_OPTIONS = { timeout: 10_000 } as const;
 const BACKUP_CRYPTO_TEST_TIMEOUT_MS = 30_000;
 
@@ -106,7 +106,7 @@ async function exportBackup(view: BackupRestoreView, password?: string) {
   fireEvent.click(view.getByRole("button", { name: "Export Backup" }));
   await waitFor(
     () => expect(view.savedFiles.length).toBeGreaterThan(previousCount),
-    BACKUP_CRYPTO_WAIT_OPTIONS,
+    password !== undefined ? BACKUP_CRYPTO_WAIT_OPTIONS : undefined,
   );
   const savedFile = view.savedFiles.at(-1);
   if (!savedFile) throw new Error("Backup was not saved.");
@@ -224,9 +224,8 @@ test("exports without a password despite stale mismatched fields and restores wi
   fireEvent.click(
     view.getByRole("button", { name: "Restore Unencrypted Backup" }),
   );
-  await waitFor(
-    () => expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
-    BACKUP_CRYPTO_WAIT_OPTIONS,
+  await waitFor(() =>
+    expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
   );
   expect(view.queryByRole("button", { name: "Reload App" })).toBeTruthy();
   expect(view.queryByLabelText("Password")).toBeTruthy();
@@ -245,9 +244,8 @@ test("Reload App clears the stale caches, keeps session records and reloads", as
     fireEvent.click(
       view.getByRole("button", { name: "Restore Unencrypted Backup" }),
     );
-    await waitFor(
-      () => expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
-      BACKUP_CRYPTO_WAIT_OPTIONS,
+    await waitFor(() =>
+      expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
     );
     localStorage.setItem("tearleads.documents.peer-seed", "pre-restore");
     localStorage.setItem("tearleads.local-session:other:fingerprint", "kept");
