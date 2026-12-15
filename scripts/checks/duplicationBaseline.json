@@ -295,7 +295,7 @@
     "packages/core/crates/tearleads-viewmodels/src/runtime": 349,
     "packages/core/crates/tearleads-viewmodels/src/slices": 207,
     "packages/core/scripts": 131,
-    "packages/core/src": 1930,
+    "packages/core/src": 1917,
     "packages/crypto/src/keying/access": 299,
     "packages/crypto/src/keying/containerAccess": 1296,
     "packages/crypto/src/keying/containerKek": 645,

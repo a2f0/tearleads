@@ -6,6 +6,7 @@ import {
   createEngineProtoClients,
   createEngineWasmHost,
   type EngineProtoClients,
+  EngineWasmTrappedError,
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
@@ -154,6 +155,35 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
       db.close();
     }
     expect(() => host.callRawProto(new Uint8Array(0))).toThrow();
+  });
+
+  test("EngineWasmHost.callRawProto poisons the host with EngineWasmTrappedError on host import trap", async () => {
+    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmModule = new WebAssembly.Module(wasmBytes);
+    const db = new Database(":memory:");
+    let trapNowMs = false;
+    const host = createEngineWasmHost({
+      blobs: createMemoryBlobStore(),
+      database: createBunSqliteAdapter(db),
+      nowMs: () => {
+        if (trapNowMs) {
+          throw new Error("simulated wasm host nowMs trap");
+        }
+        return 1_775_520_000_000;
+      },
+      wasmModule,
+    });
+    try {
+      const clients = createEngineProtoClients(host.protoTransport());
+      trapNowMs = true;
+      expect(() => clients.system.migrateSchema({})).toThrow(
+        EngineWasmTrappedError,
+      );
+      expect(host.state.status).toBe("disposed");
+    } finally {
+      host.dispose();
+      db.close();
+    }
   });
 
   test("NativeEngineHost.protoTransport matches WASM across all stateful engine services", () => {
