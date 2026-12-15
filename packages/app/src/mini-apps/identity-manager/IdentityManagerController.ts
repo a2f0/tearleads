@@ -35,14 +35,16 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
+import {
+  INITIAL_LOGOUT_NOTICE_STATE,
+  transitionLogoutNotice,
+} from "./actions/logoutNoticeState";
 import { useIdentityManagerIdentityMutations } from "./actions/useIdentityManagerIdentityMutations";
 import { CURRENT_SESSION_MUTATION_ID } from "./IdentityManagerConstants";
 import { getIdentityState } from "./IdentityManagerIdentityState";
 import {
   buildLogoutSession,
   DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
-  INITIAL_LOGOUT_NOTICE_STATE,
-  transitionLogoutNotice,
 } from "./sessions/buildLogoutSession";
 import { useIdentityManagerSessionList } from "./sessions/useIdentityManagerSessionList";
 import { useIdentitySwitcher } from "./switcher/useIdentitySwitcher";

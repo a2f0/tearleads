@@ -24,6 +24,7 @@ export interface RemoteEngineLogoutOutcome {
 }
 
 const REVOKE_SUB_BUDGET_MS = 5_000;
+const CANCEL_SYNC_LOGOUT_FALLBACK_MS = 1_500;
 const LOGOUT_ENGINE_READY_WAIT_MS = 5_000;
 
 /**
@@ -92,8 +93,17 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
 
 async function cancelRevokeAndSendSyncLogout(
   client: EngineClient,
-  signal: AbortSignal,
+  outerSignal: AbortSignal,
+  timeoutMs: number,
 ): Promise<void> {
+  // Reserve a short separate ceiling when the outer budget already expired so
+  // syncLogout still cancels the hung removeDevice fetch and emits POST /auth/logout.
+  const fallbackController = new AbortController();
+  const fallbackMs = Math.min(CANCEL_SYNC_LOGOUT_FALLBACK_MS, timeoutMs);
+  const fallbackTimer = outerSignal.aborted
+    ? setTimeout(() => fallbackController.abort(), fallbackMs)
+    : null;
+  const signal = outerSignal.aborted ? fallbackController.signal : outerSignal;
   let settled = false;
   let onSettled: (() => void) | null = null;
   const unsubscribe = client.onSyncStatus((status) => {
@@ -126,6 +136,7 @@ async function cancelRevokeAndSendSyncLogout(
   } catch {
     // Best-effort cancellation and logout; local logout still proceeds.
   } finally {
+    if (fallbackTimer !== null) clearTimeout(fallbackTimer);
     unsubscribe();
   }
 }
@@ -318,14 +329,15 @@ export async function performRemoteEngineLogout(input: {
   const controller = new AbortController();
   const wallClockTimer = setTimeout(() => controller.abort(), input.timeoutMs);
   try {
-    await raceWithAbort(
-      ensureAuthenticatedEngineSyncSession(
-        input.client,
-        input.apiBaseUrl,
-        input.tearleads,
-      ),
+    await ensureAuthenticatedEngineSyncSession(
+      input.client,
+      input.apiBaseUrl,
+      input.tearleads,
       controller.signal,
     );
+    if (controller.signal.aborted) {
+      throw new Error("Logout timed out");
+    }
     const attempt: RevokeAttemptResult = input.revokeCurrentDevice
       ? await runRevokeWithSubBudget({
           apiBaseUrl: input.apiBaseUrl,
@@ -348,7 +360,11 @@ export async function performRemoteEngineLogout(input: {
       // Cancel the pending removeDevice HTTP op and send POST /auth/logout via
       // syncLogout. Because the engine discards the HTTP status of fire-and-
       // forget syncLogout, both revoke and session remain unconfirmed.
-      await cancelRevokeAndSendSyncLogout(input.client, controller.signal);
+      await cancelRevokeAndSendSyncLogout(
+        input.client,
+        controller.signal,
+        input.timeoutMs,
+      );
       return { revoke: "unconfirmed", session: "unconfirmed" };
     }
     return await runFallbackSessionLogout({

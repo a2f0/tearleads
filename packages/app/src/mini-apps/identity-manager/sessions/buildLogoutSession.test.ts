@@ -10,6 +10,10 @@ import {
   makeEnrolledDeviceCommandHandler,
 } from "../../../../test/helpers/engineIntegrationHarness";
 import { INITIAL_LIFECYCLE_SNAPSHOT } from "../../../providers/engine/engineProviderTeardown";
+import {
+  INITIAL_LOGOUT_NOTICE_STATE,
+  transitionLogoutNotice,
+} from "../actions/logoutNoticeState";
 import { buildLogoutSession } from "./buildLogoutSession";
 
 test("buildLogoutSession revokes only device-key-only installs and skips engine wait for root installs", async () => {
@@ -236,4 +240,35 @@ test("buildLogoutSession revokes only device-key-only installs and skips engine 
     await harness.client.close();
     tearleads.dispose();
   }
+});
+
+test("transitionLogoutNotice preserves same-identity notice and clears on sign-in, logout start, or identity change", () => {
+  const notice = transitionLogoutNotice(INITIAL_LOGOUT_NOTICE_STATE, {
+    fingerprint: "fp-a",
+    message: "Check Devices",
+    samePostLogout: () => true,
+    type: "revoke-unconfirmed",
+  });
+  expect(notice.status).toBe("revoke-unconfirmed");
+
+  // Same fingerprint keeps the notice; a different fingerprint clears it.
+  expect(
+    transitionLogoutNotice(notice, {
+      fingerprint: "fp-a",
+      type: "identity-changed",
+    }),
+  ).toBe(notice);
+  expect(
+    transitionLogoutNotice(notice, {
+      fingerprint: "fp-b",
+      type: "identity-changed",
+    }),
+  ).toEqual(INITIAL_LOGOUT_NOTICE_STATE);
+
+  expect(transitionLogoutNotice(notice, { type: "signed-in" })).toEqual(
+    INITIAL_LOGOUT_NOTICE_STATE,
+  );
+  expect(transitionLogoutNotice(notice, { type: "logout-started" })).toEqual(
+    INITIAL_LOGOUT_NOTICE_STATE,
+  );
 });

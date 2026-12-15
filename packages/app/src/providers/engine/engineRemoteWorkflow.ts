@@ -50,6 +50,9 @@ export function raceWithAbort<T>(
 ): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
+    // Attach a handler so an already-started rejected promise never surfaces
+    // as an unhandled rejection after we return the abort error immediately.
+    void promise.catch(() => undefined);
     return Promise.reject(new Error("Remote engine workflow aborted."));
   }
   return new Promise<T>((resolve, reject) => {
