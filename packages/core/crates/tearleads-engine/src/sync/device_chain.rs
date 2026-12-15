@@ -21,6 +21,7 @@ use tearleads_core::keying::{Obligations, read_artifact};
 
 pub use super::device_keys::{
     EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
+    open_user_device_keys_response,
 };
 use super::http::SyncHttpClient;
 use super::{
@@ -216,7 +217,7 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
     })
 }
 
-fn verify_chain_links(
+pub(crate) fn verify_chain_links(
     params: &SyncUserDeviceChainParams<'_>,
     all_link_values: &[Value],
 ) -> Result<ChainAdvance, SyncError> {
@@ -286,7 +287,7 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn verify_chain_extends_checkpoint(
+pub(crate) fn verify_chain_extends_checkpoint(
     api_origin: &str,
     user_id: &str,
     cp: &UserDeviceChainCheckpoint,
@@ -400,7 +401,7 @@ pub(crate) fn parse_device_chain_page(
     ))
 }
 
-fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub(crate) fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     mut after_version: u64,
@@ -434,7 +435,7 @@ fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     })
 }
 
-fn apply_advance_to_chain(
+pub(crate) fn apply_advance_to_chain(
     starting: Option<UserDeviceChain>,
     user_id: &str,
     root_signing_fp: &str,

@@ -1,0 +1,163 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
+
+use crate::admin::policy_types::SignedPrincipalPolicyOutput;
+use crate::admin_policy_history_tests::wire_state;
+use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
+use crate::sync_transport_tests::json_resp;
+
+pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
+pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const ADMIN_GRP: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub(crate) const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
+pub(crate) const NOW_MS: u64 = 1_775_100_000_000;
+
+pub(crate) struct StatefulPersonalOrgHttp {
+    pub(crate) chain: StatefulDeviceChainHttp,
+    pub(crate) org_entries: Vec<(Value, Value, Value, Value, Value)>,
+    pub(crate) admins_entries: Vec<(Value, Value, Value, Value, Value)>,
+    pub(crate) members_entries: Vec<(Value, Value, Value, Value, Value)>,
+    pub(crate) fail_commits_with_503: bool,
+    pub(crate) commit_count: usize,
+}
+
+impl StatefulPersonalOrgHttp {
+    pub(crate) fn from_initial(
+        chain: StatefulDeviceChainHttp,
+        org: &SignedPrincipalPolicyOutput,
+        admins: &SignedPrincipalPolicyOutput,
+        members: &SignedPrincipalPolicyOutput,
+    ) -> Self {
+        let pack = |out: &SignedPrincipalPolicyOutput| {
+            (
+                wire_state(out),
+                out.request_json["projection"].clone(),
+                out.request_json["grants"].clone(),
+                out.request_json["encryptedPayload"].clone(),
+                out.request_json["memberEnvelopes"].clone(),
+            )
+        };
+        Self {
+            chain,
+            org_entries: vec![pack(org)],
+            admins_entries: vec![pack(admins)],
+            members_entries: vec![pack(members)],
+            fail_commits_with_503: false,
+            commit_count: 0,
+        }
+    }
+
+    fn policy_page(
+        principal_type: &str,
+        principal_id: &str,
+        list: &[(Value, Value, Value, Value, Value)],
+    ) -> Value {
+        let latest = list.last().unwrap();
+        let prev_entries: Vec<Value> = list[..list.len() - 1]
+            .iter()
+            .map(|(st, proj, grants, _, _)| {
+                json!({ "state": st, "projection": proj, "grants": grants })
+            })
+            .collect();
+        json!({
+            "principalType": principal_type,
+            "principalId": principal_id,
+            "currentState": latest.0,
+            "currentProjection": latest.1,
+            "currentGrants": latest.2,
+            "currentPayload": latest.3,
+            "currentMemberEnvelopes": {
+                "principalType": principal_type,
+                "principalId": principal_id,
+                "epoch": latest.0["keyEpoch"],
+                "stateHash": latest.0["stateHash"],
+                "envelopes": latest.4,
+            },
+            "previousStates": prev_entries,
+        })
+    }
+
+    fn append_committed_policy(
+        list: &mut Vec<(Value, Value, Value, Value, Value)>,
+        req_pol: &Value,
+    ) -> Value {
+        let mut st = req_pol["state"].clone();
+        let head = crate::admin::policy_mutations::compute_authored_policy_head(req_pol).unwrap();
+        st.as_object_mut().unwrap().insert(
+            "stateHash".to_owned(),
+            Value::String(head.state_hash.clone()),
+        );
+        list.push((
+            st.clone(),
+            req_pol["projection"].clone(),
+            req_pol["grants"].clone(),
+            req_pol["encryptedPayload"].clone(),
+            req_pol["memberEnvelopes"].clone(),
+        ));
+        json!({
+            "head": head.to_json(),
+            "currentState": st,
+            "createdAt": NOW_ISO,
+            "containerMutations": [],
+        })
+    }
+}
+
+impl HttpPort for StatefulPersonalOrgHttp {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
+        if path.starts_with("/auth/") {
+            return self.chain.send(request);
+        }
+        let base = path.split('?').next().unwrap_or(path);
+        if request.method == HttpMethod::Get {
+            if base == format!("/principals/organization/{ORG_ID}/policy") {
+                return Ok(json_resp(
+                    200,
+                    &Self::policy_page("organization", ORG_ID, &self.org_entries),
+                ));
+            }
+            if base == format!("/principals/group/{ADMIN_GRP}/policy") {
+                return Ok(json_resp(
+                    200,
+                    &Self::policy_page("group", ADMIN_GRP, &self.admins_entries),
+                ));
+            }
+            if base == format!("/principals/group/{MEMBER_GRP}/policy") {
+                return Ok(json_resp(
+                    200,
+                    &Self::policy_page("group", MEMBER_GRP, &self.members_entries),
+                ));
+            }
+        }
+        if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
+            if self.fail_commits_with_503 {
+                return Ok(json_resp(503, &json!({ "error": "temporarily offline" })));
+            }
+            self.commit_count += 1;
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let gp_ack = if base.contains(ADMIN_GRP) {
+                Self::append_committed_policy(&mut self.admins_entries, &body["groupPolicy"])
+            } else {
+                Self::append_committed_policy(&mut self.members_entries, &body["groupPolicy"])
+            };
+            let op_ack =
+                Self::append_committed_policy(&mut self.org_entries, &body["organizationPolicy"]);
+            return Ok(json_resp(
+                200,
+                &json!({
+                    "groupPolicy": gp_ack,
+                    "organizationPolicy": op_ack,
+                }),
+            ));
+        }
+        Ok(json_resp(
+            404,
+            &json!({ "error": format!("unmocked {:?} {path}", request.method) }),
+        ))
+    }
+}

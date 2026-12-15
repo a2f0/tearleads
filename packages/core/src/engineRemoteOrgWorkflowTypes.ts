@@ -1,4 +1,7 @@
-import type { EngineRemoteContainerMutationBaseInput } from "./engineRemoteWorkflowTypes";
+import type {
+  EngineRemoteContainerMutationBaseInput,
+  EngineRemoteDeviceActorInput,
+} from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
 export interface EngineRemoteGroupCommitRematInput
@@ -315,6 +318,25 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly expectedEncapsulationPublicKey: string;
       readonly targets: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
       readonly callerKeys?: EngineRemoteContainerMutationBaseInput["callerKeys"];
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "verifyRosterRecipient";
+      readonly organizationId: string;
+      readonly userId: string;
+      readonly membersGroupId?: string;
+      readonly membersStateHash?: string;
+      readonly signers?: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "flushPersonalOrgRotation";
+      readonly organizationId: string;
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor?: EngineRemoteDeviceActorInput;
+      readonly currentKeyEpoch?: number;
       readonly nowIso?: string;
     }
 );

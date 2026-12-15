@@ -1,0 +1,414 @@
+//! Container KEK rematerialization, journaled compound policy submission, and
+//! ack persistence for [`super::personal_org_rotation`].
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
+use zeroize::Zeroizing;
+
+use super::http::AdminHttpClient;
+use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use super::personal_org_rotation_rekey::{
+    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids,
+};
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, build_ext_auth_json, build_group_policy_ref, load_group_summary,
+    parse_snapshot_from_summary, unwrap_group_secret_into_caller_keys,
+};
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_journal::{
+    AuthoredPrincipalMutation, DeviceSignerScope, JournalRecoveryOutcome, JournalSigningKeypair,
+    JournalSubmitOutcome, PrincipalMutationJournalScope, recover_journaled_principal_mutation,
+    submit_journaled_principal_mutation,
+};
+use super::policy_mutations::{
+    MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalHeadRef,
+    PrincipalProjectionEntry,
+};
+use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use crate::sync::mutations::{
+    CallerUnwrapKeys, ContainerMutationAck, ContainerMutationAuthor, ContainerMutationContext,
+    ContainerMutationPlanHead, GroupPrincipalPolicyRef, MAX_ROTATION_CONTAINER_REKEYS,
+    parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
+    persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
+};
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::{SyncError, hex_lower};
+
+const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
+
+pub(super) fn collect_member_targets(
+    trust: &ResolvedRotationTrust,
+    proj: &[PrincipalProjectionEntry],
+) -> Result<Vec<MemberEncryptionTarget>, SyncError> {
+    proj.iter()
+        .map(|m| {
+            trust
+                .member_targets
+                .get(&m.user_id)
+                .cloned()
+                .ok_or_else(|| {
+                    SyncError::Protocol(format!("missing target for member {}", m.user_id))
+                })
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn load_org_group_maps<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    organization_id: &str,
+    descriptor: &OrganizationAuthorityDescriptor,
+    admins_summary: &VerifiedPrincipalHistorySummary,
+    target_summary: &VerifiedPrincipalHistorySummary,
+    rotated_head: &PrincipalHeadRef,
+    next_enc_pk: &str,
+    new_group_sk: Option<Zeroizing<Vec<u8>>>,
+    actor: &PersonalOrgRotationActor<'_>,
+    now_iso: &str,
+    now_epoch_ms: i64,
+) -> Result<(CallerUnwrapKeys, StringMap<GroupPrincipalPolicyRef>), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut all_groups = BTreeMap::new();
+    let _ = all_groups.insert(
+        target_summary.head.principal_id.clone(),
+        target_summary.clone(),
+    );
+    let _ = all_groups.insert(
+        admins_summary.head.principal_id.clone(),
+        admins_summary.clone(),
+    );
+    let admins_ext = build_ext_auth_json(admins_summary);
+    for head in &descriptor.group_heads {
+        if !all_groups.contains_key(&head.principal_id) {
+            let loaded = load_group_summary(
+                storage,
+                client,
+                trust,
+                organization_id,
+                &head.principal_id,
+                Some(&head.state_hash),
+                Some(&admins_ext),
+                now_iso,
+                now_epoch_ms,
+            )?;
+            let _ = all_groups.insert(head.principal_id.clone(), loaded);
+        }
+    }
+    let mut caller_keys = CallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: actor.user_secret_keys_by_fingerprint.clone(),
+        group_secret_keys_by_epoch_id: StringMap::new(),
+    };
+    let mut group_policies = StringMap::new();
+    for (pid, summary) in &all_groups {
+        let snap = parse_snapshot_from_summary(summary)?;
+        unwrap_group_secret_into_caller_keys(&snap, &mut caller_keys);
+        let next_override =
+            (pid == &rotated_head.principal_id).then_some((rotated_head, next_enc_pk));
+        let _ = group_policies.insert(pid.clone(), build_group_policy_ref(summary, next_override));
+    }
+    if let Some(sk) = new_group_sk {
+        let new_ep_id = derive_principal_recipient_key_epoch_id(
+            "group",
+            &rotated_head.principal_id,
+            rotated_head.key_epoch,
+            &rotated_head.state_hash,
+        );
+        let _ = caller_keys
+            .group_secret_keys_by_epoch_id
+            .insert(new_ep_id, sk);
+    }
+    Ok((caller_keys, group_policies))
+}
+
+pub(super) fn build_rotation_journal_scope(
+    api_origin: &str,
+    organization_id: &str,
+    actor: &PersonalOrgRotationActor<'_>,
+) -> PrincipalMutationJournalScope {
+    let active_signer_fp = hex_lower(&sha256_bytes(actor.signer_signing_public_key));
+    PrincipalMutationJournalScope {
+        identity_trust_domain: api_origin.to_owned(),
+        organization_id: organization_id.to_owned(),
+        user_id: actor.user_id.to_owned(),
+        signing_fingerprint: active_signer_fp.clone(),
+        device_signer: actor.device_id.map(|did| DeviceSignerScope {
+            device_id: did.to_owned(),
+            fingerprint: active_signer_fp,
+        }),
+    }
+}
+
+/// Replays and clears any pending `principal_mutation_journal` entry for this
+/// `(organization_id, actor)` scope left behind by an earlier `OutcomeUnknown`
+/// (e.g. offline/503) rotation attempt before reading current group heads.
+pub(super) fn recover_pending_rotation_journal<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+    effects: &mut PersonalOrgRotationEffects,
+) -> Result<Option<String>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let scope =
+        build_rotation_journal_scope(client.as_sync_client().api_origin(), organization_id, actor);
+    match recover_journaled_principal_mutation(
+        storage,
+        client,
+        &scope,
+        actor.signer_signing_public_key,
+        None,
+    )? {
+        JournalRecoveryOutcome::NothingPending => Ok(None),
+        JournalRecoveryOutcome::Recovered { mutation, response } => {
+            if let AuthoredPrincipalMutation::Compound { group_id, request } = mutation {
+                effects.committed_requests.push((request, response));
+                return Ok(Some(group_id));
+            }
+            Ok(None)
+        }
+        JournalRecoveryOutcome::OutcomeUnknown { error } => Err(error),
+    }
+}
+
+/// Plans container KEK rekeys for all containers granted to the rotated group,
+/// submits the journaled compound `{ groupPolicy, organizationPolicy }` commit
+/// with carried-descendant retries, verifies & persists container acks, and
+/// records updated KEKs / evicted IDs / committed bundles into `effects`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+    group_id: &str,
+    grants: &[PrincipalGrantEntry],
+    group_policy_req: Value,
+    org_policy_req: &Value,
+    caller_keys: &CallerUnwrapKeys,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    trust: &ResolvedRotationTrust,
+    now_iso: &str,
+    effects: &mut PersonalOrgRotationEffects,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let author = ContainerMutationAuthor {
+        organization_id: organization_id.to_owned(),
+        signer_user_id: actor.user_id.to_owned(),
+        signer_device_id: actor.signer_device_id.to_owned(),
+        signer_public_key: actor.signer_signing_public_key.to_vec(),
+        signer_secret_key: Zeroizing::new(actor.signer_signing_secret_key.to_vec()),
+    };
+    let ctx = ContainerMutationContext {
+        author: &author,
+        caller_keys,
+        user_targets: &trust.user_targets,
+        group_policies,
+        signer_public_keys: &trust.writer_signers,
+        now_iso,
+    };
+    let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+    let mut plan_state = RekeyPlanState {
+        projections_by_id: fetch_verified_projections(client, held, &ids, &ctx)?,
+        authored_paths: Vec::new(),
+        temp_keks: StringMap::new(),
+        heads: Vec::new(),
+        requests: Vec::new(),
+    };
+    plan_rekeys_for_ids(crypto, rng, &ctx, &ids, &mut plan_state)?;
+
+    let response = submit_with_carried_rekeys(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        actor,
+        organization_id,
+        group_id,
+        group_policy_req,
+        org_policy_req,
+        &ctx,
+        &mut plan_state,
+        effects,
+    )?;
+    persist_committed_acks(
+        storage,
+        client,
+        rng,
+        organization_id,
+        &ctx,
+        &plan_state.heads,
+        &response,
+        now_iso,
+        effects,
+    )?;
+    for (ep, kek) in plan_state.temp_keks {
+        let _ = effects.new_keks.insert(ep, kek);
+    }
+    Ok(response)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn submit_with_carried_rekeys<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+    group_id: &str,
+    mut group_policy_req: Value,
+    org_policy_req: &Value,
+    ctx: &ContainerMutationContext<'_>,
+    plan_state: &mut RekeyPlanState,
+    effects: &mut PersonalOrgRotationEffects,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let scope =
+        build_rotation_journal_scope(client.as_sync_client().api_origin(), organization_id, actor);
+    let mut round = 0_usize;
+    loop {
+        if let Some(gp_obj) = group_policy_req.as_object_mut() {
+            let _ = gp_obj.insert(
+                "containerMutations".to_owned(),
+                Value::Array(plan_state.requests.clone()),
+            );
+        }
+        let compound = json!({
+            "groupPolicy": group_policy_req,
+            "organizationPolicy": org_policy_req,
+        });
+        let outcome = submit_journaled_principal_mutation(
+            storage,
+            client,
+            rng,
+            &scope,
+            &AuthoredPrincipalMutation::Compound {
+                group_id: group_id.to_owned(),
+                request: compound.clone(),
+            },
+            JournalSigningKeypair {
+                public_key: actor.signer_signing_public_key,
+                secret_key: actor.signer_signing_secret_key,
+            },
+            None,
+        )?;
+        match outcome {
+            JournalSubmitOutcome::Committed { response } => {
+                effects
+                    .committed_requests
+                    .push((compound, response.clone()));
+                return Ok(response);
+            }
+            JournalSubmitOutcome::InitialRefusal { error }
+                if round < MAX_CARRIED_REKEY_ROUNDS
+                    && let Ok(Some(required_ids)) = parse_descendant_rekeys_required(&error) =>
+            {
+                let missing: Vec<String> = required_ids
+                    .into_iter()
+                    .filter(|cid| !plan_state.heads.iter().any(|h| h.container_id == *cid))
+                    .collect();
+                if missing.is_empty()
+                    || plan_state.heads.len().saturating_add(missing.len())
+                        > MAX_ROTATION_CONTAINER_REKEYS
+                {
+                    return Err(error);
+                }
+                let fetched = fetch_verified_projections(client, held, &missing, ctx)?;
+                plan_state.projections_by_id.extend(fetched);
+                plan_rekeys_for_ids(crypto, rng, ctx, &missing, plan_state)?;
+                round += 1;
+            }
+            JournalSubmitOutcome::InitialRefusal { error }
+            | JournalSubmitOutcome::OutcomeUnknown { error } => return Err(error),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_committed_acks<S, H, K, R>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    rng: &mut R,
+    organization_id: &str,
+    ctx: &ContainerMutationContext<'_>,
+    heads: &[ContainerMutationPlanHead],
+    response: &Value,
+    now_iso: &str,
+    effects: &mut PersonalOrgRotationEffects,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if heads.is_empty() {
+        return Ok(());
+    }
+    let ack_items = response
+        .pointer("/groupPolicy/containerMutations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::protocol("personal org rotation commit omitted containerMutations acks")
+        })?;
+    if ack_items.len() != heads.len() {
+        return Err(SyncError::protocol(
+            "personal org rotation commit returned mismatched containerMutations ack count",
+        ));
+    }
+    let acks: Vec<ContainerMutationAck> = heads
+        .iter()
+        .zip(ack_items.iter())
+        .map(|(h, a)| parse_and_verify_container_mutation_ack(h, a))
+        .collect::<Result<_, _>>()?;
+    let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
+        heads.iter().zip(acks.iter()).collect();
+    persist_acknowledged_container_mutations_atomically(storage, &pairs, now_iso)?;
+    let ancestor_ids: Vec<String> = heads.iter().map(|h| h.container_id.clone()).collect();
+    for cid in &ancestor_ids {
+        let _ = effects.evicted_container_ids.insert(cid.clone());
+    }
+    let recited = recite_held_pinned_descendants(
+        storage,
+        client.as_sync_client_mut(),
+        rng,
+        organization_id,
+        &ancestor_ids,
+        ctx,
+    )?;
+    for cid in recited {
+        let _ = effects.evicted_container_ids.insert(cid);
+    }
+    Ok(())
+}

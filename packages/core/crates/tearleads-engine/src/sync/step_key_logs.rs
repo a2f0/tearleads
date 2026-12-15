@@ -19,6 +19,7 @@ use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
+use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
 /// Kind of key log fetched by [`KeyLogFetchStep`].
@@ -150,12 +151,16 @@ struct HydrateKeksWork {
 }
 
 enum HydrateKeksPhase {
-    Init(Value),
+    Init,
     NextPath(HydrateKeksWork),
     FetchLog {
         work: HydrateKeksWork,
         rec: Box<PendingKekPathRecovery>,
         fetch: Box<KeyLogFetchStep>,
+    },
+    RefreshSelfKeys {
+        fallback_err: SyncError,
+        refresh: Box<SelfKeyEpochRefreshStep>,
     },
     Done,
 }
@@ -165,13 +170,17 @@ enum HydrateKeksPhase {
 /// fetching `/containers/{cid}/kek-log` history pages.
 pub(super) struct HydrateContainerKeksStep {
     mode: KekHydrationMode,
+    doc_projection: Value,
+    refreshed_self_keys: bool,
     phase: HydrateKeksPhase,
 }
 
 impl fmt::Debug for HydrateContainerKeksStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let remaining = match &self.phase {
-            HydrateKeksPhase::Init(_) | HydrateKeksPhase::Done => 0,
+            HydrateKeksPhase::Init
+            | HydrateKeksPhase::RefreshSelfKeys { .. }
+            | HydrateKeksPhase::Done => 0,
             HydrateKeksPhase::NextPath(w) | HydrateKeksPhase::FetchLog { work: w, .. } => {
                 w.queue.len()
             }
@@ -195,7 +204,9 @@ impl HydrateContainerKeksStep {
         };
         Self {
             mode,
-            phase: HydrateKeksPhase::Init(doc_projection),
+            doc_projection,
+            refreshed_self_keys: false,
+            phase: HydrateKeksPhase::Init,
         }
     }
 
@@ -207,28 +218,8 @@ impl HydrateContainerKeksStep {
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, HydrateKeksPhase::Done) {
-                HydrateKeksPhase::Init(doc_projection) => {
-                    let collected = collect_document_container_keks(
-                        deps.crypto,
-                        &doc_projection,
-                        deps.exec.caller_keys(),
-                        deps.exec.known_container_keks(),
-                    )?;
-                    for (k, v) in collected {
-                        let _ = deps.exec.known_container_keks_mut().insert(k, v);
-                    }
-                    let mut queue = VecDeque::new();
-                    if let Some(paths) = doc_projection
-                        .get("authorizingContainerPaths")
-                        .and_then(Value::as_array)
-                    {
-                        queue.extend(paths.iter().cloned());
-                    }
-                    self.phase = HydrateKeksPhase::NextPath(HydrateKeksWork {
-                        queue,
-                        any_ok: false,
-                        first_err: None,
-                    });
+                HydrateKeksPhase::Init => {
+                    self.phase = self.init_paths(deps)?;
                 }
                 HydrateKeksPhase::FetchLog {
                     mut work,
@@ -250,38 +241,108 @@ impl HydrateContainerKeksStep {
                         self.phase = HydrateKeksPhase::NextPath(work);
                     }
                 },
+                HydrateKeksPhase::RefreshSelfKeys {
+                    fallback_err,
+                    mut refresh,
+                } => match refresh.step(deps, incoming.take()) {
+                    Ok(SyncStepProgress::NeedHttp(req)) => {
+                        self.phase = HydrateKeksPhase::RefreshSelfKeys {
+                            fallback_err,
+                            refresh,
+                        };
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                    Ok(SyncStepProgress::Done(true)) => self.phase = HydrateKeksPhase::Init,
+                    Ok(SyncStepProgress::Done(false)) => return Err(fallback_err),
+                    Err(err) => return Err(err),
+                },
                 HydrateKeksPhase::NextPath(mut work) => {
-                    let Some(path_proj) = work.queue.pop_front() else {
-                        if !work.any_ok
-                            && let Some(err) = work.first_err.take()
-                        {
-                            return Err(err);
-                        }
-                        return Ok(SyncStepProgress::Done(()));
-                    };
-                    match self.process_one_path(deps, &path_proj) {
-                        Ok(Some((rec, fetch))) => {
-                            self.phase = HydrateKeksPhase::FetchLog {
-                                work,
-                                rec: Box::new(rec),
-                                fetch: Box::new(fetch),
-                            };
-                        }
-                        Ok(None) => {
-                            work.any_ok = true;
-                            self.phase = HydrateKeksPhase::NextPath(work);
-                        }
-                        Err(err) => {
-                            if work.first_err.is_none() {
-                                work.first_err = Some(err);
-                            }
-                            self.phase = HydrateKeksPhase::NextPath(work);
-                        }
+                    if let Some(done) = self.step_next_path(deps, &mut work)? {
+                        return Ok(done);
                     }
                 }
                 HydrateKeksPhase::Done => return Ok(SyncStepProgress::Done(())),
             }
         }
+    }
+
+    fn init_paths<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<HydrateKeksPhase, SyncError> {
+        let collected = collect_document_container_keks(
+            deps.crypto,
+            &self.doc_projection,
+            deps.exec.caller_keys(),
+            deps.exec.known_container_keks(),
+        )?;
+        for (k, v) in collected {
+            let _ = deps.exec.known_container_keks_mut().insert(k, v);
+        }
+        let mut queue = VecDeque::new();
+        if let Some(paths) = self
+            .doc_projection
+            .get("authorizingContainerPaths")
+            .and_then(Value::as_array)
+        {
+            queue.extend(paths.iter().cloned());
+        }
+        Ok(HydrateKeksPhase::NextPath(HydrateKeksWork {
+            queue,
+            any_ok: false,
+            first_err: None,
+        }))
+    }
+
+    fn step_next_path<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        work: &mut HydrateKeksWork,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        let Some(path_proj) = work.queue.pop_front() else {
+            if !work.any_ok
+                && let Some(err) = work.first_err.take()
+            {
+                if !self.refreshed_self_keys {
+                    self.refreshed_self_keys = true;
+                    self.phase = HydrateKeksPhase::RefreshSelfKeys {
+                        fallback_err: err,
+                        refresh: Box::new(SelfKeyEpochRefreshStep::new()),
+                    };
+                    return Ok(None);
+                }
+                return Err(err);
+            }
+            return Ok(Some(SyncStepProgress::Done(())));
+        };
+        let owned = std::mem::replace(
+            work,
+            HydrateKeksWork {
+                queue: VecDeque::new(),
+                any_ok: false,
+                first_err: None,
+            },
+        );
+        self.phase = match self.process_one_path(deps, &path_proj) {
+            Ok(Some((rec, fetch))) => HydrateKeksPhase::FetchLog {
+                work: owned,
+                rec: Box::new(rec),
+                fetch: Box::new(fetch),
+            },
+            Ok(None) => {
+                let mut next = owned;
+                next.any_ok = true;
+                HydrateKeksPhase::NextPath(next)
+            }
+            Err(err) => {
+                let mut next = owned;
+                if next.first_err.is_none() {
+                    next.first_err = Some(err);
+                }
+                HydrateKeksPhase::NextPath(next)
+            }
+        };
+        Ok(None)
     }
 
     fn apply_recovered_log<P: StepPorts>(

@@ -8,6 +8,7 @@ import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyMutationResponseSchema,
 } from "@tearleads/validators/response";
+import { verifyEngineRosterRecipient } from "../../providers/engine/engineContainerShareHelpers";
 import type { EngineResolvedUserTarget } from "../../providers/engine/enginePolicyResolution";
 import {
   readRecordField,
@@ -236,6 +237,15 @@ export async function addEngineUserToGroup(input: {
     input.tearleads,
     input.apiBaseUrl,
   );
+  if (input.targetUserId !== env.userId) {
+    await verifyEngineRosterRecipient({
+      client: env.client,
+      membersGroupId: env.readModel.state?.memberGroupId,
+      membersStateHash: env.readModel.state?.memberGroupStateHash,
+      organizationId: env.organizationId,
+      userId: input.targetUserId,
+    });
+  }
   const orgContext = await loadOrgAndAdminsBundles(env);
   const { groupBundle, membersBundle, needsMemberEnroll, targetUser } =
     await resolveAddGroupTargetContext({

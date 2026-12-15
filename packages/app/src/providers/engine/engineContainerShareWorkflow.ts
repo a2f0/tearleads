@@ -22,6 +22,7 @@ import {
   resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
   verifyCustomGroupShareName,
+  verifyEngineRosterRecipient,
 } from "./engineContainerShareHelpers";
 import { commitEngineGroupContainerGrant } from "./engineGroupGrantCommit";
 import {
@@ -161,6 +162,16 @@ export async function runEngineShareContainerWithUser(input: {
     userId,
   });
   if (!recipientInfo) return false;
+
+  if (userId !== ctx.callerUserId) {
+    await verifyEngineRosterRecipient({
+      client,
+      membersGroupId: recipientInfo.memberGroupId,
+      membersStateHash: recipientInfo.memberGroupStateHash,
+      organizationId,
+      userId,
+    });
+  }
 
   const recipientTarget = await resolveEngineUserEncryptionTarget({
     client,

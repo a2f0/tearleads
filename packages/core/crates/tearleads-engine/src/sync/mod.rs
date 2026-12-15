@@ -48,6 +48,8 @@ pub mod crypto_kek_wrap;
 pub mod crypto_records;
 /// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
 pub mod device_chain;
+/// In-memory verified device-chain history (`ChainHistory`) and unpinned identity validation.
+pub mod device_chain_history;
 mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
@@ -178,6 +180,10 @@ mod step_projection;
 mod step_projection_codec;
 mod step_repair;
 mod step_repair_carried;
+/// Mid-session self device-chain and key-epoch refresh sub-machine.
+pub mod step_self_keys;
+#[cfg(test)]
+mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
 #[cfg(test)]

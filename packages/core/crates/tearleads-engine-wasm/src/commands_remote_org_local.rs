@@ -23,6 +23,9 @@ use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_remote_org_admission::{
+    FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
+};
 use crate::commands_remote_org_groups_parse::{
     AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
 };
@@ -174,6 +177,8 @@ pub(crate) enum OrgWorkflowSpec {
         targets: Vec<MemberEncryptionTarget>,
         caller_keys: CallerUnwrapKeys,
     },
+    VerifyRosterRecipient(Box<VerifyRosterRecipientSpec>),
+    FlushPersonalOrgRotation(Box<FlushPersonalOrgRotationSpec>),
 }
 
 impl OrgWorkflowSpec {
@@ -204,6 +209,8 @@ impl OrgWorkflowSpec {
             Self::LoadPolicyHistory { .. } => "loadPolicyHistory",
             Self::ImportVerifiedUser { .. } => "importVerifiedUser",
             Self::RewrapPrincipalMemberEnvelopes { .. } => "rewrapPrincipalMemberEnvelopes",
+            Self::VerifyRosterRecipient(_) => "verifyRosterRecipient",
+            Self::FlushPersonalOrgRotation(_) => "flushPersonalOrgRotation",
             Self::UpdateOrganizationMembership { .. } => "updateOrganizationMembership",
         }
     }

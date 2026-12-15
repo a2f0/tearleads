@@ -24,6 +24,9 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+use crate::commands_remote_org_admission::{
+    exec_flush_personal_org_rotation, exec_verify_roster_recipient,
+};
 use crate::commands_remote_org_groups::execute_org_group_workflow;
 use crate::commands_remote_org_identity::{exec_import_verified_user, exec_load_policy_history};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -285,6 +288,12 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
             expected_encapsulation_public_key,
             targets,
             caller_keys,
+        ),
+        OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
+            exec_verify_roster_recipient(storage, client, inner, now_iso)
+        }
+        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_flush_personal_org_rotation(
+            storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),
         _ => Err(SyncError::Protocol(
             "unexpected org workflow variant in extended handler".to_owned(),

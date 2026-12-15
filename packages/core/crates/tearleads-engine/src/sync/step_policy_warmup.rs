@@ -21,18 +21,12 @@ use super::executor_principal_signers::{
 use super::executor_principals::{
     StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id,
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
-    unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
-use super::principal_sync::{
-    ExpectedPrincipalHead, verify_principal_member_envelopes_response,
-    verify_principal_policy_bundle_json,
-};
-use super::step_http::{
-    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
-    require_incoming_response,
-};
+use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
+use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
 pub(super) struct PendingChildPolicy {
@@ -62,6 +56,12 @@ pub(super) enum PolicyWarmupSubPhase {
         bundle: Value,
         warmup: PeerChainWarmupStep,
     },
+    RefreshSelfKeys {
+        kind: BundleTargetKind,
+        existing_cp: PrincipalPolicyCheckpoint,
+        bundle: Value,
+        refresh: Box<SelfKeyEpochRefreshStep>,
+    },
     AwaitHistoricalEnvelopes {
         target: ReferencedGroupTarget,
         ver_i64: i64,
@@ -70,6 +70,16 @@ pub(super) enum PolicyWarmupSubPhase {
         epoch_id: String,
         enc_pk_b64: String,
         expected_root: String,
+    },
+    RefreshSelfKeysHistorical {
+        target: ReferencedGroupTarget,
+        ver_i64: i64,
+        head_state_hash: String,
+        policy_ref: GroupPrincipalPolicyRef,
+        epoch_id: String,
+        enc_pk_b64: String,
+        envelopes: Vec<Value>,
+        refresh: Box<SelfKeyEpochRefreshStep>,
     },
 }
 
@@ -83,6 +93,7 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) external_authorities: BTreeMap<String, Value>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
     pub(super) staged: StagedGroupPolicyWarmup,
+    pub(super) refreshed_self_keys: bool,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -150,6 +161,7 @@ impl GroupPolicyWarmupStep {
             external_authorities: BTreeMap::new(),
             pending_child: None,
             staged: StagedGroupPolicyWarmup::default(),
+            refreshed_self_keys: false,
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
@@ -208,47 +220,109 @@ impl GroupPolicyWarmupStep {
                         }
                     }
                 },
-                PolicyWarmupSubPhase::AwaitHistoricalEnvelopes {
+                PolicyWarmupSubPhase::RefreshSelfKeys {
+                    kind,
+                    existing_cp,
+                    bundle,
+                    mut refresh,
+                } => match refresh.step(deps, incoming.take())? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.sub = PolicyWarmupSubPhase::RefreshSelfKeys {
+                            kind,
+                            existing_cp,
+                            bundle,
+                            refresh,
+                        };
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                    SyncStepProgress::Done(_) => {
+                        self.sync_working_caller_user_keys(deps.exec);
+                        if let Some(req) =
+                            self.finish_bundle_verify(deps, &author_uid, kind, existing_cp, bundle)?
+                        {
+                            return Ok(SyncStepProgress::NeedHttp(req));
+                        }
+                    }
+                },
+                other => {
+                    if let Some(req) =
+                        self.step_historical_subphase(deps, &author_uid, other, incoming.take())?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
+            }
+        }
+    }
+
+    fn step_historical_subphase<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        author_uid: &str,
+        phase: PolicyWarmupSubPhase,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match phase {
+            PolicyWarmupSubPhase::AwaitHistoricalEnvelopes {
+                target,
+                ver_i64,
+                head_state_hash,
+                policy_ref,
+                epoch_id,
+                enc_pk_b64,
+                expected_root,
+            } => {
+                let raw = require_incoming_response(incoming, "group_historical_envelopes")?;
+                self.handle_historical_envelopes_response(
+                    author_uid,
                     target,
                     ver_i64,
                     head_state_hash,
                     policy_ref,
                     epoch_id,
                     enc_pk_b64,
-                    expected_root,
-                } => {
-                    let raw =
-                        require_incoming_response(incoming.take(), "group_historical_envelopes")?;
-                    let resp = decode_step_json_response(raw)?;
-                    verify_principal_member_envelopes_response(
-                        &resp,
-                        "group",
-                        &target.head.principal_id,
-                        target.head.key_epoch,
-                        &target.head.state_hash,
-                        &expected_root,
-                    )?;
-                    if let Some(envs) = resp.get("envelopes").and_then(Value::as_array)
-                        && let Some(sk) = unwrap_matching_member_envelope(
-                            envs,
-                            &author_uid,
-                            &enc_pk_b64,
-                            &self.working_caller,
-                        )?
-                    {
-                        let _ = self
-                            .working_caller
-                            .group_secret_keys_by_epoch_id
-                            .insert(epoch_id, sk);
-                    }
-                    self.record_staged_group(
-                        &target.head.principal_id,
-                        &target.organization_id,
-                        ver_i64,
-                        head_state_hash,
-                        policy_ref,
-                    );
-                }
+                    &expected_root,
+                    raw,
+                )?;
+                Ok(None)
+            }
+            PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
+                target,
+                ver_i64,
+                head_state_hash,
+                policy_ref,
+                epoch_id,
+                enc_pk_b64,
+                envelopes,
+                refresh,
+            } => self.step_refresh_historical(
+                deps,
+                author_uid,
+                target,
+                ver_i64,
+                head_state_hash,
+                policy_ref,
+                epoch_id,
+                enc_pk_b64,
+                envelopes,
+                refresh,
+                incoming,
+            ),
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn sync_working_caller_user_keys(&mut self, exec: &DefaultSyncLaneExecutor) {
+        for (fp, sk) in &exec.caller_keys().user_secret_keys_by_fingerprint {
+            if !self
+                .working_caller
+                .user_secret_keys_by_fingerprint
+                .contains_key(fp)
+            {
+                let _ = self
+                    .working_caller
+                    .user_secret_keys_by_fingerprint
+                    .insert(fp.clone(), sk.clone());
             }
         }
     }

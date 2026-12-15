@@ -1,6 +1,7 @@
-import type {
-  ContainerContentsStoreRuntime,
-  EngineClient,
+import {
+  type ContainerContentsStoreRuntime,
+  type EngineClient,
+  UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
 import type {
   EngineOrgReadModelResult,
@@ -195,11 +196,15 @@ export async function resolveUserShareRecipientFingerprint(input: {
   readonly userId: string;
 }): Promise<{
   readonly expectedRecipientFp: string;
+  readonly memberGroupId: string | undefined;
+  readonly memberGroupStateHash: string | undefined;
   readonly readModelCursor: string | undefined;
 } | null> {
   if (input.userId === input.callerUserId) {
     return {
       expectedRecipientFp: input.rootSigningKeyFingerprint,
+      memberGroupId: undefined,
+      memberGroupStateHash: undefined,
       readModelCursor: undefined,
     };
   }
@@ -221,11 +226,52 @@ export async function resolveUserShareRecipientFingerprint(input: {
   if (!expectedRecipientFp) return null;
   return {
     expectedRecipientFp,
+    memberGroupId:
+      readNonEmptyString(orgModelRes.readModel.state?.memberGroupId) ??
+      undefined,
+    memberGroupStateHash:
+      readNonEmptyString(orgModelRes.readModel.state?.memberGroupStateHash) ??
+      undefined,
     readModelCursor:
       orgModelRes.readModel.state?.cursor ??
       orgModelRes.readModel.appliedCursor ??
       undefined,
   };
+}
+
+export async function verifyEngineRosterRecipient(input: {
+  readonly client: EngineClient;
+  readonly membersGroupId?: string | null | undefined;
+  readonly membersStateHash?: string | null | undefined;
+  readonly organizationId: string;
+  readonly signers?:
+    | ReadonlyArray<EngineRemotePolicyHistorySignerInput>
+    | undefined;
+  readonly userId: string;
+}): Promise<void> {
+  const result = await runEngineRemoteOrgWorkflow(input.client, {
+    ...(input.membersGroupId ? { membersGroupId: input.membersGroupId } : {}),
+    ...(input.membersStateHash
+      ? { membersStateHash: input.membersStateHash }
+      : {}),
+    operation: "verifyRosterRecipient",
+    organizationId: input.organizationId,
+    ...(input.signers && input.signers.length > 0
+      ? { signers: input.signers }
+      : {}),
+    userId: input.userId,
+  });
+  const status = readNonEmptyString(readRecordField(result, "status"));
+  if (status === "verified" || status === "roster_vouched") {
+    return;
+  }
+  if (status === "refused") {
+    const message =
+      readNonEmptyString(readRecordField(result, "error")) ??
+      "Recipient identity verification failed";
+    throw new Error(message);
+  }
+  throw new UnverifiedUserIdentityError(input.userId);
 }
 
 export function buildUserShareTargetsAndSigners(

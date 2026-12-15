@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { EngineClientCommand } from "@tearleads/client-sdk";
+import {
+  type EngineClientCommand,
+  UnverifiedUserIdentityError,
+} from "@tearleads/client-sdk";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -35,6 +38,9 @@ describe("engineContainerShareWorkflow", () => {
       onWorkflow(kind, op, wfInput) {
         const uid = String(Reflect.get(wfInput, "userId") ?? "");
         const isBob = uid === "user-bob";
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return { data: { status: "verified" }, ok: true };
+        }
         if (kind === "remoteOrgWorkflow" && op === "importVerifiedUser") {
           const expectedFp = Reflect.get(
             wfInput,
@@ -167,7 +173,10 @@ describe("engineContainerShareWorkflow", () => {
       directoryUsers: [
         { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
       ],
-      onWorkflow(kind) {
+      onWorkflow(kind, op) {
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return { data: { status: "verified" }, ok: true };
+        }
         if (kind === "remoteOrgWorkflow") {
           return { data: bob.importData, ok: true };
         }
@@ -193,6 +202,9 @@ describe("engineContainerShareWorkflow", () => {
       ],
       onWorkflow(kind, op, wfInput) {
         const isBob = Reflect.get(wfInput, "userId") === "user-bob";
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return { data: { status: "verified" }, ok: true };
+        }
         if (kind === "remoteOrgWorkflow" && op === "importVerifiedUser") {
           return isBob
             ? { data: bob.importData, ok: true }
@@ -214,6 +226,60 @@ describe("engineContainerShareWorkflow", () => {
     ).rejects.toThrow(/caller device chain unavailable/);
     expect(
       callerFailHarness.commands.some(
+        (c) => c.method === "remoteContainerMutation",
+      ),
+    ).toBe(false);
+  });
+
+  test("shareWithUser refuses unvouched or tampered recipients before mutating grants", async () => {
+    const alice = await createAuthorRuntime("user-alice");
+    const bob = await createTestUserKeys();
+
+    const unvouchedHarness = createShareWorkflowHarness({
+      containerId: "folder-1",
+      directoryUsers: [
+        { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
+      ],
+      onWorkflow(kind, op) {
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return { data: { status: "unvouched" }, ok: true };
+        }
+        throw new Error(`Unexpected workflow: ${kind}:${op}`);
+      },
+    });
+    await expect(
+      shareWithBob(unvouchedHarness.client, alice.runtime),
+    ).rejects.toBeInstanceOf(UnverifiedUserIdentityError);
+    expect(
+      unvouchedHarness.commands.some(
+        (c) => c.method === "remoteContainerMutation",
+      ),
+    ).toBe(false);
+
+    const refusedHarness = createShareWorkflowHarness({
+      containerId: "folder-1",
+      directoryUsers: [
+        { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
+      ],
+      onWorkflow(kind, op) {
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return {
+            data: {
+              code: "bundle_fingerprint_mismatch",
+              error: "substituted recipient identity",
+              status: "refused",
+            },
+            ok: true,
+          };
+        }
+        throw new Error(`Unexpected workflow: ${kind}:${op}`);
+      },
+    });
+    await expect(
+      shareWithBob(refusedHarness.client, alice.runtime),
+    ).rejects.toThrow(/substituted recipient identity/);
+    expect(
+      refusedHarness.commands.some(
         (c) => c.method === "remoteContainerMutation",
       ),
     ).toBe(false);
@@ -254,6 +320,9 @@ describe("engineContainerShareWorkflow", () => {
         throw new Error(`Unexpected command: ${cmd.method}`);
       },
       onWorkflow(kind, op, wfInput) {
+        if (kind === "remoteOrgWorkflow" && op === "verifyRosterRecipient") {
+          return { data: { status: "verified" }, ok: true };
+        }
         if (kind === "remoteOrgWorkflow" && op === "importVerifiedUser") {
           const uid = String(Reflect.get(wfInput, "userId") ?? "");
           importedUserIds.push(uid);
