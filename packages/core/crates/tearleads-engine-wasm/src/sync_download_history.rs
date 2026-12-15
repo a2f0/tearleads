@@ -3,6 +3,7 @@
 //! `downloadCompletion.ts`, and `metadataDownloadCompletion.ts`.
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
@@ -136,6 +137,11 @@ impl CompletedDownloadHistory {
     }
 }
 
+fn cached_empty_version_vector() -> &'static str {
+    static EMPTY_VV: OnceLock<String> = OnceLock::new();
+    EMPTY_VV.get_or_init(empty_version_vector).as_str()
+}
+
 /// Returns `true` iff `record` is currently in the pending download queue
 /// (`listPendingDownloads` parity: synced shell never pulled, or non-null
 /// `pull_continuation`).
@@ -147,7 +153,7 @@ pub(crate) fn is_content_queued_for_download(record: &DocumentRecord) -> bool {
         return true;
     }
     record.app_kind == CONTAINER_METADATA_APP_KIND
-        && record.snapshot_end_version == empty_version_vector()
+        && record.snapshot_end_version == cached_empty_version_vector()
 }
 
 /// Records a completed document or container-metadata download when a sync

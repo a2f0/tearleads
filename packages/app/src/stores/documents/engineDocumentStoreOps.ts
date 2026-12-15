@@ -179,9 +179,10 @@ export async function runEngineRestoreDocumentContent(
   const ready = await ctx.ensureInitialized();
   if (!ready || !ctx.getSnapshot().canWrite) return false;
   if (options?.stillCurrent && !options.stillCurrent()) return false;
-  const liveBeforeRestore = ctx.getSnapshot().attachments;
+  let liveBeforeRestore = ctx.getSnapshot().attachments;
   try {
     const restoreRes = await ctx.runExclusiveWhileClosed(() => {
+      liveBeforeRestore = ctx.getSnapshot().attachments;
       const userId = ctx.getUserId();
       return ctx.client.dispatch({
         method: "restoreDocumentContent",

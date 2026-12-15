@@ -24,15 +24,15 @@ use super::step_attach_recover::{
     RecoverDetachedTargetSlot, RecoverPhase, RecoveredDetachedAttachment, RecoveryWorkState,
 };
 use super::step_attach_recover_support::{
-    MAX_RECOVERY_PAGES_PER_SLOT, build_recoverable_page_path, candidate_matches_target_metadata,
-    expected_max_encrypted_bytes, is_fatal_recovery_error, maybe_record_candidate_incident,
-    persist_recovered_attachment_slot,
+    MAX_RECOVERY_PAGES_PER_SLOT, build_recoverable_blob_path, build_recoverable_page_path,
+    candidate_matches_target_metadata, expected_max_encrypted_bytes, is_fatal_recovery_error,
+    maybe_record_candidate_incident, persist_recovered_attachment_slot,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     decode_step_raw_response, require_incoming_response,
 };
-use super::{SyncError, hex_lower, validate_path_segment};
+use super::{SyncError, hex_lower};
 
 struct VerifiedCandidateDownload {
     doc_auth: DocumentWriteAuthorizationEvidence,
@@ -69,7 +69,7 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         document_authorization: &doc_auth,
         signer_public_keys: deps.exec.signer_public_keys(),
     })?;
-    validate_path_segment(&candidate.blob_id, "blobId")?;
+    let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
     let slot_intent = DocumentAttachmentSlotIntent {
         slot_id: target.slot_id.clone(),
@@ -77,15 +77,9 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         content_sha256: target.content_sha256.clone(),
         max_encrypted_bytes: Some(max_encrypted),
     };
-    let request = deps.env.build_json_request(
-        HttpMethod::Get,
-        &format!(
-            "/documents/{document_id}/attachments/recoverable/{}/download",
-            candidate.blob_id
-        ),
-        None,
-        true,
-    )?;
+    let request = deps
+        .env
+        .build_json_request(HttpMethod::Get, &desc_path, None, true)?;
     Ok(VerifiedCandidateDownload {
         doc_auth,
         slot_intent,
@@ -101,10 +95,7 @@ fn start_candidate_download<P: StepPorts>(
     candidate: &BlobAttachmentSummaryWire,
     raw: Result<HttpResponse, PortError>,
 ) -> Result<(BlobDownloadDescriptorWire, HttpRequest, BlobDownloadMode), SyncError> {
-    let api_bytes_path = format!(
-        "/documents/{document_id}/attachments/recoverable/{}/bytes",
-        candidate.blob_id
-    );
+    let api_bytes_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "bytes")?;
     let resp = decode_step_json_response(raw)?;
     let desc = parse_download_descriptor(&resp, &candidate.blob_id)?;
     let (req, mode) =

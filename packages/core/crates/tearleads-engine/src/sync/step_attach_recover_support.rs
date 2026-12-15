@@ -72,6 +72,18 @@ pub(super) fn build_recoverable_page_path(
     Ok(path)
 }
 
+pub(super) fn build_recoverable_blob_path(
+    document_id: &str,
+    blob_id: &str,
+    suffix: &str,
+) -> Result<String, SyncError> {
+    validate_path_segment(document_id, "documentId")?;
+    validate_path_segment(blob_id, "blobId")?;
+    Ok(format!(
+        "/documents/{document_id}/attachments/recoverable/{blob_id}/{suffix}"
+    ))
+}
+
 pub(super) fn expected_max_encrypted_bytes(plaintext_byte_length: u64) -> Result<u64, SyncError> {
     let chunk_count = compute_blob_chunk_count(plaintext_byte_length, BLOB_CHUNK_SIZE_BYTES)?;
     compute_blob_encrypted_byte_length(
