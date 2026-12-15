@@ -9,7 +9,6 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
-use tearleads_engine::blobs::{EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::seed::refusals::{SeedSyncRefusalsLocalInput, seed_sync_refusals_local};
 use tearleads_engine::seed::runner::{SeedContinuityLocalInput, seed_continuity_local};
 use tearleads_engine::seed::spec::MemoryAssetSource;
@@ -18,9 +17,8 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_bool, opt_str, req_str};
-use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
-};
+use crate::commands_backup::HostEncryptedBlobStore;
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::remote_tape::req_b64_secret;
 use crate::session_state::WasmEngineState;
 
@@ -55,9 +53,11 @@ fn parse_opt_b64_secret(
 
 /// Resolves the epoch-1 ML-KEM-1024 user encryption secret key for local
 /// Continuity seeding/verification: prefers an explicit parameter, then falls
-/// back to the locally enrolled `user_device_enrollments` row (resolved via
-/// explicit `identityTrustDomain` or the active sync runtime's `api_origin`)
-/// so secret keys never need to cross the JS boundary.
+/// back to an `Enrolled` `user_device_enrollments` row (resolved via explicit
+/// `identityTrustDomain` or the active sync runtime's `api_origin`) so secret
+/// keys never need to cross the JS boundary. Returns `None` (allowing v1
+/// fallback for unauthenticated/offline local seeding) when no explicit key
+/// and no `Enrolled` row with epoch secrets are present.
 fn resolve_seed_epoch1_user_encryption_key<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     state: &WasmEngineState,
@@ -100,7 +100,7 @@ fn resolve_seed_epoch1_user_encryption_key<H: EngineHostCallbacks>(
     };
     let pair =
         derive_user_encryption_key_pair(epoch1).map_err(|e| ("seed_error", e.to_string()))?;
-    Ok(Some(Zeroizing::new(pair.secret_key.to_vec())))
+    Ok(Some(pair.secret_key))
 }
 
 fn parse_memory_assets(params: &Value) -> Result<MemoryAssetSource, (&'static str, String)> {
@@ -167,7 +167,7 @@ struct PreparedLocalSeed<'a, 'h, H: EngineHostCallbacks> {
     signing_private_key: Zeroizing<Vec<u8>>,
     epoch1_enc: Option<Zeroizing<Vec<u8>>>,
     assets: MemoryAssetSource,
-    blob_store: EncryptedBlobStore<HostBlobStore<'h, H>, PureRustBulkCrypto, HostRng<'h, H>>,
+    blob_store: HostEncryptedBlobStore<'h, H>,
     storage: HostStoragePort<'h, H>,
 }
 

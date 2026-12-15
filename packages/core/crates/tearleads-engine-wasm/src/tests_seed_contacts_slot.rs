@@ -197,3 +197,20 @@ fn local_seed_falls_back_to_v1_when_enrollment_removed_and_rejects_short_explici
     let expected_v1 = derive_contacts_system_slot_v1(&h.actor.author.signer_secret_key).unwrap();
     assert_eq!(slot.as_deref(), Some(expected_v1.as_str()));
 }
+
+#[test]
+fn local_seed_ignores_pending_enrollment_even_with_non_empty_epoch_secrets() {
+    let mut h = SeedSlotHarness::new();
+    let epoch1_seed = [0x55_u8; 32];
+    h.save_enrollment(DeviceEnrollmentStatus::Pending, &[epoch1_seed]);
+
+    let slot = h.seed_and_read_contacts_slot(Some(TRUST_DOMAIN));
+    let epoch1_sk = derive_user_encryption_key_pair(&epoch1_seed)
+        .unwrap()
+        .secret_key;
+    let expected_v1 = derive_contacts_system_slot_v1(&h.actor.author.signer_secret_key).unwrap();
+    let pending_v2 = derive_contacts_system_slot_v2(&epoch1_sk).unwrap();
+    assert_eq!(slot.as_deref(), Some(expected_v1.as_str()));
+    assert_ne!(slot.as_deref(), Some(pending_v2.as_str()));
+    h.verify_ok(Some(TRUST_DOMAIN));
+}

@@ -53,11 +53,12 @@ export function createRustEngineHostConfigForTest(
 
 export async function openWasmEngineClientForTest(options?: {
   readonly allowLocalSeeding?: boolean | undefined;
+  readonly database?: Database | undefined;
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
 }): Promise<EngineClient> {
   const wasmModule = await loadEngineWasmModule();
-  const db = new Database(":memory:");
+  const db = options?.database ?? new Database(":memory:");
   const allowLocalSeeding = options?.allowLocalSeeding === true;
   const host = createEngineWasmHost({
     ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
