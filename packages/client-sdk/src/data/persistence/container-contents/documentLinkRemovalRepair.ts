@@ -119,11 +119,20 @@ async function repairRemovedLinks(input: {
         .select()
         .from(documentIntentLinkTargets)
         .where(eq(documentIntentLinkTargets.intentId, intent.id ?? ""))
-    ).filter((target) =>
-      target.operation === "unlink"
-        ? !(discardedMove && target.containerId === intent.sourceContainerId)
-        : !removed.has(target.containerId),
-    );
+    ).filter((target) => {
+      if (target.operation === "unlink") {
+        return !(
+          discardedMove && target.containerId === intent.sourceContainerId
+        );
+      }
+      if (
+        target.operation === "keep" &&
+        (discardedMove || intentType === DOCUMENT_LINK_INTENT_TYPE)
+      ) {
+        return false;
+      }
+      return !removed.has(target.containerId);
+    });
     await tx
       .delete(documentIntentLinkTargets)
       .where(eq(documentIntentLinkTargets.intentId, intent.id ?? ""))

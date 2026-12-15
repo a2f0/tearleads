@@ -87,6 +87,29 @@ async function reassignPrimaryDocumentsForContainer(
   });
 }
 
+const RETARGETED_TARGET_OPERATIONS = ["link", "keep"] as const;
+
+function retargetLinkTargets(
+  targets: ReadonlyArray<typeof documentIntentLinkTargets.$inferSelect>,
+  fromContainerId: string,
+  toContainerId: string,
+  intentId: string,
+) {
+  const retained = new Map(
+    targets.map((target) => [target.containerId, target.operation]),
+  );
+  const operation = retained.get(fromContainerId);
+  if (operation === "link" || operation === "keep") {
+    retained.delete(fromContainerId);
+    retained.set(toContainerId, "link");
+  }
+  return uniqueSortedStrings([...retained.keys()]).map((containerId) => ({
+    intentId,
+    containerId,
+    operation: retained.get(containerId) ?? "link",
+  }));
+}
+
 async function reassignDocumentMoveIntentsForContainer(
   input: ContainerDocumentReassignmentInput,
 ): Promise<void> {
@@ -115,7 +138,10 @@ async function reassignDocumentMoveIntentsForContainer(
               .where(
                 and(
                   eq(documentIntentLinkTargets.containerId, fromContainerId),
-                  eq(documentIntentLinkTargets.operation, "link"),
+                  inArray(
+                    documentIntentLinkTargets.operation,
+                    RETARGETED_TARGET_OPERATIONS,
+                  ),
                 ),
               ),
           ),
@@ -132,24 +158,14 @@ async function reassignDocumentMoveIntentsForContainer(
       .delete(documentIntentLinkTargets)
       .where(eq(documentIntentLinkTargets.intentId, intent.id ?? ""))
       .run();
-    const retained = new Map(
-      targets.map((target) => [target.containerId, target.operation]),
+    const nextTargets = retargetLinkTargets(
+      targets,
+      fromContainerId,
+      toContainerId,
+      id,
     );
-    if (retained.get(fromContainerId) === "link") {
-      retained.delete(fromContainerId);
-      retained.set(toContainerId, "link");
-    }
-    if (retained.size)
-      await tx
-        .insert(documentIntentLinkTargets)
-        .values(
-          uniqueSortedStrings([...retained.keys()]).map((containerId) => ({
-            intentId: id,
-            containerId,
-            operation: retained.get(containerId) ?? "link",
-          })),
-        )
-        .run();
+    if (nextTargets.length)
+      await tx.insert(documentIntentLinkTargets).values(nextTargets).run();
     await tx
       .update(localIntents)
       .set({

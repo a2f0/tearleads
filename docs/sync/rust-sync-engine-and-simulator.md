@@ -29,9 +29,13 @@ compose the shared Rust lane admission primitives from
   `DEFAULT_LANE_BACKOFF_MS = 2,000 ms` up to `MAX_LANE_BACKOFF_MS = 60,000 ms`
   without stalling unrelated lanes.
 - **Organization sync pauses and citations:** honors fail-closed per-organization
-  sync pause rules, tracks held `knownCitations`, and integrates
-  `RealtimeController` for `/events` WebSocket ticket resolution and
-  invalidation hints.
+  sync pause rules (requesting a root crawl upon resume), tracks held
+  `knownCitations`, runs the paired unwatermarked `idsOnly: true`
+  `RootMembershipSweep` to propagate policy-driven container and document
+  effective access below the root
+  ([`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)),
+  and integrates `RealtimeController` for `/events` WebSocket ticket resolution
+  and invalidation hints.
 
 ## Step-driven Sans-I/O `WasmSyncRuntime`
 

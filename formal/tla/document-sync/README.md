@@ -188,6 +188,17 @@ incomplete-crawl fallback vouching against shared acknowledgements and
 per-container pending discovery retries. See the
 [production mapping and negative controls](./CatchUpCoordination.md).
 
+[`RootAccessPropagation.tla`](./RootAccessPropagation.tla) models the paired
+unwatermarked `idsOnly: true` root-membership sweep that propagates
+principal-policy access changes below the root on warm catch-up
+([#3898](https://github.com/a2f0/tearleads/issues/3898)). Incomplete or failed
+sweeps never reconcile, paused organizations defer access updates until resume
+requests a root crawl, pending local container moves and document placements
+(including `replace_linked_containers` Trash and keep moves) derive effective
+access from server-accepted baselines, and promoting `Roster Profiles` to
+`admin` resets its watermark and records an owed document-lane listing. See the
+[production mapping and negative controls](./RootAccessPropagation.md).
+
 [`SharedDatabaseListing.tla`](./SharedDatabaseListing.tla) adds a second
 runtime on the same database, such as a second browser tab. The two share the
 lane watermark, the debt and the saved record, and each keeps its own copy of

@@ -166,7 +166,7 @@ Models under [`document-sync/`](./document-sync), summarized in its
 [index](./document-sync/README.md): sync lanes, keyring reachability, deferred
 tails, the outgoing-queue merge, false-span voids, content-key commitments,
 peer ownership, recovery probes, metadata and document listings, discovery lane
-resumption, and attachment keys and content.
+resumption, root-membership access propagation, and attachment keys and content.
 
 ## Local Trust
 

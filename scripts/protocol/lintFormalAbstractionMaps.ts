@@ -236,20 +236,25 @@ const WIRE_TAG_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
 
 /**
  * All segments of a dotted seam must occur together in one file, in actual
- * code. Snake_case wire tags are string contracts, so they must instead occur
- * as quoted literals outside comments.
+ * code. Snake_case tokens match either as quoted string wire tags outside
+ * comments or as actual Rust `fn <name>` definitions in `.rs` sources.
  */
 function productionSeamExists(
   lexedByPath: ReadonlyMap<string, LexedSource>,
   token: string,
 ): boolean {
-  const lexedFiles = [...lexedByPath.values()];
+  const entries = [...lexedByPath.entries()];
   if (WIRE_TAG_PATTERN.test(token)) {
     const quoted = new RegExp(`["'\`]${token}["'\`]`);
-    return lexedFiles.some((lexed) => quoted.test(lexed.withoutComments));
+    const rustFn = new RegExp(`\\bfn\\s+${token}\\b`);
+    return entries.some(
+      ([path, lexed]) =>
+        quoted.test(lexed.withoutComments) ||
+        (path.endsWith(".rs") && rustFn.test(lexed.withoutCommentsAndStrings)),
+    );
   }
   const segments = token.split(".").filter((segment) => segment.length > 0);
-  return lexedFiles.some((lexed) =>
+  return entries.some(([, lexed]) =>
     segments.every((segment) =>
       hasWordOccurrence(lexed.withoutCommentsAndStrings, segment),
     ),

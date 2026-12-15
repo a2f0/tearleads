@@ -32,6 +32,7 @@ import { PURGE_SCOPE_NEGATIVE_CONTROLS } from "./protocolPurgeScopeNegativeContr
 import { READ_MODEL_STAMP_NEGATIVE_CONTROLS } from "./protocolReadModelStampNegativeControls";
 import { RECOVERY_NEGATIVE_CONTROLS } from "./protocolRecoveryNegativeControls";
 import { RESTART_PROBE_NEGATIVE_CONTROLS } from "./protocolRestartProbeNegativeControls";
+import { ROOT_ACCESS_PROPAGATION_NEGATIVE_CONTROLS } from "./protocolRootAccessPropagationNegativeControls";
 import { SESSION_RETRY_NEGATIVE_CONTROLS } from "./protocolSessionRetryNegativeControls";
 import { STAGE_PROMOTION_NEGATIVE_CONTROLS } from "./protocolStagePromotionNegativeControls";
 import { SYNC_LANE_NEGATIVE_CONTROLS } from "./protocolSyncLaneNegativeControls";
@@ -81,6 +82,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...PEER_OWNERSHIP_NEGATIVE_CONTROLS,
   ...RECOVERY_NEGATIVE_CONTROLS,
   ...RESTART_PROBE_NEGATIVE_CONTROLS,
+  ...ROOT_ACCESS_PROPAGATION_NEGATIVE_CONTROLS,
   ...CONTAINER_ADOPTION_NEGATIVE_CONTROLS,
   ...DOCUMENT_ADOPTION_NEGATIVE_CONTROLS,
   ...CONTAINER_CLOCK_NEGATIVE_CONTROLS,

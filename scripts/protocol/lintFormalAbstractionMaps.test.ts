@@ -258,6 +258,32 @@ test("snake_case wire tags match as quoted string contracts", () => {
   ).toEqual([
     `${DOC_PATH}:7: \`resync_required\` not found together in any production package source file`,
   ]);
+  // Actual Rust `fn` declarations match snake_case seams; local variables and comments do not.
+  expect(
+    verifyAbstractionMaps({
+      ...tagged,
+      productionFiles: [
+        {
+          content: "pub fn resync_required() {}",
+          path: "packages/core/crates/tearleads-client/src/a.rs",
+        },
+      ],
+    }),
+  ).toEqual([]);
+  expect(
+    verifyAbstractionMaps({
+      ...tagged,
+      productionFiles: [
+        {
+          content:
+            "// fn resync_required()\nfn other() { let resync_required = 1; }",
+          path: "packages/core/crates/tearleads-client/src/a.rs",
+        },
+      ],
+    }),
+  ).toEqual([
+    `${DOC_PATH}:7: \`resync_required\` not found together in any production package source file`,
+  ]);
 });
 
 test("VARIABLES declarations consume only comma-continued lines", () => {

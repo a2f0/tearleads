@@ -360,3 +360,10 @@
 1 device-chain-removed-device-submits
 1 device-chain-artifact-cites-inactive-state
 1 device-chain-client-accepts-rollback
+1 root-access-applies-while-org-paused
+1 root-access-derives-doc-from-optimistic-links
+1 root-access-drops-remote-reparent-source
+1 root-access-drops-unlinks-on-replace
+1 root-access-reconciles-failed-sweep
+1 root-access-skips-crawl-on-org-resume
+1 root-access-skips-roster-admin-owe
