@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { EMPTY_VERSION_VECTOR } from "@tearleads/app-domain/utils/versionVector";
 import {
   createDocumentStore,
   defaultDocumentsPersistence,
   deriveStableDocumentId,
   type ResolvedUserIdentity,
 } from "@tearleads/client-sdk";
-import { emptyVersionVector } from "@tearleads/loro";
 import {
   CONTACTS_CONTAINER_ID,
   createRecoveryContactsRuntime,
@@ -51,7 +51,7 @@ test("contact creation does not acknowledge a refused store open", async () => {
 
 for (const [shell, snapshotEndVersion] of [
   ["unopened", ""],
-  ["opened", emptyVersionVector()],
+  ["opened", EMPTY_VERSION_VECTOR],
 ] as const) {
   for (const operation of ["bootstrap", "import"] as const) {
     test(`self ${operation} refuses an ${shell} shell and retries the hydrated backing record`, async () => {

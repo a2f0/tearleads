@@ -105,7 +105,6 @@
     "drizzle-orm": "0.45.4"
   },
   "devDependencies": {
-    "@tearleads/loro": "workspace:*",
     "@tearleads/test-utils": "workspace:*",
     "@types/bun": "catalog:"
   }

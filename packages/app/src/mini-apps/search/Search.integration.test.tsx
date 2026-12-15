@@ -3,15 +3,7 @@ import {
   type DocumentSearchInput,
   type DocumentSearchResult,
   defaultDocumentsPersistence,
-  initializeStoredDocumentKind,
-  writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
 import { WindowStateProvider } from "@tearleads/windowing";
 import {
   act,
@@ -21,6 +13,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import { buildRustLoroSnapshotForTest } from "../../../test/helpers/inMemoryEngineClientFactory";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
 import { MiniAppBusProvider } from "../shared/bus/bus";
@@ -330,37 +323,30 @@ describe("Search mini-app real Tearleads SDK integration", () => {
     );
     let view: ReturnType<typeof render> | null = null;
     try {
-      const doc = await createDocument("search-todo-ui-peer");
-      try {
-        initializeStoredDocumentKind(doc, "todo_list");
-        writeStoredDocumentFields(doc, "todo_list", {
+      const checkpoint = await buildRustLoroSnapshotForTest({
+        documentKind: "todo_list",
+        fields: {
           description: "Milk and eggs",
           listName: "Weekend Errands",
-        });
-        doc.commit();
-        const version = encodeVersionVector(doc);
-        await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-          execSql,
-          {
-            accessEpoch: 1,
-            containerId: "folder-root",
-            documentId: null,
-            documentKind: "todo_list",
-            id: "doc-todo-errands",
-            snapshotEndVersion: version,
-            text: "",
-            title: "Weekend Errands",
-          },
-          {
-            endVersionVector: version,
-            snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
-          },
-          { updatedAt: "2026-01-03T00:00:00.000Z" },
-          async () => undefined,
-        );
-      } finally {
-        doc.free();
-      }
+        },
+        localId: "doc-todo-errands",
+      });
+      await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
+        execSql,
+        {
+          accessEpoch: 1,
+          containerId: "folder-root",
+          documentId: null,
+          documentKind: "todo_list",
+          id: "doc-todo-errands",
+          snapshotEndVersion: checkpoint.endVersionVector,
+          text: "",
+          title: "Weekend Errands",
+        },
+        checkpoint,
+        { updatedAt: "2026-01-03T00:00:00.000Z" },
+        async () => undefined,
+      );
 
       view = renderSearchApp();
       fireEvent.change(view.getByRole("searchbox"), {

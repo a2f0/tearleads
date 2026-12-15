@@ -4,15 +4,10 @@ import {
   PASSCODE_FIELD_KEYS,
   passcodeDocumentProjectorDefinition,
 } from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "@tearleads/app-domain/document-types/projectors";
-import {
-  type DocumentProjection,
-  type DocumentRowSummary,
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
+import type {
+  DocumentProjection,
+  DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
 import { formatPasscodeExpiry } from "./passcodeAttributes";
 
 function project(
@@ -27,12 +22,8 @@ function project(
   });
 }
 
-test("a passcode snapshot keeps every field exactly as written", async () => {
-  const doc = await createDocument("passcode");
-  initializeStoredDocumentKind(doc, PASSCODE_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled passcode",
-  );
+test("a passcode projection keeps every field exactly as written", () => {
+  expect(project({}).title).toBe("Untitled passcode");
   // Leading and trailing spaces survive: an imported password is not trimmed.
   const fields = {
     title: " Mail ",
@@ -48,11 +39,7 @@ test("a passcode snapshot keeps every field exactly as written", async () => {
     sourceModifiedAt: "2026-06-01T12:00:00.000Z",
   };
   expect(Object.keys(fields).sort()).toEqual([...PASSCODE_FIELD_KEYS].sort());
-  writeStoredDocumentFields(doc, PASSCODE_DOCUMENT_KIND, fields, projectors);
-  const restored = await createDocument("restored-passcode");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: PASSCODE_DOCUMENT_KIND,
+  expect(project(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "Mail",

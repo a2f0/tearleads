@@ -1,5 +1,6 @@
 import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import { EMPTY_VERSION_VECTOR } from "@tearleads/app-domain/utils/versionVector";
 import {
   createMemoryBlobStore,
   type DocumentStore,
@@ -7,7 +8,6 @@ import {
   exportLocalBackupBytes,
   Tearleads,
 } from "@tearleads/client-sdk";
-import { emptyVersionVector } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 
 function waitForTree(
@@ -90,7 +90,7 @@ async function buildContainerViewSeed(output: string) {
         text: "",
         accessEpoch: 1,
         effectiveAccessLevel: "admin",
-        snapshotEndVersion: emptyVersionVector(),
+        snapshotEndVersion: EMPTY_VERSION_VECTOR,
       });
       const store = links.openDocument({
         localId,

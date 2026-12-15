@@ -4,16 +4,9 @@ import {
   createMemoryBlobStore,
   defaultContainerContentsPersistence,
   defaultDocumentsPersistence,
-  initializeStoredDocumentKind,
   Tearleads,
 } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   RoutedPane,
@@ -36,6 +29,7 @@ import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
 import { AppNavigationTestProvider } from "./appNavigationTestProvider";
+import { buildRustLoroSnapshotForTest } from "./inMemoryEngineClientFactory";
 import { createMiniApps, EmptyMiniApp } from "./miniAppBusFixtures";
 
 interface HistoryRecord {
@@ -120,34 +114,27 @@ export async function seedSearchNote(
     readonly title: string;
   },
 ) {
-  const doc = await createDocument(`peer-${input.id}`);
-  try {
-    initializeStoredDocumentKind(doc, "note");
-    doc.getText("text").insert(0, input.text);
-    doc.commit();
-    const version = encodeVersionVector(doc);
-    await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      {
-        accessEpoch: 1,
-        containerId: input.containerId,
-        documentId: null,
-        documentKind: "note",
-        id: input.id,
-        snapshotEndVersion: version,
-        text: input.title,
-        title: input.title,
-      },
-      {
-        endVersionVector: version,
-        snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
-      },
-      { updatedAt: "2026-01-02T00:00:00.000Z" },
-      async () => undefined,
-    );
-  } finally {
-    doc.free();
-  }
+  const checkpoint = await buildRustLoroSnapshotForTest({
+    documentKind: "note",
+    localId: input.id,
+    text: input.text,
+  });
+  await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
+    execSql,
+    {
+      accessEpoch: 1,
+      containerId: input.containerId,
+      documentId: null,
+      documentKind: "note",
+      id: input.id,
+      snapshotEndVersion: checkpoint.endVersionVector,
+      text: input.title,
+      title: input.title,
+    },
+    checkpoint,
+    { updatedAt: "2026-01-02T00:00:00.000Z" },
+    async () => undefined,
+  );
 }
 
 export async function createSearchShellFixture(

@@ -213,3 +213,66 @@ export function createInMemoryEngineClientFactory(options?: {
     },
   };
 }
+
+/**
+ * Generates an authentic full-history Loro snapshot and version vector using
+ * the Rust `tearleads-engine-wasm` CRDT runtime without JS `@tearleads/loro`.
+ */
+export async function buildRustLoroSnapshotForTest(input: {
+  readonly documentKind: string;
+  readonly fields?: Readonly<Record<string, string>> | undefined;
+  readonly localId: string;
+  readonly text?: string | undefined;
+}): Promise<{ readonly endVersionVector: string; readonly snapshot: string }> {
+  const wasmModule = await loadEngineWasmModule();
+  const db = new Database(":memory:");
+  const host = createEngineWasmHost({
+    blobEncryption: {
+      key: new Uint8Array(32).fill(0x5a),
+      namespace: "test-snapshot-builder",
+    },
+    blobs: createMemoryEngineBlobStore(),
+    database: createBunSqliteAdapter(db),
+    runtimePeerSeed: `peer-${input.localId}`,
+    wasmModule,
+  });
+  try {
+    host.migrateSchema();
+    host.upsertContainer({
+      displayName: "Snapshot Root",
+      effectiveAccessLevel: "admin",
+      id: "snapshot-root",
+      localCreatedAt: "2026-01-01T00:00:00.000Z",
+      localUpdatedAt: "2026-01-01T00:00:00.000Z",
+      organizationId: "snapshot-org",
+    });
+    host.saveDocument({
+      containerId: "snapshot-root",
+      documentKind: input.documentKind,
+      ...(input.fields !== undefined ? { fields: input.fields } : {}),
+      localId: input.localId,
+      organizationId: "snapshot-org",
+      ...(input.text !== undefined ? { text: input.text } : {}),
+    });
+    const row = db
+      .query(
+        'SELECT "update_data", "partial_end_version_vector" FROM "document_history_updates" WHERE "local_id" = ? LIMIT 1',
+      )
+      .get(input.localId) as {
+      readonly partial_end_version_vector: string;
+      readonly update_data: string;
+    } | null;
+    if (!row) {
+      throw new Error(
+        `Rust engine did not write history update for ${input.localId}`,
+      );
+    }
+    return {
+      endVersionVector: row.partial_end_version_vector,
+      snapshot: row.update_data,
+    };
+  } finally {
+    host.dispose();
+    db.close();
+  }
+}

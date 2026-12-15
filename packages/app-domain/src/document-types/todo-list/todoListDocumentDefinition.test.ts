@@ -1,12 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  type DocumentRowSummary,
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
+import type { DocumentRowSummary } from "@tearleads/client-sdk";
 import {
   TODO_LIST_DOCUMENT_KIND,
   todoListDocumentProjectorDefinition,
@@ -24,18 +17,10 @@ function project(
   });
 }
 
-test("a to-do list snapshot keeps its name and description", async () => {
-  const doc = await createDocument("todo");
-  initializeStoredDocumentKind(doc, TODO_LIST_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled to-do list",
-  );
+test("a to-do list projection keeps its name and description", () => {
+  expect(project({}).title).toBe("Untitled to-do list");
   const fields = { description: "Before Friday", listName: "Errands" };
-  writeStoredDocumentFields(doc, TODO_LIST_DOCUMENT_KIND, fields, projectors);
-  const restored = await createDocument("restored-todo");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: TODO_LIST_DOCUMENT_KIND,
+  expect(project(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "Errands",

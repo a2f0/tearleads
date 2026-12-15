@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
 import {
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
-import { readBirthCertificateFieldsFromRecord } from "./birthCertificateDocumentDefinition";
+  BIRTH_CERTIFICATE_DOCUMENT_KIND,
+  readBirthCertificateFieldsFromRecord,
+} from "./birthCertificateDocumentDefinition";
 
-test("birth certificate fields survive a Loro snapshot and project a human title", async () => {
-  const document = await createDocument("birth-certificate-fields");
+function projectBirthCertificate(fields: Readonly<Record<string, unknown>>) {
+  return projectDocumentWithRust({
+    documentKind: BIRTH_CERTIFICATE_DOCUMENT_KIND,
+    rows: [],
+    structuredFields: fields,
+    text: "",
+  });
+}
+
+test("birth certificate fields project cleanly with a human title", () => {
   const fields = {
     certificateNumber: "UT-B-1991-0314-042",
     fullName: "Maya Elena Reyes",
@@ -19,46 +24,17 @@ test("birth certificate fields survive a Loro snapshot and project a human title
     issuingAuthority: "Aurelia Civil Registry, Utopia",
     issueDate: "1991-03-20",
   };
-  initializeStoredDocumentKind(
-    document,
-    "birth_certificate",
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  writeStoredDocumentFields(
-    document,
-    "birth_certificate",
-    fields,
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  const restored = await createDocument("birth-certificate-restored");
-  restored.import(document.export({ mode: "snapshot" }));
-  expect(
-    readStoredDocumentState(restored, APP_DOCUMENT_PROJECTOR_DEFINITIONS),
-  ).toMatchObject({
-    documentKind: "birth_certificate",
+  expect(projectBirthCertificate(fields)).toMatchObject({
+    fieldValidationIssues: [],
     title: "Birth Certificate Maya Elena Reyes",
     structuredFields: fields,
   });
 });
 
-test("empty and number-only birth certificates have useful titles", async () => {
-  const document = await createDocument("birth-certificate-title");
-  initializeStoredDocumentKind(
-    document,
-    "birth_certificate",
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
+test("empty and number-only birth certificates have useful titles", () => {
+  expect(projectBirthCertificate({}).title).toBe("Untitled birth certificate");
   expect(
-    readStoredDocumentState(document, APP_DOCUMENT_PROJECTOR_DEFINITIONS).title,
-  ).toBe("Untitled birth certificate");
-  writeStoredDocumentFields(
-    document,
-    "birth_certificate",
-    { certificateNumber: "  BC-42  " },
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  expect(
-    readStoredDocumentState(document, APP_DOCUMENT_PROJECTOR_DEFINITIONS).title,
+    projectBirthCertificate({ certificateNumber: "  BC-42  " }).title,
   ).toBe("Birth Certificate BC-42");
 });
 

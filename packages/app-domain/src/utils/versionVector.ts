@@ -58,8 +58,14 @@ function readVarintZigzagI32(bytes: Uint8Array, cursor: Cursor): number {
 }
 
 /**
+ * Canonical base64-encoded empty Loro `VersionVector` (postcard `Map<u64, i32>`
+ * with 0 entries: a single zero varint byte `0x00`).
+ */
+export const EMPTY_VERSION_VECTOR = "AA==";
+
+/**
  * Decodes a base64-encoded Loro `VersionVector` (postcard `Map<u64, i32>`)
- * without loading the `@tearleads/loro` WASM bundle.
+ * directly in TypeScript without any JS WASM CRDT runtime.
  */
 function decodeVersionVectorEntries(
   encoded: string | null | undefined,
@@ -94,8 +100,6 @@ function decodeVersionVectorEntries(
 
 /**
  * Pure canonical equality comparison for base64-encoded Loro version vectors.
- * Matches `@tearleads/loro`'s `versionVectorsEqual` semantics without pulling
- * `loro-crdt` WASM into `app-domain` or `app` production bundles.
  */
 export function versionVectorsEqual(
   left: string | null | undefined,

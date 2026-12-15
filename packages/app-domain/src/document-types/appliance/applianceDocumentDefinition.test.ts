@@ -1,62 +1,35 @@
 import { expect, test } from "bun:test";
-import {
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
 import { getDocumentFieldOptionLabel } from "../shared/documentFieldOptions";
 import {
   type EquipmentDocumentFields,
   readEquipmentFieldsFromRecord,
 } from "../shared/equipmentDocumentDefinition";
-import { APPLIANCE_TYPE_OPTIONS } from "./applianceDocumentDefinition";
+import {
+  APPLIANCE_DOCUMENT_KIND,
+  APPLIANCE_TYPE_OPTIONS,
+} from "./applianceDocumentDefinition";
 
-async function projectApplianceTitle(
-  fields: Partial<EquipmentDocumentFields>,
-): Promise<string> {
-  const doc = await createDocument("appliance-title");
-  initializeStoredDocumentKind(
-    doc,
-    "appliance",
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  writeStoredDocumentFields(
-    doc,
-    "appliance",
-    fields,
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  return readStoredDocumentState(doc, APP_DOCUMENT_PROJECTOR_DEFINITIONS).title;
+function projectAppliance(fields: Partial<EquipmentDocumentFields>) {
+  return projectDocumentWithRust({
+    documentKind: APPLIANCE_DOCUMENT_KIND,
+    rows: [],
+    structuredFields: fields,
+    text: "",
+  });
 }
 
-test("appliance fields are stored as first-class Loro state", async () => {
-  const doc = await createDocument("appliance-fields");
-
-  initializeStoredDocumentKind(
-    doc,
-    "appliance",
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-  writeStoredDocumentFields(
-    doc,
-    "appliance",
-    {
+test("appliance fields project cleanly with a human title", () => {
+  expect(
+    projectAppliance({
       equipmentType: "dishwasher",
       make: "Bosch",
       model: "SHPM88Z75N",
       purchaseDate: "2024-05-01",
       serialNumber: "FD9912345678",
       warrantyExpirationDate: "2027-05-01",
-    },
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
-
-  expect(
-    readStoredDocumentState(doc, APP_DOCUMENT_PROJECTOR_DEFINITIONS),
+    }),
   ).toMatchObject({
-    documentKind: "appliance",
     fieldValidationIssues: [],
     structuredFields: {
       equipmentType: "dishwasher",
@@ -82,14 +55,14 @@ test("the requested appliance types are all in the dropdown", () => {
   ).toBe(APPLIANCE_TYPE_OPTIONS.length);
 });
 
-test("appliance title humanizes a type outside the option list", async () => {
+test("appliance title humanizes a type outside the option list", () => {
   expect(
-    await projectApplianceTitle({ equipmentType: "wine_cooler", make: "LG" }),
+    projectAppliance({ equipmentType: "wine_cooler", make: "LG" }).title,
   ).toBe("Wine Cooler LG");
-  expect(await projectApplianceTitle({ equipmentType: "microwave" })).toBe(
+  expect(projectAppliance({ equipmentType: "microwave" }).title).toBe(
     "Microwave",
   );
-  expect(await projectApplianceTitle({})).toBe("Untitled appliance");
+  expect(projectAppliance({}).title).toBe("Untitled appliance");
 });
 
 test("type labels resolve from the option list or the stored value", () => {
