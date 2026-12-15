@@ -266,6 +266,11 @@ async function dispatchAsyncProjectionAndRemoteCommand(
         kind: "orgDeviceDataUsage",
         usage: await engine.measureOrgDeviceDataUsage(command.organizationId),
       };
+    case "clearRemoteSyncState":
+      return {
+        kind: "remoteSyncStateCleared",
+        result: await engine.clearRemoteSyncState(command.params),
+      };
   }
 }
 

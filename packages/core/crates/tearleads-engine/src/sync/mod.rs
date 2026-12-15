@@ -134,6 +134,12 @@ pub mod purge;
 pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
+/// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
+pub mod remote_reset;
+mod remote_reset_clear;
+mod remote_reset_plans;
+mod remote_reset_remap;
+mod remote_reset_scope;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

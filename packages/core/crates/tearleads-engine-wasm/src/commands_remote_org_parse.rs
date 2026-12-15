@@ -49,6 +49,7 @@ pub(crate) fn parse_extended_org_workflow_spec(
                 .map(str::to_owned),
             roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
             system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
+            replaces_organization_id: opt_str(params, "replacesOrganizationId")?.map(str::to_owned),
         }),
         "leaveOrganization" => parse_leave_org(params),
         "listUserOrganizations" => Ok(OrgWorkflowSpec::ListUserOrganizations),
@@ -183,16 +184,10 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
                 "finalizeReplacement requires 'replacesOrganizationId'".to_owned(),
             )
         })?;
-        let signer_pk = replacement_signer_public_key.ok_or_else(|| {
-            (
-                "invalid_params",
-                "finalizeReplacement requires 'replacementSignerPublicKeyBase64'".to_owned(),
-            )
-        })?;
         return Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
             replaces_organization_id: replaced,
             user_id: req_str(params, "userId")?.to_owned(),
-            signer_public_key: signer_pk,
+            signer_public_key: replacement_signer_public_key,
         });
     }
     Ok(OrgWorkflowSpec::CreateOrganization {

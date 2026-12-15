@@ -2,14 +2,17 @@
 //! and atomic founder + genesis policy checkpoint pinning.
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::principal::{
     organization_replacement_frame, verify_organization_replacement,
 };
@@ -17,8 +20,10 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
+use super::http::AdminHttpClient;
 use super::org_create::CreateOrganizationResponse;
 use super::wire::{req_non_empty_str, req_obj};
+use crate::sync::device_chain_history::fetch_and_verify_staged_device_chain_history;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
 /// Identity-signed authorization allowing a fresh personal organization to
@@ -237,4 +242,74 @@ fn verify_replacement_signature(
     verify_obligations(&obligations)?;
     res?;
     Ok(())
+}
+
+/// Resolves the authorized ML-DSA-87 public key for a replacement response:
+/// matches `local_signer_pk`, then the locally pinned root signing key, and
+/// finally resolves a peer enrolled device signer via the user's verified
+/// device chain history (multi-device replacement adoption).
+pub(super) fn resolve_replacement_verifier_key<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    user_id: &str,
+    response: &CreateOrganizationResponse,
+    local_signer_pk: &[u8],
+    now_iso: &str,
+) -> Result<Vec<u8>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let Some(auth) = response.replacement_authorization.as_ref() else {
+        return Ok(local_signer_pk.to_vec());
+    };
+    if !local_signer_pk.is_empty()
+        && hex_lower(&sha256_bytes(local_signer_pk)) == auth.signer_key_fingerprint
+    {
+        return Ok(local_signer_pk.to_vec());
+    }
+    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let Some(pin) = get_trusted_user_identity_pin(storage, &api_origin, user_id)? else {
+        return Ok(local_signer_pk.to_vec());
+    };
+    let root_sig_pk = decode_canonical_base64(&pin.signing_public_key)
+        .ok_or_else(|| SyncError::crypto("stored root signingPublicKey is not canonical base64"))?;
+    let root_rec_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
+        SyncError::crypto("stored root encapsulationPublicKey is not canonical base64")
+    })?;
+    if hex_lower(&sha256_bytes(&root_sig_pk)) == auth.signer_key_fingerprint
+        && (auth.signer_device_id == "root" || auth.signer_device_id.starts_with("signing-key:"))
+    {
+        return Ok(root_sig_pk);
+    }
+    if let ArtifactSigner::Device {
+        device_id,
+        state_hash,
+    } = parse_artifact_signer(&auth.signer_device_id)
+        && let Some(staged) = fetch_and_verify_staged_device_chain_history(
+            storage,
+            client.as_sync_client_mut(),
+            user_id,
+            &root_sig_pk,
+            &root_rec_pk,
+            now_iso,
+        )?
+        && staged
+            .history
+            .resolve_signer(state_hash, device_id, &auth.signer_key_fingerprint)
+            .is_ok()
+        && let Some(HeldSigningKey::Bytes(pk)) = staged
+            .chain
+            .devices
+            .iter()
+            .find(|d| {
+                d.device_id == device_id && d.signing_key_fingerprint == auth.signer_key_fingerprint
+            })
+            .map(|d| &d.signing_public_key)
+        && hex_lower(&sha256_bytes(pk)) == auth.signer_key_fingerprint
+    {
+        return Ok(pk.clone());
+    }
+    Ok(local_signer_pk.to_vec())
 }

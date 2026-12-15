@@ -17,6 +17,7 @@ export async function createOrganizationViaEngine(
   apiBaseUrl: string | undefined,
   options: {
     readonly organizationProfileName?: string | undefined;
+    readonly replacesOrganizationId?: string | undefined;
     readonly rosterProfileNickname?: string | undefined;
   } = {},
 ): Promise<SessionCreateOrganizationResult | null> {
@@ -30,6 +31,9 @@ export async function createOrganizationViaEngine(
   const data = await runEngineRemoteOrgWorkflow(client, {
     operation: "provisionOrganization",
     ...(trimmedName ? { organizationProfileName: trimmedName } : {}),
+    ...(options.replacesOrganizationId
+      ? { replacesOrganizationId: options.replacesOrganizationId }
+      : {}),
     ...(trimmedNickname ? { rosterProfileNickname: trimmedNickname } : {}),
     systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
       ...(spec.icon ? { icon: spec.icon } : {}),

@@ -104,6 +104,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   Record<string, ReadonlyArray<string>>
 > = {
   cancelContainerMove: CONTAINER_MUTATION_SLICES,
+  clearRemoteSyncState: ALL_SLICE_AND_LEGACY_KEYS,
   clearSession: ALL_SLICE_AND_LEGACY_KEYS,
   createChildContainer: CONTAINER_MUTATION_SLICES,
   deleteBlob: ["blobs"],

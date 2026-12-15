@@ -63,11 +63,11 @@ wasm-opt -Oz \
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-# Engine WASM budget (2,360,000B): raised from 2,315,000B when adding
-# mid-session self device-key epoch refresh, transitive signed-roster vouching
-# (`verifyRosterRecipient`), and personal-org device-removal key rotation
-# (`flushPersonalOrgRotation`) into `tearleads_engine_wasm.wasm` (~2.35MB).
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2360000}"
+# Engine WASM budget (2,390,000B): raised from 2,360,000B when adding atomic
+# SQLite remote-sync reset / purged personal-org replacement HKDF rebind
+# (`clearRemoteSyncState`) and multi-device replacement adoption into
+# `tearleads_engine_wasm.wasm` (~2.38MB).
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2390000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2

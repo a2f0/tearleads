@@ -1,5 +1,6 @@
 import {
   decodeClearDownloadHistory,
+  decodeClearRemoteSyncState,
   decodeCompletedDownloads,
 } from "./engineDownloadHistoryDecoders";
 import { encodeBase64 } from "./engineWasmCodec";
@@ -174,6 +175,11 @@ export function createEngineWorkflowMethods(
         callJson("measureOrgDeviceDataUsage", { organizationId }),
       );
     },
+    clearRemoteSyncState(params) {
+      return decodeClearRemoteSyncState(
+        callJson("clearRemoteSyncState", { ...params }),
+      );
+    },
     setContainerPrimaryDocument(params) {
       return decodeSetContainerPrimaryDocument(
         callJson("setContainerPrimaryDocument", {
@@ -317,6 +323,11 @@ export function createAsyncWorkflowMethods(
     async measureOrgDeviceDataUsage(organizationId) {
       return decodeOrgDeviceDataUsage(
         await callJson("measureOrgDeviceDataUsage", { organizationId }),
+      );
+    },
+    async clearRemoteSyncState(params) {
+      return decodeClearRemoteSyncState(
+        await callJson("clearRemoteSyncState", { ...params }),
       );
     },
     async setContainerPrimaryDocument(params) {

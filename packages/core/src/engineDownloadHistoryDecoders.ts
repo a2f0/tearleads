@@ -4,9 +4,13 @@ import {
   optStringOrNull,
   prop,
   reqBoolean,
+  reqNumber,
   reqString,
 } from "./engineWasmDecoders";
-import type { EngineCompletedDownloadItem } from "./engineWorkflowTypes";
+import type {
+  EngineClearRemoteSyncStateResult,
+  EngineCompletedDownloadItem,
+} from "./engineWorkflowTypes";
 
 export function decodeCompletedDownloads(
   res: Record<string, unknown>,
@@ -54,5 +58,47 @@ export function decodeClearDownloadHistory(res: Record<string, unknown>): {
 } {
   return {
     cleared: reqBoolean(res, "cleared", "clearDownloadHistory"),
+  };
+}
+
+export function decodeClearRemoteSyncState(
+  res: Record<string, unknown>,
+): EngineClearRemoteSyncStateResult {
+  const ctx = "clearRemoteSyncState";
+  return {
+    clearedContainerCreateIntentCount: reqNumber(
+      res,
+      "clearedContainerCreateIntentCount",
+      ctx,
+    ),
+    clearedContainerMoveIntentCount: reqNumber(
+      res,
+      "clearedContainerMoveIntentCount",
+      ctx,
+    ),
+    clearedDocumentMoveIntentCount: reqNumber(
+      res,
+      "clearedDocumentMoveIntentCount",
+      ctx,
+    ),
+    clearedPrincipalPolicyCount: reqNumber(
+      res,
+      "clearedPrincipalPolicyCount",
+      ctx,
+    ),
+    clearedSyncCursorCount: reqNumber(res, "clearedSyncCursorCount", ctx),
+    queuedAttachmentUploadCount: reqNumber(
+      res,
+      "queuedAttachmentUploadCount",
+      ctx,
+    ),
+    queuedContainerCreateCount: reqNumber(
+      res,
+      "queuedContainerCreateCount",
+      ctx,
+    ),
+    queuedDocumentUpdateCount: reqNumber(res, "queuedDocumentUpdateCount", ctx),
+    resetContainerCount: reqNumber(res, "resetContainerCount", ctx),
+    resetDocumentCount: reqNumber(res, "resetDocumentCount", ctx),
   };
 }

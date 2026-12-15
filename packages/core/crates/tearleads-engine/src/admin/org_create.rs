@@ -15,6 +15,7 @@ use tearleads_client::subsystems::identity::{
 };
 
 use super::http::AdminHttpClient;
+use super::org_replacement::resolve_replacement_verifier_key;
 pub use super::org_replacement::{
     OrganizationReplacementAuthorization, pin_organization_replacement_checkpoints,
     sign_organization_replacement_authorization, verify_organization_replacement_response,
@@ -197,17 +198,23 @@ where
         },
         OrganizationCreationStatus::Received => {
             let raw = http_result?;
-            handle_received_organization_creation(storage, req, &durable, &raw)
+            handle_received_organization_creation(storage, client, req, &durable, &raw)
         }
     }
 }
 
-fn handle_received_organization_creation<S: StoragePort + ?Sized>(
+fn handle_received_organization_creation<S, H, K>(
     storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
     req: &CreateOrganizationSubmitRequest,
     durable: &OrganizationProvisioningAttempt,
     raw: &Value,
-) -> Result<CreateOrganizationOutcome, SyncError> {
+) -> Result<CreateOrganizationOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let response = parse_create_organization_response(raw)?;
     if let Some(replaces_id) = req.replaces_organization_id.as_deref() {
         let signer_pk = req
@@ -218,11 +225,19 @@ fn handle_received_organization_creation<S: StoragePort + ?Sized>(
                     "replacement_signer_public_key is required to verify replacement",
                 )
             })?;
+        let verifier_pk = resolve_replacement_verifier_key(
+            storage,
+            client,
+            &req.user_id,
+            &response,
+            signer_pk,
+            &req.now_iso,
+        )?;
         let verified = verify_organization_replacement_response(
             &response,
             replaces_id,
             &req.user_id,
-            signer_pk,
+            &verifier_pk,
         )?;
         pin_organization_replacement_checkpoints(storage, &verified, &req.now_iso)?;
     }
@@ -291,11 +306,19 @@ where
     );
     let raw = client.post_json("/organizations", Some(&body), true)?;
     let response = parse_create_organization_response(&raw)?;
+    let verifier_pk = resolve_replacement_verifier_key(
+        storage,
+        client,
+        user_id,
+        &response,
+        signer_public_key,
+        now_iso,
+    )?;
     let verified = verify_organization_replacement_response(
         &response,
         replaced_organization_id,
         user_id,
-        signer_public_key,
+        &verifier_pk,
     )?;
     pin_organization_replacement_checkpoints(storage, &verified, now_iso)?;
     let _ = delete_org_provisioning_attempt(

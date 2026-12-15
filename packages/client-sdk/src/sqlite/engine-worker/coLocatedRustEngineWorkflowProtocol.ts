@@ -10,6 +10,8 @@ import type {
   EngineBackupStreamReadChunkResult,
   EngineBlobInfoInput,
   EngineBlobInfoListResult,
+  EngineClearRemoteSyncStateInput,
+  EngineClearRemoteSyncStateResult,
   EngineCompletedDownloadItem,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
@@ -107,6 +109,11 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly id: number;
       readonly method: "measureOrgDeviceDataUsage";
       readonly organizationId: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "clearRemoteSyncState";
+      readonly params: EngineClearRemoteSyncStateInput;
     }
   | {
       readonly id: number;
@@ -235,6 +242,10 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "orgDeviceDataUsage";
       readonly usage: EngineOrgDeviceDataUsageResult;
+    }
+  | {
+      readonly kind: "remoteSyncStateCleared";
+      readonly result: EngineClearRemoteSyncStateResult;
     }
   | {
       readonly kind: "policyJournalStatus";
