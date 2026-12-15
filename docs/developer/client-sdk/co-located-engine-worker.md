@@ -52,9 +52,10 @@ as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 ## Host imports and WASM ABI
 
 [`wasm_abi.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)
-exposes 6 C exports (`tearleads_engine_alloc`, `tearleads_engine_free`,
-`tearleads_engine_call`, `tearleads_engine_result_len`,
-`tearleads_engine_version_ptr`, `tearleads_engine_version_len`) and imports 5
+exposes 7 C exports (`tearleads_engine_alloc`, `tearleads_engine_free`,
+`tearleads_engine_call`, `tearleads_engine_proto_call`,
+`tearleads_engine_result_len`, `tearleads_engine_version_ptr`,
+`tearleads_engine_version_len`) and imports 5
 synchronous functions from `tearleads_host` (`host_sql_exec`, `host_blob_op`,
 `host_last_len`, `host_now_ms`, `host_random_bytes`), with zero `wasm-bindgen`
 glue.

@@ -26,6 +26,9 @@ import {
 import { file_tearleads_engine_billing_v1_billing } from "./generated/tearleads/engine/billing/v1/billing_pb";
 import { file_tearleads_engine_v1_blobs } from "./generated/tearleads/engine/v1/blobs_pb";
 
+type FieldDesc = ReturnType<typeof create<typeof FieldDescriptorProtoSchema>>;
+type MessageDesc = ReturnType<typeof create<typeof DescriptorProtoSchema>>;
+
 function wellFormedOptions() {
   const options = create(FieldOptionsSchema);
   setExtension(options, require_well_formed, true);
@@ -42,7 +45,7 @@ function makeField(
     readonly oneofIndex?: number;
     readonly wellFormed?: boolean;
   } = {},
-) {
+): FieldDesc {
   return create(FieldDescriptorProtoSchema, {
     label: extra.repeated
       ? FieldDescriptorProto_Label.REPEATED
@@ -56,13 +59,37 @@ function makeField(
   });
 }
 
+function makeMessage(
+  name: string,
+  field: FieldDesc[] = [],
+  extra: {
+    readonly nestedType?: MessageDesc[];
+    readonly oneofNames?: readonly string[];
+    readonly mapEntry?: boolean;
+  } = {},
+): MessageDesc {
+  return create(DescriptorProtoSchema, {
+    field,
+    name,
+    ...(extra.nestedType ? { nestedType: extra.nestedType } : {}),
+    ...(extra.oneofNames
+      ? {
+          oneofDecl: extra.oneofNames.map((n) =>
+            create(OneofDescriptorProtoSchema, { name: n }),
+          ),
+        }
+      : {}),
+    ...(extra.mapEntry ? { options: { mapEntry: true } } : {}),
+  });
+}
+
 function buildTestFile(
   fileName: string,
   serviceName: string,
   methodName: string,
   inputType: string,
   outputType: string,
-  messageType: ReturnType<typeof create<typeof DescriptorProtoSchema>>[],
+  messageType: MessageDesc[],
 ) {
   const fileProto = create(FileDescriptorProtoSchema, {
     dependency: [file_tearleads_core_v1_rpc.proto.name],
@@ -171,8 +198,9 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.ValidRequest",
       ".tearleads.test.v1.ValidResponse",
       [
-        create(DescriptorProtoSchema, {
-          field: [
+        makeMessage(
+          "ValidRequest",
+          [
             makeField("user_id", 1, FieldDescriptorProto_Type.STRING, {
               wellFormed: true,
             }),
@@ -188,19 +216,17 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
               typeName: ".tearleads.test.v1.ValidRequest.Inner",
             }),
           ],
-          name: "ValidRequest",
-          nestedType: [
-            create(DescriptorProtoSchema, {
-              field: [
+          {
+            nestedType: [
+              makeMessage("Inner", [
                 makeField("label", 1, FieldDescriptorProto_Type.STRING, {
                   wellFormed: true,
                 }),
-              ],
-              name: "Inner",
-            }),
-          ],
-        }),
-        create(DescriptorProtoSchema, { name: "ValidResponse" }),
+              ]),
+            ],
+          },
+        ),
+        makeMessage("ValidResponse"),
       ],
     );
 
@@ -241,15 +267,12 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.EmptyRequest",
       ".tearleads.test.v1.AnnotatedResponse",
       [
-        create(DescriptorProtoSchema, { name: "EmptyRequest" }),
-        create(DescriptorProtoSchema, {
-          field: [
-            makeField("value", 1, FieldDescriptorProto_Type.STRING, {
-              wellFormed: true,
-            }),
-          ],
-          name: "AnnotatedResponse",
-        }),
+        makeMessage("EmptyRequest"),
+        makeMessage("AnnotatedResponse", [
+          makeField("value", 1, FieldDescriptorProto_Type.STRING, {
+            wellFormed: true,
+          }),
+        ]),
       ],
     );
     expect(() => validateWellFormedAnnotations([resp.file], resp.ext)).toThrow(
@@ -263,15 +286,12 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.BytesRequest",
       ".tearleads.test.v1.BytesResponse",
       [
-        create(DescriptorProtoSchema, {
-          field: [
-            makeField("raw_bytes", 1, FieldDescriptorProto_Type.BYTES, {
-              wellFormed: true,
-            }),
-          ],
-          name: "BytesRequest",
-        }),
-        create(DescriptorProtoSchema, { name: "BytesResponse" }),
+        makeMessage("BytesRequest", [
+          makeField("raw_bytes", 1, FieldDescriptorProto_Type.BYTES, {
+            wellFormed: true,
+          }),
+        ]),
+        makeMessage("BytesResponse"),
       ],
     );
     expect(() =>
@@ -280,14 +300,11 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
   });
 
   test("rejects [(require_well_formed) = true] in oneof, map values, and recursive cycles", () => {
-    const sharedChild = create(DescriptorProtoSchema, {
-      field: [
-        makeField("label", 1, FieldDescriptorProto_Type.STRING, {
-          wellFormed: true,
-        }),
-      ],
-      name: "SharedChild",
-    });
+    const sharedChild = makeMessage("SharedChild", [
+      makeField("label", 1, FieldDescriptorProto_Type.STRING, {
+        wellFormed: true,
+      }),
+    ]);
 
     const directOneof = buildTestFile(
       "tearleads/test/v1/oneof_direct.proto",
@@ -296,17 +313,17 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.ChoiceRequest",
       ".tearleads.test.v1.ChoiceResponse",
       [
-        create(DescriptorProtoSchema, {
-          field: [
+        makeMessage(
+          "ChoiceRequest",
+          [
             makeField("token", 1, FieldDescriptorProto_Type.STRING, {
               oneofIndex: 0,
               wellFormed: true,
             }),
           ],
-          name: "ChoiceRequest",
-          oneofDecl: [create(OneofDescriptorProtoSchema, { name: "choice" })],
-        }),
-        create(DescriptorProtoSchema, { name: "ChoiceResponse" }),
+          { oneofNames: ["choice"] },
+        ),
+        makeMessage("ChoiceResponse"),
       ],
     );
     expect(() =>
@@ -321,8 +338,9 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.NestedOneofResponse",
       [
         sharedChild,
-        create(DescriptorProtoSchema, {
-          field: [
+        makeMessage(
+          "NestedOneofRequest",
+          [
             makeField("direct_child", 1, FieldDescriptorProto_Type.MESSAGE, {
               typeName: ".tearleads.test.v1.SharedChild",
             }),
@@ -331,10 +349,9 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
               typeName: ".tearleads.test.v1.SharedChild",
             }),
           ],
-          name: "NestedOneofRequest",
-          oneofDecl: [create(OneofDescriptorProtoSchema, { name: "alt" })],
-        }),
-        create(DescriptorProtoSchema, { name: "NestedOneofResponse" }),
+          { oneofNames: ["alt"] },
+        ),
+        makeMessage("NestedOneofResponse"),
       ],
     );
     validateWellFormedAnnotations([nestedOneof.file], nestedOneof.ext);
@@ -350,8 +367,9 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.MapResponse",
       [
         sharedChild,
-        create(DescriptorProtoSchema, {
-          field: [
+        makeMessage(
+          "MapRequest",
+          [
             makeField("direct_child", 1, FieldDescriptorProto_Type.MESSAGE, {
               typeName: ".tearleads.test.v1.SharedChild",
             }),
@@ -360,21 +378,22 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
               typeName: ".tearleads.test.v1.MapRequest.EntriesEntry",
             }),
           ],
-          name: "MapRequest",
-          nestedType: [
-            create(DescriptorProtoSchema, {
-              field: [
-                makeField("key", 1, FieldDescriptorProto_Type.STRING),
-                makeField("value", 2, FieldDescriptorProto_Type.MESSAGE, {
-                  typeName: ".tearleads.test.v1.SharedChild",
-                }),
-              ],
-              name: "EntriesEntry",
-              options: { mapEntry: true },
-            }),
-          ],
-        }),
-        create(DescriptorProtoSchema, { name: "MapResponse" }),
+          {
+            nestedType: [
+              makeMessage(
+                "EntriesEntry",
+                [
+                  makeField("key", 1, FieldDescriptorProto_Type.STRING),
+                  makeField("value", 2, FieldDescriptorProto_Type.MESSAGE, {
+                    typeName: ".tearleads.test.v1.SharedChild",
+                  }),
+                ],
+                { mapEntry: true },
+              ),
+            ],
+          },
+        ),
+        makeMessage("MapResponse"),
       ],
     );
     validateWellFormedAnnotations([mapBuilt.file], mapBuilt.ext);
@@ -389,18 +408,15 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.TreeNode",
       ".tearleads.test.v1.TreeResponse",
       [
-        create(DescriptorProtoSchema, {
-          field: [
-            makeField("name", 1, FieldDescriptorProto_Type.STRING, {
-              wellFormed: true,
-            }),
-            makeField("child", 2, FieldDescriptorProto_Type.MESSAGE, {
-              typeName: ".tearleads.test.v1.TreeNode",
-            }),
-          ],
-          name: "TreeNode",
-        }),
-        create(DescriptorProtoSchema, { name: "TreeResponse" }),
+        makeMessage("TreeNode", [
+          makeField("name", 1, FieldDescriptorProto_Type.STRING, {
+            wellFormed: true,
+          }),
+          makeField("child", 2, FieldDescriptorProto_Type.MESSAGE, {
+            typeName: ".tearleads.test.v1.TreeNode",
+          }),
+        ]),
+        makeMessage("TreeResponse"),
       ],
     );
     validateWellFormedAnnotations([recursive.file], recursive.ext);

@@ -1,4 +1,5 @@
 import { FFIType, JSCallback, ptr } from "bun:ffi";
+import { fromBinary } from "@bufbuild/protobuf";
 import { createEngineDomainMethods } from "./engineCommands";
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import type { EngineSliceMethods } from "./engineSliceTypes";
@@ -11,6 +12,7 @@ import {
 import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type { EngineWasmBlobEncryption } from "./engineWasmTypes";
+import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -19,6 +21,7 @@ import {
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
 } from "./nativeLibrary";
+import { tryUnwrapRpcPayload } from "./rpcWire";
 import type { CoreWasmTransport } from "./transport";
 
 const UTF8_ENCODER = new TextEncoder();
@@ -146,6 +149,11 @@ function toNativeError(
     return captured;
   }
   return nativeError;
+}
+
+function isRpcErrorResponse(respBytes: Uint8Array): boolean {
+  if (tryUnwrapRpcPayload(respBytes) !== undefined) return false;
+  return fromBinary(RpcResponseSchema, respBytes).result.case === "error";
 }
 
 function unwrapWithGuard(
@@ -318,7 +326,7 @@ function wrapEngineHandle(
       outLen,
     );
     const captured = guard?.takeError();
-    if (captured instanceof Error) {
+    if (captured instanceof Error && isRpcErrorResponse(respBytes)) {
       respBytes.fill(0);
       throw captured;
     }

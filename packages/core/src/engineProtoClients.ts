@@ -33,31 +33,29 @@ export {
 export { BlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_pb";
 
 /**
- * Typed Protobuf client bundle for stateful `tearleads.engine.*` services
- * bound to either `EngineWasmHost.protoTransport()` (`tearleads-engine-wasm`)
- * or `NativeEngineHost.protoTransport()` (`tearleads-native`).
+ * Creates stateful `tearleads.engine.*` Protobuf service clients over a single
+ * stateful engine `CoreWasmTransport` (never the stateless `tearleads-wasm`
+ * transport).
  */
-export interface EngineProtoClients {
+export function createEngineProtoClients(transport: CoreWasmTransport): {
   readonly billing: EngineBillingServiceClient;
   readonly blobs: EngineBlobServiceClient;
   readonly slices: EngineSliceServiceClient;
   readonly system: EngineSystemServiceClient;
   readonly thumbnails: EngineThumbnailServiceClient;
-}
-
-/**
- * Creates stateful `tearleads.engine.*` Protobuf service clients over a single
- * stateful engine `CoreWasmTransport` (never the stateless `tearleads-wasm`
- * transport).
- */
-export function createEngineProtoClients(
-  transport: CoreWasmTransport,
-): EngineProtoClients {
-  return {
+} {
+  return Object.freeze({
     billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
-  };
+  });
 }
+
+/**
+ * Typed Protobuf client bundle for stateful `tearleads.engine.*` services
+ * bound to either `EngineWasmHost.protoTransport()` (`tearleads-engine-wasm`)
+ * or `NativeEngineHost.protoTransport()` (`tearleads-native`).
+ */
+export type EngineProtoClients = ReturnType<typeof createEngineProtoClients>;

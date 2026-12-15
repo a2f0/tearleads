@@ -123,7 +123,7 @@ async function runCapacitorEngineDelete(
 /**
  * Opens a reactive {@link EngineClient} backed by Capacitor's native
  * `TearleadsEngine.engineRpc` bridge (Android JNI + iOS Swift C-ABI over
- * `libtearleads_native` ABI v4).
+ * `libtearleads_native`).
  */
 export async function createCapacitorNativeEngineClient(
   plugin: Pick<TearleadsEnginePlugin, "engineRpc">,

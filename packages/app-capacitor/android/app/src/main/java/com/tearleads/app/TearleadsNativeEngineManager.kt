@@ -14,7 +14,7 @@ internal interface TearleadsEngineBackend {
 }
 
 /**
- * JNI bridge for the full native Rust Tearleads engine (`libtearleads_native` ABI v4).
+ * JNI bridge for the full native Rust Tearleads engine (`libtearleads_native`).
  * Loads gracefully inside `try/catch (UnsatisfiedLinkError)` so builds without bundled
  * Android native libraries compile and pass JVM unit tests cleanly.
  */

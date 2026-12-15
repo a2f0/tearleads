@@ -1,72 +1,23 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import {
   BlobThumbnailStatus,
   createEngineProtoClients,
   createEngineWasmHost,
   type EngineProtoClients,
-  type EngineWasmBlobStore,
-  type EngineWasmSqliteDatabase,
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
 } from "./engineWasm";
+import {
+  createBunSqliteAdapter,
+  createMemoryBlobStore,
+  ENGINE_WASM_PATH,
+} from "./engineWasm.testUtils";
 import { openNativeMemoryEngine } from "./native";
 import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
-
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../pkg/engine/tearleads_engine_wasm.wasm",
-);
-
-function createSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
-  return {
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
-    exec(sql, options) {
-      const stmt = db.query(sql);
-      const bindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        if (options?.resultRows) {
-          for (const row of stmt.values(...bindings)) {
-            options.resultRows.push(row as unknown[]);
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...bindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
-      }
-    },
-  };
-}
-
-function createMemoryBlobs(): EngineWasmBlobStore {
-  const map = new Map<string, Uint8Array>();
-  return {
-    deleteBlob(key) {
-      map.delete(key);
-    },
-    readBlob(key) {
-      return map.get(key) ?? null;
-    },
-    writeBlob(key, bytes) {
-      map.set(key, bytes.slice());
-    },
-  };
-}
 
 function assertProtoRoundTrip(
   transport: CoreWasmTransport,
@@ -187,8 +138,8 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
     const wasmModule = new WebAssembly.Module(wasmBytes);
     const db = new Database(":memory:");
     const host = createEngineWasmHost({
-      blobs: createMemoryBlobs(),
-      database: createSqliteAdapter(db),
+      blobs: createMemoryBlobStore(),
+      database: createBunSqliteAdapter(db),
       nowMs: () => 1_775_520_000_000,
       wasmModule,
     });
