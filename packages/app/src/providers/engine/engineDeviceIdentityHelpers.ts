@@ -14,6 +14,7 @@ import {
 } from "./engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -90,12 +91,38 @@ export function extractApprovedRootIdentity(
   };
 }
 
+type RevokeOnLogoutOutcome = "revoked" | "failed" | "timed_out" | "skipped";
+
+const REVOKE_SUB_BUDGET_MS = 5_000;
+
+function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new Error("Logout timed out"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Logout timed out"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Best-effort self-revocation of the locally enrolled device during a paired or
  * recovered install's log out, while it still holds its session and device key.
- * Returns `true` when `removeDevice` committed on the API (which also destroys
- * the device's open server sessions), or `false` to fall back to plain remote
- * logout. Rethrows on abort so wall-clock logout timeouts complete immediately.
+ * Runs under its own shorter sub-budget so a slow revocation still leaves time
+ * to cancel the in-flight request and fall back to a plain session logout.
  */
 async function tryRevokeEnrolledDeviceOnLogout(input: {
   readonly apiBaseUrl: string | undefined;
@@ -103,30 +130,30 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
   readonly signal: AbortSignal;
   readonly tearleads: Tearleads;
   readonly timeoutMs: number;
-}): Promise<boolean> {
+}): Promise<RevokeOnLogoutOutcome> {
   const userId = input.tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(input.tearleads.identity);
   const apiOrigin = input.apiBaseUrl
     ? resolveCanonicalApiOrigin(input.apiBaseUrl)
     : null;
   if (!userId || !rootPub || !apiOrigin) {
-    return false;
+    return "skipped";
   }
   try {
-    const enrolled = await input.client.dispatch({
-      identityTrustDomain: apiOrigin,
-      method: "getDeviceEnrollment",
-      userId,
-    });
-    if (input.signal.aborted) {
-      throw new Error("Logout timed out");
-    }
+    const enrolled = await raceWithAbort(
+      input.client.dispatch({
+        identityTrustDomain: apiOrigin,
+        method: "getDeviceEnrollment",
+        userId,
+      }),
+      input.signal,
+    );
     if (
       enrolled.kind !== "deviceEnrollment" ||
       enrolled.enrollment?.status !== "enrolled" ||
       !enrolled.enrollment.deviceId
     ) {
-      return false;
+      return "skipped";
     }
     await runEngineRemoteAuthWorkflow(
       input.client,
@@ -140,12 +167,109 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
       },
       { signal: input.signal, timeoutMs: input.timeoutMs },
     );
-    return true;
+    return "revoked";
   } catch (error: unknown) {
     if (input.signal.aborted) {
-      throw error;
+      return "timed_out";
     }
     input.tearleads.logError("Failed to revoke device on logout", error);
+    return "failed";
+  }
+}
+
+async function cancelRevokeAndSendSyncLogout(
+  client: EngineClient,
+  signal: AbortSignal,
+): Promise<void> {
+  let settled = false;
+  let onSettled: (() => void) | null = null;
+  const unsubscribe = client.onSyncStatus((status) => {
+    if (
+      status.lifecycle === "logged_out" &&
+      status.pendingHttpRequestId === null
+    ) {
+      settled = true;
+      onSettled?.();
+    }
+  });
+  try {
+    const result = await raceWithAbort(
+      client.dispatch({ method: "syncLogout", revokeSession: true }),
+      signal,
+    );
+    if (
+      result.kind !== "syncStatus" ||
+      result.status.pendingHttpRequestId === null ||
+      settled
+    ) {
+      return;
+    }
+    await raceWithAbort(
+      new Promise<void>((resolve) => {
+        onSettled = resolve;
+      }),
+      signal,
+    );
+  } finally {
+    unsubscribe();
+  }
+}
+
+async function runRevokeWithSubBudget(input: {
+  readonly apiBaseUrl: string | undefined;
+  readonly client: EngineClient;
+  readonly outerSignal: AbortSignal;
+  readonly tearleads: Tearleads;
+  readonly totalTimeoutMs: number;
+}): Promise<RevokeOnLogoutOutcome> {
+  const revokeTimeoutMs = Math.max(
+    1,
+    Math.min(REVOKE_SUB_BUDGET_MS, Math.floor(input.totalTimeoutMs / 2)),
+  );
+  const revokeController = new AbortController();
+  const onOuterAbort = () => revokeController.abort();
+  input.outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  const revokeTimer = setTimeout(
+    () => revokeController.abort(),
+    revokeTimeoutMs,
+  );
+  try {
+    return await tryRevokeEnrolledDeviceOnLogout({
+      apiBaseUrl: input.apiBaseUrl,
+      client: input.client,
+      signal: revokeController.signal,
+      tearleads: input.tearleads,
+      timeoutMs: revokeTimeoutMs,
+    });
+  } finally {
+    clearTimeout(revokeTimer);
+    input.outerSignal.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+async function runFallbackSessionLogout(input: {
+  readonly client: EngineClient;
+  readonly revokeAttempted: boolean;
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+}): Promise<boolean> {
+  try {
+    await runEngineRemoteAuthWorkflow(
+      input.client,
+      { operation: "logout" },
+      { signal: input.signal, timeoutMs: input.timeoutMs },
+    );
+    return true;
+  } catch (error: unknown) {
+    // If removeDevice committed on the API before its response was lost, the
+    // server already destroyed this device's sessions and replies 401 here.
+    if (
+      input.revokeAttempted &&
+      error instanceof EngineRemoteWorkflowError &&
+      error.status === 401
+    ) {
+      return true;
+    }
     return false;
   }
 }
@@ -210,37 +334,41 @@ export async function performRemoteEngineLogout(input: {
   const controller = new AbortController();
   const wallClockTimer = setTimeout(() => controller.abort(), input.timeoutMs);
   try {
-    await ensureAuthenticatedEngineSyncSession(
-      input.client,
-      input.apiBaseUrl,
-      input.tearleads,
+    await raceWithAbort(
+      ensureAuthenticatedEngineSyncSession(
+        input.client,
+        input.apiBaseUrl,
+        input.tearleads,
+      ),
+      controller.signal,
     );
-    if (controller.signal.aborted) {
-      throw new Error("Logout timed out");
-    }
-    const revoked = input.revokeCurrentDevice
-      ? await tryRevokeEnrolledDeviceOnLogout({
+    const outcome: RevokeOnLogoutOutcome = input.revokeCurrentDevice
+      ? await runRevokeWithSubBudget({
           apiBaseUrl: input.apiBaseUrl,
           client: input.client,
-          signal: controller.signal,
+          outerSignal: controller.signal,
           tearleads: input.tearleads,
-          timeoutMs: input.timeoutMs,
+          totalTimeoutMs: input.timeoutMs,
         })
-      : false;
-    if (revoked) {
+      : "skipped";
+    if (outcome === "revoked") {
       // Removing this device already destroyed its server sessions; stop the
       // local sync runtime immediately without a redundant POST /auth/logout.
       await input.client
         .dispatch({ method: "syncLogout", revokeSession: false })
         .catch(() => undefined);
-    } else {
-      await runEngineRemoteAuthWorkflow(
-        input.client,
-        { operation: "logout" },
-        { signal: controller.signal, timeoutMs: input.timeoutMs },
-      );
+      return true;
     }
-    return true;
+    if (outcome === "timed_out") {
+      await cancelRevokeAndSendSyncLogout(input.client, controller.signal);
+      return false;
+    }
+    return await runFallbackSessionLogout({
+      client: input.client,
+      revokeAttempted: outcome === "failed",
+      signal: controller.signal,
+      timeoutMs: input.timeoutMs,
+    });
   } catch {
     return false;
   } finally {

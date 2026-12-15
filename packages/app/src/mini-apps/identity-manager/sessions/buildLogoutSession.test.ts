@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
+import {
+  createTestTearleads,
+  createWorkflowTransportHarness,
+  makeBaseSyncStatus,
+  makeDeviceEnrollmentFixture,
+} from "../../../../test/helpers/engineIntegrationHarness";
+import { INITIAL_LIFECYCLE_SNAPSHOT } from "../../../providers/engine/engineProviderTeardown";
+import { buildLogoutSession } from "../IdentityManagerController";
+
+test("buildLogoutSession revokes only device-key-only installs and skips engine wait for root installs", async () => {
+  const apiBaseUrl = "https://api.example.test";
+  const ops: string[] = [];
+  const harness = createWorkflowTransportHarness({
+    onCommand: (command) => {
+      if (command.method === "syncStatus") {
+        return { kind: "syncStatus", status: makeBaseSyncStatus() };
+      }
+      if (command.method === "getDeviceEnrollment") {
+        return {
+          enrollment: makeDeviceEnrollmentFixture({
+            deviceId: "dev-1",
+            identityTrustDomain: command.identityTrustDomain,
+            status: "enrolled",
+            userId: command.userId,
+          }),
+          kind: "deviceEnrollment",
+        };
+      }
+      return { kind: "closed" };
+    },
+    onWorkflow: (_kind, operation) => {
+      ops.push(operation);
+      return {
+        data: { loggedOut: true, removedCurrentDevice: true },
+        ok: true,
+      };
+    },
+  });
+
+  const tearleads = await createTestTearleads({
+    authenticated: true,
+    organizationId: "org-1",
+    userId: "user-root",
+  });
+
+  try {
+    // 1. Root-key install with engineClient === null returns tearleads.session directly without waiting.
+    let ensureCalls = 0;
+    let readyClient: typeof harness.client | null = null;
+    const engineHost = {
+      getHostSnapshot: () => ({
+        engineState: readyClient
+          ? { client: readyClient, requestId: 1, status: "ready" as const }
+          : { status: "idle" as const },
+        lifecycle: INITIAL_LIFECYCLE_SNAPSHOT,
+      }),
+    };
+    const rootNoClient = buildLogoutSession({
+      alwaysWipesLocalData: false,
+      apiBaseUrl,
+      engineClient: null,
+      engineHost,
+      ensureIdentityReady: async () => {
+        ensureCalls += 1;
+      },
+      tearleads,
+    });
+    expect(rootNoClient).toBe(tearleads.session);
+    expect(ensureCalls).toBe(0);
+
+    // 2. Root-key install with ready engineClient calls plain logout (never removeDevice).
+    const rootSession = buildLogoutSession({
+      alwaysWipesLocalData: false,
+      apiBaseUrl,
+      engineClient: harness.client,
+      engineHost,
+      ensureIdentityReady: async () => {
+        ensureCalls += 1;
+      },
+      tearleads,
+    });
+    expect(await rootSession.logoutRemote()).toBe(true);
+    expect(ops).toEqual(["logout"]);
+    expect(ensureCalls).toBe(0);
+
+    // 3. Device-key-only install waits for an opening engine and self-revokes via removeDevice.
+    const keys = generateIdentityKeyPairsFromSeedPhrase(
+      createIdentitySeedPhrase(),
+    );
+    await tearleads.identity.setDeviceBackedIdentity({
+      encapsulationPublicKey: keys.encapsulationKeyPair.publicKey,
+      signingFingerprint: await toFingerprint(
+        keys.signingKeyPair.signingPublicKey,
+      ),
+      signingPublicKey: keys.signingKeyPair.signingPublicKey,
+    });
+    tearleads.session.setContext({
+      authToken: "tok-paired",
+      isAuthenticated: true,
+      userId: "user-paired",
+    });
+    const pairedSession = buildLogoutSession({
+      alwaysWipesLocalData: true,
+      apiBaseUrl,
+      engineClient: null,
+      engineHost,
+      ensureIdentityReady: async () => {
+        ensureCalls += 1;
+        readyClient = harness.client;
+      },
+      tearleads,
+    });
+    expect(await pairedSession.logoutRemote()).toBe(true);
+    expect(ensureCalls).toBe(1);
+    expect(ops).toEqual(["logout", "removeDevice"]);
+  } finally {
+    await harness.client.close();
+    tearleads.dispose();
+  }
+});

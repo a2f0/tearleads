@@ -51,11 +51,15 @@ type LogContextValue = ReturnType<typeof useLog>;
 type RegistrationResult = RegisterCurrentIdentityResult;
 type SdkClient = ReturnType<typeof useTearleads>;
 
-function buildLogoutSession(input: {
+export function buildLogoutSession(input: {
   readonly alwaysWipesLocalData: boolean;
   readonly apiBaseUrl: string | undefined;
   readonly engineClient: EngineClient | null;
-  readonly engineHost: EngineHostContextValue | null;
+  readonly engineHost: {
+    readonly getHostSnapshot: () => ReturnType<
+      EngineHostContextValue["getHostSnapshot"]
+    >;
+  } | null;
   readonly ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
   readonly tearleads: SdkClient;
 }) {
@@ -67,7 +71,7 @@ function buildLogoutSession(input: {
     ensureIdentityReady,
     tearleads,
   } = input;
-  if (!engineClient && !engineHost) {
+  if (!engineClient && (!alwaysWipesLocalData || !engineHost)) {
     return tearleads.session;
   }
   return {
@@ -76,12 +80,16 @@ function buildLogoutSession(input: {
     ) => {
       const identitySnapshot = tearleads.identity.snapshot;
       const sameSignIn = tearleads.session.captureSignIn();
-      const resolvedClient = await waitForEngineClientForLogout({
-        engineClient,
-        engineHost,
-        ensureIdentityReady,
-        tearleads,
-      });
+      const resolvedClient =
+        engineClient ??
+        (alwaysWipesLocalData
+          ? await waitForEngineClientForLogout({
+              engineClient: null,
+              engineHost,
+              ensureIdentityReady,
+              tearleads,
+            })
+          : null);
       if (tearleads.identity.snapshot !== identitySnapshot || !sameSignIn()) {
         return false;
       }

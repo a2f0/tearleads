@@ -206,7 +206,11 @@ export async function logoutRemoteViaEngine(
     }
   } finally {
     const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
-    const clearedHere = sameIdentity() && sameSignIn();
+    const removedDuringLogout =
+      sameIdentity() &&
+      !tearleads.session.isAuthenticated &&
+      tearleads.session.snapshot.signInRefusal === "device_removed";
+    const clearedHere = sameIdentity() && (sameSignIn() || removedDuringLogout);
     if (clearedHere) {
       tearleads.session.logout();
     }
