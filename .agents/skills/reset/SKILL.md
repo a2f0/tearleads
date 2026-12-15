@@ -19,6 +19,9 @@ shipped local feature branch and deletes the matching remote branch if present.
 Local pruning also applies after a squash merge or when GitHub already deleted
 the remote branch; a missing remote is not evidence that local cleanup is done.
 Pass `--keep-branch` when the user asked to preserve both feature refs.
+A branch that will not ship, because its change was superseded or withdrawn,
+is retired with `agent-tool branch abandon` as the ship-pr skill describes,
+not with `repo cleanup`.
 Read the receipt's completed steps if a later operation fails; do not claim full
 cleanup from a partial result. Verify the final branch and clean worktree, and
 check that `git branch --list <feature-branch>` is empty unless keeping the branch.
