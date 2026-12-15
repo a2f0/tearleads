@@ -230,9 +230,9 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         signing_private_key: &params.derived.keys.signing_secret_key,
         epoch1_user_encryption_secret_key: account
             .keys
-            .own_epoch1_encryption_secret
+            .own_epoch1_encryption_secret_key
             .as_deref()
-            .map(<[u8; 32]>::as_slice),
+            .map(Vec::as_slice),
         mutation_ctx: ContainerMutationContext {
             author: &account.author,
             caller_keys: &caller_keys,

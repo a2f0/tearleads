@@ -77,6 +77,8 @@ mod cmd_register_mock_server;
 #[cfg(test)]
 mod cmd_register_tests;
 #[cfg(test)]
+mod cmd_seed_contacts_slot_tests;
+#[cfg(test)]
 mod cmd_seed_tests;
 #[cfg(test)]
 mod keepass_compat_tests;

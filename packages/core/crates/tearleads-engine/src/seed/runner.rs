@@ -238,32 +238,44 @@ where
     Ok(report)
 }
 
-/// Resolves the active Contacts system slot (preferring v2 when available) and
-/// returns `(existing_container_id, active_slot)` by scanning children of `root_id`
-/// for legacy v1 first, then v2 (`allUserSystemContainerSlots` parity).
-pub(super) fn resolve_contacts_slots_and_existing<S: StoragePort + ?Sized>(
+/// Finds an existing Contacts system container under `root_id`, checking
+/// legacy v1 first and then current v2 (`allUserSystemContainerSlots` parity).
+pub(super) fn find_existing_contacts_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    root_id: &str,
+    v1_slot: &str,
+    v2_slot: Option<&str>,
+) -> Result<Option<String>, SeedError> {
+    let children = list_child_containers(storage, root_id)?;
+    Ok(children
+        .iter()
+        .find(|c| c.system_slot.as_deref() == Some(v1_slot))
+        .or_else(|| {
+            v2_slot.and_then(|s2| {
+                children
+                    .iter()
+                    .find(|c| c.system_slot.as_deref() == Some(s2))
+            })
+        })
+        .map(|c| c.id.clone()))
+}
+
+/// Resolves the active Contacts system slot for local/offline seeding
+/// (preferring v2 when available, falling back to v1 when unauthenticated) and
+/// returns `(existing_container_id, active_slot)`.
+fn resolve_local_contacts_slots_and_existing<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
     signing_private_key: &[u8],
     epoch1_user_encryption_secret_key: Option<&[u8]>,
 ) -> Result<(Option<String>, String), SeedError> {
     let v1_slot = derive_contacts_system_slot_v1(signing_private_key)?;
-    let v2_slot = match epoch1_user_encryption_secret_key {
+    let v2_slot = match epoch1_user_encryption_secret_key.filter(|k| !k.is_empty()) {
         Some(k) => Some(derive_contacts_system_slot_v2(k)?),
         None => None,
     };
-    let children = list_child_containers(storage, root_id)?;
-    let existing = children
-        .iter()
-        .find(|c| c.system_slot.as_deref() == Some(v1_slot.as_str()))
-        .or_else(|| {
-            v2_slot.as_deref().and_then(|s2| {
-                children
-                    .iter()
-                    .find(|c| c.system_slot.as_deref() == Some(s2))
-            })
-        })
-        .map(|c| c.id.clone());
+    let existing =
+        find_existing_contacts_container(storage, root_id, &v1_slot, v2_slot.as_deref())?;
     let active_slot = v2_slot.unwrap_or(v1_slot);
     Ok((existing, active_slot))
 }
@@ -276,7 +288,7 @@ fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
     epoch1_user_encryption_secret_key: Option<&[u8]>,
     timestamp_iso: &str,
 ) -> Result<String, SeedError> {
-    let (existing, active_slot) = resolve_contacts_slots_and_existing(
+    let (existing, active_slot) = resolve_local_contacts_slots_and_existing(
         storage,
         root_id,
         signing_private_key,

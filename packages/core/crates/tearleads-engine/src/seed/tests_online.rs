@@ -359,7 +359,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             root_id: "ctr-root",
             root_projection: root.writer_projection,
             signing_private_key: &owner_key,
-            epoch1_user_encryption_secret_key: None,
+            epoch1_user_encryption_secret_key: Some(&[42_u8; 32]),
             mutation_ctx,
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),

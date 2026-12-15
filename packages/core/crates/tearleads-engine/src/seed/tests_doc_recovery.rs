@@ -265,7 +265,7 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
             root_id: "ctr-root",
             root_projection: root_proj.clone(),
             signing_private_key: signing_key,
-            epoch1_user_encryption_secret_key: None,
+            epoch1_user_encryption_secret_key: Some(&[42_u8; 32]),
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),

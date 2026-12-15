@@ -59,6 +59,8 @@ mod verify_online;
 #[cfg(test)]
 mod tests_builder;
 #[cfg(test)]
+mod tests_contacts_slot;
+#[cfg(test)]
 mod tests_deterministic;
 #[cfg(test)]
 mod tests_doc_recovery;

@@ -201,7 +201,7 @@ fn fs_seed_asset_source_discovers_pinned_workspace_continuity_package() -> Resul
     Ok(())
 }
 
-fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(), CliError> {
+pub(crate) fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(), CliError> {
     fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
         "schemaVersion": 8,

@@ -31,12 +31,13 @@ use super::SeedError;
 pub(super) use super::container_metadata_retry::ensure_container_metadata_committed;
 use super::container_metadata_retry::upsert_committed_container_display;
 use super::deterministic::{
-    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_system_container_id, unique_folder_name,
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
+    derive_contacts_system_slot_v2, seed_system_container_id, unique_folder_name,
 };
 use super::refusals_remote_helpers::{
     fetch_verified_container_projection, projection_leaf_parent_id,
 };
-use super::runner::resolve_contacts_slots_and_existing;
+use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
 
 /// Outcome of [`create_or_fetch_named_container`].
@@ -321,12 +322,19 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (existing, active_slot) = resolve_contacts_slots_and_existing(
-        storage,
-        input.root_id,
-        input.signing_private_key,
-        input.epoch1_user_encryption_secret_key,
-    )?;
+    let Some(epoch1_key) = input
+        .epoch1_user_encryption_secret_key
+        .filter(|k| !k.is_empty())
+    else {
+        return Err(SeedError::InvalidSpec(
+            "online seeding requires the enrolled epoch-1 user encryption secret key for Contacts"
+                .to_owned(),
+        ));
+    };
+    let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
+    let active_slot = derive_contacts_system_slot_v2(epoch1_key)?;
+    let existing =
+        find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
     if let Some(existing_id) = existing {
         if get_container(storage, &existing_id)?.is_some_and(|c| c.metadata_document_id.is_none()) {
             return Err(SeedError::InvalidSpec(format!(

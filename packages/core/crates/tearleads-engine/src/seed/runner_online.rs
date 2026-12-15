@@ -39,7 +39,8 @@ pub struct SeedContinuityOnlineInput<'a> {
     pub root_projection: Value,
     /// Root ML-DSA-87 signing private key.
     pub signing_private_key: &'a [u8],
-    /// Optional epoch-1 user encryption secret key (preferred v2 Contacts slot).
+    /// Enrolled epoch-1 ML-KEM-1024 user encryption secret key (required for
+    /// online seeding so Contacts is never created on the legacy v1 slot).
     pub epoch1_user_encryption_secret_key: Option<&'a [u8]>,
     /// Container mutation context (author, caller keys, user/group targets, `now_iso`).
     pub mutation_ctx: ContainerMutationContext<'a>,
