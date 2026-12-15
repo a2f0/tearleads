@@ -300,15 +300,19 @@ function getOrCreateEngineSyncSnapshotStore(
 
   const ensureSubscribed = () => {
     if (unsubscribeEngine !== null) return;
-    unsubscribeEngine = engineClient.onSyncStatus(apply);
+    let receivedPush = false;
+    unsubscribeEngine = engineClient.onSyncStatus((status) => {
+      receivedPush = true;
+      apply(status);
+    });
     void engineClient
       .dispatch({ method: "syncStatus" })
       .then((res) => {
-        if (listeners.size === 0) return;
+        if (listeners.size === 0 || receivedPush) return;
         if (res.kind === "syncStatus") apply(res.status);
       })
       .catch(() => {
-        if (listeners.size === 0) return;
+        if (listeners.size === 0 || receivedPush) return;
         if (!hydrated) apply(null);
       });
   };

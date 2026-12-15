@@ -1,9 +1,8 @@
-/* The runtime restart notice and the billing warning each take a row above
-   the panes; a row with nothing in it has no height. */
+/* The billing warning takes a row above the panes; a row with nothing in it has
+   no height. */
 .tearleads-frame.layout {
   display: grid;
   grid-template:
-    "notice notice" auto
     "banner banner" auto
     "left   left" 1fr
     / 1fr 1fr;
@@ -21,7 +20,6 @@
 
 .tearleads-frame.layout--split {
   grid-template:
-    "notice notice" auto
     "banner banner" auto
     "left   right" 1fr
     / minmax(0, 1fr) minmax(0, 1fr);
@@ -29,7 +27,6 @@
 
 .tearleads-frame.layout--routed:not(.layout--split) {
   grid-template:
-    "notice" auto
     "banner" auto
     "left" 1fr
     / minmax(0, 1fr);
@@ -48,34 +45,25 @@
   --safe-area-left: 0px;
 }
 
-/* The runtime restart notice or, without it, a billing warning is the topmost
-   row and owns the top safe-area inset. Avoid applying the same inset again to
-   the routed chrome below the banners. */
-.tearleads-frame.layout:has(> .billing-banner, > .runtime-restart-notice)
-.routed-pane-appbar {
+/* A billing warning is the topmost row and owns the top safe-area inset. Avoid
+   applying the same inset again to the routed chrome below the banner. */
+.tearleads-frame.layout:has(> .billing-banner) .routed-pane-appbar {
   padding-top: var(--space-xs);
 }
 
-.tearleads-frame.layout:has(> .billing-banner, > .runtime-restart-notice)
-  .routed-pane-rail {
+.tearleads-frame.layout:has(> .billing-banner) .routed-pane-rail {
   padding-top: 0;
-}
-
-/* Below the restart notice, a billing warning is not the topmost row. */
-.tearleads-frame.layout:has(> .runtime-restart-notice) > .billing-banner {
-  padding-block-start: var(--space-sm);
 }
 
 /* The mobile drawer normally starts below the top inset
    (RoutedPaneSidebar.css); under a banner the frame has already consumed that
    space, so the drawer can start at the routed pane's top edge. */
-.tearleads-frame.layout:has(> .billing-banner, > .runtime-restart-notice)
+.tearleads-frame.layout:has(> .billing-banner)
   .routed-pane--mobile
   .routed-pane-sidebar {
   inset-block-start: 0;
 }
 
-.tearleads-frame.layout:has(> .billing-banner, > .runtime-restart-notice)
-  > .demo-legal-terms-gate {
+.tearleads-frame.layout:has(> .billing-banner) > .demo-legal-terms-gate {
   padding-block-start: 0;
 }
