@@ -275,17 +275,41 @@ fn assert_seed_trace_lines(stderr: &[String]) {
     }
 }
 
-#[test]
-fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError> {
-    let fill = 0x71;
+pub(crate) struct SeedMockFixture {
+    pub(crate) server: TransferMockServer,
+    pub(crate) tmp: TempDirGuard,
+    pub(crate) dataset_arg: String,
+    pub(crate) env: crate::io_ctx::CliEnv<
+        tearleads_host::keychain::MemoryKeychain,
+        crate::test_support::LoopbackHttpFactory,
+    >,
+}
+
+pub(crate) fn open_seed_mock_fixture(tag: &str, fill: u8) -> Result<SeedMockFixture, CliError> {
     let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("seed-mock-e2e")?;
+    let tmp = TempDirGuard::new(tag)?;
     let data_dir = tmp.path().join("data");
     let dataset_dir = tmp.path().join("mini-genesis");
     fs::create_dir_all(&data_dir)?;
     write_mini_continuity_dataset(&dataset_dir)?;
     let dataset_arg = dataset_dir.to_string_lossy().into_owned();
-    let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
+    let env = make_transfer_env(Some(data_dir), &server, fill)?;
+    Ok(SeedMockFixture {
+        server,
+        tmp,
+        dataset_arg,
+        env,
+    })
+}
+
+#[test]
+fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError> {
+    let SeedMockFixture {
+        server,
+        tmp: _tmp,
+        dataset_arg,
+        mut env,
+    } = open_seed_mock_fixture("seed-mock-e2e", 0x71)?;
 
     // `verify-seed` on an empty account must fail cleanly before seeding.
     let mut io_empty = MockIo::new();

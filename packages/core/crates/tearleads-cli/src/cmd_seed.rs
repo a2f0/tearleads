@@ -200,6 +200,9 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     });
     admin_client.set_session(auth_session.clone())?;
 
+    // Defense in depth: SyncKeyContext::bootstrap already requires a valid
+    // device chain and complete key epochs, and this fails fast before any
+    // `--roster` mutations if epoch 1 is ever missing.
     let epoch1_user_encryption_secret_key = account
         .keys
         .own_epoch1_encryption_secret_key

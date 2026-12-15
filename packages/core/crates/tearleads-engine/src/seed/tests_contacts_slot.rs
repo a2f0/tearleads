@@ -9,10 +9,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::ports::{
+    HttpMethod, HttpPort, HttpRequest, HttpResponse, SqlQuery, SqlValue,
+};
+use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::StringMap;
 
+use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_test_helpers::{
@@ -26,7 +29,7 @@ use super::deterministic::{
     derive_contacts_system_slot_v2, seed_system_container_id,
 };
 use super::group_metadata::GroupMetadataKey;
-use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };
@@ -43,68 +46,98 @@ impl MemberRegistrar for PanicRegistrar {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_contacts_slot_online_seed<H: HttpPort>(
-    db: &mut impl tearleads_client::ports::StoragePort,
-    http: &mut H,
-    rng: &mut TestRng,
-    clock: &FixedClock,
-    alice: &UserActor,
+struct ContactsSlotFixture {
+    dir: TempTestDir,
+    rng: TestRng,
+    clock: FixedClock,
+    alice: UserActor,
     root_projection: Value,
-    signing_key: &[u8; 32],
-    epoch1_key: &[u8],
-    container_projections: BTreeMap<String, Value>,
-) -> Result<SeedContinuityOnlineReport, SeedError> {
-    let mut blobs = MemoryBlobStore::new();
-    let mut sync_client = authed_mock_client(http, clock);
-    let mut source = build_mini_online_source();
-    let mut held = HeldProjectionCitations::default();
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let empty_groups = StringMap::new();
-    let signers = signer_keys_for(&[alice]);
-    seed_continuity_online(
-        db,
-        &mut blobs,
-        &mut sync_client,
-        &PureRustBulkCrypto,
-        rng,
-        clock,
-        &mut source,
-        &mut held,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection,
-            signing_private_key: signing_key,
-            epoch1_user_encryption_secret_key: epoch1_key,
-            reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
-            container_projections,
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-        },
-        NoRoster::None,
-    )
+    signing_key: [u8; 32],
+}
+
+impl ContactsSlotFixture {
+    fn new(tag: &str, seed: u8) -> Self {
+        let dir = TempTestDir::new(tag);
+        let mut rng = TestRng(seed);
+        let clock = FixedClock(1_775_001_600_000);
+        let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
+        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+        Self {
+            dir,
+            rng,
+            clock,
+            alice,
+            root_projection: root.writer_projection,
+            signing_key: [63_u8; 32],
+        }
+    }
+
+    fn run_online<H: HttpPort, HA: HttpPort, M: MemberRegistrar>(
+        &mut self,
+        db: &mut impl tearleads_client::ports::StoragePort,
+        http: &mut H,
+        epoch1_key: &[u8],
+        container_projections: BTreeMap<String, Value>,
+        roster: Option<(
+            &mut AdminHttpClient<'_, HA, FixedClock>,
+            &mut M,
+            &mut RosterProvisioningContext<'_>,
+        )>,
+    ) -> Result<SeedContinuityOnlineReport, SeedError> {
+        let mut blobs = MemoryBlobStore::new();
+        let mut sync_client = authed_mock_client(http, &self.clock);
+        let mut source = build_mini_online_source();
+        let mut held = HeldProjectionCitations::default();
+        let caller_keys = self.alice.caller_keys();
+        let user_targets = StringMap::from([("user-alice".to_owned(), self.alice.target.clone())]);
+        let empty_groups = StringMap::new();
+        let signers = signer_keys_for(&[&self.alice]);
+        seed_continuity_online(
+            db,
+            &mut blobs,
+            &mut sync_client,
+            &PureRustBulkCrypto,
+            &mut self.rng,
+            &self.clock,
+            &mut source,
+            &mut held,
+            SeedContinuityOnlineInput {
+                organization_id: "org-1",
+                root_id: "ctr-root",
+                root_projection: self.root_projection.clone(),
+                signing_private_key: &self.signing_key,
+                epoch1_user_encryption_secret_key: epoch1_key,
+                reference_date: Some("2026-04-01"),
+                mutation_ctx: make_ctx(
+                    &self.alice,
+                    &caller_keys,
+                    &user_targets,
+                    &empty_groups,
+                    &signers,
+                ),
+                container_projections,
+                known_keks: StringMap::new(),
+                existing_grants: Vec::new(),
+            },
+            roster,
+        )
+    }
 }
 
 #[test]
 fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
-    let dir = TempTestDir::new("seed-online-bad-epoch1");
-    let mut rng = TestRng(51);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [53_u8; 32];
+    let mut fx = ContactsSlotFixture::new("seed-online-bad-epoch1", 51);
     let raw_32_byte_seed = [54_u8; 32];
     let meta_kek = [55_u8; 32];
+    let (owner_proj, owner_enc_target) = owner_roster_entries(&fx.alice);
+    let alice_clone = UserActor::new(&mut TestRng(51), "org-1", "user-alice", "dev-alice");
+    let signing_key = fx.signing_key;
 
     for (label, epoch1_key) in [
         ("empty", &[][..]),
         ("raw_32_byte_seed", &raw_32_byte_seed[..]),
     ] {
-        let mut db = open_chacha_db(&dir, &format!("{label}.db"), 52);
-        let mut blobs = MemoryBlobStore::new();
+        let mut db = open_chacha_db(&fx.dir, &format!("{label}.db"), 52);
         seed_container(&mut db, "ctr-root", "org-1", None, true);
         let mut sync_http = DynamicMockHttp::new(|req: &HttpRequest| -> HttpResponse {
             panic!(
@@ -118,19 +151,12 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
                 req.url
             )
         });
-        let mut sync_client = authed_mock_client(&mut sync_http, &clock);
-        let mut admin_client = make_admin_client(&mut admin_http, &clock);
-        let mut source = build_mini_online_source();
-        let mut held = HeldProjectionCitations::default();
-        let caller_keys = alice.caller_keys();
-        let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
-        let empty_groups = StringMap::new();
-        let signers = signer_keys_for(&[&alice]);
+        let admin_clock = FixedClock(fx.clock.0);
+        let mut admin_client = make_admin_client(&mut admin_http, &admin_clock);
         let mut registrar = PanicRegistrar;
-        let (owner_proj, owner_enc_target) = owner_roster_entries(&alice);
         let mut roster_ctx = make_roster_ctx(
-            &mut rng,
-            &alice,
+            &mut TestRng(59),
+            &alice_clone,
             &signing_key,
             &owner_proj,
             &owner_enc_target,
@@ -141,36 +167,15 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
                 key_material: &meta_kek,
             },
         );
-        let err = seed_continuity_online(
-            &mut db,
-            &mut blobs,
-            &mut sync_client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &clock,
-            &mut source,
-            &mut held,
-            SeedContinuityOnlineInput {
-                organization_id: "org-1",
-                root_id: "ctr-root",
-                root_projection: root.writer_projection.clone(),
-                signing_private_key: &signing_key,
-                epoch1_user_encryption_secret_key: epoch1_key,
-                reference_date: Some("2026-04-01"),
-                mutation_ctx: make_ctx(
-                    &alice,
-                    &caller_keys,
-                    &user_targets,
-                    &empty_groups,
-                    &signers,
-                ),
-                container_projections: BTreeMap::new(),
-                known_keks: StringMap::new(),
-                existing_grants: Vec::new(),
-            },
-            Some((&mut admin_client, &mut registrar, &mut roster_ctx)),
-        )
-        .expect_err("online seeding with invalid epoch-1 key must fail");
+        let err = fx
+            .run_online(
+                &mut db,
+                &mut sync_http,
+                epoch1_key,
+                BTreeMap::new(),
+                Some((&mut admin_client, &mut registrar, &mut roster_ctx)),
+            )
+            .expect_err("online seeding with invalid epoch-1 key must fail");
 
         assert!(
             matches!(&err, SeedError::InvalidSpec(msg) if msg.contains("epoch-1") && msg.contains("ML-KEM-1024")),
@@ -186,32 +191,19 @@ fn online_seeding_refuses_invalid_epoch1_key_before_roster_or_http() {
 
 #[test]
 fn online_seeding_writes_contacts_on_v2_slot() {
-    let dir = TempTestDir::new("seed-online-v2");
-    let mut rng = TestRng(61);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [63_u8; 32];
-    let expected_v2 = derive_contacts_system_slot_v2(&alice.kem_sk).unwrap();
-    let expected_v1 = derive_contacts_system_slot_v1(&signing_key).unwrap();
+    let mut fx = ContactsSlotFixture::new("seed-online-v2", 61);
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
+    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
     assert_ne!(expected_v1, expected_v2);
 
-    let mut db = open_chacha_db(&dir, "fresh.db", 62);
+    let mut db = open_chacha_db(&fx.dir, "fresh.db", 62);
     seed_container(&mut db, "ctr-root", "org-1", None, true);
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let report = run_contacts_slot_online_seed(
-        &mut db,
-        &mut http,
-        &mut rng,
-        &clock,
-        &alice,
-        root.writer_projection,
-        &signing_key,
-        &alice.kem_sk,
-        BTreeMap::new(),
-    )
-    .unwrap();
+    let kem_sk = fx.alice.kem_sk.clone();
+    let report = fx
+        .run_online(&mut db, &mut http, &kem_sk, BTreeMap::new(), NoRoster::None)
+        .unwrap();
     let contacts_row = get_container(&mut db, &report.contacts_container_id)
         .unwrap()
         .unwrap();
@@ -223,38 +215,32 @@ fn online_seeding_writes_contacts_on_v2_slot() {
 
 #[test]
 fn online_seeding_reuses_preexisting_legacy_v1_contacts_folder() {
-    let dir = TempTestDir::new("seed-online-legacy-v1");
-    let mut rng = TestRng(67);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [63_u8; 32];
-    let expected_v2 = derive_contacts_system_slot_v2(&alice.kem_sk).unwrap();
-    let expected_v1 = derive_contacts_system_slot_v1(&signing_key).unwrap();
+    let mut fx = ContactsSlotFixture::new("seed-online-legacy-v1", 67);
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
+    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
 
-    let mut db = open_chacha_db(&dir, "legacy.db", 63);
+    let mut db = open_chacha_db(&fx.dir, "legacy.db", 63);
     seed_container(&mut db, "ctr-root", "org-1", None, true);
     let legacy_id = "ctr-contacts-legacy-v1";
-    upsert_container(
+    seed_container(&mut db, legacy_id, "org-1", Some("ctr-root"), true);
+    let _ = tearleads_client::ports::StoragePort::exec(
         &mut db,
-        &ContainerRecord {
-            id: legacy_id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: Some("ctr-root".to_owned()),
-            system_slot: Some(expected_v1),
-            metadata_document_id: Some("meta-legacy-contacts".to_owned()),
-            effective_access_level: "admin".to_owned(),
-            display_name: Some(CONTACTS_CONTAINER_NAME.to_owned()),
-            icon: Some(CONTACTS_CONTAINER_ICON.to_owned()),
-            root_lane_member: false,
-            local_created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            server_created_at: Some("2026-04-01T00:00:00.000Z".to_owned()),
-            server_updated_at: Some("2026-04-01T00:00:00.000Z".to_owned()),
+        &SqlQuery {
+            sql: r#"UPDATE "containers"
+                    SET system_slot = ?1, metadata_document_id = ?2, display_name = ?3, icon = ?4
+                    WHERE id = ?5"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(expected_v1),
+                SqlValue::Text("meta-legacy-contacts".to_owned()),
+                SqlValue::Text(CONTACTS_CONTAINER_NAME.to_owned()),
+                SqlValue::Text(CONTACTS_CONTAINER_ICON.to_owned()),
+                SqlValue::Text(legacy_id.to_owned()),
+            ],
         },
     )
     .unwrap();
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         assert!(
             !(req.method == HttpMethod::Post
@@ -265,18 +251,10 @@ fn online_seeding_reuses_preexisting_legacy_v1_contacts_folder() {
         handle_race_mock_http(req, &srv)
     });
     let mut existing_projs = BTreeMap::new();
-    existing_projs.insert(legacy_id.to_owned(), root.writer_projection.clone());
-    let report = run_contacts_slot_online_seed(
-        &mut db,
-        &mut http,
-        &mut rng,
-        &clock,
-        &alice,
-        root.writer_projection,
-        &signing_key,
-        &alice.kem_sk,
-        existing_projs,
-    )
-    .unwrap();
+    existing_projs.insert(legacy_id.to_owned(), fx.root_projection.clone());
+    let kem_sk = fx.alice.kem_sk.clone();
+    let report = fx
+        .run_online(&mut db, &mut http, &kem_sk, existing_projs, NoRoster::None)
+        .unwrap();
     assert_eq!(report.contacts_container_id, legacy_id);
 }
