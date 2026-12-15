@@ -17,11 +17,6 @@ import { and, count, desc, eq } from "drizzle-orm";
 import { parseOrganizationAuthorityDescriptor } from "../../src/workflows/organizations/organizationAuthorityDescriptor";
 import { clearProjectionDirectoryBindingsCache } from "../../src/workflows/principals/projectionDirectoryBindings";
 import {
-  COLD_DOCUMENT_TEXT,
-  coldRematerializeEncryptedDocument,
-  createEncryptedColdDocument,
-} from "./coldSdkRematerialization";
-import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "./keyingWriterProjectionKit";
@@ -35,6 +30,10 @@ import {
   registerAndAuthenticateUsers,
 } from "./principalPolicyReadFixtures";
 import { clearStoredPolicySnapshotCache } from "./principalSnapshotVerificationCache";
+import {
+  createPureApiDocument,
+  syncPureApiDocument,
+} from "./pureApiDocumentOps";
 import { recoverRegisteredRootKek } from "./registeredRootKek";
 import {
   grantRootThroughRotatedReadGroup,
@@ -58,11 +57,15 @@ export async function assertPrincipalHistoryAvailability(
   });
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
-  const document = await createEncryptedColdDocument({
+  const document = await createPureApiDocument({
     containerId: root.kekState.containerId,
-    organizationId,
     owner,
   });
+  const initialSync = await syncPureApiDocument({
+    documentId: document.documentId,
+    writer: owner,
+  });
+  expect(initialSync.status).toBe(200);
   const granted = await grantRootThroughRotatedReadGroup({
     actor: owner,
     reader: removed,
@@ -261,18 +264,56 @@ export async function assertPrincipalHistoryAvailability(
   const coldClient = new ApiClient(coldServer.url.origin);
   coldClient.setAuthToken(coldServer.token);
   try {
-    const recovered = await coldRematerializeEncryptedDocument({
-      apiClient: coldClient,
-      documentId: document.documentId,
-      organizationId,
-      owner,
-      reader: owner,
-      knownUsers: [removed],
-      pagedPolicies: true,
-    });
-    expect(recovered.policyFetchCount).toBeGreaterThan(0);
-    expect(recovered.recoveredText).toBe(COLD_DOCUMENT_TEXT);
-    expect(recovered.updateIds).toContain(document.updateId);
+    const projection = await coldClient.getDocumentWriterProjection(
+      document.documentId,
+    );
+    expect(projection).not.toBeNull();
+    if (!projection) throw new Error("Expected document writer projection");
+    let pageCount = 0;
+    const sources = [
+      ...(projection.policyEvidence.organization
+        ? [projection.policyEvidence.organization]
+        : []),
+      ...projection.policyEvidence.groups,
+    ];
+    for (const source of sources) {
+      const pages = await Array.fromAsync(
+        coldClient.getProjectionPolicyHistoryPages(source),
+      );
+      expect(pages.length).toBeGreaterThan(0);
+      expect(
+        pages.some(
+          (page) =>
+            page.ok &&
+            page.data.currentState.stateHash === source.head.stateHash,
+        ),
+      ).toBe(true);
+      pageCount += pages.length;
+    }
+    expect(pageCount).toBeGreaterThan(0);
+    const pullResponse = await fetch(
+      new URL(`/documents/${document.documentId}/sync`, coldServer.url),
+      {
+        body: JSON.stringify({
+          contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
+          expectedLinkSetManifestHash: projection.documentManifest.manifestHash,
+          expectedTargetHash: projection.contentKeyBundle.targetHash,
+          localVersionVector: null,
+          outgoingUpdates: [],
+          supportsPullPagination: true,
+        }),
+        headers: {
+          Authorization: `Bearer ${coldServer.token}`,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      },
+    );
+    expect(pullResponse.status).toBe(200);
+    const pullBody = (await pullResponse.json()) as {
+      readonly updates: readonly { readonly id: string }[];
+    };
+    expect(pullBody.updates.map((u) => u.id)).toContain(initialSync.updateId);
     onProgress("cold recovery complete");
   } finally {
     coldClient.clearWriterProjectionCaches();

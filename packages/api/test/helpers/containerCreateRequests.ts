@@ -89,6 +89,7 @@ export async function signAndCheckContainerEvent(input: {
 export async function buildCreateRequest(input: {
   readonly containerId: string;
   readonly directUserGrant?: TestUser | undefined;
+  readonly metadataDocumentId?: string | undefined;
   readonly systemSlot?: string | null;
   readonly dependencyManifestHashesOverride?: readonly string[];
   readonly parent: AccessManifestBundleWire;
@@ -105,7 +106,7 @@ export async function buildCreateRequest(input: {
   );
   const parentManifestHash =
     input.parentManifestHashOverride ?? input.parent.manifestHash;
-  const metadataDocumentId = crypto.randomUUID();
+  const metadataDocumentId = input.metadataDocumentId ?? crypto.randomUUID();
   const grantRecipientKey = input.directUserGrant
     ? await userRecipientKey(input.directUserGrant)
     : null;

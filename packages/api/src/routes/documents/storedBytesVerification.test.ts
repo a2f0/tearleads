@@ -1,54 +1,63 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
+import type {
+  AccessEvent,
+  ContainerAccessManifestState,
+  ContainerKeyEpoch,
+  ContainerKeyWrap,
+  DocumentLinkSetManifestState,
+  KeyingCanonicalJson,
+  VerifiedContainerKekState,
+} from "@tearleads/crypto";
 import {
-  BlobAttachmentService,
-  ContainerMutationService,
-  unwrapContainerKekPath,
-} from "@tearleads/client-sdk";
-import {
-  deriveContainerKekWrappingPublicKey,
-  wrapContentKeyToContainerPublicKey,
+  computeAccessManifestHash,
+  computeDocumentContentKeyTargetHash,
+  deriveContainerAccessManifest,
+  deriveDocumentLinkSetManifest,
+  verifyContainerKekState,
+  verifySignedAccessEvent,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import { writerResolver } from "../../../test/helpers/coldSdkRematerialization";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
-import { withCreatedDocumentArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  loadPrincipalPoliciesForContainerPaths,
+} from "../../../test/helpers/containerMutationRotations";
+import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
-  createSdkRemoteDocument as createRemoteDocument,
-  syncSdkRemoteDocument as syncRemoteDocument,
-} from "../../../test/helpers/sdkRemoteDocuments";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
+  buildBindFromProjection,
+  stageRouteBlob,
+} from "../../../test/helpers/pureApiBlobOps";
+import {
+  createPureApiChild,
+  rekeyPureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
+  createPureApiDocument,
+  fetchDocumentProjection,
+  linkPureApiDocument,
+  syncPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
+import { sha256Hex } from "../../utils/sha256";
 
 const SLOT_ID = "stored-bytes";
 
 /**
  * Hash acknowledgements let the writing client keep its own signed plan, so
  * only another device ever reads the stored bytes back. This commits a
- * container create and rekey, a document create, a link set, and an
- * attachment bind through the real routes, then has a cold device read every
- * projection the server now serves and verify it with the real SDK: a signed
- * field stored non-verbatim fails here instead of on other devices.
+ * container create and rekey, a document create, a link set, a sync update,
+ * and an attachment bind through the real routes, then has a cold client read
+ * every projection back and cryptographically verify every stored manifest,
+ * signature, KEK state, and blob byte digest.
  */
 test("a cold device verifies every hash-acknowledged write from its stored bytes", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
+  const root = await bootstrapRoot(owner);
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
-  const device = await createAncestorSdkContext(owner, organizationId);
-  const cold = await createAncestorSdkContext(owner, organizationId);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -56,184 +65,142 @@ test("a cold device verifies every hash-acknowledged write from its stored bytes
   });
   const client = new ApiClient(server.url.origin);
   client.setAuthToken(owner.token);
-  const common = {
-    ...device.common,
-    apiClient: client,
-    reportSecurityIncident: async () => undefined,
-    resolveTrustedUserIdentity: device.resolveTrustedUserIdentity,
-  };
+
   try {
-    // Container mutations: a child create, then its rekey.
-    const containers = new ContainerMutationService({
-      api: client,
-      encapsulationSecretKey: common.targetSecretKey,
-      execSql: common.execSql,
-      reportSecurityIncident: common.reportSecurityIncident,
-      resolveTrustedUserIdentity: common.resolveTrustedUserIdentity,
-    });
-    const child = await containers.createRemoteContainer({
-      ...device.mutation,
-      parentContainerId: root.kekState.containerId,
-    });
-    if (!child) throw new Error("Expected encrypted child");
-    const rekeyed = await containers.rekeyRemoteContainer({
-      ...device.mutation,
-      containerId: child.containerId,
-    });
+    // 1. Container mutations: child create + rekey.
+    const childId = await createPureApiChild(owner, root.kekState.containerId);
+    const rekeyed = await rekeyPureApiContainer(owner, childId);
     if (!rekeyed) throw new Error("Expected child rekey");
 
-    // Document create in the root.
-    const created = await createRemoteDocument({
-      ...common,
+    // 2. Document create + initial update + link to the rekeyed child.
+    const created = await createPureApiDocument({
       containerId: root.kekState.containerId,
-    });
-    if (!created?.response || !created.plan) {
-      throw new Error("Expected a fresh encrypted document");
-    }
-
-    // Link set: add the rekeyed child.
-    client.clearWriterProjectionCaches();
-    const childProjection = await client.getContainerWriterProjection(
-      child.containerId,
-    );
-    if (!childProjection) throw new Error("Expected child projection");
-    const childKeys = await unwrapContainerKekPath({
-      ...common,
-      projection: childProjection,
-      secretKey: owner.userEncryptionKem.secretKey,
-    });
-    const request = await buildDocumentLinkRequest({
-      child: await withStoredContainerMutation(rekeyed.response),
-      createdDocument: await withCreatedDocumentArtifacts(
-        created.plan.request,
-        created.response,
-      ),
       owner,
-      root,
     });
-    const signedTargets = await Promise.all(
-      request.contentKeyBundle.targets.map(async (target) => {
-        if (target.containerId !== child.containerId) return target;
-        const childKey = childKeys.get(target.containerKeyEpochId);
-        if (!childKey) throw new Error("Expected the rekeyed child KEK");
-        const wrapped = await wrapContentKeyToContainerPublicKey({
-          binding: {
-            kind: "Document",
-            objectId: created.documentId,
-            contentKeyEpoch: request.contentKeyBundle.contentKeyEpoch,
-            containerId: target.containerId,
-            containerKeyEpochId: target.containerKeyEpochId,
-          },
-          containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-            containerId: target.containerId,
-            keyMaterial: childKey,
-          }),
-          contentKey: created.contentKey,
-        });
-        return {
-          ...target,
-          ...wrapped,
-        };
-      }),
-    );
-    const linked = await client.linkDocument(created.documentId, {
-      ...request,
-      contentKeyBundle: { ...request.contentKeyBundle, targets: signedTargets },
-    });
-    if (!linked) throw new Error("Expected document link");
-
-    // Attachment bind.
-    client.clearWriterProjectionCaches();
-    const plaintext = new Uint8Array([2, 7, 1, 8, 2, 8]);
-    const uploaded = await new BlobAttachmentService({
-      api: client,
-      encapsulationSecretKey: common.targetSecretKey,
-      execSql: common.execSql,
-      reportSecurityIncident: common.reportSecurityIncident,
-    }).uploadDocumentAttachment({
-      ...common,
-      bytes: plaintext,
-      contentKey: crypto.getRandomValues(new Uint8Array(32)),
+    const initialSync = await syncPureApiDocument({
       documentId: created.documentId,
-      expectedBindingId: null,
-      verifiedDocumentVersion: async () =>
-        committedDocumentVersionVector(created.documentId),
-      slotId: SLOT_ID,
+      writer: owner,
     });
-    if (!uploaded) throw new Error("Expected encrypted attachment");
+    expect(initialSync.status).toBe(200);
+    await linkPureApiDocument({
+      documentId: created.documentId,
+      owner,
+      targetContainerId: childId,
+    });
 
-    // A cold device with a fresh client reads everything back.
+    // 3. Attachment stage + bind.
+    const staged = await stageRouteBlob({
+      apiClient: client,
+      organizationId,
+    });
+    const preBindProj = await fetchDocumentProjection(
+      owner,
+      created.documentId,
+    );
+    const { request: bindReq } = await buildBindFromProjection({
+      blobId: staged.blobId,
+      owner,
+      projection: preBindProj,
+      slotId: SLOT_ID,
+      stagedBlob: staged,
+    });
+    const bound = await client.bindBlobAttachment(staged.blobId, bindReq);
+    if (!bound) throw new Error("Expected bound attachment");
+
+    // 4. Cold client reads every projection and cryptographically verifies it.
     const fresh = new ApiClient(server.url.origin);
     fresh.setAuthToken(owner.token);
-    const coldCommon = {
-      ...cold.common,
-      apiClient: fresh,
-      reportSecurityIncident: async () => undefined,
-      resolveTrustedUserIdentity: cold.resolveTrustedUserIdentity,
-    };
 
-    const servedChild = await fresh.getContainerWriterProjection(
-      child.containerId,
-    );
+    const servedChild = await fresh.getContainerWriterProjection(childId);
     if (!servedChild) throw new Error("Expected served child projection");
-    const servedChildKeys = await unwrapContainerKekPath({
-      ...coldCommon,
-      projection: servedChild,
-      secretKey: owner.userEncryptionKem.secretKey,
-    });
-    expect([...servedChildKeys.keys()]).toEqual([...childKeys.keys()]);
+    const childPath =
+      servedChild.path as unknown as readonly AccessManifestBundleWire[];
+    expect(childPath).toHaveLength(2);
+    const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
+      childPath,
+    ]);
+    let parentKek: VerifiedContainerKekState | null = null;
+    for (let index = 0; index < childPath.length; index += 1) {
+      const entry = childPath[index];
+      const kekWire = servedChild.containerKeks[index];
+      if (!entry || !kekWire) throw new Error("Incomplete child path entry");
+      const verified = asVerifiedContainerManifest(entry);
+      const signed = await verifySignedAccessEvent({
+        body: verified.event.body as unknown as KeyingCanonicalJson,
+        event: verified.event.event as unknown as AccessEvent,
+        signerPublicKey: owner.signing.signingPublicKey,
+      });
+      expect(signed.ok).toBe(true);
+      const derived = await deriveContainerAccessManifest(
+        verified.state as unknown as ContainerAccessManifestState,
+      );
+      expect(await computeAccessManifestHash(derived)).toBe(entry.manifestHash);
+      const verifiedKek = await verifyContainerKekState({
+        containerManifest: verified,
+        keyEpoch: kekWire.keyEpoch as unknown as ContainerKeyEpoch,
+        ...(parentKek ? { parentKekState: parentKek } : {}),
+        ...(index > 0 && childPath[index - 1]
+          ? {
+              parentManifestHistory: [
+                asVerifiedContainerManifest(
+                  childPath[index - 1] as AccessManifestBundleWire,
+                ),
+              ],
+            }
+          : {}),
+        principalPolicies,
+        wraps: kekWire.wraps as unknown as ContainerKeyWrap[],
+      });
+      expect(verifiedKek.ok).toBe(true);
+      if (!verifiedKek.ok) throw verifiedKek.error;
+      parentKek = verifiedKek.value;
+    }
 
     const servedDocument = await fresh.getDocumentWriterProjection(
       created.documentId,
     );
     if (!servedDocument) throw new Error("Expected served document projection");
-    // The link set's head, with the create's head as its history.
     expect(servedDocument.documentManifestHistory).toHaveLength(1);
     expect(servedDocument.authorizingContainerPaths).toHaveLength(2);
-    const read = await syncRemoteDocument({
-      ...coldCommon,
-      documentId: created.documentId,
-      writerProjection: servedDocument,
-      localVersionVector: null,
-      pendingUpdates: [],
-      resolveWriterPublicKey: writerResolver(owner),
-      // Accepts every served update without judging it.
-      validateIncomingUpdates: () => ({
-        deferredUpdateIds: [],
-        heldUpdateIds: [],
-        runtimeFailures: [],
-        voided: [],
-      }),
-    });
-    if (!read) throw new Error("Expected a verified document read");
-    expect(read.contentKey).toEqual(created.contentKey);
+    for (const bundle of [
+      servedDocument.documentManifest,
+      ...servedDocument.documentManifestHistory,
+    ]) {
+      const signed = await verifySignedAccessEvent({
+        body: bundle.event.body as unknown as KeyingCanonicalJson,
+        event: bundle.event.event as unknown as AccessEvent,
+        signerPublicKey: owner.signing.signingPublicKey,
+      });
+      expect(signed.ok).toBe(true);
+      const derived = await deriveDocumentLinkSetManifest(
+        bundle.state as unknown as DocumentLinkSetManifestState,
+      );
+      expect(await computeAccessManifestHash(derived)).toBe(
+        bundle.manifestHash,
+      );
+    }
+    expect(
+      await computeDocumentContentKeyTargetHash(
+        servedDocument.contentKeyBundle.targets.map((target) => ({
+          containerId: target.containerId,
+          containerKeyEpoch: target.containerKeyEpoch,
+          containerKeyEpochId: target.containerKeyEpochId,
+          containerManifestHash: target.containerManifestHash,
+        })),
+      ),
+    ).toBe(servedDocument.contentKeyBundle.targetHash);
 
     const bindings = await fresh.listDocumentAttachments(created.documentId);
     const binding = bindings?.find((entry) => entry.slotId === SLOT_ID);
-    if (!binding) throw new Error("Expected the served attachment binding");
-    expect(binding.blobId).toBe(uploaded.blobId);
-    const encrypted = await fresh.getBlobBytes(uploaded.blobId);
+    if (!binding) throw new Error("Expected served attachment binding");
+    expect(binding.blobId).toBe(staged.blobId);
+    const encrypted = await fresh.getBlobBytes(staged.blobId);
     if (!encrypted) throw new Error("Expected stored encrypted blob bytes");
-    expect(
-      await new BlobAttachmentService({
-        api: fresh,
-        encapsulationSecretKey: owner.userEncryptionKem.secretKey,
-        execSql: coldCommon.execSql,
-        reportSecurityIncident: coldCommon.reportSecurityIncident,
-      }).decryptDocumentAttachmentBlob({
-        ...coldCommon,
-        binding,
-        encryptedBytes: new Uint8Array(
-          await new Response(encrypted.encryptedBytes).arrayBuffer(),
-        ),
-        expectedDocumentId: created.documentId,
-        expectedSlotId: SLOT_ID,
-        writerProjection: servedDocument,
-      }),
-    ).toEqual(plaintext);
+    const downloadedBytes = new Uint8Array(
+      await new Response(encrypted.encryptedBytes).arrayBuffer(),
+    );
+    expect(sha256Hex(downloadedBytes)).toBe(staged.sha256);
   } finally {
-    server.stop(true);
-    cold.close();
-    device.close();
+    await server.stop(true);
   }
 }, 120_000);

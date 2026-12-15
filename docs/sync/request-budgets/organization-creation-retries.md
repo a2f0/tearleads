@@ -26,7 +26,7 @@ create still replays; when no replay exists, the server certifies non-commit
 and the SDK refreshes its device chain and rebuilds the request with the new
 user key epoch. Purge discards the retained bootstrap response, keeping its
 binding metadata for that refusal. See the
-[terminal-replay regression](../../../packages/api/src/routes/organizations/createOrganization.terminalReplay.test.ts).
+[terminal-binding regression](../../../packages/api/src/routes/organizations/createOrganization.terminalBinding.test.ts).
 
 The intent includes identity keys, names and system-container specifications.
 Changed inputs start a different intent, not a retry; a host upgrade changing
@@ -36,4 +36,4 @@ Prechange local tables and API databases require the greenfield reset; the
 `.tbu` backup format (version 19, rejecting all pre-v19 archives) refuses
 backups that could restore the obsolete provisioning table.
 See the
-[lost-response regression](../../../packages/api/src/routes/organizations/createOrganization.lostResponse.test.ts).
+[replay regression](../../../packages/api/src/routes/organizations/createOrganization.replay.test.ts).

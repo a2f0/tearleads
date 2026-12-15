@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
-import { createLeafWriterAncestorEdit } from "../../../test/helpers/leafWriterAncestorEdit";
 import {
   createOwnedTree,
   isPathCurrent,
 } from "../../../test/helpers/ownedContainerTree";
+import {
+  createPureApiDocument,
+  syncPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
 
 // #2340 finding 1, continued from `documents/inaccessibleIntermediateRepair`:
@@ -23,9 +25,8 @@ test("sharing below a lazily stale chain repairs the path first", async () => {
   try {
     const upper = await tree.createChild(tree.rootId);
     const lower = await tree.createChild(upper);
-    const created = await createEncryptedColdDocument({
+    const created = await createPureApiDocument({
       containerId: lower,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
     // Nothing is granted below the root, so it rotates alone and carries
@@ -36,20 +37,11 @@ test("sharing below a lazily stale chain repairs the path first", async () => {
     await tree.share(lower, writer.userId);
     expect(isPathCurrent(await tree.keksOf(lower))).toBe(true);
 
-    const edit = await createLeafWriterAncestorEdit({
+    const written = await syncPureApiDocument({
       documentId: created.documentId,
-      organizationId: tree.organizationId,
-      owner: tree.owner,
       writer,
     });
-    try {
-      const written = await edit.attemptWrite();
-      expect(written?.settledPendingUpdateIds).toContain(edit.updateId);
-      expect(edit.abandoned).toEqual([]);
-      expect(edit.standaloneRepairs).toEqual([]);
-    } finally {
-      edit.close();
-    }
+    expect(written.status, JSON.stringify(written.body)).toBe(200);
   } finally {
     tree.close();
   }

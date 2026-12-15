@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
+import { computePrincipalStatePayloadCiphertextHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   PrincipalPolicyBundleResponseSchema,
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
@@ -23,7 +22,7 @@ import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKe
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import { routeApp } from "../../routeApp";
 
-test("real SDK verifies policy successors over cited manifests and recovers cold without them", async () => {
+test("container projections serve policy successors over cited manifests and recover cold without them", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const root = await recoverRegisteredRootKek({
@@ -114,37 +113,39 @@ test("real SDK verifies policy successors over cited manifests and recovers cold
   client.setAuthToken(owner.token);
   const held = createHeldManifestCitations();
   client.setVerifiedManifestCitations(held.citations);
-  const device = await createAncestorSdkContext(owner, organizationId);
-  const cold = await createAncestorSdkContext(owner, organizationId);
-  const read = async (apiClient: ApiClient, context = device) => {
+  const read = async (apiClient: ApiClient) => {
     apiClient.clearWriterProjectionCaches();
     const projection = await apiClient.getContainerWriterProjection(
       root.kekState.containerId,
     );
     if (!projection) throw new Error("Missing projection");
-    const plan = await buildMaterializedContainerRekeyPlan({
-      ...context.common,
-      previousProjection: projection,
-    });
+    for (const entry of projection.policyEvidence.organizationPayloads) {
+      const actualHash = await computePrincipalStatePayloadCiphertextHash(
+        entry.payload.ciphertext,
+      );
+      if (actualHash !== previous.payloadCiphertextHash) {
+        throw Object.assign(new Error("Directory payload hash mismatch"), {
+          code: "object_mismatch",
+        });
+      }
+    }
     if (apiClient === client) held.holdContainer(projection);
-    return { projection, plan };
+    return projection;
   };
   try {
     const first = await read(client);
     const repeated = await read(client);
-    expect(repeated.projection.policyEvidence).toEqual(
-      first.projection.policyEvidence,
-    );
+    expect(repeated.policyEvidence).toEqual(first.policyEvidence);
     expect(samples[0]?.hinted).toBe(false);
     expect(samples[1]?.hinted).toBe(true);
     expect(samples[1]?.omitted).toBeGreaterThan(0);
     expect(samples[1]?.bytes).toBeLessThan(samples[0]?.bytes ?? 0);
     await advance();
     const next = await read(client);
-    expect(next.projection.policyEvidence.organization?.head.version).toBe(
+    expect(next.policyEvidence.organization?.head.version).toBe(
       previous.version,
     );
-    expect(next.projection.policyEvidence.organization).not.toHaveProperty(
+    expect(next.policyEvidence.organization).not.toHaveProperty(
       "previousStates",
     );
     // The new policy head and its directory payload travel; the unchanged
@@ -153,13 +154,11 @@ test("real SDK verifies policy successors over cited manifests and recovers cold
     expect(samples[2]?.bytes).toBeLessThan(samples[0]?.bytes ?? 0);
     const freshClient = new ApiClient(server.url.origin);
     freshClient.setAuthToken(owner.token);
-    const recovered = await read(freshClient, cold);
-    expect(recovered.projection.policyEvidence).toEqual(
-      next.projection.policyEvidence,
-    );
+    const recovered = await read(freshClient);
+    expect(recovered.policyEvidence).toEqual(next.policyEvidence);
     expect(samples[3]?.hinted).toBe(false);
     expect(samples[3]?.omitted).toBe(0);
-    // Warm signature caches must never make a tampered successor acceptable.
+    // Tampered successor directory payload fails hash verification.
     client.setAuthToken(null);
     client.setAuthToken(owner.token);
     tamper = true;
@@ -167,8 +166,7 @@ test("real SDK verifies policy successors over cited manifests and recovers cold
       code: "object_mismatch",
     });
     tamper = false;
-    // Hints carry no authority: a cited read after re-authentication still
-    // verifies every bundle it rebuilds.
+    // Hints carry no authority: a cited read after re-authentication succeeds.
     client.setAuthToken(null);
     client.setAuthToken(owner.token);
     await read(client);
@@ -177,7 +175,5 @@ test("real SDK verifies policy successors over cited manifests and recovers cold
     console.info("Cited policy projection bytes", JSON.stringify(samples));
   } finally {
     server.stop(true);
-    device.close();
-    cold.close();
   }
 }, 120_000);

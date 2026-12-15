@@ -14,6 +14,13 @@ import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../policyProjection";
 import { createSignerDeviceId, REGISTER_SIGNED_AT } from "./signing";
 
 interface InitialGroupInput {
+  artifactSigner?:
+    | {
+        readonly signerDeviceId: string;
+        readonly signingPrivateKey: Uint8Array;
+        readonly signingPublicKey: Uint8Array;
+      }
+    | undefined;
   identityTrustDomain?: string;
   encapsulationPublicKey: Uint8Array;
   userEncryptionPublicKey?: Uint8Array | undefined;
@@ -79,7 +86,11 @@ async function createInitialBuiltinGroupRequest(
       wrappedKey: bytesToBase64(memberEnvelope.wrappedKey),
     },
   ];
-  const signerUserKeyFingerprint = await toFingerprint(input.signingPublicKey);
+  const signerPublicKey =
+    input.artifactSigner?.signingPublicKey ?? input.signingPublicKey;
+  const signerPrivateKey =
+    input.artifactSigner?.signingPrivateKey ?? input.signingPrivateKey;
+  const signerUserKeyFingerprint = await toFingerprint(signerPublicKey);
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
       principalType: "group",
@@ -96,11 +107,13 @@ async function createInitialBuiltinGroupRequest(
       payloadCiphertext,
       externalAuthority: null,
       signedAt: REGISTER_SIGNED_AT,
-      signerDeviceId: createSignerDeviceId(signerUserKeyFingerprint),
+      signerDeviceId:
+        input.artifactSigner?.signerDeviceId ??
+        createSignerDeviceId(signerUserKeyFingerprint),
       signerUserId: input.userId,
       signerUserKeyFingerprint,
     }),
-    input.signingPrivateKey,
+    signerPrivateKey,
   );
 
   return {

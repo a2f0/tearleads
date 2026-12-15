@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
-import { ContainerCarriedRekeyLimitError } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
-import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import {
   containerStructureOf,
   expectCarriedRekeyLimitReached,
@@ -16,6 +13,7 @@ import {
 } from "../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import {
+  buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
 } from "../../../test/helpers/containerMutationRotations";
@@ -29,6 +27,12 @@ import {
 } from "../../../test/helpers/containerMutationRoutes";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import {
+  createPureApiChild,
+  fetchContainerProjection,
+  movePureApiContainer,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 test("share enforces the 256 carry-node cap atomically while depth-1 share, revoke, and rekey never refuse", async () => {
@@ -218,106 +222,82 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
     organizationId,
   });
 
-  const ctx = await createAncestorSdkContext(owner, organizationId, recipient);
-  try {
-    const createChildViaSdk = async (parentContainerId: string) => {
-      const created = await ctx.containers.createRemoteContainer({
-        ...ctx.mutation,
-        parentContainerId,
-      });
-      if (!created) throw new Error("Expected child container");
-      return created.containerId;
-    };
+  const mid1 = await createPureApiChild(owner, rootId);
+  const leaf1 = await createPureApiChild(owner, mid1);
+  const holder = await createPureApiChild(owner, rootId);
+  const depth1Target = await createPureApiChild(owner, rootId);
 
-    const mid1 = await createChildViaSdk(rootId);
-    const leaf1 = await createChildViaSdk(mid1);
-    const holder = await createChildViaSdk(rootId);
-    const depth1Target = await createChildViaSdk(rootId);
+  await sharePureApiContainer({
+    accessLevel: "read",
+    containerId: leaf1,
+    recipient,
+    signer: owner,
+  });
+  await sharePureApiContainer({
+    accessLevel: "read",
+    containerId: depth1Target,
+    recipient,
+    signer: owner,
+  });
 
-    expect(
-      await ctx.containers.shareRemoteContainer({
-        ...ctx.mutation,
-        accessLevel: "read",
-        containerId: leaf1,
-        recipientUserId: recipient.userId,
+  // `mid1` already contributes 1 carry node; seed 255 more to hit 256.
+  await seedCarryNodes(
+    organizationId,
+    rootId,
+    MAX_ROTATION_CONTAINER_REKEYS - 1,
+  );
+
+  // Moving granted `depth1Target` under `holder` would turn `holder` into
+  // carry node #257 -> refused with 409 carried_rekey_limit_reached and
+  // rolled back atomically.
+  const targetBefore = await containerStructureOf(depth1Target);
+  const [targetProj, holderProj] = await Promise.all([
+    fetchContainerProjection(owner, depth1Target),
+    fetchContainerProjection(owner, holder),
+  ]);
+  await expectCarriedRekeyLimitReached(
+    await postMutation({
+      path: `/containers/${depth1Target}/move`,
+      request: await buildMoveRequest({
+        destinationParent: holderProj.bundle,
+        destinationParentKekState: holderProj.kekState,
+        destinationParentPath: holderProj.path,
+        previous: targetProj.bundle,
+        previousContainerPath: targetProj.path,
+        previousKekState: targetProj.kekState,
+        signer: owner,
       }),
-    ).not.toBeNull();
-    expect(
-      await ctx.containers.shareRemoteContainer({
-        ...ctx.mutation,
-        accessLevel: "read",
-        containerId: depth1Target,
-        recipientUserId: recipient.userId,
-      }),
-    ).not.toBeNull();
+      token: owner.token,
+    }),
+  );
+  expect(await containerStructureOf(depth1Target)).toEqual(targetBefore);
 
-    // `mid1` already contributes 1 carry node; seed 255 more to hit 256.
-    await seedCarryNodes(
-      organizationId,
-      rootId,
-      MAX_ROTATION_CONTAINER_REKEYS - 1,
-    );
+  // Moving `leaf1` directly under root shrinks carry nodes from 256 -> 255
+  // (never refused).
+  expect(
+    await movePureApiContainer({
+      containerId: leaf1,
+      destinationParentContainerId: rootId,
+      signer: owner,
+    }),
+  ).not.toBeNull();
+  expect(await containerStructureOf(leaf1)).toEqual({
+    depth: 1,
+    parentId: rootId,
+  });
 
-    const moveResults: unknown[] = [];
-    const submitMove = ctx.common.apiClient.moveContainerResult?.bind(
-      ctx.common.apiClient,
-    );
-    if (!submitMove) throw new Error("Expected status-bearing move");
-    ctx.common.apiClient.moveContainerResult = async (id, request) => {
-      const result = await submitMove(id, request);
-      moveResults.push(result);
-      return result;
-    };
-
-    // Moving granted `depth1Target` under `holder` would turn `holder` into
-    // carry node #257 -> refused with 409, surfaces ContainerCarriedRekeyLimitError,
-    // and rolls back atomically.
-    const targetBefore = await containerStructureOf(depth1Target);
-    await expect(
-      ctx.containers.moveRemoteContainer({
-        ...ctx.mutation,
-        containerId: depth1Target,
-        destinationParentContainerId: holder,
-      }),
-    ).rejects.toBeInstanceOf(ContainerCarriedRekeyLimitError);
-    expect(moveResults).toEqual([
-      expect.objectContaining({
-        code: CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached,
-        ok: false,
-        status: 409,
-      }),
-    ]);
-    expect(await containerStructureOf(depth1Target)).toEqual(targetBefore);
-
-    // Moving `leaf1` directly under root shrinks carry nodes from 256 -> 255
-    // (never refused).
-    expect(
-      await ctx.containers.moveRemoteContainer({
-        ...ctx.mutation,
-        containerId: leaf1,
-        destinationParentContainerId: rootId,
-      }),
-    ).not.toBeNull();
-    expect(await containerStructureOf(leaf1)).toEqual({
-      depth: 1,
-      parentId: rootId,
-    });
-
-    // Now at 255, moving `depth1Target` under `holder` (255 -> 256) succeeds.
-    expect(
-      await ctx.containers.moveRemoteContainer({
-        ...ctx.mutation,
-        containerId: depth1Target,
-        destinationParentContainerId: holder,
-      }),
-    ).not.toBeNull();
-    expect(await containerStructureOf(depth1Target)).toEqual({
-      depth: 2,
-      parentId: holder,
-    });
-  } finally {
-    ctx.close();
-  }
+  // Now at 255, moving `depth1Target` under `holder` (255 -> 256) succeeds.
+  expect(
+    await movePureApiContainer({
+      containerId: depth1Target,
+      destinationParentContainerId: holder,
+      signer: owner,
+    }),
+  ).not.toBeNull();
+  expect(await containerStructureOf(depth1Target)).toEqual({
+    depth: 2,
+    parentId: holder,
+  });
 }, 60_000);
 
 test("container create with inline direct grant at depth 2 enforces the 256 carry-node cap atomically", async () => {

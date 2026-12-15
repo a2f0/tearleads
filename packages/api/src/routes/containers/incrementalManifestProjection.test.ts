@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   isCitedContainerKekLevel,
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { buildBareRekeyMutation } from "../../../test/helpers/pureApiContainerOps";
 import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,
@@ -20,10 +19,6 @@ import { routeApp } from "../../routeApp";
 test("cited manifest projections verify rotations while hints never grant access", async () => {
   const tree = await createOwnedTree(0);
   await tree.rotateRoot();
-  const device = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-  );
   const samples: {
     knownCitations: KnownProjectionCitationsRequest | undefined;
     served: number;
@@ -75,10 +70,11 @@ test("cited manifest projections verify rotations while hints never grant access
     client.clearWriterProjectionCaches();
     const projection = await client.getContainerWriterProjection(tree.rootId);
     if (!projection) throw new Error("Expected root projection");
-    await buildMaterializedContainerRekeyPlan({
-      ...device.common,
-      previousProjection: projection,
-    });
+    // Verify the projected head builds a valid signed successor mutation.
+    const planned = await buildBareRekeyMutation(tree.owner, tree.rootId);
+    expect(planned.request.previousManifestRef?.manifestHash).toBe(
+      projection.path.at(-1)?.manifestHash,
+    );
     held.holdContainer(projection);
     return projection;
   };
@@ -136,7 +132,6 @@ test("cited manifest projections verify rotations while hints never grant access
     ).toBe(400);
   } finally {
     server.stop(true);
-    device.close();
     tree.close();
   }
 }, 120_000);

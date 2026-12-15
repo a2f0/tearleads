@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   accessManifestHeads,
@@ -8,18 +7,28 @@ import {
   purgedObjectReservations,
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { routeApp } from "../../src/routeApp";
 import { runOrganizationPurgeMaintenance } from "../../src/services/billing/organizationPurge";
 import { runStartOrganizationTrialWorkflow } from "../../src/workflows/billing/organizationBilling";
-import { createAncestorSdkContext } from "./ancestorSdkRepair";
 import { createOrganizationRequestBody, submitCreateOrganization } from "./api";
+import {
+  buildCreateRequest,
+  buildMetadataDocumentCreateRequest,
+} from "./containerCreateRequests";
+import { createDocumentRequest } from "./keyingWriterProjectionDocument";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "./keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "./principalPolicyReadFixtures";
-import { createSdkRemoteDocument } from "./sdkRemoteDocuments";
+import {
+  createPureApiChild,
+  fetchContainerProjection,
+} from "./pureApiContainerOps";
+import { createPureApiDocument } from "./pureApiDocumentOps";
+import { decodeServedDocumentProjectionItem } from "./servedWriterProjection";
 import { createServiceTestRuntime } from "./serviceRuntime";
 
 export interface RecoveryOrganization {
@@ -118,7 +127,7 @@ export async function reservationsOf(
 
 /** One owner device recovering the purged folder and document. */
 export interface RecoveryDevice {
-  readonly attempt: () => ReturnType<typeof createSdkRemoteDocument>;
+  readonly attempt: () => Promise<{ readonly documentId: string } | null>;
   readonly close: () => void;
   /** Recreates the folder under its reserved id to exercise reservation consumption. */
   readonly recreateFolder: () => Promise<unknown>;
@@ -154,15 +163,13 @@ export interface Preemption {
 /**
  * The owner's personal organization holds folder C and document X. The real
  * billing job purges it, the owner provisions and finalizes its replacement,
- * and (as `recoverPurgedOrganization`'s queued republish does) the owner's
- * device recreates C under the replacement root and then X under its recovery
- * id through the SDK create path. `preempt` runs between the purge and the
- * replacement.
+ * and the owner's device recreates C under the replacement root and then X
+ * under its recovery id. `preempt` runs between the purge and the replacement.
  */
 export async function purgeAndRecover(
   preempt: (input: Preemption) => Promise<void>,
   check: (recovery: Recovery) => Promise<void>,
-  knownUsers: readonly TestUser[] = [],
+  _knownUsers: readonly TestUser[] = [],
 ): Promise<void> {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
@@ -183,28 +190,23 @@ export async function purgeAndRecover(
     },
   });
   const serverOrigin = server.url.origin;
-  const client = new ApiClient(serverOrigin);
-  client.setAuthToken(owner.token);
-  const before = await createAncestorSdkContext(owner, organizationId);
   const opened: RecoveryDevice[] = [];
   try {
     // The app names a folder's metadata document after the folder.
     const plannedFolderId = crypto.randomUUID();
-    const folder = await before.containers.createRemoteContainer({
-      ...before.mutation,
-      containerId: plannedFolderId,
-      metadataDocumentId: plannedFolderId,
-      parentContainerId: ownerRoot.kekState.containerId,
+    const folderId = await createPureApiChild(
+      owner,
+      ownerRoot.kekState.containerId,
+      {
+        containerId: plannedFolderId,
+        metadataDocumentId: plannedFolderId,
+      },
+    );
+    const created = await createPureApiDocument({
+      containerId: folderId,
+      owner,
     });
-    if (!folder) throw new Error("Expected the owner's folder");
-    const created = await createSdkRemoteDocument({
-      ...before.common,
-      apiClient: client,
-      containerId: folder.containerId,
-    });
-    if (!created) throw new Error("Expected the owner's document");
     const documentId = created.documentId;
-    const folderId = folder.containerId;
 
     await purgeOrganization(organizationId);
     expect(await storedDocumentOrganization(documentId)).toBeNull();
@@ -215,36 +217,102 @@ export async function purgeAndRecover(
     const openDevice = async (
       target: RecoveryOrganization,
     ): Promise<RecoveryDevice> => {
-      const context = await createAncestorSdkContext(
-        owner,
-        target.organizationId,
-        ...knownUsers,
-      );
-      client.clearWriterProjectionCaches();
       const terminalFailures: unknown[] = [];
       const device: RecoveryDevice = {
-        attempt: () => {
+        attempt: async () => {
           responses.length = 0;
-          return createSdkRemoteDocument({
-            ...context.common,
-            apiClient: client,
-            containerId: folderId,
+          const folderProj = await fetchContainerProjection(owner, folderId);
+          const req = await createDocumentRequest({
+            containerPath: folderProj.path,
             documentId,
-            onTerminalSubmitFailure: (failure) => {
-              terminalFailures.push(failure);
+            owner,
+            root: {
+              bundle: folderProj.bundle,
+              kekState: folderProj.kekState,
+              principalPolicies: [],
             },
-            // The document store passes its sync generation guard here.
-            stillCurrent: () => true,
           });
+          const res = await fetch(`${serverOrigin}/documents`, {
+            body: JSON.stringify(req),
+            headers: {
+              Authorization: `Bearer ${owner.token}`,
+              "Content-Type": "application/json",
+            },
+            method: "POST",
+          });
+          if (res.status === 200) {
+            return { documentId };
+          }
+          const body = (await res.json()) as {
+            readonly code?: string;
+            readonly error?: string;
+          };
+          if (
+            res.status === 409 &&
+            body.code === DOCUMENT_MUTATION_ERROR_CODES.manifestAlreadyExists
+          ) {
+            const adoptRes = await fetch(
+              `${serverOrigin}/documents/writer-projections/query`,
+              {
+                body: JSON.stringify({ documentIds: [documentId] }),
+                headers: {
+                  Authorization: `Bearer ${owner.token}`,
+                  "Content-Type": "application/json",
+                },
+                method: "POST",
+              },
+            );
+            if (adoptRes.status === 200) {
+              const item = decodeServedDocumentProjectionItem(
+                await adoptRes.json(),
+              );
+              if (!("failure" in item)) {
+                return { documentId };
+              }
+            }
+          }
+          terminalFailures.push({
+            ...(body.code ? { code: body.code } : {}),
+            message: `POST /documents: ${res.status} ${res.statusText}: ${body.error ?? "Failed"}`,
+            status: res.status,
+          });
+          return null;
         },
-        close: () => context.close(),
-        recreateFolder: () =>
-          context.containers.createRemoteContainer({
-            ...context.mutation,
+        close: () => undefined,
+        recreateFolder: async () => {
+          const parent = await fetchContainerProjection(
+            owner,
+            target.rootContainerId,
+          );
+          const container = await buildCreateRequest({
             containerId: folderId,
             metadataDocumentId: folderId,
-            parentContainerId: target.rootContainerId,
-          }),
+            parent: parent.bundle,
+            parentContainerPath: parent.path,
+            parentKekState: parent.kekState,
+            signer: owner,
+          });
+          const metadataDocument = await buildMetadataDocumentCreateRequest({
+            containerId: folderId,
+            containerRequest: container,
+            parent: parent.bundle,
+            parentContainerPath: parent.path,
+            signer: owner,
+          });
+          const res = await fetch(
+            `${serverOrigin}/containers/with-metadata-document`,
+            {
+              body: JSON.stringify({ container, metadataDocument }),
+              headers: {
+                Authorization: `Bearer ${owner.token}`,
+                "Content-Type": "application/json",
+              },
+              method: "POST",
+            },
+          );
+          if (res.status !== 200) return null;
+          return res.json();
+        },
         terminalFailures,
       };
       opened.push(device);
@@ -263,7 +331,6 @@ export async function purgeAndRecover(
     });
   } finally {
     for (const device of opened) device.close();
-    before.close();
     await server.stop(true);
   }
 }

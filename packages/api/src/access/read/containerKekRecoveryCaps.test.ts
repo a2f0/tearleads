@@ -4,14 +4,14 @@ import {
   containerKeyEpochs,
   containerKeyWraps,
 } from "@tearleads/api-shared/schema";
-import { recoverKeyringEntryFromWraps } from "@tearleads/client-sdk";
 import {
   computeContainerKekMaterialId,
   deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
+  unwrapDek,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   CONTAINER_KEK_LOG_PRINCIPAL_SCOPE_LIMIT,
   CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT,
@@ -117,16 +117,29 @@ test("direct recovery survives principal and envelope caps", async () => {
     ),
   ).toHaveLength(1);
 
-  await expect(
-    recoverKeyringEntryFromWraps({
-      containerId,
-      epoch: {
-        containerKeyEpoch: 1,
-        containerKeyEpochId,
-        wraps: served.map(toContainerKeyWrap),
+  const directWrap = served
+    .map(toContainerKeyWrap)
+    .find(
+      (wrap) => wrap.recipientKind === "user" && wrap.recipientId === userId,
+    );
+  expect(directWrap).toBeDefined();
+  if (!directWrap) throw new Error("expected direct user wrap");
+  const recovered = await unwrapDek(
+    [
+      {
+        kemCipherText: base64ToBytes(directWrap.kemCipherText),
+        keyFingerprint: directWrap.recipientKeyFingerprint,
+        wrappedKey: base64ToBytes(directWrap.wrappedKey),
       },
-      secretKey: userKeys.secretKey,
-      userId,
+    ],
+    userKeys.secretKey,
+  );
+  expect(recovered).toEqual(keyMaterial);
+  expect(
+    await computeContainerKekMaterialId({
+      containerId,
+      keyEpoch: 1,
+      keyMaterial: recovered,
     }),
-  ).resolves.toEqual({ containerKeyEpochId, keyMaterial });
+  ).toBe(containerKeyEpochId);
 });

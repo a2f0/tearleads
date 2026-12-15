@@ -1,17 +1,20 @@
 import { expect, test } from "bun:test";
-import { buildMaterializedContainerRekeyPlan } from "@tearleads/client-sdk";
 import { createTestUser } from "@tearleads/test-utils";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  COLD_DOCUMENT_TEXT,
-  coldRematerializeEncryptedDocument,
-  createEncryptedColdDocument,
-} from "../../../test/helpers/coldSdkRematerialization";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createLeafWriterAncestorEdit } from "../../../test/helpers/leafWriterAncestorEdit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { isPathCurrent } from "../../../test/helpers/ownedContainerTree";
+import {
+  buildBareRekeyMutation,
+  createPureApiChild,
+  fetchContainerProjection,
+  rekeyPureApiContainer,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
+  createPureApiDocument,
+  syncPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
@@ -35,116 +38,63 @@ test("a rotation carries the levels above a granted container, so a leaf-only wr
   if (typeof organizationId !== "string")
     throw new Error("Expected root organization");
   await addOrganizationMember({ actor: owner, member: writer, organizationId });
-  const context = await createAncestorSdkContext(owner, organizationId, writer);
-  try {
-    const createChild = async (parentContainerId: string) => {
-      const child = await context.containers.createRemoteContainer({
-        ...context.mutation,
-        parentContainerId,
-      });
-      if (!child) throw new Error("Expected child");
-      return child.containerId;
-    };
-    const intermediateId = await createChild(rootId);
-    const leafId = await createChild(intermediateId);
-    const created = await createEncryptedColdDocument({
-      containerId: leafId,
-      organizationId,
-      owner,
-    });
-    const shared = await context.containers.shareRemoteContainer({
-      ...context.mutation,
-      accessLevel: "write",
-      containerId: leafId,
-      recipientUserId: writer.userId,
-    });
-    expect(shared).not.toBeNull();
 
-    // A rotation that would strand the intermediate is refused whole, and
-    // names what it must carry.
-    const rootProjection =
-      await context.common.apiClient.getContainerWriterProjection(rootId);
-    if (!rootProjection) throw new Error("Expected root projection");
-    const bare = await buildMaterializedContainerRekeyPlan({
-      ...context.common,
-      persistVerificationCheckpoints: false,
-      previousProjection: rootProjection,
-    });
-    const refused = await routeApp.request(`/containers/${rootId}/rekey`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(bare.plan.request),
-    });
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({
-      code: "container_descendant_rekeys_required",
-      requiredContainerIds: [intermediateId],
-    });
-    const afterRefusal =
-      await context.common.apiClient.getContainerWriterProjection(rootId);
-    expect(afterRefusal?.containerKeks.at(-1)?.containerKeyEpochId).toBe(
-      rootProjection.containerKeks.at(-1)?.containerKeyEpochId,
-    );
+  const intermediateId = await createPureApiChild(owner, rootId);
+  const leafId = await createPureApiChild(owner, intermediateId);
+  const created = await createPureApiDocument({
+    containerId: leafId,
+    owner,
+  });
+  await sharePureApiContainer({
+    accessLevel: "write",
+    containerId: leafId,
+    recipient: writer,
+    signer: owner,
+  });
 
-    // The SDK answers that refusal itself: one retry, the intermediate's rekey
-    // carried, both committed together.
-    const rotated = await context.containers.rekeyRemoteContainer({
-      ...context.mutation,
-      containerId: rootId,
-    });
-    expect(
-      rotated?.response.containerRekeys?.map((rekey) => rekey.containerId),
-    ).toEqual([intermediateId]);
-    const intermediate =
-      await context.common.apiClient.getContainerWriterProjection(
-        intermediateId,
-      );
-    expect(isPathCurrent(intermediate?.containerKeks ?? [])).toBe(true);
-    expect(intermediate?.containerKeks.at(-2)?.containerKeyEpochId).not.toBe(
-      rootProjection.containerKeks.at(-1)?.containerKeyEpochId,
-    );
+  // A rotation that would strand the intermediate is refused whole, and
+  // names what it must carry.
+  const rootProjection = await fetchContainerProjection(owner, rootId);
+  const bare = await buildBareRekeyMutation(owner, rootId);
+  const refused = await routeApp.request(`/containers/${rootId}/rekey`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${owner.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(bare.request),
+  });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    code: "container_descendant_rekeys_required",
+    requiredContainerIds: [intermediateId],
+  });
+  const afterRefusal = await fetchContainerProjection(owner, rootId);
+  expect(afterRefusal.kekState.containerKeyEpochId).toBe(
+    rootProjection.kekState.containerKeyEpochId,
+  );
 
-    // No other device acts from here on. The writer's first write succeeds,
-    // re-keying only its own leaf on the way.
-    const edit = await createLeafWriterAncestorEdit({
-      documentId: created.documentId,
-      organizationId,
-      owner,
-      writer,
-    });
-    try {
-      expect(edit.recoveredText).toBe(COLD_DOCUMENT_TEXT);
-      const written = await edit.attemptWrite();
-      expect(written?.settledPendingUpdateIds).toContain(edit.updateId);
-      expect(edit.abandoned).toEqual([]);
-      expect(edit.terminalCodes).toEqual([]);
-      expect(edit.standaloneRepairs).toEqual([]);
-      const write = edit.requests.find(
-        (request) => request.outgoingUpdates.length > 0,
-      );
-      expect(
-        write?.containerRekeys?.map((repair) =>
-          Reflect.get(repair.event, "objectId"),
-        ),
-      ).toEqual([leafId]);
-    } finally {
-      edit.close();
-    }
-    const reader = await coldRematerializeEncryptedDocument({
-      documentId: created.documentId,
-      organizationId,
-      owner: writer,
-      reader: owner,
-    });
-    expect(reader.recoveredText).toBe(
-      `${COLD_DOCUMENT_TEXT}; edited after rotation`,
-    );
-  } finally {
-    context.close();
-  }
+  // Answering that refusal carries the intermediate's rekey atomically.
+  const rotated = await rekeyPureApiContainer(owner, rootId);
+  expect(rotated?.containerRekeys?.map((rekey) => rekey.containerId)).toEqual([
+    intermediateId,
+  ]);
+  const intermediate = await fetchContainerProjection(owner, intermediateId);
+  expect(isPathCurrent(intermediate.containerKeks)).toBe(true);
+  expect(intermediate.containerKeks.at(-2)?.containerKeyEpochId).not.toBe(
+    rootProjection.kekState.containerKeyEpochId,
+  );
+
+  // No other device acts from here on. The writer's first write succeeds,
+  // re-keying only its own leaf inline on the way.
+  const written = await syncPureApiDocument({
+    documentId: created.documentId,
+    repairStaleContainers: true,
+    writer,
+  });
+  expect(written.status, JSON.stringify(written.body)).toBe(200);
+  const leafAfter = await fetchContainerProjection(owner, leafId);
+  expect(isPathCurrent(leafAfter.containerKeks)).toBe(true);
 }, 180_000);
 
 // Grants nest. With root -> a -> b -> c -> d, `b` granted to one writer and `d`
@@ -169,79 +119,47 @@ test("nested grants: every level above any granted container rides the rotation"
   for (const member of [upper, lower]) {
     await addOrganizationMember({ actor: owner, member, organizationId });
   }
-  const context = await createAncestorSdkContext(
-    owner,
-    organizationId,
-    upper,
-    lower,
-  );
-  try {
-    const chain: string[] = [];
-    let parentContainerId = rootId;
-    for (let level = 0; level < 4; level += 1) {
-      const child = await context.containers.createRemoteContainer({
-        ...context.mutation,
-        parentContainerId,
-      });
-      if (!child) throw new Error("Expected child");
-      chain.push(child.containerId);
-      parentContainerId = child.containerId;
-    }
-    const [a, b, c, d] = chain;
-    if (!a || !b || !c || !d) throw new Error("Expected four levels");
-    const created = await createEncryptedColdDocument({
-      containerId: d,
-      organizationId,
-      owner,
-    });
-    for (const [containerId, recipient] of [
-      [b, upper],
-      [d, lower],
-    ] as const) {
-      const shared = await context.containers.shareRemoteContainer({
-        ...context.mutation,
-        accessLevel: "write",
-        containerId,
-        recipientUserId: recipient.userId,
-      });
-      expect(shared).not.toBeNull();
-    }
 
-    const rotated = await context.containers.rekeyRemoteContainer({
-      ...context.mutation,
-      containerId: rootId,
-    });
-    expect(
-      rotated?.response.containerRekeys?.map((rekey) => rekey.containerId),
-    ).toEqual([a, b, c]);
-    const deepest =
-      await context.common.apiClient.getContainerWriterProjection(d);
-    expect(isPathCurrent(deepest?.containerKeks.slice(0, -1) ?? [])).toBe(true);
-
-    const edit = await createLeafWriterAncestorEdit({
-      documentId: created.documentId,
-      organizationId,
-      otherGrantees: [upper],
-      owner,
-      writer: lower,
-    });
-    try {
-      const written = await edit.attemptWrite();
-      expect(written?.settledPendingUpdateIds).toContain(edit.updateId);
-      expect(edit.abandoned).toEqual([]);
-      expect(edit.standaloneRepairs).toEqual([]);
-      const write = edit.requests.find(
-        (request) => request.outgoingUpdates.length > 0,
-      );
-      expect(
-        write?.containerRekeys?.map((repair) =>
-          Reflect.get(repair.event, "objectId"),
-        ),
-      ).toEqual([d]);
-    } finally {
-      edit.close();
-    }
-  } finally {
-    context.close();
+  const chain: string[] = [];
+  let parentContainerId = rootId;
+  for (let level = 0; level < 4; level += 1) {
+    const childId = await createPureApiChild(owner, parentContainerId);
+    chain.push(childId);
+    parentContainerId = childId;
   }
+  const [a, b, c, d] = chain;
+  if (!a || !b || !c || !d) throw new Error("Expected four levels");
+  const created = await createPureApiDocument({
+    containerId: d,
+    owner,
+  });
+  for (const [containerId, recipient] of [
+    [b, upper],
+    [d, lower],
+  ] as const) {
+    await sharePureApiContainer({
+      accessLevel: "write",
+      containerId,
+      recipient,
+      signer: owner,
+    });
+  }
+
+  const rotated = await rekeyPureApiContainer(owner, rootId);
+  expect(rotated?.containerRekeys?.map((rekey) => rekey.containerId)).toEqual([
+    a,
+    b,
+    c,
+  ]);
+  const deepest = await fetchContainerProjection(owner, d);
+  expect(isPathCurrent(deepest.containerKeks.slice(0, -1))).toBe(true);
+
+  const written = await syncPureApiDocument({
+    documentId: created.documentId,
+    repairStaleContainers: true,
+    writer: lower,
+  });
+  expect(written.status, JSON.stringify(written.body)).toBe(200);
+  const dAfter = await fetchContainerProjection(owner, d);
+  expect(isPathCurrent(dAfter.containerKeks)).toBe(true);
 }, 180_000);

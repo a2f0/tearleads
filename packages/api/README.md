@@ -93,10 +93,8 @@ can serve a real API in-process. Production code must not import it.
 bun run check:package @tearleads/api
 ```
 
-That builds the client SDK first; the API's tests resolve it from
-`packages/client-sdk/dist` and pass against a stale build. `bun run test` in
-this package runs the suite on in-memory PGlite; the multi-connection races in
-`*.pg.test.ts` run against a real server in the Postgres concurrency lane
-(`bun run test:postgres-concurrency`).
+`bun run test` in this package runs the suite on in-memory PGlite; the
+multi-connection races in `*.pg.test.ts` run against a real server in the
+Postgres concurrency lane (`bun run test:postgres-concurrency`).
 
 [file-1]: ../../scripts/deploy/deployProduction.sh

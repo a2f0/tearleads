@@ -1,18 +1,21 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import { containerKeyEpochs } from "@tearleads/api-shared/schema";
-import { ContainerMutationService } from "@tearleads/client-sdk";
 import {
   DOCUMENT_PROJECTION_ERROR_CODES,
   decodeDocumentWriterProjectionBatch,
   isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
-import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
-import { linkEncryptedColdDocument } from "../../../test/helpers/linkEncryptedColdDocument";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import {
+  rekeyPureApiContainer,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
+  createPureApiDocument,
+  linkPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
 
 async function querySingleDocumentProjection(
@@ -48,39 +51,14 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
     throw new Error("Expected writer, admin, and reader");
   }
 
-  const context = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-    writer,
-    admin,
-    reader,
-  );
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
-  const ownerApi = new ApiClient(server.url.origin);
-  ownerApi.setAuthToken(tree.owner.token);
-  const ownerContainers = new ContainerMutationService({
-    api: ownerApi,
-    encapsulationSecretKey: context.common.targetSecretKey,
-    execSql: context.common.execSql,
-    reportSecurityIncident: async () => undefined,
-    resolveTrustedUserIdentity: context.resolveTrustedUserIdentity,
-  });
-
   try {
     const folderA = await tree.createChild(tree.rootId);
     const folderB = await tree.createChild(tree.rootId);
-    const created = await createEncryptedColdDocument({
+    const created = await createPureApiDocument({
       containerId: folderA,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
-    await linkEncryptedColdDocument({
-      apiClient: ownerApi,
-      context,
+    await linkPureApiDocument({
       documentId: created.documentId,
       owner: tree.owner,
       targetContainerId: folderB,
@@ -88,39 +66,28 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
 
     // Rekey folderB once so its current head is a container.rekey manifest
     // (carrying keyringHash) with a signed predecessor in history.
-    expect(
-      await ownerContainers.rekeyRemoteContainer({
-        ...context.mutation,
-        containerId: folderB,
-      }),
-    ).not.toBeNull();
+    expect(await rekeyPureApiContainer(tree.owner, folderB)).not.toBeNull();
 
     // Share only folderA: writer gets write access, admin gets admin access,
     // reader gets read-only access. None has any access to folderB.
-    expect(
-      await ownerContainers.shareRemoteContainer({
-        ...context.mutation,
-        accessLevel: "write",
-        containerId: folderA,
-        recipientUserId: writer.userId,
-      }),
-    ).not.toBeNull();
-    expect(
-      await ownerContainers.shareRemoteContainer({
-        ...context.mutation,
-        accessLevel: "admin",
-        containerId: folderA,
-        recipientUserId: admin.userId,
-      }),
-    ).not.toBeNull();
-    expect(
-      await ownerContainers.shareRemoteContainer({
-        ...context.mutation,
-        accessLevel: "read",
-        containerId: folderA,
-        recipientUserId: reader.userId,
-      }),
-    ).not.toBeNull();
+    await sharePureApiContainer({
+      accessLevel: "write",
+      containerId: folderA,
+      recipient: writer,
+      signer: tree.owner,
+    });
+    await sharePureApiContainer({
+      accessLevel: "admin",
+      containerId: folderA,
+      recipient: admin,
+      signer: tree.owner,
+    });
+    await sharePureApiContainer({
+      accessLevel: "read",
+      containerId: folderA,
+      recipient: reader,
+      signer: tree.owner,
+    });
 
     // 1. Authorized writer receives folderB's public manifest path and its
     //    signed predecessor history (needed to verify the chain from genesis)
@@ -229,7 +196,6 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
       },
     });
   } finally {
-    server.stop(true);
-    context.close();
+    tree.close();
   }
 }, 30_000);

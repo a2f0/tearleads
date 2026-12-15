@@ -1,21 +1,22 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { createTestUser } from "@tearleads/test-utils";
-import { createAncestorSdkContext } from "../../test/helpers/ancestorSdkRepair";
 import {
   blobAttachmentTestRuntime,
   buildBind,
   buildDetach,
   stageBlob,
 } from "../../test/helpers/blobAttachmentKit";
-import { createEncryptedColdDocument } from "../../test/helpers/coldSdkRematerialization";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { linkEncryptedColdDocument } from "../../test/helpers/linkEncryptedColdDocument";
 import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
 import { registerAndAuthenticateUsers } from "../../test/helpers/principalPolicyReadFixtures";
+import {
+  createPureApiDocument,
+  linkPureApiDocument,
+  syncPureApiDocument,
+} from "../../test/helpers/pureApiDocumentOps";
 import { addListener } from "../adapters/pubSub";
 import {
   type PublishedRealtimeEvent,
@@ -40,18 +41,6 @@ test("container create, share, rekey, move, delete, and document link publish ve
   const tree = await createOwnedTree(1);
   const member = tree.members[0];
   if (!member) throw new Error("Expected member");
-  const server = Bun.serve({
-    fetch: (request) => routeApp.fetch(request),
-    hostname: "127.0.0.1",
-    port: 0,
-  });
-  const context = await createAncestorSdkContext(
-    tree.owner,
-    tree.organizationId,
-    member,
-  );
-  const apiClient = new ApiClient(server.url.origin);
-  apiClient.setAuthToken(tree.owner.token);
 
   const capture = capturePublishedEvents();
   try {
@@ -108,11 +97,18 @@ test("container create, share, rekey, move, delete, and document link publish ve
     // 4. document create, sync, and link
     const docFolder = await tree.createChild(parentB);
     capture.events.length = 0;
-    const createdDoc = await createEncryptedColdDocument({
+    const createdDoc = await createPureApiDocument({
       containerId: docFolder,
-      organizationId: tree.organizationId,
       owner: tree.owner,
     });
+    expect(
+      (
+        await syncPureApiDocument({
+          documentId: createdDoc.documentId,
+          writer: tree.owner,
+        })
+      ).status,
+    ).toBe(200);
     const docSyncEvent = capture.events.find(
       (event) =>
         event.type === "document_update_created" &&
@@ -126,9 +122,7 @@ test("container create, share, rekey, move, delete, and document link publish ve
     });
 
     capture.events.length = 0;
-    await linkEncryptedColdDocument({
-      apiClient,
-      context,
+    await linkPureApiDocument({
       documentId: createdDoc.documentId,
       owner: tree.owner,
       targetContainerId: parentA,
@@ -170,8 +164,6 @@ test("container create, share, rekey, move, delete, and document link publish ve
     );
   } finally {
     capture.stop();
-    await server.stop(true);
-    context.close();
     tree.close();
   }
 }, 60_000);

@@ -1,13 +1,16 @@
-import { expect, spyOn, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
+import { expect, test } from "bun:test";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
+import {
+  buildCreateRequest,
+  buildMetadataDocumentCreateRequest,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+import { createDocumentRequest } from "../../../test/helpers/keyingWriterProjectionDocument";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
@@ -15,13 +18,17 @@ import {
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
+  createPureApiChild,
+  fetchContainerProjection,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
   type Preemption,
   purgeAndRecover,
   type Recovery,
   storedContainerOrganization,
   storedDocumentOrganization,
 } from "../../../test/helpers/purgedOrganizationRecovery";
-import { createSdkRemoteDocument } from "../../../test/helpers/sdkRemoteDocuments";
 import { routeApp } from "../../routeApp";
 
 const DOCUMENT_RESERVED = `{"error":"Document ID is reserved for its purged organization's recovery"}`;
@@ -51,68 +58,59 @@ async function expectOwnerRecovers(recovery: Recovery): Promise<void> {
 }
 
 /**
- * Mallory's SDK create of the purged document id, through the logging server.
- * The reserved-id refusal carries no adoptable code: the SDK reports it as a
- * terminal failure and never reads the id's projection to adopt it.
+ * Mallory's create of the purged document id, through the logging server.
+ * The reserved-id refusal carries no adoptable code (terminal 409 without `code`).
  */
-async function expectSdkSquatRefused(
+async function expectSquatRefused(
   input: Preemption & {
     readonly containerId: string;
-    readonly knownUsers?: readonly TestUser[];
     readonly mallory: TestUser;
-    readonly organizationId: string;
   },
 ): Promise<void> {
-  const client = new ApiClient(input.serverOrigin);
-  client.setAuthToken(input.mallory.token);
-  const device = await createAncestorSdkContext(
+  input.responses.length = 0;
+  const containerProj = await fetchContainerProjection(
     input.mallory,
-    input.organizationId,
-    ...(input.knownUsers ?? []),
+    input.containerId,
   );
-  try {
-    const failures: unknown[] = [];
-    input.responses.length = 0;
-    const squat = await createSdkRemoteDocument({
-      ...device.common,
-      apiClient: client,
-      containerId: input.containerId,
-      documentId: input.documentId,
-      onTerminalSubmitFailure: (failure) => {
-        failures.push(failure);
-      },
-    });
-    expect(squat).toBeNull();
-    expect(
-      input.responses.filter(
-        (line) =>
-          line.startsWith("POST /documents ") ||
-          line.startsWith(`GET /documents/${input.documentId}/`),
-      ),
-    ).toEqual([`POST /documents 409 ${DOCUMENT_RESERVED}`]);
-    expect(failures).toMatchObject([
-      {
-        message:
-          "POST /documents: 409 Conflict: Document ID is reserved for its purged organization's recovery",
-        status: 409,
-      },
-    ]);
-    expect(failures[0]).not.toHaveProperty("code");
-    expect(await storedDocumentOrganization(input.documentId)).toBeNull();
-  } finally {
-    device.close();
-  }
+  const request = await createDocumentRequest({
+    containerPath: containerProj.path,
+    documentId: input.documentId,
+    owner: input.mallory,
+    root: {
+      bundle: containerProj.bundle,
+      kekState: containerProj.kekState,
+      principalPolicies: [],
+    },
+  });
+  const response = await fetch(`${input.serverOrigin}/documents`, {
+    body: JSON.stringify(request),
+    headers: {
+      Authorization: `Bearer ${input.mallory.token}`,
+      "Content-Type": "application/json",
+    },
+    method: "POST",
+  });
+  expect(response.status).toBe(409);
+  const body = (await response.json()) as Record<string, unknown>;
+  expect(body).not.toHaveProperty("code");
+  expect(
+    input.responses.filter(
+      (line) =>
+        line.startsWith("POST /documents ") ||
+        line.startsWith(`GET /documents/${input.documentId}/`),
+    ),
+  ).toEqual([`POST /documents 409 ${DOCUMENT_RESERVED}`]);
+  expect(await storedDocumentOrganization(input.documentId)).toBeNull();
 }
 
 test("another user cannot create a purged organization's document id", async () => {
-  const { mallory, organizationId, root } = await registerMallory();
+  const { mallory, root } = await registerMallory();
   await purgeAndRecover(
     (preemption) =>
-      expectSdkSquatRefused({
+      expectSquatRefused({
         ...preemption,
         containerId: root.kekState.containerId,
         mallory,
-        organizationId,
       }),
     expectOwnerRecovers,
   );
@@ -126,74 +124,60 @@ test("another user cannot create it in a folder the owner can read", async () =>
       member: preemption.owner,
       organizationId,
     });
-    const device = await createAncestorSdkContext(
+    const sharedFolderId = await createPureApiChild(
       mallory,
-      organizationId,
-      preemption.owner,
+      root.kekState.containerId,
     );
-    let sharedFolderId: string;
-    try {
-      const shared = await device.containers.createRemoteContainer({
-        ...device.mutation,
-        parentContainerId: root.kekState.containerId,
-      });
-      if (!shared) throw new Error("Expected Mallory's folder");
-      expect(
-        await device.containers.shareRemoteContainer({
-          ...device.mutation,
-          accessLevel: "read",
-          containerId: shared.containerId,
-          recipientUserId: preemption.owner.userId,
-        }),
-      ).not.toBeNull();
-      sharedFolderId = shared.containerId;
-    } finally {
-      device.close();
-    }
-    await expectSdkSquatRefused({
+    await sharePureApiContainer({
+      accessLevel: "read",
+      containerId: sharedFolderId,
+      recipient: preemption.owner,
+      signer: mallory,
+    });
+    await expectSquatRefused({
       ...preemption,
       containerId: sharedFolderId,
-      knownUsers: [preemption.owner],
       mallory,
-      organizationId,
     });
   };
   await purgeAndRecover(squatInSharedFolder, expectOwnerRecovers, [mallory]);
 }, 180_000);
 
 test("another user's device cannot recreate a purged organization's folder", async () => {
-  const { mallory, organizationId, root } = await registerMallory();
+  const { mallory, root } = await registerMallory();
   const squatOnPurgedFolderId = async ({ folderId }: Preemption) => {
-    const device = await createAncestorSdkContext(mallory, organizationId);
-    const captured: { readonly body: string; readonly status: number }[] = [];
-    const originalRequest = routeApp.request.bind(routeApp);
-    const spy = spyOn(routeApp, "request").mockImplementation(
-      async (input, init, ...rest) => {
-        const response = await originalRequest(input, init, ...rest);
-        if (input === "/containers/with-metadata-document") {
-          captured.push({
-            body: await response.clone().text(),
-            status: response.status,
-          });
-        }
-        return response;
+    const parent = await fetchContainerProjection(
+      mallory,
+      root.kekState.containerId,
+    );
+    const container = await buildCreateRequest({
+      containerId: folderId,
+      metadataDocumentId: folderId,
+      parent: parent.bundle,
+      parentContainerPath: parent.path,
+      parentKekState: parent.kekState,
+      signer: mallory,
+    });
+    const metadataDocument = await buildMetadataDocumentCreateRequest({
+      containerId: folderId,
+      containerRequest: container,
+      parent: parent.bundle,
+      parentContainerPath: parent.path,
+      signer: mallory,
+    });
+    const response = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        body: JSON.stringify({ container, metadataDocument }),
+        headers: {
+          Authorization: `Bearer ${mallory.token}`,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
       },
     );
-    try {
-      // The app names a folder's metadata document after the folder, and the
-      // purge reserved that document id too; the container id refuses first.
-      const created = await device.containers.createRemoteContainer({
-        ...device.mutation,
-        containerId: folderId,
-        metadataDocumentId: folderId,
-        parentContainerId: root.kekState.containerId,
-      });
-      expect(created).toBeNull();
-      expect(captured).toEqual([{ body: CONTAINER_RESERVED, status: 409 }]);
-    } finally {
-      spy.mockRestore();
-      device.close();
-    }
+    expect(response.status).toBe(409);
+    expect(await response.text()).toBe(CONTAINER_RESERVED);
     expect(await storedContainerOrganization(folderId)).toBeNull();
   };
   await purgeAndRecover(squatOnPurgedFolderId, expectOwnerRecovers);
