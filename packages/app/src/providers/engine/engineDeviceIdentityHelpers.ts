@@ -6,7 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import type { EngineRemoteDeviceActorInput } from "@tearleads/core/engine-wasm";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import type { EngineHostSnapshot } from "./EngineProvider";
+import type { EngineHostContextValue } from "./EngineProvider";
 import {
   buildRootKeysFromIdentity,
   ensureAuthenticatedEngineSyncSession,
@@ -16,6 +16,7 @@ import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
+  raceWithAbort,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
@@ -93,30 +94,12 @@ export function extractApprovedRootIdentity(
 
 type RevokeOnLogoutOutcome = "revoked" | "failed" | "timed_out" | "skipped";
 
-const REVOKE_SUB_BUDGET_MS = 5_000;
-
-function raceWithAbort<T>(
-  promise: Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(new Error("Logout timed out"));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error("Logout timed out"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
+export interface RemoteEngineLogoutOutcome {
+  readonly deviceRevokeNotConfirmed: boolean;
+  readonly remoteLoggedOut: boolean;
 }
+
+const REVOKE_SUB_BUDGET_MS = 5_000;
 
 /**
  * Best-effort self-revocation of the locally enrolled device during a paired or
@@ -180,7 +163,7 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
 async function cancelRevokeAndSendSyncLogout(
   client: EngineClient,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   let settled = false;
   let onSettled: (() => void) | null = null;
   const unsubscribe = client.onSyncStatus((status) => {
@@ -202,7 +185,7 @@ async function cancelRevokeAndSendSyncLogout(
       result.status.pendingHttpRequestId === null ||
       settled
     ) {
-      return;
+      return true;
     }
     await raceWithAbort(
       new Promise<void>((resolve) => {
@@ -210,6 +193,9 @@ async function cancelRevokeAndSendSyncLogout(
       }),
       signal,
     );
+    return true;
+  } catch {
+    return false;
   } finally {
     unsubscribe();
   }
@@ -252,14 +238,17 @@ async function runFallbackSessionLogout(input: {
   readonly revokeAttempted: boolean;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
-}): Promise<boolean> {
+}): Promise<RemoteEngineLogoutOutcome> {
   try {
     await runEngineRemoteAuthWorkflow(
       input.client,
       { operation: "logout" },
       { signal: input.signal, timeoutMs: input.timeoutMs },
     );
-    return true;
+    return {
+      deviceRevokeNotConfirmed: input.revokeAttempted,
+      remoteLoggedOut: true,
+    };
   } catch (error: unknown) {
     // If removeDevice committed on the API before its response was lost, the
     // server already destroyed this device's sessions and replies 401 here.
@@ -268,13 +257,40 @@ async function runFallbackSessionLogout(input: {
       error instanceof EngineRemoteWorkflowError &&
       error.status === 401
     ) {
-      return true;
+      return { deviceRevokeNotConfirmed: false, remoteLoggedOut: true };
     }
-    return false;
+    return {
+      deviceRevokeNotConfirmed: input.revokeAttempted,
+      remoteLoggedOut: false,
+    };
   }
 }
 
 const LOGOUT_ENGINE_READY_WAIT_MS = 5_000;
+
+/**
+ * Tracks whether a newer authenticated sign-in superseded `sameSignIn` while a
+ * logout step was awaiting async work (as distinct from a concurrent renewal
+ * refusal, which clears `isAuthenticated` to `false`).
+ */
+export function trackSubsequentAuthenticatedSignIn(
+  tearleads: Tearleads,
+  sameSignIn: () => boolean,
+): {
+  readonly occurred: () => boolean;
+  readonly stop: () => void;
+} {
+  let seen = false;
+  const unsubscribe = tearleads.session.subscribe(() => {
+    if (!sameSignIn() && tearleads.session.isAuthenticated) {
+      seen = true;
+    }
+  });
+  return {
+    occurred: () => seen,
+    stop: unsubscribe,
+  };
+}
 
 /**
  * Resolves the ready `EngineClient` for logout, waiting briefly if the local
@@ -283,9 +299,7 @@ const LOGOUT_ENGINE_READY_WAIT_MS = 5_000;
  */
 export async function waitForEngineClientForLogout(input: {
   readonly engineClient: EngineClient | null;
-  readonly engineHost: {
-    readonly getHostSnapshot: () => EngineHostSnapshot;
-  } | null;
+  readonly engineHost: Pick<EngineHostContextValue, "getHostSnapshot"> | null;
   readonly ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
   readonly tearleads: Tearleads;
   readonly waitMs?: number | undefined;
@@ -321,13 +335,57 @@ export async function waitForEngineClientForLogout(input: {
   );
 }
 
+export async function finalizeLocalEngineLogout(input: {
+  readonly identitySnapshot: Tearleads["identity"]["snapshot"];
+  readonly notifyDeviceRevokeNotConfirmed: boolean;
+  readonly onAfterLocalLogout:
+    | ((current: () => boolean) => Promise<void>)
+    | undefined;
+  readonly onDeviceRevokeNotConfirmed: (() => void) | undefined;
+  readonly sameSignIn: () => boolean;
+  readonly subsequentSignInOccurred: boolean;
+  readonly tearleads: Tearleads;
+}): Promise<void> {
+  const { identitySnapshot, tearleads } = input;
+  const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
+  const sameSignInStill = input.sameSignIn();
+  // Preserve confirmed local cleanup when a concurrent session renewal
+  // refusal (reason `device_removed` or `null`) signed out this same
+  // identity while logout was in flight, matching `Session.logoutRemote`.
+  const signedOutByConcurrentRefusal =
+    sameIdentity() &&
+    !sameSignInStill &&
+    !input.subsequentSignInOccurred &&
+    !tearleads.session.isAuthenticated;
+  if (sameIdentity() && sameSignInStill) {
+    tearleads.session.logout();
+  }
+  const shouldRunCleanup =
+    (sameIdentity() && sameSignInStill) || signedOutByConcurrentRefusal;
+  // Capture post-logout sign-in generation so a later sign-in or logout
+  // supersedes this cleanup, while staying true after return for
+  // `runConfirmedLogout`'s post-logout status reporting.
+  const samePostLogout = tearleads.session.captureSignIn();
+  const current = () =>
+    sameIdentity() && !tearleads.session.isAuthenticated && samePostLogout();
+  if (!shouldRunCleanup || !current()) {
+    return;
+  }
+  if (input.onAfterLocalLogout) {
+    await input.onAfterLocalLogout(current);
+  }
+  if (current() && input.notifyDeviceRevokeNotConfirmed) {
+    input.onDeviceRevokeNotConfirmed?.();
+  }
+}
+
 export async function performRemoteEngineLogout(input: {
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly revokeCurrentDevice: boolean;
   readonly tearleads: Tearleads;
   readonly timeoutMs: number;
-}): Promise<boolean> {
+}): Promise<RemoteEngineLogoutOutcome> {
   // Bound wall-clock logout wait *before* entering the per-client workflow
   // queue so a slow or hung head-of-line request (30s default timeout) never
   // traps the user signed in locally.
@@ -354,14 +412,18 @@ export async function performRemoteEngineLogout(input: {
     if (outcome === "revoked") {
       // Removing this device already destroyed its server sessions; stop the
       // local sync runtime immediately without a redundant POST /auth/logout.
-      await input.client
-        .dispatch({ method: "syncLogout", revokeSession: false })
-        .catch(() => undefined);
-      return true;
+      await raceWithAbort(
+        input.client.dispatch({ method: "syncLogout", revokeSession: false }),
+        controller.signal,
+      ).catch(() => undefined);
+      return { deviceRevokeNotConfirmed: false, remoteLoggedOut: true };
     }
     if (outcome === "timed_out") {
-      await cancelRevokeAndSendSyncLogout(input.client, controller.signal);
-      return false;
+      const settled = await cancelRevokeAndSendSyncLogout(
+        input.client,
+        controller.signal,
+      );
+      return { deviceRevokeNotConfirmed: true, remoteLoggedOut: settled };
     }
     return await runFallbackSessionLogout({
       client: input.client,
@@ -370,7 +432,10 @@ export async function performRemoteEngineLogout(input: {
       timeoutMs: input.timeoutMs,
     });
   } catch {
-    return false;
+    return {
+      deviceRevokeNotConfirmed: input.revokeCurrentDevice,
+      remoteLoggedOut: false,
+    };
   } finally {
     clearTimeout(wallClockTimer);
   }

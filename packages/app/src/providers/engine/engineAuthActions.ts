@@ -25,7 +25,11 @@ import {
   recordEngineIdentityAccountBinding,
   rethrowKnownEngineLoginError,
 } from "./engineAuthSessionHelpers";
-import { performRemoteEngineLogout } from "./engineDeviceIdentityHelpers";
+import {
+  finalizeLocalEngineLogout,
+  performRemoteEngineLogout,
+  trackSubsequentAuthenticatedSignIn,
+} from "./engineDeviceIdentityHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
@@ -166,6 +170,12 @@ export async function loginViaEngine(
 
 export interface LogoutRemoteViaEngineOptions {
   /**
+   * Called when `revokeCurrentDevice` was requested and remote session logout
+   * succeeded, but removing this device from the account's device chain could
+   * not be confirmed (e.g. failed or timed out before committing).
+   */
+  readonly onDeviceRevokeNotConfirmed?: (() => void) | undefined;
+  /**
    * When `true` (a paired or recovered install whose log out wipes its device
    * key), revoke this device's own entry on the account's device chain before
    * wiping local data so no orphaned entry stays in the Devices list.
@@ -174,7 +184,7 @@ export interface LogoutRemoteViaEngineOptions {
 }
 
 const DEFAULT_LOGOUT_TIMEOUT_MS = 5_000;
-const DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS = 10_000;
+export const DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS = 10_000;
 
 export async function logoutRemoteViaEngine(
   client: EngineClient,
@@ -193,10 +203,17 @@ export async function logoutRemoteViaEngine(
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const hadAuthToken = Boolean(tearleads.session.authToken);
-  let remoteSucceeded = !hadAuthToken;
+  const subsequentSignIn = trackSubsequentAuthenticatedSignIn(
+    tearleads,
+    sameSignIn,
+  );
+  let remoteOutcome = {
+    deviceRevokeNotConfirmed: false,
+    remoteLoggedOut: !hadAuthToken,
+  };
   try {
     if (hadAuthToken) {
-      remoteSucceeded = await performRemoteEngineLogout({
+      remoteOutcome = await performRemoteEngineLogout({
         apiBaseUrl,
         client,
         revokeCurrentDevice,
@@ -205,26 +222,19 @@ export async function logoutRemoteViaEngine(
       });
     }
   } finally {
-    const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
-    const removedDuringLogout =
-      sameIdentity() &&
-      !tearleads.session.isAuthenticated &&
-      tearleads.session.snapshot.signInRefusal === "device_removed";
-    const clearedHere = sameIdentity() && (sameSignIn() || removedDuringLogout);
-    if (clearedHere) {
-      tearleads.session.logout();
-    }
-    // Capture post-logout sign-in generation so a later sign-in or logout
-    // supersedes this cleanup, while staying true after return for
-    // `runConfirmedLogout`'s post-logout status reporting.
-    const samePostLogout = tearleads.session.captureSignIn();
-    const current = () =>
-      sameIdentity() && !tearleads.session.isAuthenticated && samePostLogout();
-    if (clearedHere && current() && onAfterLocalLogout) {
-      await onAfterLocalLogout(current);
-    }
+    subsequentSignIn.stop();
+    await finalizeLocalEngineLogout({
+      identitySnapshot,
+      notifyDeviceRevokeNotConfirmed:
+        remoteOutcome.remoteLoggedOut && remoteOutcome.deviceRevokeNotConfirmed,
+      onAfterLocalLogout,
+      onDeviceRevokeNotConfirmed: options?.onDeviceRevokeNotConfirmed,
+      sameSignIn,
+      subsequentSignInOccurred: subsequentSignIn.occurred(),
+      tearleads,
+    });
   }
-  return remoteSucceeded;
+  return remoteOutcome.remoteLoggedOut;
 }
 
 export type EngineRegisterOutcome =

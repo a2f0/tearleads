@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  createEngineClient,
-  type EngineClientCommand,
-  type EngineClientCommandResult,
-} from "@tearleads/client-sdk";
+import { createEngineClient } from "@tearleads/client-sdk";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -14,7 +10,7 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
-  makeDeviceEnrollmentFixture,
+  makeEnrolledDeviceCommandHandler,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { logoutRemoteViaEngine } from "./engineAuthActions";
 import { waitForEngineClientForLogout } from "./engineDeviceIdentityHelpers";
@@ -50,24 +46,38 @@ async function createPairedTestTearleads(userId = "user-paired") {
   };
 }
 
-function handlePairedEnrollmentCommand(
-  command: EngineClientCommand,
-): EngineClientCommandResult {
-  if (command.method === "syncStatus") {
-    return { kind: "syncStatus", status: makeBaseSyncStatus() };
-  }
-  if (command.method === "getDeviceEnrollment") {
-    return {
-      enrollment: makeDeviceEnrollmentFixture({
-        deviceId: "paired-dev-1",
-        identityTrustDomain: command.identityTrustDomain,
-        status: "enrolled",
-        userId: command.userId,
-      }),
-      kind: "deviceEnrollment",
-    };
-  }
-  return { kind: "closed" };
+const handlePairedEnrollmentCommand =
+  makeEnrolledDeviceCommandHandler("paired-dev-1");
+
+function createMidLogoutMutationClient(
+  onWorkflow: () => void,
+  requestId: number,
+) {
+  return createEngineClient({
+    async close() {},
+    async execute(command) {
+      if (command.method === "remoteAuthWorkflow") {
+        onWorkflow();
+        return {
+          kind: "syncStatus",
+          status: makeBaseSyncStatus({
+            lastWorkflowResult: {
+              data: { removedCurrentDevice: true },
+              kind: "remoteAuthWorkflow",
+              ok: true,
+              operation: "removeDevice",
+              requestId,
+            },
+            pendingHttpRequestId: null,
+          }),
+        };
+      }
+      return handlePairedEnrollmentCommand(command);
+    },
+    subscribePushEvents() {
+      return () => undefined;
+    },
+  });
 }
 
 test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, falls back on error, and bounds timeout", async () => {
@@ -112,8 +122,12 @@ test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, fa
   try {
     // 1. Self-revocation succeeds: skips redundant POST /auth/logout, stops local sync, and runs local cleanup.
     let cleanedUp = 0;
+    let revokeNotConfirmed = 0;
     const onCleanup = async (current: () => boolean) => {
       if (current()) cleanedUp += 1;
+    };
+    const onDeviceRevokeNotConfirmed = () => {
+      revokeNotConfirmed += 1;
     };
     const ok = await logoutRemoteViaEngine(
       harness.client,
@@ -121,10 +135,11 @@ test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, fa
       onCleanup,
       undefined,
       apiBaseUrl,
-      { revokeCurrentDevice: true },
+      { onDeviceRevokeNotConfirmed, revokeCurrentDevice: true },
     );
     expect(ok).toBe(true);
     expect(cleanedUp).toBe(1);
+    expect(revokeNotConfirmed).toBe(0);
     expect(logoutCalls).toBe(0);
     expect(seenRemoveInputs).toEqual([
       {
@@ -149,44 +164,37 @@ test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, fa
       ),
     ).toBe(true);
 
-    // 2. Non-abort revoke failure logs and falls back to plain remote logout.
-    tearleads.session.setContext({
-      authToken: "tok-fallback",
-      isAuthenticated: true,
-      userId: "user-paired",
-    });
+    const runRevokeCase = (authToken: string) => {
+      tearleads.session.setContext({
+        authToken,
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      return logoutRemoteViaEngine(
+        harness.client,
+        tearleads,
+        onCleanup,
+        undefined,
+        apiBaseUrl,
+        { onDeviceRevokeNotConfirmed, revokeCurrentDevice: true },
+      );
+    };
+
+    // 2. Non-abort revoke failure logs, falls back to plain remote logout, and notifies UI.
     removeShouldFail = true;
-    const fallbackOk = await logoutRemoteViaEngine(
-      harness.client,
-      tearleads,
-      onCleanup,
-      undefined,
-      apiBaseUrl,
-      { revokeCurrentDevice: true },
-    );
-    expect(fallbackOk).toBe(true);
+    expect(await runRevokeCase("tok-fallback")).toBe(true);
     expect(logoutCalls).toBe(1);
     expect(cleanedUp).toBe(2);
+    expect(revokeNotConfirmed).toBe(1);
 
-    // 2b. Lost response after committed removal: fallback logout 401 still counts as success.
-    tearleads.session.setContext({
-      authToken: "tok-lost-response",
-      isAuthenticated: true,
-      userId: "user-paired",
-    });
+    // 2b. Lost response after committed removal: fallback logout 401 counts as confirmed removal.
     logoutShouldReturn401 = true;
-    const lostResponseOk = await logoutRemoteViaEngine(
-      harness.client,
-      tearleads,
-      onCleanup,
-      undefined,
-      apiBaseUrl,
-      { revokeCurrentDevice: true },
-    );
+    const lostResponseOk = await runRevokeCase("tok-lost-response");
     logoutShouldReturn401 = false;
     expect(lostResponseOk).toBe(true);
     expect(logoutCalls).toBe(2);
     expect(cleanedUp).toBe(3);
+    expect(revokeNotConfirmed).toBe(1);
 
     // 3. Default (revokeCurrentDevice omitted): calls logout directly without removeDevice.
     tearleads.session.setContext({
@@ -207,7 +215,7 @@ test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, fa
     expect(logoutCalls).toBe(3);
 
     // 4. Slow removeDevice times out on its shorter sub-budget, cancels pending HTTP
-    // via syncLogout(revokeSession: true), awaits its completion, and wipes locally.
+    // via syncLogout(revokeSession: true), awaits its completion, notifies UI, and wipes locally.
     tearleads.session.setContext({
       authToken: "tok-timeout",
       isAuthenticated: true,
@@ -263,64 +271,77 @@ test("logoutRemoteViaEngine revokes the enrolled paired device before wiping, fa
         onCleanup,
         80,
         apiBaseUrl,
-        { revokeCurrentDevice: true },
+        { onDeviceRevokeNotConfirmed, revokeCurrentDevice: true },
       );
-      expect(timedOutOk).toBe(false);
+      expect(timedOutOk).toBe(true);
       expect(syncLogoutRevokeSession).toBe(true);
       expect(cleanedUp).toBe(4);
+      expect(revokeNotConfirmed).toBe(2);
       expect(tearleads.session.isAuthenticated).toBe(false);
     } finally {
       await hungClient.close();
     }
 
-    // 4b. Mid-logout device_removed refusal on the same identity still runs local wipe.
+    // 4b. Mid-logout renewal refusal (both `device_removed` and `null` reason) on
+    // the same identity still runs local wipe; a subsequent authenticated sign-in does not.
+    removeShouldFail = false;
+    for (const refusal of ["device_removed", null] as const) {
+      tearleads.session.setContext({
+        authToken: `tok-race-${String(refusal)}`,
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      const beforeCleanup = cleanedUp;
+      const raceClient = createMidLogoutMutationClient(() => {
+        tearleads.session.setContext({
+          authToken: null,
+          isAuthenticated: false,
+          signInRefusal: refusal,
+        });
+      }, 903);
+      try {
+        await logoutRemoteViaEngine(
+          raceClient,
+          tearleads,
+          onCleanup,
+          undefined,
+          apiBaseUrl,
+          { revokeCurrentDevice: true },
+        );
+        expect(cleanedUp).toBe(beforeCleanup + 1);
+      } finally {
+        await raceClient.close();
+      }
+    }
+
+    // 4c. A newer authenticated sign-in on the same identity mid-logout must NOT run stale wipe.
     tearleads.session.setContext({
-      authToken: "tok-race",
+      authToken: "tok-old",
       isAuthenticated: true,
       userId: "user-paired",
     });
-    removeShouldFail = false;
-    const raceClient = createEngineClient({
-      async close() {},
-      async execute(command) {
-        if (command.method === "remoteAuthWorkflow") {
-          tearleads.session.setContext({
-            authToken: null,
-            isAuthenticated: false,
-            signInRefusal: "device_removed",
-          });
-          return {
-            kind: "syncStatus",
-            status: makeBaseSyncStatus({
-              lastWorkflowResult: {
-                data: { removedCurrentDevice: true },
-                kind: "remoteAuthWorkflow",
-                ok: true,
-                operation: "removeDevice",
-                requestId: 903,
-              },
-              pendingHttpRequestId: null,
-            }),
-          };
-        }
-        return handlePairedEnrollmentCommand(command);
-      },
-      subscribePushEvents() {
-        return () => undefined;
-      },
-    });
+    const beforeReLogin = cleanedUp;
+    const reLoginClient = createMidLogoutMutationClient(() => {
+      tearleads.session.logout();
+      tearleads.session.setContext({
+        authToken: "tok-new",
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      tearleads.session.logout();
+    }, 904);
     try {
       await logoutRemoteViaEngine(
-        raceClient,
+        reLoginClient,
         tearleads,
         onCleanup,
         undefined,
         apiBaseUrl,
         { revokeCurrentDevice: true },
       );
-      expect(cleanedUp).toBe(5);
+      expect(cleanedUp).toBe(beforeReLogin);
     } finally {
-      await raceClient.close();
+      await reLoginClient.close();
     }
 
     // 5. waitForEngineClientForLogout awaits opening DB readiness and bounds hangs.

@@ -44,7 +44,7 @@ const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
 const clientWorkflowQueues = new WeakMap<EngineClient, Promise<void>>();
 const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
 
-function raceWithAbort<T>(
+export function raceWithAbort<T>(
   promise: Promise<T>,
   signal: AbortSignal | undefined,
 ): Promise<T> {

@@ -21,11 +21,7 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import {
-  logoutRemoteViaEngine,
-  revokeEngineSession,
-} from "../../providers/engine/engineAuthActions";
-import { waitForEngineClientForLogout } from "../../providers/engine/engineDeviceIdentityHelpers";
+import { revokeEngineSession } from "../../providers/engine/engineAuthActions";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
@@ -42,6 +38,10 @@ import {
 import { useIdentityManagerIdentityMutations } from "./actions/useIdentityManagerIdentityMutations";
 import { CURRENT_SESSION_MUTATION_ID } from "./IdentityManagerConstants";
 import { getIdentityState } from "./IdentityManagerIdentityState";
+import {
+  buildLogoutSession,
+  DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
+} from "./sessions/buildLogoutSession";
 import { useIdentityManagerSessionList } from "./sessions/useIdentityManagerSessionList";
 import { useIdentitySwitcher } from "./switcher/useIdentitySwitcher";
 import { useNewIdentityBackupPrompt } from "./switcher/useNewIdentityBackupPrompt";
@@ -50,63 +50,6 @@ type DatabaseContextValue = ReturnType<typeof useDatabase>;
 type LogContextValue = ReturnType<typeof useLog>;
 type RegistrationResult = RegisterCurrentIdentityResult;
 type SdkClient = ReturnType<typeof useTearleads>;
-
-export function buildLogoutSession(input: {
-  readonly alwaysWipesLocalData: boolean;
-  readonly apiBaseUrl: string | undefined;
-  readonly engineClient: EngineClient | null;
-  readonly engineHost: {
-    readonly getHostSnapshot: () => ReturnType<
-      EngineHostContextValue["getHostSnapshot"]
-    >;
-  } | null;
-  readonly ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
-  readonly tearleads: SdkClient;
-}) {
-  const {
-    alwaysWipesLocalData,
-    apiBaseUrl,
-    engineClient,
-    engineHost,
-    ensureIdentityReady,
-    tearleads,
-  } = input;
-  if (!engineClient && (!alwaysWipesLocalData || !engineHost)) {
-    return tearleads.session;
-  }
-  return {
-    logoutRemote: async (
-      onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
-    ) => {
-      const identitySnapshot = tearleads.identity.snapshot;
-      const sameSignIn = tearleads.session.captureSignIn();
-      const resolvedClient =
-        engineClient ??
-        (alwaysWipesLocalData
-          ? await waitForEngineClientForLogout({
-              engineClient: null,
-              engineHost,
-              ensureIdentityReady,
-              tearleads,
-            })
-          : null);
-      if (tearleads.identity.snapshot !== identitySnapshot || !sameSignIn()) {
-        return false;
-      }
-      if (resolvedClient) {
-        return logoutRemoteViaEngine(
-          resolvedClient,
-          tearleads,
-          onAfterLocalLogout,
-          undefined,
-          apiBaseUrl,
-          { revokeCurrentDevice: alwaysWipesLocalData },
-        );
-      }
-      return tearleads.session.logoutRemote(onAfterLocalLogout);
-    },
-  };
-}
 
 async function revokeRemoteSession(
   engineClient: EngineClient | null,
@@ -269,6 +212,8 @@ function useIdentityManagerSessionMutations(
             engineClient,
             engineHost,
             ensureIdentityReady,
+            onDeviceRevokeNotConfirmed: () =>
+              setSessionError(DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE),
             tearleads,
           }),
           signingFingerprint,

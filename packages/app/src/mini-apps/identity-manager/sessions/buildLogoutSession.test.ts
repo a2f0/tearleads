@@ -7,33 +7,16 @@ import {
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
-  makeBaseSyncStatus,
-  makeDeviceEnrollmentFixture,
+  makeEnrolledDeviceCommandHandler,
 } from "../../../../test/helpers/engineIntegrationHarness";
 import { INITIAL_LIFECYCLE_SNAPSHOT } from "../../../providers/engine/engineProviderTeardown";
-import { buildLogoutSession } from "../IdentityManagerController";
+import { buildLogoutSession } from "./buildLogoutSession";
 
 test("buildLogoutSession revokes only device-key-only installs and skips engine wait for root installs", async () => {
   const apiBaseUrl = "https://api.example.test";
   const ops: string[] = [];
   const harness = createWorkflowTransportHarness({
-    onCommand: (command) => {
-      if (command.method === "syncStatus") {
-        return { kind: "syncStatus", status: makeBaseSyncStatus() };
-      }
-      if (command.method === "getDeviceEnrollment") {
-        return {
-          enrollment: makeDeviceEnrollmentFixture({
-            deviceId: "dev-1",
-            identityTrustDomain: command.identityTrustDomain,
-            status: "enrolled",
-            userId: command.userId,
-          }),
-          kind: "deviceEnrollment",
-        };
-      }
-      return { kind: "closed" };
-    },
+    onCommand: makeEnrolledDeviceCommandHandler("dev-1"),
     onWorkflow: (_kind, operation) => {
       ops.push(operation);
       return {
@@ -119,6 +102,36 @@ test("buildLogoutSession revokes only device-key-only installs and skips engine 
     expect(await pairedSession.logoutRemote()).toBe(true);
     expect(ensureCalls).toBe(1);
     expect(ops).toEqual(["logout", "removeDevice"]);
+
+    // 4. Concurrent renewal refusal (reason null) while waiting for the engine
+    // must still fall through and run confirmed local cleanup/wipe.
+    tearleads.session.setContext({
+      authToken: "tok-refused-during-wait",
+      isAuthenticated: true,
+      userId: "user-paired",
+    });
+    readyClient = null;
+    let wipedAfterWaitRefusal = 0;
+    const refusedDuringWaitSession = buildLogoutSession({
+      alwaysWipesLocalData: true,
+      apiBaseUrl,
+      engineClient: null,
+      engineHost,
+      ensureIdentityReady: async () => {
+        // Simulate renewal refusal clearing auth with null reason before engine opens.
+        tearleads.session.setContext({
+          authToken: null,
+          isAuthenticated: false,
+          signInRefusal: null,
+        });
+        readyClient = harness.client;
+      },
+      tearleads,
+    });
+    await refusedDuringWaitSession.logoutRemote(async (current) => {
+      if (current()) wipedAfterWaitRefusal += 1;
+    });
+    expect(wipedAfterWaitRefusal).toBe(1);
   } finally {
     await harness.client.close();
     tearleads.dispose();
