@@ -10,10 +10,11 @@ import { documents } from "../../../sqlite/schema/documentRecordSchema";
 import { sqliteRowsPerStatement } from "../../../sqlite/sqliteBindBudget";
 import { getClientSQLitePersistenceRuntime } from "../../../sqlite/sqlitePersistenceRuntime";
 import {
-  DocumentRecordRepository,
   documentRecordSelection,
+  findDocumentLocalIdByDocumentId,
+  loadDocumentRecordRow,
   mapSelectedDocumentRecord,
-} from "../records";
+} from "../records/documentRecordPersistence";
 import type { DocumentsPersistence, StoredDocumentRecord } from "../types";
 import {
   documentSummaryJoin,
@@ -200,10 +201,7 @@ export const documentRowQueryPersistence: DocumentRowQueryPersistence = {
       .filter((localId): localId is string => localId !== null);
   },
   findLocalIdByDocumentId: (execSql, documentId) =>
-    new DocumentRecordRepository(execSql).findLocalIdByDocumentId(
-      DOCUMENTS_APP_KIND,
-      documentId,
-    ),
+    findDocumentLocalIdByDocumentId(execSql, DOCUMENTS_APP_KIND, documentId),
   async hasDocument(execSql, localId) {
     return hasDocumentRow(execSql, localId);
   },
@@ -213,9 +211,10 @@ export const documentRowQueryPersistence: DocumentRowQueryPersistence = {
     expectedDocumentId,
     expectedRecoveryGeneration,
   ) {
-    const record = await new DocumentRecordRepository(
+    const record = await loadDocumentRecordRow(
       execSql,
-    ).loadDocumentRecord(getDocumentScope(localId));
+      getDocumentScope(localId),
+    );
     return (
       record?.documentId === expectedDocumentId &&
       (record.recoveryGeneration ?? 0) === expectedRecoveryGeneration

@@ -7,8 +7,8 @@ import {
   type DocumentsRuntime,
   type EngineClient,
   type EngineSliceView,
-  getOrCreateDocumentStore,
   type StoredDocumentKind,
+  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   createContext,
@@ -176,6 +176,7 @@ function useResolvedDocumentStore(input: {
   readonly initialText: string;
   readonly localId: string;
   readonly runtime: DocumentsRuntime;
+  readonly tearleads: Tearleads;
 }): {
   readonly engineStore: EngineDocumentStore | null;
   readonly store: DocumentStore;
@@ -188,6 +189,7 @@ function useResolvedDocumentStore(input: {
     initialText,
     localId,
     runtime,
+    tearleads,
   } = input;
   return useMemo(() => {
     if (engineClient) {
@@ -206,13 +208,18 @@ function useResolvedDocumentStore(input: {
     }
     // Resolve the scoped handle here; defer runtime metadata notifications
     // until this render commits instead of using open's immediate refresh.
-    const legacyStore = getOrCreateDocumentStore(
-      runtime.state.domainScope,
-      localId,
-      runtime,
-      documentId,
-      initialText,
-      initialDocumentKind,
+    const legacyStore = tearleads.documents.open(
+      {
+        containerId,
+        documentId,
+        initialDocumentKind,
+        initialText,
+        localId,
+      },
+      {
+        deferRuntimeUpdate: true,
+        workflowRuntime: runtime,
+      },
     );
     return { engineStore: null, store: legacyStore };
   }, [
@@ -223,6 +230,7 @@ function useResolvedDocumentStore(input: {
     initialText,
     localId,
     runtime,
+    tearleads,
   ]);
 }
 
@@ -236,6 +244,7 @@ function DocumentsProviderSession({
   onReopen,
   readOnly = false,
 }: DocumentsProviderProps & { onReopen: () => void }) {
+  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const historyView = useContext(DocumentHistoryViewContext);
   const engineSlice = useDocumentSessionEngineSlice(localId);
@@ -249,6 +258,7 @@ function DocumentsProviderSession({
     initialText,
     localId,
     runtime,
+    tearleads,
   });
 
   useLayoutEffect(() => {

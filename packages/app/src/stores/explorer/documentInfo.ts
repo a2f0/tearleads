@@ -245,6 +245,69 @@ function useDocumentSyncCompletionRevision(input: {
   return revision;
 }
 
+async function hydrateEngineDocumentBlame(
+  engineClient: EngineClient,
+  localId: string,
+  info: DocumentInfo,
+): Promise<DocumentInfo> {
+  const remoteInfo = info.remoteInfo;
+  if (
+    remoteInfo?.attributionStatus !== "available" ||
+    remoteInfo.blameRanges !== null
+  ) {
+    return info;
+  }
+  const blameRes = await engineClient
+    .dispatch({
+      method: "inspectDocumentBlame",
+      params: {
+        attributionSegments: remoteInfo.attributionSegments,
+        localId,
+      },
+    })
+    .catch(() => null);
+  if (blameRes?.kind !== "documentBlame") {
+    return info;
+  }
+  const { blame } = blameRes.result;
+  const textBlame = blame.textBlame;
+  return {
+    ...info,
+    remoteInfo: {
+      ...remoteInfo,
+      blameRanges: textBlame
+        ? textBlame.ranges.map((range) => ({
+            authorityKind: range.authorityKind === "direct" ? "direct" : null,
+            endIndex: range.endIndex,
+            startIndex: range.startIndex,
+            text: range.text,
+            writerKeyFingerprint: range.writerKeyFingerprint,
+            writerUserId: range.writerUserId,
+          }))
+        : null,
+      characterBlame: textBlame
+        ? {
+            totalCharacterCount: textBlame.totalCharacterCount,
+            unattributedCharacterCount: textBlame.unattributedCharacterCount,
+            writers: textBlame.writers.map((writer) => ({
+              characterCount: writer.characterCount,
+              writerKeyFingerprint: writer.writerKeyFingerprint,
+              writerUserId: writer.writerUserId,
+            })),
+          }
+        : null,
+      fieldBlame:
+        blame.fieldBlame.length > 0
+          ? blame.fieldBlame.map((entry) => ({
+              fieldKey: entry.fieldKey,
+              writerKeyFingerprint: entry.writerKeyFingerprint,
+              writerUserId: entry.writerUserId,
+            }))
+          : null,
+    },
+  };
+}
+
 export function useExplorerDocumentInfoLoader(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "state">;
   readonly documentContainerId?: string | null | undefined;
@@ -295,12 +358,13 @@ export function useExplorerDocumentInfoLoader(input: {
         engineClient,
         localId,
       );
-      return containerContents.loadDocumentInfo({
+      const info = await containerContents.loadDocumentInfo({
         attributionRequestKey: refreshKey,
         localDocumentInfo,
         localId,
         remoteInfoMode,
       });
+      return hydrateEngineDocumentBlame(engineClient, localId, info);
     },
     [containerContents, engineClient, isAuthenticated, online, refreshKey],
   );

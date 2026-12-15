@@ -1,16 +1,16 @@
 import {
-  type CreditedHistoryUpdate,
   type DocumentHistory,
   type DocumentHistoryVerification,
+  type DocumentHistoryVerifiedRange,
+  type DocumentHistoryVersion,
   DocumentRawHistoryUnavailableError,
   type EngineClient,
   type Tearleads,
-  verifyDocumentHistorySnapshots,
 } from "@tearleads/client-sdk";
-import { base64ToBytes } from "@tearleads/encoding";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
 import { runEngineRemoteContainerMutation } from "../../providers/engine/engineContainerRemoteWorkflow";
+import { openEngineDocumentHistoryFromSnapshot } from "../../providers/engine/engineDocumentHistory";
 import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
 import {
   EngineRemoteWorkflowError,
@@ -34,47 +34,64 @@ export interface DocumentHistoryVerificationControls {
   readonly verify: () => void;
 }
 
-function parseCreditedHistoryUpdates(
-  value: unknown,
-): ReadonlyArray<CreditedHistoryUpdate> {
-  if (!Array.isArray(value)) return [];
-  const credited: CreditedHistoryUpdate[] = [];
+function parseHistoryVersion(value: unknown): DocumentHistoryVersion | null {
+  if (!Array.isArray(value)) return null;
+  const entries: Array<{ readonly counter: number; readonly peerId: string }> =
+    [];
   for (const item of value) {
-    if (!isPlainRecord(item)) continue;
+    if (!isPlainRecord(item)) return null;
+    const peerId = readRecordField(item, "peerId");
+    const counter = readRecordField(item, "counter");
+    if (typeof peerId !== "string" || typeof counter !== "number") {
+      return null;
+    }
+    entries.push({ counter, peerId });
+  }
+  return entries;
+}
+
+function parseVerifiedRanges(
+  value: unknown,
+): ReadonlyArray<DocumentHistoryVerifiedRange> | null {
+  if (!Array.isArray(value)) return null;
+  const ranges: DocumentHistoryVerifiedRange[] = [];
+  for (const item of value) {
+    if (!isPlainRecord(item)) return null;
+    const authorityKind = readRecordField(item, "authorityKind");
     const createdAt = readRecordField(item, "createdAt");
-    const partialEndVersionVector = readRecordField(
-      item,
-      "partialEndVersionVector",
-    );
-    const partialStartVersionVector = readRecordField(
-      item,
-      "partialStartVersionVector",
-    );
+    const endCounter = readRecordField(item, "endCounter");
+    const peerId = readRecordField(item, "peerId");
     const signedAt = readRecordField(item, "signedAt");
+    const startCounter = readRecordField(item, "startCounter");
     const updateId = readRecordField(item, "updateId");
     const writerKeyFingerprint = readRecordField(item, "writerKeyFingerprint");
     const writerUserId = readRecordField(item, "writerUserId");
     if (
-      typeof createdAt === "string" &&
-      typeof partialEndVersionVector === "string" &&
-      typeof partialStartVersionVector === "string" &&
-      typeof signedAt === "string" &&
-      typeof updateId === "string" &&
-      typeof writerKeyFingerprint === "string" &&
-      typeof writerUserId === "string"
+      authorityKind !== "direct" ||
+      typeof createdAt !== "string" ||
+      typeof endCounter !== "number" ||
+      typeof peerId !== "string" ||
+      typeof signedAt !== "string" ||
+      typeof startCounter !== "number" ||
+      typeof updateId !== "string" ||
+      typeof writerKeyFingerprint !== "string" ||
+      typeof writerUserId !== "string"
     ) {
-      credited.push({
-        createdAt,
-        partialEndVersionVector,
-        partialStartVersionVector,
-        signedAt,
-        updateId,
-        writerKeyFingerprint,
-        writerUserId,
-      });
+      return null;
     }
+    ranges.push({
+      authorityKind,
+      createdAt,
+      endCounter,
+      peerId,
+      signedAt,
+      startCounter,
+      updateId,
+      writerKeyFingerprint,
+      writerUserId,
+    });
   }
-  return credited;
+  return ranges;
 }
 
 function mapEngineVerifyErrorToUnavailable(
@@ -123,6 +140,80 @@ function mapEngineVerifyErrorToUnavailable(
   return { reason: "unsettled", status: "unavailable" };
 }
 
+async function parseEngineVerifyOutcome(
+  data: Readonly<Record<string, unknown>>,
+  input: {
+    readonly engineClient: EngineClient;
+    readonly localId: string;
+    readonly log: (message: string) => void;
+    readonly signal: AbortSignal;
+  },
+): Promise<DocumentHistoryVerification> {
+  const status = readRecordField(data, "status");
+  if (status === "unavailable") {
+    const reason = readRecordField(data, "reason");
+    if (reason !== "not_synced" && reason !== "unsettled") {
+      input.log(
+        `Unexpected engine document history verification unavailable reason: ${String(reason)}`,
+      );
+    }
+    return {
+      reason: reason === "not_synced" ? "not_synced" : "unsettled",
+      status: "unavailable",
+    };
+  }
+  const localVersion = parseHistoryVersion(
+    readRecordField(data, "localVersion"),
+  );
+  const ranges = parseVerifiedRanges(readRecordField(data, "ranges"));
+  const serverAhead = readRecordField(data, "serverAhead");
+  const voidUpdateCount = readRecordField(data, "voidUpdateCount");
+  if (
+    localVersion === null ||
+    ranges === null ||
+    typeof serverAhead !== "boolean" ||
+    typeof voidUpdateCount !== "number"
+  ) {
+    input.log(
+      "Malformed engine document history verification payload; falling back to unsettled",
+    );
+    return { reason: "unsettled", status: "unavailable" };
+  }
+  const report = { localVersion, ranges, serverAhead, voidUpdateCount };
+  if (status === "verified") {
+    return { ...report, status: "verified" };
+  }
+  if (status !== "mismatch") {
+    input.log(
+      `Unexpected engine document history verification status: ${String(status)}`,
+    );
+    return { reason: "unsettled", status: "unavailable" };
+  }
+  const signedSnapshotBase64 = readRecordField(data, "signedSnapshotBase64");
+  if (typeof signedSnapshotBase64 !== "string") {
+    input.log(
+      "Engine document history verification mismatch omitted signedSnapshotBase64",
+    );
+    return { reason: "unsettled", status: "unavailable" };
+  }
+  const signed = await openEngineDocumentHistoryFromSnapshot(
+    input.engineClient,
+    input.localId,
+    signedSnapshotBase64,
+  );
+  if (input.signal.aborted) {
+    signed?.close();
+    return { reason: "interrupted", status: "unavailable" };
+  }
+  if (!signed) {
+    input.log(
+      "Failed to open detached engine history viewer from signed mismatch snapshot",
+    );
+    return { reason: "unsettled", status: "unavailable" };
+  }
+  return { ...report, signed, status: "mismatch" };
+}
+
 async function verifyHistoryViaEngine(input: {
   readonly apiBaseUrl: string | undefined;
   readonly engineClient: EngineClient;
@@ -159,31 +250,11 @@ async function verifyHistoryViaEngine(input: {
     if (signal.aborted) {
       return { reason: "interrupted", status: "unavailable" };
     }
-    const localSnapshotBase64 = readRecordField(data, "localSnapshotBase64");
-    const signedSnapshotBase64 = readRecordField(data, "signedSnapshotBase64");
-    const servedUpdateCount = readRecordField(data, "servedUpdateCount");
-    const voidUpdateCount = readRecordField(data, "voidUpdateCount");
-    if (
-      typeof localSnapshotBase64 !== "string" ||
-      typeof signedSnapshotBase64 !== "string" ||
-      typeof servedUpdateCount !== "number" ||
-      typeof voidUpdateCount !== "number"
-    ) {
-      return { reason: "unsettled", status: "unavailable" };
-    }
-    return verifyDocumentHistorySnapshots({
-      credited: parseCreditedHistoryUpdates(readRecordField(data, "credited")),
-      documentProjectors: tearleads.runtime.input().infra.documentProjectors,
-      localSnapshot:
-        localSnapshotBase64.length > 0
-          ? base64ToBytes(localSnapshotBase64)
-          : new Uint8Array(),
-      servedUpdateCount,
-      signedSnapshot:
-        signedSnapshotBase64.length > 0
-          ? base64ToBytes(signedSnapshotBase64)
-          : new Uint8Array(),
-      voidUpdateCount,
+    return await parseEngineVerifyOutcome(data, {
+      engineClient,
+      localId,
+      log: tearleads.log,
+      signal,
     });
   } catch (error: unknown) {
     const mapped = mapEngineVerifyErrorToUnavailable(error, signal);

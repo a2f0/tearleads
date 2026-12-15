@@ -1,14 +1,15 @@
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import { createIdentityKeyPackage } from "@tearleads/client-sdk";
+import { generateIdentityKeyPairsFromSeedPhrase } from "@tearleads/crypto";
 import { useCallback } from "react";
 
 async function keyPackageFromSeedPhrase(seedPhrase: string) {
-  const candidate = new Tearleads({ blobStore: createMemoryBlobStore() });
-  try {
-    await candidate.identity.importSeedPhrase(seedPhrase);
-    return await candidate.identity.exportKeyPackage();
-  } finally {
-    candidate.dispose();
-  }
+  const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+  return createIdentityKeyPackage({
+    encapsulationKeyPair: derived.encapsulationKeyPair,
+    seedPhrase: derived.seedPhrase,
+    signingFingerprint: null,
+    signingKeyPair: derived.signingKeyPair,
+  });
 }
 
 export function useRestoreSeedPhrase(input: {

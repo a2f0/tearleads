@@ -1,6 +1,6 @@
 import {
   DOCUMENTS_APP_KIND,
-  defaultDocumentsPersistence,
+  documentReadPersistence,
 } from "@tearleads/client-sdk";
 import {
   clientSQLiteSchema,
@@ -15,7 +15,7 @@ export async function loadDocumentIdentityCandidates(
   documentId: string,
   localIds: readonly [string, string?],
 ) {
-  await defaultDocumentsPersistence.ensureSchema(execSql);
+  await documentReadPersistence.ensureSchema(execSql);
   const { documents, documentProjection } = clientSQLiteSchema;
   const { db } = getSQLitePersistenceRuntime(execSql);
   return db

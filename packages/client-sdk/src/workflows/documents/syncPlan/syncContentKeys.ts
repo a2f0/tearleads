@@ -53,21 +53,9 @@ type RawHistoryUnavailableValidator = (input: {
   updates: readonly SyncResponseUpdate[];
 }) => void | Promise<void>;
 
-/** A raw recovery cannot reconstruct history without this retained epoch. */
-export class DocumentRawHistoryUnavailableError extends Error {
-  readonly code = "document_raw_history_epoch_unavailable";
+import { DocumentRawHistoryUnavailableError } from "./documentRawHistoryError";
 
-  constructor(
-    readonly contentKeyEpoch: number,
-    cause: unknown,
-  ) {
-    super(
-      `Document raw-history recovery cannot decrypt content-key epoch ${contentKeyEpoch}`,
-      { cause },
-    );
-    this.name = "DocumentRawHistoryUnavailableError";
-  }
-}
+export { DocumentRawHistoryUnavailableError };
 
 async function throwRawHistoryUnavailable(input: {
   contentKeysByEpoch: ReadonlyMap<number, Uint8Array>;

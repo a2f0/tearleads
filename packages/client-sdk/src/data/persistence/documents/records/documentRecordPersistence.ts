@@ -1,13 +1,16 @@
-import { desc, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { deserializeDocumentSyncPullContinuation } from "../../../documents/shared/sync/pullContinuation";
 import { normalizeEffectiveAccessLevel } from "../../../keying/accessLevel";
 import {
   documentHistoryUpdates,
   documents,
 } from "../../../sqlite/schema/documentRecordSchema";
+import { getClientSQLitePersistenceRuntime } from "../../../sqlite/sqlitePersistenceRuntime";
+import type { ExecSql } from "../../../sqlite/sqlSchema";
 import { parseSyncRefusalCode } from "../../../sync/syncAttention";
 import type {
   DocumentRecord,
+  DocumentScope,
   SelectedDocumentRecordRow,
 } from "./documentPersistenceTypes";
 
@@ -123,4 +126,39 @@ export function localIdPreferenceOrder() {
     desc(documents.updatedAt),
     desc(documents.localId),
   ];
+}
+
+export async function loadDocumentRecordRow(
+  execSql: ExecSql,
+  scope: DocumentScope,
+): Promise<DocumentRecord | null> {
+  const { db } = getClientSQLitePersistenceRuntime(execSql);
+  const rows = await db
+    .select(documentRecordSelection)
+    .from(documents)
+    .where(
+      and(
+        eq(documents.appKind, scope.appKind),
+        eq(documents.localId, scope.localId),
+      ),
+    )
+    .limit(1);
+  return rows[0] ? mapSelectedDocumentRecord(rows[0]) : null;
+}
+
+export async function findDocumentLocalIdByDocumentId(
+  execSql: ExecSql,
+  appKind: string,
+  documentId: string,
+): Promise<string | null> {
+  const { db } = getClientSQLitePersistenceRuntime(execSql);
+  const rows = await db
+    .select({ localId: documents.localId })
+    .from(documents)
+    .where(
+      and(eq(documents.appKind, appKind), eq(documents.documentId, documentId)),
+    )
+    .orderBy(...localIdPreferenceOrder())
+    .limit(1);
+  return rows[0]?.localId ?? null;
 }

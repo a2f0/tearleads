@@ -11,8 +11,10 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import type { SeedAccountDatabase } from "../../src/providers/seed/engineSeedAccounts";
-import { createBrowserSeedAccounts } from "./browserSeedAccounts";
+import {
+  createBrowserSeedAccounts,
+  type SeedAccountDatabase,
+} from "./browserSeedAccounts";
 
 type TestExecSql = Awaited<ReturnType<typeof createTestExecSql>>;
 

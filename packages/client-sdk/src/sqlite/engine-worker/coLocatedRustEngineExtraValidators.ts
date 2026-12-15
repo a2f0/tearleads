@@ -174,12 +174,16 @@ function isValidInspectHistoryParams(params: unknown): boolean {
   if (!isPlainRecord(params) || !isNonEmptyString(prop(params, "localId"))) {
     return false;
   }
+  const snapshotBase64 = prop(params, "snapshotBase64");
+  const validSnapshot =
+    snapshotBase64 === undefined || typeof snapshotBase64 === "string";
   const segments = prop(params, "attributionSegments");
   const validSegments =
     segments === undefined ||
     (Array.isArray(segments) && segments.every(isPlainRecord));
   return (
     isOptStr(prop(params, "appKind")) &&
+    validSnapshot &&
     isValidStopIndex(prop(params, "stopIndex")) &&
     isOptBool(prop(params, "includeDiff")) &&
     isOptBool(prop(params, "includeFoundingUpdate")) &&

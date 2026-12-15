@@ -1,4 +1,4 @@
-import { sameDocumentAttachments } from "../../../data/documents/documentContent";
+import { sameDocumentAttachments } from "../../../data/documents/documentConstants";
 import { sameDocumentRows } from "../../../data/documents/documentRowList";
 import type { DocumentSnapshot } from "../types";
 

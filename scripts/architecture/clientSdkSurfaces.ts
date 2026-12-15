@@ -110,15 +110,18 @@ export const documentStoreSurface = [
   `${sdk}/stores/documents/index.ts`,
   `${sdk}/workflows/documents/index.ts`,
   `${sdk}/data/documents/documentConstants.ts`,
+  `${sdk}/data/documents/documentKindRegistry.ts`,
   `${sdk}/data/documents/documentKinds.ts`,
   `${sdk}/data/documents/documentSummary.ts`,
   `${sdk}/data/documents/documentSync.ts`,
+  `${sdk}/data/documents/documentSyncEvents.ts`,
   `${sdk}/data/documents/editAttribution.ts`,
   `${sdk}/data/persistence/documents/containerDocumentTombstoneHoldRepository.ts`,
   `${sdk}/data/persistence/documents/containerDocumentTombstoneHoldsPersistence.ts`,
   `${sdk}/data/persistence/documents/documentDiscoveryEvidencePersistence.ts`,
   `${sdk}/data/persistence/documents/documentPlacement.ts`,
   `${sdk}/data/persistence/documents/documentProjectionContainers.ts`,
+  `${sdk}/data/persistence/documents/documentReadPersistence.ts`,
   `${sdk}/data/persistence/documents/documentsPersistence.ts`,
   `${sdk}/data/persistence/documents/records/documentCommittedVersionPersistence.ts`,
   `${sdk}/data/persistence/documents/records/documentRowsInTransaction.ts`,
@@ -127,6 +130,9 @@ export const documentStoreSurface = [
   `${sdk}/stores/documents/documentStore/internalRelink.ts`,
   `${sdk}/stores/documents/documentStore/sync/remoteWork.ts`,
   `${sdk}/stores/documents/registry.ts`,
+  `${sdk}/workflows/documents/attachments/attachmentThumbnailBackfill.ts`,
+  `${sdk}/workflows/documents/attachments/attachmentThumbnails.ts`,
+  `${sdk}/workflows/documents/attachments/thumbnailDrawLog.ts`,
   `${sdk}/workflows/documents/persistence.ts`,
   `${sdk}/workflows/documents/purge/subtreePurgeScope.ts`,
   `${sdk}/workflows/documents/remoteReset/documentRemoteReset.ts`,
@@ -169,6 +175,7 @@ export const containerContentsSurface = [
   `${sdk}/workflows/container-contents/info/blobInfo.ts`,
   `${sdk}/workflows/container-contents/info/containerInfo.ts`,
   `${sdk}/workflows/container-contents/info/documentInfo.ts`,
+  `${sdk}/workflows/container-contents/info/documentInfoRemote.ts`,
   `${sdk}/workflows/container-contents/projectionKeys.ts`,
   `${sdk}/workflows/container-contents/runtime.ts`,
   `${sdk}/workflows/container-contents/calendar/index.ts`,
@@ -294,11 +301,17 @@ export const syncCoordinationSurface = [
   `${sdk}/data/sync/syncLaneConfig.ts`,
 ];
 
-export const identitySurface = [`${sdk}/data/trustedUserIdentity/index.ts`];
+export const identitySurface = [
+  `${sdk}/data/trustedUserIdentity/index.ts`,
+  `${sdk}/data/trustedUserIdentity/identityLink.ts`,
+  `${sdk}/data/trustedUserIdentity/validation.ts`,
+];
 
 export const identitySessionClientSurface = [
   `${sdk}/client/identity/index.ts`,
+  `${sdk}/client/session/engineShellSession.ts`,
   `${sdk}/client/session/index.ts`,
+  `${sdk}/client/session/sessionLifetime.ts`,
   `${sdk}/client/twoFactor/index.ts`,
   `${sdk}/client/identity/keyPackage.ts`,
   `${sdk}/client/identity/userIdentities.ts`,

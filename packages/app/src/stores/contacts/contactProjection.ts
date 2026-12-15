@@ -2,7 +2,7 @@ import { contactProjection } from "@tearleads/app-domain/document-projectors/con
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   DOCUMENTS_APP_KIND,
-  defaultDocumentsPersistence,
+  documentReadPersistence,
   getDocumentClientProjectionTables,
 } from "@tearleads/client-sdk";
 import {
@@ -27,7 +27,7 @@ function ensureContactProjectionSchema(execSql: ExecSql): Promise<void> {
   }
 
   const promise = (async () => {
-    await defaultDocumentsPersistence.ensureSchema(execSql);
+    await documentReadPersistence.ensureSchema(execSql);
     await ensureSqlTables(
       execSql,
       getDocumentClientProjectionTables(APP_DOCUMENT_PROJECTOR_DEFINITIONS),

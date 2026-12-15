@@ -1,11 +1,13 @@
 import { exportAllUpdates, updateText } from "@tearleads/loro";
 import type { AccessManifestBundleWireResponse } from "@tearleads/validators/response";
-import { DEFAULT_DOCUMENT_KIND } from "../../../../data/documents/documentConstants";
+import {
+  DEFAULT_DOCUMENT_KIND,
+  sameDocumentAttachments,
+} from "../../../../data/documents/documentConstants";
 import {
   addDocumentAttachments,
   type DocumentAttachment,
   getDocumentAttachments,
-  sameDocumentAttachments,
   writeSeedTag,
 } from "../../../../data/documents/documentContent";
 import type { StoredDocumentKind } from "../../../../data/documents/documentKinds";

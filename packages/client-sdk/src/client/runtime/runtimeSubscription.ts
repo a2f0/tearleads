@@ -1,5 +1,5 @@
 import { createListenerSet } from "../../data/shared/listenerSet";
-import { sessionLifetime } from "../session";
+import { sessionLifetime } from "../session/sessionLifetime";
 import type { Session, SessionSnapshot } from "../session/sessionTypes";
 
 interface Subscribable {

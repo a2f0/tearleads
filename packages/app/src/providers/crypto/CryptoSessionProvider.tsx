@@ -11,12 +11,16 @@ import {
 } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { renewSessionViaEngine } from "../engine/engineAuthLoginHelpers";
 import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
-import { useTearleads } from "../sdk/TearleadsProvider";
+import {
+  useRegisterSessionExpiredRenewer,
+  useTearleads,
+} from "../sdk/TearleadsProvider";
 import {
   useTearleadsExternalValue,
   useTearleadsStoreSnapshot,
@@ -398,6 +402,19 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
         }
       : null,
     signingFingerprint,
+  );
+  const sessionExpiredRenewer = useCallback(async () => {
+    const liveClient = resolveReadyEngineClientForIdentity(
+      engineHost?.getHostSnapshot(),
+      tearleads.identity.signingFingerprint,
+    );
+    if (!liveClient) {
+      return null;
+    }
+    return renewSessionViaEngine(liveClient, tearleads, hostConfig.apiBaseUrl);
+  }, [engineHost, hostConfig.apiBaseUrl, tearleads]);
+  useRegisterSessionExpiredRenewer(
+    activeEngineClient ? sessionExpiredRenewer : null,
   );
 
   const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({

@@ -42,7 +42,6 @@
     "@sentry/cli": "3.8.2",
     "@tearleads/app-domain": "workspace:*",
     "@tearleads/crypto": "workspace:*",
-    "@tearleads/loro": "workspace:*",
     "@types/bun": "catalog:",
     "@types/react-dom": "catalog:react",
     "wrangler": "4.123.0"

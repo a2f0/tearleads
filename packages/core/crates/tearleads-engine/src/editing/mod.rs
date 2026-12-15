@@ -23,8 +23,10 @@ pub mod document_restore;
 pub mod error;
 /// Document history timeline replay (`DocumentHistoryViewer`).
 pub mod history;
+mod history_canonical;
 /// Pure snapshot comparison between adjacent history stops.
 pub mod history_diff;
+mod history_unit_runs;
 /// Founding-update replay and scratch-state history verification.
 pub mod history_verify;
 /// Device-first local projection coordinator (`LocalProjectionStore` semantics).
@@ -93,9 +95,11 @@ pub use history_diff::{
     compare_document_history_views,
 };
 pub use history_verify::{
-    DocumentFoundingUpdate, HistoryVerificationVerdict, ScratchHistoryVerification,
-    read_founding_update, read_local_founding_update_from_storage,
-    verify_remote_history_against_local, verify_update_sequence_in_scratch,
+    CreditedHistoryUpdate, DocumentFoundingUpdate, DocumentHistoryVerifiedRange,
+    HistoryComparisonOutcome, HistoryVerificationVerdict, ScratchHistoryVerification,
+    compare_local_and_signed_docs, credit_document_history_updates, read_founding_update,
+    read_local_founding_update_from_storage, verify_remote_history_against_local,
+    verify_update_sequence_in_scratch,
 };
 pub use local_projection::{
     DiscoveredDocumentTarget, LocalProjectionCoordinator, LocalProjectionHydrationStatus,

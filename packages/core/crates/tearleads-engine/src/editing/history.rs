@@ -342,6 +342,19 @@ impl DocumentHistoryViewer {
         })
     }
 
+    /// Opens a read-only viewer over a Loro snapshot blob (empty bytes produce
+    /// an empty timeline with zero stops).
+    ///
+    /// # Errors
+    /// Returns [`EditingError`] on CRDT import or timeline-ordering failure.
+    pub fn open_from_snapshot_bytes(bytes: &[u8]) -> Result<Self, EditingError> {
+        let doc = LoroDoc::new();
+        if !bytes.is_empty() {
+            import_snapshot(&doc, bytes)?;
+        }
+        Self::from_doc(doc)
+    }
+
     /// Opens a read-only replay of `(app_kind, local_id)` from durable SQLite
     /// checkpoint + tail rows into a fresh scratch `LoroDoc`. Returns `Ok(None)`
     /// when neither checkpoint nor replayable tail rows exist yet.

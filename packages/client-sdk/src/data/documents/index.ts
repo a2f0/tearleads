@@ -30,6 +30,15 @@ export {
 } from "./documentIcon";
 export {
   createDocumentProjectorRegistry,
+  defaultDocumentProjectorRegistry,
+  deriveStoredDocumentTitle,
+  getDocumentClientProjectionTables,
+  getStoredDocumentTypeLabel,
+  getUntitledDocumentTitle,
+  projectStoredDocumentState,
+  readStringDocumentField,
+} from "./documentKindRegistry";
+export {
   type DocumentClientProjectionDefinition,
   type DocumentClientProjectionDeleteInput,
   type DocumentClientProjectionSaveInput,
@@ -39,15 +48,8 @@ export {
   type DocumentProjectorInput,
   type DocumentProjectorRegistry,
   type DocumentProjectorRegistryInput,
-  defaultDocumentProjectorRegistry,
-  deriveStoredDocumentTitle,
-  getDocumentClientProjectionTables,
-  getStoredDocumentTypeLabel,
-  getUntitledDocumentTitle,
   initializeStoredDocumentKind,
-  projectStoredDocumentState,
   readStoredDocumentState,
-  readStringDocumentField,
   type StoredDocumentKind,
   type StoredDocumentState,
   type StructuredDocumentMap,

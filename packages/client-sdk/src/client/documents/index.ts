@@ -15,6 +15,7 @@ import {
   type DocumentStore,
   type DocumentStoreOpenOptions,
   type DocumentsRuntime,
+  getOrCreateDocumentStore,
   openDocumentStore,
   type PersistedDocumentListener,
   retryDocumentDownload,
@@ -84,11 +85,12 @@ export interface OpenDocumentInput {
   readonly initialText?: string | undefined;
   readonly localId?: string | undefined;
 }
-export { DEFAULT_LOCAL_DOCUMENT_ID as DEFAULT_DOCUMENT_ID };
 
 export interface OpenDocumentOptions {
   /** False opens only an existing record; see `DocumentStoreOpenOptions`. */
   readonly createIfMissing?: boolean | undefined;
+  /** Resolve the scoped handle without running an immediate `updateRuntime`. */
+  readonly deferRuntimeUpdate?: boolean | undefined;
   readonly remoteSyncMode?: "on-demand" | "startup" | undefined;
   readonly workflowRuntime?: DocumentsRuntime | undefined;
 }
@@ -252,7 +254,10 @@ class DocumentsService implements Documents {
     } = input;
     const runtime =
       options.workflowRuntime ?? this.workflowRuntime(containerId);
-    return openDocumentStore(
+    const openFn = options.deferRuntimeUpdate
+      ? getOrCreateDocumentStore
+      : openDocumentStore;
+    return openFn(
       runtime.state.domainScope,
       localId,
       runtime,

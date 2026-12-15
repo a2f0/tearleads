@@ -214,23 +214,3 @@ export function removeDocumentAttachment(
 ): void {
   doc.getMap(DOCUMENT_CONTENT_MAP_KEY).delete(getAttachmentMapKey(slotId));
 }
-
-export function sameDocumentAttachments(
-  left: ReadonlyArray<DocumentAttachment>,
-  right: ReadonlyArray<DocumentAttachment>,
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((attachment, index) => {
-      const nextAttachment = right[index];
-      return (
-        nextAttachment !== undefined &&
-        attachment.slotId === nextAttachment.slotId &&
-        attachment.contentSha256 === nextAttachment.contentSha256 &&
-        attachment.name === nextAttachment.name &&
-        attachment.byteLength === nextAttachment.byteLength &&
-        attachment.mimeType === nextAttachment.mimeType
-      );
-    })
-  );
-}
