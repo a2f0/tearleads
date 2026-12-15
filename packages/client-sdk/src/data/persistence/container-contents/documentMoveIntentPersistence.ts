@@ -29,11 +29,13 @@ export const DOCUMENT_MOVE_INTENT_TYPE = "document.move";
  * ids. A subquery of the intent read, so intents and targets are one
  * statement and one snapshot.
  */
-const linkTargetIdsJson = (operation: "link" | "unlink") =>
+const linkTargetIdsJson = (
+  operations: readonly ("link" | "unlink" | "keep")[],
+) =>
   sql<string>`(SELECT json_group_array(target.container_id)
     FROM document_intent_link_targets target
     WHERE target.intent_id = local_intents.id
-      AND target.operation = ${sql.raw(`'${operation}'`)})`;
+      AND target.operation IN (${sql.raw(operations.map((op) => `'${op}'`).join(", "))}))`;
 
 function sortedContainerIds(json: string): string[] {
   const ids: unknown = JSON.parse(json);
@@ -240,8 +242,8 @@ export class DocumentMoveIntentRepository {
           targetContainerId: localIntents.targetContainerId,
           createdAt: localIntents.createdAt,
           updatedAt: localIntents.updatedAt,
-          added: linkTargetIdsJson("link"),
-          removed: linkTargetIdsJson("unlink"),
+          added: linkTargetIdsJson(["link", "keep"]),
+          removed: linkTargetIdsJson(["unlink"]),
         })
         .from(localIntents)
         // Blocked intents replay too: "blocked" names the reason the last

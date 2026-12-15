@@ -75,9 +75,7 @@ function resolveTargets(
   previousMoveTarget: string | null,
 ): LinkTarget[] {
   const targets = new Map(
-    previous
-      .filter((target) => target.operation !== "keep")
-      .map((target) => [target.containerId, target.operation]),
+    previous.map((target) => [target.containerId, target.operation]),
   );
   if (operation === "link") targets.set(input.targetContainerId, "link");
   else if (operation === "unlink") {

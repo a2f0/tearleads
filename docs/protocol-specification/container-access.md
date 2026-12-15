@@ -260,10 +260,16 @@ statement text):
 Principal-policy membership or grant changes alter effective access on
 descendant containers and linked documents without republishing descendant
 container rows or document rows. To propagate those access changes on warm
-catch-up without full-tree re-listing:
+catch-up without full-tree re-listing, the Rust sync engine
+([`packages/core`](../../packages/core/), `#3898`) implements the following
+rule (the legacy TypeScript client-SDK hydration path in
+[`packages/client-sdk`](../../packages/client-sdk/), being retired under
+`#3840`, is a known non-conforming client: it falls back to full root listings
+on `effectiveAccessLevel` changes and updates only `rootLaneMember` without
+deriving descendant container or document access):
 
 - **`TLP-03-R15` (Paired unwatermarked root-membership sweep & local access
-  derivation):**
+  derivation — Rust engine):**
   1. `POST /containers/parent-lanes/query` accepts an unwatermarked root lane
      with `idsOnly: true` (`parentId: null`, `watermark: null`), returning
      compact `idsPage` entries carrying `{id, organizationId, parentId,
@@ -276,10 +282,12 @@ catch-up without full-tree re-listing:
      server-accepted parent), the client **MUST** fall back to one
      unwatermarked full-summary root listing (`idsOnly: false`, without
      persisting a watermark or replaying historical tombstones) to hydrate or
-     refresh it; pure `effectiveAccessLevel` changes on already-held synced
-     containers **MUST NOT** trigger a full fallback, and an `AccessRevoked`
-     fence already attempted at its current generation **MAY** suppress
-     repeated fallbacks until the fence generation advances or clears.
+     refresh it. Pure `effectiveAccessLevel` changes on already-held synced
+     containers **MUST NOT** trigger a full fallback, and an unheld container
+     carrying either an uncleared `Deleted` tombstone or an uncleared
+     `AccessRevoked` fence already attempted at its current generation **MAY**
+     suppress repeated fallbacks until the tombstone clears or the fence
+     generation advances.
   3. Clients **MUST** reconcile local access only after the unwatermarked sweep
      drains completely (`hasMore: false` across all pages without error): an
      incomplete or failed sweep **MUST NOT** demote unseen roots or overwrite
