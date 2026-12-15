@@ -13,7 +13,12 @@ use super::watermarks::{
 };
 use super::{RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text};
 
-const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
+/// Local `documents.app_kind` for per-container metadata CRDT documents.
+///
+/// Invariant across SQLite, `tearleads-engine`, and `tearleads-engine-wasm`:
+/// every container's metadata row in `"documents"` is keyed by
+/// `(app_kind = CONTAINER_METADATA_APP_KIND, local_id = container.id)`.
+pub const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
 
 /// Normalizes a wire or stored access level string into the closed canonical
 /// set `{"read", "write", "admin"}` (fail-closed to `"read"` on unknown values).

@@ -27,83 +27,46 @@ use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
     save_container_sync_watermark,
 };
-use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
-
-const MAX_INLINE_PRESERVED_BINDS: usize = 500;
+use super::{RepoError, exec_sql, in_placeholders, opt_text, req_text, run_in_savepoint};
 
 fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
     root_id: &str,
     effective_preserved: &[&str],
 ) -> Result<Vec<(String, Option<String>)>, RepoError> {
-    if effective_preserved.len() <= MAX_INLINE_PRESERVED_BINDS {
-        let mut bindings = Vec::with_capacity(1 + effective_preserved.len());
-        bindings.push(SqlValue::Text(root_id.to_owned()));
-        let sql = if effective_preserved.is_empty() {
+    let mut bindings = Vec::with_capacity(1 + effective_preserved.len());
+    bindings.push(SqlValue::Text(root_id.to_owned()));
+    let sql = if effective_preserved.is_empty() {
+        r#"WITH RECURSIVE subtree(id, fenced_by) AS (
+             SELECT ?1, NULL
+             UNION
+             SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+           )
+           SELECT id, fenced_by FROM subtree"#
+            .to_owned()
+    } else {
+        let placeholders = in_placeholders(2, effective_preserved.len());
+        for id in effective_preserved {
+            bindings.push(SqlValue::Text((*id).to_owned()));
+        }
+        format!(
             r#"WITH RECURSIVE subtree(id, fenced_by) AS (
                  SELECT ?1, NULL
                  UNION
-                 SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+                 SELECT c.id, s.id FROM "containers" c
+                 JOIN subtree s ON c.parent_id = s.id
+                 WHERE c.id NOT IN ({placeholders})
                )
                SELECT id, fenced_by FROM subtree"#
-                .to_owned()
-        } else {
-            let mut placeholders = Vec::with_capacity(effective_preserved.len());
-            for (idx, id) in effective_preserved.iter().enumerate() {
-                placeholders.push(format!("?{}", idx + 2));
-                bindings.push(SqlValue::Text((*id).to_owned()));
-            }
-            format!(
-                r#"WITH RECURSIVE subtree(id, fenced_by) AS (
-                     SELECT ?1, NULL
-                     UNION
-                     SELECT c.id, s.id FROM "containers" c
-                     JOIN subtree s ON c.parent_id = s.id
-                     WHERE c.id NOT IN ({})
-                   )
-                   SELECT id, fenced_by FROM subtree"#,
-                placeholders.join(", ")
-            )
-        };
-        let res = exec_sql(tx, &sql, bindings)?;
-        let mut out = Vec::with_capacity(res.rows.len());
-        for row in &res.rows {
-            out.push((
-                req_text(row, "containers", "id")?,
-                opt_text(row, "containers", "fenced_by")?,
-            ));
-        }
-        return Ok(out);
-    }
-
-    // Defensive level-batched fallback when a page carries more than
-    // `MAX_INLINE_PRESERVED_BINDS` preserved IDs so SQLite bind limits are never exceeded.
-    let preserved_set: BTreeSet<&str> = effective_preserved.iter().copied().collect();
-    let mut visited = BTreeSet::from([root_id.to_owned()]);
-    let mut out = vec![(root_id.to_owned(), None)];
-    let mut frontier = vec![root_id.to_owned()];
-    while !frontier.is_empty() {
-        let mut next_frontier = Vec::new();
-        for chunk in frontier.chunks(MAX_INLINE_PRESERVED_BINDS) {
-            let placeholders = (1..=chunk.len())
-                .map(|i| format!("?{i}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let sql = format!(
-                r#"SELECT id, parent_id FROM "containers" WHERE parent_id IN ({placeholders})"#
-            );
-            let bindings: Vec<SqlValue> = chunk.iter().cloned().map(SqlValue::Text).collect();
-            let res = exec_sql(tx, &sql, bindings)?;
-            for row in &res.rows {
-                let cid = req_text(row, "containers", "id")?;
-                let pid = opt_text(row, "containers", "parent_id")?;
-                if !preserved_set.contains(cid.as_str()) && visited.insert(cid.clone()) {
-                    out.push((cid.clone(), pid));
-                    next_frontier.push(cid);
-                }
-            }
-        }
-        frontier = next_frontier;
+        )
+    };
+    let res = exec_sql(tx, &sql, bindings)?;
+    let mut out = Vec::with_capacity(res.rows.len());
+    for row in &res.rows {
+        out.push((
+            req_text(row, "containers", "id")?,
+            opt_text(row, "containers", "fenced_by")?,
+        ));
     }
     Ok(out)
 }

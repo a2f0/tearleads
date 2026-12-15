@@ -281,10 +281,20 @@ impl WasmSyncRuntime {
         match op {
             PendingHttpOp::ParentLanePage(page) => {
                 for lane in page.lanes {
+                    if lane.synthetic_membership {
+                        continue;
+                    }
                     self.engine
                         .scheduler_mut()
                         .settle_success(&lane.admitted_key, lane.admitted_token);
                     self.engine.request_container_crawl(lane.entry.parent_id);
+                }
+                if let Some(root_lane) = page.root_membership.and_then(|rm| rm.deferred_root_lane) {
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&root_lane.admitted_key, root_lane.admitted_token);
+                    self.engine
+                        .request_container_crawl(root_lane.entry.parent_id);
                 }
                 None
             }

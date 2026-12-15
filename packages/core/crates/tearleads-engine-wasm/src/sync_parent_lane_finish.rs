@@ -6,9 +6,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::containers::{
-    MAX_LANE_CRAWL_PAGES, ParentLaneBatchEntry, step_container_parent_lanes_batch,
-};
+use tearleads_engine::sync::containers::{ParentLaneBatchEntry, step_container_parent_lanes_batch};
 use tearleads_engine::sync::coordinator::{SyncEngineDeps, load_interest_nodes};
 
 use crate::host_bridge::{
@@ -17,6 +15,7 @@ use crate::host_bridge::{
 use crate::sync_effects::{
     EffectWebSocketPort, ParentLaneAdmittedEntry, ParentLanePageState, PendingHttpOp, StepHttpPort,
 };
+use crate::sync_root_membership::WasmRootMembershipState;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
@@ -24,7 +23,7 @@ impl WasmSyncRuntime {
     pub(crate) fn finish_parent_lane_page<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut page: ParentLanePageState,
+        page: ParentLanePageState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -36,7 +35,7 @@ impl WasmSyncRuntime {
         let mut client = match self.engine.http_client(&mut http, &clock) {
             Ok(c) => c,
             Err(err) => {
-                self.fail_parent_lanes(&page.lanes, now_ms, &err);
+                self.fail_parent_page_state(host, &page, now_ms, &err);
                 return;
             }
         };
@@ -49,7 +48,7 @@ impl WasmSyncRuntime {
         let steps = match batch_res {
             Ok(steps) => steps,
             Err(err) => {
-                self.fail_parent_lanes(&page.lanes, now_ms, &err);
+                self.fail_parent_page_state(host, &page, now_ms, &err);
                 return;
             }
         };
@@ -59,47 +58,14 @@ impl WasmSyncRuntime {
             citations.kek_levels.clear();
         }
 
-        let mut next_lanes = Vec::new();
-        let mut completed_children = Vec::new();
-        let mut completed_root = Vec::new();
-        let mut any_partial_progress = false;
-        let mut any_partial_doc_updates = false;
-
-        for (mut lane, (entry, step_res)) in
-            page.lanes.drain(..).zip(entries.into_iter().zip(steps))
-        {
-            lane.entry = entry;
-            match step_res {
-                Ok(step)
-                    if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
-                {
-                    any_partial_progress = true;
-                    any_partial_doc_updates |= lane.entry.outcome.access_changed
-                        || lane.entry.outcome.updated_document_count > 0;
-                    lane.entry.watermark = step.next_watermark;
-                    next_lanes.push(lane);
-                }
-                Ok(step) if step.has_more => {
-                    let err = SyncError::Protocol(format!(
-                        "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
-                    ));
-                    self.fail_single_parent_lane(&lane, now_ms, &err);
-                }
-                Ok(_) => {
-                    if lane.entry.parent_id.is_some() {
-                        completed_children.push(lane);
-                    } else {
-                        completed_root.push(lane);
-                    }
-                }
-                Err(err) => self.fail_single_parent_lane(&lane, now_ms, &err),
-            }
-        }
-
-        let any_completed = !completed_children.is_empty() || !completed_root.is_empty();
+        let round =
+            self.advance_parent_lane_batch_round(host, page, entries, steps, now_ms, &now_iso);
+        let any_completed =
+            !round.completed_children.is_empty() || !round.completed_root.is_empty();
         let batch_crawled_parents: std::collections::BTreeSet<String> =
             tearleads_core::canonical::collect_btree_set(
-                completed_children
+                round
+                    .completed_children
                     .iter()
                     .filter(|lane| lane.entry.outcome.lane_failure.is_none())
                     .filter_map(|lane| lane.entry.parent_id.clone()),
@@ -107,18 +73,28 @@ impl WasmSyncRuntime {
         // Complete child parent-lanes BEFORE the root lane so `RootListingRefreshState`
         // records completed child roots before evaluating `discovered_root_ids` and
         // `on_local_tree_hydrated` observes the full hydrated batch.
-        for lane in completed_children.into_iter().chain(completed_root) {
+        for lane in round
+            .completed_children
+            .into_iter()
+            .chain(round.completed_root)
+        {
             self.complete_parent_lane(host, &lane, &batch_crawled_parents, now_ms, effects);
         }
-        if any_partial_progress && !any_completed {
+        if round.any_partial_progress && !any_completed {
             let mut slice_keys = vec!["containers".to_owned()];
-            if any_partial_doc_updates {
+            if round.any_partial_doc_updates {
                 slice_keys.push("documents".to_owned());
             }
             effects.push(HostEffect::InvalidateSlices { slice_keys });
         }
-        if !next_lanes.is_empty() {
-            self.dispatch_next_parent_lanes_page(host, now_ms, next_lanes, effects);
+        if !round.next_lanes.is_empty() {
+            self.dispatch_next_parent_lanes_page(
+                host,
+                now_ms,
+                round.next_lanes,
+                round.root_membership,
+                effects,
+            );
         }
     }
 
@@ -127,13 +103,20 @@ impl WasmSyncRuntime {
         host: &H,
         now_ms: u64,
         next_lanes: Vec<ParentLaneAdmittedEntry>,
+        root_membership: Option<WasmRootMembershipState>,
         effects: &mut Vec<HostEffect>,
     ) {
         let request = match self.capture_parent_lanes_request(host, now_ms, &next_lanes) {
             Ok(req) => req,
             Err((code, msg)) => {
                 let err = SyncError::Protocol(format!("{code}: {msg}"));
-                self.fail_parent_lanes(&next_lanes, now_ms, &err);
+                self.fail_parent_lanes_with_root(
+                    host,
+                    &next_lanes,
+                    root_membership.as_ref(),
+                    now_ms,
+                    &err,
+                );
                 return;
             }
         };
@@ -143,6 +126,7 @@ impl WasmSyncRuntime {
                 ParentLanePageState {
                     request_id,
                     lanes: next_lanes,
+                    root_membership,
                 },
             ))),
             effects,

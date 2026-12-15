@@ -201,6 +201,18 @@ impl SyncEngine {
         self.pause_gate.paused_organization_ids()
     }
 
+    /// Already-tried un-clearable `AccessRevoked` fence generations skipped by
+    /// quiet warm `idsOnly` sweeps until a realtime invalidation or fence change.
+    #[must_use]
+    pub const fn attempted_fenced_root_fallbacks(&self) -> &BTreeMap<String, i64> {
+        &self.attempted_fenced_root_fallbacks
+    }
+
+    /// Clears cached un-clearable fenced fallback attempts (e.g., on realtime invalidation).
+    pub fn clear_attempted_fenced_root_fallbacks(&mut self) {
+        self.attempted_fenced_root_fallbacks.clear();
+    }
+
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(

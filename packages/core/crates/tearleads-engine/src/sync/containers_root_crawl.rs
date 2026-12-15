@@ -107,16 +107,27 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
 ) -> Result<(Vec<ParentLaneBatchEntry>, bool), SyncError> {
     let mut next_entries = Vec::new();
     let mut abort_sweep = false;
+    let mut delta_round_tombstoned = Vec::new();
+    let mut delta_round_items = Vec::new();
 
     for (mut entry, step_res) in entries.into_iter().zip(steps) {
-        let step = step_res?;
+        let is_delta_root = entry.lane_id == "root";
+        let step = match step_res {
+            Ok(step) => step,
+            Err(err) if is_delta_root => return Err(err),
+            Err(_) => {
+                // Keep the primary `"root"` delta lane's outcome when only the
+                // auxiliary membership lane hits a protocol/response error.
+                sweep.mark_failed();
+                continue;
+            }
+        };
         let page_items = std::mem::take(&mut entry.last_page_root_items);
         let lane_failed = entry.outcome.lane_failure.is_some() || !step.applied;
         let entry_tombstoned = entry.outcome.tombstoned_container_ids.clone();
         let entry_outcome = std::mem::take(&mut entry.outcome);
         merge_parent_lane_crawl_outcome(combined, entry_outcome);
 
-        let is_delta_root = entry.lane_id == "root";
         if lane_failed {
             sweep.mark_failed();
             if is_delta_root {
@@ -127,8 +138,8 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
 
         if is_delta_root {
             if ctx.paired_ids_only {
-                sweep.remove_observed_roots(&entry_tombstoned);
-                sweep.merge_delta_root_items(&page_items);
+                delta_round_tombstoned.extend(entry_tombstoned);
+                delta_round_items.extend(page_items);
             } else {
                 sweep.record_full_page_items(&page_items);
                 if !step.has_more {
@@ -169,6 +180,12 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
                 sweep.mark_complete();
             }
         }
+    }
+    // Apply paired `"root"` delta observations after any `start_fallback()` in
+    // this round so grants observed on the delta lane are never cleared by fallback.
+    if ctx.paired_ids_only && !abort_sweep {
+        sweep.remove_observed_roots(&delta_round_tombstoned);
+        sweep.merge_delta_root_items(&delta_round_items);
     }
     Ok((next_entries, abort_sweep))
 }

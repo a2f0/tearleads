@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_root_membership::WasmRootMembershipState;
 
 /// One admitted container parent lane inside a batched parent-lane page request.
 #[derive(Debug)]
@@ -26,6 +27,7 @@ pub(crate) struct ParentLaneAdmittedEntry {
     pub(crate) admitted_token: u64,
     pub(crate) root_crawl_id: Option<u64>,
     pub(crate) started_refresh_epoch: u64,
+    pub(crate) synthetic_membership: bool,
     pub(crate) entry: ParentLaneBatchEntry,
 }
 
@@ -34,6 +36,7 @@ pub(crate) struct ParentLaneAdmittedEntry {
 pub(crate) struct ParentLanePageState {
     pub(crate) request_id: u64,
     pub(crate) lanes: Vec<ParentLaneAdmittedEntry>,
+    pub(crate) root_membership: Option<WasmRootMembershipState>,
 }
 
 /// One admitted container document lane inside a batched document-lane page request.

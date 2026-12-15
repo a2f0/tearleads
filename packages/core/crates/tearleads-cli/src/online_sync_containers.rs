@@ -40,6 +40,7 @@ pub(crate) fn crawl_target_container_tree<S, H, K, R>(
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     target_org_ids: &BTreeSet<String>,
+    skipped_paused_org_ids: &[String],
     now_iso: &str,
 ) -> Result<Vec<ContainerRecord>, CliError>
 where
@@ -48,14 +49,17 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let pre_existing_ids: BTreeSet<String> = list_all_containers(storage)?
-        .into_iter()
-        .map(|c| c.id)
-        .collect();
+    let pre_existing = list_all_containers(storage)?;
+    let pre_existing_ids: BTreeSet<String> = pre_existing.iter().map(|c| c.id.clone()).collect();
+    let mut paused_org_ids: BTreeSet<String> = skipped_paused_org_ids.iter().cloned().collect();
+    for ctr in &pre_existing {
+        if !target_org_ids.contains(&ctr.organization_id) {
+            let _ = paused_org_ids.insert(ctr.organization_id.clone());
+        }
+    }
     let rev = random_uuid_v4(rng)?;
-    let no_paused = BTreeSet::new();
     let root_outcome =
-        crawl_root_parent_lane_with_membership(storage, client, &no_paused, &rev, now_iso)?;
+        crawl_root_parent_lane_with_membership(storage, client, &paused_org_ids, &rev, now_iso)?;
     if let Some(failure) = root_outcome.lane_failure {
         return Err(CliError::Runtime(format!(
             "failed to discover root containers (HTTP {}): {}",

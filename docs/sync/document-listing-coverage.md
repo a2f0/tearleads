@@ -246,12 +246,23 @@ crawl that the same acknowledgement starts already says which folders moved.
   and saved reach this tab only when it next lists or reloads that lane.
   Before lanes were owed listings, every catch-up reloaded every lane's rows
   from disk.
-- Not covered, before or after. Access gained or lost through a principal
-  policy changes a row's effective access level without republishing
-  anything, so neither a listing from a watermark nor this mechanism sees it;
-  an access change to the container itself resets its lane. Rebuild Sync
-  State re-lists the tree from no watermark and re-reads every registered
-  document, so it is the on-demand action that looks at such rows again.
+- Principal-policy access changes below the root. Access gained or lost
+  through a principal policy changes a container's or document's effective
+  access level without republishing descendant containers or linked documents.
+  Warm catch-up pairs the watermarked `"root"` lane with an unwatermarked
+  `idsOnly: true` `"root:membership"` lane in the same
+  `POST /containers/parent-lanes/query` batch (falling back to one unwatermarked
+  full root listing only when a non-paused root is missing or structurally
+  changed). Once the membership sweep drains cleanly, the Rust engine derives
+  every synced container's and linked document's exact `effective_access_level`
+  and `root_lane_member` locally in one SQLite savepoint using container access
+  monotonicity (`effective(C) = max(directGrant(C), effective(parent))`,
+  `effective(D) = max_{C in links(D)} effective(C)`), evicts cached writer
+  projection citations on access changes, and resets an organization's
+  `Roster Profiles` document-lane watermark (recording an owed listing) when it
+  transitions from non-`admin` to `admin`. Rebuild Sync State remains the
+  on-demand action that re-lists the full tree from no watermark and re-reads
+  every registered document.
 
 [DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md) and
 [CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md) model

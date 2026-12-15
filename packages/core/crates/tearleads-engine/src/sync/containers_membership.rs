@@ -161,19 +161,6 @@ impl RootMembershipSweep {
         matches!(self.phase, RootMembershipSweepPhase::FallbackNeeded)
     }
 
-    /// Returns `true` after [`Self::start_fallback`] transferred ownership to
-    /// the unwatermarked full-summary fallback sweep.
-    #[must_use]
-    pub const fn is_fallback_started(&self) -> bool {
-        matches!(self.phase, RootMembershipSweepPhase::FallbackRunning)
-    }
-
-    /// Returns `true` if any page in the active sweep failed.
-    #[must_use]
-    pub const fn is_failed(&self) -> bool {
-        matches!(self.phase, RootMembershipSweepPhase::Failed)
-    }
-
     /// Returns `true` when the active sweep drained cleanly without failure.
     #[must_use]
     pub const fn is_completed(&self) -> bool {

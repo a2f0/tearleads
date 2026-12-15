@@ -151,6 +151,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &tearleads_engine::sync::SyncError,
     ) {
+        if lane.synthetic_membership {
+            return;
+        }
         let citations = self.engine.held_citations_mut();
         citations.bundles.clear();
         citations.kek_levels.clear();

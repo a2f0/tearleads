@@ -107,7 +107,7 @@ where
     let mut target_orgs = BTreeSet::new();
     let _ = target_orgs.insert(organization_id.clone());
     let crawled = tracer.span("sync container tree", || {
-        crawl_target_container_tree(store.db_mut(), client, rng, &target_orgs, now_iso)
+        crawl_target_container_tree(store.db_mut(), client, rng, &target_orgs, &[], now_iso)
     })?;
 
     let (container_projections, metadata_ready_ids) =

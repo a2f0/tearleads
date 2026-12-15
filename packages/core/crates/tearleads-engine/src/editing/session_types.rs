@@ -15,8 +15,9 @@ use crate::projectors::DocumentFieldValidationIssue;
 
 /// Default local app kind for ordinary user documents.
 pub const DOCUMENTS_APP_KIND: &str = "documents";
-/// Local app kind for container metadata CRDT documents.
-pub const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
+pub use tearleads_client::repos::container_access::{
+    CONTAINER_METADATA_APP_KIND, normalize_effective_access_level,
+};
 
 const DOCUMENT_ICON_KEY: &str = "icon";
 const MAX_ICON_ID_LENGTH: usize = 96;
@@ -25,17 +26,6 @@ const MAX_ICON_ID_LENGTH: usize = 96;
 #[must_use]
 pub fn can_write_effective_access_level(level: &str) -> bool {
     matches!(level, "write" | "admin")
-}
-
-/// Normalizes an effective access level string (`read`, `write`, `admin`),
-/// falling back to `"read"` for any unrecognized value.
-#[must_use]
-pub fn normalize_effective_access_level(level: &str) -> &'static str {
-    match level {
-        "admin" => "admin",
-        "write" => "write",
-        _ => "read",
-    }
 }
 
 fn is_valid_icon_segment(seg: &str) -> bool {

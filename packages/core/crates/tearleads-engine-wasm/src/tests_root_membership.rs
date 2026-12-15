@@ -15,10 +15,10 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 
-const T0: &str = "2026-04-01T00:00:00.000Z";
-const T1: &str = "2026-04-01T00:01:00.000Z";
+pub(crate) const T0: &str = "2026-04-01T00:00:00.000Z";
+pub(crate) const T1: &str = "2026-04-01T00:01:00.000Z";
 
-fn seed_synced_ctr(
+pub(crate) fn seed_synced_ctr(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     id: &str,
@@ -46,7 +46,12 @@ fn seed_synced_ctr(
     );
 }
 
-fn seed_synced_doc(host: &NativeCallbackHost, local_id: &str, server_id: &str, level: &str) {
+pub(crate) fn seed_synced_doc(
+    host: &NativeCallbackHost,
+    local_id: &str,
+    server_id: &str,
+    level: &str,
+) {
     let mut storage = HostStoragePort::new(host);
     let _ = storage
         .exec(&SqlQuery {
@@ -66,7 +71,7 @@ fn seed_synced_doc(host: &NativeCallbackHost, local_id: &str, server_id: &str, l
         .unwrap();
 }
 
-fn step_until_parent_lanes_request(
+pub(crate) fn step_until_parent_lanes_request(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
 ) -> (u64, String, Value) {
@@ -89,7 +94,7 @@ fn step_until_parent_lanes_request(
     (next_id, next_url, next_body)
 }
 
-fn assert_roster_doc_crawl_drains(
+pub(crate) fn assert_roster_doc_crawl_drains(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     mut step: Value,
@@ -114,6 +119,18 @@ fn assert_roster_doc_crawl_drains(
                 .and_then(|ls| ls.iter().find(|l| l["laneId"] == "docs:roster-ctr"))
         {
             assert!(lane["watermark"].is_null());
+            let _ = deliver_json(
+                host,
+                state,
+                rid,
+                200,
+                &json!({
+                    "results": [{
+                        "laneId": "docs:roster-ctr",
+                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
+                    }]
+                }),
+            );
             return;
         }
         step = deliver_json(host, state, rid, 200, &json!({ "results": [] }));
@@ -121,7 +138,7 @@ fn assert_roster_doc_crawl_drains(
     panic!("expected WasmSyncRuntime to queue and execute docs:roster-ctr crawl");
 }
 
-fn root_upgrade_batch_response(root_body: &Value) -> Value {
+pub(crate) fn root_upgrade_batch_response(root_body: &Value) -> Value {
     let results: Vec<Value> = root_body["lanes"]
         .as_array()
         .unwrap()
@@ -160,7 +177,7 @@ fn root_upgrade_batch_response(root_body: &Value) -> Value {
     json!({ "results": results })
 }
 
-fn seed_roster_hierarchy(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+pub(crate) fn seed_roster_hierarchy(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     let roster_slot = derive_organization_roster_profile_container_system_slot("org-1").unwrap();
     seed_synced_ctr(host, state, "org-root", None, "read", true, None);
     seed_synced_ctr(

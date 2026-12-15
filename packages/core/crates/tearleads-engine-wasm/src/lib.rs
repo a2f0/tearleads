@@ -87,6 +87,7 @@ mod sync_lanes;
 mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
+mod sync_root_membership;
 mod sync_root_refresh;
 mod sync_root_refresh_runtime;
 mod sync_runtime;
@@ -165,6 +166,8 @@ mod tests_remote_purge;
 mod tests_remote_purge_fixtures;
 #[cfg(test)]
 mod tests_root_membership;
+#[cfg(test)]
+mod tests_root_membership_sweep;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

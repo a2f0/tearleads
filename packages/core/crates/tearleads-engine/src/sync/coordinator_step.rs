@@ -249,4 +249,31 @@ impl SyncEngine {
         self.record_purge_hints(&effects.purge_hint_document_ids);
         Ok(())
     }
+
+    /// Updates cached un-clearable fenced fallback generations from a completed root crawl.
+    ///
+    /// # Errors
+    /// Returns [`tearleads_client::repos::RepoError`] on SQLite query failure.
+    pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        hydrated_ids: &[String],
+        fenced_ids: &[String],
+    ) -> Result<(), tearleads_client::repos::RepoError> {
+        use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
+        for cid in hydrated_ids {
+            let _ = self.attempted_fenced_root_fallbacks.remove(cid);
+        }
+        for cid in fenced_ids {
+            if let Some(tomb) = get_container_tombstone(storage, cid)?
+                && !tomb.cleared
+                && tomb.reason == TombstoneReason::AccessRevoked
+            {
+                let _ = self
+                    .attempted_fenced_root_fallbacks
+                    .insert(cid.clone(), tomb.generation);
+            }
+        }
+        Ok(())
+    }
 }
