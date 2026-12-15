@@ -30,7 +30,7 @@ import {
   performRemoteEngineLogout,
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
-} from "./engineDeviceIdentityHelpers";
+} from "./engineDeviceLogout";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,

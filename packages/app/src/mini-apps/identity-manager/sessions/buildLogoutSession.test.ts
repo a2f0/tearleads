@@ -185,6 +185,53 @@ test("buildLogoutSession revokes only device-key-only installs and skips engine 
     } finally {
       tearleads.session.logoutRemote = originalLogoutRemote;
     }
+
+    // 6. Changing identity or re-authenticating while waiting for the engine
+    // must abort the stale logout without touching the newer session or running cleanup.
+    for (const mutation of ["re-authenticate", "switch-identity"] as const) {
+      tearleads.session.setContext({
+        authToken: `tok-before-${mutation}`,
+        isAuthenticated: true,
+        userId: "user-paired",
+      });
+      readyClient = null;
+      let staleCleanup = 0;
+      const opsBefore = ops.length;
+      const staleSession = buildLogoutSession({
+        alwaysWipesLocalData: true,
+        apiBaseUrl,
+        engineClient: null,
+        engineHost,
+        ensureIdentityReady: async () => {
+          if (mutation === "switch-identity") {
+            await tearleads.identity.importSeedPhrase(
+              createIdentitySeedPhrase(),
+            );
+            tearleads.session.setContext({
+              authToken: "tok-other-id",
+              isAuthenticated: true,
+              userId: "user-other",
+            });
+          } else {
+            tearleads.session.logout();
+            tearleads.session.setContext({
+              authToken: "tok-reauth",
+              isAuthenticated: true,
+              userId: "user-paired",
+            });
+          }
+          readyClient = harness.client;
+        },
+        tearleads,
+      });
+      const result = await staleSession.logoutRemote(async (current) => {
+        if (current()) staleCleanup += 1;
+      });
+      expect(result).toBe(false);
+      expect(staleCleanup).toBe(0);
+      expect(ops.length).toBe(opsBefore);
+      expect(tearleads.session.isAuthenticated).toBe(true);
+    }
   } finally {
     await harness.client.close();
     tearleads.dispose();

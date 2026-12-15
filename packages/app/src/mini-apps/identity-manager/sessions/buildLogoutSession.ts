@@ -7,10 +7,56 @@ import {
 import {
   trackSubsequentAuthenticatedSignIn,
   waitForEngineClientForLogout,
-} from "../../../providers/engine/engineDeviceIdentityHelpers";
+} from "../../../providers/engine/engineDeviceLogout";
 
 export const DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE =
-  "This device could not be removed from your account's Devices list. Remove it from another signed-in device.";
+  "We couldn't confirm this device was removed from your account's Devices list. Check Devices on another signed-in device and remove it if it is still listed.";
+
+export type LogoutNoticeState =
+  | { readonly status: "none" }
+  | {
+      readonly fingerprint: string | null;
+      readonly message: string;
+      readonly samePostLogout: () => boolean;
+      readonly status: "revoke-unconfirmed";
+    };
+
+export type LogoutNoticeEvent =
+  | { readonly type: "logout-started" }
+  | {
+      readonly fingerprint: string | null;
+      readonly message: string;
+      readonly samePostLogout: () => boolean;
+      readonly type: "revoke-unconfirmed";
+    }
+  | { readonly type: "signed-in" }
+  | { readonly fingerprint: string | null; readonly type: "identity-changed" };
+
+export const INITIAL_LOGOUT_NOTICE_STATE: LogoutNoticeState = {
+  status: "none",
+};
+
+export function transitionLogoutNotice(
+  state: LogoutNoticeState,
+  event: LogoutNoticeEvent,
+): LogoutNoticeState {
+  if (event.type === "revoke-unconfirmed") {
+    return {
+      fingerprint: event.fingerprint,
+      message: event.message,
+      samePostLogout: event.samePostLogout,
+      status: "revoke-unconfirmed",
+    };
+  }
+  if (
+    event.type === "identity-changed" &&
+    state.status === "revoke-unconfirmed" &&
+    state.fingerprint === event.fingerprint
+  ) {
+    return state;
+  }
+  return state.status === "none" ? state : INITIAL_LOGOUT_NOTICE_STATE;
+}
 
 function wrapFallbackWithRevokeNotice(
   alwaysWipesLocalData: boolean,

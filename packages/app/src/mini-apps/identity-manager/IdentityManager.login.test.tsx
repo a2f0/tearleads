@@ -147,12 +147,21 @@ test("signed-out Identity Manager renders unconfirmed device-revocation notice a
       );
     });
 
-    // Signing back in clears the signed-out logout notice.
+    // Signing back in clears the signed-out logout notice permanently, so a
+    // later involuntary sign-out does not resurrect the stale notice.
     await act(async () => {
       tearleads.session.setContext({
         authToken: "tok-again",
         isAuthenticated: true,
         userId: "user-paired",
+      });
+    });
+    expect(view.queryByRole("alert")).toBeNull();
+
+    await act(async () => {
+      tearleads.session.setContext({
+        authToken: null,
+        isAuthenticated: false,
       });
     });
     expect(view.queryByRole("alert")).toBeNull();

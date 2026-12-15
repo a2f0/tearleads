@@ -1,6 +1,6 @@
 import type { EngineClient, UserSession } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
   type LogoutOptions,
   resolveLogoutOptions,
@@ -41,6 +41,8 @@ import { getIdentityState } from "./IdentityManagerIdentityState";
 import {
   buildLogoutSession,
   DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
+  INITIAL_LOGOUT_NOTICE_STATE,
+  transitionLogoutNotice,
 } from "./sessions/buildLogoutSession";
 import { useIdentityManagerSessionList } from "./sessions/useIdentityManagerSessionList";
 import { useIdentitySwitcher } from "./switcher/useIdentitySwitcher";
@@ -262,18 +264,31 @@ function useIdentityManagerSessionMutations(
 function useIdentityManagerLogout(input: SessionLogoutInput) {
   const scope = useTearleadsRuntime().state.domainScope;
   const purchases = useOptionalPurchases();
-  const [logoutNoticeState, setLogoutNoticeState] = useState<{
-    readonly fingerprint: string | null;
-    readonly message: string;
-  } | null>(null);
+  const [logoutNoticeState, dispatchLogoutNotice] = useReducer(
+    transitionLogoutNotice,
+    INITIAL_LOGOUT_NOTICE_STATE,
+  );
+  useEffect(() => {
+    if (input.isAuthenticated) {
+      dispatchLogoutNotice({ type: "signed-in" });
+    }
+  }, [input.isAuthenticated]);
+  useEffect(() => {
+    dispatchLogoutNotice({
+      fingerprint: input.signingFingerprint,
+      type: "identity-changed",
+    });
+  }, [input.signingFingerprint]);
   const resetPurchases = useMemo(
     () => (purchases ? () => purchases.reset() : undefined),
     [purchases],
   );
   const onDeviceRevokeNotConfirmed = useCallback(() => {
-    setLogoutNoticeState({
+    dispatchLogoutNotice({
       fingerprint: input.tearleads.identity.signingFingerprint,
       message: DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
+      samePostLogout: input.tearleads.session.captureSignIn(),
+      type: "revoke-unconfirmed",
     });
   }, [input.tearleads]);
   const logoutDialog = useLogoutConfirmationDialogState(scope);
@@ -288,7 +303,7 @@ function useIdentityManagerLogout(input: SessionLogoutInput) {
   const onConfirmLogout = useCallback(
     (options: LogoutOptions) => {
       if (!logoutDialog.isOpen || input.tearleads.domainScope !== scope) return;
-      setLogoutNoticeState(null);
+      dispatchLogoutNotice({ type: "logout-started" });
       void sessionMutations
         .logoutCurrentSession(options)
         .finally(() => logoutDialog.closeLogoutDialog());
@@ -297,8 +312,9 @@ function useIdentityManagerLogout(input: SessionLogoutInput) {
   );
   const logoutNotice =
     !input.isAuthenticated &&
-    logoutNoticeState !== null &&
-    logoutNoticeState.fingerprint === input.signingFingerprint
+    logoutNoticeState.status === "revoke-unconfirmed" &&
+    logoutNoticeState.fingerprint === input.signingFingerprint &&
+    logoutNoticeState.samePostLogout()
       ? logoutNoticeState.message
       : null;
 
