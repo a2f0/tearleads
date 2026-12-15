@@ -77,26 +77,26 @@ export async function createRootContainerArtifacts(input: {
   });
   const adminPrincipalHead = input.adminGroup
     ? await principalHeadFromInitialGroupPolicy({
-        adminGroup: input.adminGroup,
+        group: input.adminGroup,
       })
     : null;
   const memberPrincipalHead = input.memberGroup
     ? await principalHeadFromInitialGroupPolicy({
-        adminGroup: input.memberGroup,
+        group: input.memberGroup,
       })
     : null;
   const principalPolicies = [
     ...(input.adminGroup
       ? [
           await principalPolicyRefFromInitialGroupPolicy({
-            adminGroup: input.adminGroup,
+            group: input.adminGroup,
           }),
         ]
       : []),
     ...(input.memberGroup
       ? [
           await principalPolicyRefFromInitialGroupPolicy({
-            adminGroup: input.memberGroup,
+            group: input.memberGroup,
           }),
         ]
       : []),

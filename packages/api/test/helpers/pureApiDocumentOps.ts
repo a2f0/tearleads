@@ -455,9 +455,9 @@ export async function syncPureApiDocument(input: {
       ? {
           ...request,
           containerRekeys: inlineRekeys,
-          inlineRekeyCommitId: Buffer.from(
-            crypto.getRandomValues(new Uint8Array(32)),
-          ).toString("hex"),
+          inlineRekeyCommitId: new Bun.CryptoHasher("sha256")
+            .update(crypto.getRandomValues(new Uint8Array(32)))
+            .digest("hex"),
         }
       : request;
 

@@ -197,6 +197,8 @@ export async function sharePureApiContainer(input: {
 }): Promise<ContainerMutationResponse> {
   let fetched = await fetchContainerProjection(input.signer, input.containerId);
   // Repair any stale levels on the path before granting, matching client rules.
+  const maxStalePathRepairs = 64;
+  let repairs = 0;
   for (let index = 1; index < fetched.containerKeks.length; index += 1) {
     const level = fetched.containerKeks[index];
     const parent = fetched.containerKeks[index - 1];
@@ -205,6 +207,12 @@ export async function sharePureApiContainer(input: {
       parent &&
       level.parentContainerKeyEpochId !== parent.containerKeyEpochId
     ) {
+      repairs += 1;
+      if (repairs > maxStalePathRepairs) {
+        throw new Error(
+          `Exceeded ${maxStalePathRepairs} stale-path repairs for ${input.containerId}`,
+        );
+      }
       await rekeyPureApiContainer(input.signer, level.containerId);
       fetched = await fetchContainerProjection(input.signer, input.containerId);
       index = 0;

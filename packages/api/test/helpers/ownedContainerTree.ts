@@ -6,12 +6,15 @@ import { addOrganizationMember } from "./organizationMembership";
 import {
   buildBareRekeyMutation,
   createPureApiChild,
-  fetchContainerProjection,
   movePureApiContainer,
   rekeyPureApiContainer,
   sharePureApiContainer,
 } from "./pureApiContainerOps";
 import { registerUser } from "./registerUser";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "./servedWriterProjection";
 
 interface PathKek {
   readonly containerId: string;
@@ -103,16 +106,32 @@ export async function createOwnedTree(
     bareRekeyRequest,
     bareRekeyRequestAs,
     bareRootRekeyRequest: () => bareRekeyRequest(rootId),
-    close: () => undefined,
+    close: () => {},
     createChild: (parentContainerId) =>
       createPureApiChild(owner, parentContainerId),
     keksOf: async (containerId) => {
-      try {
-        return (await fetchContainerProjection(owner, containerId))
-          .containerKeks;
-      } catch {
+      const response = await queryContainerWriterProjectionRequest(
+        containerId,
+        owner.token,
+      );
+      if (response.status === 403 || response.status === 404) {
         return [];
       }
+      if (response.status !== 200) {
+        throw new Error(
+          `Unexpected container projection failure (${response.status}): ${await response.text()}`,
+        );
+      }
+      const item = decodeServedContainerProjectionItem(await response.json());
+      if ("failure" in item) {
+        if (item.failure.status === 403 || item.failure.status === 404) {
+          return [];
+        }
+        throw new Error(
+          `Unexpected container projection item failure (${item.failure.status}): ${item.failure.error}`,
+        );
+      }
+      return item.projection.containerKeks;
     },
     members,
     move: async (containerId, destinationParentContainerId) =>
