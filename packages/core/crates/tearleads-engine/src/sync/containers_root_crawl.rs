@@ -54,6 +54,32 @@ pub fn merge_parent_lane_crawl_outcome(
     target.pages_fetched = target.pages_fetched.saturating_add(source.pages_fetched);
 }
 
+/// Updates `attempted_fenced_generations` after a root crawl or fallback pass:
+/// clears entries for newly hydrated containers and records active
+/// `AccessRevoked` fence generations for still-fenced containers.
+///
+/// # Errors
+/// Returns [`tearleads_client::repos::RepoError`] on SQLite tombstone lookup failure.
+pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    attempted_fenced_generations: &mut BTreeMap<String, i64>,
+    hydrated_container_ids: &[String],
+    fenced_container_ids: &[String],
+) -> Result<(), tearleads_client::repos::RepoError> {
+    for cid in hydrated_container_ids {
+        let _ = attempted_fenced_generations.remove(cid);
+    }
+    for cid in fenced_container_ids {
+        if let Some(tomb) = get_container_tombstone(storage, cid)?
+            && !tomb.cleared
+            && tomb.reason == TombstoneReason::AccessRevoked
+        {
+            let _ = attempted_fenced_generations.insert(cid.clone(), tomb.generation);
+        }
+    }
+    Ok(())
+}
+
 /// Merges a [`RootAccessReconcileOutcome`] into `target`.
 pub fn apply_reconcile_outcome_to_crawl(
     target: &mut ParentLaneCrawlOutcome,
@@ -196,6 +222,7 @@ pub fn step_root_membership_lane_page<S: StoragePort + ?Sized>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     storage: &mut S,
     entries: Vec<ParentLaneBatchEntry>,
@@ -204,6 +231,7 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     step_ctx: &RootMembershipStepCtx<'_>,
     combined: &mut ParentLaneCrawlOutcome,
     sweep: &mut RootMembershipSweep,
+    sweep_error: &mut Option<SyncError>,
 ) -> Result<(Vec<ParentLaneBatchEntry>, bool), SyncError> {
     let mut next_entries = Vec::new();
     let mut abort_sweep = false;
@@ -219,11 +247,12 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
                 MembershipLanePageAction::Failed(Some(err @ SyncError::Repo(_))) => {
                     return Err(err);
                 }
-                // Keep the primary `"root"` delta lane's outcome when only the
-                // auxiliary membership lane completes, fails on the server, or
-                // hits a non-repository wire/pagination error.
-                MembershipLanePageAction::Completed
-                | MembershipLanePageAction::Failed(None | Some(_)) => {}
+                MembershipLanePageAction::Failed(Some(err)) => {
+                    // Defer returning protocol/pagination sweep errors until the
+                    // round's `"root"` delta commits and fenced generations update.
+                    let _ = sweep_error.get_or_insert(err);
+                }
+                MembershipLanePageAction::Completed | MembershipLanePageAction::Failed(None) => {}
             }
             continue;
         }
@@ -345,6 +374,7 @@ where
     };
     let mut combined = ParentLaneCrawlOutcome::default();
     let mut sweep = RootMembershipSweep::new();
+    let mut sweep_error: Option<SyncError> = None;
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
         let steps =
@@ -357,6 +387,7 @@ where
             &step_ctx,
             &mut combined,
             &mut sweep,
+            &mut sweep_error,
         )?;
         if abort_sweep || next_entries.is_empty() {
             if !abort_sweep
@@ -369,16 +400,14 @@ where
             {
                 apply_reconcile_outcome_to_crawl(&mut combined, reconciled);
             }
-            for cid in &combined.hydrated_container_ids {
-                let _ = attempted_fenced_generations.remove(cid);
-            }
-            for cid in &combined.fenced_container_ids {
-                if let Some(tomb) = get_container_tombstone(storage, cid)?
-                    && !tomb.cleared
-                    && tomb.reason == TombstoneReason::AccessRevoked
-                {
-                    let _ = attempted_fenced_generations.insert(cid.clone(), tomb.generation);
-                }
+            record_fenced_root_fallback_results(
+                storage,
+                attempted_fenced_generations,
+                &combined.hydrated_container_ids,
+                &combined.fenced_container_ids,
+            )?;
+            if !abort_sweep && let Some(err) = sweep_error {
+                return Err(err);
             }
             return Ok(combined);
         }

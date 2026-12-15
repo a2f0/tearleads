@@ -260,20 +260,11 @@ impl SyncEngine {
         hydrated_ids: &[String],
         fenced_ids: &[String],
     ) -> Result<(), tearleads_client::repos::RepoError> {
-        use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
-        for cid in hydrated_ids {
-            let _ = self.attempted_fenced_root_fallbacks.remove(cid);
-        }
-        for cid in fenced_ids {
-            if let Some(tomb) = get_container_tombstone(storage, cid)?
-                && !tomb.cleared
-                && tomb.reason == TombstoneReason::AccessRevoked
-            {
-                let _ = self
-                    .attempted_fenced_root_fallbacks
-                    .insert(cid.clone(), tomb.generation);
-            }
-        }
-        Ok(())
+        super::containers::record_fenced_root_fallback_results(
+            storage,
+            &mut self.attempted_fenced_root_fallbacks,
+            hydrated_ids,
+            fenced_ids,
+        )
     }
 }

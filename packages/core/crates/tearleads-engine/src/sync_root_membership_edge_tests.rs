@@ -21,6 +21,19 @@ use crate::sync_root_membership_tests::{
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
+fn open_edge_db(
+    name: &str,
+    seed: u8,
+) -> (
+    TempTestDir,
+    tearleads_sqlite::NativeSqliteConnection,
+    FixedClock,
+) {
+    let dir = TempTestDir::new(name);
+    let db = open_chacha_db(&dir, "edge.db", seed);
+    (dir, db, FixedClock(1_765_000_000_000))
+}
+
 fn nested_ids_item(id: &str, parent_id: &str, level: &str) -> Value {
     let mut item = ids_item(id, level);
     item["parentId"] = json!(parent_id);
@@ -35,9 +48,7 @@ fn nested_full_item(id: &str, parent_id: &str, level: &str) -> Value {
 
 #[test]
 fn warm_fallback_skips_historical_ancestor_tombstone_preserving_direct_child_across_pages() {
-    let dir = TempTestDir::new("root-membership-historical-tomb");
-    let mut db = open_chacha_db(&dir, "hist.db", 0x56);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-historical-tomb", 0x56);
 
     // Bob previously lost `old-parent` (now fenced & absent), then gained a direct
     // root grant on its child `child-c` (with no `restorationId`).
@@ -120,9 +131,7 @@ fn warm_fallback_skips_historical_ancestor_tombstone_preserving_direct_child_acr
 
 #[test]
 fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() {
-    let dir = TempTestDir::new("root-membership-same-page");
-    let mut db = open_chacha_db(&dir, "same.db", 0x57);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-same-page", 0x57);
 
     seed_ctr(&mut db, "parent-p", None, "read", true, None);
     seed_ctr(&mut db, "child-c", Some("parent-p"), "read", false, None);
@@ -168,9 +177,7 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
 
 #[test]
 fn later_root_delta_page_grant_survives_earlier_finished_ids_only_sweep() {
-    let dir = TempTestDir::new("root-membership-delta-merge");
-    let mut db = open_chacha_db(&dir, "delta.db", 0x58);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-delta-merge", 0x58);
 
     seed_ctr(&mut db, "root-f", None, "read", true, None);
     seed_ctr(&mut db, "sub-new", Some("root-f"), "read", false, None);
@@ -220,9 +227,7 @@ fn later_root_delta_page_grant_survives_earlier_finished_ids_only_sweep() {
 
 #[test]
 fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
-    let dir = TempTestDir::new("root-membership-pending-move");
-    let mut db = open_chacha_db(&dir, "move.db", 0x59);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-pending-move", 0x59);
 
     seed_ctr(&mut db, "old-parent", None, "write", true, None);
     seed_ctr(&mut db, "new-parent", None, "write", true, None);
@@ -299,9 +304,7 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
 
 #[test]
 fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
-    let dir = TempTestDir::new("root-membership-fenced-cache");
-    let mut db = open_chacha_db(&dir, "fenced.db", 0x5a);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-fenced-cache", 0x5a);
 
     seed_ctr(&mut db, "held-root", None, "read", true, None);
     let _ =
@@ -362,9 +365,7 @@ fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
 
 #[test]
 fn paused_org_root_access_change_is_deferred_until_resume() {
-    let dir = TempTestDir::new("root-membership-paused-defer");
-    let mut db = open_chacha_db(&dir, "paused.db", 0x5b);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, clock) = open_edge_db("root-membership-paused-defer", 0x5b);
     seed_org_root_and_roster(&mut db);
 
     let full_upgrade = json!({
@@ -441,4 +442,29 @@ fn sweep_state_machine_rejects_complete_from_fallback_needed_or_failed() {
         ),
         RootMembershipSweepPhase::Completed
     );
+}
+
+#[test]
+fn native_sweep_protocol_error_returns_err_without_reconciling() {
+    let (_dir, mut db, clock) = open_edge_db("root-membership-proto-err", 0x5c);
+
+    seed_ctr(&mut db, "root-f", None, "write", true, None);
+    seed_ctr(&mut db, "sub-g", Some("root-f"), "write", false, None);
+    save_root_wm(&mut db, "root-f", T0);
+
+    // Return a self-parenting item on `ROOT_MEMBERSHIP_LANE_ID` so the batch decode
+    // succeeds, `"root"` succeeds, and the auxiliary sweep fails with `SyncError::Protocol`.
+    let bad_sweep = paired_resp(
+        &[nested_ids_item("bad-self", "bad-self", "read")],
+        false,
+        &Value::Null,
+    );
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &bad_sweep)]);
+    let mut client = authed_client(&mut http, &clock);
+    let err =
+        crawl_root_parent_lane_with_membership(&mut db, &mut client, &BTreeSet::new(), "r1", T1)
+            .unwrap_err();
+    assert!(matches!(err, crate::sync::SyncError::Protocol(_)));
+    assert_ctr_lvl(&mut db, "root-f", "write");
+    assert_ctr_lvl(&mut db, "sub-g", "write");
 }

@@ -316,6 +316,25 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<ParentLaneAdmittedEntry> {
         let RootDeltaLaneState::Drained(mut root_lane) = rm.delta_state else {
+            let mut storage = HostStoragePort::new(host);
+            let _ = self.engine.record_fenced_root_fallback_results(
+                &mut storage,
+                &rm.accumulated_outcome.hydrated_container_ids,
+                &rm.accumulated_outcome.fenced_container_ids,
+            );
+            if rm.accumulated_outcome.access_changed {
+                let citations = self.engine.held_citations_mut();
+                citations.bundles.clear();
+                citations.kek_levels.clear();
+            }
+            let empty_parents = BTreeSet::new();
+            let _ = self.flush_committed_parent_lane_outcome(
+                host,
+                &rm.accumulated_outcome,
+                &empty_parents,
+                effects,
+            );
+            self.enqueue_owed_document_lanes(host);
             return None;
         };
         merge_parent_lane_crawl_outcome(&mut root_lane.entry.outcome, rm.accumulated_outcome);

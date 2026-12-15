@@ -14,6 +14,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_root_membership_sweep::{has_slice, ids_row, paired_batch_resp, save_root_wm};
 
 pub(crate) const T0: &str = "2026-04-01T00:00:00.000Z";
 pub(crate) const T1: &str = "2026-04-01T00:01:00.000Z";
@@ -278,4 +279,189 @@ fn wasm_parent_lane_access_change_evicts_citations_enqueues_roster_crawl_and_inv
         );
     }
     assert_roster_doc_crawl_drains(&host, &mut state, completed);
+}
+
+fn root_page2_fail_with_fallback_response() -> Value {
+    use tearleads_engine::sync::containers::ROOT_MEMBERSHIP_FULL_LANE_ID;
+    json!({
+        "results": [
+            { "laneId": "root", "failure": { "status": 409, "error": "root_page2_fail" } },
+            {
+                "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,
+                "page": {
+                    "items": [{
+                        "id": "fb-child-root", "organizationId": "org-1", "parentId": Value::Null,
+                        "systemSlot": Value::Null, "metadataDocumentId": "meta-fb-child-root",
+                        "effectiveAccessLevel": "write", "restorationId": Value::Null,
+                        "hasChildContainers": true, "createdAt": T0, "updatedAt": T1
+                    }],
+                    "tombstones": [],
+                    "hasMore": false,
+                    "nextWatermark": { "id": "fb-child-root", "updatedAt": T1 }
+                }
+            }
+        ]
+    })
+}
+
+fn has_pending_metadata_sync(state: &WasmEngineState, cid: &str, mid: &str) -> bool {
+    state
+        .sync
+        .as_ref()
+        .unwrap()
+        .pending_metadata_syncs
+        .values()
+        .any(|(c, m)| c == cid && m == mid)
+}
+
+fn drain_fallback_followups(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    mut step: Value,
+    child_lane_id: &str,
+    cid: &str,
+    mid: &str,
+) -> (bool, bool) {
+    let mut saw_child_crawl = false;
+    for _ in 0..8 {
+        if saw_child_crawl && has_pending_metadata_sync(state, cid, mid) {
+            break;
+        }
+        if !step["effects"]
+            .as_array()
+            .is_some_and(|es| es.iter().any(|e| e["type"] == "sendHttp"))
+        {
+            step = call_ok(host, state, "syncStep", &json!({}));
+            if !step["effects"]
+                .as_array()
+                .is_some_and(|es| es.iter().any(|e| e["type"] == "sendHttp"))
+            {
+                break;
+            }
+        }
+        let (rid, _, url, body) = first_http(&step);
+        if url.ends_with("/containers/parent-lanes/query") {
+            let lanes = body["lanes"].as_array().unwrap();
+            saw_child_crawl |= lanes.iter().any(|l| l["laneId"] == child_lane_id);
+            step = deliver_json(host, state, rid, 200, &paired_batch_resp(&body, &[]));
+        } else if url.ends_with("/containers/documents/query") {
+            let res: Vec<Value> = body["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| {
+                    json!({
+                        "laneId": l["laneId"],
+                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
+                    })
+                })
+                .collect();
+            step = deliver_json(host, state, rid, 200, &json!({ "results": res }));
+        } else {
+            step = deliver_json(host, state, rid, 200, &json!({ "results": [] }));
+        }
+    }
+    (saw_child_crawl, has_pending_metadata_sync(state, cid, mid))
+}
+
+#[test]
+fn wasm_root_page2_failure_still_flushes_committed_fallback_metadata_and_child_crawl() {
+    use tearleads_engine::sync::containers::{
+        ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID,
+    };
+
+    let (host, mut state) = setup_sync(true);
+    seed_synced_ctr(&host, &mut state, "org-root", None, "read", true, None);
+    save_root_wm(&host, "org-root", T0);
+
+    // Round 1: `"root"` returns page 1 (`hasMore: true`) while `"root:membership"`
+    // discovers missing `"fb-child-root"` and starts `"root:membership-full"`.
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
+    assert!(
+        body1["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["laneId"] == ROOT_MEMBERSHIP_LANE_ID)
+    );
+    let r1_results: Vec<Value> = body1["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lane| {
+            let lid = lane["laneId"].as_str().unwrap();
+            if lid == "root" {
+                json!({
+                    "laneId": "root",
+                    "page": {
+                        "items": [], "tombstones": [], "hasMore": true,
+                        "nextWatermark": { "id": "org-root", "updatedAt": T1 }
+                    }
+                })
+            } else if lid == ROOT_MEMBERSHIP_LANE_ID {
+                json!({
+                    "laneId": ROOT_MEMBERSHIP_LANE_ID,
+                    "idsPage": {
+                        "items": [
+                            ids_row("org-root", None, "read"),
+                            ids_row("fb-child-root", None, "write")
+                        ],
+                        "hasMore": false, "nextWatermark": Value::Null
+                    }
+                })
+            } else {
+                json!({
+                    "laneId": lid,
+                    "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
+                })
+            }
+        })
+        .collect();
+    let step2 = deliver_json(
+        &host,
+        &mut state,
+        req1,
+        200,
+        &json!({ "results": r1_results }),
+    );
+    let (req2, _, _, body2) = first_http(&step2);
+    let lanes2 = body2["lanes"].as_array().unwrap();
+    assert!(lanes2.iter().any(|l| l["laneId"] == "root"));
+    assert!(
+        lanes2
+            .iter()
+            .any(|l| l["laneId"] == ROOT_MEMBERSHIP_FULL_LANE_ID)
+    );
+
+    // Round 2: `"root"` page 2 fails while `"root:membership-full"` commits `"fb-child-root"`.
+    let after_r2 = deliver_json(
+        &host,
+        &mut state,
+        req2,
+        200,
+        &root_page2_fail_with_fallback_response(),
+    );
+    assert!(has_slice(&after_r2, "containers") && has_slice(&after_r2, "explorer"));
+    assert!(
+        get_container(&mut HostStoragePort::new(&host), "fb-child-root")
+            .unwrap()
+            .is_some()
+    );
+    let (saw_child_crawl, saw_metadata_sync) = drain_fallback_followups(
+        &host,
+        &mut state,
+        after_r2,
+        "parent:fb-child-root",
+        "fb-child-root",
+        "meta-fb-child-root",
+    );
+    assert!(
+        saw_child_crawl,
+        "committed fallback child crawl must be requested even when root page 2 fails"
+    );
+    assert!(
+        saw_metadata_sync,
+        "committed fallback metadata sync must be requested even when root page 2 fails"
+    );
 }

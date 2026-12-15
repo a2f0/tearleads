@@ -17,7 +17,7 @@ use crate::tests_root_membership::{
     seed_synced_ctr, seed_synced_doc, step_until_parent_lanes_request,
 };
 
-fn save_root_wm(host: &NativeCallbackHost, id: &str, ts: &str) {
+pub(crate) fn save_root_wm(host: &NativeCallbackHost, id: &str, ts: &str) {
     let mut storage = HostStoragePort::new(host);
     let wm = ContainerSyncWatermark {
         watermark_updated_at: ts.to_owned(),
@@ -33,7 +33,7 @@ fn save_root_wm(host: &NativeCallbackHost, id: &str, ts: &str) {
     .unwrap();
 }
 
-fn paired_batch_resp(root_body: &Value, ids_items: &[Value]) -> Value {
+pub(crate) fn paired_batch_resp(root_body: &Value, ids_items: &[Value]) -> Value {
     let results: Vec<Value> = root_body["lanes"]
         .as_array()
         .unwrap()
@@ -56,7 +56,7 @@ fn paired_batch_resp(root_body: &Value, ids_items: &[Value]) -> Value {
     json!({ "results": results })
 }
 
-fn ids_row(id: &str, parent_id: Option<&str>, level: &str) -> Value {
+pub(crate) fn ids_row(id: &str, parent_id: Option<&str>, level: &str) -> Value {
     json!({
         "id": id,
         "organizationId": "org-1",
@@ -66,7 +66,7 @@ fn ids_row(id: &str, parent_id: Option<&str>, level: &str) -> Value {
     })
 }
 
-fn has_slice(step: &Value, key: &str) -> bool {
+pub(crate) fn has_slice(step: &Value, key: &str) -> bool {
     step["effects"].as_array().unwrap().iter().any(|e| {
         e["type"] == "invalidateSlices"
             && e["sliceKeys"]
@@ -468,20 +468,11 @@ fn wasm_sweep_protocol_error_fails_root_lane_instead_of_completing() {
 
     let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
-    // Omit `ROOT_MEMBERSHIP_LANE_ID` from response -> protocol error on sweep lane.
-    let results: Vec<Value> = body1["lanes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|l| !l["idsOnly"].as_bool().unwrap_or(false))
-        .map(|l| {
-            json!({
-                "laneId": l["laneId"],
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null }
-            })
-        })
-        .collect();
-    let _ = deliver_json(&host, &mut state, req1, 200, &json!({ "results": results }));
+    // Return a self-parenting item on `ROOT_MEMBERSHIP_LANE_ID` so the batch HTTP
+    // decode succeeds, `"root"` drains cleanly, and the auxiliary sweep lane fails
+    // inside `step_root_membership_lane_page`.
+    let resp = paired_batch_resp(&body1, &[ids_row("bad-self", Some("bad-self"), "read")]);
+    let _ = deliver_json(&host, &mut state, req1, 200, &resp);
     let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
     assert_eq!(
         status["primaryAttention"].as_str(),

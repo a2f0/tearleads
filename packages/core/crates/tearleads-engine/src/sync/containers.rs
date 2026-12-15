@@ -44,7 +44,7 @@ pub use super::containers_root_crawl::{
     MembershipLanePageAction, RootMembershipStepCtx, apply_reconcile_outcome_to_crawl,
     crawl_root_parent_lane_with_membership,
     crawl_root_parent_lane_with_membership_with_fenced_cache, merge_parent_lane_crawl_outcome,
-    step_root_membership_lane_page,
+    record_fenced_root_fallback_results, step_root_membership_lane_page,
 };
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
