@@ -45,6 +45,7 @@ mod commands_remote_containers_rotate;
 mod commands_remote_dispatch;
 mod commands_remote_org;
 mod commands_remote_org_admission;
+#[cfg(feature = "billing")]
 mod commands_remote_org_billing;
 mod commands_remote_org_groups;
 mod commands_remote_org_groups_parse;
@@ -74,8 +75,10 @@ mod commands_thumbnails;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+#[cfg(feature = "billing")]
+mod proto_billing;
 mod proto_blobs;
-/// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.v1.*`).
+/// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
 mod proto_system;
 mod remote_secrets;

@@ -319,7 +319,7 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     // 2FA recovery codes, Stripe checkout clientSecret, and container create all
     // reject missing claimToken BEFORE emitting any HTTP effect!
     let (sig_pub, sig_sec) = ml_dsa87_keygen(&[0x55_u8; 32]).unwrap();
-    for (method, params) in [
+    let cases = [
         (
             "remoteAuthWorkflow",
             json!({
@@ -328,6 +328,7 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
                 "method": "totp",
             }),
         ),
+        #[cfg(feature = "billing")]
         (
             "remoteOrgWorkflow",
             json!({
@@ -352,7 +353,8 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
                 "callerKeys": {},
             }),
         ),
-    ] {
+    ];
+    for (method, params) in cases {
         let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
         let resp: Value =
             serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))

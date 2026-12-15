@@ -141,7 +141,9 @@ fn native_runtime_validates_host_capabilities_and_rejects_web_targets() {
         file_viewer: false,
         password_keychain: false,
         scanner: false,
+        #[cfg(feature = "billing")]
         purchases: false,
+        #[cfg(feature = "billing")]
         direct_checkout: true,
         printing_enabled: true,
         native_cache_clear: false,

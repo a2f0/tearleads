@@ -12,12 +12,16 @@ repository.workspace = true
 name = "tearleads-bench"
 path = "src/main.rs"
 
+[features]
+default = ["billing"]
+billing = ["tearleads-client/billing", "tearleads-ffi/billing", "tearleads-proto/billing"]
+
 [dependencies]
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-ffi = { path = "../tearleads-ffi" }
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 

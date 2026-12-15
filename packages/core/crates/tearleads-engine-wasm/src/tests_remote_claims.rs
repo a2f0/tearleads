@@ -85,43 +85,46 @@ fn deliver_json(
 fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     let (host, mut state) = setup_authed_sync();
 
-    let checkout_claim = "stripe-claim-token-0123456789abcdef";
-    let co_start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "billing",
-            "action": "createStripeCheckout",
-            "organizationId": "org-b1",
-            "priceId": "price_pro",
-            "claimToken": checkout_claim,
-        }),
-    );
-    let co_id = first_send_http_id(&co_start);
-    let co_done = deliver_json(
-        &host,
-        &mut state,
-        co_id,
-        200,
-        &json!({ "subscriptionId": "sub_123", "clientSecret": "pi_secret_xyz" }),
-    );
-    let co_wf = &co_done["result"]["lastWorkflowResult"];
-    assert_eq!(co_wf["ok"], true);
-    assert_eq!(co_wf["sensitiveResultAvailable"], true);
-    assert_eq!(co_wf["data"]["subscriptionId"], "sub_123");
-    assert!(co_wf["data"].get("clientSecret").is_none());
-    let co_claimed = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": co_id, "claimToken": checkout_claim }),
-    );
-    assert_eq!(co_claimed["result"]["found"], true);
-    assert_eq!(
-        co_claimed["result"]["data"]["clientSecret"],
-        "pi_secret_xyz"
-    );
+    #[cfg(feature = "billing")]
+    {
+        let checkout_claim = "stripe-claim-token-0123456789abcdef";
+        let co_start = call_ok(
+            &host,
+            &mut state,
+            "remoteOrgWorkflow",
+            &json!({
+                "operation": "billing",
+                "action": "createStripeCheckout",
+                "organizationId": "org-b1",
+                "priceId": "price_pro",
+                "claimToken": checkout_claim,
+            }),
+        );
+        let co_id = first_send_http_id(&co_start);
+        let co_done = deliver_json(
+            &host,
+            &mut state,
+            co_id,
+            200,
+            &json!({ "subscriptionId": "sub_123", "clientSecret": "pi_secret_xyz" }),
+        );
+        let co_wf = &co_done["result"]["lastWorkflowResult"];
+        assert_eq!(co_wf["ok"], true);
+        assert_eq!(co_wf["sensitiveResultAvailable"], true);
+        assert_eq!(co_wf["data"]["subscriptionId"], "sub_123");
+        assert!(co_wf["data"].get("clientSecret").is_none());
+        let co_claimed = call_ok(
+            &host,
+            &mut state,
+            "takeRemoteWorkflowResult",
+            &json!({ "workflowId": co_id, "claimToken": checkout_claim }),
+        );
+        assert_eq!(co_claimed["result"]["found"], true);
+        assert_eq!(
+            co_claimed["result"]["data"]["clientSecret"],
+            "pi_secret_xyz"
+        );
+    }
 
     let mut stash = SensitiveWorkflowStash::default();
     let kek_digest = sha256_bytes(b"kek-claim-token-0123456789abcdef");
@@ -167,6 +170,60 @@ fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     assert_eq!(wf["requestId"], wf_id);
     assert_eq!(wf["errorCode"], "logout_cancelled_outcome_unknown");
     assert_eq!(wf["serverMayHaveCommitted"], true);
+}
+
+fn stash_sensitive_result_for_alice(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    claim_token: &str,
+) -> u64 {
+    #[cfg(feature = "billing")]
+    {
+        let start = call_ok(
+            host,
+            state,
+            "remoteOrgWorkflow",
+            &json!({
+                "operation": "billing",
+                "action": "createStripeCheckout",
+                "organizationId": "org-b1",
+                "priceId": "price_pro",
+                "claimToken": claim_token,
+            }),
+        );
+        let id = first_send_http_id(&start);
+        let _ = deliver_json(
+            host,
+            state,
+            id,
+            200,
+            &json!({ "subscriptionId": "sub_a", "clientSecret": "pi_alice_secret" }),
+        );
+        id
+    }
+    #[cfg(not(feature = "billing"))]
+    {
+        let start = call_ok(
+            host,
+            state,
+            "remoteAuthWorkflow",
+            &json!({
+                "operation": "twoFactorRegenerateRecoveryCodes",
+                "code": "123456",
+                "method": "totp",
+                "claimToken": claim_token,
+            }),
+        );
+        let id = first_send_http_id(&start);
+        let _ = deliver_json(
+            host,
+            state,
+            id,
+            200,
+            &json!({ "recoveryCodes": ["ALICE-SECRET-CODE-1"] }),
+        );
+        id
+    }
 }
 
 #[test]
@@ -222,28 +279,9 @@ fn session_actor_transition_aborts_inflight_workflow_and_reinit_wipes_stashed_se
         true
     );
 
-    // 2. Alice stashes a Stripe clientSecret; cross-actor syncSetSession(bob) is rejected.
+    // 2. Alice stashes a sensitive workflow result; cross-actor syncSetSession(bob) is rejected.
     let claim_a = "alice-claim-token-0123456789abcdef";
-    let start_a = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "billing",
-            "action": "createStripeCheckout",
-            "organizationId": "org-b1",
-            "priceId": "price_pro",
-            "claimToken": claim_a,
-        }),
-    );
-    let wf_a = first_send_http_id(&start_a);
-    let _ = deliver_json(
-        &host,
-        &mut state,
-        wf_a,
-        200,
-        &json!({ "subscriptionId": "sub_a", "clientSecret": "pi_alice_secret" }),
-    );
+    let wf_a = stash_sensitive_result_for_alice(&host, &mut state, claim_a);
     let req = serde_json::to_vec(&json!({
         "method": "syncSetSession",
         "params": {

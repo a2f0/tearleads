@@ -162,3 +162,19 @@ test("Android packages only the libraries the app loads, aligned to 16 KB pages"
     ]);
   }
 });
+
+test("TEARLEADS_CORE_OSS=1 forwards --no-default-features to iOS and Android builds", () => {
+  const ios = build("ios", { TEARLEADS_CORE_OSS: "1" });
+  expect(ios.exitCode, ios.stderr).toBe(0);
+  const iosCargo = ios.calls.filter((call) => call.startsWith("cargo "));
+  expect(iosCargo).toHaveLength(2);
+  for (const call of iosCargo) {
+    expect(call).toContain(" -p tearleads-native --no-default-features ");
+  }
+
+  const android = build("android", { TEARLEADS_CORE_OSS: "1" });
+  expect(android.exitCode, android.stderr).toBe(0);
+  expect(android.calls[0]).toStartWith(
+    "cargo ndk -t arm64-v8a -t x86_64 build --locked --profile release-native -p tearleads-native --no-default-features ",
+  );
+});

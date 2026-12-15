@@ -15,6 +15,14 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["billing"]
+billing = [
+    "tearleads-client/billing",
+    "tearleads-engine/billing",
+    "tearleads-host/billing",
+]
+
 [dependencies]
 aes.workspace = true
 argon2.workspace = true
@@ -28,10 +36,10 @@ serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 subtle.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-engine = { path = "../tearleads-engine" }
-tearleads-host = { path = "../tearleads-host" }
+tearleads-engine = { path = "../tearleads-engine", default-features = false }
+tearleads-host = { path = "../tearleads-host", default-features = false }
 thiserror.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true

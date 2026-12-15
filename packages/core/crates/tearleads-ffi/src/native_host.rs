@@ -37,48 +37,42 @@ impl ClockPort for SystemClock {
     }
 }
 
+const fn base_native_capabilities(
+    target_platform: TargetPlatform,
+    interactive_ui: bool,
+) -> HostCapabilities {
+    HostCapabilities {
+        target_platform,
+        storage_backend: Some(StorageBackend::NativeSqlite),
+        bulk_crypto_backend: Some(BulkCryptoBackend::NativeRust),
+        key_material_storage: Some(KeyMaterialStorage::NativeKeychain),
+        reuse_database_worker: false,
+        persistent_storage: true,
+        file_saver: true,
+        file_viewer: interactive_ui,
+        password_keychain: interactive_ui,
+        scanner: false,
+        #[cfg(feature = "billing")]
+        purchases: false,
+        #[cfg(feature = "billing")]
+        direct_checkout: false,
+        printing_enabled: interactive_ui,
+        native_cache_clear: interactive_ui,
+    }
+}
+
 /// Canonical [`HostCapabilities`] preset for a native mobile or desktop host
 /// running directly on `SQLite3MultipleCiphers`, native Rust AES-256-GCM, and
 /// OS keychain wrapping storage.
 #[must_use]
 pub const fn native_host_capabilities() -> HostCapabilities {
-    HostCapabilities {
-        target_platform: TargetPlatform::Native,
-        storage_backend: Some(StorageBackend::NativeSqlite),
-        bulk_crypto_backend: Some(BulkCryptoBackend::NativeRust),
-        key_material_storage: Some(KeyMaterialStorage::NativeKeychain),
-        reuse_database_worker: false,
-        persistent_storage: true,
-        file_saver: true,
-        file_viewer: true,
-        password_keychain: true,
-        scanner: false,
-        purchases: false,
-        direct_checkout: false,
-        printing_enabled: true,
-        native_cache_clear: true,
-    }
+    base_native_capabilities(TargetPlatform::Native, true)
 }
 
 /// Canonical [`HostCapabilities`] preset for a headless native CLI host.
 #[must_use]
 pub const fn cli_host_capabilities() -> HostCapabilities {
-    HostCapabilities {
-        target_platform: TargetPlatform::Cli,
-        storage_backend: Some(StorageBackend::NativeSqlite),
-        bulk_crypto_backend: Some(BulkCryptoBackend::NativeRust),
-        key_material_storage: Some(KeyMaterialStorage::NativeKeychain),
-        reuse_database_worker: false,
-        persistent_storage: true,
-        file_saver: true,
-        file_viewer: false,
-        password_keychain: false,
-        scanner: false,
-        purchases: false,
-        direct_checkout: false,
-        printing_enabled: false,
-        native_cache_clear: false,
-    }
+    base_native_capabilities(TargetPlatform::Cli, false)
 }
 
 /// Typed result of executing a single [`HostEffect`] on [`NativeHostRuntime`].

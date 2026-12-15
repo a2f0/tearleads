@@ -5,6 +5,7 @@ use tearleads_client::ports::HttpMethod;
 use tearleads_client::repos::org_anchors::is_principal_grant_retired;
 
 use crate::admin::http::AdminHttpClient;
+#[cfg(feature = "billing")]
 use crate::admin::org_billing::{
     NativeSubscriptionStore, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
     OrganizationNativePurchaseEligibility, OrganizationNativePurchaseIneligibilityReason,
@@ -71,6 +72,7 @@ fn sample_roster_user(two_factor: bool) -> Value {
     })
 }
 
+#[cfg(feature = "billing")]
 fn sample_billing_json(status: &str, seat_count: u64, has_seat: bool) -> Value {
     json!({
         "organizationId": ORG_ID,
@@ -231,6 +233,7 @@ fn assert_memberships_and_leave_requests(
     assert!(withdrawn.leave_requested_at.is_none());
 }
 
+#[cfg(feature = "billing")]
 fn scripted_billing_responses() -> Vec<tearleads_client::ports::HttpResponse> {
     let active_json = sample_billing_json("active", 5, true);
     let history_json = json!({
@@ -294,6 +297,7 @@ fn scripted_billing_responses() -> Vec<tearleads_client::ports::HttpResponse> {
     ]
 }
 
+#[cfg(feature = "billing")]
 #[test]
 fn billing_all_eleven_endpoints_validation_and_view_projection() {
     let clock = FixedClock(1_765_000_000_000);
@@ -351,6 +355,7 @@ fn billing_all_eleven_endpoints_validation_and_view_projection() {
     );
 }
 
+#[cfg(feature = "billing")]
 fn assert_stripe_mutations_and_views(
     client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
     billing: &crate::admin::org_billing::OrganizationBilling,
@@ -404,27 +409,30 @@ fn assert_stripe_mutations_and_views(
 
 #[test]
 fn billing_parse_iso_ms_and_revoke_pin_validation() {
-    use crate::admin::org_billing::parse_iso_ms_for_test as parse_iso_ms;
+    #[cfg(feature = "billing")]
+    {
+        use crate::admin::org_billing::parse_iso_ms_for_test as parse_iso_ms;
 
-    assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
-    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.5Z"), Some(500));
-    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.05Z"), Some(50));
-    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.123456Z"), Some(123));
-    assert_eq!(parse_iso_ms("1970-01-01T02:30:00+02:30"), Some(0));
-    assert_eq!(parse_iso_ms("1969-12-31T19:00:00-05:00"), Some(0));
-    assert!(parse_iso_ms("2024-02-29T00:00:00Z").is_some());
-    assert!(parse_iso_ms("2000-02-29T00:00:00Z").is_some());
-    // Impossible calendar dates must be rejected.
-    assert!(parse_iso_ms("2026-02-29T00:00:00Z").is_none());
-    assert!(parse_iso_ms("2026-02-31T00:00:00Z").is_none());
-    assert!(parse_iso_ms("1900-02-29T00:00:00Z").is_none());
-    assert!(parse_iso_ms("2026-04-31T00:00:00Z").is_none());
-    assert!(parse_iso_ms("2026-04-00T00:00:00Z").is_none());
-    assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
-    assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
-    assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
-    assert!(parse_iso_ms("+026-01-01T00:00:00Z").is_none());
-    assert!(parse_iso_ms("-026-01-01T00:00:00Z").is_none());
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.5Z"), Some(500));
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.05Z"), Some(50));
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.123456Z"), Some(123));
+        assert_eq!(parse_iso_ms("1970-01-01T02:30:00+02:30"), Some(0));
+        assert_eq!(parse_iso_ms("1969-12-31T19:00:00-05:00"), Some(0));
+        assert!(parse_iso_ms("2024-02-29T00:00:00Z").is_some());
+        assert!(parse_iso_ms("2000-02-29T00:00:00Z").is_some());
+        // Impossible calendar dates must be rejected.
+        assert!(parse_iso_ms("2026-02-29T00:00:00Z").is_none());
+        assert!(parse_iso_ms("2026-02-31T00:00:00Z").is_none());
+        assert!(parse_iso_ms("1900-02-29T00:00:00Z").is_none());
+        assert!(parse_iso_ms("2026-04-31T00:00:00Z").is_none());
+        assert!(parse_iso_ms("2026-04-00T00:00:00Z").is_none());
+        assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
+        assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
+        assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
+        assert!(parse_iso_ms("+026-01-01T00:00:00Z").is_none());
+        assert!(parse_iso_ms("-026-01-01T00:00:00Z").is_none());
+    }
 
     // Malformed retirement pin fails locally before issuing any HTTP request.
     let dir = TempTestDir::new("admin-rev-pin");

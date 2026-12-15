@@ -5,6 +5,10 @@ set -euo pipefail
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TARGET="${1:-}"
 OUT_DIR_ARG="${2:-}"
+CARGO_FEATURE_ARGS=()
+if [ -n "${TEARLEADS_CORE_OSS:-}" ]; then
+  CARGO_FEATURE_ARGS=(--no-default-features)
+fi
 
 usage() {
   echo "Usage: $0 <ios|android> [output-dir]" >&2
@@ -35,8 +39,8 @@ build_ios() {
   # which the App's linker reports as newer than the app supports.
   export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.0}"
 
-  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
-  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib
+  cargo rustc --locked --profile release-native -p tearleads-native "${CARGO_FEATURE_ARGS[@]+"${CARGO_FEATURE_ARGS[@]}"}" --target aarch64-apple-ios --crate-type staticlib
+  cargo rustc --locked --profile release-native -p tearleads-native "${CARGO_FEATURE_ARGS[@]+"${CARGO_FEATURE_ARGS[@]}"}" --target aarch64-apple-ios-sim --crate-type staticlib
 
   rm -rf "$out_dir/TearleadsNative.xcframework"
   mkdir -p "$out_dir"
@@ -82,7 +86,7 @@ build_android() {
   cd "$PKG_ROOT"
   local jni_libs="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile/android/jniLibs}"
   local target_dir="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
-  cargo ndk -t arm64-v8a -t x86_64 build --locked --profile release-native -p tearleads-native
+  cargo ndk -t arm64-v8a -t x86_64 build --locked --profile release-native -p tearleads-native "${CARGO_FEATURE_ARGS[@]+"${CARGO_FEATURE_ARGS[@]}"}"
 
   local abi triple clang_bin
   for pair in "arm64-v8a:aarch64-linux-android" "x86_64:x86_64-linux-android"; do

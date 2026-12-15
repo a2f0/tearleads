@@ -9,8 +9,8 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-tearleads-client = { path = "../tearleads-client" }
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true
 
 [lints]

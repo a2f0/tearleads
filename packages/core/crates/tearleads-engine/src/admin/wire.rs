@@ -192,6 +192,7 @@ pub(crate) fn req_i64(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<
     Ok(n)
 }
 
+#[cfg(feature = "billing")]
 #[inline(never)]
 pub(crate) fn opt_i64(
     obj: &Map<String, Value>,

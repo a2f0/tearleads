@@ -63,6 +63,7 @@ pub struct OrganizationCreationOutcome<'a> {
     /// Whether the request carries `replacesOrganizationId`.
     pub replaces_organization: bool,
     /// Whether the request carries `nativeSubscriptionRestore`.
+    #[cfg(feature = "billing")]
     pub native_subscription_restore: bool,
 }
 
@@ -85,11 +86,15 @@ pub fn transition_organization_creation(
     {
         return (OrganizationCreationStatus::StaleUserKeyEpoch, true);
     }
+    #[cfg(feature = "billing")]
+    let is_native_restore = outcome.native_subscription_restore;
+    #[cfg(not(feature = "billing"))]
+    let is_native_restore = false;
     if outcome.result_is_http
         && outcome.http_status == 410
         && outcome.error_code == ORGANIZATION_CREATION_PURGED_ERROR_CODE
         && !outcome.replaces_organization
-        && !outcome.native_subscription_restore
+        && !is_native_restore
     {
         return (OrganizationCreationStatus::Refused, true);
     }

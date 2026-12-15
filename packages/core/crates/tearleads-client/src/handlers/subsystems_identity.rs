@@ -60,6 +60,12 @@ pub(crate) fn handle_held_head(
 pub(crate) fn handle_organization_creation(
     req: &TransitionOrganizationCreationRequest,
 ) -> Result<TransitionOrganizationCreationResponse, ClientError> {
+    #[cfg(not(feature = "billing"))]
+    if req.native_subscription_restore {
+        return Err(invalid(
+            "native_subscription_restore is unavailable in this build",
+        ));
+    }
     let current = match ProtoOrgStatus::try_from(req.status) {
         Ok(ProtoOrgStatus::Pending) => OrganizationCreationStatus::Pending,
         Ok(ProtoOrgStatus::Refused) => OrganizationCreationStatus::Refused,
@@ -77,6 +83,7 @@ pub(crate) fn handle_organization_creation(
             http_status: req.http_status,
             error_code: &req.error_code,
             replaces_organization: req.replaces_organization,
+            #[cfg(feature = "billing")]
             native_subscription_restore: req.native_subscription_restore,
         },
     );

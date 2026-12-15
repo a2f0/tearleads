@@ -180,11 +180,21 @@ pub(crate) fn check_registered_rpc_method_payload(input: &(usize, Vec<u8>)) {
         assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(encoded))
     };
     if let Some(rpc_response::Result::Error(ref err)) = resp.result {
-        assert_ne!(
-            err.code,
-            i32::from(ErrorCode::Unimplemented),
-            "registered Protobuf method {method} must be routed by its RPC dispatcher"
-        );
+        let is_disabled_billing =
+            !cfg!(feature = "billing") && method.starts_with("tearleads.engine.billing.");
+        if is_disabled_billing {
+            assert_eq!(
+                err.code,
+                i32::from(ErrorCode::Unimplemented),
+                "disabled commercial billing method {method} must fail closed as UNIMPLEMENTED"
+            );
+        } else {
+            assert_ne!(
+                err.code,
+                i32::from(ErrorCode::Unimplemented),
+                "registered Protobuf method {method} must be routed by its RPC dispatcher"
+            );
+        }
     }
 }
 

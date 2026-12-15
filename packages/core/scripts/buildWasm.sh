@@ -4,6 +4,9 @@ set -euo pipefail
 
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$PKG_ROOT"
+# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
+. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
+reject_oss_prebuilt_conflict
 
 OUT_DIR="$PKG_ROOT/pkg"
 
@@ -30,21 +33,7 @@ fi
 # Remap local Cargo/workspace paths via CARGO_ENCODED_RUSTFLAGS (`\x1f`-delimited)
 # so paths containing spaces remain intact and the shipped `.data` section never
 # leaks developer home directory prefixes.
-CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
-US=$'\x1f'
-if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
-  ENCODED_FLAGS="${CARGO_ENCODED_RUSTFLAGS}${US}"
-elif [ -n "${RUSTFLAGS:-}" ]; then
-  ENCODED_FLAGS=""
-  read -r -a EXISTING_RUSTFLAGS <<< "$RUSTFLAGS"
-  for flag in "${EXISTING_RUSTFLAGS[@]}"; do
-    ENCODED_FLAGS="${ENCODED_FLAGS}${flag}${US}"
-  done
-else
-  ENCODED_FLAGS=""
-fi
-ENCODED_FLAGS="${ENCODED_FLAGS}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${US}--remap-path-prefix=${PKG_ROOT}=."
-CARGO_ENCODED_RUSTFLAGS="$ENCODED_FLAGS" cargo build --locked --release --target wasm32-unknown-unknown -p tearleads-wasm
+wasm_cargo_build --target wasm32-unknown-unknown -p tearleads-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_WASM="$TARGET_DIR/wasm32-unknown-unknown/release/tearleads_wasm.wasm"

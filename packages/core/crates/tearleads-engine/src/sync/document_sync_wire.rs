@@ -395,6 +395,7 @@ pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, S
         .to_owned();
     match status {
         400 => Ok(DocumentPullItemFailure::BadRequest { code, error }),
+        #[cfg(feature = "billing")]
         402 => Ok(DocumentPullItemFailure::PaymentRequired {
             organization_id: body
                 .and_then(|b| b.get("organizationId"))
@@ -402,6 +403,8 @@ pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, S
                 .map(str::to_owned),
             error,
         }),
+        #[cfg(not(feature = "billing"))]
+        402 => Ok(DocumentPullItemFailure::Forbidden { code, error }),
         403 => Ok(DocumentPullItemFailure::Forbidden { code, error }),
         404 => Ok(DocumentPullItemFailure::NotFound { code, error }),
         409 => Ok(DocumentPullItemFailure::Conflict(

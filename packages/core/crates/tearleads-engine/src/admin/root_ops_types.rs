@@ -11,6 +11,7 @@ pub struct RootOpsHealthSection<T> {
 }
 
 /// One Stripe seat-sync issue row in ops-health.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootSeatSyncIssue {
     /// Organization UUID.
@@ -34,6 +35,7 @@ pub struct RootSeatSyncIssue {
 }
 
 /// One overdue trial-expiry issue row in ops-health.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootTrialExpiryIssue {
     /// Organization UUID.
@@ -64,6 +66,7 @@ pub struct RootPurgeIssue {
 }
 
 /// One upcoming trial ending row in ops-health.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootTrialEnding {
     /// Organization UUID.
@@ -111,12 +114,15 @@ pub struct RootOpsHealthReport {
     /// Report generation timestamp.
     pub generated_at: String,
     /// Stripe seat-sync issues.
+    #[cfg(feature = "billing")]
     pub seat_sync: RootOpsHealthSection<RootSeatSyncIssue>,
     /// Overdue trial-expiry issues.
+    #[cfg(feature = "billing")]
     pub trial_expiry: RootOpsHealthSection<RootTrialExpiryIssue>,
     /// Overdue or stalled purge issues.
     pub purges: RootOpsHealthSection<RootPurgeIssue>,
     /// Upcoming trials ending within the window.
+    #[cfg(feature = "billing")]
     pub trials_ending: RootOpsHealthSection<RootTrialEnding>,
     /// Upcoming purges due within the window.
     pub purges_due: RootOpsHealthSection<RootPurgeDue>,

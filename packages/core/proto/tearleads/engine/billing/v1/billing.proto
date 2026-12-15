@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package tearleads.engine.billing.v1;
+
+// Optional commercial billing service for hosted builds, gated behind the
+// Cargo `billing` feature so open-source builds compile and ship with zero
+// billing, Stripe, or RevenueCat code or symbols.
+service EngineBillingService {
+  // Projects an organization billing snapshot into its presentation/gating
+  // view at `now_ms` UTC Unix milliseconds.
+  rpc ResolveBillingView(ResolveBillingViewRequest) returns (ResolveBillingViewResponse);
+}
+
+enum OrganizationBillingStatus {
+  ORGANIZATION_BILLING_STATUS_UNSPECIFIED = 0;
+  ORGANIZATION_BILLING_STATUS_LOCAL = 1;
+  ORGANIZATION_BILLING_STATUS_TRIALING = 2;
+  ORGANIZATION_BILLING_STATUS_ACTIVE = 3;
+  ORGANIZATION_BILLING_STATUS_DISABLED = 4;
+  ORGANIZATION_BILLING_STATUS_DELETING = 5;
+  ORGANIZATION_BILLING_STATUS_PURGED = 6;
+}
+
+enum OrganizationBillingSubscriptionSource {
+  ORGANIZATION_BILLING_SUBSCRIPTION_SOURCE_UNSPECIFIED = 0;
+  ORGANIZATION_BILLING_SUBSCRIPTION_SOURCE_NATIVE = 1;
+  ORGANIZATION_BILLING_SUBSCRIPTION_SOURCE_STRIPE = 2;
+}
+
+enum OrganizationBillingPhaseKind {
+  ORGANIZATION_BILLING_PHASE_KIND_UNSPECIFIED = 0;
+  ORGANIZATION_BILLING_PHASE_KIND_LOCAL = 1;
+  ORGANIZATION_BILLING_PHASE_KIND_ACTIVE = 2;
+  ORGANIZATION_BILLING_PHASE_KIND_TRIALING = 3;
+  ORGANIZATION_BILLING_PHASE_KIND_INACTIVE = 4;
+}
+
+message OrganizationBillingSnapshot {
+  string organization_id = 1;
+  uint64 active_member_count = 2;
+  uint64 assigned_seat_count = 3;
+  repeated string assigned_user_ids = 4;
+  bool current_user_has_sync_seat = 5;
+  OrganizationBillingStatus status = 6;
+  optional string trial_ends_at = 7;
+  optional string provider = 8;
+  bool can_cancel_directly = 9;
+  OrganizationBillingSubscriptionSource subscription_source = 10;
+  optional string current_period_starts_at = 11;
+  optional string current_period_ends_at = 12;
+  uint64 seat_count = 13;
+  optional uint64 pending_seat_count = 14;
+  optional string disabled_at = 15;
+  optional string purge_after = 16;
+}
+
+message ResolveBillingViewRequest {
+  OrganizationBillingSnapshot billing = 1;
+  // Optional UTC Unix epoch timestamp in milliseconds; defaults to the host
+  // clock when omitted.
+  optional int64 now_ms = 2;
+}
+
+message ResolveBillingViewResponse {
+  OrganizationBillingStatus status = 1;
+  OrganizationBillingPhaseKind phase = 2;
+  bool is_local = 3;
+  bool is_trialing = 4;
+  bool is_active = 5;
+  bool can_sync = 6;
+  bool sync_seat_unavailable = 7;
+  bool needs_attention = 8;
+  optional uint64 trial_days_remaining = 9;
+  optional int64 trial_ends_at_ms = 10;
+  optional int64 current_period_starts_at_ms = 11;
+  optional int64 current_period_ends_at_ms = 12;
+  uint64 seat_count = 13;
+  uint64 assigned_seat_count = 14;
+  bool current_user_has_sync_seat = 15;
+  optional uint64 pending_seat_count = 16;
+  bool can_cancel_directly = 17;
+  OrganizationBillingSubscriptionSource subscription_source = 18;
+}

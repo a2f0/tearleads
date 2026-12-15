@@ -29,6 +29,7 @@ pub enum SyncError {
         body: Option<Value>,
     },
     /// HTTP `402` billing/payment-required pause for an organization.
+    #[cfg(feature = "billing")]
     #[error("organization payment required: {message}")]
     PaymentRequired {
         /// Organization identifier named by the billing error, if present.
@@ -240,6 +241,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
     let retry_after_ms = parse_retry_after_ms(&resp.headers);
 
+    #[cfg(feature = "billing")]
     if resp.status == 402 {
         let organization_id = parsed_body
             .as_ref()
