@@ -74,13 +74,15 @@ test(
     const tearleadsRef: { current: Tearleads | null } = { current: null };
     const engineClientRef: { current: EngineClient | null } = { current: null };
     const hostConfig = createTestHostConfig();
-    let enableBootstrap: (() => void) | null = null;
+    const enableBootstrapRef: { current: (() => void) | null } = {
+      current: null,
+    };
     function DeferredBootstrapPane() {
       const [enabled, setEnabled] = useState(false);
       useLayoutEffect(() => {
-        enableBootstrap = () => setEnabled(true);
+        enableBootstrapRef.current = () => setEnabled(true);
         return () => {
-          enableBootstrap = null;
+          enableBootstrapRef.current = null;
         };
       }, []);
       return (
@@ -150,7 +152,7 @@ test(
         within(contactsWindow).getByText(CONTACTS_LABELS.loadingDescription),
       ).toBeTruthy();
       allowLogin.resolve();
-      const triggerBootstrap = enableBootstrap;
+      const triggerBootstrap = enableBootstrapRef.current;
       invariant(triggerBootstrap, "Deferred bootstrap toggle was not mounted");
       act(() => {
         triggerBootstrap();
