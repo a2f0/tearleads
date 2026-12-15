@@ -4,6 +4,9 @@ set -euo pipefail
 
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$PKG_ROOT"
+# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
+. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
+reject_oss_prebuilt_conflict
 
 OUT_DIR="$PKG_ROOT/pkg/engine"
 WASM_FILE="$OUT_DIR/tearleads_engine_wasm.wasm"
@@ -20,8 +23,6 @@ fi
 # Compile tearleads-engine-wasm to wasm32-wasip1 so loro-internal builds with
 # pure C-ABI imports (tearleads_host + minimal wasi_snapshot_preview1) and zero
 # wasm-bindgen / js-sys glue.
-# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
-. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
 wasm_cargo_build --target wasm32-wasip1 -p tearleads-engine-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"

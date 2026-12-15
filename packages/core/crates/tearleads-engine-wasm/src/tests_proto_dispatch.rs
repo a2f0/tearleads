@@ -281,15 +281,6 @@ fn proto_billing_service_resolves_view() -> Result<(), Box<dyn std::error::Error
     let mut h = ProtoHarness::open()?;
     let method = "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView";
 
-    h.expect_err(
-        method,
-        &ResolveBillingViewRequest {
-            billing: None,
-            now_ms: None,
-        },
-        ErrorCode::InvalidArgument,
-    )?;
-
     let trialing: ResolveBillingViewResponse = h.call(
         method,
         &ResolveBillingViewRequest {
@@ -362,6 +353,45 @@ fn proto_billing_service_resolves_view() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
+#[cfg(feature = "billing")]
+#[test]
+fn proto_billing_service_rejects_invalid_inputs() -> Result<(), Box<dyn std::error::Error>> {
+    use tearleads_proto::engine::billing::v1::{
+        OrganizationBillingSnapshot, OrganizationBillingStatus, ResolveBillingViewRequest,
+    };
+
+    let mut h = ProtoHarness::open()?;
+    let method = "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView";
+    h.expect_err(
+        method,
+        &ResolveBillingViewRequest {
+            billing: None,
+            now_ms: None,
+        },
+        ErrorCode::InvalidArgument,
+    )?;
+    for (bad_status, bad_source) in [
+        (OrganizationBillingStatus::Unspecified.into(), 0),
+        (99, 0),
+        (OrganizationBillingStatus::Active.into(), 99),
+    ] {
+        h.expect_err(
+            method,
+            &ResolveBillingViewRequest {
+                billing: Some(OrganizationBillingSnapshot {
+                    organization_id: "org-bad".to_owned(),
+                    status: bad_status,
+                    subscription_source: bad_source,
+                    ..OrganizationBillingSnapshot::default()
+                }),
+                now_ms: None,
+            },
+            ErrorCode::InvalidArgument,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(not(feature = "billing"))]
 #[test]
 fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std::error::Error>> {
@@ -388,6 +418,17 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
             json!({
                 "isRoot": true,
                 "operation": "listRevenuecatEventsReport",
+            }),
+        ),
+        (
+            "remoteOrgWorkflow",
+            json!({
+                "operation": "createOrganization",
+                "userId": "u-1",
+                "organizationId": "org-1",
+                "rootContainerId": "ctr-1",
+                "requestBody": {},
+                "nativeSubscriptionRestore": true,
             }),
         ),
     ] {

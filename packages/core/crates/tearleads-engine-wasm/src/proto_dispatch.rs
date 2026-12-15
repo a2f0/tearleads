@@ -1,4 +1,4 @@
-//! Stateful binary Protobuf RPC dispatcher (`tearleads.engine.v1.*`) over
+//! Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`) over
 //! `tearleads-proto` generated `&mut self` service traits and dispatchers.
 //!
 //! Uses the same `tearleads.core.v1.RpcRequest` / `RpcResponse` wire envelope
@@ -64,7 +64,7 @@ impl EngineProtoError {
 }
 
 /// Mutable per-call execution context implementing generated stateful
-/// `tearleads.engine.v1.*Handler` traits.
+/// `tearleads.engine.*Handler` traits.
 pub(crate) struct EngineDispatchCtx<'a, H: EngineHostCallbacks> {
     pub(crate) host: &'a H,
     pub(crate) state: &'a mut WasmEngineState,
@@ -113,7 +113,7 @@ pub fn dispatch_engine_proto_owned_with_state<H: EngineHostCallbacks>(
 }
 
 /// Dispatches an encoded `tearleads.core.v1.RpcRequest` targeting
-/// `tearleads.engine.v1.*` against `host` and mutable per-instance `state`,
+/// `tearleads.engine.*` against `host` and mutable per-instance `state`,
 /// returning an encoded `tearleads.core.v1.RpcResponse`.
 #[must_use]
 pub fn dispatch_engine_proto_with_state<H: EngineHostCallbacks>(

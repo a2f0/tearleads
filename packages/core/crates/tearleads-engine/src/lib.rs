@@ -31,7 +31,7 @@ pub mod seed;
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
 
-#[cfg(all(test, feature = "billing"))]
+#[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_org_create_tests;

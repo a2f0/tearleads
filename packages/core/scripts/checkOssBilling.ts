@@ -131,6 +131,8 @@ function main(): void {
     "-p",
     "tearleads-native",
     "-p",
+    "tearleads-cli",
+    "-p",
     "tearleads-fuzz",
   ]);
 

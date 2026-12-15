@@ -4,6 +4,9 @@ set -euo pipefail
 
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$PKG_ROOT"
+# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
+. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
+reject_oss_prebuilt_conflict
 
 OUT_DIR="$PKG_ROOT/pkg"
 
@@ -30,8 +33,6 @@ fi
 # Remap local Cargo/workspace paths via CARGO_ENCODED_RUSTFLAGS (`\x1f`-delimited)
 # so paths containing spaces remain intact and the shipped `.data` section never
 # leaks developer home directory prefixes.
-# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
-. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
 wasm_cargo_build --target wasm32-unknown-unknown -p tearleads-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"

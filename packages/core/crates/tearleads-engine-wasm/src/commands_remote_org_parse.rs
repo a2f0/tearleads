@@ -190,6 +190,13 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
             signer_public_key: replacement_signer_public_key,
         });
     }
+    #[cfg(not(feature = "billing"))]
+    if opt_bool(params, "nativeSubscriptionRestore", false)? {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
     Ok(OrgWorkflowSpec::CreateOrganization {
         user_id: req_str(params, "userId")?.to_owned(),
         organization_id: req_str(params, "organizationId")?.to_owned(),

@@ -11,6 +11,10 @@ description = "Pure-Rust seeded deterministic multi-device and adversarial-API s
 [lints]
 workspace = true
 
+[features]
+default = ["billing"]
+billing = ["tearleads-client/billing", "tearleads-engine/billing"]
+
 [dependencies]
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }

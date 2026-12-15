@@ -246,7 +246,7 @@ pub enum DocumentPullItemFailure {
         /// Error message.
         error: String,
     },
-    /// `403` access or org 2FA refusal.
+    /// `403` access or org 2FA refusal (and `402` in builds without the `billing` feature).
     Forbidden {
         /// Optional error code.
         code: Option<String>,

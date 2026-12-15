@@ -28,6 +28,11 @@ case "$uname_s" in
     ;;
 esac
 
+if [ -n "${TEARLEADS_CORE_OSS:-}" ] && [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
+  echo "error: TEARLEADS_CORE_OSS cannot be combined with TEARLEADS_CORE_USE_PREBUILT_WASM" >&2
+  exit 1
+fi
+
 if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
   if [ -f "$NATIVE_DIR/$LIB_NAME" ]; then
     echo "Using prebuilt tearleads-native library in $NATIVE_DIR/$LIB_NAME"

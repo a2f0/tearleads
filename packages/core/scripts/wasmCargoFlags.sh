@@ -1,5 +1,14 @@
 # shellcheck shell=bash
 
+# Fail closed if a caller requests both an OSS (`--no-default-features`) build
+# and prebuilt artifacts, since prebuilt bundles may include hosted billing.
+reject_oss_prebuilt_conflict() {
+  if [ -n "${TEARLEADS_CORE_OSS:-}" ] && [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
+    echo "error: TEARLEADS_CORE_OSS cannot be combined with TEARLEADS_CORE_USE_PREBUILT_WASM" >&2
+    exit 1
+  fi
+}
+
 # Run `cargo build --locked --release "$@"` with `\x1f`-delimited path remapping
 # (`CARGO_ENCODED_RUSTFLAGS`) so shipped WASM `.data` sections never leak
 # developer home paths, and pass `--no-default-features` when
