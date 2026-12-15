@@ -11,15 +11,13 @@ import {
   useRef,
 } from "react";
 import { peerSeedScopeForNamespace } from "../engine/appRuntimeEngineEffects";
-import type {
-  EngineHostContextValue,
-  EngineHostSnapshot,
-} from "../engine/EngineProvider";
+import type { EngineHostSnapshot } from "../engine/engineProviderTeardown";
+import type { EngineHostContextValue } from "../engine/engineProviderTypes";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useOptionalLogActions } from "../logging/LogProvider";
 import { useOptionalTearleads } from "../sdk/TearleadsProvider";
+import type { DatabaseContextValue } from "./databaseContext";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
-import type { DatabaseContextValue } from "./useManagedSQLiteRuntime";
 import { useReleaseEngineOnPageHide } from "./useReleaseRuntimeOnPageHide";
 import { useWarnBeforeUnloadWithPendingDocumentWrites } from "./useWarnBeforeUnloadWithPendingDocumentWrites";
 
@@ -374,11 +372,10 @@ async function purgeRustEngineWorker(
 }
 
 /**
- * Bridges {@link DatabaseContextValue} onto {@link EngineProvider} when
- * `DatabaseProvider` is mounted with `disabled={true}` (i.e.
- * `engineRuntimeMode === "rust-engine"`), preserving readiness waiting,
- * identity purge, forced-logout wipe, `pagehide`/`pageshow` handle release,
- * and pending-write `beforeunload` warnings for all `useDatabase()` consumers.
+ * Bridges {@link DatabaseContextValue} onto {@link EngineProvider}, preserving
+ * readiness waiting, identity purge, forced-logout wipe, `pagehide`/`pageshow`
+ * handle release, and pending-write `beforeunload` warnings for all
+ * `useDatabase()` consumers.
  */
 export function useRustEngineDatabaseBridge(
   engineHost: EngineHostContextValue,

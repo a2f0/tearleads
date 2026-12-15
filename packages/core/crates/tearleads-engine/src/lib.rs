@@ -176,6 +176,8 @@ mod sync_document_voids_tests;
 #[cfg(test)]
 mod sync_lane_guards_tests;
 #[cfg(test)]
+mod sync_memberships_tests;
+#[cfg(test)]
 mod sync_principal_policy_tests;
 #[cfg(test)]
 mod sync_projections_tests;
@@ -193,5 +195,7 @@ mod sync_rebase_and_guards_tests;
 mod sync_transport_security_tests;
 #[cfg(test)]
 mod sync_transport_tests;
+#[cfg(test)]
+mod sync_version_vector_catchup_tests;
 #[cfg(test)]
 mod test_support;

@@ -361,18 +361,6 @@ export function handleOrganizationReadModelHint(
   }
 }
 
-/** Access revocation carries no cursor and always reads: the coded denial
- * purges the local projection. */
-export function handleOrganizationReadModelAccessRevoked(
-  tearleads: Tearleads,
-  organizationId: string,
-): void {
-  void scheduleOrganizationReadModelReconciliationAfterActivePass(
-    tearleads,
-    organizationId,
-  );
-}
-
 /** Release a hint held during an Org Manager mutation. Its post-commit read
  * has run, so the follow-up reads only if the hint is still ahead. */
 export function releaseHeldOrganizationReadModelHint(

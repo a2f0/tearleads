@@ -40,7 +40,6 @@ test("the published manifest is consumable outside the workspace", () => {
   expect(manifest.exports).toEqual({
     ".": { types: "./index.d.ts", default: "./index.js" },
     "./sqlite": { types: "./sqlite/index.d.ts", default: "./sqlite/index.js" },
-    "./sqlite/worker.js": "./sqlite/worker.js",
     "./sqlite/engine-worker.js": "./sqlite/engine-worker.js",
     "./sqlite/sqlite3.wasm": "./sqlite/sqlite3.wasm",
     "./sqlite/sqlite3-licenses.md": "./sqlite/sqlite3-licenses.md",
@@ -79,13 +78,8 @@ test("every export target ships", () => {
 });
 
 // A host serves these files as they are, so the worker must load nothing but
-// the SQLite WebAssembly beside it.
-test("the SQLite worker ships as one self-contained module", () => {
-  const worker = readOutput("sqlite/worker.js");
-  expect(moduleSpecifiers(worker)).toEqual([]);
-  expect(worker).toMatch(
-    /new URL\(\s*["']sqlite3\.wasm["']\s*,\s*import\.meta\.url\s*\)/,
-  );
+// the SQLite and Rust engine WebAssembly modules beside it.
+test("the co-located Rust engine worker ships as one self-contained module", () => {
   expect(readOutput("sqlite/sqlite3-licenses.md")).toContain(
     "SQLite3 Multiple Ciphers",
   );

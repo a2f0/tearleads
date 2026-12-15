@@ -327,6 +327,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
     let decl = WsClientDeclaration::KnownContainers {
         container_ids: vec!["ctr-1".to_owned(), "ctr-2".to_owned()],
         declaration_id: Some("decl-1".to_owned()),
+        organization_memberships_revision: None,
     };
     let encoded = decl.to_json_text().unwrap();
     let v: Value = serde_json::from_str(&encoded).unwrap();
@@ -339,6 +340,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
             .map(|i| format!("c-{i}"))
             .collect(),
         declaration_id: None,
+        organization_memberships_revision: None,
     };
     assert!(too_many.to_json_text().is_err());
 
@@ -377,6 +379,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
         WsServerMessage::KnownContainersAck {
             container_ids: vec!["c1".to_owned()],
             declaration_id: "d1".to_owned(),
+            organization_memberships_revision: None,
         }
     );
     assert_eq!(

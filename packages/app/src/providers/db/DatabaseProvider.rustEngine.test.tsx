@@ -18,7 +18,7 @@ import {
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useSeedPreconditions } from "../seed/seedPreconditions";
-import { DatabaseProvider, useDatabase } from "./DatabaseProvider";
+import { useDatabase } from "./DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 
 afterEach(cleanup);
@@ -79,11 +79,7 @@ function renderRustEngineDatabaseHarness(
   });
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );
@@ -299,9 +295,7 @@ test("DatabaseProvider in rust-engine mode reopens after clearWorker, rejects en
       })}
     >
       <EngineProvider>
-        <DatabaseProvider disabled>
-          <LockedProbe />
-        </DatabaseProvider>
+        <LockedProbe />
       </EngineProvider>
     </AppHostConfigProvider>,
   );

@@ -16,6 +16,14 @@ import { dirname, join, relative, resolve } from "node:path";
 import { checkRoot } from "../lib/checkRoot";
 import { EXPECTED_ABSTRACTION_MAP_TABLES } from "./formalAbstractionMapRegistry";
 import { readSourceFiles, walkFiles } from "./formalSourceFiles";
+import {
+  type LexedSource,
+  lexProductionSource,
+  lexRustSource,
+  lexTsSource,
+} from "./formalSourceLexers";
+
+export { lexRustSource, lexTsSource };
 
 const TABLE_HEADER_PATTERN =
   /^\|\s*Model action(?: or predicate)?\s*\|\s*Production (?:implementation|seam)\s*\|$/;
@@ -224,65 +232,6 @@ export function declaredTlaNames(strippedModule: string): string[] {
   return names;
 }
 
-interface LexedTsSource {
-  /** Comments removed, string literals preserved. */
-  readonly withoutComments: string;
-  /** Comments removed and string/template literal contents emptied. */
-  readonly withoutCommentsAndStrings: string;
-}
-
-function scanTsString(source: string, start: number): number {
-  const quote = source[start];
-  let index = start + 1;
-  while (index < source.length && source[index] !== quote) {
-    index += source[index] === "\\" ? 2 : 1;
-  }
-  return index + 1;
-}
-
-/** Position just past a found delimiter, or the source end when it is unterminated. */
-function indexOrEnd(
-  source: string,
-  found: number,
-  delimiterLength = 0,
-): number {
-  return found === -1 ? source.length : found + delimiterLength;
-}
-
-/**
- * Strip comments so a seam surviving only in commentary does not count as
- * code; strings are preserved in one projection (wire-tag contracts live in
- * quoted literals) and emptied in the other (identifier seams must be code).
- * The scan is lexical rather than a full parse; that is enough to keep
- * matches honest.
- */
-export function lexTsSource(source: string): LexedTsSource {
-  let withoutComments = "";
-  let withoutCommentsAndStrings = "";
-  let index = 0;
-  while (index < source.length) {
-    const pair = source.slice(index, index + 2);
-    const character = source[index] ?? "";
-    if (pair === "//") {
-      index = indexOrEnd(source, source.indexOf("\n", index));
-    } else if (pair === "/*") {
-      index = indexOrEnd(source, source.indexOf("*/", index + 2), 2);
-      withoutComments += " ";
-      withoutCommentsAndStrings += " ";
-    } else if (character === '"' || character === "'" || character === "`") {
-      const end = Math.min(scanTsString(source, index), source.length);
-      withoutComments += source.slice(index, end);
-      withoutCommentsAndStrings += `${character}${character}`;
-      index = end;
-    } else {
-      withoutComments += character;
-      withoutCommentsAndStrings += character;
-      index += 1;
-    }
-  }
-  return { withoutComments, withoutCommentsAndStrings };
-}
-
 const WIRE_TAG_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
 
 /**
@@ -291,7 +240,7 @@ const WIRE_TAG_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
  * as quoted literals outside comments.
  */
 function productionSeamExists(
-  lexedByPath: ReadonlyMap<string, LexedTsSource>,
+  lexedByPath: ReadonlyMap<string, LexedSource>,
   token: string,
 ): boolean {
   const lexedFiles = [...lexedByPath.values()];
@@ -310,7 +259,7 @@ function productionSeamExists(
 function mappedTokenProblem(
   entry: MappedToken,
   modulesByPath: ReadonlyMap<string, string>,
-  lexedByPath: ReadonlyMap<string, LexedTsSource>,
+  lexedByPath: ReadonlyMap<string, LexedSource>,
 ): string | null {
   const at = `${entry.doc}:${entry.line}`;
   if (entry.side !== "model") {
@@ -337,7 +286,10 @@ export function verifyAbstractionMaps(input: {
   const { tablesByDoc, tokens } = collected;
   const problems: string[] = [...collected.problems];
   const lexedByPath = new Map(
-    input.productionFiles.map((file) => [file.path, lexTsSource(file.content)]),
+    input.productionFiles.map((file) => [
+      file.path,
+      lexProductionSource(file.path, file.content),
+    ]),
   );
 
   for (const [doc, expected] of Object.entries(input.expectedTables)) {
@@ -375,14 +327,23 @@ export function verifyAbstractionMaps(input: {
 export function isProductionSourcePath(path: string): boolean {
   const segments = path.split(/[\\/]/);
   return (
-    /\.(ts|tsx)$/.test(path) &&
+    /\.(ts|tsx|rs)$/.test(path) &&
     segments.includes("src") &&
     !/(^|[^a-z])test|Test/.test(segments.at(-1) ?? "") &&
     !segments.some((segment) =>
-      ["__tests__", "fixtures", "test", "tests"].includes(segment),
+      [
+        "__tests__",
+        "fixtures",
+        "tearleads-bench",
+        "tearleads-fuzz",
+        "tearleads-sim",
+        "test",
+        "tests",
+      ].includes(segment),
     ) &&
     !path.includes(join("packages", "test-utils", "")) &&
-    !path.includes(join("packages", "bob-and-alice", ""))
+    !path.includes(join("packages", "bob-and-alice", "")) &&
+    !path.includes(join("packages", "chaos-monkey", ""))
   );
 }
 

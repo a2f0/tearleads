@@ -33,12 +33,9 @@ required column, leaves the database as it was found. A database older than
 the baseline still fails with "reset the local database". Another connection
 that records the ledger first wins; the losing run accepts its ledger.
 
-Browser tabs reach one database through a single worker handle. The worker's
-[transaction lease](../../../../../sqlite-worker/README.md#transaction-lease)
-keeps every other tab's statements out of a transaction one tab holds, but a
-migration check reads the ledger before its savepoint opens, outside any
-transaction. So that two tabs do not both read the ledger as behind and apply
-the same steps, each connection's migration check holds the
+Because a migration check reads the ledger before its savepoint opens, outside
+any transaction, two concurrent connections could both read the ledger as behind
+and apply the same steps. Each connection's migration check therefore holds the
 `tearleads-local-schema-migration` Web Lock until its migration commits or
 rolls back. Hosts without Web Locks have no second tab on the handle. Inside a
 feature's transaction a migration would release that lock before anything is

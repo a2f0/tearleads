@@ -104,15 +104,11 @@ export function createDelayedLoadLocalKeyringFactory(
 
 export function renderPane({
   children,
-  engineRuntimeMode,
   hostConfig = createTestHostConfig(),
   legalTermsAgreement,
   pinSystemMonitor = true,
 }: {
   readonly children?: ReactNode;
-  readonly engineRuntimeMode?: ComponentProps<
-    typeof PaneProvider
-  >["engineRuntimeMode"];
   readonly hostConfig?: AppHostConfig | undefined;
   readonly legalTermsAgreement?: ComponentProps<
     typeof AppLayoutTestProviders
@@ -127,10 +123,7 @@ export function renderPane({
     <AppLayoutTestProviders legalTermsAgreement={legalTermsAgreement}>
       <DualPaneProvider>
         <PaneSideProvider side="left">
-          <PaneProvider
-            engineRuntimeMode={engineRuntimeMode}
-            hostConfig={hostConfig}
-          >
+          <PaneProvider hostConfig={hostConfig}>
             <AppTestRuntimeScopeProbe />
             {children}
             <Pane className="pane" />
@@ -177,6 +170,7 @@ export async function openExplorer(view: ReturnType<typeof renderPane>) {
   });
 
   await showExplorerSidebar(explorerWindow);
+  await waitForExplorerContainerItem(explorerWindow, "/");
   return explorerWindow as HTMLElement;
 }
 
@@ -288,6 +282,18 @@ export function getExplorerContainerItem(
   return item;
 }
 
+async function waitForExplorerContainerItem(
+  explorerWindow: HTMLElement,
+  name: string,
+) {
+  await waitFor(
+    () => {
+      expect(getExplorerContainerItem(explorerWindow, name)).toBeTruthy();
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
+}
+
 export async function createExplorerChildContainer(
   view: ReturnType<typeof renderPane>,
   explorerWindow: HTMLElement,
@@ -315,12 +321,7 @@ export async function createExplorerChildContainer(
   fireEvent.change(containerNameInput, { target: { value: name } });
   fireEvent.click(view.getByRole("button", { name: "Create" }));
 
-  await waitFor(
-    () => {
-      expect(getExplorerContainerItem(explorerWindow, name)).toBeTruthy();
-    },
-    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-  );
+  await waitForExplorerContainerItem(explorerWindow, name);
 }
 
 export async function moveExplorerContainer(

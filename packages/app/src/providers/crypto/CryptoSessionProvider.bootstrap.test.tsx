@@ -1,15 +1,14 @@
 import { expect, mock, spyOn, test } from "bun:test";
 import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
-import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
-import { createDatabaseWorkerClient } from "@tearleads/sqlite-worker/client";
 import {
-  DATABASE_TRANSACTION_BUSY_MESSAGE,
-  type DatabaseWorkerExecOptions,
-} from "@tearleads/sqlite-worker/types";
+  DATABASE_BUSY_RUN_LIMIT,
+  type ExecSqlClientLike,
+} from "@tearleads/client-sdk/sqlite";
+import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../test/helpers/deferred";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
@@ -47,36 +46,33 @@ async function createBootstrapFixture({
   const database = await createTestExecSql("root-bootstrap-cancellation");
   const queryStarted = createDeferred();
   const queryReleased = createDeferred();
+  const destroyedSignal = createDeferred();
   let holdQuery = true;
-  class Worker extends EventTarget {
-    postMessage(message: { id: number; params: DatabaseWorkerExecOptions }) {
-      const { id, params } = message;
-      void (async () => {
-        if (holdQuery && params.sql.includes('from "containers"')) {
-          queryStarted.resolve();
-          await queryReleased.promise;
+  let destroyed = false;
+  const destroyedError = () =>
+    new Error("Database worker client has been destroyed.");
+  const client: ExecSqlClientLike & { destroy(): void } = {
+    destroy() {
+      destroyed = true;
+      destroyedSignal.resolve();
+    },
+    async exec(params) {
+      if (destroyed) {
+        throw destroyedError();
+      }
+      if (holdQuery && params.sql.includes('from "containers"')) {
+        queryStarted.resolve();
+        await Promise.race([queryReleased.promise, destroyedSignal.promise]);
+        if (destroyed) {
+          throw destroyedError();
         }
-        try {
-          const rows = await database.execSql(params.sql, params.bind, {
-            rowMode: params.rowMode ?? "object",
-          });
-          this.dispatchEvent(
-            new MessageEvent("message", {
-              data: { id, result: { ok: true, rows } },
-            }),
-          );
-        } catch (error) {
-          this.dispatchEvent(
-            new MessageEvent("message", {
-              data: { id, result: { ok: false, message: String(error) } },
-            }),
-          );
-        }
-      })();
-    }
-  }
-  const worker = new Worker();
-  const client = createDatabaseWorkerClient(worker);
+      }
+      const rows = await database.execSql(params.sql, params.bind, {
+        rowMode: params.rowMode ?? "object",
+      });
+      return { rows };
+    },
+  };
   const tearleads = new Tearleads({
     blobStore: createMemoryBlobStore(),
     database: { client },

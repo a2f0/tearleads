@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationMembership, Tearleads } from "@tearleads/client-sdk";
-import { waitFor } from "@testing-library/react";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import invariant from "invariant";
 import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
@@ -16,6 +15,7 @@ import {
   setLifecycleNetworkMode,
   unmountLifecyclePane,
   waitForLifecycleConnection,
+  waitForLifecycleDisconnect,
   waitForLifecycleTreeCrawl,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -35,22 +35,32 @@ function membershipReads(start: number): number {
     ).length;
 }
 
+async function readAppliedMembershipsState(engineClient: EngineClient) {
+  const status = await engineClient.dispatch({ method: "syncStatus" });
+  invariant(status.kind === "syncStatus", "Expected syncStatus response");
+  return {
+    memberships: status.status.organizationMemberships ?? [],
+    revision: status.status.organizationMembershipsRevision ?? null,
+  };
+}
+
 /** One disconnect and acknowledged reconnect; returns the list reads it made. */
 async function reconnect(
   pane: HTMLElement,
   sdk: Tearleads,
+  engineClient: EngineClient,
   generation: number,
   whileDisconnected: () => Promise<void> = async () => undefined,
 ): Promise<number> {
-  using sweep = observeReconnectSweep(sdk);
+  using sweep = observeReconnectSweep(sdk, engineClient);
   await setLifecycleNetworkMode(pane, true);
-  await waitFor(() => expect(sdk.events.connected).toBe(false));
+  await waitForLifecycleDisconnect(sdk, engineClient);
   await whileDisconnected();
   const start = listProxiedApiRequests().length;
   await setLifecycleNetworkMode(pane, false);
-  await waitForLifecycleConnection(sdk, generation);
+  await waitForLifecycleConnection(sdk, generation, engineClient);
   await sweep.wait();
-  await waitForLifecycleTreeCrawl(sdk);
+  await waitForLifecycleTreeCrawl(sdk, engineClient);
   await waitForPaneRuntimeToSettle();
   return membershipReads(start);
 }
@@ -82,59 +92,64 @@ async function pauseOnAnotherDevice(
 
 test("a reconnect reads the membership list only when it changed while disconnected", async () => {
   useTestApiAppHandlers();
-  const fixture = renderLifecyclePane(undefined, {
-    engineRuntimeMode: "legacy",
-  });
+  const fixture = renderLifecyclePane();
   await seedLifecycleTree(fixture.pane);
   const sdk = fixture.sdk();
-  await waitForLifecycleConnection(sdk, 1);
-  const lists: Array<readonly OrganizationMembership[]> = [];
-  const unsubscribe = sdk.organizations.memberships.subscribeToMemberships(
-    (list) => lists.push(list),
-  );
+  const engineClient = fixture.engineClient();
+  invariant(engineClient, "Expected Rust engine client");
+  await waitForLifecycleConnection(sdk, 1, engineClient);
+  await waitForLifecycleTreeCrawl(sdk, engineClient);
   const organizationId = sdk.runtime.input().auth.defaultOrganizationId;
   invariant(organizationId, "Expected the personal organization");
   // The first connect held nothing, read the list, and holds it now.
-  const initial = sdk.organizations.memberships.appliedRevision();
+  const initialState = await readAppliedMembershipsState(engineClient);
+  const initial = initialState.revision;
   invariant(initial, "Expected the first connect to hold a revision");
-
-  // Unchanged: the acknowledgement names the held list, which is applied
-  // again for every consumer of a refresh without a request.
-  expect(await reconnect(fixture.pane, sdk, 2)).toBe(0);
-  expect(sdk.organizations.memberships.appliedRevision()).toBe(initial);
-  expect(lists.at(-1)?.[0]?.syncPaused).toBe(false);
-  const appliedWithoutRead = lists.length;
-  expect(appliedWithoutRead).toBeGreaterThan(0);
-
-  // Changed while disconnected, hint lost: the acknowledgement's revision is
-  // not the held one, so the reconnect reads and applies the new list.
-  expect(
-    await reconnect(fixture.pane, sdk, 3, () =>
-      pauseOnAnotherDevice(sdk, organizationId, true),
-    ),
-  ).toBe(1);
-  const paused = sdk.organizations.memberships.appliedRevision();
-  expect(paused).not.toBe(initial);
-  expect(lists.length).toBeGreaterThan(appliedWithoutRead);
-  expect(lists.at(-1)?.[0]).toMatchObject({ organizationId, syncPaused: true });
-
-  // The list it read is the one it holds: unchanged again, no read.
-  expect(await reconnect(fixture.pane, sdk, 4)).toBe(0);
-  expect(sdk.organizations.memberships.appliedRevision()).toBe(paused);
-
-  // Back to the first list's rows is back to its revision, which this scope
-  // no longer holds: it reads rather than keep the paused list.
-  expect(
-    await reconnect(fixture.pane, sdk, 5, () =>
-      pauseOnAnotherDevice(sdk, organizationId, false),
-    ),
-  ).toBe(1);
-  expect(sdk.organizations.memberships.appliedRevision()).toBe(initial);
-  expect(lists.at(-1)?.[0]).toMatchObject({
+  expect(initialState.memberships[0]).toMatchObject({
     organizationId,
     syncPaused: false,
   });
 
-  unsubscribe();
+  // Unchanged: the acknowledgement names the held list, so no HTTP read runs.
+  expect(await reconnect(fixture.pane, sdk, engineClient, 2)).toBe(0);
+  const unchangedState = await readAppliedMembershipsState(engineClient);
+  expect(unchangedState.revision).toBe(initial);
+  expect(unchangedState.memberships[0]?.syncPaused).toBe(false);
+
+  // Changed while disconnected, hint lost: the acknowledgement's revision is
+  // not the held one, so the reconnect reads and applies the new list.
+  expect(
+    await reconnect(fixture.pane, sdk, engineClient, 3, () =>
+      pauseOnAnotherDevice(sdk, organizationId, true),
+    ),
+  ).toBe(1);
+  const pausedState = await readAppliedMembershipsState(engineClient);
+  const paused = pausedState.revision;
+  expect(paused).not.toBe(initial);
+  expect(pausedState.memberships[0]).toMatchObject({
+    organizationId,
+    syncPaused: true,
+  });
+
+  // The list it read is the one it holds: unchanged again, no read.
+  expect(await reconnect(fixture.pane, sdk, engineClient, 4)).toBe(0);
+  expect((await readAppliedMembershipsState(engineClient)).revision).toBe(
+    paused,
+  );
+
+  // Back to the first list's rows is back to its revision, which this scope
+  // no longer holds: it reads rather than keep the paused list.
+  expect(
+    await reconnect(fixture.pane, sdk, engineClient, 5, () =>
+      pauseOnAnotherDevice(sdk, organizationId, false),
+    ),
+  ).toBe(1);
+  const resumedState = await readAppliedMembershipsState(engineClient);
+  expect(resumedState.revision).toBe(initial);
+  expect(resumedState.memberships[0]).toMatchObject({
+    organizationId,
+    syncPaused: false,
+  });
+
   await unmountLifecyclePane(fixture);
 }, 120_000);

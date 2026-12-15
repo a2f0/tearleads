@@ -13,7 +13,10 @@ import {
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
 import { useRecoveryKeyPrivacy } from "../../../identity/useRecoveryKeyPrivacy";
-import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
+import {
+  useCryptoSession,
+  useOptionalCryptoAuthHold,
+} from "../../../providers/crypto/CryptoSessionProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
@@ -152,6 +155,7 @@ async function executeInitialRestoreRequest(input: {
 function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
   const { recoverWithSeedPhrase, restoreSeedPhrase } = useIdentity();
   const { login } = useCryptoSession();
+  const acquireAuthHold = useOptionalCryptoAuthHold();
   const tearleads = useTearleads();
   const { log, logError } = useLog();
 
@@ -168,6 +172,10 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
     controller.feedback.setError(null);
     controller.feedback.setStatus(null);
     let pending: PendingTwoFactorRestore | null = null;
+    // Hold system-container bootstrap across the restore + login handoff so
+    // the newly opened identity database does not provision a local-only
+    // pre-auth Contacts folder before login() establishes the account session.
+    const releaseAuthHold = acquireAuthHold();
     try {
       const outcome = await executeInitialRestoreRequest({
         controller,
@@ -201,6 +209,8 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
         request,
       });
       controller.dispatch({ request, type: "finish" });
+    } finally {
+      releaseAuthHold();
     }
   };
 }

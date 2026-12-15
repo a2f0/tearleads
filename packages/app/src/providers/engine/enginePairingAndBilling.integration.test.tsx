@@ -15,7 +15,6 @@ import { PairThisDevicePanel } from "../../components/identity/device-pairing/Pa
 import { useCalendarSearch } from "../../mini-apps/calendar/search/useCalendarSearch";
 import { useBillingHistory } from "../../mini-apps/org-manager/billing/useBillingHistory";
 import { useCancelSubscription } from "../../mini-apps/org-manager/billing/useCancelSubscription";
-import { DatabaseProvider } from "../db/DatabaseProvider";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { IdentityProvider } from "../identity/IdentityProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
@@ -58,16 +57,14 @@ function makeWrapper(input: {
             <SyncModeProvider>
               <TearleadsProvider>
                 <EngineProvider>
-                  <DatabaseProvider disabled>
-                    <IdentityProvider>
-                      <TearleadsRuntimeInfraOverlay
-                        dbId="test-db"
-                        dbStatus="ready"
-                      >
-                        {children}
-                      </TearleadsRuntimeInfraOverlay>
-                    </IdentityProvider>
-                  </DatabaseProvider>
+                  <IdentityProvider>
+                    <TearleadsRuntimeInfraOverlay
+                      dbId="test-db"
+                      dbStatus="ready"
+                    >
+                      {children}
+                    </TearleadsRuntimeInfraOverlay>
+                  </IdentityProvider>
                 </EngineProvider>
               </TearleadsProvider>
             </SyncModeProvider>

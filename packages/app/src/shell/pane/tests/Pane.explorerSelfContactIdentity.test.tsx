@@ -1,8 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  defaultDocumentsPersistence,
-  type Tearleads,
-} from "@tearleads/client-sdk";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
@@ -11,14 +8,22 @@ import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigatio
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
   generateIdentityAndWaitForDb,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
+import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
 import { useExplorerModel } from "../../../mini-apps/explorer/hooks/useExplorerModel";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
 import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
+import { sqliteDbNameForSigningFingerprint } from "../../../providers/db/sqliteDbName";
+import {
+  type EngineHostContextValue,
+  useOptionalEngineHost,
+} from "../../../providers/engine/EngineProvider";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -38,26 +43,47 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 type Capture = {
   contacts: ReturnType<typeof useContacts>;
+  engineClient: EngineClient | null;
+  engineHost: EngineHostContextValue | null;
   model: ReturnType<typeof useExplorerModel>;
   sdk: Tearleads;
 };
 
+async function readDocumentContainerId(
+  client: EngineClient | null | undefined,
+  localId: string,
+): Promise<string | null> {
+  if (!client) return null;
+  const res = await client.dispatch({ method: "listAllDocuments" });
+  if (res.kind !== "allDocuments") return null;
+  return (
+    res.result.documents.find((doc) => doc.localId === localId)?.containerId ??
+    null
+  );
+}
+
 function captureExplorerModel() {
+  const storage = createPersistedPaneStorage();
+  const hostConfig = createTestHostConfig().withOverrides(
+    storage.hostOverrides(),
+  );
   const captured: { current: Capture | null } = { current: null };
   function Probe() {
     const sdk = useTearleads();
+    const engineClient = useIdentityEngineClient();
+    const engineHost = useOptionalEngineHost();
     const contacts = useContacts();
     const appData = useTearleadsRuntime();
     const explorer = useExplorer();
     const [sidebar, setSidebar] = useState<ReactNode>(null);
     const model = useExplorerModel(appData, explorer, setSidebar, false, null);
     useLayoutEffect(() => {
-      captured.current = { contacts, model, sdk };
-    }, [contacts, model, sdk]);
+      captured.current = { contacts, engineClient, engineHost, model, sdk };
+    }, [contacts, engineClient, engineHost, model, sdk]);
     return <section aria-label="Identity Explorer probe">{sidebar}</section>;
   }
   const view = renderPane({
-    engineRuntimeMode: "legacy",
+    hostConfig,
     children: (
       <WindowStateProvider>
         <AppNavigationTestProvider
@@ -76,7 +102,15 @@ function captureExplorerModel() {
       </WindowStateProvider>
     ),
   });
+  const activeClient = () => {
+    const state = captured.current?.engineHost?.getHostSnapshot().engineState;
+    return state?.status === "ready"
+      ? state.client
+      : captured.current?.engineClient;
+  };
   return {
+    activeClient,
+    storage,
     view,
     current: () => {
       invariant(captured.current, "Explorer model was not committed");
@@ -85,47 +119,39 @@ function captureExplorerModel() {
   };
 }
 
-function observeDocumentEffects(sdk: Tearleads) {
+function observeEngineDocumentEffects(client: EngineClient) {
   const calls: Array<{ kind: "move" | "purge"; id: string }> = [];
-  const documentLinks = sdk.containerContents.documentLinks.bind(
-    sdk.containerContents,
-  );
-  const observer = spyOn(
-    sdk.containerContents,
-    "documentLinks",
-  ).mockImplementation(() => {
-    const links = documentLinks();
-    return {
-      ...links,
-      moveDocumentToContainer: (input) => {
-        calls.push({ kind: "move", id: input.note.id });
-        return links.moveDocumentToContainer(input);
-      },
-      purgeDocument: (input) => {
-        calls.push({ kind: "purge", id: input.note.id });
-        return links.purgeDocument(input);
-      },
-    };
+  const originalDispatch = client.dispatch.bind(client);
+  const observer = spyOn(client, "dispatch").mockImplementation((command) => {
+    if (command.method === "relinkDocument" && command.params.localId) {
+      calls.push({ kind: "move", id: command.params.localId });
+    } else if (
+      command.method === "deleteDocument" ||
+      command.method === "purgeDocument"
+    ) {
+      calls.push({ kind: "purge", id: command.localId });
+    }
+    return originalDispatch(command);
   });
   return { calls, restore: () => observer.mockRestore() };
 }
 
-// Actual providers/model and call-through SDK effects, not a supplied identity
-// port. Replacement coverage is same-database A-B-A, not an account switch.
+// Actual providers/model and call-through Rust engine effects, not a supplied
+// identity port. Replacement coverage is same-database A-B-A, not an account switch.
 test(
   "Explorer retains an ordinary delete across an unrelated document save",
   async () => {
-    const { view, current } = captureExplorerModel();
-    const sdk = current().sdk;
-    const effects = observeDocumentEffects(sdk);
+    const { activeClient, view, current } = captureExplorerModel();
+    await generateIdentityAndWaitForDb(view);
+    await waitFor(() => {
+      expect(current().model.explorer.ready).toBe(true);
+      expect(current().contacts.ready).toBe(true);
+      expect(current().engineClient).not.toBeNull();
+    }, WAIT_OPTIONS);
+    const engineClient = current().engineClient;
+    invariant(engineClient, "EngineClient is missing");
+    const effects = observeEngineDocumentEffects(engineClient);
     try {
-      await generateIdentityAndWaitForDb(view);
-      await waitFor(() => {
-        expect(current().model.explorer.ready).toBe(true);
-        expect(current().contacts.ready).toBe(true);
-      }, WAIT_OPTIONS);
-      const sql = sdk.database.execSql;
-      invariant(sql, "SQLite executor is missing");
       const ids: string[] = [];
       await act(async () => {
         for (const firstName of ["Target", "Unrelated"]) {
@@ -136,14 +162,11 @@ test(
       });
       const [id, otherId] = ids;
       invariant(id && otherId, "Missing ordinary contact IDs");
-      const before = await defaultDocumentsPersistence.loadDocument(sql, id);
-      invariant(before?.containerId, "Ordinary contact has no placement");
-      const sourceContainerId = before.containerId;
-      const unrelated = sdk.documents.open({
-        localId: otherId,
-        containerId: sourceContainerId,
-      });
-      expect(await unrelated.ensureInitialized()).toBe(true);
+      const sourceContainerId = await readDocumentContainerId(
+        activeClient(),
+        id,
+      );
+      invariant(sourceContainerId, "Ordinary contact has no placement");
       // Keep destination provisioning outside this identity-refresh regression:
       // the retained action must already know the existing Trash node.
       await act(async () => {
@@ -170,30 +193,29 @@ test(
         expect(model.canDeleteSelectedDocument).toBe(true);
         return model.deleteDocument;
       }, WAIT_OPTIONS);
-      const version = sdk.runtime.version;
       await act(async () => {
-        await unrelated.setStructuredFields("contact", {
+        await current().contacts.updateContact(otherId, {
           nickname: "Unrelated content save",
         });
       });
-      expect(sdk.runtime.version).toBe(version);
-      expect(unrelated.hasUnsavedLocalEdits()).toBe(false);
       await act(async () => {
         await retained(id, sourceContainerId);
       });
       expect(effects.calls).toEqual([{ kind: "move", id }]);
-      const after = await defaultDocumentsPersistence.loadDocument(sql, id);
-      invariant(after?.containerId, "Moved contact lost its durable record");
-      expect(after.containerId).not.toBe(sourceContainerId);
+      const afterContainerId = await readDocumentContainerId(
+        activeClient(),
+        id,
+      );
+      invariant(afterContainerId, "Moved contact lost its durable record");
+      expect(afterContainerId).not.toBe(sourceContainerId);
       expect(
         current().model.explorer.nodes.find(
-          (node) => node.id === after.containerId,
+          (node) => node.id === afterContainerId,
         )?.systemSlot,
       ).toBe(current().model.explorer.trashSystemSlot);
-      expect(
-        (await defaultDocumentsPersistence.loadDocument(sql, otherId))
-          ?.containerId,
-      ).toBe(sourceContainerId);
+      expect(await readDocumentContainerId(activeClient(), otherId)).toBe(
+        sourceContainerId,
+      );
     } finally {
       effects.restore();
     }
@@ -204,27 +226,28 @@ test(
 test.each(["move", "purge"] as const)(
   "Explorer model retires a retained %s callback after database A-B-A",
   async (kind) => {
-    const { view, current } = captureExplorerModel();
+    const { activeClient, view, current } = captureExplorerModel();
+    await generateIdentityAndWaitForDb(view);
     const sdk = current().sdk;
-    const effects = observeDocumentEffects(sdk);
+    const fingerprint = sdk.identity.signingFingerprint ?? "";
+    const selfId = getSelfContactLocalId(fingerprint);
+    await waitFor(() => {
+      expect(current().model.explorer.ready).toBe(true);
+      expect(current().contacts.ready).toBe(true);
+      expect(current().engineClient).not.toBeNull();
+      expect(
+        current().contacts.entries.some((entry) => entry.id === selfId),
+      ).toBe(true);
+    }, WAIT_OPTIONS);
+    const initialClient = current().engineClient;
+    invariant(initialClient, "EngineClient is missing");
+    let effects = observeEngineDocumentEffects(initialClient);
     try {
-      await generateIdentityAndWaitForDb(view);
-      const selfId = getSelfContactLocalId(
-        sdk.identity.signingFingerprint ?? "",
+      const contactsContainerId = await readDocumentContainerId(
+        activeClient(),
+        selfId,
       );
-      await waitFor(() => {
-        expect(current().model.explorer.ready).toBe(true);
-        expect(current().contacts.ready).toBe(true);
-        expect(
-          current().contacts.entries.some((entry) => entry.id === selfId),
-        ).toBe(true);
-      }, WAIT_OPTIONS);
-      const database = sdk.database.snapshot;
-      invariant(database.execSql, "SQLite executor is missing");
-      const sql = database.execSql;
-      const self = await defaultDocumentsPersistence.loadDocument(sql, selfId);
-      invariant(self?.containerId, "Canonical Me has no persisted placement");
-      const contactsContainerId = self.containerId;
+      invariant(contactsContainerId, "Canonical Me has no persisted placement");
       const created: { id: string | null } = { id: null };
       await act(async () => {
         created.id = await current().contacts.createContact({
@@ -236,8 +259,6 @@ test.each(["move", "purge"] as const)(
       act(() =>
         current().model.selectDocumentProjection(id, contactsContainerId),
       );
-      // Offline Explorer has no primary-org Contacts projection. An enabled
-      // ordinary action, not its label/selected-self fallback, proves readiness.
       await waitFor(() => {
         expect(current().model.selection.selectedDocument?.id).toBe(id);
         expect(current().model.canDeleteSelectedDocument).toBe(true);
@@ -246,10 +267,9 @@ test.each(["move", "purge"] as const)(
         await current().model.deleteDocument(selfId, contactsContainerId);
       });
       expect(effects.calls).toEqual([]);
-      expect(
-        (await defaultDocumentsPersistence.loadDocument(sql, selfId))
-          ?.containerId,
-      ).toBe(contactsContainerId);
+      expect(await readDocumentContainerId(activeClient(), selfId)).toBe(
+        contactsContainerId,
+      );
       if (kind === "purge") {
         await act(async () => {
           await current().model.deleteDocument(id, contactsContainerId);
@@ -257,12 +277,14 @@ test.each(["move", "purge"] as const)(
         expect(effects.calls).toEqual([{ kind: "move", id }]);
         effects.calls.length = 0;
       }
-      const before = await defaultDocumentsPersistence.loadDocument(sql, id);
+      const sourceContainerId = await readDocumentContainerId(
+        activeClient(),
+        id,
+      );
       invariant(
-        before?.containerId,
+        sourceContainerId,
         "Ordinary contact has no persisted placement",
       );
-      const sourceContainerId = before.containerId;
       act(() =>
         current().model.selectDocumentProjection(id, sourceContainerId),
       );
@@ -276,29 +298,33 @@ test.each(["move", "purge"] as const)(
         ).toBe(true);
         return kind === "move" ? model.deleteDocument : model.purgeDocument;
       };
-      // Capture from the same committed ready model: reading current() after
-      // waitFor yields can instead capture a new, already-pending callback.
       const retained = await waitFor(captureEnabledAction, WAIT_OPTIONS);
-      const version = sdk.runtime.version;
+      const engineHost = current().engineHost;
+      invariant(engineHost, "EngineHost is missing");
+      const dbName = sqliteDbNameForSigningFingerprint(fingerprint);
       await act(async () => {
-        sdk.database.clear();
-        sdk.database.configure(database);
+        await engineHost.close();
+        await engineHost.open({
+          dbName,
+          key: "test",
+          persistence: "memory",
+          scopeKey: fingerprint,
+        });
         await retained(id, sourceContainerId);
       });
-      expect(sdk.runtime.version).toBeGreaterThan(version);
-      expect(sdk.database.execSql).toBe(sql);
-      // Observe the model boundary even if a lower SDK guard refuses a call.
       expect(effects.calls).toEqual([]);
-      expect(await defaultDocumentsPersistence.loadDocument(sql, id)).toEqual(
-        before,
+      expect(await readDocumentContainerId(activeClient(), id)).toBe(
+        sourceContainerId,
       );
-      // Replacing the database can reset Explorer navigation. A fresh user
-      // action reselects the preserved document; old view retention is not
-      // this test's contract.
-      await waitFor(
-        () => expect(current().model.explorer.ready).toBe(true),
-        WAIT_OPTIONS,
-      );
+      await waitFor(() => {
+        expect(current().model.explorer.ready).toBe(true);
+        expect(current().engineClient).not.toBeNull();
+        expect(current().engineClient).not.toBe(initialClient);
+      }, WAIT_OPTIONS);
+      const reopenedClient = current().engineClient;
+      invariant(reopenedClient, "Reopened EngineClient is missing");
+      effects.restore();
+      effects = observeEngineDocumentEffects(reopenedClient);
       act(() =>
         current().model.selectDocumentProjection(id, sourceContainerId),
       );
@@ -307,21 +333,24 @@ test.each(["move", "purge"] as const)(
         await fresh(id, sourceContainerId);
       });
       expect(effects.calls).toEqual([{ kind, id }]);
-      const after = await defaultDocumentsPersistence.loadDocument(sql, id);
+      const afterContainerId = await readDocumentContainerId(
+        activeClient(),
+        id,
+      );
       if (kind === "move") {
-        invariant(after?.containerId, "Moved contact lost its durable record");
-        expect(after.containerId).not.toBe(sourceContainerId);
+        invariant(afterContainerId, "Moved contact lost its durable record");
+        expect(afterContainerId).not.toBe(sourceContainerId);
         const target = current().model.explorer.nodes.find(
-          (node) => node.id === after.containerId,
+          (node) => node.id === afterContainerId,
         );
         expect(target?.systemSlot).toBe(
           current().model.explorer.trashSystemSlot,
         );
       } else {
-        expect(after).toBeNull();
+        expect(afterContainerId).toBeNull();
       }
       expect(
-        await defaultDocumentsPersistence.loadDocument(sql, selfId),
+        await readDocumentContainerId(activeClient(), selfId),
       ).not.toBeNull();
     } finally {
       effects.restore();

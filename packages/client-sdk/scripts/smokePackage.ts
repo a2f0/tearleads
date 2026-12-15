@@ -118,7 +118,7 @@ await import("@tearleads/client-sdk");
 await import("@tearleads/client-sdk/sqlite");
 await import("@tearleads/client-sdk/testing");
 for (const file of [
-  "worker.js",
+  "engine-worker.js",
   "sqlite3.wasm",
   "sqlite3-licenses.md",
   "tearleads_engine_wasm.wasm",
@@ -145,14 +145,16 @@ assert.equal(verify(signature, new Uint8Array([0]), signingKeys.signingPublicKey
 
 const typecheckSource = `import { Tearleads } from "@tearleads/client-sdk";
 import {
-  createSQLiteRuntimeFromWorker,
-  type SQLiteRuntime,
+  type CoLocatedRustEngineCoordinator,
+  createBrowserRustEngineCoordinator,
+  type CreateBrowserRustEngineCoordinatorOptions,
 } from "@tearleads/client-sdk/sqlite";
 import { createTestTrustedUserIdentity } from "@tearleads/client-sdk/testing";
 
 export const tearleads = new Tearleads();
-export const runtime: (worker: Worker) => SQLiteRuntime =
-  createSQLiteRuntimeFromWorker;
+export const coordinator: (
+  options: CreateBrowserRustEngineCoordinatorOptions,
+) => CoLocatedRustEngineCoordinator = createBrowserRustEngineCoordinator;
 export const identity = createTestTrustedUserIdentity({
   signingKeyFingerprint: "signing",
   signingPublicKey: new Uint8Array(),
@@ -254,7 +256,11 @@ function checkConsumer(projectDir: string, tarball: string, installer: string) {
   run(["node", "history-smoke.mjs"], projectDir);
   run(["node", "node-imports.mjs"], projectDir);
   run(
-    ["node", "--check", "node_modules/@tearleads/client-sdk/sqlite/worker.js"],
+    [
+      "node",
+      "--check",
+      "node_modules/@tearleads/client-sdk/sqlite/engine-worker.js",
+    ],
     projectDir,
   );
   run(["bun", "x", "tsc", "-p", "tsconfig.bundler.json"], projectDir);

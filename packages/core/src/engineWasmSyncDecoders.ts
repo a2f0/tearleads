@@ -13,6 +13,7 @@ import type {
   EngineWasmContainerProjectionItem,
   EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
+  EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
   EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
@@ -332,6 +333,38 @@ function decodeWorkflowResult(raw: unknown): EngineWasmSyncWorkflowResult {
   }
 }
 
+function decodeOrganizationMemberships(
+  raw: unknown,
+): ReadonlyArray<EngineWasmOrganizationMembership> {
+  if (raw === undefined || raw === null) return [];
+  return asArray(raw, "syncStatus.organizationMemberships").map(
+    (entry, idx) => {
+      const item = asRecord(
+        entry,
+        `syncStatus.organizationMemberships[${idx}]`,
+      );
+      return {
+        isPersonalOrganizationOwner: reqBoolean(
+          item,
+          "isPersonalOrganizationOwner",
+          "organizationMembership",
+        ),
+        leaveRequestedAt: optStringOrNull(
+          item,
+          "leaveRequestedAt",
+          "organizationMembership",
+        ),
+        organizationId: reqString(
+          item,
+          "organizationId",
+          "organizationMembership",
+        ),
+        syncPaused: reqBoolean(item, "syncPaused", "organizationMembership"),
+      };
+    },
+  );
+}
+
 export function decodeSyncStatus(
   obj: Record<string, unknown>,
 ): EngineWasmSyncStatus {
@@ -347,6 +380,14 @@ export function decodeSyncStatus(
         ? null
         : decodeWorkflowResult(rawWorkflow),
     lifecycle: decodeLifecycle(reqString(obj, "lifecycle", "syncStatus")),
+    organizationMemberships: decodeOrganizationMemberships(
+      prop(obj, "organizationMemberships"),
+    ),
+    organizationMembershipsRevision: optStringOrNull(
+      obj,
+      "organizationMembershipsRevision",
+      "syncStatus",
+    ),
     pendingAttachmentSyncs: decodePendingSyncList(
       prop(obj, "pendingAttachmentSyncs"),
       "syncStatus.pendingAttachmentSyncs",

@@ -31,6 +31,49 @@ function sortContainerNodes(
   );
 }
 
+function containerNodesEqual(
+  left: ContainerNode,
+  right: ContainerNode,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.parentId === right.parentId &&
+    left.organizationId === right.organizationId &&
+    left.icon === right.icon &&
+    left.systemSlot === right.systemSlot &&
+    left.effectiveAccessLevel === right.effectiveAccessLevel &&
+    left.metadataDocumentId === right.metadataDocumentId &&
+    left.metadataReady === right.metadataReady &&
+    left.primaryDocumentId === right.primaryDocumentId &&
+    left.rootLaneMember === right.rootLaneMember &&
+    left.createdAt === right.createdAt &&
+    left.updatedAt === right.updatedAt &&
+    left.syncState.status === right.syncState.status &&
+    left.syncState.category === right.syncState.category &&
+    left.syncState.lastError === right.syncState.lastError &&
+    left.syncState.refusalCode === right.syncState.refusalCode &&
+    left.syncState.pendingUpdateCount === right.syncState.pendingUpdateCount &&
+    left.syncState.pendingAttachmentCount ===
+      right.syncState.pendingAttachmentCount &&
+    left.syncState.pendingAttachmentBytes ===
+      right.syncState.pendingAttachmentBytes
+  );
+}
+
+function containerNodeListsEqual(
+  left: ReadonlyArray<ContainerNode>,
+  right: ReadonlyArray<ContainerNode>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b || !containerNodesEqual(a, b)) return false;
+  }
+  return true;
+}
+
 /**
  * Checks whether `store` is already an engine-backed `ContainerContentsStore`
  * bound to `client`.
@@ -65,8 +108,17 @@ function createContainerStoreLifecycle(
     state.summariesById = new Map(
       containers.map((summary) => [summary.id, summary]),
     );
+    const nextNodes = sortContainerNodes(
+      mapEngineContainersToExplorerNodes(containers),
+    );
+    if (
+      state.snapshot.ready &&
+      containerNodeListsEqual(state.snapshot.nodes, nextNodes)
+    ) {
+      return;
+    }
     state.snapshot = {
-      nodes: sortContainerNodes(mapEngineContainersToExplorerNodes(containers)),
+      nodes: nextNodes,
       ready: true,
     };
     emit();

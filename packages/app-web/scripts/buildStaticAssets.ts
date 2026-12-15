@@ -57,9 +57,8 @@ export async function buildStaticAssets(options?: {
     "User-agent: *\nAllow: /\n",
   );
 
-  // The SDK's SQLite & co-located Rust engine worker files at the web root.
+  // The SDK's co-located Rust engine worker files at the web root.
   for (const asset of [
-    "worker.js",
     "engine-worker.js",
     "sqlite3.wasm",
     "sqlite3-licenses.md",

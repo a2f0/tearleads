@@ -85,3 +85,32 @@ export function formatRecoverySection(
     ),
   ];
 }
+
+const UUID_FRAGMENT =
+  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const CONTAINER_TARGET_FRAGMENT = `(?:containers=0|container=${UUID_FRAGMENT}|containers=\\d+ first=${UUID_FRAGMENT})`;
+const HINT_TYPE_FRAGMENT =
+  "document_update_created|document_mutation_created|container_mutation_created|container_children_changed|container_path_changed|user_registered";
+const CONNECTION_TRACE_FRAGMENT =
+  "(?:connected|reconnected) containers=\\d+ generation=\\d+(?: refused=\\d+)?|" +
+  "interest updated accepted=\\d+ total=\\d+(?: refused=\\d+)?|" +
+  "disconnected reason=(?:error|handshake-timeout|stopped)|" +
+  "disconnected reason=closed(?: code=\\d+(?: clean=(?:true|false))?)?|" +
+  "connect failed reason=(?:open-failed|ticket-failed|ticket-timeout|ticket-unavailable)|" +
+  "reconnect scheduled attempt=\\d+ delayMs=\\d+|" +
+  "interest acknowledgement timed out|" +
+  "organization memberships unavailable|" +
+  "ignored unrecognized frame|" +
+  "ignored unrecognized frames count=\\d+|" +
+  `hints received=\\d+(?: (?:${HINT_TYPE_FRAGMENT})=\\d+)+(?: documents=\\d+)?(?: containers=\\d+)?`;
+const CONTROL_FRAME_TRACE_FRAGMENT =
+  `known_organizations_ack organization=(?:${UUID_FRAGMENT}|none) authorized=(?:true|false)|` +
+  `resync_required ${CONTAINER_TARGET_FRAGMENT}|` +
+  `organization_read_model_(?:changed|access_revoked) organization=${UUID_FRAGMENT}|` +
+  `(?:shared_with_you|organization_memberships_changed) user=${UUID_FRAGMENT}`;
+
+/** Anchored validator for clipboard-safe WebSocket log entries. */
+export const WEBSOCKET_TRACE_PATTERN = new RegExp(
+  `^WebSocket: (?:${CONNECTION_TRACE_FRAGMENT}|${CONTROL_FRAME_TRACE_FRAGMENT})$`,
+  "u",
+);

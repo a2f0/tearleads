@@ -11,40 +11,35 @@ or emulator.
 
 Both platforms include a first-party `TearleadsEngine` Capacitor plugin that
 probes for `tearleads-native` at runtime (`dlsym` on iOS, `System.loadLibrary`
-on Android) to host native `SQLite3MultipleCiphers` (ChaCha20), atomic
-encrypted disk blobs, and native Rust engine handles (`engineRpc` /
-`nativeEngine`) when the mobile native library is built and linked
-(`packages/core`'s `build:mobile:ios` -> `TearleadsNative.xcframework`;
-`build:mobile:android` -> `libtearleads_native.so` +
-`libtearleads_native_jni.so`):
+on Android) to host the native Rust engine (`engineRpc` / `nativeEngine` —
+`SQLite3MultipleCiphers` ChaCha20, HMAC-named encrypted disk blobs, Loro CRDTs,
+FTS5, and ViewModels) and OS-backed keystore wrapping (`nativeKeystore`) when
+the mobile native library is built and linked (`packages/core`'s
+`build:mobile:ios` -> `TearleadsNative.xcframework`; `build:mobile:android` ->
+`libtearleads_native.so` + `libtearleads_native_jni.so`):
 
 - **iOS:** [`TearleadsEnginePlugin.swift`](ios/App/App/TearleadsEnginePlugin.swift)
   and
   [`TearleadsNativeEngineManager.swift`](ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift)
-  store databases, blobs, and native engine state under
-  `<Application Support>/tearleads/{sqlite,blobs,engine}/` (excluded from iCloud
-  backup) when `TearleadsNative.xcframework` is linked.
+  store native engine databases and encrypted blobs under
+  `<Application Support>/tearleads/engine/` (excluded from iCloud backup) when
+  `TearleadsNative.xcframework` is linked.
 - **Android:**
   [`TearleadsEnginePlugin.kt`](android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
   and
   [`TearleadsNativeEngineManager.kt`](android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt)
-  store databases, blobs, and native engine state under
-  `<noBackupFilesDir>/tearleads/{sqlite,blobs,engine}/` when the native `.so`
-  libraries are packaged in `jniLibs/`.
-- **Fail-closed backend pinning & recovery:**
+  store native engine databases and encrypted blobs under
+  `<noBackupFilesDir>/tearleads/engine/` when the native `.so` libraries are
+  packaged in `jniLibs/`.
+- **Fail-closed native boot & recovery:**
   [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
-  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) pin
-  `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on fresh
-  installs only when `nativeSqlite && nativeBlobs` are available (preserving
-  `"webview"` on existing WebView installs).
+  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) require
+  `nativeEngine && nativeKeystore` and pin
+  `localStorage["tearleads:capacitor:storage-backend"]` to `"native"`.
   [`capacitorStorageHostOptions.ts`](src/native/capacitorStorageHostOptions.ts)
-  wires [`src/index.tsx`](src/index.tsx) from that boot result: native installs
-  run in-process on `libtearleads_native` with `reuseDatabaseWorker: false` and
-  `releaseDatabaseOnPageHide: false` (plus `AppHostConfig.createEngineClient`
-  through
+  wires [`src/index.tsx`](src/index.tsx) directly to
   [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts)
-  when `nativeEngine` is available), while legacy `"webview"`-pinned installs
-  retain `reuseDatabaseWorker: true` and `releaseDatabaseOnPageHide: true`.
+  and OS keystore wrapping with `releaseDatabaseOnPageHide: false`.
   Fastlane store release lanes (`ios build_release` / `ios upload_release` and
   `android build_release` / `android upload_release`, plus
   `android build_release_apk`) invoke `build:mobile:{ios,android}`, bundle

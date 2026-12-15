@@ -84,6 +84,7 @@ mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_select;
 mod sync_lanes;
+mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
 mod sync_root_refresh;

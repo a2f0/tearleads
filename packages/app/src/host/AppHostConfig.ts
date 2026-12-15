@@ -10,10 +10,7 @@ import type {
   WrappingKeyKeystore,
   WrappingKeyMaterialStorage,
 } from "@tearleads/client-sdk";
-import type {
-  SQLiteRuntime,
-  StoragePersistencePolicy,
-} from "@tearleads/client-sdk/sqlite";
+import type { StoragePersistencePolicy } from "@tearleads/client-sdk/sqlite";
 import type { NavigationMode } from "@tearleads/windowing";
 import type { AppBuildInfo } from "./AppBuildInfo";
 import type { AppDiagnostics } from "./AppDiagnostics";
@@ -41,7 +38,6 @@ export type {
 export { type Scanner, ScannerPhotoCleanupError } from "./Scanner";
 export { APP_HOST_PROFILES, type AppHostProfile, resolveAppHostProfile };
 
-export type CreateSQLiteRuntimeFn = () => SQLiteRuntime;
 /** @public */
 export interface CreateEngineClientOptions {
   /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). */
@@ -169,14 +165,6 @@ export interface AppHostConfigOptions {
    * hosts that do not publish the Continuity dataset.
    */
   readonly continuityAssetsUrl?: string | undefined;
-  /**
-   * Raw persistent backing store for local encrypted blobs (for example native
-   * disk storage on Electrobun or Capacitor). `TearleadsProvider` wraps it with
-   * `createLazyEncryptedBlobStore` using the local keyring (preserving PIN
-   * locking) so only ciphertext ever reaches the backing store. Ignored when
-   * `createBlobStore` is also provided.
-   */
-  readonly createBackingBlobStore?: BlobStoreFactory | undefined;
   readonly createBlobStore?: BlobStoreFactory | undefined;
   /**
    * Opens the host's reactive Rust {@link EngineClient} backed by either the
@@ -241,16 +229,6 @@ export interface AppHostConfigOptions {
   readonly subscribeKeyboardVisibility?:
     | SubscribeKeyboardVisibilityFn
     | undefined;
-  readonly createSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
-  /**
-   * A dedicated SQLite worker for each account a manual seed derives from the
-   * owner's key (Continuity's roster members, the Sync Refusals read-only
-   * collaborator), which signs in beside the page's own and keeps its
-   * database in memory. Only shells that can run a second worker beside the
-   * page's own supply it (the web shell); without it the Seed tab does not
-   * offer those accounts. WebViews cannot (see `reuseDatabaseWorker`).
-   */
-  readonly createSeedAccountSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
   /**
    * Whether the Rust engine host permits local Continuity and Sync Refusals
    * fixture seeding (`allowLocalSeeding: true` on engine worker/host startup).
@@ -301,33 +279,20 @@ export interface AppHostConfigOptions {
   readonly profile?: AppHostProfile | undefined;
   readonly readNativeBuildNumber?: ReadNativeBuildNumberFn | undefined;
   /**
-   * Release the active SQLite runtime synchronously on `pagehide`. Browser and
-   * legacy WebView OPFS workers require this so an outgoing or cached page's
-   * worker does not keep exclusive OPFS `SyncAccessHandle` locks; native
-   * in-process SQLite hosts (`app-electrobun`, native `app-capacitor`) have no
-   * OPFS worker handles and set this to `false`. Persisted `pageshow`
-   * back/forward-cache restores still reload on every host so restored pages
-   * never run against handles superseded by a later page or stale in-memory
-   * store state. Defaults to `true`.
+   * Release the active Rust engine synchronously on `pagehide`. Browser OPFS
+   * workers require this so an outgoing or cached page's worker does not keep
+   * exclusive OPFS `SyncAccessHandle` locks; native in-process hosts
+   * (`app-electrobun`, native `app-capacitor`) have no OPFS worker handles and
+   * set this to `false`. Persisted `pageshow` back/forward-cache restores still
+   * reload on every host so restored pages never run against handles superseded
+   * by a later page or stale in-memory store state. Defaults to `true`.
    */
   readonly releaseDatabaseOnPageHide?: boolean | undefined;
   /**
-   * Reuse one long-lived SQLite worker across identity (database) switches by
-   * closing the current database and re-initializing the same worker onto the
-   * next one, instead of tearing the worker down and constructing a new one.
-   * Only legacy WebView-pinned Capacitor installs (and the Capacitor browser
-   * dev shell) set this alongside a dedicated worker: constructing a *second*
-   * worker fails on a WebView (a cross-tab owner re-election never answers
-   * `init`; a fresh dedicated module Worker errors on construction), which
-   * wedged provisioning of a second local identity. Native desktop/mobile
-   * hosts and the multi-tab web shell keep this off.
-   */
-  readonly reuseDatabaseWorker?: boolean | undefined;
-  /**
    * How the local SQLite database and OPFS blob store are persisted. When
-   * omitted, {@link DatabaseProvider} auto-detects (persistent OPFS-SAHPool
-   * when OPFS is available, in-memory otherwise). Platform shells that always
-   * have OPFS can pass `PERSISTENT_STORAGE_POLICY` explicitly.
+   * omitted, {@link AppRuntimeLifecycleProvider} auto-detects (persistent
+   * OPFS-SAHPool when OPFS is available, in-memory otherwise). Platform shells
+   * that always have OPFS can pass `PERSISTENT_STORAGE_POLICY` explicitly.
    */
   readonly storagePersistence?: StoragePersistencePolicy | undefined;
   /**

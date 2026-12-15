@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { act, render, waitFor } from "@testing-library/react";
-import { createDeferred } from "../../../../test/helpers/databaseRuntimeFactories";
+import { createDeferred } from "../../../../test/helpers/deferred";
 import {
   createProfileEditorHarness,
   installProfileEditorHost,

@@ -10,10 +10,6 @@ import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import { useIdentity } from "../identity/IdentityProvider";
 import { identityLinkAppUrl } from "../identity-links/identityLinkAppUrl";
 import { useLog } from "../logging/LogProvider";
-import {
-  createBrowserSeedAccounts,
-  openSeedAccountDatabases,
-} from "./browserSeedAccounts";
 import { createEngineBrowserSeedAccounts } from "./engineSeedAccounts";
 
 /**
@@ -46,12 +42,8 @@ export const SEED_ACCOUNTS_BLOCKED_REASONS: Readonly<
  * this page agreed to, so they wait for that agreement.
  */
 export function useSeedAccounts(): SeedAccounts {
-  const {
-    apiBaseUrl,
-    createSeedAccountEngineClient,
-    createSeedAccountSQLiteRuntime,
-    identityLinkWebUrl,
-  } = useAppHostConfig();
+  const { apiBaseUrl, createSeedAccountEngineClient, identityLinkWebUrl } =
+    useAppHostConfig();
   const engineClient = useIdentityEngineClient();
   const { signingFingerprint } = useIdentity();
   const pageAgreement = useLegalTermsAgreement().agreedVersion;
@@ -60,11 +52,7 @@ export function useSeedAccounts(): SeedAccounts {
   const { log } = useLog();
 
   return useMemo((): SeedAccounts => {
-    const useEngineSeedAccounts =
-      engineClient !== null &&
-      createSeedAccountEngineClient !== undefined &&
-      createSeedAccountSQLiteRuntime !== undefined;
-    if (!useEngineSeedAccounts && !createSeedAccountSQLiteRuntime) {
+    if (engineClient === null || createSeedAccountEngineClient === undefined) {
       return { status: "unsupported" };
     }
     // The page's agreement, or the one kept for this key from an earlier
@@ -80,38 +68,15 @@ export function useSeedAccounts(): SeedAccounts {
         configuredUrl: identityLinkWebUrl,
         currentHref: window.location.href,
       });
-    if (useEngineSeedAccounts) {
-      return {
-        create: (signal) =>
-          createEngineBrowserSeedAccounts({
-            acceptedLegalTermsVersion,
-            apiBaseUrl,
-            createEngineClient: createSeedAccountEngineClient,
-            detectDeviceDescriptor,
-            identityLinkUrl: resolveIdentityLinkUrl(),
-            log,
-            openDatabase: openSeedAccountDatabases(
-              createSeedAccountSQLiteRuntime,
-            ),
-            signal,
-          }),
-        status: "ready",
-      };
-    }
-    if (!createSeedAccountSQLiteRuntime) {
-      return { status: "unsupported" };
-    }
     return {
       create: (signal) =>
-        createBrowserSeedAccounts({
+        createEngineBrowserSeedAccounts({
           acceptedLegalTermsVersion,
           apiBaseUrl,
+          createEngineClient: createSeedAccountEngineClient,
           detectDeviceDescriptor,
           identityLinkUrl: resolveIdentityLinkUrl(),
           log,
-          openDatabase: openSeedAccountDatabases(
-            createSeedAccountSQLiteRuntime,
-          ),
           signal,
         }),
       status: "ready",
@@ -120,7 +85,6 @@ export function useSeedAccounts(): SeedAccounts {
     agreements,
     apiBaseUrl,
     createSeedAccountEngineClient,
-    createSeedAccountSQLiteRuntime,
     detectDeviceDescriptor,
     engineClient,
     identityLinkWebUrl,

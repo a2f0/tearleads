@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
 import {
@@ -43,6 +43,7 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
     useEffect(() => {
       function AppWithMenu() {
         const { setSidebar } = useWindowSidebar();
+        const [menuOpen, setMenuOpen] = useState(false);
         const backAction = useMemo(
           () => ({ label: "Back", onClick: onBack }),
           [],
@@ -71,10 +72,17 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
 
         return (
           <div>
-            <button type="button">Content Action</button>
-            <Menu onClose={() => {}} position={{ x: 10, y: 10 }}>
-              <MenuItem label="Rename" onClick={() => {}} />
-            </Menu>
+            <button type="button" onClick={() => setMenuOpen(true)}>
+              Content Action
+            </button>
+            {menuOpen ? (
+              <Menu
+                onClose={() => setMenuOpen(false)}
+                position={{ x: 10, y: 10 }}
+              >
+                <MenuItem label="Rename" onClick={() => {}} />
+              </Menu>
+            ) : null}
           </div>
         );
       }
@@ -91,6 +99,12 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
     </WindowStateProvider>,
   );
 
+  const contentAction = await view.findByRole("button", {
+    name: "Content Action",
+  });
+  contentAction.focus();
+  fireEvent.click(contentAction);
+
   const renameButton = await view.findByRole("button", { name: "Rename" });
   renameButton.focus();
 
@@ -104,8 +118,10 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
   expect(onBack).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(renameButton);
 
-  // Tab is also ignored by Window's pane handler (left to Menu's own leaveMenu).
+  // Tab is also ignored by Window's pane handler (left to Menu's own leaveMenu,
+  // which returns focus to the trigger and lets Tab move on natively).
   expect(fireEvent.keyDown(renameButton, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(contentAction);
   expect(onBack).not.toHaveBeenCalled();
 });
 

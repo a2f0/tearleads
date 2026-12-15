@@ -81,6 +81,7 @@ const namespaceVaultsByName = new Map<
   string,
   Map<string, InMemoryEngineVault>
 >();
+const activeVaultMaps = new Set<Map<string, InMemoryEngineVault>>();
 const allOpenTestDatabases = new Set<Database>();
 
 export function closeDatabaseBestEffort(db: Database): void {
@@ -97,13 +98,14 @@ export function trackOpenTestDatabase(db: Database): void {
 }
 
 export function clearInMemoryTestEngineVaults(): void {
-  for (const vaults of namespaceVaultsByName.values()) {
+  for (const vaults of activeVaultMaps) {
     for (const vault of vaults.values()) {
       closeDatabaseBestEffort(vault.db);
       vault.blobs.clear();
     }
     vaults.clear();
   }
+  activeVaultMaps.clear();
   namespaceVaultsByName.clear();
   for (const db of Array.from(allOpenTestDatabases)) {
     closeDatabaseBestEffort(db);
@@ -129,6 +131,9 @@ function deleteVaultEntry(
   const existing = vaults.get(dbName);
   if (!existing) return;
   vaults.delete(dbName);
+  if (vaults.size === 0) {
+    activeVaultMaps.delete(vaults);
+  }
   existing.blobs.clear();
   closeDatabaseBestEffort(existing.db);
 }
@@ -179,6 +184,7 @@ export function createInMemoryEngineClientFactory(options?: {
         allOpenTestDatabases.add(db);
         vault = { blobs: new Map(), db };
         vaults.set(openOptions.dbName, vault);
+        activeVaultMaps.add(vaults);
       }
       const allowLocalSeeding =
         options?.allowLocalSeeding === true ||

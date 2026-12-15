@@ -21,7 +21,6 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
 
 const unexpectedSecurityIncidents: BackupSecurityIncidentRecorder = {
   async record(error) {
@@ -154,40 +153,6 @@ test("backup export skips FTS5 virtual/shadow tables and restore transparently r
         r.itemKind === "container" ? r.id : r.localId,
       ),
     ).toEqual(["folder-1"]);
-
-    // dumpDatabaseCharacteristics skips FTS5 virtual and shadow tables cleanly.
-    const characteristicLines: string[] = [];
-    await dumpDatabaseCharacteristics(
-      {
-        exec: async ({ bind, rowMode, sql }) => {
-          const rows = rowMode
-            ? await targetExecSql(sql, bind, { rowMode })
-            : await targetExecSql(sql, bind);
-          return { rows };
-        },
-      },
-      (message) => characteristicLines.push(message),
-    );
-    expect(
-      characteristicLines.some((line) => line.includes("Failed to read")),
-    ).toBe(false);
-    expect(
-      characteristicLines.some((line) =>
-        line.includes("document_search_content: 1 row(s)"),
-      ),
-    ).toBe(true);
-    expect(
-      characteristicLines.some((line) =>
-        line.includes("container_search_content: 1 row(s)"),
-      ),
-    ).toBe(true);
-    expect(
-      characteristicLines.some(
-        (line) =>
-          line.includes("document_search_fts_") ||
-          line.includes("container_search_fts_"),
-      ),
-    ).toBe(false);
   } finally {
     source.close();
     target.close();

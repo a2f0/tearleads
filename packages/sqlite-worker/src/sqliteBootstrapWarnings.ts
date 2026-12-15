@@ -6,9 +6,6 @@ const AUTO_OPFS_VFS_IGNORED_REASONS = [
   "Missing SharedArrayBuffer and/or Atomics",
   "The OPFS sqlite3_vfs cannot run in the main thread",
 ];
-const AUTO_OPFS_VFS_WARN_FILTER_INSTALLED = Symbol.for(
-  "tearleads.sqliteWorker.autoOpfsVfsWarnFilterInstalled",
-);
 
 function warningText(value: unknown): string {
   if (typeof value === "string") {
@@ -54,27 +51,6 @@ export function isIgnorableAutoOpfsVfsWarning(
       firstMessage.includes(AUTO_OPFS_VFS_WARNING)) &&
     hasIgnoredAutoOpfsVfsReason(fullMessage)
   );
-}
-
-export function installSqliteBootstrapWarningFilter(): void {
-  if (
-    Reflect.get(console, AUTO_OPFS_VFS_WARN_FILTER_INSTALLED) === true ||
-    typeof console.warn !== "function"
-  ) {
-    return;
-  }
-
-  const originalWarn = console.warn;
-  const filteredWarn: typeof console.warn = (...args) => {
-    if (isIgnorableAutoOpfsVfsWarning(args)) {
-      return;
-    }
-
-    Reflect.apply(originalWarn, console, args);
-  };
-
-  Reflect.set(console, "warn", filteredWarn);
-  Reflect.set(console, AUTO_OPFS_VFS_WARN_FILTER_INSTALLED, true);
 }
 
 function sqliteApiConfigWithFilteredWarnings(

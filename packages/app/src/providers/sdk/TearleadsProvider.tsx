@@ -26,7 +26,6 @@ import { LOCAL_BLOB_STORE_SCOPE_NAMESPACE } from "../local-keyring/localKeyringS
 import { useLog } from "../logging/LogProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
 import { createPrincipalHistoryKeyProvider } from "./principalHistoryKeyProvider";
-import { useServerEventsBinding } from "./serverEventsBinding";
 import { appThumbnailOptions } from "./thumbnails/appThumbnailOptions";
 import { useThumbnailPreferenceSync } from "./thumbnails/thumbnailPreference";
 import { useSdkDiagnostics } from "./useSdkDiagnostics";
@@ -63,14 +62,7 @@ function allowDevelopmentBlobStoreFallback(): boolean {
   return DEVELOPMENT_HOSTNAMES.has(location.hostname);
 }
 
-function createDevelopmentBlobStoreFactory(
-  createBackingBlobStore?: BlobStoreFactory | undefined,
-): BlobStoreFactory {
-  if (createBackingBlobStore) {
-    throw new Error(
-      "A local keyring is required to encrypt blobs written to createBackingBlobStore.",
-    );
-  }
+function createDevelopmentBlobStoreFactory(): BlobStoreFactory {
   if (!allowDevelopmentBlobStoreFallback()) {
     throw new Error(
       "AppHostConfig.createBlobStore is required outside local development.",
@@ -88,7 +80,6 @@ function localBlobStoreKeyPurpose(namespace: string): LocalKeyPurpose {
 }
 
 function createLocalKeyringBlobStoreFactory(input: {
-  readonly createBackingBlobStore?: BlobStoreFactory | undefined;
   readonly createLocalKeyring: () => LocalKeyring;
 }): BlobStoreFactory {
   let keyring: LocalKeyring | null = null;
@@ -115,10 +106,8 @@ function createLocalKeyringBlobStoreFactory(input: {
   }
 
   return (namespace) =>
-    createLazyEncryptedBlobStore(
-      namespace,
-      () => deriveBlobStoreKey(namespace),
-      input.createBackingBlobStore,
+    createLazyEncryptedBlobStore(namespace, () =>
+      deriveBlobStoreKey(namespace),
     );
 }
 
@@ -217,7 +206,6 @@ function useNetworkTransitionLog(tearleads: Tearleads): void {
 
 function useBlobStoreFactory(
   createBlobStore: BlobStoreFactory | undefined,
-  createBackingBlobStore: BlobStoreFactory | undefined,
   createLocalKeyring: (() => LocalKeyring) | undefined,
 ): BlobStoreFactory {
   return useMemo((): BlobStoreFactory => {
@@ -227,26 +215,21 @@ function useBlobStoreFactory(
 
     if (createLocalKeyring) {
       return createLocalKeyringBlobStoreFactory({
-        createBackingBlobStore,
         createLocalKeyring,
       });
     }
 
-    return createDevelopmentBlobStoreFactory(createBackingBlobStore);
-  }, [createBackingBlobStore, createBlobStore, createLocalKeyring]);
+    return createDevelopmentBlobStoreFactory();
+  }, [createBlobStore, createLocalKeyring]);
 }
 
-export function TearleadsProvider({
-  children,
-  disableServerEvents = false,
-}: PropsWithChildren<{ readonly disableServerEvents?: boolean | undefined }>) {
+export function TearleadsProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const { syncEnabled } = useSyncMode();
   const blobStoreFactory = useBlobStoreFactory(
     hostConfig.createBlobStore,
-    hostConfig.createBackingBlobStore,
     localKeyringLock.createLocalKeyring,
   );
   const [tearleads] = useState(() => {
@@ -321,15 +304,6 @@ export function TearleadsProvider({
   useNetworkTransitionLog(tearleads);
   useSdkDiagnostics(tearleads, hostConfig.diagnostics);
   useTearleadsDisposeOnUnmount(tearleads);
-  useServerEventsBinding(
-    tearleads,
-    disableServerEvents ? "" : hostConfig.wsUrl,
-    runtimeAuth.authToken,
-    log,
-    syncEnabled && !disableServerEvents,
-    runtimeInput.state.online,
-    hostConfig.subscribeConnectionRefresh,
-  );
 
   return (
     <SdkContext.Provider value={tearleads}>

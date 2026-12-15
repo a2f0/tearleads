@@ -1,11 +1,15 @@
 import type { LocalKeyPurpose, LocalKeyring } from "@tearleads/client-sdk";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
-import { MISSING_LOCAL_KEYRING_SQLITE_ERROR } from "../db/sqliteCipherKey";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
 import {
   LOCAL_BLOB_STORE_SCOPE_NAMESPACE,
   LOCAL_SQLITE_SCOPE_NAMESPACE,
 } from "../local-keyring/localKeyringScopes";
+
+export const MISSING_LOCAL_KEYRING_SQLITE_ERROR =
+  "A local keyring is required to encrypt the persistent SQLite database. " +
+  "Refusing to fall back to a development key (the database would later " +
+  "fail to decrypt once a keyring becomes available).";
 
 const KEY_DERIVATION_TIMEOUT_MS = 15_000;
 

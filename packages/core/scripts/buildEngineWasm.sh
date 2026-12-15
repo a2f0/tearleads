@@ -63,10 +63,10 @@ wasm-opt -Oz \
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-# Engine WASM budget (2,275,000B): raised from 2,250,000B in Wave 8B when
-# adding `listBlobInfo`, read-only `verifyDocumentHistory`, durable cold-start
-# sync recovery, and pairing handoff into `tearleads_engine_wasm.wasm` (~2.26MB).
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2275000}"
+# Engine WASM budget (2,290,000B): raised from 2,275,000B in Wave 9A-2 when
+# adding `organizationMembershipsRevision` reconnect reconciliation into
+# `tearleads_engine_wasm.wasm` (~2.28MB).
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2290000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2

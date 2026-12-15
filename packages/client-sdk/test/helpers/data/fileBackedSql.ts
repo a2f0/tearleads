@@ -1,39 +1,63 @@
+import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDatabaseWorkerClient } from "@tearleads/sqlite-worker/client";
-import { createExecSql } from "../../../src/data/sqlite/sqlSchema";
+import {
+  createExecSql,
+  type ExecSqlClientLike,
+  type SqlArrayRow,
+  type SqlRow,
+} from "../../../src/data/sqlite/sqlSchema";
+
+function execOnDatabase(
+  database: Database,
+  options: Parameters<ExecSqlClientLike["exec"]>[0],
+): Array<SqlRow | SqlArrayRow> {
+  const { sql, bind, rowMode } = options;
+  if (bind === undefined && /;\s*\S/.test(sql.trim().replace(/;\s*$/, ""))) {
+    database.exec(sql);
+    return [];
+  }
+  const parameters = Array.isArray(bind)
+    ? [...bind]
+    : bind === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(bind).map(([key, value]) => [
+            /^[$:@]/.test(key) ? key : `$${key}`,
+            value,
+          ]),
+        );
+  const statement = database.query(sql);
+  try {
+    return (
+      rowMode === "array"
+        ? parameters === undefined
+          ? statement.values()
+          : statement.values(parameters as never)
+        : parameters === undefined
+          ? statement.all()
+          : statement.all(parameters as never)
+    ) as Array<SqlRow | SqlArrayRow>;
+  } finally {
+    statement.finalize();
+  }
+}
 
 export async function openFileBackedSql(path: string) {
-  const worker = new Worker(
-    new URL("./fileBackedSqlWorker.ts", import.meta.url).href,
-  );
-  const client = createDatabaseWorkerClient(worker);
+  const database = new Database(path);
   const statements: string[] = [];
-  // Count actual requests posted to the worker, not Drizzle builder calls.
-  const postMessage = worker.postMessage.bind(worker);
-  worker.postMessage = (message, transfer) => {
-    if (message.method === "exec") statements.push(message.params.sql);
-    if (Array.isArray(transfer)) postMessage(message, transfer);
-    else postMessage(message, transfer);
+  const client: ExecSqlClientLike = {
+    async exec(options) {
+      statements.push(options.sql);
+      return { rows: execOnDatabase(database, options) };
+    },
   };
-  try {
-    await client.init({ dbName: path, cipher: "chacha20", key: "test-only" });
-  } catch (error) {
-    client.destroy();
-    worker.terminate();
-    throw error;
-  }
   return {
     execSql: createExecSql(client),
     statements,
     async close() {
-      try {
-        await client.close();
-      } finally {
-        client.destroy();
-        worker.terminate();
-      }
+      database.close();
     },
   };
 }

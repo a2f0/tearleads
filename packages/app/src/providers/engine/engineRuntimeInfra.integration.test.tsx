@@ -75,11 +75,7 @@ test("rust-engine AppRuntimeProvider overlays RuntimeSnapshot.infra dbStatus/dbI
   );
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );
@@ -163,11 +159,7 @@ test("generating a second identity in rust-engine mode bootstraps its root conta
   });
 
   const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
       <Probe />
     </AppRuntimeProvider>,
   );

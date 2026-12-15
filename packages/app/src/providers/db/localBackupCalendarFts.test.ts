@@ -21,7 +21,6 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
 
 const unexpectedSecurityIncidents: BackupSecurityIncidentRecorder = {
   async record(error) {
@@ -158,32 +157,6 @@ test("backup export skips calendar FTS5 virtual/shadow tables and restore transp
     await targetExecSql(
       `INSERT INTO "document_calendar_items_fts_trigram"("document_calendar_items_fts_trigram") VALUES('integrity-check')`,
     );
-
-    const characteristicLines: string[] = [];
-    await dumpDatabaseCharacteristics(
-      {
-        exec: async ({ bind, rowMode, sql }) => {
-          const rows = rowMode
-            ? await targetExecSql(sql, bind, { rowMode })
-            : await targetExecSql(sql, bind);
-          return { rows };
-        },
-      },
-      (message) => characteristicLines.push(message),
-    );
-    expect(
-      characteristicLines.some((line) => line.includes("Failed to read")),
-    ).toBe(false);
-    expect(
-      characteristicLines.some((line) =>
-        line.includes("document_calendar_items: 1 row(s)"),
-      ),
-    ).toBe(true);
-    expect(
-      characteristicLines.some((line) =>
-        line.includes("document_calendar_items_fts_"),
-      ),
-    ).toBe(false);
   } finally {
     source.close();
     target.close();

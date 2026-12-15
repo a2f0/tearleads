@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Window } from "./Window";
 import {
   useWindowBackAction,
@@ -323,6 +323,73 @@ test("window hides sidebar chrome until sidebar content is registered", async ()
   });
   expect(view.queryByText("Show Sidebar")).toBeNull();
   expect(view.queryByText("Hide Sidebar")).toBeNull();
+});
+
+test("toggling the sidebar keeps window children mounted and preserves their state", async () => {
+  let mountCount = 0;
+  let unmountCount = 0;
+
+  function StatefulSidebarContent() {
+    const { setSidebar } = useWindowSidebar();
+    const [count, setCount] = useState(0);
+
+    useEffect(() => {
+      mountCount += 1;
+      setSidebar(<div>Stateful Sidebar</div>);
+      return () => {
+        unmountCount += 1;
+        setSidebar(null);
+      };
+    }, [setSidebar]);
+
+    return (
+      <button type="button" onClick={() => setCount((value) => value + 1)}>
+        Count: {count}
+      </button>
+    );
+  }
+
+  function StatefulSidebarHarness() {
+    const { create } = useWindowActions();
+
+    useEffect(() => {
+      create("Stateful Window", 0, 0, StatefulSidebarContent, {
+        initialShowSidebar: false,
+      });
+    }, [create]);
+
+    return <RenderedWindows />;
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <StatefulSidebarHarness />
+    </WindowStateProvider>,
+  );
+
+  const counterButton = await view.findByRole("button", { name: "Count: 0" });
+  fireEvent.click(counterButton);
+  expect(view.getByRole("button", { name: "Count: 1" })).toBeTruthy();
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
+
+  fireEvent.click(view.getByText("View"));
+  fireEvent.click(await view.findByText("Show Sidebar"));
+  await view.findByText("Stateful Sidebar");
+
+  expect(view.getByRole("button", { name: "Count: 1" })).toBeTruthy();
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
+
+  fireEvent.click(view.getByText("View"));
+  fireEvent.click(await view.findByText("Hide Sidebar"));
+  await waitFor(() => {
+    expect(view.queryByText("Stateful Sidebar")).toBeNull();
+  });
+
+  expect(view.getByRole("button", { name: "Count: 1" })).toBeTruthy();
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
 });
 
 test("window chrome renders no status bar band while idle", async () => {

@@ -14,12 +14,18 @@ use super::realtime_interest::{
 };
 use super::ws_codec::{DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsServerMessage};
 
+#[derive(Clone, Copy)]
+pub(super) struct ContainersAck<'a> {
+    pub(super) declaration_id: &'a str,
+    pub(super) accepted_ids: &'a [String],
+    pub(super) memberships_revision: Option<&'a str>,
+}
+
 impl RealtimeController {
     pub(super) fn handle_containers_ack<W, F>(
         &mut self,
         ws: &mut W,
-        declaration_id: &str,
-        accepted_ids: &[String],
+        ack: ContainersAck<'_>,
         tree_ready: bool,
         load_nodes: F,
         effects: &mut RealtimeEffects,
@@ -29,8 +35,8 @@ impl RealtimeController {
         F: FnOnce() -> Result<Vec<InterestContainerNode>, SyncError>,
     {
         let (processed, retry) = self.pending_acks.apply_ack(
-            declaration_id,
-            accepted_ids,
+            ack.declaration_id,
+            ack.accepted_ids,
             &mut self.declared_containers,
             self.tree_generation,
         );
@@ -42,7 +48,7 @@ impl RealtimeController {
             declaration_id: ref expected_id,
             ..
         } = self.state
-            && expected_id == declaration_id
+            && expected_id == ack.declaration_id
         {
             let proposed_wait_id = self.next_wait_id;
             self.next_wait_id = self.next_wait_id.saturating_add(1);
@@ -63,6 +69,16 @@ impl RealtimeController {
             self.reconnect.on_acknowledged();
             effects.outcome = RealtimeOutcomeKind::InitialAcknowledged;
             effects.crawl_root_lane = true;
+            let revision_matches = matches!(
+                (
+                    self.applied_memberships_revision.as_deref(),
+                    ack.memberships_revision,
+                ),
+                (Some(held), Some(ack_rev)) if held == ack_rev
+            );
+            if !revision_matches {
+                effects.refresh_organization_memberships = true;
+            }
         }
         if retry || self.pending_acks.take_resync_requested() {
             let nodes = load_nodes()?;
@@ -83,7 +99,10 @@ impl RealtimeController {
             .cloned()
             .collect();
         let decl_id = self.alloc_declaration_id("container-interest");
-        let encoded = encode_container_decl(kind, &decl_id, &bounded)?;
+        let memberships_revision = matches!(kind, ContainerDeclKind::Initial)
+            .then(|| self.applied_memberships_revision.as_deref())
+            .flatten();
+        let encoded = encode_container_decl(kind, &decl_id, &bounded, memberships_revision)?;
         ws.send(WebSocketFrame::Text(encoded))?;
         self.pending_acks
             .register(&decl_id, &bounded, self.tree_generation);

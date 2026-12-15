@@ -11,7 +11,7 @@ import {
   createMemoryBlobStore,
   Tearleads,
 } from "@tearleads/client-sdk";
-import type { SQLiteRuntime } from "@tearleads/client-sdk/sqlite";
+import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
@@ -30,20 +30,13 @@ async function createInMemorySdk(
   onExec?: (sql: string) => Promise<void> | void,
 ) {
   const db = await createTestExecSql(name);
-  const client: SQLiteRuntime["client"] = {
-    close: async () => ({ ok: true }),
-    delete: async () => ({ ok: true }),
-    destroy() {},
+  const client: ExecSqlClientLike = {
     exec: async ({ bind, rowMode, sql }) => {
       await onExec?.(sql);
       return {
-        ok: true,
         rows: await db.execSql(sql, bind, { rowMode: rowMode ?? "object" }),
       };
     },
-    init: async () => ({ ok: true }),
-    ping: async () => ({ ok: true, message: "pong" }),
-    wipeStorage: async () => ({ ok: true }),
   };
   const metrics = new ApiRequestMetrics();
   const sdk = new Tearleads({

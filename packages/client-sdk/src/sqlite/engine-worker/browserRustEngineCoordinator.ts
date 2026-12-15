@@ -1,4 +1,4 @@
-import { evictCachedDatabasePages } from "@tearleads/sqlite-worker/runtime";
+import { evictCachedDatabasePages } from "@tearleads/sqlite-worker/cached-page-eviction";
 import type { DatabasePersistenceMode } from "@tearleads/sqlite-worker/types";
 import { DEFAULT_RUST_COMMAND_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
 import { defaultRustLockName } from "./coLocatedRustCrossTab";

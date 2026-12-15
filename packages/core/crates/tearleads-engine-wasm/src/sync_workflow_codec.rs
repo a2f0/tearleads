@@ -64,6 +64,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         | PendingHttpOp::IntentReplay(_)
         | PendingHttpOp::DocumentSync(_)
         | PendingHttpOp::AttachmentSync(_)
+        | PendingHttpOp::RefreshOrganizationMemberships { .. }
         | PendingHttpOp::Logout { .. } => None,
     }
 }
@@ -205,6 +206,12 @@ impl WasmSyncRuntime {
         {
             pending_atts.push(json!({ "localId": local_id, "documentId": document_id }));
         }
+        let memberships_json: Vec<Value> = self
+            .memberships
+            .applied
+            .iter()
+            .map(crate::sync_memberships::encode_organization_membership)
+            .collect();
         json!({
             "lifecycle": lifecycle,
             "authenticated": self.engine.session().is_some(),
@@ -215,6 +222,8 @@ impl WasmSyncRuntime {
             "rootListingConfirmedGeneration": self.root_listing_refresh.confirmed_generation(),
             "rootListingConfirmedAt": self.root_listing_refresh.confirmed_at(),
             "rootRefreshInProgress": self.root_listing_refresh.is_refresh_in_progress(),
+            "organizationMembershipsRevision": self.engine.realtime().applied_memberships_revision(),
+            "organizationMemberships": memberships_json,
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
             "pendingDocumentSyncs": pending_docs,

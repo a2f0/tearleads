@@ -39,35 +39,29 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 /** The measured restart's interest acknowledgement latency. */
 const ACKNOWLEDGEMENT_LATENCY_MS = 300;
 
-test("restart storage survives a closed and terminated worker", async () => {
+test("restart storage survives a closed engine client", async () => {
   const storage = createPersistedPaneStorage();
   const options = {
     dbName: "restart-canary",
-    cipher: "chacha20",
     key: "test",
+    persistence: "memory",
+    scopeKey: "restart-canary",
   } as const;
-  const first = storage.createRuntime();
-  await first.client.init(options);
-  await first.client.exec({ sql: "CREATE TABLE restart_canary (value TEXT)" });
-  await first.client.exec({
-    sql: "INSERT INTO restart_canary VALUES ('persisted')",
-  });
-  await first.client.close();
-  first.terminateNow();
-  const second = storage.createRuntime();
+  const first = await storage.createEngineClient(options);
+  storage.execEngineSql("CREATE TABLE restart_canary (value TEXT)");
+  storage.execEngineSql("INSERT INTO restart_canary VALUES ('persisted')");
+  await first.close();
+  const second = await storage.createEngineClient(options);
   try {
-    await second.client.init(options);
-    const tables = await second.client.exec({
-      sql: "SELECT name FROM sqlite_master WHERE name = 'restart_canary'",
-    });
-    expect(tables.rows).toEqual([{ name: "restart_canary" }]);
-    expect(
-      (await second.client.exec({ sql: "SELECT value FROM restart_canary" }))
-        .rows,
-    ).toEqual([{ value: "persisted" }]);
+    const tables = storage.execEngineSql(
+      "SELECT name FROM sqlite_master WHERE name = 'restart_canary'",
+    );
+    expect(tables).toEqual([{ name: "restart_canary" }]);
+    expect(storage.execEngineSql("SELECT value FROM restart_canary")).toEqual([
+      { value: "persisted" },
+    ]);
   } finally {
-    await second.client.close();
-    second.terminateNow();
+    await second.close();
   }
 });
 
@@ -142,39 +136,22 @@ async function measureRestart(input: {
   const first = renderLifecyclePane(hostConfig);
   await seedLifecycleTree(first.pane, input.notesPerFolder, input.extraFolders);
   const firstEngine = first.engineClient();
-  const usingEngine = firstEngine !== null;
+  invariant(firstEngine, "Expected Rust engine client on first launch");
   await waitForLifecycleConnection(first.sdk(), 1, first.engineClient);
   await waitForPersistedPaneLocalIdentity(namespace);
   const userId = getPaneUserId(first.pane);
   const firstSdk = first.sdk();
-  const firstTree = usingEngine
-    ? null
-    : firstSdk.deviceFirst.open().containerStore;
   expect(await listLifecyclePendingWritesCount(firstSdk, firstEngine)).toBe(0);
   // A local-only sentinel cannot be recreated by the test API. Its survival
   // distinguishes reopening SQLite from recovering a new DB from the server.
-  if (usingEngine) {
-    storage.execEngineSql("CREATE TABLE restart_canary (value TEXT)");
-    storage.execEngineSql("INSERT INTO restart_canary VALUES (?)", [userId]);
-  } else {
-    await firstSdk.runtime
-      .input()
-      .infra.execSql("CREATE TABLE restart_canary (value TEXT)");
-    await firstSdk.runtime
-      .input()
-      .infra.execSql("INSERT INTO restart_canary VALUES (?)", [userId]);
-  }
+  storage.execEngineSql("CREATE TABLE restart_canary (value TEXT)");
+  storage.execEngineSql("INSERT INTO restart_canary VALUES (?)", [userId]);
   const dispose = spyOn(firstSdk, "dispose");
   await unmountLifecyclePane(first);
   expect(dispose).toHaveBeenCalledTimes(1);
   dispose.mockRestore();
   const expectWorkersClosed = async (count: number) => {
-    if (usingEngine) {
-      await waitFor(() => expect(storage.closedEngineClients.size).toBe(count));
-      return;
-    }
-    await waitFor(() => expect(storage.closedWorkers.size).toBe(count));
-    expect(storage.workers.every((worker) => worker.terminated)).toBe(true);
+    await waitFor(() => expect(storage.closedEngineClients.size).toBe(count));
   };
   await expectWorkersClosed(1);
 
@@ -218,47 +195,24 @@ async function measureRestart(input: {
           expect(crawlHeld).toBe(true);
         });
         const secondEngine = second.engineClient();
+        invariant(secondEngine, "Expected Rust engine client on restart");
         // The root refresh takes its turn among the sweeps at once, ahead
         // of the catch-up, which is still waiting on the crawl.
-        if (secondEngine) {
-          const rootRefresh = secondEngine.dispatch({
-            method: "syncRefreshRootLane",
-          });
-          rootRefreshRequested.resolve();
-          await rootRefresh;
-        } else {
-          const rootRefresh = second
-            .sdk()
-            .deviceFirst.open()
-            .reconciler.reconcileRootContainersNow();
-          rootRefreshRequested.resolve();
-          await rootRefresh;
-        }
+        const rootRefresh = secondEngine.dispatch({
+          method: "syncRefreshRootLane",
+        });
+        rootRefreshRequested.resolve();
+        await rootRefresh;
       }
       await waitForLifecycleConnection(second.sdk(), 1, second.engineClient);
       const secondEngine = second.engineClient();
       expect(second.sdk()).not.toBe(firstSdk);
-      if (usingEngine) {
-        expect(secondEngine).not.toBeNull();
-        expect(secondEngine).not.toBe(firstEngine);
-      } else {
-        expect(second.sdk().deviceFirst.open().containerStore).not.toBe(
-          firstTree,
-        );
-      }
+      expect(secondEngine).not.toBeNull();
+      expect(secondEngine).not.toBe(firstEngine);
       expect(getPaneUserId(second.pane)).toBe(userId);
-      if (usingEngine) {
-        expect(
-          storage.execEngineSql("SELECT value FROM restart_canary"),
-        ).toEqual([{ value: userId }]);
-      } else {
-        expect(
-          await second
-            .sdk()
-            .runtime.input()
-            .infra.execSql("SELECT value FROM restart_canary"),
-        ).toEqual([{ value: userId }]);
-      }
+      expect(storage.execEngineSql("SELECT value FROM restart_canary")).toEqual(
+        [{ value: userId }],
+      );
       await openExplorer(second.pane);
       for (const name of ["Canary A", "Canary B"]) {
         expect(getExplorerSidebarItem(second.pane, name)).toBeTruthy();
@@ -271,30 +225,17 @@ async function measureRestart(input: {
       await waitForLifecycleQuiet();
       // Every row these lanes listed is this device's own write, which its
       // cursor already counts and whose access head its record names.
-      if (usingEngine) {
-        expect(
-          storage.execEngineSql(
-            "SELECT document_id FROM document_listing_revalidations",
-          ),
-        ).toEqual([]);
-      } else {
-        expect(
-          await second
-            .sdk()
-            .runtime.input()
-            .infra.execSql(
-              "SELECT document_id FROM document_listing_revalidations",
-            ),
-        ).toEqual([]);
-      }
+      expect(
+        storage.execEngineSql(
+          "SELECT document_id FROM document_listing_revalidations",
+        ),
+      ).toEqual([]);
     },
   });
   expectLifecycleReads(requests);
   await expectNoLateLifecycleRequests();
   expect(sentBeforeAcknowledgement).toEqual([]);
-  const initNames = usingEngine
-    ? storage.initializedEngineDatabaseNames
-    : storage.initializedDatabaseNames;
+  const initNames = storage.initializedEngineDatabaseNames;
   expect(initNames).toHaveLength(2 + settledRestarts);
   expect(new Set(initNames).size).toBe(1);
   invariant(restarted, "Expected restarted pane");

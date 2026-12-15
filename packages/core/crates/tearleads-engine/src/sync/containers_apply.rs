@@ -48,6 +48,29 @@ fn validate_parent_lane_entries(
     Ok(())
 }
 
+/// Returns `true` when `frontier` matches or semantically covers
+/// `through_version` (matching TS `cursorCovers` / `satisfiesVersionVector`).
+///
+/// Exact string equality avoids decoding on matching strings and keeps
+/// synthetic unit fixtures working; when `loro::VersionVector`'s `FxHashMap`
+/// iteration order encodes equivalent frontiers to different base64 strings,
+/// semantic Loro version-vector coverage is decisive.
+pub(super) fn frontier_covers_through_version(
+    frontier: &str,
+    through_version: Option<&str>,
+) -> bool {
+    if frontier.is_empty() {
+        return false;
+    }
+    let Some(through) = through_version.filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    if through == frontier {
+        return true;
+    }
+    crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
+}
+
 fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
@@ -67,7 +90,10 @@ fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
                     .through_update_count
                     .is_some_and(|c| c >= item.metadata_update_count)
                 && meta_doc.as_ref().is_some_and(|d| {
-                    prog.through_version.as_deref() == Some(d.snapshot_end_version.as_str())
+                    frontier_covers_through_version(
+                        &d.snapshot_end_version,
+                        prog.through_version.as_deref(),
+                    )
                 })
         })
         && list_queued_history_updates(tx, meta_kind, &item.id)?.is_empty())

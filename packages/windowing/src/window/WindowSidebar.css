@@ -6,6 +6,12 @@
   overflow: hidden;
 }
 
+/* When WindowBody itself carries `.window-sidebar-layout`, let `flex: 1` inside
+   the column `.window` govern height instead of `height: 100%`. */
+.window-body.window-sidebar-layout {
+  height: auto;
+}
+
 .window-sidebar {
   overflow: auto;
   scrollbar-gutter: var(--scrollbar-gutter);

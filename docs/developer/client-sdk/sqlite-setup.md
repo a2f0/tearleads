@@ -1,41 +1,21 @@
 # SQLite setup for SDK hosts
 
-Hosts that own API routing, encrypted blob storage, keyring-derived
-`localKeys` (see [Local Keyring](local-keyring.md#local-keyring)),
-and logging can pass those adapters explicitly:
+Browser hosts run encrypted SQLite inside the co-located Rust engine Dedicated
+Worker (`/engine-worker.js`), using keyring-derived `localKeys` (see
+[Local Keyring](local-keyring.md#local-keyring)):
 
 ```ts
-import {
-  createEncryptedBlobStore,
-  Tearleads,
-} from "@tearleads/client-sdk";
-import {
-  createSQLiteRuntime,
-} from "@tearleads/client-sdk/sqlite";
+import { createBrowserRustEngineClient } from "@tearleads/client-sdk";
 
-const sqliteRuntime = createSQLiteRuntime();
-await sqliteRuntime.client.init({
+const engine = createBrowserRustEngineClient({
+  workerUrl: "/engine-worker.js",
+  blobKey: localKeys.blobStoreKey,
+});
+await engine.open({
   dbName: "/app-identity.db",
-  cipher: "chacha20",
-  key: localKeys.sqliteKey,
+  sqliteKey: localKeys.sqliteKey,
   persistence: "opfs-sahpool",
 });
-
-const tearleads = new Tearleads({
-  apiBaseUrl: "http://localhost:3000",
-  blobStoreFactory: (namespace) =>
-    createEncryptedBlobStore(namespace, { key: localKeys.blobStoreKey }),
-  database: {
-    client: sqliteRuntime.client,
-    id: sqliteRuntime.id,
-  },
-  logger: {
-    log: console.log,
-    logError: console.error,
-  },
-});
-
-const { rootContainerId } = await tearleads.identity.generate();
 ```
 
 SQLite defaults to `"memory"`, which loses its database on worker restart or
@@ -49,38 +29,23 @@ retain the [keyring](../../glossary/keys.md#local-keyring) to reopen the
 database's files land in OPFS.
 
 Serve the worker and WASM assets as described in the
-[SDK README](../../../packages/client-sdk/README.md#quick-start). To initialize
-SQLite after constructing the SDK, await `client.init(...)` first, then call
-`tearleads.database.configure(...)` with the initialized runtime's `client` and
-`id`.
+[SDK README](../../../packages/client-sdk/README.md#quick-start).
 See [database
 lifecycle](configuration/options-and-runtime.md#constructor-options) for
-initialization
-and failure states.
+legacy `Tearleads` executor configuration and failure states.
 
-A worker that serves several clients on one database, as the SDK's own worker
-does for browser tabs, must keep each client's transaction to itself. One SQLite
-handle holds one transaction at a time, so without that, one tab's statements
-run inside another tab's transaction, and a rollback can undo them. The SDK's
-worker does this with its
-[transaction lease](../../../packages/sqlite-worker/README.md#transaction-lease).
-While another client holds a transaction, a statement waits up to 5 seconds.
-If it is still waiting then, the worker refuses it without running it. A host
-that supplies its own worker must give the same guarantee. A host that calls
-the SDK's SQLite client directly should treat a refusal that
+Callers that operate on an SDK SQLite executor directly should treat a busy
+refusal matched by
 [`isDatabaseTransactionBusyError`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts)
-matches as a reason to retry, not a failure:
+as retryable:
 [`classifyDatabaseFailure`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts)
 tells it apart from an unavailable database, and
 [`retryWhileDatabaseBusy`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts)
-runs refused work again a bounded number of times. A client that sits idle in
-its transaction while another one waits is rolled back and fails as a
-[`DatabaseConnectionLostError`](../../../packages/sqlite-worker/src/workerCrash.ts),
-which the host handles by opening the database again.
+runs refused work again a bounded number of times.
 
 ## Co-located browser Rust engine worker
 
-Browser hosts can also co-locate `tearleads_engine_wasm.wasm`, `sqlite3.wasm`
+Browser hosts co-locate `tearleads_engine_wasm.wasm`, `sqlite3.wasm`
 (`opfs-sahpool` + ChaCha20), and synchronous OPFS `FileSystemSyncAccessHandle`
 dual-pack blob storage inside one Dedicated Worker per database
 ([`engine-worker/README.md`](../../../packages/client-sdk/src/sqlite/engine-worker/README.md)):

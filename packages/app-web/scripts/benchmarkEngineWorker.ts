@@ -15,7 +15,6 @@ import {
   type BrowserBenchmarkReport,
   type BrowserId,
   type CandidateBrowserReport,
-  type CandidateId,
   type ColdInitSample,
   type CrossBrowserBenchmarkReport,
   type MemoryFootprint,
@@ -56,13 +55,12 @@ async function openBrowserHandle(browserId: BrowserId): Promise<{
 }
 
 function buildCandidateReport(
-  candidate: CandidateId,
   coldSamples: readonly ColdInitSample[],
   warm: RawWorkloadOutput,
   memory: MemoryFootprint,
 ): CandidateBrowserReport {
   return {
-    candidate,
+    candidate: "engine-worker",
     coldInit: summarizeColdInit(coldSamples),
     queries: {
       indexedLookup: summarizeLatencies(warm.indexedLookup),
@@ -87,54 +85,22 @@ async function benchmarkBrowser(
 
   try {
     const engineColdSamples: ColdInitSample[] = [];
-    const sqliteColdSamples: ColdInitSample[] = [];
-    // Alternate candidates across cold-init runs to avoid ordering bias.
     for (let i = 0; i < options.coldRuns; i += 1) {
-      const order: readonly CandidateId[] =
-        i % 2 === 0
-          ? ["engine-worker", "sqlite-worker"]
-          : ["sqlite-worker", "engine-worker"];
-      for (const candidate of order) {
-        const sample = await runOneColdInit(
-          browserId,
-          sharedBrowser,
-          baseURL,
-          candidate,
-          i,
-        );
-        (candidate === "engine-worker"
-          ? engineColdSamples
-          : sqliteColdSamples
-        ).push(sample);
-      }
+      engineColdSamples.push(
+        await runOneColdInit(browserId, sharedBrowser, baseURL, i),
+      );
     }
 
     const engineWarm = await runWarmWorkload(
       browserId,
       sharedBrowser,
       baseURL,
-      "engine-worker",
-      options,
-    );
-    const sqliteWarm = await runWarmWorkload(
-      browserId,
-      sharedBrowser,
-      baseURL,
-      "sqlite-worker",
       options,
     );
     const engineMemory = await runMemoryFootprintPass(
       browserId,
       sharedBrowser,
       baseURL,
-      "engine-worker",
-      options,
-    );
-    const sqliteMemory = await runMemoryFootprintPass(
-      browserId,
-      sharedBrowser,
-      baseURL,
-      "sqlite-worker",
       options,
     );
 
@@ -144,16 +110,9 @@ async function benchmarkBrowser(
       browserVersion,
       persistence: "opfs-sahpool",
       engineWorker: buildCandidateReport(
-        "engine-worker",
         engineColdSamples,
         engineWarm,
         engineMemory,
-      ),
-      sqliteWorker: buildCandidateReport(
-        "sqlite-worker",
-        sqliteColdSamples,
-        sqliteWarm,
-        sqliteMemory,
       ),
     };
   } finally {

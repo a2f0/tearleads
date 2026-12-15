@@ -85,6 +85,41 @@ const CryptoSessionContext = createContext<CryptoSessionContextValue | null>(
   null,
 );
 
+interface CryptoAuthTransitionContextValue {
+  readonly acquireAuthHold: () => () => void;
+  readonly authenticationInFlight: boolean;
+}
+
+const NOOP_RELEASE = () => undefined;
+const NOOP_ACQUIRE_AUTH_HOLD = () => NOOP_RELEASE;
+
+const CryptoAuthTransitionContext =
+  createContext<CryptoAuthTransitionContextValue | null>(null);
+
+function useCryptoAuthHoldState(): CryptoAuthTransitionContextValue {
+  const holdCountRef = useRef(0);
+  const [authenticationInFlight, setAuthenticationInFlight] = useState(false);
+  const acquireAuthHold = useCallback(() => {
+    holdCountRef.current += 1;
+    if (holdCountRef.current === 1) {
+      setAuthenticationInFlight(true);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      holdCountRef.current = Math.max(0, holdCountRef.current - 1);
+      if (holdCountRef.current === 0) {
+        setAuthenticationInFlight(false);
+      }
+    };
+  }, []);
+  return useMemo(
+    () => ({ acquireAuthHold, authenticationInFlight }),
+    [acquireAuthHold, authenticationInFlight],
+  );
+}
+
 export { SignInDatabaseUnavailableError };
 
 function useRestorePersistedSession(input: {
@@ -379,11 +414,13 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
     tearleads,
   });
+  const authTransition = useCryptoAuthHoldState();
   const actions = useCryptoAuthActions(
     tearleads,
     ensureIdentityDatabaseReady,
     engineHost,
     hostConfig.apiBaseUrl,
+    authTransition.acquireAuthHold,
   );
   const prepareForRestoreReload = usePrepareForRestoreReload({
     localPersistence: localSessionPersistence,
@@ -399,15 +436,38 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
   );
 
   return (
-    <CryptoSessionContext.Provider value={contextValue}>
-      {children}
-    </CryptoSessionContext.Provider>
+    <CryptoAuthTransitionContext.Provider value={authTransition}>
+      <CryptoSessionContext.Provider value={contextValue}>
+        {children}
+      </CryptoSessionContext.Provider>
+    </CryptoAuthTransitionContext.Provider>
   );
 }
 
 /** Display preferences can render before a pane provides a session. */
 export function useIsRootSession(): boolean {
   return useContext(CryptoSessionContext)?.isRoot ?? false;
+}
+
+/**
+ * Returns whether an interactive authentication or recovery-restore sign-in is
+ * currently in flight under `CryptoSessionProvider`, or `false` outside one.
+ */
+export function useOptionalCryptoAuthenticationInFlight(): boolean {
+  return (
+    useContext(CryptoAuthTransitionContext)?.authenticationInFlight ?? false
+  );
+}
+
+/**
+ * Returns a hold-acquisition callback that keeps `authenticationInFlight` true
+ * across multi-step restore + login sequences, or a no-op outside the provider.
+ */
+export function useOptionalCryptoAuthHold(): () => () => void {
+  return (
+    useContext(CryptoAuthTransitionContext)?.acquireAuthHold ??
+    NOOP_ACQUIRE_AUTH_HOLD
+  );
 }
 
 export function useCryptoSession(): CryptoSessionContextValue {
