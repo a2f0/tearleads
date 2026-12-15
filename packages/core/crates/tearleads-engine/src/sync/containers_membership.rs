@@ -139,6 +139,7 @@ pub const fn transition_root_membership_sweep(
 pub struct RootMembershipSweep {
     observed_access_by_id: BTreeMap<String, String>,
     phase: RootMembershipSweepPhase,
+    pages_fetched: usize,
 }
 
 impl RootMembershipSweep {
@@ -230,13 +231,21 @@ impl RootMembershipSweep {
         }
     }
 
+    /// Records one applied page in the current sweep phase and returns the new
+    /// page count (reset when transitioning into fallback).
+    pub const fn record_page_fetched(&mut self) -> usize {
+        self.pages_fetched = self.pages_fetched.saturating_add(1);
+        self.pages_fetched
+    }
+
     /// Transfers sweep ownership to the unwatermarked full-summary fallback,
-    /// clearing partial `idsOnly` observations.
+    /// clearing partial `idsOnly` observations and resetting the phase page count.
     pub fn start_fallback(&mut self) {
         let next =
             transition_root_membership_sweep(self.phase, RootMembershipSweepEvent::StartFallback);
         if matches!(next, RootMembershipSweepPhase::FallbackRunning) {
             self.observed_access_by_id.clear();
+            self.pages_fetched = 0;
         }
         self.phase = next;
     }

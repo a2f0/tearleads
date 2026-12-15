@@ -20,10 +20,11 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
-use crate::sync_effects::{
-    ParentLaneAdmittedEntry, ParentLanePageState, PendingHttpOp, StepHttpPort,
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
+use crate::sync_root_membership::{
+    ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
+    RootSweepPairing, WasmRootMembershipState,
 };
-use crate::sync_root_membership::WasmRootMembershipState;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
@@ -290,22 +291,28 @@ impl WasmSyncRuntime {
                 .is_none()
                 .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
             if pid.is_none() {
-                let paired_ids_only = watermark.is_some();
+                let pairing = if watermark.is_some() {
+                    RootSweepPairing::WarmPairedIds
+                } else {
+                    RootSweepPairing::ColdFull
+                };
                 root_membership = Some(WasmRootMembershipState {
                     sweep: RootMembershipSweep::new(),
-                    paired_ids_only,
+                    pairing,
                     revalidation_revision: revalidation_revision.clone(),
-                    deferred_root_lane: None,
+                    delta_state: RootDeltaLaneState::Running,
                     accumulated_outcome: ParentLaneCrawlOutcome::default(),
+                    sweep_error: None,
                 });
-                append_ids_only_lane = paired_ids_only;
+                append_ids_only_lane = pairing == RootSweepPairing::WarmPairedIds;
             }
             active_lanes.push(ParentLaneAdmittedEntry {
-                admitted_key: lane_admitted.key,
-                admitted_token: lane_admitted.token,
-                root_crawl_id,
+                kind: ParentLaneSlotKind::Admitted {
+                    admitted_key: lane_admitted.key,
+                    admitted_token: lane_admitted.token,
+                    root_crawl_id,
+                },
                 started_refresh_epoch: refresh_epoch,
-                synthetic_membership: false,
                 entry: ParentLaneBatchEntry::new(
                     pid,
                     lane_id,
@@ -325,11 +332,8 @@ impl WasmSyncRuntime {
             );
             membership_entry.mode = ParentLaneMode::MembershipIds;
             active_lanes.push(ParentLaneAdmittedEntry {
-                admitted_key: String::new(),
-                admitted_token: 0,
-                root_crawl_id: None,
+                kind: ParentLaneSlotKind::Membership,
                 started_refresh_epoch: refresh_epoch,
-                synthetic_membership: true,
                 entry: membership_entry,
             });
         }

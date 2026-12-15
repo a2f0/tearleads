@@ -412,9 +412,10 @@ function toVerifiedContainerIdItem(
  * Lists directly granted root-lane membership ids after verifying each
  * candidate's signed manifest path and referenced principal policies through
  * `resolveReadableContainerAccessBatch`. Skips metadata update counts,
- * tombstones, and full `ContainerSummary` wire payloads; clients fall back to
- * a full root listing only when a verified root is missing locally or its
- * `effectiveAccessLevel` changed.
+ * tombstones, and full `ContainerSummary` wire payloads; clients derive
+ * `effectiveAccessLevel` changes locally from the verified sweep and fall back
+ * to a full root listing only when a verified root is missing locally or has a
+ * structural mismatch.
  */
 export async function listContainerIdsOnly(
   runtime: ApiServiceRuntime,

@@ -48,7 +48,7 @@ impl WasmSyncRuntime {
     pub(crate) fn on_parent_lane_completed<H: crate::host_bridge::EngineHostCallbacks>(
         &mut self,
         host: &H,
-        lane: &crate::sync_effects::ParentLaneAdmittedEntry,
+        lane: &crate::sync_root_membership::ParentLaneAdmittedEntry,
         now_ms: u64,
     ) {
         if lane.entry.outcome.lane_failure.is_some() {
@@ -147,17 +147,22 @@ impl WasmSyncRuntime {
 
     pub(crate) fn fail_single_parent_lane(
         &mut self,
-        lane: &crate::sync_effects::ParentLaneAdmittedEntry,
+        lane: &crate::sync_root_membership::ParentLaneAdmittedEntry,
         now_ms: u64,
         err: &tearleads_engine::sync::SyncError,
     ) {
-        if lane.synthetic_membership {
+        let crate::sync_root_membership::ParentLaneSlotKind::Admitted {
+            admitted_key,
+            admitted_token,
+            root_crawl_id,
+        } = &lane.kind
+        else {
             return;
-        }
+        };
         let citations = self.engine.held_citations_mut();
         citations.bundles.clear();
         citations.kek_levels.clear();
-        if let Some(crawl_id) = lane.root_crawl_id {
+        if let Some(crawl_id) = *root_crawl_id {
             self.engine.realtime_mut().record_reconnect_crawl_finished(
                 crawl_id,
                 tearleads_client::subsystems::containers::ReconnectRefreshOutcome::Retry,
@@ -173,17 +178,17 @@ impl WasmSyncRuntime {
             // imposing failure backoff on the fresh refresh epoch's crawl.
             self.engine
                 .scheduler_mut()
-                .settle_success(&lane.admitted_key, lane.admitted_token);
+                .settle_success(admitted_key, *admitted_token);
             self.engine
                 .request_container_crawl(lane.entry.parent_id.clone());
             return;
         }
-        self.fail_live_lane(&lane.admitted_key, lane.admitted_token, now_ms, err);
+        self.fail_live_lane(admitted_key, *admitted_token, now_ms, err);
     }
 
     pub(crate) fn fail_parent_lanes(
         &mut self,
-        lanes: &[crate::sync_effects::ParentLaneAdmittedEntry],
+        lanes: &[crate::sync_root_membership::ParentLaneAdmittedEntry],
         now_ms: u64,
         err: &tearleads_engine::sync::SyncError,
     ) {

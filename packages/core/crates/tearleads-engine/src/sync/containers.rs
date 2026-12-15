@@ -41,8 +41,10 @@ pub use super::containers_membership::{
     transition_root_membership_sweep,
 };
 pub use super::containers_root_crawl::{
-    apply_reconcile_outcome_to_crawl, crawl_root_parent_lane_with_membership,
+    MembershipLanePageAction, RootMembershipStepCtx, apply_reconcile_outcome_to_crawl,
+    crawl_root_parent_lane_with_membership,
     crawl_root_parent_lane_with_membership_with_fenced_cache, merge_parent_lane_crawl_outcome,
+    step_root_membership_lane_page,
 };
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
@@ -293,6 +295,8 @@ pub struct ParentLaneBatchEntry {
     pub paused_org_ids: BTreeSet<String>,
     /// Compact root items observed on the most recent applied root-lane page.
     pub last_page_root_items: Vec<ContainerParentIdItemWire>,
+    /// Container IDs tombstoned on the most recent applied parent-lane page.
+    pub last_page_tombstoned_ids: Vec<String>,
     /// Accumulated crawl outcome across pages.
     pub outcome: ParentLaneCrawlOutcome,
 }
@@ -315,6 +319,7 @@ impl ParentLaneBatchEntry {
             mode: ParentLaneMode::Delta,
             paused_org_ids,
             last_page_root_items: Vec::new(),
+            last_page_tombstoned_ids: Vec::new(),
             outcome: ParentLaneCrawlOutcome::default(),
         }
     }
@@ -357,6 +362,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
 ) -> Result<ContainerLanePageStep, SyncError> {
     entry.outcome.pages_fetched += 1;
     entry.last_page_root_items.clear();
+    entry.last_page_tombstoned_ids.clear();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
@@ -399,6 +405,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     "unexpected full page during idsOnly parent-lane crawl",
                 ));
             }
+            let prev_tomb_len = entry.outcome.tombstoned_container_ids.len();
             let applied = apply_parent_lane_page(
                 storage,
                 &ParentLanePageApplyOptions {
@@ -415,6 +422,14 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                 &mut entry.outcome,
                 &mut entry.last_page_root_items,
             )?;
+            if applied {
+                entry.last_page_tombstoned_ids = entry
+                    .outcome
+                    .tombstoned_container_ids
+                    .get(prev_tomb_len..)
+                    .unwrap_or_default()
+                    .to_vec();
+            }
             check_parent_lane_next_step(applied, has_more, entry.watermark.as_ref(), next_watermark)
         }
     }

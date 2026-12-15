@@ -90,18 +90,118 @@ fn make_root_batch_entry(
     entry
 }
 
-struct RootCrawlRoundCtx<'a> {
-    paired_ids_only: bool,
-    paused_org_ids: &'a BTreeSet<String>,
-    attempted_fenced_generations: &'a BTreeMap<String, i64>,
-    revalidation_revision: &'a str,
+/// Borrowed context for [`step_root_membership_lane_page`].
+#[derive(Debug)]
+pub struct RootMembershipStepCtx<'a> {
+    /// Organizations currently paused locally.
+    pub paused_org_ids: &'a BTreeSet<String>,
+    /// Un-clearable `AccessRevoked` fence generations already tried on this session.
+    pub attempted_fenced_generations: &'a BTreeMap<String, i64>,
+    /// Active document-lane revalidation revision.
+    pub revalidation_revision: &'a str,
+}
+
+/// Outcome of advancing one synthetic `MembershipIds` or `MembershipFull`
+/// root-membership lane page.
+#[derive(Debug)]
+pub enum MembershipLanePageAction {
+    /// Dispatch the returned next batch entry (next page or started fallback).
+    Continue(Box<ParentLaneBatchEntry>),
+    /// Sweep drained cleanly (`sweep.is_completed()` is `true`).
+    Completed,
+    /// Sweep failed (either a server `lane_failure` when `None`, or a protocol,
+    /// pagination, or SQLite error when `Some`).
+    Failed(Option<SyncError>),
+}
+
+/// Shared pure step advancing `sweep` by one `MembershipIds` or
+/// `MembershipFull` page, merging `entry.outcome` into `accumulated`, and
+/// returning the next action for both the native engine and WASM drivers.
+pub fn step_root_membership_lane_page<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    mut entry: ParentLaneBatchEntry,
+    step_res: Result<ContainerLanePageStep, SyncError>,
+    ctx: &RootMembershipStepCtx<'_>,
+    accumulated: &mut ParentLaneCrawlOutcome,
+    sweep: &mut RootMembershipSweep,
+) -> MembershipLanePageAction {
+    let step = match step_res {
+        Ok(step) => step,
+        Err(err) => {
+            sweep.mark_failed();
+            return MembershipLanePageAction::Failed(Some(err));
+        }
+    };
+    let page_items = std::mem::take(&mut entry.last_page_root_items);
+    let lane_failed = entry.outcome.lane_failure.is_some() || !step.applied;
+    let mode = entry.mode;
+    let entry_outcome = std::mem::take(&mut entry.outcome);
+    merge_parent_lane_crawl_outcome(accumulated, entry_outcome);
+    if lane_failed {
+        sweep.mark_failed();
+        return MembershipLanePageAction::Failed(None);
+    }
+
+    let pages_fetched = sweep.record_page_fetched();
+    if mode == ParentLaneMode::MembershipIds {
+        match sweep.record_ids_page(
+            storage,
+            &page_items,
+            ctx.paused_org_ids,
+            ctx.attempted_fenced_generations,
+        ) {
+            Ok(true) => {
+                sweep.start_fallback();
+                MembershipLanePageAction::Continue(Box::new(make_root_batch_entry(
+                    ROOT_MEMBERSHIP_FULL_LANE_ID,
+                    None,
+                    ParentLaneMode::MembershipFull,
+                    ctx.paused_org_ids,
+                    ctx.revalidation_revision,
+                )))
+            }
+            Ok(false) if step.has_more && pages_fetched < MAX_LANE_CRAWL_PAGES => {
+                entry.watermark = step.next_watermark;
+                MembershipLanePageAction::Continue(Box::new(entry))
+            }
+            Ok(false) if !step.has_more => {
+                sweep.mark_complete();
+                MembershipLanePageAction::Completed
+            }
+            Ok(false) => {
+                sweep.mark_failed();
+                MembershipLanePageAction::Failed(Some(SyncError::Protocol(format!(
+                    "root membership sweep exceeded {MAX_LANE_CRAWL_PAGES} pages"
+                ))))
+            }
+            Err(err) => {
+                sweep.mark_failed();
+                MembershipLanePageAction::Failed(Some(err))
+            }
+        }
+    } else {
+        sweep.record_full_page_items(&page_items);
+        if step.has_more && pages_fetched < MAX_LANE_CRAWL_PAGES {
+            entry.watermark = step.next_watermark;
+            MembershipLanePageAction::Continue(Box::new(entry))
+        } else if !step.has_more {
+            sweep.mark_complete();
+            MembershipLanePageAction::Completed
+        } else {
+            sweep.mark_failed();
+            MembershipLanePageAction::Failed(Some(SyncError::Protocol(format!(
+                "root membership sweep exceeded {MAX_LANE_CRAWL_PAGES} pages"
+            ))))
+        }
+    }
 }
 
 fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     storage: &mut S,
     entries: Vec<ParentLaneBatchEntry>,
     steps: Vec<Result<ContainerLanePageStep, SyncError>>,
-    ctx: &RootCrawlRoundCtx<'_>,
+    paired_ids_only: bool,
+    step_ctx: &RootMembershipStepCtx<'_>,
     combined: &mut ParentLaneCrawlOutcome,
     sweep: &mut RootMembershipSweep,
 ) -> Result<(Vec<ParentLaneBatchEntry>, bool), SyncError> {
@@ -111,79 +211,51 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     let mut delta_round_items = Vec::new();
 
     for (mut entry, step_res) in entries.into_iter().zip(steps) {
-        let is_delta_root = entry.lane_id == "root";
-        let step = match step_res {
-            Ok(step) => step,
-            Err(err) if is_delta_root => return Err(err),
-            Err(_) => {
+        if entry.lane_id != "root" {
+            match step_root_membership_lane_page(
+                storage, entry, step_res, step_ctx, combined, sweep,
+            ) {
+                MembershipLanePageAction::Continue(next) => next_entries.push(*next),
+                MembershipLanePageAction::Failed(Some(err @ SyncError::Repo(_))) => {
+                    return Err(err);
+                }
                 // Keep the primary `"root"` delta lane's outcome when only the
-                // auxiliary membership lane hits a protocol/response error.
-                sweep.mark_failed();
-                continue;
+                // auxiliary membership lane completes, fails on the server, or
+                // hits a non-repository wire/pagination error.
+                MembershipLanePageAction::Completed
+                | MembershipLanePageAction::Failed(None | Some(_)) => {}
             }
-        };
+            continue;
+        }
+        let step = step_res?;
         let page_items = std::mem::take(&mut entry.last_page_root_items);
+        let entry_tombstoned = std::mem::take(&mut entry.last_page_tombstoned_ids);
         let lane_failed = entry.outcome.lane_failure.is_some() || !step.applied;
-        let entry_tombstoned = entry.outcome.tombstoned_container_ids.clone();
         let entry_outcome = std::mem::take(&mut entry.outcome);
         merge_parent_lane_crawl_outcome(combined, entry_outcome);
 
         if lane_failed {
             sweep.mark_failed();
-            if is_delta_root {
-                abort_sweep = true;
-            }
+            abort_sweep = true;
             continue;
         }
-
-        if is_delta_root {
-            if ctx.paired_ids_only {
-                delta_round_tombstoned.extend(entry_tombstoned);
-                delta_round_items.extend(page_items);
-            } else {
-                sweep.record_full_page_items(&page_items);
-                if !step.has_more {
-                    sweep.mark_complete();
-                }
-            }
-            if step.has_more {
-                entry.watermark = step.next_watermark;
-                next_entries.push(entry);
-            }
-        } else if entry.mode == ParentLaneMode::MembershipIds {
-            if sweep.record_ids_page(
-                storage,
-                &page_items,
-                ctx.paused_org_ids,
-                ctx.attempted_fenced_generations,
-            )? {
-                sweep.start_fallback();
-                next_entries.push(make_root_batch_entry(
-                    ROOT_MEMBERSHIP_FULL_LANE_ID,
-                    None,
-                    ParentLaneMode::MembershipFull,
-                    ctx.paused_org_ids,
-                    ctx.revalidation_revision,
-                ));
-            } else if step.has_more {
-                entry.watermark = step.next_watermark;
-                next_entries.push(entry);
-            } else {
-                sweep.mark_complete();
-            }
+        if paired_ids_only {
+            delta_round_tombstoned.extend(entry_tombstoned);
+            delta_round_items.extend(page_items);
         } else {
             sweep.record_full_page_items(&page_items);
-            if step.has_more {
-                entry.watermark = step.next_watermark;
-                next_entries.push(entry);
-            } else {
+            if !step.has_more {
                 sweep.mark_complete();
             }
+        }
+        if step.has_more {
+            entry.watermark = step.next_watermark;
+            next_entries.push(entry);
         }
     }
     // Apply paired `"root"` delta observations after any `start_fallback()` in
     // this round so grants observed on the delta lane are never cleared by fallback.
-    if ctx.paired_ids_only && !abort_sweep {
+    if paired_ids_only && !abort_sweep {
         sweep.remove_observed_roots(&delta_round_tombstoned);
         sweep.merge_delta_root_items(&delta_round_items);
     }
@@ -266,8 +338,7 @@ where
         ));
     }
 
-    let ctx = RootCrawlRoundCtx {
-        paired_ids_only,
+    let step_ctx = RootMembershipStepCtx {
         paused_org_ids,
         attempted_fenced_generations,
         revalidation_revision,
@@ -282,7 +353,8 @@ where
             storage,
             active_entries,
             steps,
-            &ctx,
+            paired_ids_only,
+            &step_ctx,
             &mut combined,
             &mut sweep,
         )?;

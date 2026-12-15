@@ -4,27 +4,78 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
+use tearleads_client::execution::HostEffect;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
-    ContainerLanePageStep, MAX_LANE_CRAWL_PAGES, ParentLaneBatchEntry, ParentLaneCrawlOutcome,
-    ParentLaneMode, ROOT_MEMBERSHIP_FULL_LANE_ID, RootMembershipSweep,
+    ContainerLanePageStep, MAX_LANE_CRAWL_PAGES, MembershipLanePageAction, ParentLaneBatchEntry,
+    ParentLaneCrawlOutcome, RootMembershipStepCtx, RootMembershipSweep,
     apply_reconcile_outcome_to_crawl, merge_parent_lane_crawl_outcome,
+    step_root_membership_lane_page,
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::sync_effects::{ParentLaneAdmittedEntry, ParentLanePageState};
 use crate::sync_runtime::WasmSyncRuntime;
+
+/// Ownership kind for a lane inside a batched parent-lane page request.
+#[derive(Debug)]
+pub(crate) enum ParentLaneSlotKind {
+    Admitted {
+        admitted_key: String,
+        admitted_token: u64,
+        root_crawl_id: Option<u64>,
+    },
+    Membership,
+}
+
+/// One lane (either scheduler-admitted or a paired root-membership sweep)
+/// inside a batched parent-lane page request.
+#[derive(Debug)]
+pub(crate) struct ParentLaneAdmittedEntry {
+    pub(crate) kind: ParentLaneSlotKind,
+    pub(crate) started_refresh_epoch: u64,
+    pub(crate) entry: ParentLaneBatchEntry,
+}
+
+impl ParentLaneAdmittedEntry {
+    pub(crate) const fn is_membership(&self) -> bool {
+        matches!(self.kind, ParentLaneSlotKind::Membership)
+    }
+}
+
+/// In-flight state for a step-driven batched multi-page container parent-lane crawl.
+#[derive(Debug)]
+pub(crate) struct ParentLanePageState {
+    pub(crate) request_id: u64,
+    pub(crate) lanes: Vec<ParentLaneAdmittedEntry>,
+    pub(crate) root_membership: Option<WasmRootMembershipState>,
+}
+
+/// Whether the root crawl runs a cold full sweep or a warm paired `idsOnly`
+/// membership sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootSweepPairing {
+    ColdFull,
+    WarmPairedIds,
+}
+
+/// Lifecycle of the primary `"root"` delta lane while a paired membership
+/// sweep or fallback may still be paging.
+#[derive(Debug)]
+pub(crate) enum RootDeltaLaneState {
+    Running,
+    Drained(Box<ParentLaneAdmittedEntry>),
+}
 
 /// Paired unwatermarked root-membership sweep state carried across multi-page
 /// batched parent-lane HTTP steps in [`WasmSyncRuntime`].
 #[derive(Debug)]
 pub(crate) struct WasmRootMembershipState {
     pub(crate) sweep: RootMembershipSweep,
-    pub(crate) paired_ids_only: bool,
+    pub(crate) pairing: RootSweepPairing,
     pub(crate) revalidation_revision: String,
-    pub(crate) deferred_root_lane: Option<ParentLaneAdmittedEntry>,
+    pub(crate) delta_state: RootDeltaLaneState,
     pub(crate) accumulated_outcome: ParentLaneCrawlOutcome,
+    pub(crate) sweep_error: Option<SyncError>,
 }
 
 pub(crate) struct ParentBatchRoundResult {
@@ -32,6 +83,7 @@ pub(crate) struct ParentBatchRoundResult {
     pub(crate) completed_children: Vec<ParentLaneAdmittedEntry>,
     pub(crate) completed_root: Vec<ParentLaneAdmittedEntry>,
     pub(crate) root_membership: Option<WasmRootMembershipState>,
+    pub(crate) root_just_drained: bool,
     pub(crate) any_partial_progress: bool,
     pub(crate) any_partial_doc_updates: bool,
 }
@@ -41,49 +93,11 @@ struct RoundDeltaObservations {
     tombstoned: Vec<String>,
     items: Vec<tearleads_engine::sync::containers::ContainerParentIdItemWire>,
     root_lane_failed: bool,
+    root_just_drained: bool,
 }
 
 impl WasmSyncRuntime {
-    pub(crate) fn fail_parent_page_state<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        page: &ParentLanePageState,
-        now_ms: u64,
-        err: &SyncError,
-    ) {
-        self.fail_parent_lanes_with_root(
-            host,
-            &page.lanes,
-            page.root_membership.as_ref(),
-            now_ms,
-            err,
-        );
-    }
-
-    pub(crate) fn fail_parent_lanes_with_root<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        lanes: &[ParentLaneAdmittedEntry],
-        root_membership: Option<&WasmRootMembershipState>,
-        now_ms: u64,
-        err: &SyncError,
-    ) {
-        self.fail_parent_lanes(lanes, now_ms, err);
-        if let Some(root_lane) = root_membership.and_then(|rm| rm.deferred_root_lane.as_ref()) {
-            self.fail_single_parent_lane(root_lane, now_ms, err);
-        }
-        self.enqueue_owed_document_lanes(host);
-    }
-
-    pub(crate) fn enqueue_owed_document_lanes<H: EngineHostCallbacks>(&mut self, host: &H) {
-        let mut storage = HostStoragePort::new(host);
-        if let Ok(owed) = list_owed_document_lane_containers(&mut storage) {
-            for cid in owed {
-                self.engine.request_document_lane_crawl(cid);
-            }
-        }
-    }
-
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn advance_parent_lane_batch_round<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -92,9 +106,9 @@ impl WasmSyncRuntime {
         steps: Vec<Result<ContainerLanePageStep, SyncError>>,
         now_ms: u64,
         now_iso: &str,
+        effects: &mut Vec<HostEffect>,
     ) -> ParentBatchRoundResult {
         let paused_org_ids = self.engine.paused_organization_ids();
-        let mut storage = HostStoragePort::new(host);
         let mut next_lanes = Vec::new();
         let mut completed_children = Vec::new();
         let mut completed_root = Vec::new();
@@ -106,7 +120,8 @@ impl WasmSyncRuntime {
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
         {
             lane.entry = entry;
-            if lane.synthetic_membership {
+            if lane.is_membership() {
+                let mut storage = HostStoragePort::new(host);
                 self.advance_synthetic_membership_lane(
                     &mut storage,
                     lane,
@@ -131,13 +146,14 @@ impl WasmSyncRuntime {
                 &mut any_partial_progress,
                 &mut any_partial_doc_updates,
                 &mut delta,
+                effects,
             );
         }
 
         if delta.root_lane_failed {
-            next_lanes.retain(|lane| !lane.synthetic_membership);
+            next_lanes.retain(|lane| !lane.is_membership());
         } else if let Some(rm) = page.root_membership.as_mut()
-            && rm.paired_ids_only
+            && rm.pairing == RootSweepPairing::WarmPairedIds
         {
             rm.sweep.remove_observed_roots(&delta.tombstoned);
             rm.sweep.merge_delta_root_items(&delta.items);
@@ -145,11 +161,17 @@ impl WasmSyncRuntime {
 
         let still_running_root_or_sweep = next_lanes
             .iter()
-            .any(|lane| lane.synthetic_membership || lane.entry.parent_id.is_none());
+            .any(|lane| lane.is_membership() || lane.entry.parent_id.is_none());
         if !still_running_root_or_sweep
             && let Some(rm) = page.root_membership.take()
-            && let Some(root_lane) =
-                self.finalize_completed_root_sweep(&mut storage, rm, &paused_org_ids, now_iso)
+            && let Some(root_lane) = self.finalize_completed_root_sweep(
+                host,
+                rm,
+                &paused_org_ids,
+                now_ms,
+                now_iso,
+                effects,
+            )
         {
             completed_root.push(root_lane);
         }
@@ -159,6 +181,7 @@ impl WasmSyncRuntime {
             completed_children,
             completed_root,
             root_membership: page.root_membership,
+            root_just_drained: delta.root_just_drained,
             any_partial_progress,
             any_partial_doc_updates,
         }
@@ -178,10 +201,11 @@ impl WasmSyncRuntime {
         any_partial_progress: &mut bool,
         any_partial_doc_updates: &mut bool,
         delta: &mut RoundDeltaObservations,
+        effects: &mut Vec<HostEffect>,
     ) {
         let is_delta_root = lane.entry.parent_id.is_none();
         let page_items = std::mem::take(&mut lane.entry.last_page_root_items);
-        let page_tombstoned = lane.entry.outcome.tombstoned_container_ids.clone();
+        let page_tombstoned = std::mem::take(&mut lane.entry.last_page_tombstoned_ids);
         match step_res {
             Ok(step)
                 if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
@@ -190,7 +214,7 @@ impl WasmSyncRuntime {
                 *any_partial_doc_updates |= lane.entry.outcome.access_changed
                     || lane.entry.outcome.updated_document_count > 0;
                 if is_delta_root && let Some(rm) = root_membership {
-                    if rm.paired_ids_only {
+                    if rm.pairing == RootSweepPairing::WarmPairedIds {
                         delta.tombstoned.extend(page_tombstoned);
                         delta.items.extend(page_items);
                     } else {
@@ -204,14 +228,16 @@ impl WasmSyncRuntime {
                 let err = SyncError::Protocol(format!(
                     "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
                 ));
-                if is_delta_root {
-                    delta.root_lane_failed = true;
-                    if let Some(rm) = root_membership {
-                        rm.sweep.mark_failed();
-                    }
-                }
-                self.fail_single_parent_lane(&lane, now_ms, &err);
-                self.enqueue_owed_document_lanes(host);
+                self.abort_admitted_parent_lane(
+                    host,
+                    &lane,
+                    is_delta_root,
+                    now_ms,
+                    &err,
+                    root_membership,
+                    delta,
+                    effects,
+                );
             }
             Ok(step) => {
                 if !is_delta_root {
@@ -223,52 +249,96 @@ impl WasmSyncRuntime {
                     }
                     completed_root.push(lane);
                 } else if let Some(rm) = root_membership {
-                    if rm.paired_ids_only {
+                    if rm.pairing == RootSweepPairing::WarmPairedIds {
                         delta.tombstoned.extend(page_tombstoned);
                         delta.items.extend(page_items);
                     } else {
                         rm.sweep.record_full_page_items(&page_items);
                         rm.sweep.mark_complete();
                     }
-                    rm.deferred_root_lane = Some(lane);
+                    rm.delta_state = RootDeltaLaneState::Drained(Box::new(lane));
+                    delta.root_just_drained = true;
                 } else {
                     completed_root.push(lane);
                 }
             }
             Err(err) => {
-                if is_delta_root {
-                    delta.root_lane_failed = true;
-                    if let Some(rm) = root_membership {
-                        rm.sweep.mark_failed();
-                    }
-                }
-                self.fail_single_parent_lane(&lane, now_ms, &err);
-                self.enqueue_owed_document_lanes(host);
+                self.abort_admitted_parent_lane(
+                    host,
+                    &lane,
+                    is_delta_root,
+                    now_ms,
+                    &err,
+                    root_membership,
+                    delta,
+                    effects,
+                );
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn abort_admitted_parent_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        lane: &ParentLaneAdmittedEntry,
+        is_delta_root: bool,
+        now_ms: u64,
+        err: &SyncError,
+        root_membership: Option<&mut WasmRootMembershipState>,
+        delta: &mut RoundDeltaObservations,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if is_delta_root {
+            delta.root_lane_failed = true;
+            if let Some(rm) = root_membership {
+                rm.sweep.mark_failed();
+            }
+        }
+        let empty_parents = BTreeSet::new();
+        let _ = self.flush_committed_parent_lane_outcome(
+            host,
+            &lane.entry.outcome,
+            &empty_parents,
+            effects,
+        );
+        self.fail_single_parent_lane(lane, now_ms, err);
+        self.enqueue_owed_document_lanes(host);
+    }
+
     fn finalize_completed_root_sweep<H: EngineHostCallbacks>(
         &mut self,
-        storage: &mut HostStoragePort<'_, H>,
+        host: &H,
         mut rm: WasmRootMembershipState,
         paused_org_ids: &BTreeSet<String>,
+        now_ms: u64,
         now_iso: &str,
+        effects: &mut Vec<HostEffect>,
     ) -> Option<ParentLaneAdmittedEntry> {
-        let mut root_lane = rm.deferred_root_lane.take()?;
+        let RootDeltaLaneState::Drained(mut root_lane) = rm.delta_state else {
+            return None;
+        };
         merge_parent_lane_crawl_outcome(&mut root_lane.entry.outcome, rm.accumulated_outcome);
-        if rm.sweep.is_completed()
-            && let Ok(Some(reconciled)) = rm.sweep.finish_and_reconcile(
-                storage,
+        let mut storage = HostStoragePort::new(host);
+        let sweep_err = if rm.sweep.is_completed() {
+            match rm.sweep.finish_and_reconcile(
+                &mut storage,
                 paused_org_ids,
                 &rm.revalidation_revision,
                 now_iso,
-            )
-        {
-            apply_reconcile_outcome_to_crawl(&mut root_lane.entry.outcome, reconciled);
-        }
+            ) {
+                Ok(Some(reconciled)) => {
+                    apply_reconcile_outcome_to_crawl(&mut root_lane.entry.outcome, reconciled);
+                    None
+                }
+                Ok(None) => None,
+                Err(err) => Some(SyncError::Repo(err)),
+            }
+        } else {
+            rm.sweep_error.take()
+        };
         let _ = self.engine.record_fenced_root_fallback_results(
-            storage,
+            &mut storage,
             &root_lane.entry.outcome.hydrated_container_ids,
             &root_lane.entry.outcome.fenced_container_ids,
         );
@@ -277,14 +347,26 @@ impl WasmSyncRuntime {
             citations.bundles.clear();
             citations.kek_levels.clear();
         }
-        Some(root_lane)
+        if let Some(err) = sweep_err {
+            let empty_parents = BTreeSet::new();
+            let _ = self.flush_committed_parent_lane_outcome(
+                host,
+                &root_lane.entry.outcome,
+                &empty_parents,
+                effects,
+            );
+            self.fail_single_parent_lane(&root_lane, now_ms, &err);
+            self.enqueue_owed_document_lanes(host);
+            return None;
+        }
+        Some(*root_lane)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn advance_synthetic_membership_lane<H: EngineHostCallbacks>(
         &self,
         storage: &mut HostStoragePort<'_, H>,
-        mut lane: ParentLaneAdmittedEntry,
+        lane: ParentLaneAdmittedEntry,
         step_res: Result<ContainerLanePageStep, SyncError>,
         paused_org_ids: &BTreeSet<String>,
         root_membership: Option<&mut WasmRootMembershipState>,
@@ -295,68 +377,35 @@ impl WasmSyncRuntime {
         let Some(rm) = root_membership else {
             return;
         };
-        let Ok(step) = step_res else {
-            rm.sweep.mark_failed();
-            return;
+        let prev_access_changed = rm.accumulated_outcome.access_changed;
+        let prev_doc_count = rm.accumulated_outcome.updated_document_count;
+        let step_ctx = RootMembershipStepCtx {
+            paused_org_ids,
+            attempted_fenced_generations: self.engine.attempted_fenced_root_fallbacks(),
+            revalidation_revision: &rm.revalidation_revision,
         };
-        let page_items = std::mem::take(&mut lane.entry.last_page_root_items);
-        let lane_failed = lane.entry.outcome.lane_failure.is_some() || !step.applied;
-        let pages_fetched = lane.entry.outcome.pages_fetched;
-        let mode = lane.entry.mode;
-        let entry_outcome = std::mem::take(&mut lane.entry.outcome);
-        *any_partial_doc_updates |=
-            entry_outcome.access_changed || entry_outcome.updated_document_count > 0;
-        merge_parent_lane_crawl_outcome(&mut rm.accumulated_outcome, entry_outcome);
-        if lane_failed {
-            rm.sweep.mark_failed();
-            return;
-        }
-
-        if mode == ParentLaneMode::MembershipIds {
-            match rm.sweep.record_ids_page(
-                storage,
-                &page_items,
-                paused_org_ids,
-                self.engine.attempted_fenced_root_fallbacks(),
-            ) {
-                Ok(true) => {
-                    rm.sweep.start_fallback();
-                    *any_partial_progress = true;
-                    let mut fb_entry = ParentLaneBatchEntry::new(
-                        None,
-                        ROOT_MEMBERSHIP_FULL_LANE_ID.to_owned(),
-                        None,
-                        rm.revalidation_revision.clone(),
-                        paused_org_ids.clone(),
-                    );
-                    fb_entry.mode = ParentLaneMode::MembershipFull;
-                    next_lanes.push(ParentLaneAdmittedEntry {
-                        admitted_key: String::new(),
-                        admitted_token: 0,
-                        root_crawl_id: None,
-                        started_refresh_epoch: lane.started_refresh_epoch,
-                        synthetic_membership: true,
-                        entry: fb_entry,
-                    });
-                }
-                Ok(false) if step.has_more && pages_fetched < MAX_LANE_CRAWL_PAGES => {
-                    *any_partial_progress = true;
-                    lane.entry.watermark = step.next_watermark;
-                    next_lanes.push(lane);
-                }
-                Ok(false) if !step.has_more => rm.sweep.mark_complete(),
-                Ok(false) | Err(_) => rm.sweep.mark_failed(),
-            }
-        } else {
-            rm.sweep.record_full_page_items(&page_items);
-            if step.has_more && pages_fetched < MAX_LANE_CRAWL_PAGES {
+        let action = step_root_membership_lane_page(
+            storage,
+            lane.entry,
+            step_res,
+            &step_ctx,
+            &mut rm.accumulated_outcome,
+            &mut rm.sweep,
+        );
+        *any_partial_doc_updates |= (rm.accumulated_outcome.access_changed && !prev_access_changed)
+            || rm.accumulated_outcome.updated_document_count > prev_doc_count;
+        match action {
+            MembershipLanePageAction::Continue(next_entry) => {
                 *any_partial_progress = true;
-                lane.entry.watermark = step.next_watermark;
-                next_lanes.push(lane);
-            } else if !step.has_more {
-                rm.sweep.mark_complete();
-            } else {
-                rm.sweep.mark_failed();
+                next_lanes.push(ParentLaneAdmittedEntry {
+                    kind: ParentLaneSlotKind::Membership,
+                    started_refresh_epoch: lane.started_refresh_epoch,
+                    entry: *next_entry,
+                });
+            }
+            MembershipLanePageAction::Completed | MembershipLanePageAction::Failed(None) => {}
+            MembershipLanePageAction::Failed(Some(err)) => {
+                let _ = rm.sweep_error.get_or_insert(err);
             }
         }
     }
