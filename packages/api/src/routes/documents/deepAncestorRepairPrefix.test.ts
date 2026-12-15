@@ -1,0 +1,178 @@
+import { expect, test } from "bun:test";
+import { createTestUser } from "@tearleads/test-utils";
+import { isDocumentSyncResponse } from "@tearleads/validators/response";
+import { MAX_INLINE_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import {
+  createPureApiChild,
+  rekeyPureApiContainer,
+  sharePureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
+import {
+  createPureApiDocument,
+  fetchDocumentProjection,
+  syncPureApiDocument,
+} from "../../../test/helpers/pureApiDocumentOps";
+import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  decodeServedContainerProjectionItem,
+  queryContainerWriterProjectionRequest,
+} from "../../../test/helpers/servedWriterProjection";
+
+const DEEP_DESCENDANT_COUNT = MAX_INLINE_CONTAINER_REKEYS + 2;
+
+test.each([
+  { mode: "prefix-16", standaloneCount: MAX_INLINE_CONTAINER_REKEYS },
+  { mode: "interrupted-17", standaloneCount: MAX_INLINE_CONTAINER_REKEYS + 1 },
+] as const)(
+  "18-descendant chain enforces the 16-rekey inline cap and commits after $mode standalone prefix repair",
+  async ({ standaloneCount }) => {
+    const owner = createTestUser();
+    await registerUser(owner);
+    await authenticate(owner);
+    const root = await bootstrapRoot(owner);
+    const rootId = root.kekState.containerId;
+
+    const descendantIds: string[] = [];
+    let parentId = rootId;
+    for (let index = 0; index < DEEP_DESCENDANT_COUNT; index += 1) {
+      const childId = await createPureApiChild(owner, parentId);
+      descendantIds.push(childId);
+      parentId = childId;
+    }
+    const leafId = parentId;
+    const created = await createPureApiDocument({
+      containerId: leafId,
+      owner,
+    });
+    const baselineWrite = await syncPureApiDocument({
+      documentId: created.documentId,
+      writer: owner,
+    });
+    expect(baselineWrite.status).toBe(200);
+
+    // Rotate the root, leaving all 18 descendants stale.
+    const rotated = await rekeyPureApiContainer(owner, rootId);
+    expect(rotated).not.toBeNull();
+
+    // A write without repairs is refused with 409 (stale parent edge), and
+    // carrying all 18 descendant rekeys inline exceeds
+    // MAX_INLINE_CONTAINER_REKEYS (16) and is refused with 400.
+    const unrepaired = await syncPureApiDocument({
+      documentId: created.documentId,
+      writer: owner,
+    });
+    expect(unrepaired.status).toBe(409);
+
+    const overLimit = await syncPureApiDocument({
+      documentId: created.documentId,
+      repairStaleContainers: true,
+      writer: owner,
+    });
+    expect(overLimit.status).toBe(400);
+
+    // Repair the standalone prefix top-down, then carry the remaining tail
+    // inline on the document write transaction.
+    for (const containerId of descendantIds.slice(0, standaloneCount)) {
+      const repaired = await rekeyPureApiContainer(owner, containerId);
+      expect(repaired).not.toBeNull();
+    }
+
+    const tailWrite = await syncPureApiDocument({
+      documentId: created.documentId,
+      repairStaleContainers: true,
+      writer: owner,
+    });
+    expect(tailWrite.status).toBe(200);
+    expect(isDocumentSyncResponse(tailWrite.body)).toBe(true);
+    if (!isDocumentSyncResponse(tailWrite.body)) {
+      throw new Error("Expected document sync response after prefix repair");
+    }
+    expect(tailWrite.body.acceptedOutgoingUpdateIds).toContain(
+      tailWrite.updateId,
+    );
+
+    const projection = await fetchDocumentProjection(owner, created.documentId);
+    const readBack = await postJson({
+      path: `/documents/${created.documentId}/sync`,
+      request: {
+        contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
+        expectedLinkSetManifestHash: projection.documentManifest.manifestHash,
+        expectedTargetHash: projection.contentKeyBundle.targetHash,
+        localVersionVector: null,
+        outgoingUpdates: [],
+        supportsPullPagination: true,
+      },
+      token: owner.token,
+    });
+    expect(readBack.status).toBe(200);
+    const readBody = await readBack.json();
+    expect(isDocumentSyncResponse(readBody)).toBe(true);
+    if (!isDocumentSyncResponse(readBody)) {
+      throw new Error("Expected sync read-back response");
+    }
+    expect(readBody.updates.map((update) => update.id)).toContain(
+      tailWrite.updateId,
+    );
+  },
+  60_000,
+);
+
+test("child-only writer cannot read an unreadable root projection yet repairs its own stale child inline", async () => {
+  const owner = createTestUser();
+  const writer = createTestUser();
+  for (const user of [owner, writer]) {
+    await registerUser(user);
+    await authenticate(user);
+  }
+  const root = await bootstrapRoot(owner);
+  const rootId = root.kekState.containerId;
+  const organizationId = String(
+    Reflect.get(root.bundle.state, "organizationId"),
+  );
+  await addOrganizationMember({ actor: owner, member: writer, organizationId });
+
+  const leafId = await createPureApiChild(owner, rootId);
+  const created = await createPureApiDocument({
+    containerId: leafId,
+    owner,
+  });
+  await sharePureApiContainer({
+    accessLevel: "write",
+    containerId: leafId,
+    recipient: writer,
+    signer: owner,
+  });
+
+  const rootRead = await queryContainerWriterProjectionRequest(
+    rootId,
+    writer.token,
+  );
+  expect(rootRead.status).toBe(200);
+  const rootItem = decodeServedContainerProjectionItem(await rootRead.json());
+  if (!("failure" in rootItem)) {
+    throw new Error("Expected refusal when reading unreadable ancestor root");
+  }
+  expect([403, 404]).toContain(rootItem.failure.status);
+
+  // Rotate root as owner; child-only writer repairs leaf inline on its write.
+  const rotated = await rekeyPureApiContainer(owner, rootId);
+  expect(rotated).not.toBeNull();
+
+  const writerSync = await syncPureApiDocument({
+    documentId: created.documentId,
+    repairStaleContainers: true,
+    writer,
+  });
+  expect(writerSync.status).toBe(200);
+  expect(isDocumentSyncResponse(writerSync.body)).toBe(true);
+  if (!isDocumentSyncResponse(writerSync.body)) {
+    throw new Error("Expected child-only writer sync response");
+  }
+  expect(writerSync.body.acceptedOutgoingUpdateIds).toContain(
+    writerSync.updateId,
+  );
+}, 30_000);

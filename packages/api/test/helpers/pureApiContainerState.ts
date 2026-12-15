@@ -207,6 +207,9 @@ export async function buildBareRekeyMutation(
       fetched.path,
     ]);
     const priorEpochCount = Math.max(0, fetched.kekState.containerKeyEpoch - 1);
+    // Pure-API fixtures only verify root keyring commitments by epoch-id hash,
+    // not historical payload unwrapping, so deterministic bytes per prior epoch
+    // satisfy buildRootContainerRekeyMutation without storing plaintext KEKs.
     const keyringEntries = await Promise.all(
       Array.from({ length: priorEpochCount }, async (_, index) => {
         const keyMaterial = new Uint8Array(32).fill((index + 1) & 0xff);

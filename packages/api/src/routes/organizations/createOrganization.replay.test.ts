@@ -16,7 +16,16 @@ import {
   submitCreateOrganization,
 } from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  readContainerParentLanePage,
+  requestSingleContainerParentLane,
+} from "../../../test/helpers/containerParentLaneQuery";
+import {
+  createPureApiChild,
+  fetchContainerProjection,
+} from "../../../test/helpers/pureApiContainerOps";
 import { registerUser } from "../../../test/helpers/registerUser";
+import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 import { recordOrganizationCreationReplay } from "../../workflows/organizations/organizationCreationReplay";
 
 async function actor() {
@@ -197,3 +206,47 @@ for (const binding of ["user", "hash"] as const) {
     expect((await submitCreateOrganization(user, body)).status).toBe(409);
   });
 }
+
+test("committed create is discoverable on local billing and replays cleanly after newer writes", async () => {
+  const user = await actor();
+  const body = await createOrganizationRequestBody(user);
+  const firstResponse = await submitCreateOrganization(user, body);
+  expect(firstResponse.status).toBe(200);
+  const first = await firstResponse.json();
+  if (!isCreateOrganizationResponse(first)) {
+    throw new Error("Expected committed create organization response");
+  }
+  const [billing] = await db
+    .select({ status: organizationBilling.status })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, first.organizationId));
+  expect(billing?.status).toBe("local");
+
+  const discovery = await requestSingleContainerParentLane({
+    token: user.token,
+  });
+  expect(discovery.status).toBe(200);
+  const page = await readContainerParentLanePage(discovery);
+  const discoveredIds = page.items.map((container) => container.id);
+  expect(discoveredIds).toContain(user.rootContainerId);
+  expect(discoveredIds).toContain(first.rootContainerId);
+
+  // Newer writes after activation survive an exact create replay.
+  await runStartOrganizationTrialWorkflow(
+    db,
+    first.organizationId,
+    user.userId,
+  );
+  const childId = await createPureApiChild(user, first.rootContainerId);
+  const replay = await submitCreateOrganization(user, body);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(first);
+  expect(
+    await db
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, first.organizationId)),
+  ).toHaveLength(1);
+  const childProjection = await fetchContainerProjection(user, childId);
+  expect(childProjection.kekState.containerId).toBe(childId);
+});

@@ -63,11 +63,12 @@ Some of that cost is deliberate:
   preload's registry reset, and opens a fresh database. No checkpoint or
   mutation response is shared between cases.
 - **Thread acknowledged state through setup chains.**
-  [`packages/api/src/routes/documents/ancestorRotationRecovery.test.ts`](../../../packages/api/src/routes/documents/ancestorRotationRecovery.test.ts)
-  and the container mutation fixtures pass each child's manifest and key record
-  into the next parent projection instead of refetching the growing parent path
-  at every level, exercising the
-  [16-repair prefix boundary](../../limits-hard.md#container-keying).
+  [`packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts`](../../../packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts)
+  builds an 18-descendant chain to exercise the
+  [16-repair prefix boundary](../../limits-hard.md#container-keying), while the
+  container mutation fixtures pass each child's manifest and key record into
+  the next parent projection instead of refetching the growing parent path at
+  every level.
 - **Settle the app runtime in short `act` slices.** React holds commits
   scheduled inside an async `act` scope until the scope exits. A wait inside one
   long scope can therefore block the commit it waits for: Org Manager keeps its

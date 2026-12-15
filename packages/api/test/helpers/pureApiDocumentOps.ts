@@ -192,6 +192,65 @@ export async function linkPureApiDocument(input: {
   return (await response.json()) as DocumentLinkSetMutationResponse;
 }
 
+async function buildSyncInlineContainerRekeys(
+  projection: DocumentWriterProjectionResponse,
+  writer: TestUser,
+): Promise<{
+  readonly inlineRekeys: ContainerMutationRequest[];
+  readonly updatedBundles: Map<string, AccessManifestBundleWire>;
+  readonly updatedKeks: Map<string, VerifiedContainerKekState>;
+}> {
+  const updatedBundles = new Map<string, AccessManifestBundleWire>();
+  const updatedKeks = new Map<string, VerifiedContainerKekState>();
+  const inlineRekeys: ContainerMutationRequest[] = [];
+  for (const authPath of projection.authorizingContainerPaths) {
+    const path =
+      authPath.path as unknown as readonly AccessManifestBundleWire[];
+    const keks =
+      authPath.containerKeks as unknown as readonly VerifiedContainerKekState[];
+    for (let index = 1; index < keks.length; index += 1) {
+      const level = keks[index];
+      const prevParent = keks[index - 1];
+      if (!level || !prevParent) continue;
+      const parentKek = updatedKeks.get(prevParent.containerId) ?? prevParent;
+      if (
+        level.parentContainerKeyEpochId === parentKek.containerKeyEpochId ||
+        updatedBundles.has(level.containerId)
+      ) {
+        continue;
+      }
+      const currentSlice = path
+        .slice(0, index + 1)
+        .map(
+          (entry) =>
+            updatedBundles.get(
+              asVerifiedContainerManifest(entry).state.containerId,
+            ) ?? entry,
+        );
+      const levelBundle = path[index];
+      if (!levelBundle) continue;
+      const rekeyRequest = await buildRekeyRequest({
+        parentKekState: parentKek,
+        previous: levelBundle,
+        previousContainerPath: currentSlice,
+        previousKekState: level,
+        signer: writer,
+      });
+      const rotated = await deriveRotatedContainerState({
+        parentBundle: currentSlice.at(-2) ?? null,
+        parentKekState: parentKek,
+        paths: [currentSlice],
+        previous: levelBundle,
+        request: rekeyRequest,
+      });
+      updatedBundles.set(level.containerId, rotated.bundle);
+      updatedKeks.set(level.containerId, rotated.kekState);
+      inlineRekeys.push(rekeyRequest);
+    }
+  }
+  return { inlineRekeys, updatedBundles, updatedKeks };
+}
+
 export async function syncPureApiDocument(input: {
   readonly documentId: string;
   readonly repairStaleContainers?: boolean;
@@ -205,57 +264,14 @@ export async function syncPureApiDocument(input: {
     input.writer,
     input.documentId,
   );
-  const updatedBundles = new Map<string, AccessManifestBundleWire>();
-  const updatedKeks = new Map<string, VerifiedContainerKekState>();
-  const inlineRekeys: ContainerMutationRequest[] = [];
-
-  if (input.repairStaleContainers) {
-    for (const authPath of projection.authorizingContainerPaths) {
-      const path =
-        authPath.path as unknown as readonly AccessManifestBundleWire[];
-      const keks =
-        authPath.containerKeks as unknown as readonly VerifiedContainerKekState[];
-      for (let index = 1; index < keks.length; index += 1) {
-        const level = keks[index];
-        const prevParent = keks[index - 1];
-        if (!level || !prevParent) continue;
-        const parentKek = updatedKeks.get(prevParent.containerId) ?? prevParent;
-        if (
-          level.parentContainerKeyEpochId === parentKek.containerKeyEpochId ||
-          updatedBundles.has(level.containerId)
-        ) {
-          continue;
-        }
-        const currentSlice = path
-          .slice(0, index + 1)
-          .map(
-            (entry) =>
-              updatedBundles.get(
-                asVerifiedContainerManifest(entry).state.containerId,
-              ) ?? entry,
-          );
-        const levelBundle = path[index];
-        if (!levelBundle) continue;
-        const rekeyRequest = await buildRekeyRequest({
-          parentKekState: parentKek,
-          previous: levelBundle,
-          previousContainerPath: currentSlice,
-          previousKekState: level,
-          signer: input.writer,
-        });
-        const rotated = await deriveRotatedContainerState({
-          parentBundle: currentSlice.at(-2) ?? null,
-          parentKekState: parentKek,
-          paths: [currentSlice],
-          previous: levelBundle,
-          request: rekeyRequest,
-        });
-        updatedBundles.set(level.containerId, rotated.bundle);
-        updatedKeks.set(level.containerId, rotated.kekState);
-        inlineRekeys.push(rekeyRequest);
-      }
-    }
-  }
+  const { inlineRekeys, updatedBundles, updatedKeks } =
+    input.repairStaleContainers
+      ? await buildSyncInlineContainerRekeys(projection, input.writer)
+      : {
+          inlineRekeys: [] as ContainerMutationRequest[],
+          updatedBundles: new Map<string, AccessManifestBundleWire>(),
+          updatedKeks: new Map<string, VerifiedContainerKekState>(),
+        };
 
   const authorizingContainerPathRefs = projection.authorizingContainerPaths.map(
     (authPath) =>
@@ -342,7 +358,7 @@ export async function syncPureApiDocument(input: {
     targets: existingBundle.targets,
   };
 
-  const nextContentKeyEpoch = targetsChanged
+  const nextContentKeyEpoch = includeContentKeyBundle
     ? existingBundle.contentKeyEpoch + 1
     : existingBundle.contentKeyEpoch;
   if (includeContentKeyBundle) {
