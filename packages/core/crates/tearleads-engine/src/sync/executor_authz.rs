@@ -383,10 +383,19 @@ fn resolve_update_target_refs(
     if let Some(ref targets) = update.authorization_targets {
         return Ok(targets.iter().map(extract_target_ref_fields).collect());
     }
-    let source = bundle_by_epoch
+    let key_epoch = update.content_key_epoch();
+    let matching_bundle = bundle_by_epoch
         .iter()
-        .find(|&&(ep, _)| ep == update.access_epoch)
-        .map(|&(_, b)| b)
+        .find(|&&(ep, _)| ep == key_epoch)
+        .map(|&(_, b)| b);
+    let source = matching_bundle
+        .filter(|b| b.get("targets").and_then(Value::as_array).is_some())
+        .or_else(|| {
+            doc_projection
+                .get("contentKeyBundle")
+                .filter(|b| b.get("targets").and_then(Value::as_array).is_some())
+        })
+        .or(matching_bundle)
         .or_else(|| doc_projection.get("contentKeyBundle"))
         .ok_or_else(|| SyncError::protocol("missing contentKeyBundle for target refill"))?;
     let targets = source

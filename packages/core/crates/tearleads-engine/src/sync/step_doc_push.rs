@@ -21,14 +21,15 @@ use super::document_stale_heal_seal::{
 use super::document_stale_heal_support::{
     collect_document_container_keks, req_field, verified_link_set_manifest_hash,
 };
-use super::document_sync_wire::DocumentPullFrontier;
-use super::executor_doc_purge::read_bundle_epoch;
+use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
+use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 
 pub(super) struct PendingPushMeta {
     pub(super) push_frontier: DocumentPullFrontier,
     pub(super) sent_cursor: Option<String>,
     pub(super) sent_meta: Vec<SentUpdateMeta>,
+    pub(super) sent_start_vvs: Vec<String>,
     pub(super) total_queued: usize,
     pub(super) healed: Option<ResolvedStaleHealMaterial>,
     pub(super) after_409_repair: bool,
@@ -241,15 +242,35 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     };
     let (outgoing_wires, sent_meta) =
         encrypt_outgoing_batch(deps.crypto, deps.rng, &push_req, queued)?;
-    let body_val = build_push_body(&push_req, &outgoing_wires)?;
+    let body_val = match build_push_body(&push_req, &outgoing_wires) {
+        Ok(val) => val,
+        Err(err) => {
+            if err.to_string().contains("exceeds 16 MiB ceiling") {
+                let _ = record_sync_failure(
+                    deps.storage,
+                    app_kind,
+                    local_id,
+                    "payload_too_large",
+                    "Document sync update exceeds its data limit",
+                    deps.env.now_iso,
+                );
+            }
+            return Err(err);
+        }
+    };
     let path = format!("/documents/{}/sync", push_frontier.document_id);
     let req = deps
         .env
         .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)?;
+    let sent_start_vvs: Vec<String> = outgoing_wires
+        .iter()
+        .map(|w| w.partial_start_version_vector.clone())
+        .collect();
     let meta = PendingPushMeta {
         push_frontier,
         sent_cursor,
         sent_meta,
+        sent_start_vvs,
         total_queued: queued.len(),
         healed,
         after_409_repair,
@@ -303,6 +324,13 @@ pub(super) fn settle_push_http_response<P: StepPorts>(
             code: Some(ref code),
             ..
         }) if code == "document_not_found" => Ok(DocumentPushOutcome::AuthoritativeNotFound),
+        Err(SyncError::HttpStatus {
+            status: 409,
+            code: Some(ref code),
+            ..
+        }) if code == "document_sync_update_id_conflict" => Ok(DocumentPushOutcome::Conflict(
+            DocumentSyncConflictKind::UpdateIdConflict,
+        )),
         Err(SyncError::HttpStatus {
             status: 409,
             ref code,

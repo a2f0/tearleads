@@ -29,7 +29,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
-use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
+use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_repair_sequence};
 
 fn json_resp(status: u16, body: &Value) -> HttpResponse {
     HttpResponse {
@@ -103,8 +103,8 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
     let doc_id = "33333333-4444-4555-8666-777777777777";
     let actor = TestActor::new(41, org_id, user_id, dev_id);
     let mut rng = TestRng(11);
-    let (doc_batch, leaf_batch, stale_mid_id) =
-        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
+    let seq = build_stale_ancestor_repair_sequence(&mut rng, &actor, org_id, doc_id, false);
+    let stale_mid_id = seq.stale_mid_id;
     seed_queued_doc(
         &mut storage,
         "local-stale-anc",
@@ -130,6 +130,8 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
     let mut incoming = None;
     let mut push_count = 0_u32;
     let mut stale_mid_fetches = 0_u32;
+    let mut doc_fetches = 0_usize;
+    let mut leaf_fetches = 0_usize;
 
     for step_idx in 0..24 {
         let mut deps = StepRuntimeDeps::<
@@ -148,7 +150,9 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
             SyncStepProgress::NeedHttp(req) => {
                 assert!(step_idx < 20, "ancestor repair looped unexpectedly");
                 if req.url.ends_with("/documents/writer-projections/query") {
-                    incoming = Some(Ok(json_resp(200, &doc_batch)));
+                    let batch = &seq.doc_batches[doc_fetches.min(seq.doc_batches.len() - 1)];
+                    doc_fetches += 1;
+                    incoming = Some(Ok(json_resp(200, batch)));
                 } else if req.url.ends_with("/containers/writer-projections/query") {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
                     if body["containerIds"][0].as_str().unwrap() == stale_mid_id {
@@ -158,7 +162,9 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
                             &json!({ "code": "forbidden", "error": "no access to ancestor" }),
                         )));
                     } else {
-                        incoming = Some(Ok(json_resp(200, &leaf_batch)));
+                        let batch = &seq.leaf_batches[leaf_fetches.min(seq.leaf_batches.len() - 1)];
+                        leaf_fetches += 1;
+                        incoming = Some(Ok(json_resp(200, batch)));
                     }
                 } else if req.url.ends_with(&format!("/documents/{doc_id}/sync")) {
                     push_count += 1;
@@ -210,8 +216,8 @@ fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_dec
     let doc_id = "33333333-4444-4555-8666-777777777777";
     let actor = TestActor::new(42, org_id, user_id, dev_id);
     let mut rng = TestRng(12);
-    let (doc_batch, leaf_batch, stale_mid_id) =
-        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, true);
+    let seq = build_stale_ancestor_repair_sequence(&mut rng, &actor, org_id, doc_id, true);
+    let stale_mid_id = seq.stale_mid_id;
     seed_queued_doc(
         &mut storage,
         "local-stale-heal-refused",
@@ -236,6 +242,7 @@ fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_dec
     let mut machine = DocumentSyncStepMachine::new("documents", "local-stale-heal-refused", doc_id);
     let mut incoming = None;
     let mut err_msg = None;
+    let mut doc_fetches = 0_usize;
 
     for _ in 0..16 {
         let mut deps = StepRuntimeDeps::<
@@ -253,7 +260,9 @@ fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_dec
             Ok(SyncStepProgress::Done(())) => panic!("must refuse healing onto stale ancestor KEK"),
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 if req.url.ends_with("/documents/writer-projections/query") {
-                    incoming = Some(Ok(json_resp(200, &doc_batch)));
+                    let batch = &seq.doc_batches[doc_fetches.min(seq.doc_batches.len() - 1)];
+                    doc_fetches += 1;
+                    incoming = Some(Ok(json_resp(200, batch)));
                 } else if req.url.ends_with("/containers/writer-projections/query") {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
                     if body["containerIds"][0].as_str().unwrap() == stale_mid_id {
@@ -262,7 +271,7 @@ fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_dec
                             &json!({ "code": "forbidden", "error": "no access to ancestor" }),
                         )));
                     } else {
-                        incoming = Some(Ok(json_resp(200, &leaf_batch)));
+                        incoming = Some(Ok(json_resp(200, &seq.leaf_batches[0])));
                     }
                 } else {
                     panic!(

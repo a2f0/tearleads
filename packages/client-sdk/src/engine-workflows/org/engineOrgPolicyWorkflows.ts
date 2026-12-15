@@ -2,6 +2,7 @@ import type {
   EngineAuthoredPrincipalMutation,
   EnginePolicyJournalScope,
 } from "@tearleads/core/engine-wasm";
+import { parseArtifactSigner } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   CommitOrganizationGroupPolicyRequestSchema,
@@ -48,18 +49,25 @@ function resolvePolicyJournalContext(
   ) {
     return null;
   }
-  const deviceSigner = runtime.crypto.artifactSigner
-    ? {
-        deviceId: runtime.crypto.artifactSigner.deviceName,
-        fingerprint: runtime.crypto.artifactSigner.fingerprint,
-      }
+  const artifactSigner = runtime.crypto.artifactSigner;
+  const parsedArtifactSigner = artifactSigner
+    ? parseArtifactSigner(artifactSigner.deviceName)
     : null;
+  const deviceSigner =
+    artifactSigner && parsedArtifactSigner?.kind === "device"
+      ? {
+          deviceId: parsedArtifactSigner.deviceId,
+          fingerprint: artifactSigner.fingerprint,
+        }
+      : null;
   return {
     scope: {
       ...(deviceSigner ? { deviceSigner } : {}),
       identityTrustDomain,
       organizationId,
-      signingFingerprint,
+      signingFingerprint: deviceSigner
+        ? deviceSigner.fingerprint
+        : signingFingerprint,
       userId,
     },
     signingPublicKeyBase64: bytesToBase64(signingPublicKey),

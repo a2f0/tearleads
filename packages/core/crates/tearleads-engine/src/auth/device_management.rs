@@ -238,7 +238,18 @@ where
         .get(&recovered.head_key_epoch)
         .ok_or_else(|| SyncError::crypto("missing head key epoch secret"))?;
     let mut out = Vec::with_capacity(snap.head_state.devices.len());
-    for entry in &snap.head_state.devices {
+    for chain_dev in &snap.chain.devices {
+        if !chain_dev.active {
+            continue;
+        }
+        let Some(entry) = snap
+            .head_state
+            .devices
+            .iter()
+            .find(|e| e.device_id == chain_dev.device_id)
+        else {
+            continue;
+        };
         // Any active peer device may write a label or descriptor, so an entry
         // that fails decryption reads as `None` rather than blocking the device
         // list (matching `deviceManagement.ts` peer-DoS protection).

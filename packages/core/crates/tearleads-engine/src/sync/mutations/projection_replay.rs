@@ -196,8 +196,11 @@ fn verify_single_bundle_with_core(
     let derived_state: Value = serde_json::from_str(&derived_state_str)
         .map_err(|err| SyncError::Protocol(format!("failed to parse verified state: {err}")))?;
     if derived_state != *claimed_state {
-        return Err(SyncError::crypto(
-            "served container bundle state disagrees with tearleads-core derived state",
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::HashMismatch,
+                "served container bundle state disagrees with tearleads-core derived state",
+            ),
         ));
     }
 

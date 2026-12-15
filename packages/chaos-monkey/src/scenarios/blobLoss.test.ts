@@ -10,12 +10,19 @@ import {
 import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { sharedFolder } from "../harness/sharedFolder";
-import { loseEveryBlob } from "../harness/storageLoss";
+import { loseEveryBlobWithRepair } from "../harness/storageLoss";
+import type { Repair } from "../harness/tampering";
 
 let world: World | null = null;
-afterEach(() => {
+let repairBlobs: Repair | null = null;
+afterEach(async () => {
   world?.dispose();
   world = null;
+  if (repairBlobs) {
+    const restore = repairBlobs;
+    repairBlobs = null;
+    await restore();
+  }
 });
 
 // Gap (#3625): attachment bytes live in the blob store, apart from the rows
@@ -40,7 +47,9 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
     await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
 
-  expect(await loseEveryBlob()).toBeGreaterThan(0);
+  const lost = await loseEveryBlobWithRepair();
+  repairBlobs = lost.repair;
+  expect(lost.count).toBeGreaterThan(0);
   // Both devices that hold the bytes sync after the loss, so either could
   // send them again before the fresh install asks.
   await world.editDocument(alice, document, "seed\nafter blob loss\n");

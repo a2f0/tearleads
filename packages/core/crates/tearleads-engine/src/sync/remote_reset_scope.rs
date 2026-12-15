@@ -409,9 +409,9 @@ pub(super) fn load_remote_sync_state_snapshot<S: StoragePort + ?Sized>(
         let subject_id = col_text(row, "subject_id").unwrap_or_default();
         let local_id = col_text(row, "local_id");
         match lane.as_str() {
-            "container_create" if container_id_set.contains(&subject_id) => cleared_create += 1,
-            "container_move" if container_id_set.contains(&subject_id) => cleared_move += 1,
-            "document_placement"
+            "container.create" if container_id_set.contains(&subject_id) => cleared_create += 1,
+            "container.move" if container_id_set.contains(&subject_id) => cleared_move += 1,
+            "document.placement"
                 if local_id
                     .as_deref()
                     .is_some_and(|l| doc_local_set.contains(l)) =>

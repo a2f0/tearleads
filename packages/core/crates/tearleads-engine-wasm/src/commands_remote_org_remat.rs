@@ -138,6 +138,7 @@ fn prepare_remat_batches<H: EngineHostCallbacks>(
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),
+        rotated_container_ids: BTreeSet::new(),
         temp_keks: remat.known_keks.clone(),
     };
     let has_member_policy = request.get("memberPolicy").is_some_and(Value::is_object);

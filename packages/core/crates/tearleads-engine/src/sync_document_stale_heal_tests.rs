@@ -5,22 +5,17 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
-use crate::sync::SyncError;
 use crate::sync::crypto_dek::{
     DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
     open_document_dek_predecessor_bridge, unwrap_document_dek_from_targets,
 };
-use crate::sync::crypto_dek_wrap::{
-    compute_document_content_key_target_hash, compute_document_dek_keyring_hash,
-    sign_document_content_key_bundle,
-};
+use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{
     is_content_key_bundle_stale, plan_stale_document_content_key_heal,
@@ -37,6 +32,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for, status_resp,
 };
+use crate::sync_document_stale_heal_keyring_helpers::assert_corrupt_inline_keyring_fails_hard;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -138,7 +134,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     );
 }
 
-fn make_stale_doc_projection(
+pub(crate) fn make_stale_doc_projection(
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
     root_plan: &crate::sync::mutations::ContainerRotationPlan,
     key_epoch: i64,
@@ -323,60 +319,6 @@ fn verify_dek_log_fallback_epoch3(
     assert_eq!(opened_kr3.len(), 2);
     assert_eq!(*opened_kr3[0].key_material, *doc_plan.document_dek);
     assert_eq!(*opened_kr3[1].key_material, *healed2.new_dek);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn assert_corrupt_inline_keyring_fails_hard(
-    rng: &mut SplitMixRng,
-    clock: &FixedClock,
-    alice: &UserActor,
-    doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
-    root_v3: &crate::sync::mutations::ContainerRotationPlan,
-    healed2: &crate::sync::document_stale_heal::ResolvedStaleHealMaterial,
-    ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
-) {
-    let crypto = &PureRustBulkCrypto;
-    // Flip 1 byte of the validly-sized sealedKeyring ciphertext, re-hash, and re-sign with
-    // Alice's key so signature verification passes and try_recover_inline_dek_history fails
-    // hard with SyncError::Crypto (never falling back to /dek-log).
-    let mut bad_kr_bundle = healed2.response_bundle.clone();
-    let mut raw_sealed =
-        decode_canonical_base64(bad_kr_bundle["sealedKeyring"]["sealed"].as_str().unwrap())
-            .unwrap();
-    raw_sealed[0] ^= 0xFF;
-    bad_kr_bundle["sealedKeyring"]["sealed"] = json!(encode_canonical_base64(&raw_sealed));
-    let bad_kr_hash = compute_document_dek_keyring_hash(&bad_kr_bundle["sealedKeyring"]).unwrap();
-    let mut unsigned_bad_kr = bad_kr_bundle["signedBundle"].clone();
-    unsigned_bad_kr.as_object_mut().unwrap().remove("signature");
-    unsigned_bad_kr["sealedKeyringHash"] = json!(bad_kr_hash);
-    bad_kr_bundle["signedBundle"] =
-        sign_document_content_key_bundle(rng, &unsigned_bad_kr, &alice.author.signer_secret_key)
-            .unwrap()
-            .signed_bundle;
-    let (bad_kr_proj, _) = make_stale_doc_projection(doc_plan, root_v3, 3, &bad_kr_bundle);
-    let mut http_forbid = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut c_forbid = authed_mock_client(&mut http_forbid, clock);
-    let err = plan_stale_document_content_key_heal(
-        &mut c_forbid,
-        crypto,
-        rng,
-        &bad_kr_proj,
-        &alice.author,
-        ctx.caller_keys,
-        known_keks,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-        ctx.now_iso,
-    )
-    .unwrap_err();
-    assert!(
-        matches!(
-            &err,
-            SyncError::Port(tearleads_client::ports::PortError::CryptoFailed(_))
-        ),
-        "expected AES-GCM open error without /dek-log fallback, got {err:?}"
-    );
 }
 
 #[allow(clippy::too_many_arguments)]

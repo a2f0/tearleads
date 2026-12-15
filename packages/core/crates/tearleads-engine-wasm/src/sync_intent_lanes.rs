@@ -69,12 +69,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
                 WHERE d.app_kind = ?1
                   AND d.document_id IS NULL
                   AND d.sync_failure_code IS NULL
-                  AND EXISTS (
-                    SELECT 1 FROM "document_history_updates" u
-                    WHERE u.app_kind = d.app_kind
-                      AND u.local_id = d.local_id
-                      AND u.update_id IS NOT NULL
-                  )
+                  AND d.sync_failure_message IS NULL
                 ORDER BY d.updated_at ASC, d.local_id ASC
                 LIMIT 256"#
             .to_owned(),
@@ -264,6 +259,27 @@ impl WasmSyncRuntime {
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
+                    if let ReplayWorkItem::CreateLocalDocument { local_id, .. } = &op.work
+                        && msg.contains(
+                            "Document create conflict belongs to another container or organization",
+                        )
+                    {
+                        let app_kind = self.engine.config().app_kind.clone();
+                        let mut storage = HostStoragePort::new(host);
+                        let _ = tearleads_client::repos::documents::set_document_sync_failure(
+                            &mut storage,
+                            &app_kind,
+                            local_id,
+                            &tearleads_client::repos::documents::DocumentSyncFailure::Failed {
+                                code: None,
+                                message:
+                                    "Document create conflict belongs to another container or organization"
+                                        .to_owned(),
+                                attempted_at: op.now_iso.clone(),
+                            },
+                            &op.now_iso,
+                        );
+                    }
                     let err = SyncError::Protocol(msg.to_owned());
                     self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
                 }
@@ -379,6 +395,7 @@ impl WasmSyncRuntime {
         let mut rng = HostRng::with_tape(host, rng_tape);
         let mut scratch_held = initial_held.clone();
         let mut committed_held: Option<HeldProjectionCitations> = None;
+        let mut captured_keying_err: Option<SyncError> = None;
 
         let outcome = run_in_remote_savepoint(&mut storage, |tx| {
             let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
@@ -428,18 +445,52 @@ impl WasmSyncRuntime {
                             invalidate_slices: INTENT_REPLAY_SLICES.to_vec(),
                         }
                     }
-                    Err(err) => RemoteStepOutcome::Finished {
-                        ok: false,
-                        payload: json!({ "error": err.to_string() }),
-                        invalidate_slices: Vec::new(),
-                    },
+                    Err(err) => {
+                        let msg = err.to_string();
+                        if matches!(err, SyncError::Keying(_)) {
+                            captured_keying_err = Some(err);
+                        }
+                        RemoteStepOutcome::Finished {
+                            ok: false,
+                            payload: json!({ "error": msg }),
+                            invalidate_slices: Vec::new(),
+                        }
+                    }
                 },
             }
         });
+        if let Some(ref err) = captured_keying_err {
+            record_intent_keying_incident(&mut storage, &api_origin, work, err, now_iso);
+        }
         if let Some(new_held) = committed_held {
             *self.engine.held_citations_mut() = new_held;
             self.executor = Some(scratch_exec);
         }
         outcome
     }
+}
+
+fn record_intent_keying_incident<S: tearleads_client::ports::StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    work: &ReplayWorkItem,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let (operation, obj_kind, obj_id) = match work {
+        ReplayWorkItem::CreateLocalDocument { local_id, .. } => {
+            ("document.sync", "document", Some(local_id.as_str()))
+        }
+        _ => ("container.destination.verify", "container", None),
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        obj_kind,
+        obj_id,
+        None,
+        err,
+        now_iso,
+    );
 }

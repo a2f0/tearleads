@@ -1,7 +1,7 @@
 //! Storage refresh and atomic dirty-delta persistence helpers for live
 //! [`super::session::DocumentSession`] instances.
 
-use loro::LoroDoc;
+use loro::{LoroDoc, PeerID};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, delete_pending_attachment,
@@ -20,8 +20,9 @@ use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
-    decode_base64, empty_version_vector, encode_version_vector, export_updates_since,
-    import_snapshot, import_updates, merge_version_vectors, satisfies_version_vector,
+    decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
+    export_updates_since, import_snapshot, import_updates, merge_version_vectors,
+    satisfies_version_vector,
 };
 use crate::materializer::{
     DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
@@ -33,6 +34,8 @@ use super::session_types::{DOCUMENTS_APP_KIND, read_stored_document_icon};
 
 pub(super) struct StorageRefreshOutcome {
     pub record: DocumentRecord,
+    pub replaced_doc: Option<LoroDoc>,
+    pub updated_peer_id: Option<PeerID>,
     pub container_id: Option<String>,
     pub organization_id: Option<String>,
     pub pending_base_version: String,
@@ -64,46 +67,95 @@ fn merge_storage_history_into_doc<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn remote_version_marker(
+    fresh: &tearleads_client::repos::documents::DocumentRecord,
+) -> Option<&str> {
+    fresh
+        .committed_version
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            fresh
+                .pending_base_version
+                .as_deref()
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            (!fresh.snapshot_end_version.is_empty()).then_some(fresh.snapshot_end_version.as_str())
+        })
+}
+
 /// Refreshes an open session's metadata, authoritative container placement,
 /// live queued-update status, and remote CRDT updates from SQLite without
 /// discarding staged local edits.
 ///
 /// Returns `Ok(None)` if the underlying `documents` row was deleted.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &LoroDoc,
+    peer_id: PeerID,
+    prev_peer_salt: Option<&str>,
     app_kind: &str,
     local_id: &str,
     last_durable_version: &str,
     pending_base_version: &str,
     defer_initial_update: bool,
+    unsaved_local_edits: bool,
 ) -> Result<Option<StorageRefreshOutcome>, EditingError> {
     let Some(fresh) = get_document(storage, app_kind, local_id)? else {
         return Ok(None);
     };
     let mut next_pending_base = pending_base_version.to_owned();
     let mut next_durable = last_durable_version.to_owned();
-    if fresh.snapshot_end_version != last_durable_version {
-        merge_storage_history_into_doc(storage, doc, app_kind, local_id)?;
+    let mut replaced_doc = None;
+    let mut updated_peer_id = None;
+    let was_rebased = fresh.peer_salt.as_deref() != prev_peer_salt
+        || (!last_durable_version.is_empty()
+            && !fresh.snapshot_end_version.is_empty()
+            && !satisfies_version_vector(Some(&fresh.snapshot_end_version), last_durable_version)
+                .unwrap_or(true));
+    if was_rebased {
+        let old_vv = doc.oplog_vv();
+        let next_doc = LoroDoc::new();
+        merge_storage_history_into_doc(storage, &next_doc, app_kind, local_id)?;
+        let rebased_peer = next_doc
+            .oplog_vv()
+            .keys()
+            .copied()
+            .find(|p| *p != peer_id && !old_vv.contains_key(p))
+            .unwrap_or(peer_id);
+        next_doc
+            .set_peer_id(rebased_peer)
+            .map_err(|err| EditingError::Crdt(err.into()))?;
+        if unsaved_local_edits && !last_durable_version.is_empty() {
+            doc.commit();
+            let durable_vv = decode_version_vector(Some(last_durable_version))?;
+            let from = doc.vv_to_frontiers(&durable_vv);
+            let diff = doc
+                .diff(&from, &doc.oplog_frontiers())
+                .map_err(|err| EditingError::Crdt(err.into()))?;
+            next_doc
+                .apply_diff(diff)
+                .map_err(|err| EditingError::Crdt(err.into()))?;
+            next_doc.commit();
+        }
         next_durable.clone_from(&fresh.snapshot_end_version);
         if !defer_initial_update {
-            let remote_marker = fresh
-                .committed_version
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    fresh
-                        .pending_base_version
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                })
-                .or_else(|| {
-                    (!fresh.snapshot_end_version.is_empty())
-                        .then_some(fresh.snapshot_end_version.as_str())
-                });
-            if let Some(marker) = remote_marker {
-                next_pending_base = merge_version_vectors(&[pending_base_version, marker])?;
+            next_pending_base.clear();
+            if let Some(marker) = remote_version_marker(&fresh) {
+                next_pending_base.push_str(marker);
             }
+        }
+        if rebased_peer != peer_id {
+            updated_peer_id = Some(rebased_peer);
+        }
+        replaced_doc = Some(next_doc);
+    } else if fresh.snapshot_end_version != last_durable_version {
+        merge_storage_history_into_doc(storage, doc, app_kind, local_id)?;
+        next_durable.clone_from(&fresh.snapshot_end_version);
+        if !defer_initial_update && let Some(marker) = remote_version_marker(&fresh) {
+            next_pending_base = merge_version_vectors(&[pending_base_version, marker])?;
         }
     }
     let projection = if app_kind == DOCUMENTS_APP_KIND {
@@ -117,6 +169,8 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
         || (!next_pending_base.is_empty() && next_pending_base != empty_version_vector());
     Ok(Some(StorageRefreshOutcome {
         record: fresh,
+        replaced_doc,
+        updated_peer_id,
         container_id: projection.as_ref().and_then(|p| p.container_id.clone()),
         organization_id: projection.as_ref().and_then(|p| p.organization_id.clone()),
         pending_base_version: next_pending_base,

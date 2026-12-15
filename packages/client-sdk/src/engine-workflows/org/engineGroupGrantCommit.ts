@@ -3,7 +3,7 @@ import type {
   EngineRemoteGroupCommitRematInput,
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
-import { toFingerprint } from "@tearleads/crypto";
+import { parseArtifactSigner, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   type PrincipalPolicyBundleResponse,
@@ -79,14 +79,22 @@ async function createPolicyCommitSigner(
   );
   if (!liveSigner) return null;
   const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const deviceSigner = runtime.crypto.artifactSigner
-    ? {
-        deviceId: runtime.crypto.artifactSigner.deviceName,
-        fingerprint: runtime.crypto.artifactSigner.fingerprint,
-      }
+  const artifactSigner = runtime.crypto.artifactSigner;
+  const parsedArtifactSigner = artifactSigner
+    ? parseArtifactSigner(artifactSigner.deviceName)
     : null;
+  const deviceSigner =
+    artifactSigner && parsedArtifactSigner?.kind === "device"
+      ? {
+          deviceId: parsedArtifactSigner.deviceId,
+          fingerprint: artifactSigner.fingerprint,
+        }
+      : null;
   const signer: EnginePolicySigner = {
-    deviceId: deviceSigner ? deviceSigner.deviceId : "root",
+    deviceId:
+      artifactSigner && parsedArtifactSigner?.kind === "device"
+        ? artifactSigner.deviceName
+        : "root",
     signingFingerprint: signerFingerprint,
     signingPrivateKey: liveSigner.secretKey,
     signingPublicKey: liveSigner.publicKey,
@@ -109,9 +117,14 @@ async function loadAdminsBundleAndAuthority(
     | undefined;
 }> {
   if (input.groupId === descriptor.adminGroupId) {
+    const rawAdminsAuth = input.adminsHistory
+      ? readRecordField(input.adminsHistory, "externalAuthority")
+      : undefined;
     return {
       adminsBundle: input.groupBundle,
-      adminsExternalAuthority: undefined,
+      adminsExternalAuthority: isPlainRecord(rawAdminsAuth)
+        ? rawAdminsAuth
+        : undefined,
     };
   }
   const rawAdminsBundle = input.adminsHistory
@@ -263,6 +276,21 @@ async function buildGrantRematerializeInput(
     allGroupBundles.map((item) => item.bundle),
     unwrapSecretKeys,
   );
+  for (const item of allGroupBundles) {
+    if (!item.nextRequest) continue;
+    const prevState = item.bundle.currentState;
+    const prevKey =
+      groupSecretKeysByEpochId[
+        `group:${prevState.principalId}:${prevState.keyEpoch}:${prevState.stateHash}`
+      ];
+    if (!prevKey) continue;
+    const nextHead = await policyHeadFromRequest(item.nextRequest);
+    if (nextHead.keyEpoch === prevState.keyEpoch) {
+      groupSecretKeysByEpochId[
+        `group:${prevState.principalId}:${nextHead.keyEpoch}:${nextHead.stateHash}`
+      ] = prevKey;
+    }
+  }
   const callerKeys: NonNullable<
     EngineRemoteGroupCommitRematInput["callerKeys"]
   > = {
@@ -398,7 +426,7 @@ async function dispatchGroupContainerGrantCommit(
         : {}),
       identityTrustDomain,
       organizationId: input.organizationId,
-      signingFingerprint: input.rootSigningKeyFingerprint,
+      signingFingerprint: signerContext.signer.signingFingerprint,
       userId: input.callerUserId,
     },
     signingPublicKeyBase64: bytesToBase64(signerContext.liveSigner.publicKey),

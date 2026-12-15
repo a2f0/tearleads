@@ -210,15 +210,23 @@ impl DefaultSyncLaneExecutor {
             return;
         }
         for (uid, hist) in &prev.trusted_chain_histories {
-            if !self.trusted_chain_histories.contains_key(uid) {
+            if let Some(prev_chain) = prev.trusted_user_chains.get(uid) {
+                let keep_newer_self = self
+                    .trusted_chain_histories
+                    .get(uid)
+                    .is_some_and(|cur| cur.head_version() > hist.head_version());
+                if !keep_newer_self {
+                    let _ = self
+                        .trusted_chain_histories
+                        .insert(uid.clone(), hist.clone());
+                    let _ = self
+                        .trusted_user_chains
+                        .insert(uid.clone(), prev_chain.clone());
+                }
+            } else if !self.trusted_chain_histories.contains_key(uid) {
                 let _ = self
                     .trusted_chain_histories
                     .insert(uid.clone(), hist.clone());
-            }
-        }
-        for (uid, chain) in &prev.trusted_user_chains {
-            if !self.trusted_user_chains.contains_key(uid) {
-                let _ = self.trusted_user_chains.insert(uid.clone(), chain.clone());
             }
         }
         for (id, pk) in &prev.signer_public_keys {

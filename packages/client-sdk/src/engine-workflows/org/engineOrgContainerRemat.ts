@@ -1,7 +1,4 @@
-import type {
-  EngineRemoteGroupCommitRematInput,
-  EngineRemotePolicyHistorySignerInput,
-} from "@tearleads/core/engine-wasm";
+import type { EngineRemoteGroupCommitRematInput } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import {
   type OrgMutationEnv,
@@ -14,6 +11,7 @@ import {
 } from "./engineOrgPolicyBuilders";
 import { loadDescriptorGroupBundle } from "./engineOrgPolicyLoading";
 import type {
+  EngineCollectedPolicySigner,
   EngineOrgAuthorityDescriptor,
   EngineResolvedUserTarget,
 } from "./enginePolicyResolution";
@@ -27,6 +25,7 @@ interface RematGroupBundleEntry {
 
 export function buildSignerPublicKeysForRemat(
   env: OrgMutationEnv,
+  policySigners?: ReadonlyArray<EngineCollectedPolicySigner> | undefined,
 ): NonNullable<EngineRemoteGroupCommitRematInput["signerPublicKeys"]> {
   const seen = new Set<string>();
   const out: Array<{
@@ -88,6 +87,26 @@ export function buildSignerPublicKeysForRemat(
       );
     }
   }
+  for (const signer of policySigners ?? []) {
+    if (!signer.signingKeyFingerprint || !signer.signingPublicKeyBase64) {
+      continue;
+    }
+    const deviceId = signer.deviceId ?? "root";
+    push(
+      signer.userId,
+      deviceId,
+      signer.signingKeyFingerprint,
+      signer.signingPublicKeyBase64,
+    );
+    if (deviceId === "root") {
+      push(
+        signer.userId,
+        `signing-key:${signer.signingKeyFingerprint}`,
+        signer.signingKeyFingerprint,
+        signer.signingPublicKeyBase64,
+      );
+    }
+  }
   return out;
 }
 
@@ -136,7 +155,7 @@ async function loadAllDescriptorGroupBundles(input: {
   readonly descriptor: EngineOrgAuthorityDescriptor;
   readonly env: OrgMutationEnv;
   readonly groupBundles: ReadonlyArray<RematGroupBundleEntry>;
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<RematGroupBundleEntry[]> {
   const loadedGroupIds = new Set(
     input.groupBundles.map((item) => item.bundle.currentState.principalId),
@@ -242,7 +261,7 @@ export async function buildContainerRematBundle(input: {
     | EngineRemoteGroupCommitRematInput["retirementPin"]
     | undefined;
   readonly revokedContainerId?: string | undefined;
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<EngineRemoteGroupCommitRematInput | undefined> {
   const allGrants = [...input.groupGrants, ...(input.memberGrants ?? [])];
   if (allGrants.length === 0) return undefined;
@@ -270,7 +289,7 @@ export async function buildContainerRematBundle(input: {
     groupKeyRotated: input.groupKeyRotated,
     groupPolicies,
     ...(await buildOptionalRematFields(input)),
-    signerPublicKeys: buildSignerPublicKeysForRemat(input.env),
+    signerPublicKeys: buildSignerPublicKeysForRemat(input.env, input.signers),
     userTargets: mapRematUserTargets(input.env.targetCache.values()),
   };
 }

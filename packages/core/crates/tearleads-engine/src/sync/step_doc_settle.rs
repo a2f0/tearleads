@@ -16,7 +16,7 @@ use super::document_stale_heal_support::{
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
-use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch, record_sync_failure};
+use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::mutations::ancestor_repair::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
@@ -340,6 +340,23 @@ impl DocumentSyncStepMachine {
                     self.enter_pull_all(PullFinishAction::FinalizeSync)
                 }
             }
+            DocumentPushOutcome::Conflict(DocumentSyncConflictKind::UpdateIdConflict) => {
+                let proj = self.take_projection()?;
+                self.phase = DocSyncPhase::DrainPull {
+                    sub: Box::new(DrainPullPagesStep::recovery_pull(
+                        self.app_kind.clone(),
+                        self.local_id.clone(),
+                        self.document_id.clone(),
+                        proj,
+                        meta.sent_start_vvs,
+                    )),
+                    after: PullFinishAction::SettleOrRekeyConflict {
+                        sent_meta: meta.sent_meta,
+                        total_queued: meta.total_queued,
+                    },
+                };
+                Ok(())
+            }
             other => self.handle_push_refusal_or_retry(deps, &meta, other),
         }
     }
@@ -352,22 +369,8 @@ impl DocumentSyncStepMachine {
     ) -> Result<(), SyncError> {
         match outcome {
             DocumentPushOutcome::AuthoritativeNotFound => {
-                let msg = format!("document {} authoritatively not found", self.document_id);
-                record_sync_failure(
-                    deps.storage,
-                    &self.app_kind,
-                    &self.local_id,
-                    "document_not_found",
-                    &msg,
-                    deps.env.now_iso,
-                )?;
-                Err(SyncError::HttpStatus {
-                    status: 404,
-                    code: Some("document_not_found".to_owned()),
-                    message: msg,
-                    retry_after_ms: None,
-                    body: None,
-                })
+                self.enter_purge_recovery();
+                Ok(())
             }
             DocumentPushOutcome::Conflict(DocumentSyncConflictKind::DescendantRekeysRequired)
                 if !meta.after_409_repair =>

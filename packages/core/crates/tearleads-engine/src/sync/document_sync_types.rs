@@ -138,7 +138,9 @@ pub struct DocumentSyncUpdateWire {
     pub id: String,
     /// Server document ID.
     pub document_id: String,
-    /// Content-key epoch used to encrypt this update (`accessEpoch`).
+    /// Document link-set manifest epoch authorizing the write (`accessEpoch`).
+    /// May lag behind `write_header.contentKeyEpoch` when a container rekey
+    /// rotates the document DEK without changing the document link-set manifest.
     pub access_epoch: u32,
     /// Writer signing key fingerprint.
     pub author_fingerprint: String,
@@ -159,6 +161,23 @@ pub struct DocumentSyncUpdateWire {
     /// Optional server-provided `authorizationTargets` array (present when the
     /// update's signed `targetHash` differs from the planned bundle's targets).
     pub authorization_targets: Option<Vec<Value>>,
+}
+
+impl DocumentSyncUpdateWire {
+    /// Content-key (DEK) epoch declared by the signed `writeHeader`, falling
+    /// back to `access_epoch` only when `writeHeader.contentKeyEpoch` is absent.
+    /// Full cryptographic verification (`assert_write_header_binds_update_record`
+    /// and `decrypt_document_loro_update_typed`) binds this epoch to the signed
+    /// header, encrypted envelope, nonce domain, commitment, and AES-GCM AAD.
+    #[must_use]
+    pub fn content_key_epoch(&self) -> u32 {
+        self.write_header
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .filter(|&e| e >= 1)
+            .and_then(|e| u32::try_from(e).ok())
+            .unwrap_or(self.access_epoch)
+    }
 }
 
 /// Pagination upper bound of a `DocumentSyncResponse`.

@@ -100,6 +100,9 @@ where
             LocalDocumentPromoteOutcome::AlreadyAssigned {
                 document_id: None, ..
             } => json!({ "outcome": "skipped" }),
+            LocalDocumentPromoteOutcome::AccessDenied { .. } => {
+                json!({ "outcome": "access_denied" })
+            }
         })
     }
 

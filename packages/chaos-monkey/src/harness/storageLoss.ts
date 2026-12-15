@@ -126,16 +126,31 @@ async function putBlobObjectBytes(
 
 /**
  * Deletes the bytes of every blob the database references from the API's
- * blob store, as losing the R2 bucket's objects would. The `blobs` rows and
- * every attachment binding stay.
+ * blob store and returns a cleanup callback that restores them, keeping
+ * sibling tests in the same process isolated.
  */
-export async function loseEveryBlob(): Promise<number> {
+export async function loseEveryBlobWithRepair(): Promise<{
+  readonly count: number;
+  readonly repair: Repair;
+}> {
   const blobs = await listReferencedBlobs();
   const store = getDefaultApiServiceRuntime().blobObjectStore;
+  const saved: Array<{ readonly bytes: Uint8Array; readonly key: string }> = [];
   for (const { storageKey } of blobs) {
+    const stream = await store.getObjectStream(storageKey);
+    if (stream) {
+      saved.push({ bytes: await readStreamBytes(stream), key: storageKey });
+    }
     await store.deleteObject(storageKey);
   }
-  return blobs.length;
+  return {
+    count: blobs.length,
+    repair: async () => {
+      for (const { bytes, key } of saved) {
+        await putBlobObjectBytes(key, bytes);
+      }
+    },
+  };
 }
 
 function replacementBlobBytes(

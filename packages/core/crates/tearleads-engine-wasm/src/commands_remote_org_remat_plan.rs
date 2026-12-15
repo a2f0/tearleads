@@ -27,6 +27,7 @@ use crate::commands_remote_containers_parse::{
     parse_known_keks, parse_signer_public_keys, parse_user_targets,
 };
 use crate::commands_remote_org_parse::OwnedRetirementPin;
+use crate::commands_remote_org_remat_targets::{GrantTargetOp, expand_and_sort_grant_targets};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng};
 use crate::sync_effects::StepHttpPort;
 
@@ -52,6 +53,7 @@ pub(crate) struct GroupCommitRematSpec {
 pub(crate) struct RematBatchState {
     pub(crate) projections_by_id: BTreeMap<String, Value>,
     pub(crate) authored_paths: Vec<Value>,
+    pub(crate) rotated_container_ids: BTreeSet<String>,
     pub(crate) temp_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
@@ -214,30 +216,6 @@ fn speculative_share_projection(
     Ok(spec)
 }
 
-fn sort_grant_targets<'a>(
-    grants: &'a [PrincipalGrantEntry],
-    projections_by_id: &BTreeMap<String, Value>,
-) -> Result<Vec<(usize, &'a str, &'a str)>, SyncError> {
-    let mut targets: Vec<(usize, &'a str, &'a str)> = Vec::with_capacity(grants.len());
-    for g in grants {
-        let proj = projections_by_id.get(&g.container_id).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "missing projection for granted container '{}'",
-                g.container_id
-            ))
-        })?;
-        let depth = proj
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        targets.push((depth, g.container_id.as_str(), g.access_level.as_str()));
-    }
-    tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
-        a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1))
-    });
-    Ok(targets)
-}
-
 #[inline(never)]
 pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
@@ -257,18 +235,21 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             target.group_id
         ))
     })?;
-    let targets = sort_grant_targets(target.grants, &state.projections_by_id)?;
+    let targets = expand_and_sort_grant_targets(target, state)?;
 
     let crypto = &PureRustBulkCrypto;
     let mut heads = Vec::with_capacity(targets.len());
     let mut requests = Vec::with_capacity(targets.len());
-    for (_, cid, access_level) in targets {
-        let base_proj = state.projections_by_id.get(cid).cloned().ok_or_else(|| {
+    for (_, cid, op) in targets {
+        let base_proj = state.projections_by_id.get(&cid).cloned().ok_or_else(|| {
             SyncError::Protocol(format!("missing projection for container '{cid}'"))
         })?;
         let proj =
             rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
-        if target.revoked_container_id == Some(cid) || target.key_rotated {
+        let is_revoked = target.revoked_container_id == Some(cid.as_str());
+        let should_rotate =
+            matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated;
+        if should_rotate {
             let rot_input = ContainerRotationPlanInput {
                 projection: &proj,
                 keyring_entries_override: None,
@@ -279,7 +260,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 known_keks: &state.temp_keks,
                 signed_at: ctx.now_iso,
             };
-            let plan = if target.revoked_container_id == Some(cid) {
+            let plan = if is_revoked {
                 build_container_revoke_plan(crypto, rng, &rot_input, "group", target.group_id)?
             } else {
                 build_container_rekey_plan(crypto, rng, &rot_input)?
@@ -287,13 +268,14 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             let _ = state
                 .temp_keks
                 .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
+            let _ = state.rotated_container_ids.insert(cid.clone());
             let _ = state
                 .projections_by_id
-                .insert(cid.to_owned(), plan.writer_projection.clone());
+                .insert(cid, plan.writer_projection.clone());
             state.authored_paths.push(plan.writer_projection);
             requests.push(plan.request);
             heads.push(plan.head);
-        } else {
+        } else if let GrantTargetOp::Grant(access_level) = op {
             let plan = build_container_share_plan(
                 crypto,
                 rng,
@@ -309,9 +291,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 ctx.now_iso,
             )?;
             let spec_proj = speculative_share_projection(&proj, &plan.head)?;
-            let _ = state
-                .projections_by_id
-                .insert(cid.to_owned(), spec_proj.clone());
+            let _ = state.projections_by_id.insert(cid, spec_proj.clone());
             state.authored_paths.push(spec_proj);
             requests.push(plan.request);
             heads.push(plan.head);

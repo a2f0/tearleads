@@ -266,6 +266,8 @@ export interface EngineWasmSyncStatus {
   readonly rootListingConfirmedGeneration?: number;
   readonly rootListingConfirmedAt?: string | null;
   readonly rootRefreshInProgress?: boolean;
+  readonly discoveryHttpInFlight?: boolean;
+  readonly lastLaneErrors?: Readonly<Record<string, string>>;
   readonly organizationMembershipsRevision?: string | null;
   readonly organizationMemberships?: ReadonlyArray<EngineWasmOrganizationMembership>;
   readonly pendingHttpRequestId: number | null;

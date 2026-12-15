@@ -8,6 +8,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::attachments::list_document_attachments;
 use tearleads_engine::sync::document_pull::pull_document_page;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
@@ -286,35 +287,6 @@ impl WasmSyncRuntime {
                 }
             }
         }
-        if !include_metadata_document
-            && let Some(exec) = self.executor.as_ref()
-            && container_ids
-                .iter()
-                .all(|cid| exec.cached_verified_container_projection(cid).is_some())
-        {
-            let results: Vec<Value> = container_ids
-                .iter()
-                .filter_map(|cid| {
-                    exec.cached_verified_container_projection(cid).map(|proj| {
-                        json!({
-                            "kind": "projection",
-                            "containerId": cid,
-                            "projection": proj,
-                            "metadataDocument": Value::Null,
-                            "metadataDocumentFailure": Value::Null,
-                        })
-                    })
-                })
-                .collect();
-            let request_id = self.driver.alloc_request_id();
-            let wf_result = json!({
-                "kind": "containerProjectionsQuery",
-                "requestId": request_id,
-                "ok": true,
-                "results": results,
-            });
-            return Ok(self.status_json_with_workflow(&[], Some(&wf_result)));
-        }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
@@ -340,8 +312,10 @@ impl WasmSyncRuntime {
         Ok(self.emit_workflow_http(
             PendingHttpOp::ContainerProjectionsQuery(Box::new(ContainerProjectionsOpState {
                 request_id,
+                workflow_request_id: request_id,
                 container_ids,
                 include_metadata_document,
+                attempt: 0,
             })),
             request,
         ))
@@ -352,26 +326,27 @@ impl WasmSyncRuntime {
         host: &H,
         op: &ContainerProjectionsOpState,
         response: Result<HttpResponse, PortError>,
-    ) -> Value {
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
         {
             let mut storage = HostStoragePort::new(host);
             for cid in &op.container_ids {
                 match self.engine.is_container_org_blocked(&mut storage, cid) {
                     Ok(true) => {
-                        return json!({
+                        return Some(json!({
                             "kind": "containerProjectionsQuery",
-                            "requestId": op.request_id,
+                            "requestId": op.workflow_request_id,
                             "ok": false,
                             "error": format!("sync is paused for container '{cid}'"),
-                        });
+                        }));
                     }
                     Err(err) => {
-                        return json!({
+                        return Some(json!({
                             "kind": "containerProjectionsQuery",
-                            "requestId": op.request_id,
+                            "requestId": op.workflow_request_id,
                             "ok": false,
                             "error": err.to_string(),
-                        });
+                        }));
                     }
                     Ok(false) => {}
                 }
@@ -397,19 +372,22 @@ impl WasmSyncRuntime {
                     .into_iter()
                     .map(encode_projection_item)
                     .collect();
-                json!({
+                Some(json!({
                     "kind": "containerProjectionsQuery",
-                    "requestId": op.request_id,
+                    "requestId": op.workflow_request_id,
                     "ok": true,
                     "results": results,
-                })
+                }))
             }
-            Err(err) => json!({
+            Err(SyncError::PreparationExhausted { .. }) if op.attempt < 8 => {
+                self.retry_container_projections_query(op, clock, effects)
+            }
+            Err(err) => Some(json!({
                 "kind": "containerProjectionsQuery",
-                "requestId": op.request_id,
+                "requestId": op.workflow_request_id,
                 "ok": false,
                 "error": err.to_string(),
-            }),
+            })),
         }
     }
 

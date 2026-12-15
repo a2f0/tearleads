@@ -245,31 +245,61 @@ pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
     input: &HydrateAttachmentsInput<'_>,
     encrypted_bytes: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, SyncError> {
-    let verified_target_hash = binding
-        .blob_kek_targets
-        .get("blobKeyTargetHash")
-        .and_then(Value::as_str);
     if binding
         .content_key_bundle
-        .get("targetHash")
-        .and_then(Value::as_str)
-        != verified_target_hash
-        || binding
-            .content_key_bundle
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            != Some(u64::from(binding.content_key_epoch))
+        .get("contentKeyEpoch")
+        .and_then(Value::as_u64)
+        != Some(u64::from(binding.content_key_epoch))
     {
         return Err(SyncError::Crypto(
             "attachment contentKeyBundle targetHash or epoch disagreed with verified targets"
                 .to_owned(),
         ));
     }
+    let claimed_target_hash = binding
+        .content_key_bundle
+        .get("targetHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::crypto("contentKeyBundle missing targetHash"))?;
     let targets_arr = binding
         .content_key_bundle
         .get("targets")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::crypto("contentKeyBundle missing targets"))?;
+    let mut target_refs = Vec::with_capacity(targets_arr.len());
+    for entry in targets_arr {
+        let obj = entry
+            .as_object()
+            .ok_or_else(|| SyncError::crypto("contentKeyBundle target must be object"))?;
+        let req_str = |k: &str| {
+            obj.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::Crypto(format!("contentKeyBundle target missing {k}")))
+        };
+        let ep_u64 = obj
+            .get("containerKeyEpoch")
+            .and_then(Value::as_u64)
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| {
+                SyncError::crypto("contentKeyBundle target invalid containerKeyEpoch")
+            })?;
+        target_refs.push(super::keys::BlobContentKeyTargetRef {
+            binding_id: req_str("bindingId")?.to_owned(),
+            document_id: req_str("documentId")?.to_owned(),
+            container_id: req_str("containerId")?.to_owned(),
+            container_manifest_hash: req_str("containerManifestHash")?.to_owned(),
+            container_key_epoch_id: req_str("containerKeyEpochId")?.to_owned(),
+            container_key_epoch: u32::try_from(ep_u64)
+                .map_err(|_| SyncError::crypto("containerKeyEpoch exceeds u32"))?,
+        });
+    }
+    if super::keys::compute_blob_target_hash(&target_refs)? != claimed_target_hash {
+        return Err(SyncError::Crypto(
+            "attachment contentKeyBundle targetHash or epoch disagreed with verified targets"
+                .to_owned(),
+        ));
+    }
     let blob_dek = unwrap_blob_content_key_from_targets(
         &binding.blob_id,
         binding.content_key_epoch,

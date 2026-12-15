@@ -39,6 +39,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     last_ok_body: Option<&[u8]>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let mut sync_client = SyncHttpClient::new(api_origin, http, &clock)?;
+    sync_client.set_preparation_wait_hook(|_| {});
     if let Some(s) = session_snapshot {
         sync_client.set_session(s.clone())?;
     }

@@ -23,9 +23,11 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
+import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import {
   canonicalGroupNameKey,
   decryptEngineSignedGroupName,
+  type EngineCollectedPolicySigner,
   type EngineResolvedUserTarget,
   loadEngineOrgMetadataKeyring,
 } from "./enginePolicyResolution";
@@ -206,34 +208,48 @@ export async function resolveUserShareRecipientFingerprint(input: {
       readModelCursor: undefined,
     };
   }
-  let orgModelRes: Awaited<ReturnType<EngineClient["dispatch"]>>;
-  try {
-    orgModelRes = await input.client.dispatch({
-      method: "getOrgReadModel",
-      organizationId: input.organizationId,
-      requesterUserId: input.callerUserId,
-    });
-  } catch {
-    return null;
+  const loadModel = async () => {
+    try {
+      const res = await input.client.dispatch({
+        method: "getOrgReadModel",
+        organizationId: input.organizationId,
+        requesterUserId: input.callerUserId,
+      });
+      return res.kind === "orgReadModel" ? res.readModel : null;
+    } catch {
+      return null;
+    }
+  };
+  let readModel = await loadModel();
+  let expectedRecipientFp = readModel
+    ? readNonEmptyString(
+        readModel.directoryUsers.find((u) => u.userId === input.userId)
+          ?.signingKeyFingerprint,
+      )
+    : null;
+  if (!expectedRecipientFp) {
+    await syncEngineOrgReadModelOnce(
+      input.client,
+      input.organizationId,
+      input.callerUserId,
+    ).catch(() => undefined);
+    readModel = await loadModel();
+    expectedRecipientFp = readModel
+      ? readNonEmptyString(
+          readModel.directoryUsers.find((u) => u.userId === input.userId)
+            ?.signingKeyFingerprint,
+        )
+      : null;
   }
-  if (orgModelRes.kind !== "orgReadModel") return null;
-  const expectedRecipientFp = readNonEmptyString(
-    orgModelRes.readModel.directoryUsers.find((u) => u.userId === input.userId)
-      ?.signingKeyFingerprint,
-  );
-  if (!expectedRecipientFp) return null;
+  if (!readModel || !expectedRecipientFp) return null;
   return {
     expectedRecipientFp,
     memberGroupId:
-      readNonEmptyString(orgModelRes.readModel.state?.memberGroupId) ??
-      undefined,
+      readNonEmptyString(readModel.state?.memberGroupId) ?? undefined,
     memberGroupStateHash:
-      readNonEmptyString(orgModelRes.readModel.state?.memberGroupStateHash) ??
-      undefined,
+      readNonEmptyString(readModel.state?.memberGroupStateHash) ?? undefined,
     readModelCursor:
-      orgModelRes.readModel.state?.cursor ??
-      orgModelRes.readModel.appliedCursor ??
-      undefined,
+      readModel.state?.cursor ?? readModel.appliedCursor ?? undefined,
   };
 }
 
@@ -372,12 +388,7 @@ export async function loadGroupSharePolicyHistory(input: {
       signers: input.signers,
     });
 
-  try {
-    return { adminsHistory: undefined, history: await loadTargetHistory() };
-  } catch (error: unknown) {
-    if (!input.adminsGroup || input.adminsGroup.groupId === input.groupId) {
-      throw error;
-    }
+  if (input.adminsGroup && input.adminsGroup.groupId !== input.groupId) {
     const adminsHistory = await runEngineRemoteOrgWorkflow(input.client, {
       operation: "loadPolicyHistory",
       organizationId: input.organizationId,
@@ -389,14 +400,14 @@ export async function loadGroupSharePolicyHistory(input: {
       signers: input.signers,
     });
     const adminsAuthority = readRecordField(adminsHistory, "externalAuthority");
-    if (!isPlainRecord(adminsAuthority)) {
-      throw error;
-    }
     return {
       adminsHistory,
-      history: await loadTargetHistory(adminsAuthority),
+      history: await loadTargetHistory(
+        isPlainRecord(adminsAuthority) ? adminsAuthority : undefined,
+      ),
     };
   }
+  return { adminsHistory: undefined, history: await loadTargetHistory() };
 }
 
 export function parsePolicyHistoryCurrentBundle(
@@ -437,7 +448,7 @@ export async function verifyCustomGroupShareName(input: {
 
 export function buildGroupShareSigners(
   baseSignerPublicKeys: ShareAuthorContext["signerPublicKeys"],
-  signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>,
+  signers: ReadonlyArray<EngineCollectedPolicySigner>,
 ) {
   return [
     ...baseSignerPublicKeys,
@@ -445,7 +456,7 @@ export function buildGroupShareSigners(
       s.signingKeyFingerprint && s.signingPublicKeyBase64
         ? [
             {
-              deviceId: "root",
+              deviceId: s.deviceId ?? "root",
               keyFingerprint: s.signingKeyFingerprint,
               publicKeyBase64: s.signingPublicKeyBase64,
               userId: s.userId,

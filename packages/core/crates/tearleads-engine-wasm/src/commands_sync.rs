@@ -153,10 +153,12 @@ pub(crate) fn cmd_sync_set_session(
         issued_at_ms,
         login_ws_ticket,
     })?;
+    runtime.engine.scheduler_mut().clear_all_backoff();
     Ok(runtime.status_json(&[]))
 }
 
-pub(crate) fn cmd_sync_request_crawl(
+pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
@@ -170,8 +172,85 @@ pub(crate) fn cmd_sync_request_crawl(
     }
     let runtime = require_sync(state)?;
     if let Some(cid) = container_id {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = runtime.engine.config().app_kind.clone();
+        let _ = tearleads_client::ports::StoragePort::exec(
+            &mut storage,
+            &tearleads_client::ports::SqlQuery {
+                sql: r#"UPDATE "documents"
+                        SET sync_failure_code = NULL,
+                            sync_failure_message = NULL,
+                            sync_failure_attempted_at = NULL
+                        WHERE app_kind = ?1
+                          AND document_id IS NULL
+                          AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
+                          AND EXISTS (
+                            SELECT 1 FROM "document_projection" p
+                            WHERE p.local_id = "documents".local_id AND p.container_id = ?2
+                          )"#
+                .to_owned(),
+                bindings: vec![
+                    tearleads_client::ports::SqlValue::Text(app_kind.clone()),
+                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                ],
+            },
+        );
+        if let Ok(Some(ctr)) =
+            tearleads_client::repos::containers::get_container(&mut storage, &cid)
+            && let Some(meta_id) = ctr.metadata_document_id.filter(|s| !s.is_empty())
+        {
+            runtime
+                .engine
+                .scheduler_mut()
+                .clear_backoff(&format!("meta:{meta_id}"));
+            runtime
+                .engine
+                .request_metadata_document_sync(cid.clone(), meta_id);
+        }
+        if let Ok(res) = tearleads_client::ports::StoragePort::exec(
+            &mut storage,
+            &tearleads_client::ports::SqlQuery {
+                sql: r#"SELECT d.local_id, d.document_id
+                        FROM "documents" d
+                        JOIN "document_container_projection" l ON l.document_id = d.document_id
+                        WHERE d.app_kind = ?1
+                          AND l.container_id = ?2
+                          AND d.document_id IS NOT NULL
+                          AND d.snapshot_end_version = ''"#
+                    .to_owned(),
+                bindings: vec![
+                    tearleads_client::ports::SqlValue::Text(app_kind),
+                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                ],
+            },
+        ) {
+            for row in res.rows {
+                if let (
+                    Some(tearleads_client::ports::SqlValue::Text(lid)),
+                    Some(tearleads_client::ports::SqlValue::Text(did)),
+                ) = (row.columns.get("local_id"), row.columns.get("document_id"))
+                {
+                    runtime
+                        .engine
+                        .scheduler_mut()
+                        .clear_backoff(&format!("doc:{did}"));
+                    runtime
+                        .engine
+                        .request_document_sync(lid.clone(), did.clone());
+                }
+            }
+        }
         runtime.request_document_lane_crawl(cid);
+        runtime.engine.scheduler_mut().clear_backoff(
+            &tearleads_engine::sync::coordinator_lanes::SyncLaneKind::LocalIntents.key(),
+        );
+        runtime.request_local_intents_replay();
     } else {
+        let key = match parent_id.as_deref() {
+            None => "struct:parent:root".to_owned(),
+            Some(pid) => format!("struct:parent:{pid}"),
+        };
+        runtime.engine.scheduler_mut().clear_backoff(&key);
         runtime.request_container_crawl(parent_id);
     }
     Ok(runtime.status_json(&[]))
@@ -394,52 +473,7 @@ pub(crate) fn cmd_sync_pull_document_page<H: EngineHostCallbacks>(
     require_sync(state)?.start_document_pull_page(host, frontier)
 }
 
-pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let checkpoint_manifest_hash = opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
-    require_sync(state)?.start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)
-}
-
-pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
-    };
-    if arr.is_empty() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'containerIds' must not be empty",
-        ));
-    }
-    let mut container_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every entry in 'containerIds' must be a non-empty string",
-            ));
-        };
-        container_ids.push(cid.to_owned());
-    }
-    let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
-    require_sync(state)?.start_container_projections_query(host, container_ids, include_metadata)
-}
-
-pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    require_sync(state)?.start_document_attachments_list(host, document_id)
-}
+pub(crate) use crate::commands_sync_creds::{
+    cmd_sync_fetch_purge_proof, cmd_sync_list_document_attachments,
+    cmd_sync_query_container_projections,
+};

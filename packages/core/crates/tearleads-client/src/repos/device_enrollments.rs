@@ -67,7 +67,9 @@ pub struct UserDeviceEnrollment {
     pub updated_at: String,
 }
 
-/// Reads the `user_device_enrollments` row for `(identity_trust_domain, user_id)`.
+/// Reads the `user_device_enrollments` row for `(identity_trust_domain, user_id)`,
+/// or the most recent enrollment on `identity_trust_domain` (preferring `enrolled`)
+/// when `user_id` is empty.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`] if status is
@@ -77,19 +79,34 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<UserDeviceEnrollment>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT identity_trust_domain, user_id, status, device_id,
-                  signing_public_key, signing_private_key,
-                  encapsulation_public_key, encapsulation_secret_key,
-                  key_epoch_secrets, chain_version, chain_state_hash, updated_at
-           FROM "user_device_enrollments"
-           WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
-    )?;
+    let res = if user_id.is_empty() {
+        exec_sql(
+            storage,
+            r#"SELECT identity_trust_domain, user_id, status, device_id,
+                      signing_public_key, signing_private_key,
+                      encapsulation_public_key, encapsulation_secret_key,
+                      key_epoch_secrets, chain_version, chain_state_hash, updated_at
+               FROM "user_device_enrollments"
+               WHERE identity_trust_domain = ?1
+               ORDER BY CASE status WHEN 'enrolled' THEN 0 ELSE 1 END ASC, updated_at DESC
+               LIMIT 1"#,
+            vec![SqlValue::Text(identity_trust_domain.to_owned())],
+        )?
+    } else {
+        exec_sql(
+            storage,
+            r#"SELECT identity_trust_domain, user_id, status, device_id,
+                      signing_public_key, signing_private_key,
+                      encapsulation_public_key, encapsulation_secret_key,
+                      key_epoch_secrets, chain_version, chain_state_hash, updated_at
+               FROM "user_device_enrollments"
+               WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+            vec![
+                SqlValue::Text(identity_trust_domain.to_owned()),
+                SqlValue::Text(user_id.to_owned()),
+            ],
+        )?
+    };
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };

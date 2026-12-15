@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -265,16 +266,26 @@ fn verify_kek_level_wraps_and_targets(
     let computed_target_hash = compute_container_kek_recipient_target_hash(&Value::Array(targets))?;
     let claimed_target_hash = req_str(level, "keyTargetHash", "containerKek")?;
     if computed_target_hash != claimed_target_hash {
-        return Err(SyncError::Crypto(format!(
-            "containerKek keyTargetHash disagrees with wraps for {cid}"
-        )));
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+                format!(
+                    "Container KEK verification failed: keyTargetHash disagrees with wraps for {cid}"
+                ),
+            ),
+        ));
     }
     if let Some(served_targets) = level.get("recipientTargets").filter(|v| !v.is_null())
         && compute_container_kek_recipient_target_hash(served_targets)? != claimed_target_hash
     {
-        return Err(SyncError::Crypto(format!(
-            "containerKek recipientTargets disagrees with keyTargetHash for {cid}"
-        )));
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+                format!(
+                    "Container KEK verification failed: recipientTargets disagrees with keyTargetHash for {cid}"
+                ),
+            ),
+        ));
     }
     let mut expected_recipients: BTreeSet<String> = BTreeSet::new();
     if let Some(grants) = verified.state.get("directGrants").and_then(Value::as_array) {
@@ -288,9 +299,14 @@ fn verify_kek_level_wraps_and_targets(
         let _ = expected_recipients.insert(format!("container\0{parent_id}"));
     }
     if actual_recipients != expected_recipients {
-        return Err(SyncError::Crypto(format!(
-            "containerKek wraps recipient set disagrees with verified state for {cid}"
-        )));
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+                format!(
+                    "Container KEK verification failed: wraps recipient set disagrees with verified state for {cid}"
+                ),
+            ),
+        ));
     }
     Ok(())
 }
@@ -372,6 +388,14 @@ pub(super) fn resolve_signer_pk<'a>(
     let fp = req_str(signed_obj, "signerKeyFingerprint", "signed object")?;
     let pk = signer_public_keys
         .get(&WriterKeyIdentity::new(uid, did, fp))
+        .or_else(|| match parse_artifact_signer(did) {
+            ArtifactSigner::Device { device_id, .. } => {
+                signer_public_keys.get(&WriterKeyIdentity::new(uid, device_id, fp))
+            }
+            ArtifactSigner::Root => {
+                signer_public_keys.get(&WriterKeyIdentity::new(uid, "root", fp))
+            }
+        })
         .ok_or_else(|| {
             SyncError::Crypto(format!(
                 "missing trusted ML-DSA-87 public key for signer {uid}/{did}/{fp}"

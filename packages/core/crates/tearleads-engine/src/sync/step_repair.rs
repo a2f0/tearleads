@@ -16,11 +16,11 @@ use super::mutations::ancestor_repair::{
     first_stale_kek_level_id, is_fetch_inaccessible_error,
 };
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_carried::{
     InaccessiblePolicy, build_carried_rekey_request, build_primary_rekey_request,
-    decode_descendant_batch_response,
+    collect_missing_direct_grant_user_targets, decode_descendant_batch_response,
 };
 
 pub(super) struct TargetRepairState {
@@ -50,6 +50,13 @@ pub(super) enum RepairPhase {
         stale_level_id: String,
         inaccessible_policy: InaccessiblePolicy,
         sub: Box<FetchVerifiedProjectionStep>,
+    },
+    WarmRekeyTargetUsers {
+        target: Box<TargetRepairState>,
+        stale_level_id: String,
+        inaccessible_policy: InaccessiblePolicy,
+        stale_proj: Value,
+        warmup: PeerChainWarmupStep,
     },
     AwaitRekeyPost(Box<RekeyContext>),
     AwaitCarriedDescendantProjections {
@@ -81,6 +88,7 @@ pub(super) struct RepairDocumentAncestorsStep {
     was_stale: bool,
     targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
+    pub(super) warmed_target_users: BTreeSet<String>,
     repaired_containers: Vec<String>,
     pub(super) phase: RepairPhase,
 }
@@ -108,6 +116,7 @@ impl RepairDocumentAncestorsStep {
             was_stale,
             targets,
             visited_targets: BTreeSet::new(),
+            warmed_target_users: BTreeSet::new(),
             repaired_containers: Vec::new(),
             phase: RepairPhase::NextTarget,
         }
@@ -161,84 +170,38 @@ impl RepairDocumentAncestorsStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                RepairPhase::AwaitRekeyPost(ctx) => {
-                    let raw = require_incoming_response(incoming.take(), "rekey_post")?;
-                    if let Some(req) = self.handle_rekey_post(deps, ctx, raw)? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids } => {
-                    let raw =
-                        require_incoming_response(incoming.take(), "carried_descendant_projs")?;
-                    if let Some(req) = self.handle_carried_descendants_batch(
-                        deps,
-                        ctx,
-                        unique_ids,
-                        raw,
-                        warmed_users,
-                    )? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::WarmCarriedDescendantPeers {
-                    ctx,
-                    unique_ids,
-                    served_by_id,
+                RepairPhase::WarmRekeyTargetUsers {
+                    target,
+                    stale_level_id,
+                    inaccessible_policy,
+                    stale_proj,
                     warmup,
                 } => {
-                    if let Some(req) = self.step_warm_carried_peers(
+                    if let Some(req) = self.step_warm_rekey_target_users(
                         deps,
-                        ctx,
-                        unique_ids,
-                        served_by_id,
+                        target,
+                        stale_level_id,
+                        inaccessible_policy,
+                        stale_proj,
                         warmup,
                         incoming.take(),
-                        warmed_users,
                     )? {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans } => {
-                    let raw = require_incoming_response(incoming.take(), "carried_rekey_post")?;
-                    self.handle_carried_rekey_post(deps, *ctx, &carried_plans, raw)?;
-                }
-                RepairPhase::RefreshTargetAfterRekey { target, sub } => {
-                    if let Some(req) =
-                        self.step_refresh_target(deps, target, sub, incoming.take(), warmed_users)?
+                other => {
+                    if let Some(progress) =
+                        self.step_post_rekey_phase(other, deps, incoming.take(), warmed_users)?
                     {
-                        return Ok(SyncStepProgress::NeedHttp(req));
+                        return Ok(progress);
                     }
                 }
-                RepairPhase::RefreshDocumentProjection(sub) => {
-                    return self.step_refresh_doc_projection(
-                        deps,
-                        sub,
-                        incoming.take(),
-                        warmed_users,
-                    );
-                }
             }
-        }
-    }
-
-    fn step_refresh_doc_projection<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
-    ) -> Result<SyncStepProgress<Value>, SyncError> {
-        match sub.step(deps, incoming, warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = RepairPhase::RefreshDocumentProjection(sub);
-                Ok(SyncStepProgress::NeedHttp(req))
-            }
-            SyncStepProgress::Done(refreshed) => Ok(SyncStepProgress::Done(refreshed)),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn step_warm_carried_peers<P: StepPorts>(
+    pub(super) fn step_warm_carried_peers<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
@@ -246,9 +209,9 @@ impl RepairDocumentAncestorsStep {
         served_by_id: BTreeMap<String, Value>,
         mut warmup: PeerChainWarmupStep,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        _warmed_users: &mut BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match warmup.step(deps, incoming, warmed_users)? {
+        match warmup.step(deps, incoming, &mut self.warmed_target_users)? {
             SyncStepProgress::NeedHttp(req) => {
                 self.phase = RepairPhase::WarmCarriedDescendantPeers {
                     ctx,
@@ -264,17 +227,17 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    fn handle_carried_descendants_batch<P: StepPorts>(
+    pub(super) fn handle_carried_descendants_batch<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
-        warmed_users: &BTreeSet<String>,
+        _warmed_users: &BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let (served_by_id, missing_users) =
             decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let warmup = PeerChainWarmupStep::new(missing_users, warmed_users);
+        let warmup = PeerChainWarmupStep::new(missing_users, &self.warmed_target_users);
         if !warmup.is_empty() {
             self.phase = RepairPhase::WarmCarriedDescendantPeers {
                 ctx,
@@ -287,7 +250,7 @@ impl RepairDocumentAncestorsStep {
         self.submit_carried_rekey(deps, ctx, &unique_ids, &served_by_id)
     }
 
-    fn step_refresh_target<P: StepPorts>(
+    pub(super) fn step_refresh_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
@@ -447,6 +410,36 @@ impl RepairDocumentAncestorsStep {
     }
 
     fn plan_and_start_rekey<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        target: Box<TargetRepairState>,
+        stale_level_id: String,
+        inaccessible_policy: InaccessiblePolicy,
+        stale_proj: &Value,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let missing =
+            collect_missing_direct_grant_user_targets(stale_proj, deps.exec.user_targets());
+        let warmup = PeerChainWarmupStep::new(missing, &self.warmed_target_users);
+        if !warmup.is_empty() {
+            self.phase = RepairPhase::WarmRekeyTargetUsers {
+                target,
+                stale_level_id,
+                inaccessible_policy,
+                stale_proj: stale_proj.clone(),
+                warmup,
+            };
+            return Ok(None);
+        }
+        self.submit_primary_rekey(
+            deps,
+            target,
+            stale_level_id,
+            inaccessible_policy,
+            stale_proj,
+        )
+    }
+
+    pub(super) fn submit_primary_rekey<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,

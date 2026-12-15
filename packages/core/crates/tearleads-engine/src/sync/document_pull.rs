@@ -12,7 +12,8 @@ use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_remote_history_updates_idempotent,
+    append_remote_history_updates_idempotent, list_queued_history_updates,
+    settle_queued_history_update,
 };
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, PullPageKind, PullPagePosition, RecordedDocumentVoid,
@@ -22,7 +23,8 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
-    encode_base64, encode_version_vector, export_full_history_snapshot, satisfies_version_vector,
+    decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
+    get_import_blob_metadata, satisfies_version_vector, version_vectors_equal,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
@@ -354,6 +356,54 @@ fn build_pull_page_position(
     }
 }
 
+#[inline(never)]
+fn settle_matching_queued_updates_by_content<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &ApplyPulledPageInput<'_>,
+    judged: &JudgedPullPage,
+) -> Result<(), RepoError> {
+    if judged.accepted.is_empty() {
+        return Ok(());
+    }
+    let queued = list_queued_history_updates(tx, input.app_kind, input.local_id)?;
+    if queued.is_empty() {
+        return Ok(());
+    }
+    for acc in &judged.accepted {
+        let matched = queued.iter().find(|row| match &row.state {
+            HistoryUpdateState::QueuedLocal { update_id, .. }
+            | HistoryUpdateState::Outbox { update_id, .. } => update_id == &acc.id,
+            HistoryUpdateState::SettledTail { .. } => false,
+        });
+        let Some(row) = matched else {
+            continue;
+        };
+        let Ok(local_bytes) = decode_base64(&row.update_data) else {
+            continue;
+        };
+        if local_bytes != acc.plaintext.as_slice() {
+            continue;
+        }
+        let Ok(meta) = get_import_blob_metadata(&local_bytes) else {
+            continue;
+        };
+        let spans_match = version_vectors_equal(
+            Some(&meta.partial_start_version_vector),
+            Some(&acc.partial_start_vv),
+        )
+        .unwrap_or(false)
+            && version_vectors_equal(
+                Some(&meta.partial_end_version_vector),
+                Some(&acc.partial_end_vv),
+            )
+            .unwrap_or(false);
+        if spans_match {
+            let _ = settle_queued_history_update(tx, input.app_kind, input.local_id, &acc.id)?;
+        }
+    }
+    Ok(())
+}
+
 fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     response: &DocumentSyncResponseWire,
@@ -388,6 +438,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             )));
         }
         append_remote_history_updates_idempotent(tx, &tail_rows)?;
+        settle_matching_queued_updates_by_content(tx, input, judged)?;
         let doc_row = build_updated_document_row(
             existing,
             response,

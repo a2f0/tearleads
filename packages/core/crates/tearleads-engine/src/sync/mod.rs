@@ -56,6 +56,7 @@ pub mod device_chain_history;
 mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
+mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
 /// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
@@ -164,6 +165,7 @@ mod step_doc_finalize;
 mod step_doc_pull;
 mod step_doc_pull_apply;
 mod step_doc_pull_dek;
+mod step_doc_purge;
 mod step_doc_push;
 mod step_doc_settle;
 /// Resumable read-only raw signed-history verification step machine.
@@ -180,15 +182,20 @@ mod step_machine_http_tests;
 #[cfg(test)]
 mod step_machine_repair_fixture;
 #[cfg(test)]
+mod step_machine_repair_fixture_levels;
+#[cfg(test)]
 mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
 mod step_policy_warmup_verify;
 mod step_projection;
+/// Monotonic projection checkpoint enforcement and security incident recording.
+pub mod step_projection_checkpoints;
 mod step_projection_codec;
 mod step_repair;
 mod step_repair_carried;
+mod step_repair_post;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.
 pub mod step_self_keys;
 #[cfg(test)]

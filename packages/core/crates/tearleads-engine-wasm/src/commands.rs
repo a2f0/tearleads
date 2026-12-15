@@ -240,7 +240,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(state, params),
         "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
-        "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
+        "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),

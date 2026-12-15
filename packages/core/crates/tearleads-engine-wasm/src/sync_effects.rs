@@ -55,8 +55,10 @@ pub(crate) struct PurgeProofOpState {
 #[derive(Debug)]
 pub(crate) struct ContainerProjectionsOpState {
     pub(crate) request_id: u64,
+    pub(crate) workflow_request_id: u64,
     pub(crate) container_ids: Vec<String>,
     pub(crate) include_metadata_document: bool,
+    pub(crate) attempt: u8,
 }
 
 /// In-flight state for a step-driven document attachments list query.

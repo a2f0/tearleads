@@ -1,12 +1,12 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
-import {
-  encodeVersionVectorCounters,
-  mergeVersionVectors,
-} from "@tearleads/loro";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
+import {
+  encodeVersionVectorCounters,
+  mergeVersionVectors,
+} from "../harness/versionVectors";
 import { type SharedDocument, type User, World } from "../harness/world";
 
 let world: World | null = null;

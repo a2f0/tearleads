@@ -116,6 +116,36 @@ async function loadRemainingGroupPoliciesForRevoke(
   };
 }
 
+function isStaleContainerMutationError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : String(error).toLowerCase();
+  return (
+    message.includes("manifest head is stale") ||
+    message.includes("container_mutation_state_stale") ||
+    message.includes("container_manifest_already_exists") ||
+    message.includes("container_ancestor_rekeys_required") ||
+    message.includes("conflict") ||
+    message.includes("409") ||
+    message.includes("stale")
+  );
+}
+
+function normalizePrimaryAckForSchema(rawAck: unknown): unknown {
+  if (!isPlainRecord(rawAck)) return rawAck;
+  if ("manifestHead" in rawAck) return rawAck;
+  const epoch = readRecordField(rawAck, "manifestEpoch");
+  const manifestHash = readRecordField(rawAck, "manifestHash");
+  if (typeof epoch !== "number" || typeof manifestHash !== "string") {
+    return rawAck;
+  }
+  return {
+    ...rawAck,
+    manifestHead: { epoch, manifestHash },
+  };
+}
+
 async function revokeEngineUserContainerGrant(input: {
   readonly containerId: string;
   readonly env: OrgMutationEnv;
@@ -123,49 +153,64 @@ async function revokeEngineUserContainerGrant(input: {
   readonly subjectId: string;
 }): ReturnType<Organizations["revokeGrant"]> {
   const { containerId, env, orgContext, subjectId } = input;
-  const projections = await runEngineSyncQueryContainerProjections(
-    env.client,
-    [containerId],
-    false,
-  );
-  const entry = projections.find(
-    (item) => item.containerId === containerId && item.kind === "projection",
-  );
-  if (entry?.kind !== "projection") {
-    throw new Error("Container projection is unavailable for revocation");
-  }
-  const { remainingGroupIds, remainingUserIds } =
-    collectRemainingUserGrantSubjects({
-      adminGroupId: orgContext.descriptor.adminGroupId,
-      projection: entry.projection,
-      revokedUserId: subjectId,
-      selfUserId: env.userId,
-    });
-  const userTargets = mapRematUserTargets(
-    await resolveTargetsForUsers(env, Array.from(remainingUserIds)),
-  );
-  const { callerKeys, groupPolicies } =
-    await loadRemainingGroupPoliciesForRevoke(
-      env,
-      orgContext,
-      remainingGroupIds,
+  const maxAttempts = 4;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const projections = await runEngineSyncQueryContainerProjections(
+      env.client,
+      [containerId],
+      false,
     );
-  const revoked = await runEngineRemoteContainerMutation(env.client, {
-    author: env.credentials.author,
-    callerKeys,
-    claimToken: generateEngineClaimToken(),
-    groupPolicies,
-    operation: "revoke",
-    projection: entry.projection,
-    signerPublicKeys: buildSignerPublicKeysForRemat(env),
-    subjectId,
-    subjectType: "user",
-    userTargets,
-  });
-  await reconcileAfterOrgMutation(env, false);
-  return ContainerMutationResponseSchema.parse(
-    readRecordField(revoked, "primaryAck"),
-  );
+    const entry = projections.find(
+      (item) => item.containerId === containerId && item.kind === "projection",
+    );
+    if (entry?.kind !== "projection") {
+      throw new Error("Container projection is unavailable for revocation");
+    }
+    const { remainingGroupIds, remainingUserIds } =
+      collectRemainingUserGrantSubjects({
+        adminGroupId: orgContext.descriptor.adminGroupId,
+        projection: entry.projection,
+        revokedUserId: subjectId,
+        selfUserId: env.userId,
+      });
+    const userTargets = mapRematUserTargets(
+      await resolveTargetsForUsers(env, Array.from(remainingUserIds)),
+    );
+    const { callerKeys, groupPolicies } =
+      await loadRemainingGroupPoliciesForRevoke(
+        env,
+        orgContext,
+        remainingGroupIds,
+      );
+    try {
+      const revoked = await runEngineRemoteContainerMutation(env.client, {
+        author: env.credentials.author,
+        callerKeys,
+        claimToken: generateEngineClaimToken(),
+        groupPolicies,
+        operation: "revoke",
+        projection: entry.projection,
+        signerPublicKeys: buildSignerPublicKeysForRemat(
+          env,
+          orgContext.signers,
+        ),
+        subjectId,
+        subjectType: "user",
+        userTargets,
+      });
+      await reconcileAfterOrgMutation(env, false);
+      return ContainerMutationResponseSchema.parse(
+        normalizePrimaryAckForSchema(readRecordField(revoked, "primaryAck")),
+      );
+    } catch (error) {
+      if (attempt + 1 < maxAttempts && isStaleContainerMutationError(error)) {
+        env.targetCache.clear();
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Container revocation exceeded stale retry attempts");
 }
 
 async function buildRevokeGroupGrantPolicies(input: {
@@ -250,42 +295,58 @@ async function revokeEngineGroupContainerGrant(input: {
   readonly groupId: string;
   readonly orgContext: LoadedOrgAndAdminsBundles;
 }): ReturnType<Organizations["revokeGrant"]> {
-  const { containerId, env, groupId, orgContext } = input;
-  const isAdminsGroup = groupId === orgContext.descriptor.adminGroupId;
-  const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-  const memberIds = groupBundle.currentProjection.map((m) => m.userId);
-  const adminIds = orgContext.adminsBundle.currentProjection.map(
-    (m) => m.userId,
-  );
-  await resolveTargetsForUsers(env, [...memberIds, ...adminIds]);
-  const { groupPolicy, organizationPolicy, rematerialize } =
-    await buildRevokeGroupGrantPolicies({
-      adminIds,
-      containerId,
-      env,
-      groupBundle,
-      groupId,
-      isAdminsGroup,
-      memberIds,
-      orgContext,
-    });
-  const outcome = await runEngineRemoteOrgWorkflow(env.client, {
-    ...buildOrgJournalSubmissionBase(env, groupId),
-    operation: "removeUserFromGroup",
-    ...(rematerialize ? { rematerialize } : {}),
-    request: { groupPolicy, organizationPolicy },
-  });
-  const response = assertJournalCommitted(
-    outcome,
-    "Container grant revocation failed",
-  );
-  await reconcileAfterOrgMutation(
-    env,
-    readRecordField(outcome, "readModelApplied") === true,
-  );
-  return PrincipalPolicyMutationResponseSchema.parse(
-    readRecordField(response, "groupPolicy"),
-  );
+  const { containerId, env, groupId } = input;
+  const maxAttempts = 4;
+  let orgContext = input.orgContext;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (attempt > 0) {
+      env.targetCache.clear();
+      orgContext = await loadOrgAndAdminsBundles(env);
+    }
+    const isAdminsGroup = groupId === orgContext.descriptor.adminGroupId;
+    const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
+    const memberIds = groupBundle.currentProjection.map((m) => m.userId);
+    const adminIds = orgContext.adminsBundle.currentProjection.map(
+      (m) => m.userId,
+    );
+    await resolveTargetsForUsers(env, [...memberIds, ...adminIds]);
+    const { groupPolicy, organizationPolicy, rematerialize } =
+      await buildRevokeGroupGrantPolicies({
+        adminIds,
+        containerId,
+        env,
+        groupBundle,
+        groupId,
+        isAdminsGroup,
+        memberIds,
+        orgContext,
+      });
+    try {
+      const outcome = await runEngineRemoteOrgWorkflow(env.client, {
+        ...buildOrgJournalSubmissionBase(env, groupId),
+        operation: "removeUserFromGroup",
+        ...(rematerialize ? { rematerialize } : {}),
+        request: { groupPolicy, organizationPolicy },
+      });
+      const response = assertJournalCommitted(
+        outcome,
+        "Container grant revocation failed",
+      );
+      await reconcileAfterOrgMutation(
+        env,
+        readRecordField(outcome, "readModelApplied") === true,
+      );
+      return PrincipalPolicyMutationResponseSchema.parse(
+        readRecordField(response, "groupPolicy"),
+      );
+    } catch (error) {
+      if (attempt + 1 < maxAttempts && isStaleContainerMutationError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Group container grant revocation exceeded retry attempts");
 }
 
 export async function revokeEngineOrganizationGrant(input: {

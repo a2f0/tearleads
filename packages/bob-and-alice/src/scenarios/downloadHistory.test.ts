@@ -1,9 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  type CompletedDownloadItem,
-  getDomainDownloadHistorySnapshot,
-} from "@tearleads/client-sdk";
-import type { Device } from "../harness/device";
 import { expectAccess } from "../harness/expectations";
 import { World } from "../harness/world";
 
@@ -12,14 +7,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function completedDownloads(
-  device: Device,
-): ReadonlyArray<CompletedDownloadItem> {
-  return getDomainDownloadHistorySnapshot(
-    device.sdk.runtime.input().state.domainScope,
-  ).completed;
-}
 
 // The SDK records each finished download as it lands, as the coordinator
 // records lane runs, so the history needs no host watching the queue.
@@ -36,7 +23,7 @@ test("a fresh install records the folder and document it downloads", async () =>
   await expectAccess(world, notes);
   await fresh.idle();
 
-  const downloaded = completedDownloads(fresh);
+  const downloaded = await fresh.completedDownloads();
   expect(downloaded).toContainEqual(
     expect.objectContaining({
       localId: trips.id,
@@ -54,9 +41,10 @@ test("a fresh install records the folder and document it downloads", async () =>
   );
   // The install that wrote them downloaded neither.
   expect(
-    completedDownloads(author).filter(
+    (await author.completedDownloads()).filter(
       (item) =>
-        item.localId === trips.id || item.documentId === notes.documentId,
+        item.localId === trips.id ||
+        ("documentId" in item && item.documentId === notes.documentId),
     ),
   ).toEqual([]);
 }, 120_000);

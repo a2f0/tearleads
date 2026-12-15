@@ -400,6 +400,46 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
     })
 }
 
+#[inline(never)]
+pub(super) fn rekey_sent_updates_after_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+    rekey_only_pass_count: u32,
+    sent_meta: &[SentUpdateMeta],
+    total_queued: usize,
+) -> Result<(u32, OutgoingSettlementDecision), SyncError> {
+    let mut rekey_plan: Vec<(&str, String)> = Vec::new();
+    let mut exhausted = 0_u32;
+    for (old_id, rekey_count, _) in sent_meta {
+        if *rekey_count >= MAX_PENDING_UPDATE_REKEY_COUNT {
+            exhausted = exhausted.saturating_add(1);
+            continue;
+        }
+        rekey_plan.push((old_id.as_str(), random_uuid_v4(rng)?));
+    }
+    let rekeyed = run_in_savepoint(storage, "rekey_push_conflict", |tx| {
+        let mut rekeyed_count = 0_u32;
+        for (old_id, fresh_id) in &rekey_plan {
+            if rekey_queued_history_update(tx, app_kind, local_id, old_id, fresh_id)? {
+                rekeyed_count = rekeyed_count.saturating_add(1);
+            }
+        }
+        Ok(rekeyed_count)
+    })?;
+    let settlement = settle_outgoing_pass_and_decide_rearm(
+        rekey_only_pass_count,
+        OutgoingSettlementPass {
+            exhausted_pending_update_count: exhausted,
+            outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
+            rekeyed_update_count: rekeyed,
+            settled_update_count: 0,
+        },
+    );
+    Ok((rekeyed, settlement))
+}
+
 pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
@@ -411,42 +451,15 @@ pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>
 ) -> Result<DocumentPushOutcome, SyncError> {
     match parse_document_sync_conflict(code, body)? {
         DocumentSyncConflictKind::UpdateIdConflict => {
-            // Rekey every sent update (matching TS `rekeyPendingDocumentUpdates`
-            // parity): the `409 document_sync_update_id_conflict` response does
-            // not identify individual colliding update IDs.
-            let mut rekey_plan: Vec<(&str, String)> = Vec::new();
-            let mut exhausted = 0_u32;
-            for (old_id, rekey_count, _) in sent_meta {
-                if *rekey_count >= MAX_PENDING_UPDATE_REKEY_COUNT {
-                    exhausted = exhausted.saturating_add(1);
-                    continue;
-                }
-                rekey_plan.push((old_id.as_str(), random_uuid_v4(rng)?));
-            }
-            let rekeyed = run_in_savepoint(storage, "rekey_push_conflict", |tx| {
-                let mut rekeyed_count = 0_u32;
-                for (old_id, fresh_id) in &rekey_plan {
-                    if rekey_queued_history_update(
-                        tx,
-                        req.app_kind,
-                        req.local_id,
-                        old_id,
-                        fresh_id,
-                    )? {
-                        rekeyed_count = rekeyed_count.saturating_add(1);
-                    }
-                }
-                Ok(rekeyed_count)
-            })?;
-            let settlement = settle_outgoing_pass_and_decide_rearm(
+            let (rekeyed, settlement) = rekey_sent_updates_after_conflict(
+                storage,
+                rng,
+                req.app_kind,
+                req.local_id,
                 req.rekey_only_pass_count,
-                OutgoingSettlementPass {
-                    exhausted_pending_update_count: exhausted,
-                    outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
-                    rekeyed_update_count: rekeyed,
-                    settled_update_count: 0,
-                },
-            );
+                sent_meta,
+                total_queued,
+            )?;
             Ok(DocumentPushOutcome::RekeyedForRetry {
                 rekeyed_count: rekeyed,
                 settlement,

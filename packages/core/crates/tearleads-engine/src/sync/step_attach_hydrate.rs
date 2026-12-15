@@ -1,6 +1,4 @@
-//! Resumable Loro-driven attachment hydration sub-machine
-//! ([`HydrateAttachmentsStep`]) with historical container KEK recovery,
-//! on-demand peer chain warming, binding/header verification, and blob download.
+//! Resumable Loro-driven attachment hydration sub-machine (`HydrateAttachmentsStep`).
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
@@ -13,13 +11,12 @@ use tearleads_core::canonical::StringMap;
 use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
-    AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
-    DocumentAttachmentSlotIntent, parse_document_attachments_list, parse_download_descriptor,
-    rejected_binding_key, should_hydrate_slot, verify_attachment_binding_and_write_header,
+    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent,
+    parse_document_attachments_list, parse_download_descriptor, rejected_binding_key,
+    should_hydrate_slot,
 };
 use super::document_stale_heal_support::req_field;
-use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
-use super::executor_authz::build_current_document_authorization;
+use super::executor_authz::build_attachment_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::step_attach_hydrate_download::{
@@ -39,7 +36,6 @@ struct HydrateWorkState {
     organization_id: String,
     slots: Vec<DocumentAttachmentSlotIntent>,
     held_slots: StringMap<(String, Option<String>)>,
-    doc_auth: DocumentWriteAuthorizationEvidence,
     pending_slots: VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
 }
 
@@ -233,7 +229,29 @@ impl HydrateAttachmentsStep {
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let raw = require_incoming_response(incoming, "hydrate_download_bytes")?;
-        let resp = decode_step_raw_response(raw)?;
+        let resp = match decode_step_raw_response(raw) {
+            Ok(resp) => resp,
+            Err(SyncError::HttpStatus { .. } | SyncError::Port(_))
+                if matches!(
+                    desc.source,
+                    super::attachments::BlobDownloadSourceWire::SignedUrl { .. }
+                ) =>
+            {
+                let mut fallback_desc = desc;
+                fallback_desc.source = super::attachments::BlobDownloadSourceWire::Api;
+                let (req, next_mode) =
+                    start_blob_download(deps, self.limits, &slot, &binding, &fallback_desc)?;
+                self.phase = HydratePhase::AwaitDownloadBytes {
+                    state,
+                    slot,
+                    binding,
+                    desc: fallback_desc,
+                    mode: next_mode,
+                };
+                return Ok(Some(req));
+            }
+            Err(err) => return Err(err),
+        };
         match advance_blob_download(deps, self.limits, &slot, &binding, &desc, mode, resp)? {
             BlobDownloadStep::NeedNextChunk { req, mode } => {
                 self.phase = HydratePhase::AwaitDownloadBytes {
@@ -246,6 +264,11 @@ impl HydrateAttachmentsStep {
                 Ok(Some(req))
             }
             BlobDownloadStep::Done(ciphertext) => {
+                let binding_doc_auth = build_attachment_document_authorization(
+                    &self.doc_projection,
+                    &binding.document_manifest_hash,
+                    deps.exec.group_policies(),
+                )?;
                 if let Some((storage_key, blob_id)) = persist_hydrated_attachment_slot(
                     deps,
                     &HydrateSlotTarget {
@@ -254,7 +277,7 @@ impl HydrateAttachmentsStep {
                         organization_id: &state.organization_id,
                         slots: &state.slots,
                         held_slots: &state.held_slots,
-                        doc_auth: &state.doc_auth,
+                        doc_auth: &binding_doc_auth,
                     },
                     &slot,
                     &binding,
@@ -404,8 +427,6 @@ impl HydrateAttachmentsStep {
             .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
         let organization_id =
             req_field(state_obj, "organizationId", "documentManifest.state")?.to_owned();
-        let doc_auth =
-            build_current_document_authorization(&self.doc_projection, deps.exec.group_policies())?;
         let mut pending_slots = VecDeque::new();
         for slot in &slots {
             if let Some(binding) = bindings.iter().find(|b| b.slot_id == slot.slot_id)
@@ -423,7 +444,6 @@ impl HydrateAttachmentsStep {
             organization_id,
             slots,
             held_slots,
-            doc_auth,
             pending_slots,
         }));
         Ok(())
@@ -468,29 +488,13 @@ impl HydrateAttachmentsStep {
         slot: &DocumentAttachmentSlotIntent,
         binding: &BlobAttachmentSummaryWire,
     ) -> Result<HttpRequest, SyncError> {
-        let _verified =
-            verify_attachment_binding_and_write_header(&AttachmentBindingVerifyInput {
-                binding_id: &binding.binding_id,
-                blob_id: &binding.blob_id,
-                document_id: &self.document_id,
-                slot_id: &slot.slot_id,
-                previous_binding_id: binding.previous_binding_id.as_deref(),
-                document_manifest_hash: &binding.document_manifest_hash,
-                organization_id: &state.organization_id,
-                binding_event_bundle: &binding.binding_event,
-                write_header: &binding.write_header,
-                content_key_epoch: binding.content_key_epoch,
-                blob_kek_targets: &binding.blob_kek_targets,
-                write_authorization: &binding.write_authorization,
-                document_authorization: &state.doc_auth,
-                signer_public_keys: deps.exec.signer_public_keys(),
-            })?;
-        validate_path_segment(&binding.blob_id, "blobId")?;
-        deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/blobs/{}/download", binding.blob_id),
-            None,
-            true,
+        super::step_attach_hydrate_download::verify_attachment_binding_and_request_download(
+            deps,
+            &self.document_id,
+            &self.doc_projection,
+            &state.organization_id,
+            slot,
+            binding,
         )
     }
 }

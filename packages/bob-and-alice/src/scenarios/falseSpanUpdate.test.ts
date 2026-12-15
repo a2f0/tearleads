@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { readDocument, readText } from "../harness/documentReads";
+import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   encodeVersionVectorCounters,
   mergeVersionVectors,
-} from "@tearleads/loro";
-import { readDocument, readText } from "../harness/documentReads";
-import { expectNoSecurityIncidents } from "../harness/expectations";
+} from "../harness/versionVectors";
 import { World } from "../harness/world";
 
 let world: World | null = null;

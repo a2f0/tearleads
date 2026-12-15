@@ -173,7 +173,7 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     let doc_id = "33333333-4444-4555-8666-777777777777";
     let actor = TestActor::new(95, org_id, uid, did);
     let mut rng = TestRng(0x95);
-    let (doc_batch, leaf_batch, _) =
+    let (doc_batch, _, _) =
         build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
@@ -189,7 +189,9 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
 
     // 1) ContainerBatch: valid primary + valid extra + tampered extra -> valid cached, tampered dropped.
-    let mut cbatch = leaf_batch.clone();
+    let mut cbatch = doc_batch.clone();
+    let doc_auth_c = cbatch["results"][0]["projection"]["authorizingContainerPaths"][0].clone();
+    cbatch["results"] = json!([{ "containerId": "ctr-leaf-direct", "projection": doc_auth_c }]);
     let root_mh = cbatch["results"][0]["projection"]["path"][0].clone();
     let root_kek = cbatch["results"][0]["projection"]["containerKeks"][0].clone();
     let good_extra = json!({

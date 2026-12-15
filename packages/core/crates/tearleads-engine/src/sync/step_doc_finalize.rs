@@ -3,15 +3,21 @@
 
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
+use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 
 use super::SyncError;
+use super::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
 use super::document_stale_heal_support::recover_prior_document_deks_from_log;
 use super::document_write::random_uuid_v4;
-use super::executor_doc_purge::{read_bundle_epoch, sync_document_access_metadata};
+use super::executor_doc_purge::{
+    read_bundle_epoch, record_sync_failure, sync_document_access_metadata,
+};
+use super::peer_rebase::PeerRefusalKind;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::KeyLogFetchStep;
@@ -70,12 +76,12 @@ impl DocumentSyncStepMachine {
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, &mut self.warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
+        match sub.step(deps, incoming, &mut self.warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = DocSyncPhase::RefreshProjection { kind, sub };
                 Ok(Some(req))
             }
-            SyncStepProgress::Done(refreshed) => {
+            Ok(SyncStepProgress::Done(refreshed)) => {
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);
@@ -114,6 +120,11 @@ impl DocumentSyncStepMachine {
                 }
                 Ok(None)
             }
+            Err(err) if is_authoritative_doc_not_found(&err) => {
+                self.enter_purge_recovery();
+                Ok(None)
+            }
+            Err(err) => Err(err),
         }
     }
 
@@ -163,5 +174,120 @@ impl DocumentSyncStepMachine {
             .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
         deps.exec.stats_mut().incr_document_sync();
         Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_update_id_conflict_recovery<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        sent_meta: &[SentUpdateMeta],
+        total_queued: usize,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        let still_queued =
+            list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
+        let queued_ids: std::collections::BTreeSet<&str> = still_queued
+            .iter()
+            .filter_map(|row| match &row.state {
+                HistoryUpdateState::QueuedLocal { update_id, .. }
+                | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
+                HistoryUpdateState::SettledTail { .. } => None,
+            })
+            .collect();
+        let remaining_sent: Vec<SentUpdateMeta> = sent_meta
+            .iter()
+            .filter(|(id, _, _)| queued_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if remaining_sent.is_empty() {
+            if still_queued.is_empty() {
+                self.finalize_sync(deps)?;
+                return Ok(Some(SyncStepProgress::Done(())));
+            }
+            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+            return Ok(None);
+        }
+        let (_rekeyed, settlement) = rekey_sent_updates_after_conflict(
+            deps.storage,
+            deps.rng,
+            &self.app_kind,
+            &self.local_id,
+            self.budget.rekey_passes,
+            &remaining_sent,
+            total_queued,
+        )?;
+        deps.exec.stats_mut().incr_rekey_retry();
+        self.budget.rekey_passes = settlement.next_rekey_only_pass_count;
+        if settlement.should_rearm {
+            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+            Ok(None)
+        } else {
+            self.finalize_sync(deps)?;
+            Ok(Some(SyncStepProgress::Done(())))
+        }
+    }
+
+    pub(super) fn step_drain_pull<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<super::step_doc_pull::DrainPullPagesStep>,
+        after: super::step_doc::PullFinishAction,
+        incoming: Option<
+            Result<tearleads_client::ports::HttpResponse, tearleads_client::ports::PortError>,
+        >,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        match sub.step(deps, incoming, &mut self.warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = DocSyncPhase::DrainPull { sub, after };
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+            Ok(SyncStepProgress::Done(updated_proj)) => {
+                if sub.pulled_multiple_pages {
+                    self.pulled_multiple_pages = true;
+                }
+                self.doc_projection = Some(updated_proj);
+                match after {
+                    PullFinishAction::ContinuePass => {
+                        self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                        Ok(None)
+                    }
+                    PullFinishAction::FinalizeSync => {
+                        self.finalize_sync(deps)?;
+                        Ok(Some(SyncStepProgress::Done(())))
+                    }
+                    PullFinishAction::RecordPeerRefusalAndFail(kind) => {
+                        let msg = match kind {
+                            PeerRefusalKind::PeerOwned => format!(
+                                "Document peer is owned by another user (409 document_sync_peer_owned) for {}",
+                                self.document_id
+                            ),
+                            PeerRefusalKind::DependencyUncommitted => {
+                                format!(
+                                    "document {} peer refusal ({kind:?}) unresolved; queued edits remain unsent",
+                                    self.document_id
+                                )
+                            }
+                        };
+                        record_sync_failure(
+                            deps.storage,
+                            &self.app_kind,
+                            &self.local_id,
+                            "peer_refusal",
+                            &msg,
+                            deps.env.now_iso,
+                        )?;
+                        Err(SyncError::Protocol(msg))
+                    }
+                    PullFinishAction::SettleOrRekeyConflict {
+                        sent_meta,
+                        total_queued,
+                    } => self.finish_update_id_conflict_recovery(deps, &sent_meta, total_queued),
+                }
+            }
+            Err(err) if is_authoritative_doc_not_found(&err) => {
+                self.enter_purge_recovery();
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 }

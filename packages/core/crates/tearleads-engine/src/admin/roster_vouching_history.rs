@@ -43,6 +43,113 @@ struct VerifiedStagedPolicy {
     current_member_envelopes: Option<Value>,
 }
 
+fn fetch_staged_org_authority_descriptor<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    organization_id: &str,
+) -> Result<super::policy_types::OrganizationAuthorityDescriptor, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let org_policy = fetch_and_verify_staged_policy(
+        storage,
+        client,
+        cache,
+        signers,
+        "organization",
+        organization_id,
+        None,
+        None,
+    )?;
+    let payload_ct = org_policy
+        .current_payload
+        .as_ref()
+        .and_then(|p| p.get("ciphertext"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::protocol("org policy missing currentPayload.ciphertext"))?;
+    parse_organization_authority_descriptor(payload_ct)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_staged_admins_external_authority<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    admin_group_id: Option<&str>,
+    member_group_id: &str,
+    admins_pin: Option<&str>,
+) -> Result<Option<Value>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let Some(agid) = admin_group_id.filter(|id| *id != member_group_id) else {
+        return Ok(None);
+    };
+    let admins = fetch_and_verify_staged_policy(
+        storage, client, cache, signers, "group", agid, admins_pin, None,
+    )?;
+    Ok(Some(build_external_authority_from_entries(
+        &admins.head,
+        &admins.entries,
+    )?))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retry_members_with_org_admins_authority<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    organization_id: &str,
+    member_group_id: &str,
+    members_pin: Option<&str>,
+) -> Result<VerifiedStagedPolicy, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let desc =
+        fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
+    if desc.member_group_id != member_group_id {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Unauthorized,
+            "explicit membersGroupId disagrees with organization authority descriptor",
+        )));
+    }
+    let admins_hash = desc
+        .group_heads
+        .iter()
+        .find(|h| h.principal_id == desc.admin_group_id)
+        .map(|h| h.state_hash.clone());
+    let fallback_ext = load_staged_admins_external_authority(
+        storage,
+        client,
+        cache,
+        signers,
+        Some(desc.admin_group_id.as_str()),
+        member_group_id,
+        admins_hash.as_deref(),
+    )?;
+    fetch_and_verify_staged_policy(
+        storage,
+        client,
+        cache,
+        signers,
+        "group",
+        member_group_id,
+        members_pin,
+        fallback_ext.as_ref(),
+    )
+}
+
 /// Resolves and cryptographically verifies the organization's `Members` group
 /// history (including `Admins` external authority when needed) using staged
 /// signers without writing checkpoints or pins to SQLite.
@@ -63,72 +170,50 @@ where
 {
     validate_path_segment(organization_id, "organizationId")?;
     let mut signers = seed_signers.to_vec();
-    let (member_group_id, members_pin, admin_group_id, admins_pin) = if let Some(mgid) =
-        explicit_members_group_id
-    {
-        validate_path_segment(mgid, "membersGroupId")?;
-        (
-            mgid.to_owned(),
-            explicit_members_state_hash.map(str::to_owned),
-            None,
-            None,
-        )
-    } else {
-        let org_policy = fetch_and_verify_staged_policy(
-            storage,
-            client,
-            cache,
-            &mut signers,
-            "organization",
-            organization_id,
-            None,
-            None,
-        )?;
-        let payload_ct = org_policy
-            .current_payload
-            .as_ref()
-            .and_then(|p| p.get("ciphertext"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("org policy missing currentPayload.ciphertext"))?;
-        let desc = parse_organization_authority_descriptor(payload_ct)?;
-        let find_head = |pid: &str| {
-            desc.group_heads
-                .iter()
-                .find(|h| h.principal_id == pid)
-                .map(|h| h.state_hash.clone())
+    let (member_group_id, members_pin, admin_group_id, admins_pin) =
+        if let Some(mgid) = explicit_members_group_id {
+            validate_path_segment(mgid, "membersGroupId")?;
+            (
+                mgid.to_owned(),
+                explicit_members_state_hash.map(str::to_owned),
+                None,
+                None,
+            )
+        } else {
+            let desc = fetch_staged_org_authority_descriptor(
+                storage,
+                client,
+                cache,
+                &mut signers,
+                organization_id,
+            )?;
+            let find_head = |pid: &str| {
+                desc.group_heads
+                    .iter()
+                    .find(|h| h.principal_id == pid)
+                    .map(|h| h.state_hash.clone())
+            };
+            let members_hash = explicit_members_state_hash
+                .map(str::to_owned)
+                .or_else(|| find_head(&desc.member_group_id));
+            let admins_hash = find_head(&desc.admin_group_id);
+            (
+                desc.member_group_id,
+                members_hash,
+                Some(desc.admin_group_id),
+                admins_hash,
+            )
         };
-        let members_hash = explicit_members_state_hash
-            .map(str::to_owned)
-            .or_else(|| find_head(&desc.member_group_id));
-        let admins_hash = find_head(&desc.admin_group_id);
-        (
-            desc.member_group_id,
-            members_hash,
-            Some(desc.admin_group_id),
-            admins_hash,
-        )
-    };
-    let ext_authority = if let Some(agid) = admin_group_id.as_deref()
-        && agid != member_group_id
-    {
-        let admins = fetch_and_verify_staged_policy(
-            storage,
-            client,
-            cache,
-            &mut signers,
-            "group",
-            agid,
-            admins_pin.as_deref(),
-            None,
-        )?;
-        Some(build_external_authority_from_entries(
-            &admins.head,
-            &admins.entries,
-        )?)
-    } else {
-        None
-    };
-    let members = fetch_and_verify_staged_policy(
+    let ext_authority = load_staged_admins_external_authority(
+        storage,
+        client,
+        cache,
+        &mut signers,
+        admin_group_id.as_deref(),
+        &member_group_id,
+        admins_pin.as_deref(),
+    )?;
+    let members = match fetch_and_verify_staged_policy(
         storage,
         client,
         cache,
@@ -137,7 +222,21 @@ where
         &member_group_id,
         members_pin.as_deref(),
         ext_authority.as_ref(),
-    )?;
+    ) {
+        Ok(verified) => verified,
+        Err(SyncError::Keying(_)) if ext_authority.is_none() => {
+            retry_members_with_org_admins_authority(
+                storage,
+                client,
+                cache,
+                &mut signers,
+                organization_id,
+                &member_group_id,
+                members_pin.as_deref(),
+            )?
+        }
+        Err(err) => return Err(err),
+    };
     let current_member_envelopes = members.current_member_envelopes.ok_or_else(|| {
         SyncError::protocol("Members policy history missing currentMemberEnvelopes")
     })?;

@@ -431,7 +431,7 @@ where
             sql: r#"INSERT INTO "local_intents"
                     ("id", "lane", "intent_type", "subject_id", "target_container_id",
                      "sync_status", "created_at", "updated_at")
-                    VALUES (?1, 'container_create', 'container.create', ?2, ?3, 'pending', ?4, ?5)"#
+                    VALUES (?1, 'container.create', 'container.create', ?2, ?3, 'pending', ?4, ?5)"#
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text(intent_id),

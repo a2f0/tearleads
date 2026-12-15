@@ -15,6 +15,7 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, load_current_and_retained_bundles, save_current_principal_policy_bundle,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
 use super::policy_history_bundle::verify_and_build_current_bundle;
@@ -220,10 +221,8 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         .map_err(|_| SyncError::protocol("principal head version exceeds i64"))?;
 
     let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, ctx.organization_id)?;
-    let current_json = serde_json::to_string(ctx.current_state)
+    let current_state_json = serde_json::to_string(ctx.current_state)
         .map_err(|e| SyncError::Protocol(format!("serialize currentState failed: {e}")))?;
-    let (stage, prefix) =
-        build_stage_and_prefix(ctx, &scope_id, &head, version_i64, &root_hex, &current_json)?;
     let current_bundle = verify_and_build_current_bundle(
         ctx.current_state,
         ctx.current_projection,
@@ -231,7 +230,34 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         ctx.current_payload,
         ctx.current_member_envelopes,
     )?;
-    let stored_bundle = build_stored_policy_bundle(walk, ctx, &head.state_hash, &current_json)?;
+    let prefix_current_json = match current_bundle.as_ref() {
+        Some(bundle) => {
+            let mut normalized = bundle.clone();
+            if let Some(obj) = normalized.as_object_mut()
+                && let Some(env_array) = obj
+                    .get("currentMemberEnvelopes")
+                    .and_then(|v| v.get("envelopes"))
+                    .filter(|v| v.is_array())
+                    .cloned()
+            {
+                obj.insert("currentMemberEnvelopes".to_owned(), env_array);
+            }
+            serde_json::to_string(&normalized)
+                .map_err(|e| SyncError::Protocol(format!("serialize currentBundle failed: {e}")))?
+        }
+        None => serde_json::to_string(&head.to_json())
+            .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}")))?,
+    };
+    let (stage, prefix) = build_stage_and_prefix(
+        ctx,
+        &scope_id,
+        &head,
+        version_i64,
+        &root_hex,
+        &prefix_current_json,
+    )?;
+    let stored_bundle =
+        build_stored_policy_bundle(walk, ctx, &head.state_hash, &current_state_json)?;
     persist_verified_history_rows(
         storage,
         ctx,
@@ -325,15 +351,16 @@ fn assert_no_checkpoint_rollback(
     {
         let pinned_v = u64::try_from(*version).unwrap_or(0);
         if head.version < pinned_v {
-            return Err(SyncError::Protocol(format!(
-                "principal history rollback: fetched version {} < pinned {}",
-                head.version, pinned_v
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Rollback,
+                "Requested principal history predates the local checkpoint",
             )));
         }
         if head.version == pinned_v && head.state_hash != *state_hash {
-            return Err(SyncError::protocol(
-                "principal history equivocation against pinned checkpoint",
-            ));
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Equivocation,
+                "Requested principal history conflicts with the local checkpoint",
+            )));
         }
     }
     Ok(())

@@ -24,6 +24,7 @@ import {
   verifyEngineRosterRecipient,
 } from "./engineContainerShareHelpers";
 import { commitEngineGroupContainerGrant } from "./engineGroupGrantCommit";
+import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import {
   collectEnginePolicySigners,
   extractEngineExternalAuthorityHistoricalHeads,
@@ -134,6 +135,80 @@ async function commitOrDispatchGroupShare(
   return true;
 }
 
+function isStaleShareMutationError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : String(error).toLowerCase();
+  return (
+    message.includes("manifest head is stale") ||
+    message.includes("container_mutation_state_stale") ||
+    message.includes("container_manifest_already_exists") ||
+    message.includes("container_ancestor_rekeys_required") ||
+    message.includes("conflict") ||
+    message.includes("409") ||
+    message.includes("stale")
+  );
+}
+
+async function dispatchUserShareWithRetries(input: {
+  readonly accessLevel: "admin" | "read" | "write";
+  readonly client: EngineClient;
+  readonly containerId: string;
+  readonly ctx: NonNullable<
+    Awaited<ReturnType<typeof resolveShareAuthorContext>>
+  >;
+  readonly readModelCursor: string | null | undefined;
+  readonly signerPublicKeys: ReturnType<
+    typeof buildUserShareTargetsAndSigners
+  >["signerPublicKeys"];
+  readonly userId: string;
+  readonly userTargets: ReturnType<
+    typeof buildUserShareTargetsAndSigners
+  >["userTargets"];
+}): Promise<boolean> {
+  const {
+    accessLevel,
+    client,
+    containerId,
+    ctx,
+    readModelCursor,
+    signerPublicKeys,
+    userId,
+    userTargets,
+  } = input;
+  const maxAttempts = 4;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const projection = await loadContainerProjection(client, containerId);
+    if (!projection) return false;
+    if (hasMatchingDirectUserGrant(projection, userId, accessLevel)) {
+      return true;
+    }
+    try {
+      await runEngineRemoteContainerMutation(client, {
+        author: ctx.credentials.author,
+        ...(ctx.credentials.callerKeys
+          ? { callerKeys: ctx.credentials.callerKeys }
+          : {}),
+        containerId,
+        operation: "share",
+        projection,
+        ...(readModelCursor ? { readModelCursor } : {}),
+        recipient: { accessLevel, kind: "user", userId },
+        signerPublicKeys,
+        userTargets,
+      });
+      return true;
+    } catch (error) {
+      if (attempt + 1 < maxAttempts && isStaleShareMutationError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return false;
+}
+
 export async function runEngineShareContainerWithUser(input: {
   readonly accessLevel: "admin" | "read" | "write";
   readonly client: EngineClient;
@@ -146,12 +221,6 @@ export async function runEngineShareContainerWithUser(input: {
     input;
   const ctx = await resolveShareAuthorContext(runtime, organizationId);
   if (!ctx) return false;
-  const projection = await loadContainerProjection(client, containerId);
-  if (!projection) return false;
-  if (hasMatchingDirectUserGrant(projection, userId, accessLevel)) {
-    return true;
-  }
-
   const recipientInfo = await resolveUserShareRecipientFingerprint({
     callerUserId: ctx.callerUserId,
     client,
@@ -197,45 +266,73 @@ export async function runEngineShareContainerWithUser(input: {
     ctx.signerPublicKeys,
     targets,
   );
-
-  await runEngineRemoteContainerMutation(client, {
-    author: ctx.credentials.author,
-    ...(ctx.credentials.callerKeys
-      ? { callerKeys: ctx.credentials.callerKeys }
-      : {}),
+  return dispatchUserShareWithRetries({
+    accessLevel,
+    client,
     containerId,
-    operation: "share",
-    projection,
-    ...(recipientInfo.readModelCursor
-      ? { readModelCursor: recipientInfo.readModelCursor }
-      : {}),
-    recipient: { accessLevel, kind: "user", userId },
+    ctx,
+    readModelCursor: recipientInfo.readModelCursor,
     signerPublicKeys,
+    userId,
     userTargets,
   });
-  return true;
 }
 
-export async function runEngineShareContainerWithGroup(
-  input: ShareContainerWithGroupInput,
-): Promise<boolean> {
-  const { client, expectedGroupName, groupId, organizationId, runtime } = input;
-  const ctx = await resolveShareAuthorContext(runtime, organizationId);
-  if (!ctx) return false;
-
-  const orgModelRes = await client.dispatch({
-    method: "getOrgReadModel",
-    organizationId,
-    requesterUserId: ctx.callerUserId,
-  });
-  if (orgModelRes.kind !== "orgReadModel") return false;
-  const targetInfo = resolveGroupShareTargetInfo(
-    orgModelRes.readModel,
-    groupId,
+async function loadGroupShareReadModelTarget(input: {
+  readonly callerUserId: string;
+  readonly client: EngineClient;
+  readonly expectedGroupName: string;
+  readonly forceSync: boolean;
+  readonly groupId: string;
+  readonly organizationId: string;
+}) {
+  const {
+    callerUserId,
+    client,
     expectedGroupName,
+    forceSync,
+    groupId,
+    organizationId,
+  } = input;
+  const readOnce = async () => {
+    const res = await client.dispatch({
+      method: "getOrgReadModel",
+      organizationId,
+      requesterUserId: callerUserId,
+    });
+    if (res.kind !== "orgReadModel") return null;
+    const targetInfo = resolveGroupShareTargetInfo(
+      res.readModel,
+      groupId,
+      expectedGroupName,
+    );
+    return targetInfo ? { readModel: res.readModel, targetInfo } : null;
+  };
+  if (forceSync) {
+    await syncEngineOrgReadModelOnce(
+      client,
+      organizationId,
+      callerUserId,
+    ).catch(() => undefined);
+    return readOnce();
+  }
+  const initial = await readOnce();
+  if (initial) return initial;
+  await syncEngineOrgReadModelOnce(client, organizationId, callerUserId).catch(
+    () => undefined,
   );
-  if (!targetInfo) return false;
+  return readOnce();
+}
 
+async function runGroupShareAttempt(
+  input: ShareContainerWithGroupInput,
+  ctx: NonNullable<Awaited<ReturnType<typeof resolveShareAuthorContext>>>,
+  loaded: NonNullable<
+    Awaited<ReturnType<typeof loadGroupShareReadModelTarget>>
+  >,
+): Promise<boolean> {
+  const { client, expectedGroupName, groupId, organizationId } = input;
+  const { readModel, targetInfo } = loaded;
   const signers = await collectEnginePolicySigners({
     callerDeviceSigner: ctx.callerDeviceSigner,
     callerRootSigner: {
@@ -244,7 +341,7 @@ export async function runEngineShareContainerWithGroup(
       userId: ctx.callerUserId,
     },
     client,
-    directoryUsers: orgModelRes.readModel.directoryUsers,
+    directoryUsers: readModel.directoryUsers,
   });
   const { adminsHistory, history } = await loadGroupSharePolicyHistory({
     adminsGroup: targetInfo.adminsGroup,
@@ -269,15 +366,58 @@ export async function runEngineShareContainerWithGroup(
   }
   const parsedHead = parseGroupPolicyHead(history);
   if (!parsedHead) return false;
-
   return commitOrDispatchGroupShare(input, {
-    adminsHistory,
+    adminsHistory:
+      adminsHistory ??
+      (targetInfo.adminsGroup?.groupId === groupId ? history : undefined),
     ctx,
     history,
     parsedBundle,
     parsedHead,
-    readModel: orgModelRes.readModel,
+    readModel,
     shareSigners: buildGroupShareSigners(ctx.signerPublicKeys, signers),
     signers,
   });
+}
+
+export async function runEngineShareContainerWithGroup(
+  input: ShareContainerWithGroupInput,
+): Promise<boolean> {
+  const { client, expectedGroupName, groupId, organizationId, runtime } = input;
+  const ctx = await resolveShareAuthorContext(runtime, organizationId);
+  if (!ctx) return false;
+
+  let loaded = await loadGroupShareReadModelTarget({
+    callerUserId: ctx.callerUserId,
+    client,
+    expectedGroupName,
+    forceSync: false,
+    groupId,
+    organizationId,
+  });
+  if (!loaded) return false;
+
+  const maxAttempts = 4;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (attempt > 0) {
+      loaded = await loadGroupShareReadModelTarget({
+        callerUserId: ctx.callerUserId,
+        client,
+        expectedGroupName,
+        forceSync: true,
+        groupId,
+        organizationId,
+      });
+      if (!loaded) return false;
+    }
+    try {
+      return await runGroupShareAttempt(input, ctx, loaded);
+    } catch (error) {
+      if (attempt + 1 < maxAttempts && isStaleShareMutationError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return false;
 }

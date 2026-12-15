@@ -1,6 +1,7 @@
 import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
+  EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type {
   DocumentAttachmentStatus,
@@ -16,6 +17,7 @@ import type {
   DocumentSnapshot,
   DocumentStoreRelinkInput,
 } from "../../stores/documents";
+import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
   buildEngineRestorePayload,
@@ -55,6 +57,7 @@ export interface EngineDocumentOpsContext {
   readonly isDeferredBirth: () => boolean;
   readonly isLatestOptimisticText: (seq: number) => boolean;
   readonly localId: string;
+  readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
@@ -154,21 +157,25 @@ async function recoverMissingRestoredAttachments(
 ): Promise<void> {
   if (!documentId || missing.length === 0) return;
   try {
-    await ctx.client.dispatch({
-      input: {
-        attachments: missing.map((att) => ({
-          byteLength: att.byteLength,
-          contentSha256: att.contentSha256,
-          ...(att.mimeType ? { mimeType: att.mimeType } : {}),
-          name: att.name,
-          slotId: att.slotId,
-        })),
+    await runEngineRemoteContainerMutation(ctx.client, {
+      attachments: missing.map((att) => ({
+        byteLength: att.byteLength,
+        contentSha256: att.contentSha256,
+        ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+        name: att.name,
+        slotId: att.slotId,
+      })),
+      documentId,
+      localId: ctx.localId,
+      operation: "recoverDetachedAttachments",
+    });
+    await ctx.client
+      .dispatch({
         documentId,
         localId: ctx.localId,
-        operation: "recoverDetachedAttachments",
-      },
-      method: "remoteContainerMutation",
-    });
+        method: "syncRequestAttachmentSync",
+      })
+      .catch(() => undefined);
   } catch {
     // Best-effort grace-period recovery; offline/unauthenticated restores keep local state.
   }
@@ -326,4 +333,79 @@ export function requestEngineDocumentSync(
       () => true,
       () => false,
     );
+}
+
+function isDocSyncStatusSettled(
+  status: EngineWasmSyncStatus,
+  localId: string,
+  documentId: string | null,
+): boolean {
+  if (status.lifecycle !== "active" || !status.authenticated) {
+    return true;
+  }
+  const matches = (entry: {
+    readonly documentId: string;
+    readonly localId: string;
+  }) =>
+    entry.localId === localId ||
+    (documentId !== null && entry.documentId === documentId);
+  return (
+    status.pendingHttpRequestId === null &&
+    status.rootRefreshInProgress !== true &&
+    !status.pendingDocumentSyncs.some(matches) &&
+    !status.pendingAttachmentSyncs.some(matches)
+  );
+}
+
+function waitForDocSyncSettlement(
+  ctx: EngineDocumentOpsContext,
+  documentId: string | null,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let unsubscribe = () => {};
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      signal?.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => finish(false);
+    const evaluate = (status: EngineWasmSyncStatus) => {
+      if (!isDocSyncStatusSettled(status, ctx.localId, documentId)) return;
+      finish(status.lifecycle === "active" && status.authenticated);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    unsubscribe = ctx.client.onSyncStatus(evaluate);
+    void ctx.client
+      .dispatch({ method: "syncStatus" })
+      .then((res) => {
+        if (settled) return;
+        if (res.kind !== "syncStatus") {
+          finish(true);
+          return;
+        }
+        evaluate(res.status);
+      })
+      .catch(() => finish(true));
+  });
+}
+
+export async function requestEngineDocumentSyncAndWait(
+  ctx: EngineDocumentOpsContext,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  await ctx.ensureInitialized();
+  if (signal?.aborted) return false;
+  const dispatched = await requestEngineDocumentSync(ctx, true, false);
+  if (!dispatched || signal?.aborted) return false;
+  const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+  const settled = await waitForDocSyncSettlement(ctx, targetDocId, signal);
+  if (signal?.aborted) return false;
+  await ctx.refreshOpenSnapshot();
+  return settled;
 }

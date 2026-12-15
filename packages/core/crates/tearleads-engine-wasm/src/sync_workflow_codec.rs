@@ -29,7 +29,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         })),
         PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
             "kind": "containerProjectionsQuery",
-            "requestId": p.request_id,
+            "requestId": p.workflow_request_id,
             "ok": false,
             "error": "sync logged out while request was in flight",
         })),
@@ -212,6 +212,11 @@ impl WasmSyncRuntime {
             .iter()
             .map(crate::sync_memberships::encode_organization_membership)
             .collect();
+        let last_lane_errors: serde_json::Map<String, Value> = self
+            .last_lane_errors
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
         json!({
             "lifecycle": lifecycle,
             "authenticated": self.engine.session().is_some(),
@@ -222,14 +227,67 @@ impl WasmSyncRuntime {
             "rootListingConfirmedGeneration": self.root_listing_refresh.confirmed_generation(),
             "rootListingConfirmedAt": self.root_listing_refresh.confirmed_at(),
             "rootRefreshInProgress": self.root_listing_refresh.is_refresh_in_progress(),
+            "discoveryHttpInFlight": self.driver.has_discovery_http_in_flight(),
             "organizationMembershipsRevision": self.engine.realtime().applied_memberships_revision(),
             "organizationMemberships": memberships_json,
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
+            "lastLaneErrors": Value::Object(last_lane_errors),
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,
             "lastWorkflowResult": workflow_result,
             "effects": encode_host_effects(effects),
         })
+    }
+
+    pub(crate) fn retry_container_projections_query(
+        &mut self,
+        op: &crate::sync_effects::ContainerProjectionsOpState,
+        clock: crate::host_bridge::FixedClock,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let mut retry_http = crate::sync_effects::StepHttpPort::capture();
+        let mut held_scratch = self.engine.held_citations_mut().clone();
+        let captured = self
+            .engine
+            .http_client(&mut retry_http, &clock)
+            .map(|mut client| {
+                let _ = tearleads_engine::sync::projections::query_container_writer_projections(
+                    &mut client,
+                    &op.container_ids,
+                    op.include_metadata_document,
+                    &mut held_scratch,
+                );
+            })
+            .ok()
+            .and_then(|()| retry_http.take_captured());
+        if let Some(request) = captured {
+            let next_request_id = self.driver.alloc_request_id();
+            self.driver.transition(
+                crate::sync_state::DriverEvent::StartHttp(
+                    crate::sync_effects::PendingHttpOp::ContainerProjectionsQuery(Box::new(
+                        crate::sync_effects::ContainerProjectionsOpState {
+                            request_id: next_request_id,
+                            workflow_request_id: op.workflow_request_id,
+                            container_ids: op.container_ids.clone(),
+                            include_metadata_document: op.include_metadata_document,
+                            attempt: op.attempt.saturating_add(1),
+                        },
+                    )),
+                ),
+                effects,
+            );
+            effects.push(HostEffect::SendHttp {
+                request_id: next_request_id,
+                request,
+            });
+            return None;
+        }
+        Some(json!({
+            "kind": "containerProjectionsQuery",
+            "requestId": op.workflow_request_id,
+            "ok": false,
+            "error": "principal history preparation retry failed to capture HTTP request",
+        }))
     }
 }

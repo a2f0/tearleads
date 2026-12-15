@@ -11,7 +11,6 @@
 
 use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
@@ -22,22 +21,17 @@ use super::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
-use super::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
-};
-use super::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
-};
+use super::crypto_kek::compute_container_kek_material_id;
 use super::hex_lower;
 use super::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
-use super::mutations::wraps::{
-    CallerUnwrapKeys, build_container_parent_wrap, build_container_user_wrap,
-};
+use super::mutations::wraps::CallerUnwrapKeys;
 use super::mutations::{
-    AccessEventSignInput, build_container_key_epoch_json, derive_container_manifest_from_state,
-    derive_document_link_set_manifest_from_state, sign_access_event,
+    AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_wire::to_served_access_manifest_bundle;
+use super::step_machine_repair_fixture_levels::{
+    SignedLevel, build_signed_level, rekey_signed_level, serve_container_batch, serve_level,
+};
 
 pub(super) struct TestActor {
     pub(super) author: ContainerMutationAuthor,
@@ -78,133 +72,10 @@ impl TestActor {
     }
 }
 
-struct SignedLevel {
-    id: String,
-    manifest_hash: String,
-    key_epoch_id: String,
-    key_pk_b64: String,
-    key_pk_fp: String,
-    bundle: Value,
-    kek_json: Value,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_signed_level(
-    rng: &mut TestRng,
-    actor: &TestActor,
-    org_id: &str,
-    cid: &str,
-    event_id: &str,
-    parent: Option<&SignedLevel>,
-    parent_wrap_ref: Option<&SignedLevel>,
-    kek_byte: u8,
-) -> SignedLevel {
-    let kek = [kek_byte; 32];
-    let pair = derive_container_kek_wrapping_key_pair(cid, &kek).unwrap();
-    let key_pk_b64 = encode_canonical_base64(&pair.public_key);
-    let key_pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
-    let key_epoch_id = compute_container_kek_material_id(cid, 1, &kek).unwrap();
-    let user_head = actor.target.referenced_user_device_head_json();
-    let grants = json!([{
-        "subjectType": "user", "subjectId": actor.author.signer_user_id, "accessLevel": "admin",
-    }]);
-    let deps: Vec<String> = parent
-        .map(|p| vec![p.manifest_hash.clone()])
-        .unwrap_or_default();
-    let ctr_body = json!({
-        "eventType": "container.create",
-        "parentContainerId": parent.map(|p| p.id.as_str()),
-        "parentManifestHash": parent.map(|p| p.manifest_hash.as_str()),
-        "metadataDocumentId": format!("meta-{cid}"), "systemSlot": Value::Null,
-        "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": grants, "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
-    });
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: cid,
-            organization_id: org_id,
-            event_type: "container.create",
-            previous_manifest_hash: None,
-            dependency_manifest_hashes: &deps,
-            body: &ctr_body,
-            event_id,
-            signed_at: "2026-04-07T00:00:00.000Z",
-        },
-        &actor.author,
-    )
-    .unwrap();
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1, "containerId": cid, "organizationId": org_id, "epoch": 1,
-        "previousManifestHash": Value::Null, "eventHash": signed.event_hash,
-        "parentContainerId": parent.map(|p| p.id.as_str()),
-        "parentManifestHash": parent.map(|p| p.manifest_hash.as_str()),
-        "metadataDocumentId": format!("meta-{cid}"), "systemSlot": Value::Null,
-        "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": grants, "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
-    }))
-    .unwrap();
-    let wrap_parent = parent_wrap_ref.or(parent);
-    let parent_ep_id = wrap_parent.map(|p| p.key_epoch_id.as_str());
-    let key_epoch = build_container_key_epoch_json(
-        cid,
-        &key_epoch_id,
-        1,
-        &derived.manifest_hash,
-        &signed.event_hash,
-        parent_ep_id,
-    );
-    let mut wraps = Vec::new();
-    let mut targets = Vec::new();
-    if let Some(pw) = wrap_parent {
-        let (w, t) = build_container_parent_wrap(
-            rng,
-            &key_epoch_id,
-            &derived.manifest_hash,
-            &pw.id,
-            &pw.key_epoch_id,
-            &pw.key_pk_fp,
-            &pw.key_pk_b64,
-            &kek,
-        )
-        .unwrap();
-        wraps.push(w);
-        targets.push(t);
-    }
-    let (u_wrap, _, u_target) = build_container_user_wrap(
-        rng,
-        &key_epoch_id,
-        &derived.manifest_hash,
-        &actor.target,
-        &kek,
-    )
-    .unwrap();
-    wraps.push(u_wrap);
-    targets.push(u_target);
-    let bundle = json!({
-        "event": { "body": ctr_body, "event": signed.event, "eventHash": signed.event_hash },
-        "manifest": derived.manifest, "manifestHash": derived.manifest_hash, "state": derived.state,
-    });
-    let kek_json = json!({
-        "containerId": cid, "accessManifestHash": derived.manifest_hash,
-        "containerKeyEpoch": 1, "containerKeyEpochId": key_epoch_id,
-        "containerManifestHistory": [], "keyEpoch": key_epoch,
-        "keyEpochHash": compute_container_key_epoch_hash(&key_epoch).unwrap(),
-        "keyring": Value::Null,
-        "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets.clone())).unwrap(),
-        "parentContainerKeyEpochId": parent_ep_id,
-        "recipientTargets": targets, "wraps": wraps,
-    });
-    SignedLevel {
-        id: cid.to_owned(),
-        manifest_hash: derived.manifest_hash,
-        key_epoch_id,
-        key_pk_b64,
-        key_pk_fp,
-        bundle,
-        kek_json,
-    }
+pub(super) struct StaleAncestorRepairSequence {
+    pub(super) doc_batches: Vec<Value>,
+    pub(super) leaf_batches: Vec<Value>,
+    pub(super) stale_mid_id: String,
 }
 
 pub(super) fn build_stale_ancestor_doc_fixture(
@@ -214,17 +85,23 @@ pub(super) fn build_stale_ancestor_doc_fixture(
     doc_id: &str,
     stale_content_key_bundle: bool,
 ) -> (Value, Value, String) {
-    let root_old = build_signed_level(
-        rng,
-        actor,
-        org_id,
-        "ctr-root",
-        "00000000-0000-4000-8000-000000000100",
-        None,
-        None,
-        0x30,
-    );
-    let root_cur = build_signed_level(
+    let mut seq =
+        build_stale_ancestor_repair_sequence(rng, actor, org_id, doc_id, stale_content_key_bundle);
+    (
+        seq.doc_batches.remove(0),
+        seq.leaf_batches.remove(0),
+        seq.stale_mid_id,
+    )
+}
+
+pub(super) fn build_stale_ancestor_repair_sequence(
+    rng: &mut TestRng,
+    actor: &TestActor,
+    org_id: &str,
+    doc_id: &str,
+    stale_content_key_bundle: bool,
+) -> StaleAncestorRepairSequence {
+    let root_v1 = build_signed_level(
         rng,
         actor,
         org_id,
@@ -234,24 +111,14 @@ pub(super) fn build_stale_ancestor_doc_fixture(
         None,
         0x31,
     );
-    let mid_fresh = build_signed_level(
+    let mid_v1 = build_signed_level(
         rng,
         actor,
         org_id,
         "ctr-mid",
         "00000000-0000-4000-8000-000000000102",
-        Some(&root_cur),
-        Some(&root_cur),
-        0x32,
-    );
-    let mid_stale = build_signed_level(
-        rng,
-        actor,
-        org_id,
-        "ctr-mid",
-        "00000000-0000-4000-8000-000000000105",
-        Some(&root_cur),
-        Some(&root_old),
+        Some(&root_v1),
+        Some(&root_v1),
         0x32,
     );
     let mid_older = build_signed_level(
@@ -260,8 +127,8 @@ pub(super) fn build_stale_ancestor_doc_fixture(
         org_id,
         "ctr-mid",
         "00000000-0000-4000-8000-000000000106",
-        Some(&root_cur),
-        Some(&root_cur),
+        Some(&root_v1),
+        Some(&root_v1),
         0x39,
     );
     let leaf = build_signed_level(
@@ -270,20 +137,19 @@ pub(super) fn build_stale_ancestor_doc_fixture(
         org_id,
         "ctr-leaf-direct",
         "00000000-0000-4000-8000-000000000103",
-        Some(&mid_fresh),
+        Some(&mid_v1),
         Some(&mid_older),
         0x33,
     );
-    let leaf_on_stale = build_signed_level(
+    let root_v2 = rekey_signed_level(rng, actor, org_id, &[&root_v1], "2026-04-07T00:00:02.000Z");
+    let mid_v2 = rekey_signed_level(
         rng,
         actor,
         org_id,
-        "ctr-leaf-direct",
-        "00000000-0000-4000-8000-000000000107",
-        Some(&mid_stale),
-        Some(&mid_stale),
-        0x33,
+        &[&root_v2, &mid_v1],
+        "2026-04-07T00:00:03.000Z",
     );
+    let root_v3 = rekey_signed_level(rng, actor, org_id, &[&root_v2], "2026-04-07T00:00:04.000Z");
 
     let dek = [0x6B_u8; 32];
     let comm = derive_document_content_key_commitment(doc_id, 1, &dek).unwrap();
@@ -326,8 +192,8 @@ pub(super) fn build_stale_ancestor_doc_fixture(
         (dek_wrap.clone(), target_hash.clone())
     };
     let doc_path = vec![
-        root_cur.manifest_hash.clone(),
-        mid_fresh.manifest_hash.clone(),
+        root_v1.manifest_hash.clone(),
+        mid_v1.manifest_hash.clone(),
         leaf.manifest_hash.clone(),
     ];
     let doc_body = json!({
@@ -367,8 +233,7 @@ pub(super) fn build_stale_ancestor_doc_fixture(
             "authorizingManifestHashes": auth_hashes,
             "contentKeyEpoch": 1, "contentKeyCommitment": comm,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id,
-            "signerDeviceId": actor.author.signer_device_id,
+            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
             "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:02.000Z",
         }),
         &actor.author.signer_secret_key,
@@ -378,69 +243,72 @@ pub(super) fn build_stale_ancestor_doc_fixture(
         "event": { "body": doc_body, "event": doc_signed.event, "eventHash": doc_signed.event_hash },
         "manifest": doc_derived.manifest, "manifestHash": doc_derived.manifest_hash, "state": doc_derived.state,
     });
-    let mut doc_bundles = serde_json::Map::new();
-    for (h, b) in [
-        (&root_cur.manifest_hash, &root_cur.bundle),
-        (&mid_fresh.manifest_hash, &mid_fresh.bundle),
-        (&leaf.manifest_hash, &leaf.bundle),
-        (&doc_derived.manifest_hash, &doc_bundle),
-    ] {
-        doc_bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
-    }
-    let mut leaf_bundles = serde_json::Map::new();
-    for (h, b) in [
-        (&root_cur.manifest_hash, &root_cur.bundle),
-        (&mid_stale.manifest_hash, &mid_stale.bundle),
-        (&leaf_on_stale.manifest_hash, &leaf_on_stale.bundle),
-    ] {
-        leaf_bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
-    }
     let mut policy_by_org = serde_json::Map::new();
     policy_by_org.insert(org_id.to_owned(), json!({ "organizationPayloads": [] }));
-    let doc_proj_batch = json!({
-        "bundles": doc_bundles, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
-        "results": [{
-            "documentId": doc_id,
-            "projection": {
-                "documentId": doc_id, "organizationId": org_id,
-                "documentManifest": doc_derived.manifest_hash,
-                "documentManifestHistory": [], "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": [doc_path],
-                "authorizingContainerPaths": [{
-                    "containerId": leaf.id, "organizationId": org_id,
-                    "parentContainerId": mid_fresh.id, "metadataDocumentId": format!("meta-{}", leaf.id),
-                    "path": doc_path,
-                    "containerKeks": [root_cur.kek_json, mid_fresh.kek_json, leaf.kek_json],
-                }],
-                "linkedContainerPublicPaths": [],
-                "documentKekTargets": {
-                    "documentId": doc_id, "linkSetManifestHash": doc_derived.manifest_hash,
-                    "documentKeyTargetHash": target_hash,
-                    "linkedContainerManifestHashes": [leaf.manifest_hash],
-                    "linkedContainerKeyEpochIds": [leaf.key_epoch_id],
-                    "targets": [dek_wrap.target_ref_json()],
+    let serve_doc = |levels: &[&SignedLevel]| {
+        let mut bundles = serde_json::Map::new();
+        bundles.insert(
+            doc_derived.manifest_hash.clone(),
+            to_served_access_manifest_bundle(&doc_bundle).unwrap(),
+        );
+        for orig in [&root_v1, &mid_v1, &leaf] {
+            bundles.insert(
+                orig.manifest_hash.clone(),
+                to_served_access_manifest_bundle(&orig.bundle).unwrap(),
+            );
+        }
+        let path: Vec<Value> = levels
+            .iter()
+            .map(|l| Value::String(l.manifest_hash.clone()))
+            .collect();
+        let keks: Vec<Value> = levels
+            .iter()
+            .map(|l| serve_level(l, &mut bundles))
+            .collect();
+        json!({
+            "bundles": bundles, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
+            "results": [{
+                "documentId": doc_id,
+                "projection": {
+                    "documentId": doc_id, "organizationId": org_id,
+                    "documentManifest": doc_derived.manifest_hash,
+                    "documentManifestHistory": [], "documentContainerManifestHistory": [],
+                    "documentManifestContainerPaths": [doc_path],
+                    "authorizingContainerPaths": [{
+                        "containerId": leaf.id, "organizationId": org_id,
+                        "parentContainerId": mid_v1.id, "metadataDocumentId": format!("meta-{}", leaf.id),
+                        "path": path, "containerKeks": keks,
+                    }],
+                    "linkedContainerPublicPaths": [],
+                    "documentKekTargets": {
+                        "documentId": doc_id, "linkSetManifestHash": doc_derived.manifest_hash,
+                        "documentKeyTargetHash": target_hash,
+                        "linkedContainerManifestHashes": [leaf.manifest_hash],
+                        "linkedContainerKeyEpochIds": [leaf.key_epoch_id],
+                        "targets": [dek_wrap.target_ref_json()],
+                    },
+                    "contentKeyBundle": {
+                        "documentId": doc_id, "contentKeyEpoch": 1, "contentKeyCommitment": comm,
+                        "linkSetManifestHash": doc_derived.manifest_hash, "targetHash": bundle_target_hash,
+                        "signedBundle": signed_bundle.signed_bundle, "bundleHash": signed_bundle.bundle_hash,
+                        "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
+                        "targets": [bundle_dek_wrap.to_json()],
+                    },
                 },
-                "contentKeyBundle": {
-                    "documentId": doc_id, "contentKeyEpoch": 1, "contentKeyCommitment": comm,
-                    "linkSetManifestHash": doc_derived.manifest_hash, "targetHash": bundle_target_hash,
-                    "signedBundle": signed_bundle.signed_bundle, "bundleHash": signed_bundle.bundle_hash,
-                    "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
-                    "targets": [bundle_dek_wrap.to_json()],
-                },
-            },
-        }],
-    });
-    let leaf_batch = json!({
-        "bundles": leaf_bundles, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
-        "results": [{
-            "containerId": leaf.id,
-            "projection": {
-                "containerId": leaf.id, "organizationId": org_id,
-                "parentContainerId": mid_stale.id, "metadataDocumentId": format!("meta-{}", leaf.id),
-                "path": [root_cur.manifest_hash, mid_stale.manifest_hash, leaf_on_stale.manifest_hash],
-                "containerKeks": [root_cur.kek_json, mid_stale.kek_json, leaf_on_stale.kek_json],
-            },
-        }],
-    });
-    (doc_proj_batch, leaf_batch, mid_stale.id)
+            }],
+        })
+    };
+    StaleAncestorRepairSequence {
+        doc_batches: vec![
+            serve_doc(&[&root_v1, &mid_v1, &leaf]),
+            serve_doc(&[&root_v2, &mid_v2, &leaf]),
+            serve_doc(&[&root_v2, &mid_v2, &leaf]),
+            serve_doc(&[&root_v3, &mid_v2, &leaf]),
+        ],
+        leaf_batches: vec![
+            serve_container_batch(org_id, &[&root_v2, &mid_v1, &leaf], &policy_by_org),
+            serve_container_batch(org_id, &[&root_v3, &mid_v2, &leaf], &policy_by_org),
+        ],
+        stale_mid_id: mid_v1.id,
+    }
 }

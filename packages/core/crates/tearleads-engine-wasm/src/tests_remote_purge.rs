@@ -23,11 +23,9 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_cmd, call_ok, deliver_http_json, find_http_effect,
-};
+use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
-use crate::tests_remote_purge_fixtures::build_multi_ctr_doc_projection;
+use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
 
 fn decode_send_http_body(status: &Value) -> Value {
     let Some(b64) = status["effects"].as_array().and_then(|arr| {
@@ -191,10 +189,14 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     assert_eq!(non_empty_del["ok"], false);
     assert_eq!(non_empty_del["code"], "invalid_input");
 
-    let shared_proj =
-        build_multi_ctr_doc_projection(&host, ORG_ID, &[child_f, keep_f], doc_shared, &actor);
-    let only_proj = build_doc_projection_fixture(&host, ORG_ID, child_f, doc_only, &actor);
-    let child_ctr_batch = wrap_container_projection_batch(&only_proj.projection, child_f);
+    let projs = build_trash_purge_projections(
+        &host,
+        ORG_ID,
+        (child_f, keep_f),
+        (doc_shared, doc_only),
+        &actor,
+    );
+    let child_ctr_batch = wrap_container_projection_batch(&projs.only_proj, child_f);
     // Run 1: fails partway with 500 on DELETE parent_f after UNLINK/PURGE/DELETE child_f succeeded.
     let start1 = call_ok(
         &host,
@@ -210,8 +212,8 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &PurgeMock {
             doc_shared,
             doc_only,
-            shared_proj: &shared_proj,
-            only_proj: &only_proj.projection,
+            shared_proj: &projs.shared_proj,
+            only_proj: &projs.only_proj,
             child_ctr_batch: &child_ctr_batch,
             fail_delete_contains: Some(parent_f),
             gone_delete_contains: None,
@@ -228,7 +230,6 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
 
     // Run 2 (retry): server reflects Run 1's committed mutations (shared doc already unlinked,
     // doc_only returns 404 document_purged, child_f returns 404 container_not_found, parent_f 200).
-    let shared_after = build_doc_projection_fixture(&host, ORG_ID, keep_f, doc_shared, &actor);
     let gone_only = json!({
         "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
         "results": [{
@@ -239,7 +240,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     let retry_mock = PurgeMock {
         doc_shared,
         doc_only,
-        shared_proj: &shared_after.projection,
+        shared_proj: &projs.shared_after,
         only_proj: &gone_only,
         child_ctr_batch: &child_ctr_batch,
         fail_delete_contains: None,

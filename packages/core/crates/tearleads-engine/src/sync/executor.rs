@@ -158,6 +158,30 @@ impl DefaultSyncLaneExecutor {
         let _ = self
             .trusted_user_chains
             .insert(synced.chain.user_id.clone(), synced.chain.clone());
+        if let Some(head_hash) = synced.chain.head_state_hash.as_deref() {
+            if let Some(latest_ep) = synced.advance.opened_key_epochs.last()
+                && let Some(pk) = tearleads_core::keying::base64::decode_canonical_base64(
+                    &latest_ep.user_encryption_public_key,
+                )
+                && pk.len() == tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES
+                && super::hex_lower(&tearleads_core::hash::sha256_bytes(&pk))
+                    == latest_ep.user_encryption_key_fingerprint
+            {
+                let key_epoch = super::f64_to_u64(latest_ep.key_epoch)
+                    .ok()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(1);
+                self.register_user_target(UserEncryptionTarget {
+                    user_id: synced.chain.user_id.clone(),
+                    user_device_state_hash: head_hash.to_owned(),
+                    user_key_epoch: key_epoch,
+                    public_key: pk,
+                    key_fingerprint: latest_ep.user_encryption_key_fingerprint.clone(),
+                });
+            } else if let Some(existing) = self.user_targets.get_mut(&synced.chain.user_id) {
+                head_hash.clone_into(&mut existing.user_device_state_hash);
+            }
+        }
         Ok(())
     }
 
@@ -187,6 +211,12 @@ impl DefaultSyncLaneExecutor {
             .trusted_user_chains
             .insert(chain.user_id.clone(), chain);
         Ok(())
+    }
+
+    /// Returns registered user encryption targets keyed by user ID.
+    #[must_use]
+    pub const fn user_targets(&self) -> &StringMap<UserEncryptionTarget> {
+        &self.user_targets
     }
 
     /// Registers a verified [`UserEncryptionTarget`] for container sharing/rotation.
@@ -253,6 +283,12 @@ impl DefaultSyncLaneExecutor {
     #[must_use]
     pub const fn author(&self) -> &ContainerMutationAuthor {
         &self.author
+    }
+
+    /// Updates the author's signed device name (e.g. after this device's chain
+    /// head advances during device pairing, removal, or key-epoch rotation).
+    pub fn set_author_signer_device_id(&mut self, signer_device_id: String) {
+        self.author.signer_device_id = signer_device_id;
     }
 
     /// Caller ML-KEM-1024 unwrap keys.

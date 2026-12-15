@@ -1,6 +1,6 @@
-import type { createTestExecSql } from "@tearleads/test-utils";
+import type { BunExecSql } from "./engineDeviceDb";
 
-type ExecSql = Awaited<ReturnType<typeof createTestExecSql>>["execSql"];
+type ExecSql = BunExecSql;
 
 /** One queued outgoing document update, as an install's outbox holds it. */
 export interface QueuedDocumentUpdate {

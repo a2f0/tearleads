@@ -69,6 +69,14 @@ pub enum LocalDocumentPromoteOutcome {
         /// Existing server document ID, if the row still exists.
         document_id: Option<String>,
     },
+    /// Conflicted document create could not read the remote manifest (403);
+    /// recorded `write_access_denied` on the local row without failing the lane.
+    AccessDenied {
+        /// Local document ID.
+        local_id: String,
+        /// Deterministic server document ID whose projection returned 403.
+        document_id: String,
+    },
 }
 
 enum LocalPromotePreflight {
@@ -467,28 +475,19 @@ fn build_primed_doc_projection_from_create(
         obj.remove("policyEvidence");
     }
     Some(json!({
-        "documentId": plan.document_id,
-        "organizationId": target.org_id,
-        "documentManifest": completed_manifest,
-        "documentManifestHistory": [],
-        "documentContainerManifestHistory": [],
-        "documentManifestContainerPaths": [ctr_path],
-        "authorizingContainerPaths": [auth_entry],
-        "linkedContainerPublicPaths": [],
-        "contentKeyBundle": ckb,
+        "documentId": plan.document_id, "organizationId": target.org_id,
+        "documentManifest": completed_manifest, "documentManifestHistory": [],
+        "documentContainerManifestHistory": [], "documentManifestContainerPaths": [ctr_path],
+        "authorizingContainerPaths": [auth_entry], "linkedContainerPublicPaths": [],
+        "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
         "documentKekTargets": {
-            "documentId": plan.document_id,
-            "documentKeyTargetHash": plan.target_hash,
-            "linkSetManifestHash": plan.manifest_hash,
-            "linkedContainerKeyEpochIds": [target.ctr_ke_id],
+            "documentId": plan.document_id, "documentKeyTargetHash": plan.target_hash,
+            "linkSetManifestHash": plan.manifest_hash, "linkedContainerKeyEpochIds": [target.ctr_ke_id],
             "linkedContainerManifestHashes": [target.ctr_mh],
             "targets": [{
-                "containerId": container_id,
-                "containerManifestHash": target.ctr_mh,
-                "containerKeyEpochId": target.ctr_ke_id,
-                "containerKeyEpoch": target.ctr_ke,
+                "containerId": container_id, "containerManifestHash": target.ctr_mh,
+                "containerKeyEpochId": target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
             }],
         },
-        "policyEvidence": policy_evidence,
     }))
 }

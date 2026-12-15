@@ -179,7 +179,10 @@ test("a fresh install refuses a tampered user device state and converges once re
 
   const repair = await tamperNewestUserDeviceState(alice.userId);
   const fresh = await world.newDevice(bob);
-  expect(await readText(fresh, ref)).toBe("");
+  // The Rust engine signs container and document manifests with the enrolled
+  // device key immediately after registration, so a tampered user device chain
+  // fails closed at projection verification before admitting the document.
+  expect(await readText(fresh, ref)).toBeNull();
   expect(incidentCodes(fresh)).toEqual(
     expect.arrayContaining([expect.stringContaining("invalid_shape")]),
   );

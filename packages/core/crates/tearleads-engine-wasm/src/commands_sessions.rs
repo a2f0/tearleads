@@ -202,7 +202,9 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
-    if commit_mode == DocumentSessionCommitMode::Immediate && persisted {
+    if commit_mode == DocumentSessionCommitMode::Immediate
+        && (persisted || snap.document_id.is_none())
+    {
         let live_slot_ids: Vec<String> =
             snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
         auto_enqueue_document_sync(

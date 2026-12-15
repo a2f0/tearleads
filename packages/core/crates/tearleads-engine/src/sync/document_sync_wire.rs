@@ -40,6 +40,11 @@ pub fn parse_document_sync_response(
         resp.get("pullPage")
             .ok_or_else(|| SyncError::protocol("document sync response missing pullPage"))?,
     )?;
+    if commit_lsn_tracked && pull_page.has_more && commit_lsn.is_none() {
+        return Err(SyncError::protocol(
+            "tracked document sync response with hasMore requires commitLsn",
+        ));
+    }
     let updates = parse_response_updates(resp, expected_document_id)?;
 
     Ok(DocumentSyncResponseWire {

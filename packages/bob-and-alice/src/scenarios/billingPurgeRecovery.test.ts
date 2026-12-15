@@ -106,9 +106,13 @@ test("owner multi-device billing-purge recovery converges stale and fresh device
   freshTree.requestSync();
   await freshAlice.idle();
 
+  const activeFreshDocLocalId =
+    (await freshAlice.sdk.documents.findLocalIdByDocumentId(
+      recoveredDocument.documentId,
+    )) ?? freshDocLocalId;
   const freshDocStore = freshAlice.sdk.documents.open({
     containerId: recoveredFolder.id,
-    localId: freshDocLocalId,
+    localId: activeFreshDocLocalId,
   });
   await freshDocStore.ensureInitialized();
   await freshDocStore.requestRemoteSyncAndWait(new AbortController().signal);
@@ -120,7 +124,7 @@ test("owner multi-device billing-purge recovery converges stale and fresh device
         await freshAlice.sdk.containerContents
           .documentQueries()
           .listPendingWrites()
-      ).some((item) => item.localId === freshDocLocalId),
+      ).some((item) => item.localId === activeFreshDocLocalId),
     "fresh owner device to adopt replacement document and merge its history",
   );
 

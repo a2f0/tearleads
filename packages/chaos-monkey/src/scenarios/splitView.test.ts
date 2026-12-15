@@ -182,7 +182,6 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
     await sharedFolder(world);
   const carol = await world.register("carol");
   await world.addToOrganization(alice, carol);
-  await world.shareWithUser(alice, folder, carol);
   const carolDevice = carol.devices[0];
   if (!carolDevice) throw new Error("Expected Carol's device");
 
@@ -192,6 +191,8 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
   // Capture complete, self-contained pre-revocation projections (stripping
   // `knownCitations` so no manifest, KEK level, or directory bundle is omitted)
   // and the pre-revocation document sync response during Carol's initial sync.
+  // Install the capture hooks before sharing so a realtime hint cannot pull
+  // the initial copy before capture starts.
   let capturing = true;
   let capturedDoc: BatchProjectionResponseWire | null = null;
   let capturedContainer: BatchProjectionResponseWire | null = null;
@@ -242,7 +243,22 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
       return body;
     },
   );
+  carolDevice.transport.rewriteResponses(isBatchPullPath, (body) => {
+    if (!capturing) return body;
+    const items = field(body, "items");
+    if (!Array.isArray(items)) return body;
+    for (const item of items) {
+      if (field(item, "documentId") !== document.documentId) continue;
+      const sync = field(item, "sync");
+      const updates = field(sync, "updates");
+      if (Array.isArray(updates) && updates.length > 0) {
+        capturedSync = sync;
+      }
+    }
+    return body;
+  });
 
+  await world.shareWithUser(alice, folder, carol);
   expect(await readText(carolDevice, ref)).toBe("seed\n");
   capturing = false;
 
@@ -290,6 +306,23 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
     isDocumentSyncPath(document.documentId),
     () => (freshReplay.active ? Response.json(capturedSync) : null),
   );
+  carolFresh.transport.rewriteResponses(isBatchPullPath, (body) => {
+    if (!freshReplay.active || !isObjectRecord(body)) return body;
+    const items = field(body, "items");
+    if (!Array.isArray(items)) return body;
+    let changed = false;
+    const nextItems = items.map((item) => {
+      if (
+        isObjectRecord(item) &&
+        field(item, "documentId") === document.documentId
+      ) {
+        changed = true;
+        return { documentId: document.documentId, sync: capturedSync };
+      }
+      return item;
+    });
+    return changed ? { ...body, items: nextItems } : body;
+  });
 
   expect(await readText(carolFresh, ref)).toBe("seed\n");
   expect(freshReplay.docHits).toBeGreaterThanOrEqual(1);

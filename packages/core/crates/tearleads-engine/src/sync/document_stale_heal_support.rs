@@ -337,7 +337,7 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::crypto("signed contentKeyBundle sealedKeyring missing sealed"))?;
-    let opened = open_document_dek_keyring(
+    let Ok(opened) = open_document_dek_keyring(
         crypto,
         document_id,
         stale_epoch,
@@ -345,29 +345,31 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         iv,
         sealed,
         prior_dek,
-    )?;
-    let br = stale_bundle
+    ) else {
+        // Poisoned or unreadable `sealedKeyring`: fall back to `/dek-log`
+        // WrapBackstop recovery so an honest writer can self-heal the keyring.
+        return Ok(None);
+    };
+    let Some(br) = stale_bundle
         .get("predecessorBridge")
         .filter(|v| !v.is_null())
-        .ok_or_else(|| {
-            SyncError::crypto("contentKeyBundle past epoch 1 missing predecessorBridge")
-        })?;
-    let pc = br
-        .get("predecessorCommitment")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::crypto("predecessorBridge missing predecessorCommitment"))?;
-    let biv = br
-        .get("iv")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::crypto("predecessorBridge missing iv"))?;
-    let bwk = br
-        .get("wrappedKey")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::crypto("predecessorBridge missing wrappedKey"))?;
-    let br_dek = open_document_dek_predecessor_bridge(
+    else {
+        return Ok(None);
+    };
+    let (Some(pc), Some(biv), Some(bwk)) = (
+        br.get("predecessorCommitment")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty()),
+        br.get("iv")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty()),
+        br.get("wrappedKey")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty()),
+    ) else {
+        return Ok(None);
+    };
+    let Ok(br_dek) = open_document_dek_predecessor_bridge(
         crypto,
         &DocumentDekPredecessorBridgeInput {
             document_id,
@@ -379,14 +381,14 @@ pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
             wrapped_key_b64: bwk,
         },
         prior_dek,
-    )?;
+    ) else {
+        return Ok(None);
+    };
     if opened
         .last()
         .is_none_or(|last| *last.key_material != *br_dek)
     {
-        return Err(SyncError::crypto(
-            "document DEK keyring disagrees with predecessorBridge",
-        ));
+        return Ok(None);
     }
     let mut entries: Vec<DocumentDekKeyringEntryInput> = opened
         .into_iter()

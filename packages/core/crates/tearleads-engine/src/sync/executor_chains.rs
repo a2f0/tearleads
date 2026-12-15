@@ -62,6 +62,12 @@ pub(super) fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash:
 }
 
 impl TrustedUserChainHistory {
+    /// Returns the highest verified device-chain head version recorded in this history.
+    #[must_use]
+    pub const fn head_version(&self) -> u64 {
+        self.head_version
+    }
+
     /// Returns this user's pinned root ML-DSA-87 `(fingerprint, public_key)`.
     #[must_use]
     pub fn root_signer(&self) -> (&str, &[u8]) {
