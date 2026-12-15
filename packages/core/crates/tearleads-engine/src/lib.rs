@@ -196,4 +196,6 @@ mod sync_transport_security_tests;
 #[cfg(test)]
 mod sync_transport_tests;
 #[cfg(test)]
+mod sync_version_vector_catchup_tests;
+#[cfg(test)]
 mod test_support;

@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::crdt::{
     ImportBlobMode, create_document_with_peer_id, decode_base64, encode_base64,
     encode_version_vector, export_full_history_snapshot, get_import_blob_metadata, import_snapshot,
-    import_updates, merge_version_vectors,
+    import_updates, merge_version_vectors, satisfies_version_vector,
 };
 
 use super::SyncError;
@@ -134,20 +134,29 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
             return Ok(false);
         }
         if let Some(mut doc_row) = get_document(tx, app_kind, local_id)? {
-            let merged = if doc_row.snapshot_end_version.is_empty() {
-                end_vv.clone()
-            } else {
-                merge_version_vectors(&[&doc_row.snapshot_end_version, &end_vv]).map_err(|err| {
-                    RepoError::CorruptRow {
-                        table: "documents",
-                        column: "snapshot_end_version",
-                        detail: err.to_string(),
-                    }
-                })?
-            };
-            doc_row.snapshot_end_version = merged;
-            now_iso.clone_into(&mut doc_row.updated_at);
-            let _ = upsert_document(tx, &doc_row)?;
+            // Preserve the persisted base64 encoding when it already covers
+            // `end_vv` so compaction does not churn `snapshot_end_version`
+            // across `loro::VersionVector`'s unsorted `FxHashMap` order.
+            let already_covered = !doc_row.snapshot_end_version.is_empty()
+                && (doc_row.snapshot_end_version == end_vv
+                    || satisfies_version_vector(Some(&doc_row.snapshot_end_version), &end_vv)
+                        .unwrap_or(false));
+            if !already_covered {
+                let merged = if doc_row.snapshot_end_version.is_empty() {
+                    end_vv.clone()
+                } else {
+                    merge_version_vectors(&[&doc_row.snapshot_end_version, &end_vv]).map_err(
+                        |err| RepoError::CorruptRow {
+                            table: "documents",
+                            column: "snapshot_end_version",
+                            detail: err.to_string(),
+                        },
+                    )?
+                };
+                doc_row.snapshot_end_version = merged;
+                now_iso.clone_into(&mut doc_row.updated_at);
+                let _ = upsert_document(tx, &doc_row)?;
+            }
         }
         Ok(true)
     })?;

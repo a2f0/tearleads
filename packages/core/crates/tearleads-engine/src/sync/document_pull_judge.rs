@@ -439,6 +439,11 @@ pub(super) fn build_updated_document_row(
     };
     doc_row.snapshot_end_version = if doc_row.snapshot_end_version.is_empty() {
         final_frontier.to_owned()
+    } else if doc_row.snapshot_end_version == final_frontier
+        || satisfies_version_vector(Some(doc_row.snapshot_end_version.as_str()), final_frontier)
+            .unwrap_or(false)
+    {
+        doc_row.snapshot_end_version
     } else {
         merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
             |err| RepoError::CorruptRow {
