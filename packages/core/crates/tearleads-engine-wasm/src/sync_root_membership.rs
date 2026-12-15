@@ -333,7 +333,9 @@ impl WasmSyncRuntime {
             effects,
         );
         self.fail_single_parent_lane(lane, now_ms, err);
-        self.enqueue_owed_document_lanes(host);
+        if Self::outcome_committed_pages(&lane.entry.outcome) {
+            self.enqueue_owed_document_lanes(host);
+        }
     }
 
     fn finalize_completed_root_sweep<H: EngineHostCallbacks>(
@@ -364,7 +366,9 @@ impl WasmSyncRuntime {
                 &empty_parents,
                 effects,
             );
-            self.enqueue_owed_document_lanes(host);
+            if Self::outcome_committed_pages(&rm.accumulated_outcome) {
+                self.enqueue_owed_document_lanes(host);
+            }
             return None;
         };
         merge_parent_lane_crawl_outcome(&mut root_lane.entry.outcome, rm.accumulated_outcome);
@@ -407,7 +411,9 @@ impl WasmSyncRuntime {
                 effects,
             );
             self.fail_single_parent_lane(&root_lane, now_ms, &err);
-            self.enqueue_owed_document_lanes(host);
+            if Self::outcome_committed_pages(&root_lane.entry.outcome) {
+                self.enqueue_owed_document_lanes(host);
+            }
             return None;
         }
         Some(*root_lane)

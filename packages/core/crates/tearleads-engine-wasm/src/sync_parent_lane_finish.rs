@@ -92,6 +92,12 @@ impl WasmSyncRuntime {
         );
     }
 
+    pub(crate) fn outcome_committed_pages(outcome: &ParentLaneCrawlOutcome) -> bool {
+        outcome.pages_fetched > 0
+            || !outcome.hydrated_container_ids.is_empty()
+            || !outcome.roster_profile_admin_promoted_ids.is_empty()
+    }
+
     pub(crate) fn fail_parent_lanes_with_root<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -102,7 +108,9 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let empty_parents = BTreeSet::new();
+        let mut any_committed = false;
         for lane in lanes {
+            any_committed |= Self::outcome_committed_pages(&lane.entry.outcome);
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &lane.entry.outcome,
@@ -112,6 +120,7 @@ impl WasmSyncRuntime {
         }
         self.fail_parent_lanes(lanes, now_ms, err);
         if let Some(rm) = root_membership {
+            any_committed |= Self::outcome_committed_pages(&rm.accumulated_outcome);
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &rm.accumulated_outcome,
@@ -119,6 +128,7 @@ impl WasmSyncRuntime {
                 effects,
             );
             if let RootDeltaLaneState::Drained(root_lane) = &rm.delta_state {
+                any_committed |= Self::outcome_committed_pages(&root_lane.entry.outcome);
                 let _ = self.flush_committed_parent_lane_outcome(
                     host,
                     &root_lane.entry.outcome,
@@ -128,7 +138,9 @@ impl WasmSyncRuntime {
                 self.fail_single_parent_lane(root_lane, now_ms, err);
             }
         }
-        self.enqueue_owed_document_lanes(host);
+        if any_committed {
+            self.enqueue_owed_document_lanes(host);
+        }
     }
 
     pub(crate) fn release_parent_lane_page_for_offline<H: EngineHostCallbacks>(
@@ -138,7 +150,9 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let empty_parents = BTreeSet::new();
+        let mut any_committed = false;
         for lane in page.lanes {
+            any_committed |= Self::outcome_committed_pages(&lane.entry.outcome);
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &lane.entry.outcome,
@@ -158,6 +172,7 @@ impl WasmSyncRuntime {
             }
         }
         if let Some(rm) = page.root_membership {
+            any_committed |= Self::outcome_committed_pages(&rm.accumulated_outcome);
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &rm.accumulated_outcome,
@@ -165,6 +180,7 @@ impl WasmSyncRuntime {
                 effects,
             );
             if let RootDeltaLaneState::Drained(root_lane) = rm.delta_state {
+                any_committed |= Self::outcome_committed_pages(&root_lane.entry.outcome);
                 let _ = self.flush_committed_parent_lane_outcome(
                     host,
                     &root_lane.entry.outcome,
@@ -185,7 +201,9 @@ impl WasmSyncRuntime {
                 }
             }
         }
-        self.enqueue_owed_document_lanes(host);
+        if any_committed {
+            self.enqueue_owed_document_lanes(host);
+        }
     }
 
     pub(crate) fn enqueue_owed_document_lanes<H: EngineHostCallbacks>(&mut self, host: &H) {
