@@ -150,6 +150,16 @@ pub struct BlobAttachmentSummaryWire {
     pub content_key_epoch: u32,
 }
 
+/// One detached attachment binding summary returned by
+/// `GET /documents/{documentId}/attachments/recoverable`.
+#[derive(Debug, Clone)]
+pub struct RecoverableBlobAttachmentSummaryWire {
+    /// Core binding summary (binding event, write header, KEK targets, content key bundle).
+    pub summary: BlobAttachmentSummaryWire,
+    /// ISO-8601 UTC timestamp (`detachedAt`) used for descending cursor pagination.
+    pub detached_at: String,
+}
+
 /// Download source returned by `GET /blobs/{blobId}/download`.
 #[derive(Clone, PartialEq, Eq)]
 pub enum BlobDownloadSourceWire {

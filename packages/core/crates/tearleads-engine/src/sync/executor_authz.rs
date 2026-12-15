@@ -90,6 +90,46 @@ pub(super) fn build_current_document_authorization(
     })
 }
 
+/// Builds verified `DocumentWriteAuthorizationEvidence` anchored to a specific
+/// `document_manifest_hash` (either the current head or a verified historical
+/// manifest carried inside `doc_projection`), with `historical: true`
+/// (`authorizationMembership: "referenced"` parity for attachment binding &
+/// write-header verification, including detached grace-period recovery).
+pub(super) fn build_attachment_document_authorization(
+    doc_projection: &Value,
+    document_manifest_hash: &str,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+    let mut base = build_current_document_authorization(doc_projection, group_policies)?;
+    base.historical = true;
+    if base
+        .document_manifest
+        .get("manifestHash")
+        .and_then(Value::as_str)
+        == Some(document_manifest_hash)
+    {
+        return Ok(base);
+    }
+    let (doc_by_hash, _ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let doc_bundle = doc_by_hash
+        .get(document_manifest_hash)
+        .copied()
+        .ok_or_else(|| {
+            SyncError::Crypto(format!(
+                "attachment binding cites unverified document manifest {document_manifest_hash}"
+            ))
+        })?;
+    let state = doc_bundle
+        .get("state")
+        .ok_or_else(|| SyncError::protocol("historical document manifest missing state"))?;
+    base.document_manifest = json!({
+        "manifestHash": document_manifest_hash,
+        "state": state,
+    });
+    base.floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, &doc_by_hash)?;
+    Ok(base)
+}
+
 /// Builds verified current and historical write authorizations for pulled updates.
 ///
 /// # Errors

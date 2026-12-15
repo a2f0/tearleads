@@ -201,6 +201,9 @@ pub(crate) fn dirty_slices_for_command(
         {
             vec![SliceId::SyncQueues, SliceId::SystemMonitor]
         }
+        "clearDownloadHistory" if result.get("cleared").and_then(Value::as_bool) == Some(true) => {
+            vec![SliceId::SyncQueues]
+        }
         "recordBlobThumbnail" | "deleteBlobThumbnail" => {
             vec![SliceId::Explorer, SliceId::DocumentSession]
         }

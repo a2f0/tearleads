@@ -143,6 +143,19 @@ export type EngineRemoteContainerMutationInput =
       readonly localId: string;
       readonly documentId: string;
       readonly appKind?: string | undefined;
+    }
+  | {
+      readonly claimToken?: string;
+      readonly operation: "recoverDetachedAttachments";
+      readonly localId: string;
+      readonly documentId: string;
+      readonly attachments: ReadonlyArray<{
+        readonly slotId: string;
+        readonly name: string;
+        readonly mimeType?: string | null | undefined;
+        readonly byteLength: number;
+        readonly contentSha256: string;
+      }>;
     };
 
 export type EngineRemoteAuthWorkflowInput = {

@@ -200,15 +200,21 @@ impl WasmSyncDriverState {
     }
 
     /// Returns `true` when `request_id` belongs to an in-flight `AttachmentSync`
-    /// step machine (which may receive raw binary blob downloads up to
-    /// `MAX_SYNC_HTTP_BLOB_BODY_BYTES`).
+    /// or `RecoverDetachedAttachments` step machine (which may receive raw binary
+    /// blob downloads up to `MAX_SYNC_HTTP_BLOB_BODY_BYTES`).
     #[must_use]
     pub(crate) fn is_attachment_sync_request(&self, request_id: u64) -> bool {
-        matches!(
-            &self.http,
-            PendingHttpState::InFlight(PendingHttpOp::AttachmentSync(op))
-                if op.request_id == request_id
-        )
+        match &self.http {
+            PendingHttpState::InFlight(PendingHttpOp::AttachmentSync(op)) => {
+                op.request_id == request_id
+            }
+            PendingHttpState::InFlight(PendingHttpOp::RemoteWorkflow(op)) => matches!(
+                op.as_ref(),
+                crate::remote_tape::RemoteWorkflowOpState::RecoverDetachedAttachments(st)
+                    if st.request_id == request_id
+            ),
+            _ => false,
+        }
     }
 
     /// Marks an in-flight `DocumentSync` or `AttachmentSync` operation as

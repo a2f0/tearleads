@@ -37,6 +37,8 @@ export interface DirtySliceSaveHints {
   readonly abandoned?: boolean | undefined;
   /** For `dismissLocalSyncNotice`: whether a notice row was dismissed. */
   readonly dismissed?: boolean | undefined;
+  /** For `clearDownloadHistory`: whether any completed downloads were cleared. */
+  readonly cleared?: boolean | undefined;
 }
 
 function dirtySlicesForSaveDocument(
@@ -245,6 +247,10 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
       "system-monitor",
       "containers",
     ],
+  },
+  clearDownloadHistory: {
+    flag: "cleared",
+    slices: ["sync-queues"],
   },
   discardBlockedContainerCreate: {
     flag: "discarded",

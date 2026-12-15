@@ -30,6 +30,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "abortBackupSession",
   "listRecoveryFolders",
   "listPendingDownloads",
+  "listDownloadHistory",
   "listBlobInfo",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",

@@ -34,6 +34,7 @@ pub(crate) use self::wire_http::{
 };
 pub(crate) use self::wire_parse::{
     parse_download_descriptor, parse_multipart_stage, parse_part_grant,
+    parse_recoverable_document_attachments_list,
 };
 
 pub use self::detach::{DetachReconcileReport, reconcile_removed_attachment_slots};
@@ -76,6 +77,7 @@ pub use self::wire_types::{
     BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
     BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,
     MultipartFirstPartRequest, MultipartPartUploadGrantWire, MultipartStageStatusWire,
-    MultipartUploadedPartWire, is_attachment_access_state_stale, is_attachment_document_changed,
+    MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
+    is_attachment_access_state_stale, is_attachment_document_changed,
     is_multipart_stage_replaceable, is_refused_carried_bind,
 };

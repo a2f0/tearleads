@@ -77,6 +77,7 @@ use crate::commands_thumbnails::{
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
+use crate::sync_download_history::{cmd_clear_download_history, cmd_list_download_history};
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
 #[must_use]
@@ -167,6 +168,8 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
         "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
         "listPendingDownloads" => cmd_list_pending_downloads(host),
+        "listDownloadHistory" => Ok(cmd_list_download_history(state)),
+        "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
         "inspectDocumentBlame" => cmd_inspect_document_blame(host, params),
         "saveDocument" => cmd_save_document_guarded(host, state, params),
         "readDocument" => cmd_read_document(host, params),

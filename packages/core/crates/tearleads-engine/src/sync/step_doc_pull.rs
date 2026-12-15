@@ -82,6 +82,7 @@ pub(super) struct DrainPullPagesStep {
     pub(super) doc_projection: Value,
     extra_pull_targets: Vec<(String, String, String)>,
     pub(super) verify: Option<Box<VerifyScratchState>>,
+    pub(super) pulled_multiple_pages: bool,
     pub(super) phase: PullPhase,
 }
 
@@ -111,6 +112,7 @@ impl DrainPullPagesStep {
             doc_projection,
             extra_pull_targets,
             verify,
+            pulled_multiple_pages: false,
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
         }
     }
@@ -188,6 +190,7 @@ impl DrainPullPagesStep {
             doc_projection,
             extra_pull_targets: Vec::new(),
             verify: None,
+            pulled_multiple_pages: false,
             phase: PullPhase::PreparePage(Box::new(PullPageContext {
                 base_frontier,
                 sent_cursor,

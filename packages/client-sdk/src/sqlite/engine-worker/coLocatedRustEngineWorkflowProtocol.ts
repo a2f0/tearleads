@@ -10,6 +10,7 @@ import type {
   EngineBackupStreamReadChunkResult,
   EngineBlobInfoInput,
   EngineBlobInfoListResult,
+  EngineCompletedDownloadItem,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
@@ -90,6 +91,8 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly expectedRevision: string;
     }
   | { readonly id: number; readonly method: "listPendingDownloads" }
+  | { readonly id: number; readonly method: "listDownloadHistory" }
+  | { readonly id: number; readonly method: "clearDownloadHistory" }
   | {
       readonly id: number;
       readonly method: "listBlobInfo";
@@ -212,6 +215,14 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "pendingDownloads";
       readonly items: ReadonlyArray<EnginePendingDownloadItem>;
+    }
+  | {
+      readonly kind: "downloadHistory";
+      readonly items: ReadonlyArray<EngineCompletedDownloadItem>;
+    }
+  | {
+      readonly kind: "downloadHistoryCleared";
+      readonly cleared: boolean;
     }
   | {
       readonly kind: "blobInfoList";
