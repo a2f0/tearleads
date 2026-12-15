@@ -13,7 +13,9 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sy
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::containers::crawl_container_parent_lane;
+use tearleads_engine::sync::containers::{
+    crawl_container_parent_lane, crawl_root_parent_lane_with_membership,
+};
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
     unwrap_container_kek_parent_wrap,
@@ -51,7 +53,9 @@ where
         .map(|c| c.id)
         .collect();
     let rev = random_uuid_v4(rng)?;
-    let root_outcome = crawl_container_parent_lane(storage, client, None, &rev, now_iso)?;
+    let no_paused = BTreeSet::new();
+    let root_outcome =
+        crawl_root_parent_lane_with_membership(storage, client, &no_paused, &rev, now_iso)?;
     if let Some(failure) = root_outcome.lane_failure {
         return Err(CliError::Runtime(format!(
             "failed to discover root containers (HTTP {}): {}",

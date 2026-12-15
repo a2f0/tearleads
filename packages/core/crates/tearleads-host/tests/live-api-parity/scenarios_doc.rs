@@ -13,44 +13,53 @@ use tearleads_client::repos::documents::{
 use tearleads_engine::crdt::create_document_with_peer_id;
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
 use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::sync::executor::VerifiedContainerProjection;
 use tearleads_engine::sync::mutations::ContainerShareRecipient;
-use tearleads_engine::sync::mutations::workflows::{create_container, share_container};
+use tearleads_engine::sync::mutations::workflows::{
+    CreatedContainerResult, create_container, share_container,
+};
 
 use super::harness::{APP_KIND, LiveClient, NOW_ISO, ProvisionData};
 
-pub fn create_shared_folder(alice: &mut LiveClient, bob_id: &str, root_cid: &str) -> String {
-    let root_proj = {
-        let mut client = alice
+impl LiveClient {
+    pub fn verify_container_projection(
+        &mut self,
+        container_id: &str,
+    ) -> VerifiedContainerProjection {
+        let mut client = self
             .engine
-            .http_client(&mut alice.http, &alice.clock)
+            .http_client(&mut self.http, &self.clock)
             .unwrap();
-        alice
-            .executor
+        self.executor
             .verify_and_unwrap_container(
-                alice.store.db_mut(),
+                self.store.db_mut(),
                 &mut client,
-                &alice.crypto,
-                alice.engine.held_citations_mut(),
-                root_cid,
+                &self.crypto,
+                self.engine.held_citations_mut(),
+                container_id,
                 false,
                 NOW_ISO,
             )
-            .expect("verify Alice root container")
-    };
-    let created = {
-        let mut client = alice
+            .expect("verify container projection")
+    }
+
+    pub fn create_child_container(
+        &mut self,
+        parent_projection: serde_json::Value,
+    ) -> CreatedContainerResult {
+        let mut client = self
             .engine
-            .http_client(&mut alice.http, &alice.clock)
+            .http_client(&mut self.http, &self.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
-        let mut known = alice.executor.known_container_keks().clone();
+        let ctx = self.executor.mutation_context(NOW_ISO);
+        let mut known = self.executor.known_container_keks().clone();
         let res = create_container(
-            alice.store.db_mut(),
+            self.store.db_mut(),
             &mut client,
-            &alice.crypto,
-            &mut alice.rng,
-            alice.engine.held_citations_mut(),
-            root_proj.projection,
+            &self.crypto,
+            &mut self.rng,
+            self.engine.held_citations_mut(),
+            parent_projection,
             None,
             None,
             None,
@@ -58,44 +67,93 @@ pub fn create_shared_folder(alice: &mut LiveClient, bob_id: &str, root_cid: &str
             &ctx,
             &mut known,
         )
-        .expect("create shared folder");
-        *alice.executor.known_container_keks_mut() = known;
+        .expect("create child container");
+        *self.executor.known_container_keks_mut() = known;
         res
-    };
-    let folder_id = created.ack.container.container_id.clone();
-    let bob_target = alice
-        .executor
-        .mutation_context(NOW_ISO)
-        .user_targets
-        .get(bob_id)
-        .cloned()
-        .expect("Bob target registered");
-    {
-        let mut client = alice
+    }
+
+    pub fn share_container_with_user(
+        &mut self,
+        container_id: &str,
+        projection: serde_json::Value,
+        target_user_id: &str,
+        access_level: &str,
+    ) {
+        let target = self
+            .executor
+            .mutation_context(NOW_ISO)
+            .user_targets
+            .get(target_user_id)
+            .cloned()
+            .expect("target user registered");
+        let mut client = self
             .engine
-            .http_client(&mut alice.http, &alice.clock)
+            .http_client(&mut self.http, &self.clock)
             .unwrap();
-        let ctx = alice.executor.mutation_context(NOW_ISO);
-        let mut known = alice.executor.known_container_keks().clone();
-        let _share_ack = share_container(
-            alice.store.db_mut(),
+        let ctx = self.executor.mutation_context(NOW_ISO);
+        let mut known = self.executor.known_container_keks().clone();
+        let _ = share_container(
+            self.store.db_mut(),
             &mut client,
-            &alice.crypto,
-            &mut alice.rng,
-            alice.engine.held_citations_mut(),
-            &folder_id,
-            created.writer_projection,
+            &self.crypto,
+            &mut self.rng,
+            self.engine.held_citations_mut(),
+            container_id,
+            projection,
             &ContainerShareRecipient::User {
-                target: &bob_target,
-                access_level: "write",
+                target: &target,
+                access_level,
             },
             None,
             &ctx,
             &mut known,
         )
-        .expect("share folder with Bob");
-        *alice.executor.known_container_keks_mut() = known;
+        .expect("share container with user");
+        *self.executor.known_container_keks_mut() = known;
     }
+
+    pub fn create_synced_note(
+        &mut self,
+        container_id: &str,
+        local_prefix: &str,
+        text: &str,
+    ) -> (String, String) {
+        let doc = create_document_with_peer_id(self.executor.peer_id()).unwrap();
+        initialize_document_kind(&doc, "note").unwrap();
+        set_document_text(&doc, text).unwrap();
+        let local_id = format!("{local_prefix}-{}", random_uuid_v4(&mut self.rng).unwrap());
+        let created = {
+            let mut client = self
+                .engine
+                .http_client(&mut self.http, &self.clock)
+                .unwrap();
+            self.executor
+                .create_document(
+                    self.store.db_mut(),
+                    &mut client,
+                    &mut self.rng,
+                    self.engine.held_citations_mut(),
+                    APP_KIND,
+                    &local_id,
+                    container_id,
+                    Some(&doc),
+                    NOW_ISO,
+                )
+                .expect("create_document")
+        };
+        let doc_id = created.ack.id;
+        self.engine
+            .request_document_sync(local_id.clone(), doc_id.clone());
+        self.drain_sync();
+        (local_id, doc_id)
+    }
+}
+
+pub fn create_shared_folder(alice: &mut LiveClient, bob_id: &str, root_cid: &str) -> String {
+    let root_proj = alice.verify_container_projection(root_cid);
+    let created = alice.create_child_container(root_proj.projection);
+    let folder_id = created.ack.container.container_id.clone();
+    alice.share_container_with_user(&folder_id, created.writer_projection, bob_id, "write");
     folder_id
 }
 
@@ -139,39 +197,11 @@ pub fn run_multi_device_crdt_and_conflict_scenario(provision: &ProvisionData) {
     assert!(bob_share_fx.crawl_root_lane);
     bob.drain_sync();
 
-    let initial_doc = create_document_with_peer_id(alice1.executor.peer_id()).unwrap();
-    initialize_document_kind(&initial_doc, "note").unwrap();
-    set_document_text(
-        &initial_doc,
+    let (local_id_a1, doc_id) = alice1.create_synced_note(
+        &folder_id,
+        "local-a1",
         "Parity Seed Title\nInitial body from Alice Device 1",
-    )
-    .unwrap();
-    let local_id_a1 = format!("local-a1-{}", random_uuid_v4(&mut alice1.rng).unwrap());
-    let created = {
-        let mut client = alice1
-            .engine
-            .http_client(&mut alice1.http, &alice1.clock)
-            .unwrap();
-        alice1
-            .executor
-            .create_document(
-                alice1.store.db_mut(),
-                &mut client,
-                &mut alice1.rng,
-                alice1.engine.held_citations_mut(),
-                APP_KIND,
-                &local_id_a1,
-                &folder_id,
-                Some(&initial_doc),
-                NOW_ISO,
-            )
-            .expect("Alice Device 1 create_document")
-    };
-    let doc_id = created.ack.id.clone();
-    alice1
-        .engine
-        .request_document_sync(local_id_a1.clone(), doc_id.clone());
-    alice1.drain_sync();
+    );
     assert!(alice1.executor.stats().document_syncs_run >= 1);
 
     alice2
@@ -283,50 +313,10 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
         &provision.bob.user_id,
         &provision.alice.root_container_id,
     );
-    let folder_proj_bob = {
-        let mut client = bob.engine.http_client(&mut bob.http, &bob.clock).unwrap();
-        bob.executor
-            .verify_and_unwrap_container(
-                bob.store.db_mut(),
-                &mut client,
-                &bob.crypto,
-                bob.engine.held_citations_mut(),
-                &folder_id,
-                false,
-                NOW_ISO,
-            )
-            .expect("Bob verifies shared folder before purge")
-    };
+    let folder_proj_bob = bob.verify_container_projection(&folder_id);
 
-    let doc = create_document_with_peer_id(alice.executor.peer_id()).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, "Ephemeral Note To Purge").unwrap();
-    let local_id_alice = format!("local-purge-{}", random_uuid_v4(&mut alice.rng).unwrap());
-    let created = {
-        let mut client = alice
-            .engine
-            .http_client(&mut alice.http, &alice.clock)
-            .unwrap();
-        alice
-            .executor
-            .create_document(
-                alice.store.db_mut(),
-                &mut client,
-                &mut alice.rng,
-                alice.engine.held_citations_mut(),
-                APP_KIND,
-                &local_id_alice,
-                &folder_id,
-                Some(&doc),
-                NOW_ISO,
-            )
-            .expect("create doc to purge")
-    };
-    let doc_id = created.ack.id.clone();
-    alice
-        .engine
-        .request_document_sync(local_id_alice, doc_id.clone());
-    alice.drain_sync();
+    let (_local_id_alice, doc_id) =
+        alice.create_synced_note(&folder_id, "local-purge", "Ephemeral Note To Purge");
 
     bob.engine.request_container_crawl(None);
     bob.engine.request_document_lane_crawl(folder_id);

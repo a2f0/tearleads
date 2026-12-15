@@ -1,25 +1,33 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::container_access::{
+    normalize_effective_access_level, propagate_container_effective_access_change,
+};
 use tearleads_client::repos::containers::{
-    TombstoneReason, clear_container_tombstone_if_generation, get_container,
-    get_container_tombstone, quarantine_containers_discovery, upsert_container,
+    get_container, quarantine_containers_discovery, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
-    delete_container_sync_watermark, get_container_sync_watermark,
     request_document_lane_revalidations, save_container_sync_watermark,
     touch_container_sync_watermark_checked_at,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
+use super::containers_fence::{
+    ParentLaneGate, apply_container_fence_transition, load_parent_lane_state,
+};
 use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_record};
-use super::containers_wire::{ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire};
+use super::containers_wire::{
+    ContainerParentIdItemWire, ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire,
+};
 
 fn validate_parent_lane_entries(
     expected_parent_id: Option<&str>,
@@ -99,28 +107,143 @@ fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
         && list_queued_history_updates(tx, meta_kind, &item.id)?.is_empty())
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct ParentLanePageApplyOptions<'a> {
+    pub(super) lane_key: &'a ContainerSyncLane,
+    pub(super) expected_parent_id: Option<&'a str>,
+    pub(super) next_watermark: Option<&'a SyncWatermarkWire>,
+    pub(super) revalidation_revision: &'a str,
+    pub(super) now_iso: &'a str,
+    pub(super) skip_watermark_write: bool,
+    pub(super) paused_org_ids: &'a BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct ParentLanePageBuffer {
+    hydrated: Vec<String>,
+    child_crawls: Vec<String>,
+    metadata_syncs: Vec<(String, String)>,
+    fenced: Vec<String>,
+    tombstoned: Vec<String>,
+    observed_roots: Vec<ContainerParentIdItemWire>,
+    access_changed: bool,
+    updated_docs: usize,
+    roster_promoted: Vec<String>,
+}
+
+fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    opts: &ParentLanePageApplyOptions<'_>,
+    items: &[ContainerSummaryWire],
+    cleared_parent: Option<(&str, i64)>,
+    buf: &mut ParentLanePageBuffer,
+) -> Result<Vec<DocumentLaneRevalidation>, RepoError> {
+    let is_root_lane = opts.expected_parent_id.is_none();
+    let mut owed = Vec::new();
+    let mut changed_existing: Vec<(String, String)> = Vec::new();
+
+    for item in items {
+        if !apply_container_fence_transition(tx, item, cleared_parent, opts.now_iso)? {
+            buf.fenced.push(item.id.clone());
+            continue;
+        }
+        if is_root_lane {
+            buf.observed_roots.push(ContainerParentIdItemWire {
+                id: item.id.clone(),
+                organization_id: item.organization_id.clone(),
+                parent_id: item.parent_id.clone(),
+                effective_access_level: item.effective_access_level.clone(),
+                system_slot: item.system_slot.clone(),
+            });
+        }
+        let existing = get_container(tx, &item.id)?;
+        let was_held_and_synced = existing.as_ref().is_some_and(|e| {
+            e.server_created_at.is_some()
+                && e.metadata_document_id.is_some()
+                && e.parent_id == item.parent_id
+                && e.system_slot == item.system_slot
+        });
+        let access_or_parent_changed = existing.as_ref().is_some_and(|e| {
+            normalize_effective_access_level(&e.effective_access_level)
+                != normalize_effective_access_level(&item.effective_access_level)
+                || e.parent_id != item.parent_id
+        });
+        let root_member_gained =
+            is_root_lane && existing.as_ref().is_some_and(|e| !e.root_lane_member);
+        if access_or_parent_changed && let Some(prev) = existing.as_ref() {
+            changed_existing.push((item.id.clone(), prev.effective_access_level.clone()));
+            buf.access_changed = true;
+        }
+        if root_member_gained {
+            buf.access_changed = true;
+        }
+        if !opts.skip_watermark_write
+            || !was_held_and_synced
+            || access_or_parent_changed
+            || root_member_gained
+        {
+            upsert_container(
+                tx,
+                &build_hydrated_container_record(
+                    item,
+                    existing.as_ref(),
+                    is_root_lane,
+                    opts.now_iso,
+                ),
+            )?;
+        }
+        if opts.skip_watermark_write && was_held_and_synced {
+            continue;
+        }
+        owed.push(DocumentLaneRevalidation {
+            container_id: item.id.clone(),
+            revision: opts.revalidation_revision.to_owned(),
+            requested_at: opts.now_iso.to_owned(),
+        });
+        buf.hydrated.push(item.id.clone());
+        if item.has_child_containers {
+            buf.child_crawls.push(item.id.clone());
+        }
+        if !item.metadata_document_id.is_empty() && !is_container_metadata_caught_up(tx, item)? {
+            buf.metadata_syncs
+                .push((item.id.clone(), item.metadata_document_id.clone()));
+        }
+    }
+
+    if !changed_existing.is_empty() {
+        let changed_refs: Vec<(&str, &str)> = changed_existing
+            .iter()
+            .map(|(cid, prev)| (cid.as_str(), prev.as_str()))
+            .collect();
+        let prop = propagate_container_effective_access_change(
+            tx,
+            &changed_refs,
+            opts.paused_org_ids,
+            opts.revalidation_revision,
+            opts.now_iso,
+        )?;
+        if prop.any_changed() {
+            buf.access_changed = true;
+        }
+        buf.updated_docs = buf.updated_docs.saturating_add(prop.updated_document_count);
+        buf.roster_promoted
+            .extend(prop.roster_profile_admin_promoted_ids);
+    }
+    Ok(owed)
+}
+
 pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
-    lane_key: &ContainerSyncLane,
-    expected_parent_id: Option<&str>,
+    opts: &ParentLanePageApplyOptions<'_>,
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],
-    next_watermark: Option<&SyncWatermarkWire>,
-    revalidation_revision: &str,
-    now_iso: &str,
     outcome: &mut ParentLaneCrawlOutcome,
+    observed_root_items: &mut Vec<ContainerParentIdItemWire>,
 ) -> Result<bool, SyncError> {
-    let is_root_lane = expected_parent_id.is_none();
-    validate_parent_lane_entries(expected_parent_id, items, tombstones)?;
-    let mut page_hydrated = Vec::new();
-    let mut page_child_crawls = Vec::new();
-    let mut page_metadata_syncs = Vec::new();
-    let mut page_fenced = Vec::new();
-    let mut page_tombstoned = Vec::new();
+    validate_parent_lane_entries(opts.expected_parent_id, items, tombstones)?;
+    let mut buf = ParentLanePageBuffer::default();
 
     let applied = run_in_savepoint(storage, "apply_parent_lane", |tx| {
-        let cleared_parent = match load_parent_lane_state(tx, expected_parent_id)? {
+        let cleared_parent = match load_parent_lane_state(tx, opts.expected_parent_id)? {
             ParentLaneGate::Fenced => return Ok(false),
             ParentLaneGate::Open(cleared) => cleared,
         };
@@ -129,69 +252,57 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 .iter()
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
-            let quarantined = quarantine_containers_discovery(tx, &removals)?;
-            page_tombstoned.extend(quarantined);
+            buf.tombstoned
+                .extend(quarantine_containers_discovery(tx, &removals)?);
         }
-
-        let mut owed = Vec::new();
-        for item in items {
-            if !apply_container_fence_transition(
-                tx,
-                item,
-                cleared_parent.as_ref().map(|(p, g)| (p.as_str(), *g)),
-                now_iso,
-            )? {
-                page_fenced.push(item.id.clone());
-                continue;
-            }
-            let existing = get_container(tx, &item.id)?;
-            upsert_container(
-                tx,
-                &build_hydrated_container_record(item, existing.as_ref(), is_root_lane, now_iso),
-            )?;
-            owed.push(DocumentLaneRevalidation {
-                container_id: item.id.clone(),
-                revision: revalidation_revision.to_owned(),
-                requested_at: now_iso.to_owned(),
-            });
-            page_hydrated.push(item.id.clone());
-            if item.has_child_containers {
-                page_child_crawls.push(item.id.clone());
-            }
-            if !item.metadata_document_id.is_empty() && !is_container_metadata_caught_up(tx, item)?
-            {
-                page_metadata_syncs.push((item.id.clone(), item.metadata_document_id.clone()));
-            }
-        }
+        let owed = apply_parent_lane_items_in_tx(
+            tx,
+            opts,
+            items,
+            cleared_parent.as_ref().map(|(p, g)| (p.as_str(), *g)),
+            &mut buf,
+        )?;
         // Record owed document-lane revalidations BEFORE advancing parent watermark
         // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
         request_document_lane_revalidations(tx, &owed)?;
 
-        if let Some(wm) = next_watermark {
-            let _ = save_container_sync_watermark(
-                tx,
-                lane_key,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: wm.updated_at.clone(),
-                    watermark_id: wm.id.clone(),
-                    updated_at: now_iso.to_owned(),
-                },
-                Some(now_iso),
-            )?;
-        } else {
-            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
+        if !opts.skip_watermark_write {
+            if let Some(wm) = opts.next_watermark {
+                let _ = save_container_sync_watermark(
+                    tx,
+                    opts.lane_key,
+                    &ContainerSyncWatermark {
+                        watermark_updated_at: wm.updated_at.clone(),
+                        watermark_id: wm.id.clone(),
+                        updated_at: opts.now_iso.to_owned(),
+                    },
+                    Some(opts.now_iso),
+                )?;
+            } else {
+                let _ = touch_container_sync_watermark_checked_at(tx, opts.lane_key, opts.now_iso)?;
+            }
         }
         Ok(true)
     })?;
 
     if applied {
-        outcome.hydrated_container_ids.extend(page_hydrated);
-        outcome.child_crawl_container_ids.extend(page_child_crawls);
+        outcome.hydrated_container_ids.extend(buf.hydrated);
+        outcome.child_crawl_container_ids.extend(buf.child_crawls);
         outcome
             .metadata_sync_container_ids
-            .extend(page_metadata_syncs);
-        outcome.fenced_container_ids.extend(page_fenced);
-        outcome.tombstoned_container_ids.extend(page_tombstoned);
+            .extend(buf.metadata_syncs);
+        outcome.fenced_container_ids.extend(buf.fenced);
+        outcome.tombstoned_container_ids.extend(buf.tombstoned);
+        outcome.access_changed |= buf.access_changed;
+        outcome.updated_document_count = outcome
+            .updated_document_count
+            .saturating_add(buf.updated_docs);
+        for cid in buf.roster_promoted {
+            if !outcome.roster_profile_admin_promoted_ids.contains(&cid) {
+                outcome.roster_profile_admin_promoted_ids.push(cid);
+            }
+        }
+        observed_root_items.extend(buf.observed_roots);
     }
     Ok(applied)
 }
@@ -222,214 +333,4 @@ fn validate_root_lane_parents(
         }
     }
     Ok(())
-}
-
-enum ParentLaneGate {
-    Fenced,
-    Open(Option<(String, i64)>),
-}
-
-fn load_parent_lane_state<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    expected_parent_id: Option<&str>,
-) -> Result<ParentLaneGate, RepoError> {
-    let Some(pid) = expected_parent_id else {
-        return Ok(ParentLaneGate::Open(None));
-    };
-    let parent_tomb = get_container_tombstone(tx, pid)?;
-    if parent_tomb.as_ref().is_some_and(|t| !t.cleared) {
-        return Ok(ParentLaneGate::Fenced);
-    }
-    let cleared = match parent_tomb {
-        Some(t) if t.cleared && get_container(tx, pid)?.is_some() => {
-            Some((pid.to_owned(), t.generation))
-        }
-        _ => None,
-    };
-    Ok(ParentLaneGate::Open(cleared))
-}
-
-/// Closed local hydration-fence state assembled from `container_hydration_tombstones`,
-/// `container_restoration`, and `container_quarantine_parent`.
-enum ContainerFenceState {
-    Live {
-        last_receipt: Option<String>,
-        has_marker: bool,
-    },
-    FencedDeleted,
-    FencedRevoked {
-        generation: i64,
-        last_receipt: Option<String>,
-        inherited_from: Option<(String, String)>,
-    },
-}
-
-/// Pure transition outcome for one listed container item against its fence state.
-enum ContainerFenceDecision {
-    StayFenced,
-    AllowLive {
-        record_receipt: Option<String>,
-        clear_marker: bool,
-    },
-    ClearViaOwnReceipt {
-        generation: i64,
-        receipt: String,
-    },
-    ClearViaParentRestoration {
-        generation: i64,
-    },
-}
-
-fn parse_generation_pair(raw: &str) -> Option<(i64, i64)> {
-    let (child_str, parent_str) = raw.split_once(':')?;
-    Some((child_str.parse().ok()?, parent_str.parse().ok()?))
-}
-
-/// Pure transition function governing container fence clearing and receipt
-/// persistence (`ContainerTombstoneRecovery.tla`, matching `restorationReceipt.ts`).
-///
-/// When `FencedRevoked` observes a persistent already-consumed `restorationId`
-/// (the API keeps returning an older `access_revoked` restoration ID while its
-/// loss row exists), it falls through to the generation-bound `inherited_from`
-/// parent quarantine check (`marker_child_gen == generation` and
-/// `parent_gen >= marker_parent_gen`) instead of staying permanently fenced.
-fn evaluate_container_fence(
-    state: &ContainerFenceState,
-    item_restoration_id: Option<&str>,
-    cleared_parent: Option<(&str, i64)>,
-) -> ContainerFenceDecision {
-    match state {
-        ContainerFenceState::FencedDeleted => ContainerFenceDecision::StayFenced,
-        ContainerFenceState::FencedRevoked {
-            generation,
-            last_receipt,
-            inherited_from,
-        } => {
-            if let Some(rid) = item_restoration_id
-                && last_receipt.as_deref() != Some(rid)
-            {
-                return ContainerFenceDecision::ClearViaOwnReceipt {
-                    generation: *generation,
-                    receipt: rid.to_owned(),
-                };
-            }
-            if let (Some((marker_pid, marker_pair)), Some((pid, parent_gen))) =
-                (inherited_from.as_ref(), cleared_parent)
-                && marker_pid == pid
-                && let Some((marker_child_gen, marker_parent_gen)) =
-                    parse_generation_pair(marker_pair)
-                && marker_child_gen == *generation
-                && parent_gen >= marker_parent_gen
-            {
-                return ContainerFenceDecision::ClearViaParentRestoration {
-                    generation: *generation,
-                };
-            }
-            ContainerFenceDecision::StayFenced
-        }
-        ContainerFenceState::Live {
-            last_receipt,
-            has_marker,
-        } => {
-            let record_receipt = item_restoration_id
-                .filter(|&rid| last_receipt.as_deref() != Some(rid))
-                .map(str::to_owned);
-            ContainerFenceDecision::AllowLive {
-                record_receipt,
-                clear_marker: *has_marker,
-            }
-        }
-    }
-}
-
-fn load_container_fence_state<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    container_id: &str,
-) -> Result<ContainerFenceState, RepoError> {
-    let last_receipt =
-        get_container_sync_watermark(tx, &ContainerSyncLane::Restoration(container_id.to_owned()))?
-            .map(|wm| wm.watermark_id);
-    let marker = get_container_sync_watermark(
-        tx,
-        &ContainerSyncLane::QuarantineParent(container_id.to_owned()),
-    )?;
-    if let Some(tomb) = get_container_tombstone(tx, container_id)?
-        && !tomb.cleared
-    {
-        return Ok(match tomb.reason {
-            TombstoneReason::Deleted => ContainerFenceState::FencedDeleted,
-            TombstoneReason::AccessRevoked => ContainerFenceState::FencedRevoked {
-                generation: tomb.generation,
-                last_receipt,
-                inherited_from: marker.map(|m| (m.watermark_id, m.watermark_updated_at)),
-            },
-        });
-    }
-    Ok(ContainerFenceState::Live {
-        last_receipt,
-        has_marker: marker.is_some(),
-    })
-}
-
-fn apply_container_fence_transition<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    item: &ContainerSummaryWire,
-    cleared_parent: Option<(&str, i64)>,
-    now_iso: &str,
-) -> Result<bool, RepoError> {
-    let state = load_container_fence_state(tx, &item.id)?;
-    let rest_lane = ContainerSyncLane::Restoration(item.id.clone());
-    let marker_lane = ContainerSyncLane::QuarantineParent(item.id.clone());
-
-    match evaluate_container_fence(&state, item.restoration_id.as_deref(), cleared_parent) {
-        ContainerFenceDecision::StayFenced => Ok(false),
-        ContainerFenceDecision::AllowLive {
-            record_receipt,
-            clear_marker,
-        } => {
-            if clear_marker {
-                let _ = delete_container_sync_watermark(tx, &marker_lane)?;
-            }
-            if let Some(rid) = record_receipt {
-                let _ = save_container_sync_watermark(
-                    tx,
-                    &rest_lane,
-                    &ContainerSyncWatermark {
-                        watermark_updated_at: item.updated_at.clone(),
-                        watermark_id: rid,
-                        updated_at: now_iso.to_owned(),
-                    },
-                    Some(now_iso),
-                )?;
-            }
-            Ok(true)
-        }
-        ContainerFenceDecision::ClearViaOwnReceipt {
-            generation,
-            receipt,
-        } => {
-            if !clear_container_tombstone_if_generation(tx, &item.id, generation)? {
-                return Ok(false);
-            }
-            let _ = save_container_sync_watermark(
-                tx,
-                &rest_lane,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: item.updated_at.clone(),
-                    watermark_id: receipt,
-                    updated_at: now_iso.to_owned(),
-                },
-                Some(now_iso),
-            )?;
-            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
-            Ok(true)
-        }
-        ContainerFenceDecision::ClearViaParentRestoration { generation } => {
-            if !clear_container_tombstone_if_generation(tx, &item.id, generation)? {
-                return Ok(false);
-            }
-            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
-            Ok(true)
-        }
-    }
 }

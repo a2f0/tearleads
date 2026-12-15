@@ -139,6 +139,10 @@ fn run_parent_lane<S: StoragePort>(db: &mut S, payload: &Value) -> Vec<(String, 
         lane_id: "parent:root".to_owned(),
         watermark: None,
         revalidation_revision: "rev-1".to_owned(),
+        ids_only: false,
+        skip_watermark_write: false,
+        paused_org_ids: std::collections::BTreeSet::new(),
+        last_page_root_items: Vec::new(),
         outcome: ParentLaneCrawlOutcome::default(),
     }];
     let _ = step_container_parent_lanes_batch(db, &mut client, NOW_ISO, &mut entries).unwrap();

@@ -192,6 +192,12 @@ impl SyncEngine {
         self.pause_gate.has_any_paused()
     }
 
+    /// Returns the set of currently paused organization IDs.
+    #[must_use]
+    pub fn paused_organization_ids(&self) -> BTreeSet<String> {
+        self.pause_gate.paused_organization_ids()
+    }
+
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(

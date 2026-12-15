@@ -16,7 +16,10 @@ use super::SyncError;
 use super::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
-use super::containers::{crawl_container_document_lane, crawl_container_parent_lane};
+use super::containers::{
+    crawl_container_document_lane, crawl_container_parent_lane,
+    crawl_root_parent_lane_with_membership,
+};
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
@@ -321,17 +324,23 @@ impl SyncEngine {
             return Ok(false);
         }
         let rev = Self::next_revalidation_revision(deps.rng)?;
+        let paused_org_ids = self.paused_organization_ids();
         let root_crawl_id = parent_id
             .is_none()
             .then(|| self.realtime_mut().record_reconnect_crawl_started());
         let mut client = self.http_client(deps.http, deps.clock)?;
-        let outcome = match crawl_container_parent_lane(
-            deps.storage,
-            &mut client,
-            parent_id,
-            &rev,
-            now_iso,
-        ) {
+        let crawl_res = if parent_id.is_none() {
+            crawl_root_parent_lane_with_membership(
+                deps.storage,
+                &mut client,
+                &paused_org_ids,
+                &rev,
+                now_iso,
+            )
+        } else {
+            crawl_container_parent_lane(deps.storage, &mut client, parent_id, &rev, now_iso)
+        };
+        let outcome = match crawl_res {
             Ok(out) => out,
             Err(err) => {
                 if let Some(crawl_id) = root_crawl_id {
@@ -346,10 +355,18 @@ impl SyncEngine {
             }
         };
         let finished_at_ms = client.now_ms();
+        if outcome.access_changed {
+            let citations = self.held_citations_mut();
+            citations.bundles.clear();
+            citations.kek_levels.clear();
+        }
         if !outcome.hydrated_container_ids.is_empty() {
             self.replay_parked_lanes();
         }
         for cid in &outcome.hydrated_container_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        for cid in &outcome.roster_profile_admin_promoted_ids {
             self.request_document_lane_crawl(cid.clone());
         }
         if let Some(crawl_id) = root_crawl_id {

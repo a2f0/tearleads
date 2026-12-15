@@ -19,6 +19,7 @@ use crate::hash::sha256_bytes;
 const STRUCTURAL: &str = "container access structural state";
 const METADATA: &str = "container access metadata state";
 const ORGANIZATION_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
+const ORGANIZATION_ROSTER_PROFILE_SLOT_NAMESPACE: &str = "tearleads.organization-roster-profiles";
 
 const fn base64url_char(sextet: u8) -> char {
     match sextet & 0x3f {
@@ -48,6 +49,20 @@ fn format_container_system_slot(digest: &[u8; 32]) -> String {
     slot
 }
 
+fn derive_organization_system_slot_for_namespace(
+    namespace: &str,
+    organization_id: &str,
+) -> KeyingResult<String> {
+    let label = canonical_text(Draft::object([
+        ("namespace", namespace.into()),
+        ("organizationId", organization_id.into()),
+        ("version", 1_u32.into()),
+    ]))?;
+    Ok(format_container_system_slot(&sha256_bytes(
+        label.as_bytes(),
+    )))
+}
+
 /// `deriveOrganizationMetadataContainerSystemSlot`: the deterministic system
 /// slot reserved for an organization's metadata root container.
 ///
@@ -57,14 +72,25 @@ fn format_container_system_slot(digest: &[u8; 32]) -> String {
 pub fn derive_organization_metadata_container_system_slot(
     organization_id: &str,
 ) -> KeyingResult<String> {
-    let label = canonical_text(Draft::object([
-        ("namespace", ORGANIZATION_METADATA_SLOT_NAMESPACE.into()),
-        ("organizationId", organization_id.into()),
-        ("version", 1_u32.into()),
-    ]))?;
-    Ok(format_container_system_slot(&sha256_bytes(
-        label.as_bytes(),
-    )))
+    derive_organization_system_slot_for_namespace(
+        ORGANIZATION_METADATA_SLOT_NAMESPACE,
+        organization_id,
+    )
+}
+
+/// `organizationRosterProfileContainerSystemSlot`: the deterministic system
+/// slot reserved for an organization's Roster Profiles container.
+///
+/// # Errors
+///
+/// The serializer's refusal if the canonical JSON payload cannot be encoded.
+pub fn derive_organization_roster_profile_container_system_slot(
+    organization_id: &str,
+) -> KeyingResult<String> {
+    derive_organization_system_slot_for_namespace(
+        ORGANIZATION_ROSTER_PROFILE_SLOT_NAMESPACE,
+        organization_id,
+    )
 }
 
 /// Whether `text` is a container system slot: `sys_v1_` and 43 characters of

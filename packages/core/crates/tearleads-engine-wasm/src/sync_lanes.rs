@@ -9,8 +9,7 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
-    ParentLaneBatchEntry, ParentLaneCrawlOutcome, SyncWatermarkWire,
-    step_container_parent_lanes_batch,
+    ParentLaneBatchEntry, SyncWatermarkWire, step_container_parent_lanes_batch,
 };
 use tearleads_engine::sync::coordinator::{
     AdmittedLane, SyncEngine, SyncLaneKind, classify_sync_error,
@@ -285,13 +284,13 @@ impl WasmSyncRuntime {
                 admitted_token: lane_admitted.token,
                 root_crawl_id,
                 started_refresh_epoch: refresh_epoch,
-                entry: ParentLaneBatchEntry {
-                    parent_id: pid,
+                entry: ParentLaneBatchEntry::new(
+                    pid,
                     lane_id,
                     watermark,
-                    revalidation_revision: revalidation_revision.clone(),
-                    outcome: ParentLaneCrawlOutcome::default(),
-                },
+                    revalidation_revision.clone(),
+                    self.engine.paused_organization_ids(),
+                ),
             });
         }
         Ok(active_lanes)

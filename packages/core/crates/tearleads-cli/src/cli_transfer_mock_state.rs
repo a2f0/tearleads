@@ -69,6 +69,29 @@ impl TransferState {
             .map(|lane| {
                 let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
                 let parent_id = lane.get("parentId").and_then(Value::as_str);
+                let ids_only = lane
+                    .get("idsOnly")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if ids_only {
+                    let items: Vec<Value> = self
+                        .containers
+                        .values()
+                        .filter(|c| c.parent_id.as_deref() == parent_id)
+                        .map(|c| {
+                            json!({
+                                "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
+                                "systemSlot": c.system_slot, "effectiveAccessLevel": "admin",
+                            })
+                        })
+                        .collect();
+                    return json!({
+                        "laneId": lane_id,
+                        "idsPage": {
+                            "items": items, "hasMore": false, "nextWatermark": Value::Null,
+                        }
+                    });
+                }
                 let items: Vec<Value> = self
                     .containers
                     .values()

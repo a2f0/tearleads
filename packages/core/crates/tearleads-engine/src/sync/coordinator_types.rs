@@ -282,6 +282,14 @@ impl OrganizationPauseGate {
             .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
     }
 
+    pub(super) fn paused_organization_ids(&self) -> BTreeSet<String> {
+        self.pauses
+            .iter()
+            .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
+            .map(|(org_id, _)| org_id.clone())
+            .collect()
+    }
+
     pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {
         self.parked_lanes.insert(key, kind);
     }

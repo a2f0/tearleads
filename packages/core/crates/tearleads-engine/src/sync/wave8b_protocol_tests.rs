@@ -49,7 +49,7 @@ use super::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, ParentLaneBatchEntry, ParentLaneCrawlOutcome,
     step_container_document_lanes_batch, step_container_parent_lanes_batch,
 };
-use super::containers_apply::apply_parent_lane_page;
+use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 use super::containers_wire::ContainerSummaryWire;
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_push::{
@@ -260,6 +260,10 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         lane_id: "parent:root".to_owned(),
         watermark: None,
         revalidation_revision: "rev-1".to_owned(),
+        ids_only: false,
+        skip_watermark_write: false,
+        paused_org_ids: BTreeSet::new(),
+        last_page_root_items: Vec::new(),
         outcome: ParentLaneCrawlOutcome::default(),
     }];
     let _ = step_container_parent_lanes_batch(
@@ -318,17 +322,24 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         updated_at: SEC_ENV.now_iso.to_owned(),
         restoration_id: None,
     };
+    let empty_paused = BTreeSet::new();
+    let root_lane = ContainerSyncLane::Parent(None);
     let mut out1 = ParentLaneCrawlOutcome::default();
     let _ = apply_parent_lane_page(
         &mut db,
-        &ContainerSyncLane::Parent(None),
-        None,
+        &ParentLanePageApplyOptions {
+            lane_key: &root_lane,
+            expected_parent_id: None,
+            next_watermark: None,
+            revalidation_revision: "rev-1",
+            now_iso: SEC_ENV.now_iso,
+            skip_watermark_write: false,
+            paused_org_ids: &empty_paused,
+        },
         &[make_item(2)],
         &[],
-        None,
-        "rev-1",
-        SEC_ENV.now_iso,
         &mut out1,
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(
@@ -339,14 +350,19 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
     let mut out2 = ParentLaneCrawlOutcome::default();
     let _ = apply_parent_lane_page(
         &mut db,
-        &ContainerSyncLane::Parent(None),
-        None,
+        &ParentLanePageApplyOptions {
+            lane_key: &root_lane,
+            expected_parent_id: None,
+            next_watermark: None,
+            revalidation_revision: "rev-2",
+            now_iso: SEC_ENV.now_iso,
+            skip_watermark_write: false,
+            paused_org_ids: &empty_paused,
+        },
         &[make_item(3)],
         &[],
-        None,
-        "rev-2",
-        SEC_ENV.now_iso,
         &mut out2,
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(

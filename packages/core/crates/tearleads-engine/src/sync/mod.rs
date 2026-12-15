@@ -17,6 +17,8 @@ mod cited_paths_tests;
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
+mod containers_fence;
+mod containers_membership;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;

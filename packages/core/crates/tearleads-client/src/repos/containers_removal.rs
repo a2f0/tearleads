@@ -19,6 +19,9 @@ use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::container_access::{
+    list_document_ids_linked_to_containers, recompute_documents_effective_access_for_server_ids,
+};
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
@@ -84,6 +87,8 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
         }
         record_quarantine_tombstones_and_markers(tx, &entries)?;
         let quarantined: Vec<String> = entries.into_iter().map(|(cid, _, _)| cid).collect();
+        let quarantined_refs: Vec<&str> = quarantined.iter().map(String::as_str).collect();
+        let affected_doc_ids = list_document_ids_linked_to_containers(tx, &quarantined_refs)?;
         let id_rows: Vec<Vec<SqlValue>> = quarantined
             .iter()
             .map(|id| vec![SqlValue::Text(id.clone())])
@@ -113,6 +118,8 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
             &id_rows,
         )?;
+        let affected_doc_refs: Vec<&str> = affected_doc_ids.iter().map(String::as_str).collect();
+        let _ = recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
         Ok(quarantined)
     })
 }
@@ -165,6 +172,7 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
         return Ok(());
     }
     run_in_savepoint(storage, "delete_containers_cascade", |tx| {
+        let affected_doc_ids = list_document_ids_linked_to_containers(tx, container_ids)?;
         let id_rows: Vec<Vec<SqlValue>> = container_ids
             .iter()
             .map(|id| vec![SqlValue::Text((*id).to_owned())])
@@ -219,6 +227,8 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
                WHERE container_id = ?1"#,
             &id_rows,
         )?;
+        let affected_doc_refs: Vec<&str> = affected_doc_ids.iter().map(String::as_str).collect();
+        let _ = recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
         Ok(())
     })
 }

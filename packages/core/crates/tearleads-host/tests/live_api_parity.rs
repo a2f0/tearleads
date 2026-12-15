@@ -20,6 +20,8 @@
 mod harness;
 #[path = "live-api-parity/provision.rs"]
 mod provision;
+#[path = "live-api-parity/scenarios_access_catchup.rs"]
+mod scenarios_access_catchup;
 #[path = "live-api-parity/scenarios_attach_policy.rs"]
 mod scenarios_attach_policy;
 #[path = "live-api-parity/scenarios_doc.rs"]
@@ -409,6 +411,13 @@ fn live_api_05_document_purge_proof_verification() {
 fn live_api_06_principal_policy_sync_and_org_read_model_v6() {
     let provision = load_provision_data();
     scenarios_attach_policy::run_principal_policy_and_org_read_model_scenario(&provision);
+}
+
+#[test]
+#[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
+fn live_api_07_catchup_propagates_access_below_root() {
+    let provision = load_provision_data();
+    scenarios_access_catchup::run_catchup_access_propagation_below_root_scenario(&provision);
 }
 
 fn create_child(
