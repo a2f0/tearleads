@@ -207,6 +207,7 @@ export async function sharePureApiContainer(input: {
     ) {
       await rekeyPureApiContainer(input.signer, level.containerId);
       fetched = await fetchContainerProjection(input.signer, input.containerId);
+      index = 0;
     }
   }
   const containerManifestHistory = (

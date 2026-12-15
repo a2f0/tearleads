@@ -64,7 +64,7 @@ Some of that cost is deliberate:
   mutation response is shared between cases.
 - **Thread acknowledged state through setup chains.**
   [`packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts`](../../../packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts)
-  builds an 18-descendant chain to exercise the
+  builds a `MAX_INLINE_CONTAINER_REKEYS + 2` descendant chain to exercise the
   [16-repair prefix boundary](../../limits-hard.md#container-keying), while the
   container mutation fixtures pass each child's manifest and key record into
   the next parent projection instead of refetching the growing parent path at

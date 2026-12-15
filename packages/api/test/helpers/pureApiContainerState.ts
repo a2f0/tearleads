@@ -212,7 +212,11 @@ export async function buildBareRekeyMutation(
     // satisfy buildRootContainerRekeyMutation without storing plaintext KEKs.
     const keyringEntries = await Promise.all(
       Array.from({ length: priorEpochCount }, async (_, index) => {
-        const keyMaterial = new Uint8Array(32).fill((index + 1) & 0xff);
+        const keyMaterial = new Uint8Array(
+          new Bun.CryptoHasher("sha256")
+            .update(`root-keyring:${containerId}:${index + 1}`)
+            .digest(),
+        );
         return {
           containerKeyEpochId: await computeContainerKekMaterialId({
             containerId,
