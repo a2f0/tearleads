@@ -1,8 +1,7 @@
-import {
-  type DomainScope,
-  type EngineClient,
-  subscribeToDomainSyncCoordinator,
-  type Tearleads,
+import type {
+  DomainScope,
+  EngineClient,
+  Tearleads,
 } from "@tearleads/client-sdk";
 import { useEffect, useState } from "react";
 import {
@@ -60,24 +59,17 @@ function useServerMembershipOrganizationIds(
  * so detached organizations still surface in Recovery while offline.
  */
 function useOfflineRootOrganizationIds(params: {
-  readonly domainScope: DomainScope;
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
-  readonly tearleads: Tearleads;
   readonly userId: string | null;
 }): ReadonlyArray<string> | null {
-  const { domainScope, enabled, engineClient, tearleads, userId } = params;
+  const { enabled, engineClient, userId } = params;
   const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
     null,
   );
 
   useEffect(() => {
-    const listLocalOrganizations =
-      tearleads.organizations?.listLocalOrganizations;
-    if (
-      !enabled ||
-      (!engineClient && typeof listLocalOrganizations !== "function")
-    ) {
+    if (!enabled || !engineClient) {
       setRootOrgIds(null);
       return;
     }
@@ -88,10 +80,7 @@ function useOfflineRootOrganizationIds(params: {
 
     const loadRoots = () => {
       const version = ++requestVersion;
-      const listPromise = engineClient
-        ? listEngineLocalOrganizations(engineClient, userId ?? undefined)
-        : tearleads.organizations.listLocalOrganizations();
-      void listPromise
+      void listEngineLocalOrganizations(engineClient, userId ?? undefined)
         .then((organizations) => {
           if (cancelled || version !== requestVersion) return;
           const next = organizations
@@ -118,20 +107,13 @@ function useOfflineRootOrganizationIds(params: {
     };
 
     loadRoots();
-    const unsubSync = subscribeToDomainSyncCoordinator(
-      domainScope,
-      scheduleReload,
-    );
-    const unsubEngine = engineClient
-      ? engineClient.subscribe("org-manager", scheduleReload)
-      : null;
+    const unsubEngine = engineClient.subscribe("org-manager", scheduleReload);
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
-      unsubSync();
-      unsubEngine?.();
+      unsubEngine();
     };
-  }, [domainScope, enabled, engineClient, tearleads, userId]);
+  }, [enabled, engineClient, userId]);
 
   return rootOrgIds;
 }
@@ -157,10 +139,8 @@ export function useAccessibleOrganizationIds(input?: {
   const domainScope = runtime.state.domainScope;
   const serverIds = useServerMembershipOrganizationIds(tearleads, domainScope);
   const offlineRootIds = useOfflineRootOrganizationIds({
-    domainScope,
     enabled: ready && dbReady && serverIds === null,
     engineClient,
-    tearleads,
     userId: runtime.auth.userId ?? null,
   });
 

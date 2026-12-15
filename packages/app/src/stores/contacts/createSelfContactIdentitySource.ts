@@ -5,10 +5,7 @@ import type {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
-import {
-  loadCurrentSelfContactIdentity,
-  loadCurrentSelfContactIdentityFromEngine,
-} from "./currentSelfContactIdentity";
+import { loadCurrentSelfContactIdentityFromEngine } from "./currentSelfContactIdentity";
 import type { SelfContactIdentitySource } from "./currentSelfContactIdentityState";
 import { subscribeToSelfContactIdentityDiscovery } from "./selfContactIdentityDiscovery";
 
@@ -23,12 +20,10 @@ export function createSelfContactIdentitySource(
 ): SelfContactIdentitySource {
   const runtime = sdk.documents.workflowRuntime(null);
   const fingerprint = runtime.crypto.signingFingerprint ?? "";
-  const execSql = runtime.infra.execSql;
-  const dbReady = engineClient !== null || runtime.infra.dbStatus === "ready";
   // Without signing keys (e.g., destroyed keys) there is no Me to protect.
   // Key arrival changes the authority generation, so the caller replaces this
   // source rather than reviving it.
-  const availability: SelfContactIdentitySource["availability"] = !dbReady
+  const availability: SelfContactIdentitySource["availability"] = !engineClient
     ? "unavailable"
     : fingerprint.trim()
       ? "available"
@@ -39,23 +34,20 @@ export function createSelfContactIdentitySource(
       availability !== "unavailable" &&
       isDocumentsAuthorityCurrent(sdk, authority) &&
       (isEngineCurrent?.() ?? true),
-    load: () =>
-      engineClient
-        ? loadCurrentSelfContactIdentityFromEngine(engineClient, fingerprint)
-        : loadCurrentSelfContactIdentity(execSql, fingerprint),
+    load: () => {
+      if (!engineClient) {
+        return Promise.reject(new Error("Engine client unavailable"));
+      }
+      return loadCurrentSelfContactIdentityFromEngine(
+        engineClient,
+        fingerprint,
+      );
+    },
     subscribe: (listener) => {
       let active = true;
       const notify = () => {
         if (active) listener();
       };
-      const stopPersisted = sdk.documents.subscribe(
-        (_document, change) => {
-          // Births, placement changes and relinks can change identity;
-          // content-only autosaves cannot. Do not filter by kind or folder.
-          if (change.placementChanged) notify();
-        },
-        { containerId: null },
-      );
       const stopDiscovery = subscribeToSelfContactIdentityDiscovery(
         view,
         notify,
@@ -65,7 +57,6 @@ export function createSelfContactIdentitySource(
         : null;
       return () => {
         active = false;
-        stopPersisted();
         stopDiscovery();
         stopEngine?.();
       };

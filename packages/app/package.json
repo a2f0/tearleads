@@ -28,7 +28,6 @@
     "@tearleads/ui": "workspace:*",
     "@tearleads/validators": "workspace:*",
     "@tearleads/windowing": "workspace:*",
-    "drizzle-orm": "0.45.4",
     "pdfjs-dist": "6.5.438",
     "qr": "0.7.2",
     "react": "catalog:react",
@@ -42,6 +41,7 @@
     "@types/bun": "catalog:",
     "@types/react": "catalog:react",
     "@types/react-dom": "catalog:react",
+    "drizzle-orm": "0.45.4",
     "invariant": "catalog:",
     "msw": "catalog:testing"
   }

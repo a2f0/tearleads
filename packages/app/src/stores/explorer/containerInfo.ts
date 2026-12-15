@@ -1,11 +1,24 @@
-import {
-  type ContainerInfo,
-  type ContainerNode,
-  type EngineClient,
-  loadContainerInfo,
-  type OrganizationGroupSummary,
-  type Tearleads,
+import type {
+  ContainerInfo,
+  ContainerNode,
+  EngineClient,
+  OrganizationGroupSummary,
+  Tearleads,
 } from "@tearleads/client-sdk";
+
+type ContainerInfoRemote = NonNullable<ContainerInfo["remoteInfo"]>;
+type ContainerInfoGrant = ContainerInfoRemote["grants"][number];
+type ContainerInfoGrantRow = ContainerInfoRemote["grantRows"][number];
+type ContainerInfoSecurityDetails = NonNullable<
+  ContainerInfoRemote["security"]
+>;
+type ContainerInfoPathEntry = ContainerInfoSecurityDetails["path"][number];
+type ContainerInfoSyncCursor = ContainerInfoRemote["syncCursors"][number];
+
+import type {
+  ContainerAccessLevel,
+  ContainerGrantSubjectType,
+} from "@tearleads/crypto";
 import { ContainerWriterProjectionResponseSchema } from "@tearleads/validators/response";
 import { useCallback, useMemo } from "react";
 import { runEngineSyncQueryContainerProjections } from "../../providers/engine/engineContainerRemoteWorkflow";
@@ -22,6 +35,216 @@ import {
 type ParsedContainerProjection = ReturnType<
   typeof ContainerWriterProjectionResponseSchema.parse
 >;
+
+interface ParsedContainerManifestState {
+  readonly containerId: string;
+  readonly directGrants: ReadonlyArray<ContainerInfoGrant>;
+  readonly eventHash: string;
+  readonly parentContainerId: string | null;
+  readonly parentManifestHash: string | null;
+  readonly referencedPrincipalCount: number;
+}
+
+function isContainerAccessLevel(value: unknown): value is ContainerAccessLevel {
+  return value === "admin" || value === "read" || value === "write";
+}
+
+function isContainerGrantSubjectType(
+  value: unknown,
+): value is ContainerGrantSubjectType {
+  return value === "group" || value === "user";
+}
+
+function readRequiredString(
+  record: Record<string, unknown>,
+  key: string,
+): string {
+  const value = Reflect.get(record, key);
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(
+      `Container manifest state.${key} must be a non-empty string`,
+    );
+  }
+  return value;
+}
+
+function readNullableString(
+  record: Record<string, unknown>,
+  key: string,
+): string | null {
+  const value = Reflect.get(record, key);
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") {
+    throw new Error(`Container manifest state.${key} must be a string or null`);
+  }
+  return value;
+}
+
+function parseContainerManifestState(
+  state: Record<string, unknown>,
+): ParsedContainerManifestState {
+  const rawGrants = Reflect.get(state, "directGrants");
+  if (!Array.isArray(rawGrants)) {
+    throw new Error("Container manifest state.directGrants must be an array");
+  }
+  const directGrants: ContainerInfoGrant[] = rawGrants.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("Container manifest directGrant must be an object");
+    }
+    const accessLevel = Reflect.get(entry, "accessLevel");
+    const subjectType = Reflect.get(entry, "subjectType");
+    const subjectId = Reflect.get(entry, "subjectId");
+    if (
+      !isContainerAccessLevel(accessLevel) ||
+      !isContainerGrantSubjectType(subjectType) ||
+      typeof subjectId !== "string" ||
+      subjectId.length === 0
+    ) {
+      throw new Error("Container manifest directGrant is invalid");
+    }
+    return { accessLevel, subjectId, subjectType };
+  });
+  const rawHeads = Reflect.get(state, "referencedPrincipalHeads");
+  return {
+    containerId: readRequiredString(state, "containerId"),
+    directGrants,
+    eventHash: readRequiredString(state, "eventHash"),
+    parentContainerId: readNullableString(state, "parentContainerId"),
+    parentManifestHash: readNullableString(state, "parentManifestHash"),
+    referencedPrincipalCount: Array.isArray(rawHeads) ? rawHeads.length : 0,
+  };
+}
+
+function sortGrants<T extends ContainerInfoGrant>(grants: readonly T[]): T[] {
+  return [...grants].sort((left, right) =>
+    `${left.subjectType}:${left.subjectId}`.localeCompare(
+      `${right.subjectType}:${right.subjectId}`,
+    ),
+  );
+}
+
+function buildContainerInfoSyncCursors(
+  containerId: string,
+  parentId: string | null,
+): ContainerInfoSyncCursor[] {
+  return [
+    {
+      label: "Parent Listing",
+      laneId: parentId ? `parent:${parentId}` : "root",
+      laneKind: "container_parent",
+      savedAt: null,
+      watermarkId: null,
+      watermarkUpdatedAt: null,
+    },
+    {
+      label: "Child Containers",
+      laneId: `parent:${containerId}`,
+      laneKind: "container_parent",
+      savedAt: null,
+      watermarkId: null,
+      watermarkUpdatedAt: null,
+    },
+    {
+      label: "Documents",
+      laneId: containerId,
+      laneKind: "container_documents",
+      savedAt: null,
+      watermarkId: null,
+      watermarkUpdatedAt: null,
+    },
+  ];
+}
+
+function formatContainerInfoFromProjection(input: {
+  readonly containerId: string;
+  readonly groups: ReadonlyArray<OrganizationGroupSummary>;
+  readonly local: {
+    readonly createdAt: string | null;
+    readonly updatedAt: string | null;
+  };
+  readonly parentId: string | null;
+  readonly projection: ParsedContainerProjection;
+}): ContainerInfo {
+  const { containerId, groups, local, parentId, projection } = input;
+  if (projection.path.length !== projection.containerKeks.length) {
+    throw new Error("Container projection path and KEKs are inconsistent");
+  }
+  const states = projection.path.map((bundle) =>
+    parseContainerManifestState(bundle.state),
+  );
+  const pathEntries: ContainerInfoPathEntry[] = projection.path.map(
+    (bundle, index) => {
+      const state = states[index];
+      const kek = projection.containerKeks[index];
+      if (!state || !kek) {
+        throw new Error("Container projection path and KEKs are inconsistent");
+      }
+      return {
+        containerId: state.containerId,
+        containerKeyEpoch: kek.containerKeyEpoch,
+        containerKeyEpochId: kek.containerKeyEpochId,
+        directGrantCount: state.directGrants.length,
+        eventHash: state.eventHash,
+        keyEpochHash: kek.keyEpochHash,
+        keyTargetHash: kek.keyTargetHash,
+        manifestHash: bundle.manifestHash,
+        manifestHistoryCount: kek.containerManifestHistory.length,
+        parentContainerId: state.parentContainerId,
+        parentManifestHash: state.parentManifestHash,
+        recipientTargetCount: kek.recipientTargets.length,
+        referencedPrincipalCount: state.referencedPrincipalCount,
+        wrapCount: kek.wraps.length,
+      };
+    },
+  );
+  const targetBundle = projection.path.at(-1);
+  const targetState = states.at(-1);
+  const targetPathEntry = pathEntries.at(-1);
+  const targetKek = projection.containerKeks.at(-1);
+  if (!targetBundle || !targetState || !targetPathEntry || !targetKek) {
+    throw new Error("Container projection is empty");
+  }
+  if (targetState.containerId !== projection.containerId) {
+    throw new Error("Container projection target is inconsistent");
+  }
+  if (targetKek.containerId !== projection.containerId) {
+    throw new Error("Container target KEK is inconsistent");
+  }
+  if (targetKek.accessManifestHash !== targetBundle.manifestHash) {
+    throw new Error("Container target KEK is stale");
+  }
+  const grantRows: ContainerInfoGrantRow[] = sortGrants(
+    states.flatMap((state) =>
+      state.directGrants.map((grant) => ({
+        accessLevel: grant.accessLevel,
+        inherited: state.containerId !== projection.containerId,
+        sourceContainerId: state.containerId,
+        subjectId: grant.subjectId,
+        subjectType: grant.subjectType,
+      })),
+    ),
+  );
+  const security: ContainerInfoSecurityDetails = {
+    currentContainerKeyEpoch: targetPathEntry.containerKeyEpoch,
+    currentContainerKeyEpochId: targetPathEntry.containerKeyEpochId,
+    currentManifestHash: targetPathEntry.manifestHash,
+    currentManifestHistoryCount: targetPathEntry.manifestHistoryCount,
+    currentParentContainerKeyEpochId: targetKek.parentContainerKeyEpochId,
+    currentReferencedPrincipalCount: targetPathEntry.referencedPrincipalCount,
+    path: pathEntries,
+    pathLength: pathEntries.length,
+  };
+  return {
+    local,
+    remoteInfo: {
+      grantRows,
+      grants: sortGrants(targetState.directGrants),
+      groups: [...groups],
+      security,
+      syncCursors: buildContainerInfoSyncCursors(containerId, parentId),
+    },
+  };
+}
 
 async function loadOrganizationGroupsForEngineContainer(input: {
   readonly apiBaseUrl: string | undefined;
@@ -101,7 +324,6 @@ async function queryContainerProjectionForInfo(
 
 async function loadEngineContainerInfo(input: {
   readonly apiBaseUrl: string | undefined;
-  readonly containerContents: Tearleads["containerContents"];
   readonly containerId: string;
   readonly engineClient: EngineClient;
   readonly fallbackParentId: string | null;
@@ -112,49 +334,37 @@ async function loadEngineContainerInfo(input: {
   readonly tearleads: Tearleads;
   readonly userId: string | null;
 }): Promise<ContainerInfo> {
-  const { containerContents, containerId, engineClient, remoteInfoMode } =
-    input;
+  const { containerId, engineClient, remoteInfoMode } = input;
   const containerRes = await engineClient.dispatch({
     containerId,
     method: "getContainer",
   });
   const container =
     containerRes.kind === "container" ? containerRes.container : null;
-  const localContainerInfo = {
-    hasSyncedContainer:
-      typeof container?.metadataDocumentId === "string" &&
-      container.metadataDocumentId.length > 0,
-    localCreatedAt: container?.localCreatedAt ?? null,
-    localUpdatedAt: container?.localUpdatedAt ?? null,
-    organizationId: container?.organizationId ?? null,
-    parentId: container?.parentId ?? input.fallbackParentId,
+  const hasSyncedContainer =
+    typeof container?.metadataDocumentId === "string" &&
+    container.metadataDocumentId.length > 0;
+  const parentId = container?.parentId ?? input.fallbackParentId;
+  const local = {
+    createdAt: container?.localCreatedAt ?? null,
+    updatedAt: container?.localUpdatedAt ?? null,
   };
-  const loadOrganizationGroups = () =>
-    loadOrganizationGroupsForEngineContainer(input);
-  const shouldLoadRemote =
-    remoteInfoMode === "if-synced" && localContainerInfo.hasSyncedContainer;
-  const containerProjection = shouldLoadRemote
-    ? await queryContainerProjectionForInfo(engineClient, containerId)
-    : undefined;
-  if (containerProjection) {
-    return loadContainerInfo({
-      apiClient: {
-        getContainerWriterProjection: async () => containerProjection,
-      },
-      containerId,
-      containerProjection,
-      loadOrganizationGroups,
-      localContainerInfo,
-      parentId: localContainerInfo.parentId,
-      remoteInfoMode: "always",
-    });
+  if (remoteInfoMode !== "if-synced" || !hasSyncedContainer) {
+    return { local, remoteInfo: null };
   }
-  return containerContents.loadContainerInfo({
+  const [projection, groups] = await Promise.all([
+    queryContainerProjectionForInfo(engineClient, containerId),
+    loadOrganizationGroupsForEngineContainer(input),
+  ]);
+  if (!projection) {
+    throw new Error("Container info could not be loaded.");
+  }
+  return formatContainerInfoFromProjection({
     containerId,
-    loadOrganizationGroups,
-    localContainerInfo,
-    parentId: localContainerInfo.parentId,
-    remoteInfoMode: shouldLoadRemote ? "always" : remoteInfoMode,
+    groups,
+    local,
+    parentId,
+    projection,
   });
 }
 
@@ -164,7 +374,6 @@ export function useExplorerContainerInfoLoader(input: {
 }): (containerId: string) => Promise<ContainerInfo> {
   const { appData, nodes } = input;
   const tearleads = useTearleads();
-  const { containerContents } = tearleads;
   const engineClient = useIdentityEngineClient();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const nodesById = useMemo(
@@ -177,18 +386,16 @@ export function useExplorerContainerInfoLoader(input: {
 
   return useCallback(
     async (containerId: string) => {
+      if (!engineClient) {
+        return {
+          local: { createdAt: null, updatedAt: null },
+          remoteInfo: null,
+        };
+      }
       const node = nodesById.get(containerId);
       const remoteInfoMode = isAuthenticated && online ? "if-synced" : "never";
-      if (!engineClient) {
-        return containerContents.loadContainerInfo({
-          containerId,
-          parentId: node?.parentId ?? null,
-          remoteInfoMode,
-        });
-      }
       return loadEngineContainerInfo({
         apiBaseUrl,
-        containerContents,
         containerId,
         engineClient,
         fallbackParentId: node?.parentId ?? null,
@@ -202,7 +409,6 @@ export function useExplorerContainerInfoLoader(input: {
     },
     [
       apiBaseUrl,
-      containerContents,
       engineClient,
       isAuthenticated,
       nodesById,

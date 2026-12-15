@@ -5,7 +5,6 @@ import {
   type ContinuityFolder,
   continuityFolders,
 } from "@tearleads/app-domain/document-types/continuity/continuityFolders";
-import { continuityGroups } from "@tearleads/app-domain/document-types/continuity/continuityRoster";
 import {
   continuityDocuments,
   type SeedDocument,
@@ -287,14 +286,20 @@ test("pinned Continuity groups resolve to the roster names the screenshot run as
   const expected = JSON.parse(
     new TextDecoder().decode(await readAttachment("expectations.json")),
   );
-  expect(
-    continuityGroups(spec).map(({ name, members }) => ({
-      name,
-      members: members.map(
-        ({ firstName, lastName }) => `${firstName} ${lastName}`,
-      ),
-    })),
-  ).toEqual(expected.groups);
+  const contacts = new Map(
+    (spec.contacts ?? []).map((contact) => [contact.id, contact]),
+  );
+  const resolvedGroups = (spec.groups ?? []).map((group) => ({
+    name: group.name,
+    members: group.members.map((contactId) => {
+      const fields = contacts.get(contactId)?.fields;
+      if (!fields?.firstName || !fields.lastName) {
+        throw new Error(`Group member ${contactId} has no contact name.`);
+      }
+      return `${fields.firstName} ${fields.lastName}`;
+    }),
+  }));
+  expect(resolvedGroups).toEqual(expected.groups);
 });
 
 test("pinned Continuity folders hold notes, files, calendars, and nested subfolders matching expectations", async () => {

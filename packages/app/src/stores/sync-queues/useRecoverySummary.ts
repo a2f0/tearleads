@@ -1,11 +1,9 @@
-import {
-  type ContainerDocumentQueries,
-  type DomainScope,
-  type EngineClient,
-  type EngineSliceView,
-  type RecoverySummary,
-  subscribeToDomainSyncCoordinator,
-  subscribeToPersistedDocuments,
+import type {
+  ContainerDocumentQueries,
+  DomainScope,
+  EngineClient,
+  EngineSliceView,
+  RecoverySummary,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { loadEngineRecoverySummary } from "../../providers/engine/engineDocumentQueries";
@@ -31,7 +29,6 @@ export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
   totalCount: 0,
 };
 
-const RECOVERY_SUMMARY_COALESCE_MS = 350;
 const ORGANIZATION_ID_KEY_SEPARATOR = "\u0000";
 
 export function areRecoverySummariesEqual(
@@ -138,7 +135,6 @@ function useLegacyRecoverySummary(params: {
     ContainerDocumentQueries,
     "getRecoverySummary"
   >;
-  readonly domainScope: DomainScope;
   readonly engineRevision: number | null;
   readonly revision: number;
   readonly stableAccessibleIds: ReadonlyArray<string> | undefined;
@@ -148,7 +144,6 @@ function useLegacyRecoverySummary(params: {
     dbReady,
     defaultOrganizationId,
     documentQueries,
-    domainScope,
     engineRevision,
     revision,
     stableAccessibleIds,
@@ -165,7 +160,6 @@ function useLegacyRecoverySummary(params: {
     }
 
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
     let requestVersion = 0;
 
     const loadSummary = () => {
@@ -192,36 +186,16 @@ function useLegacyRecoverySummary(params: {
         });
     };
 
-    const scheduleReload = () => {
-      if (timer !== null) return;
-      timer = setTimeout(() => {
-        timer = null;
-        loadSummary();
-      }, RECOVERY_SUMMARY_COALESCE_MS);
-    };
-
     loadSummary();
-    const unsubSync = subscribeToDomainSyncCoordinator(
-      domainScope,
-      scheduleReload,
-    );
-    const unsubDocs = subscribeToPersistedDocuments(
-      domainScope,
-      scheduleReload,
-    );
 
     return () => {
       cancelled = true;
-      if (timer !== null) clearTimeout(timer);
-      unsubSync();
-      unsubDocs();
     };
   }, [
     currentOrganizationId,
     dbReady,
     defaultOrganizationId,
     documentQueries,
-    domainScope,
     engineRevision,
     revision,
     stableAccessibleIds,
@@ -352,7 +326,6 @@ export function useRecoverySummary(params: {
         : dbReady,
     defaultOrganizationId,
     documentQueries,
-    domainScope,
     engineRevision,
     revision,
     stableAccessibleIds,

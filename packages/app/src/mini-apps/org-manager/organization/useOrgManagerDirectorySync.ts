@@ -7,10 +7,6 @@ import {
   useState,
 } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import {
-  releaseHeldOrganizationReadModelHint,
-  subscribeOrganizationReadModelRealtime,
-} from "../../../providers/sdk/organizationReadModelRealtime";
 import { useOrgManagerEngineSliceState } from "../../../stores/org-manager/OrgManagerProvider";
 import type {
   DirectoryRefreshOptions,
@@ -92,24 +88,20 @@ function useOrgManagerEngineRefreshEffect(input: {
 function useOrgManagerRemoteCatchUpEffect(input: {
   readonly canLoadAuthenticatedOrgData: boolean;
   readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
-  readonly mutatingRef: { readonly current: boolean };
   readonly online: boolean;
   readonly organizationId: string | null;
   readonly refreshDirectoryAndGroupsRef: DirectoryRefreshRef;
   readonly scopeKey: string;
   readonly setCatchUp: Dispatch<SetStateAction<DirectoryCatchUpState>>;
-  readonly tearleads: Tearleads;
 }): void {
   const {
     canLoadAuthenticatedOrgData,
     engineClient,
-    mutatingRef,
     online,
     organizationId,
     refreshDirectoryAndGroupsRef,
     scopeKey,
     setCatchUp,
-    tearleads,
   } = input;
 
   useEffect(() => {
@@ -123,46 +115,32 @@ function useOrgManagerRemoteCatchUpEffect(input: {
           key: scopeKey,
         }),
       );
-    if (engineClient) {
-      let active = true;
-      void refreshDirectoryAndGroupsRef
-        .current({
-          clearError: true,
-          localOnly: false,
-          manageLoading: false,
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (active) settleCatchUp();
-        });
-      return () => {
-        active = false;
-      };
+    if (!engineClient) {
+      settleCatchUp();
+      return;
     }
-    return subscribeOrganizationReadModelRealtime(
-      tearleads,
-      organizationId,
-      () =>
-        refreshDirectoryAndGroupsRef.current({
-          clearError: true,
-          localOnly: true,
-          manageLoading: false,
-        }),
-      {
-        isMutationActive: () => mutatingRef.current,
-        onCatchUpSettled: settleCatchUp,
-      },
-    );
+    let active = true;
+    void refreshDirectoryAndGroupsRef
+      .current({
+        clearError: true,
+        localOnly: false,
+        manageLoading: false,
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) settleCatchUp();
+      });
+    return () => {
+      active = false;
+    };
   }, [
     canLoadAuthenticatedOrgData,
     engineClient,
-    mutatingRef,
     online,
     organizationId,
     refreshDirectoryAndGroupsRef,
     scopeKey,
     setCatchUp,
-    tearleads,
   ]);
 }
 
@@ -175,12 +153,13 @@ export function useOrgManagerDirectorySync(
   input: OrgManagerDirectorySyncInput,
 ): boolean {
   const engineClient = useIdentityEngineClient();
-  const mutatingRef = useRef(input.mutating);
   const refreshDirectoryAndGroupsRef = useRef(input.refreshDirectoryAndGroups);
-  mutatingRef.current = input.mutating;
   refreshDirectoryAndGroupsRef.current = input.refreshDirectoryAndGroups;
   const catchUpKey =
-    input.canLoadAuthenticatedOrgData && input.online && input.organizationId
+    engineClient &&
+    input.canLoadAuthenticatedOrgData &&
+    input.online &&
+    input.organizationId
       ? input.scopeKey
       : null;
   const [storedCatchUp, setCatchUp] = useState<DirectoryCatchUpState>(() =>
@@ -223,21 +202,12 @@ export function useOrgManagerDirectorySync(
   useOrgManagerRemoteCatchUpEffect({
     canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
     engineClient,
-    mutatingRef,
     online: input.online,
     organizationId: input.organizationId,
     refreshDirectoryAndGroupsRef,
     scopeKey: input.scopeKey,
     setCatchUp,
-    tearleads: input.tearleads,
   });
-
-  useEffect(() => {
-    if (engineClient || input.mutating || !input.organizationId) {
-      return;
-    }
-    releaseHeldOrganizationReadModelHint(input.tearleads, input.organizationId);
-  }, [engineClient, input.mutating, input.organizationId, input.tearleads]);
 
   return catchUp.status === "awaiting";
 }

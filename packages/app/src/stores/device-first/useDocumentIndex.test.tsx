@@ -1,9 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DomainScope,
-  getOrCreateDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
+import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
@@ -76,7 +72,7 @@ test("follows one index, retained while mounted", () => {
   expect(indexes?.retainCount()).toBe(0);
 });
 
-test("moves to a new scope's indexes, and reopens when the scope's sync coordinator is disposed", () => {
+test("moves to a new scope's indexes", () => {
   const runtime = { domainScope: createDomainScope() };
   const opened = mockSdk(runtime);
   const view = renderHook(() => useDocumentIndex("search"));
@@ -87,11 +83,4 @@ test("moves to a new scope's indexes, and reopens when the scope's sync coordina
   expect(opened).toHaveLength(2);
   expect(opened[0]?.retainCount()).toBe(0);
   expect(opened[1]?.retainCount()).toBe(1);
-
-  act(() => {
-    getOrCreateDomainSyncCoordinator(runtime.domainScope).dispose();
-  });
-  expect(opened).toHaveLength(3);
-  expect(opened[1]?.retainCount()).toBe(0);
-  expect(opened[2]?.retainCount()).toBe(1);
 });

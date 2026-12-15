@@ -40,9 +40,9 @@ The app subscribes rather than orchestrating network:
 
 ### Shared binding across mini-apps (explorer, contacts, org-manager)
 
-[`useDeviceFirstBinding.ts`](../../../../packages/app/src/stores/device-first/useDeviceFirstBinding.ts)
-opens the bundle, propagates runtime through `view` (and its underlying
-container store), and routes server events. The provider shares it with
+[`DeviceFirstProvider.tsx`](../../../../packages/app/src/stores/device-first/DeviceFirstProvider.tsx)
+opens the bundle and propagates runtime through `view` (and its underlying
+container store). The provider shares it with
 Explorer, Contacts, Org Manager, bootstrap, and Trash actions.
 
 `open()` is cached per
@@ -139,7 +139,7 @@ still an operation failure.
 | Local read completion | Reads superseded by deletion or reconciliation are discarded; ordinary reads publish before a coalesced trailing refresh, so autosaves cannot starve the view. | [`localProjectionStore.races.test.ts`](../../../../packages/client-sdk/src/stores/local-projection/localProjectionStore.races.test.ts) |
 | Database replacement | Replacing the adapter or domain resets summary caches and pending reads; an old read cannot publish into the replacement. | [`localProjectionStore.races.test.ts`](../../../../packages/client-sdk/src/stores/local-projection/localProjectionStore.races.test.ts) |
 | Projection notification | Change detection covers links and every summary field. | [`localProjectionStore.races.test.ts`](../../../../packages/client-sdk/src/stores/local-projection/localProjectionStore.races.test.ts) |
-| Self-contact bootstrap | Self-key resolution stays local; bootstrap and self-import use canonical Me without adopting or deleting distinct documents. A deferred retry acknowledges dirty identity only after persistence. | [`contactStore.personalRole.test.ts`](../../../../packages/app/src/stores/contacts/contactStore.personalRole.test.ts), [`contactStore.selfContactCanonical.test.ts`](../../../../packages/app/src/stores/contacts/contactStore.selfContactCanonical.test.ts), [`contactStore.deferredSelfAcknowledgment.test.ts`](../../../../packages/app/src/stores/contacts/contactStore.deferredSelfAcknowledgment.test.ts) |
+| Self-contact bootstrap | Self-key resolution stays local; bootstrap and self-import use canonical Me without adopting or deleting distinct documents. A deferred retry acknowledges dirty identity only after persistence. | [`ContactsProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/stores/contacts/ContactsProvider.rustEngine.integration.test.tsx), [`DualPaneProvider.selfContactAddresses.test.tsx`](../../../../packages/app/src/shell/pane/tests/DualPaneProvider.selfContactAddresses.test.tsx) |
 | Container mutation queue | Explicit online work is serialized apart from ordinary folder writes; never-synced folder deletion stays local; system-folder probes watch only their slot. | [`containerLocalWritesDuringProbe.test.ts`](../../../../packages/client-sdk/src/stores/container-contents/containerLocalWritesDuringProbe.test.ts), [`ensureSystemContainerDeviceFirst.test.ts`](../../../../packages/client-sdk/src/stores/container-contents/ensureSystemContainerDeviceFirst.test.ts) |
 | System bootstrap | System-folder creation and icon correction go through the local queue. | [`systemContainerBootstrap.offline.test.ts`](../../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.offline.test.ts) |
 | System folder slot move | `reslotLocalSystemContainer` moves a system folder this device has never uploaded onto another slot through the local queue, keeping its id and documents, or folds it into the account's folder when that already holds the slot; it refuses one with a remote identity, a queued create, or a local sibling on that slot. | [`systemContainerReslot.test.ts`](../../../../packages/client-sdk/src/stores/container-contents/systemContainers/systemContainerReslot.test.ts), [`systemContainerReslotFold.test.ts`](../../../../packages/client-sdk/src/stores/container-contents/systemContainers/systemContainerReslotFold.test.ts), [`systemSlotRace.test.ts`](../../../../packages/bob-and-alice/src/scenarios/systemSlotRace.test.ts) |

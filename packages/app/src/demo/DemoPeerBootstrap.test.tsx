@@ -5,7 +5,9 @@ import type {
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { createMockEngineClient } from "../../test/helpers/mockEngineClient";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";
+import * as UseIdentityEngineClient from "../providers/engine/useIdentityEngineClient";
 import * as LogProvider from "../providers/logging/LogProvider";
 import * as TearleadsProvider from "../providers/sdk/TearleadsProvider";
 import * as DualPane from "../shell/pane/dual-pane";
@@ -156,8 +158,35 @@ function setupDemoBootstrapMocks(input: {
           : createRemoteRootInfo(),
     },
   };
+  const mockEngine = createMockEngineClient({
+    dispatch: async (command) => {
+      if (command.method === "getOrgReadModel") {
+        const rootId =
+          input.getRuntime().auth.rootContainerId ??
+          input.getRuntime().state.containerId ??
+          "personal-org-root";
+        const info = input.loadContainerInfo
+          ? await input.loadContainerInfo(rootId)
+          : createRemoteRootInfo();
+        const grants = (info.remoteInfo?.grants ?? []).map((grant) => ({
+          accessLevel: grant.accessLevel,
+          containerId: rootId,
+          subjectId: grant.subjectId,
+          subjectType: grant.subjectType,
+        }));
+        return {
+          kind: "orgReadModel",
+          readModel: { grants, groups: [], state: null, users: [] },
+        };
+      }
+      return undefined;
+    },
+  });
 
   activeSpies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
     spyOn(DualPane, "usePaneSide").mockReturnValue(input.side ?? "left"),
     spyOn(VerifiedPeerUserId, "useVerifiedPeerUserId").mockReturnValue(
       "peer-user-2",

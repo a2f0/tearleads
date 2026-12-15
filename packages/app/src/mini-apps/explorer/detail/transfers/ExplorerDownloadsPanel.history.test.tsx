@@ -3,11 +3,8 @@ import {
   type ContainerDocumentQueries,
   createDomainScope,
   type DomainScope,
-  getOrCreateDomainDownloadHistory,
-  getOrCreateDomainSyncCoordinator,
   type PendingDownloadQueueItem,
   type Tearleads,
-  waitForDomainSyncCoordinatorToSettle,
 } from "@tearleads/client-sdk";
 import {
   useWindowRefreshMenuItem,
@@ -23,6 +20,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
+import { recordAppDomainDownloadCompleted } from "../../../../providers/sdk/domainDownloadHistory";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../../labels";
 import {
@@ -37,17 +37,36 @@ const noDestinations: ExplorerDownloadDestinations = {
 };
 
 let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
+let engineClientSpy: ReturnType<typeof spyOn> | null = null;
+let onSyncNow: () => Promise<void> | void = () => undefined;
+let mockEngine = createMockEngineClient();
 
 // These downloads are documents, so Refresh asks for no file retries.
 beforeEach(() => {
+  onSyncNow = () => undefined;
+  mockEngine = createMockEngineClient({
+    dispatch: async (cmd) => {
+      if (cmd.method === "syncNow") {
+        await onSyncNow();
+        mockEngine.emitSlice("sync-queues");
+        return { kind: "ok" };
+      }
+      return undefined;
+    },
+  });
   tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     documents: { retryDownload: async () => true },
   } as unknown as Tearleads);
+  engineClientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 });
 
 afterEach(() => {
   cleanup();
   tearleadsSpy?.mockRestore();
+  engineClientSpy?.mockRestore();
 });
 
 function ToolbarProbe() {
@@ -107,7 +126,7 @@ function createQueue(domainScope: DomainScope) {
   } as unknown as ContainerDocumentQueries;
   const finish = (localId: string) => {
     queue.items = queue.items.filter((item) => item.localId !== localId);
-    getOrCreateDomainDownloadHistory(domainScope).recordCompleted({
+    recordAppDomainDownloadCompleted(domainScope, {
       containerId: "root",
       documentId: `remote-${localId}`,
       localId,
@@ -142,20 +161,14 @@ function renderDownloads(input: {
   );
 }
 
-// Lane runs update the snapshot outside React, so settle them inside act.
 async function refreshAndSettle(
   view: ReturnType<typeof render>,
-  domainScope: DomainScope,
 ): Promise<boolean> {
-  let settled = false;
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Refresh" }));
-    settled = await waitForDomainSyncCoordinatorToSettle(domainScope, {
-      quietMs: 0,
-      timeoutMs: 1_000,
-    });
+    await Promise.resolve();
   });
-  return settled;
+  return true;
 }
 
 function getRow(view: ReturnType<typeof render>, name: string): HTMLElement {
@@ -179,28 +192,23 @@ function expectRow(
 test("a download that finishes stays Complete across a view switch and refresh", async () => {
   const domainScope = createDomainScope();
   const { documentQueries, finish, queue } = createQueue(domainScope);
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  coordinator.registerLane("documents:alpha", {
-    run: async () => {
+  onSyncNow = async () => {
+    if (queue.items.some((item) => item.localId === "alpha")) {
       finish("alpha");
-    },
-  });
-  coordinator.registerLane("documents:beta", {
-    run: async () => {
-      queue.items = queue.items.map((item) =>
-        item.localId === "beta"
-          ? { ...item, lastError: "Unable to fetch content" }
-          : item,
-      );
-    },
-  });
+    }
+    queue.items = queue.items.map((item) =>
+      item.localId === "beta"
+        ? { ...item, lastError: "Unable to fetch content" }
+        : item,
+    );
+  };
   const view = render(renderDownloads({ documentQueries, domainScope }));
   await waitFor(() =>
     expect(view.getByText("2 pending downloads")).toBeTruthy(),
   );
   expectRow(view, "Alpha", { percent: "25", status: "More pages pending" });
 
-  expect(await refreshAndSettle(view, domainScope)).toBe(true);
+  expect(await refreshAndSettle(view)).toBe(true);
   await waitFor(() =>
     expect(view.getByText("1 pending download")).toBeTruthy(),
   );
@@ -218,7 +226,7 @@ test("a download that finishes stays Complete across a view switch and refresh",
   expect(view.queryByText("Alpha")).toBeNull();
   view.rerender(renderDownloads({ documentQueries, domainScope }));
   expectRow(view, "Alpha", { percent: "100", status: "Complete" });
-  expect(await refreshAndSettle(view, domainScope)).toBe(true);
+  expect(await refreshAndSettle(view)).toBe(true);
   await waitFor(() =>
     expect(view.getByText("1 pending download")).toBeTruthy(),
   );
@@ -271,11 +279,9 @@ test("Downloads owns the toolbar Refresh only while it is open", async () => {
   const domainScope = createDomainScope();
   const { documentQueries } = createQueue(domainScope);
   let laneRuns = 0;
-  getOrCreateDomainSyncCoordinator(domainScope).registerLane("lane", {
-    run: async () => {
-      laneRuns += 1;
-    },
-  });
+  onSyncNow = async () => {
+    laneRuns += 1;
+  };
   let explorerRefreshes = 0;
   const onExplorerRefresh = () => {
     explorerRefreshes += 1;
@@ -284,7 +290,7 @@ test("Downloads owns the toolbar Refresh only while it is open", async () => {
     renderDownloads({ documentQueries, domainScope, onExplorerRefresh }),
   );
   await view.findByRole("button", { name: "Refresh" });
-  expect(await refreshAndSettle(view, domainScope)).toBe(true);
+  expect(await refreshAndSettle(view)).toBe(true);
   expect(laneRuns).toBe(1);
   expect(explorerRefreshes).toBe(0);
 

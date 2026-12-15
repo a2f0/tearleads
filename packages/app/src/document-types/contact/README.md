@@ -88,7 +88,7 @@ runtime replacement; the discovery comparison alone cannot observe them.
 ## Roster and organization profiles
 
 Ordinary profiles are not canonical personal Me. The
-[profile identity resolver](../../../../app-domain/src/stores/org-manager/profileDocumentIdentity.ts)
+[profile binding resolver](../../mini-apps/org-manager/profile/profileDocumentBinding.ts)
 uses a known profile pointer when one is supplied; otherwise a persisted
 current identity wins over recovery identity and planned derivation. An
 unrelated document occupying the preferred creation-local ID must not override
@@ -98,7 +98,7 @@ rows, and other content remain on the same document; no histories are merged,
 rekeyed to another ID, or purged by this lookup.
 
 The
-[profile factories](../../../../app-domain/src/stores/org-manager/profileDocuments.ts)
+[engine profile document helpers](../../stores/org-manager/engineOrgProfileDocuments.ts)
 seed only a new birth. Editors opening an explicit profile pointer do not turn a
 failed lookup into creation. The resolver captures one Documents workflow
 runtime, and callers retain their generation guard across awaits so an old

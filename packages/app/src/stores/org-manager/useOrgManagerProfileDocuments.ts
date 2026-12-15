@@ -1,14 +1,8 @@
-import { captureDocumentsAuthority } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import {
-  createOrganizationProfileDocument,
-  type RosterProfileNames,
-} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
-import { ensureRosterProfileForUser } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type {
   ContainerNode,
   OrganizationDirectoryUser,
   Organizations,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import type { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
@@ -32,43 +26,6 @@ function activeOperationScope(
   return operationScope && isOperationScopeActive(operationScope)
     ? operationScope
     : null;
-}
-
-async function ensureSdkOrganizationProfileDocument(input: {
-  readonly documents: Tearleads["documents"];
-  readonly ensureOrganizationMetadataContainer: () => Promise<ContainerNode | null>;
-  readonly organizationId: string;
-  readonly scopeActive: () => boolean;
-  readonly tearleads: Tearleads;
-  readonly updateProfile: Organizations["updateProfile"];
-}): Promise<string | null> {
-  const {
-    documents,
-    ensureOrganizationMetadataContainer,
-    organizationId,
-    scopeActive,
-    tearleads,
-    updateProfile,
-  } = input;
-  const ensuredContainer = await ensureOrganizationMetadataContainer();
-  if (!ensuredContainer?.id || !scopeActive()) {
-    return null;
-  }
-
-  const authorityCurrent = captureDocumentsAuthority(tearleads);
-  const stillCurrent = () => authorityCurrent() && scopeActive();
-  const nextProfileDocumentId = await createOrganizationProfileDocument({
-    containerId: ensuredContainer.id,
-    documents,
-    organizationId,
-    stillCurrent,
-  });
-  if (!nextProfileDocumentId || !stillCurrent()) {
-    return null;
-  }
-
-  const updated = await updateProfile(nextProfileDocumentId);
-  return updated?.profileDocumentId ?? null;
 }
 
 function useEnsureRosterProfileDocument(input: {
@@ -101,32 +58,21 @@ function useEnsureRosterProfileDocument(input: {
         captureOperationScope,
         isOperationScopeActive,
       );
-      if (!operationScope) {
+      if (!operationScope || !engineClient) {
         return null;
       }
-      if (engineClient) {
-        return ensureEngineRosterProfileDocument({
-          apiBaseUrl,
-          client: engineClient,
-          ensureRosterProfileContainer,
-          infraOverlay: runtime.infra,
-          names,
-          organizationId: operationScope.organizationId,
-          scopeActive: () => isOperationScopeActive(operationScope),
-          selfUserId: operationScope.userId,
-          tearleads,
-          updateRosterEntry,
-          user,
-        });
-      }
-      return ensureRosterProfileForUser({
-        tearleads,
-        user,
+      return ensureEngineRosterProfileDocument({
+        apiBaseUrl,
+        client: engineClient,
+        ensureRosterProfileContainer,
+        infraOverlay: runtime.infra,
         names,
         organizationId: operationScope.organizationId,
-        selfUserId: operationScope.userId,
-        ensureRosterProfileContainer,
         scopeActive: () => isOperationScopeActive(operationScope),
+        selfUserId: operationScope.userId,
+        tearleads,
+        updateRosterEntry,
+        user,
       });
     },
     [
@@ -152,7 +98,6 @@ function useEnsureOrganizationProfileDocument(input: {
 }): (profileDocumentId: string | null) => Promise<string | null> {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
-  const { documents } = tearleads;
   const {
     apiBaseUrl,
     captureOperationScope,
@@ -170,28 +115,17 @@ function useEnsureOrganizationProfileDocument(input: {
         captureOperationScope,
         isOperationScopeActive,
       );
-      if (!operationScope) {
+      if (!operationScope || !engineClient) {
         return null;
       }
-      const scopeActive = () => isOperationScopeActive(operationScope);
-      if (engineClient) {
-        return ensureEngineOrganizationProfileDocument({
-          apiBaseUrl,
-          client: engineClient,
-          ensureOrganizationMetadataContainer,
-          infraOverlay: runtime.infra,
-          organizationId: operationScope.organizationId,
-          profileDocumentId,
-          scopeActive,
-          tearleads,
-          updateProfile,
-        });
-      }
-      return ensureSdkOrganizationProfileDocument({
-        documents,
+      return ensureEngineOrganizationProfileDocument({
+        apiBaseUrl,
+        client: engineClient,
         ensureOrganizationMetadataContainer,
+        infraOverlay: runtime.infra,
         organizationId: operationScope.organizationId,
-        scopeActive,
+        profileDocumentId,
+        scopeActive: () => isOperationScopeActive(operationScope),
         tearleads,
         updateProfile,
       });
@@ -199,7 +133,6 @@ function useEnsureOrganizationProfileDocument(input: {
     [
       apiBaseUrl,
       captureOperationScope,
-      documents,
       engineClient,
       ensureOrganizationMetadataContainer,
       isOperationScopeActive,

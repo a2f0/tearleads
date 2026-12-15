@@ -72,18 +72,16 @@ function useReplacementBilling(
       network: tearleads.network,
       organizations: {
         loadBilling: () => {
-          if (!targetOrganizationId) return Promise.resolve(null);
-          return engineClient
-            ? loadEngineBilling(engineClient, targetOrganizationId)
-            : tearleads.organizations.loadBillingForOrganization(
-                targetOrganizationId,
-              );
+          if (!targetOrganizationId || !engineClient) {
+            return Promise.resolve(null);
+          }
+          return loadEngineBilling(engineClient, targetOrganizationId);
         },
         startTrial: () => {
-          if (!targetOrganizationId) return Promise.resolve(null);
-          return engineClient
-            ? startEngineTrial(engineClient, targetOrganizationId)
-            : tearleads.organizations.startTrial(targetOrganizationId);
+          if (!targetOrganizationId || !engineClient) {
+            return Promise.resolve(null);
+          }
+          return startEngineTrial(engineClient, targetOrganizationId);
         },
       },
     }),

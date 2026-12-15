@@ -1,8 +1,7 @@
-import { loadDocumentIdentityCandidates } from "@tearleads/app-domain/stores/documents/documentIdentityCandidates";
 import { versionVectorsEqual } from "@tearleads/app-domain/utils/versionVector";
 import {
   deriveStableDocumentId,
-  documentReadPersistence,
+  type EngineClient,
 } from "@tearleads/client-sdk";
 import type { ContactsStoreState } from "./contactStoreTypes";
 import {
@@ -18,11 +17,7 @@ type SelfContactSelection =
   | { readonly status: "create"; readonly contactId: string }
   | { readonly status: "refused" };
 
-type SelfContactRecord =
-  | NonNullable<
-      Awaited<ReturnType<typeof documentReadPersistence.loadDocument>>
-    >
-  | EngineContactDocumentRecord;
+type SelfContactRecord = EngineContactDocumentRecord;
 
 interface SelfContactSelectionContext {
   readonly state: ContactsStoreState;
@@ -47,22 +42,16 @@ function collectSelfContactCandidateIds(
 
 async function loadSelfContactKnownIds(
   state: ContactsStoreState,
+  engineClient: EngineClient,
   identity: ResolvedSelfContactIdentity,
 ): Promise<Set<string>> {
   // The query is bounded to D's keys and aliases. Keep every match, including
   // out-of-place recovery aliases: placement guards refuse them, not omission.
-  const engineClient = state.runtime.engineClient ?? null;
-  const candidates = engineClient
-    ? await loadEngineDocumentIdentityCandidates(
-        engineClient,
-        identity.documentId,
-        [identity.localId, identity.documentId],
-      )
-    : await loadDocumentIdentityCandidates(
-        state.runtime.documents.infra.execSql,
-        identity.documentId,
-        [identity.localId, identity.documentId],
-      );
+  const candidates = await loadEngineDocumentIdentityCandidates(
+    engineClient,
+    identity.documentId,
+    [identity.localId, identity.documentId],
+  );
   const knownIds = new Set(candidates.map((row) => row.localId));
   for (const [id, entry] of state.entriesById) {
     if (
@@ -148,19 +137,16 @@ function advanceSelfContactSelection(
 
 async function evaluateSelfContactCandidates(
   context: SelfContactSelectionContext,
+  engineClient: EngineClient,
   candidateIds: Iterable<string>,
   current: () => boolean,
 ): Promise<SelfContactSelection> {
-  const { execSql } = context.state.runtime.documents.infra;
-  const engineClient = context.state.runtime.engineClient ?? null;
   let selection: SelfContactSelection = {
     status: "create",
     contactId: context.identity.localId,
   };
   for (const id of candidateIds) {
-    const record = engineClient
-      ? await loadEngineContactDocumentRecord(engineClient, id)
-      : await documentReadPersistence.loadDocument(execSql, id);
+    const record = await loadEngineContactDocumentRecord(engineClient, id);
     const inspected = inspectSelfContactRecord(context, id, record, current());
     if (inspected.status === "refused") return inspected;
     if (inspected.status === "missing") continue;
@@ -193,10 +179,9 @@ export async function loadSelfContactSelection(
   current: () => boolean,
 ): Promise<SelfContactSelection> {
   if (!current()) return { status: "refused" };
-  const { execSql } = state.runtime.documents.infra;
   const engineClient = state.runtime.engineClient ?? null;
   const containerId = state.runtime.documents.state.containerId;
-  if (!containerId) return { status: "refused" };
+  if (!engineClient || !containerId) return { status: "refused" };
   const placements = (await state.runtime.listPendingWrites()).filter(
     (item) =>
       item.objectKind === "document" &&
@@ -211,16 +196,14 @@ export async function loadSelfContactSelection(
     return { status: "refused" };
   }
 
-  const remoteAlias = engineClient
-    ? await findEngineLocalIdByDocumentId(engineClient, identity.documentId)
-    : await documentReadPersistence.findLocalIdByDocumentId(
-        execSql,
-        identity.documentId,
-      );
+  const remoteAlias = await findEngineLocalIdByDocumentId(
+    engineClient,
+    identity.documentId,
+  );
   if (!current()) return { status: "refused" };
   // Include matching unhydrated and recovery aliases, not every history in
   // the address book. Recheck all placement/access guards on the loaded rows.
-  const knownIds = await loadSelfContactKnownIds(state, identity);
+  const knownIds = await loadSelfContactKnownIds(state, engineClient, identity);
   if (!current()) return { status: "refused" };
   const context: SelfContactSelectionContext = {
     state,
@@ -232,6 +215,7 @@ export async function loadSelfContactSelection(
   };
   return evaluateSelfContactCandidates(
     context,
+    engineClient,
     collectSelfContactCandidateIds(context),
     current,
   );

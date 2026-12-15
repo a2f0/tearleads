@@ -82,10 +82,7 @@ Some of that cost is deliberate:
   [`shareContainerWithGroup`](../../../packages/app/test/helpers/dual-pane/dualPaneSharingKit.tsx)
   use it and assert the result, so a stall fails at the step that caused it.
   Other call sites wrap `waitForAppTestRuntimeToSettle` in one `act` scope; a
-  stall there shows up as `App runtime settle timed out` in the app log. The
-  short timeouts in
-  [`organizationReadModelRealtime.idle.test.ts`](../../../packages/app/src/providers/sdk/organizationReadModelRealtime.idle.test.ts)
-  emit that diagnostic on purpose.
+  stall there shows up as `App runtime settle timed out` in the app log.
 - **Sign a single successor in-process.**
   [`test/helpers/longPrincipalHistory.ts`](../../../packages/api/test/helpers/longPrincipalHistory.ts)
   in the API signs one new [principal

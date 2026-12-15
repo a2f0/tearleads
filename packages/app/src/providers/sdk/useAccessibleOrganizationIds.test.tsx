@@ -2,12 +2,14 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   createDomainScope,
   type DomainScope,
-  getOrCreateDomainSyncCoordinator,
   type LocalOrganizationSummary,
   type OrganizationMembership,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { isDetachedOrganizationId } from "../../stores/explorer/orphanedDocuments";
+import * as EngineOrgQueries from "../engine/engineOrgQueries";
+import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
 import * as TearleadsProvider from "./TearleadsProvider";
 import { useAccessibleOrganizationIds } from "./useAccessibleOrganizationIds";
@@ -40,8 +42,15 @@ function setupScope(params: {
   >();
   const listLocalOrganizations =
     params.listLocalOrganizations ?? mock(async () => []);
+  const mockEngine = createMockEngineClient();
 
   spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+    spyOn(EngineOrgQueries, "listEngineLocalOrganizations").mockImplementation(
+      () => listLocalOrganizations(),
+    ),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       organizations: {
         listLocalOrganizations,
@@ -61,6 +70,7 @@ function setupScope(params: {
       auth: {
         defaultOrganizationId: params.defaultOrganizationId ?? "org-personal",
         organizationId: params.currentOrganizationId ?? "org-personal",
+        userId: "user-1",
       },
       infra: { dbStatus: "ready" },
       state: { domainScope },
@@ -73,6 +83,7 @@ function setupScope(params: {
       for (const listener of [...listeners]) listener(list);
     },
     listLocalOrganizations,
+    mockEngine,
   };
 }
 
@@ -137,14 +148,11 @@ test("offline fallback includes only workspace roots, coalesces sync bursts, and
   expect(result.current).toBeUndefined();
   await waitFor(() => expect(resolvers).toHaveLength(1));
 
-  // Trigger a rapid burst of sync-coordinator notifications; they must coalesce
+  // Trigger a rapid burst of engine slice updates; they must coalesce
   // into a single follow-up read.
-  const coordinator = getOrCreateDomainSyncCoordinator(ctx.domainScope);
   act(() => {
     for (let index = 0; index < 4; index += 1) {
-      coordinator
-        .registerLane(`org-burst-${index}`, { run: async () => undefined })
-        .requestSync();
+      ctx.mockEngine.emitSlice("org-manager");
     }
   });
   await new Promise((resolve) => setTimeout(resolve, 500));

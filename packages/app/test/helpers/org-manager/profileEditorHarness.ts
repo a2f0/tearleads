@@ -16,9 +16,9 @@ import * as SdkProvider from "../../../src/providers/sdk/TearleadsProvider";
 import * as OrgManagerProvider from "../../../src/stores/org-manager/OrgManagerProvider";
 
 export const PROFILE_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
-export const PROFILE_USER_ID = "00000000-0000-4000-8000-000000000002";
-export const PROFILE_CONTAINER_ID = "00000000-0000-4000-8000-000000000003";
-export const UNKNOWN_PROFILE_ROW = {
+const PROFILE_USER_ID = "00000000-0000-4000-8000-000000000002";
+const PROFILE_CONTAINER_ID = "00000000-0000-4000-8000-000000000003";
+const UNKNOWN_PROFILE_ROW = {
   type: "future-profile-field",
   label: "Preserve this row",
   opaque: "retained-value",

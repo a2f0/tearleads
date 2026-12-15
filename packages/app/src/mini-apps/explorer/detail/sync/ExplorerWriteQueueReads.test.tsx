@@ -1,26 +1,37 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type {
   ContainerDocumentQueries,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
-import {
-  createDomainScope,
-  type DomainScope,
-  getDomainSyncCoordinatorSnapshot,
-  getOrCreateDomainSyncCoordinator,
-} from "@tearleads/client-sdk";
+import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   ARCHIVE_NODE,
   item,
   uploadManager,
 } from "../../../../../test/helpers/explorer/syncPanelFixtures";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerOutgoingPanel } from "../transfers/ExplorerOutgoingPanel";
 
 // How the Outgoing tab reads the durable write queue through its shared store.
 
-afterEach(() => cleanup());
+let mockEngine = createMockEngineClient();
+let engineSpy: ReturnType<typeof spyOn> | null = null;
+
+beforeEach(() => {
+  mockEngine = createMockEngineClient();
+  engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
+});
+
+afterEach(() => {
+  cleanup();
+  engineSpy?.mockRestore();
+});
 
 function renderPanelLoader(
   documentQueries: ContainerDocumentQueries,
@@ -104,7 +115,6 @@ test("coalesces a burst of sync signals and keeps stale rows while re-reading", 
     },
   } as unknown as ContainerDocumentQueries;
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
 
   const view = renderPanelLoader(documentQueries, domainScope);
   expect(queryCount).toBe(1);
@@ -112,9 +122,9 @@ test("coalesces a burst of sync signals and keeps stale rows while re-reading", 
   // A burst of sync signals while the first scan is still pending must queue
   // exactly one re-read, not one heavy scan per signal.
   await act(async () => {
-    for (const key of ["burst-a", "burst-b", "burst-c"]) {
-      coordinator.registerLane(key, { run: async () => undefined });
-    }
+    mockEngine.emitSlice("sync-queues");
+    mockEngine.emitSlice("sync-queues");
+    mockEngine.emitSlice("sync-queues");
   });
   expect(queryCount).toBe(1);
 
@@ -249,12 +259,8 @@ test("reloads a settled write while another sync lane remains active", async () 
       return pendingItems;
     },
   } as unknown as ContainerDocumentQueries;
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  const activeUpload = coordinator.beginUploadLane("write-queue-active-upload");
-  const lane = coordinator.registerLane("write-queue-settlement-test", {
-    run: async () => {
-      pendingItems = [];
-    },
+  mockEngine.setSyncStatus({
+    pendingAttachmentSyncs: [{ documentId: "doc-other", localId: "other" }],
   });
   const view = renderPanelLoader(documentQueries, domainScope);
 
@@ -262,24 +268,12 @@ test("reloads a settled write while another sync lane remains active", async () 
     await view.findByRole("button", { name: "Open object: Offline note" }),
   ).toBeTruthy();
   await act(async () => {
-    lane.requestSync();
+    pendingItems = [];
+    mockEngine.emitSlice("sync-queues");
   });
 
-  try {
-    await waitFor(() => {
-      expect(queryCount).toBeGreaterThanOrEqual(2);
-      expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy();
-    });
-    const snapshot = getDomainSyncCoordinatorSnapshot(domainScope);
-    expect(snapshot.hasPendingWork).toBe(true);
-    expect(
-      snapshot.lanes.find(
-        (snapshotLane) => snapshotLane.key === "write-queue-active-upload",
-      )?.running,
-    ).toBe(true);
-  } finally {
-    await act(async () => {
-      activeUpload.complete();
-    });
-  }
+  await waitFor(() => {
+    expect(queryCount).toBeGreaterThanOrEqual(2);
+    expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy();
+  });
 });

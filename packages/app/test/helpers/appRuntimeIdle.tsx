@@ -12,10 +12,6 @@ import {
 } from "../../src/providers/sdk/TearleadsProvider";
 import { observeIdentityLinkRuntime } from "./identityLinkFixtures";
 import { getProxiedApiNetworkActivitySnapshot } from "./msw/server";
-import {
-  hasPendingOrganizationRuntimeWork,
-  observeOrganizationRuntime,
-} from "./organizationRuntimeIdle";
 
 interface AppTestRuntimeSettleOptions {
   apiQuietMs?: number;
@@ -120,7 +116,6 @@ function reportSettleTimeout(phase: string): false {
     JSON.stringify({
       phase,
       network: getProxiedApiNetworkActivitySnapshot(),
-      organizationPending: hasPendingOrganizationRuntimeWork(),
       scopes: [...activeDomainScopeMountCounts.keys()].map((scope) =>
         getDomainSyncCoordinatorSnapshot(scope),
       ),
@@ -173,8 +168,7 @@ async function waitForAppTestRuntimeFinalDrain(input: {
     if (
       activity.activeRequestCount === 0 &&
       activity.completedRequestCount === lastCompletedRequestCount &&
-      !hasObservedDomainSyncPendingWork() &&
-      !hasPendingOrganizationRuntimeWork()
+      !hasObservedDomainSyncPendingWork()
     ) {
       if (Date.now() - quietStartedAt >= quietMs) {
         return true;
@@ -196,7 +190,6 @@ export function AppTestRuntimeScopeProbe() {
     state: { domainScope },
   } = useTearleadsRuntime();
 
-  useEffect(() => observeOrganizationRuntime(tearleads), [tearleads]);
   useEffect(() => observeIdentityLinkRuntime(tearleads), [tearleads]);
 
   useEffect(() => {

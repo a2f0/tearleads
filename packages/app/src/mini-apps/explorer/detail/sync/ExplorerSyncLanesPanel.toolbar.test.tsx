@@ -1,11 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import type { DomainScope } from "@tearleads/client-sdk";
-import {
-  createDomainScope,
-  getOrCreateDomainSyncCoordinator,
-  requestAllDomainSyncLanes,
-  waitForDomainSyncCoordinatorToSettle,
-} from "@tearleads/client-sdk";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import {
   useWindowRefreshMenuItemValue,
   useWindowTitleBarActions,
@@ -18,11 +12,22 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerSyncLanesPanel } from "./ExplorerSyncLanesPanel";
 
+let engineSpy: ReturnType<typeof spyOn> | null = null;
+
+beforeEach(() => {
+  engineSpy?.mockRestore();
+  engineSpy = null;
+});
+
 afterEach(() => {
   cleanup();
+  engineSpy?.mockRestore();
+  engineSpy = null;
   globalThis.localStorage.clear();
 });
 
@@ -78,13 +83,20 @@ function renderSyncLanesPanelContainer(input: {
 
 test("ExplorerSyncLanesPanel triggers a manual sync from Refresh", async () => {
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
   let runCount = 0;
-  coordinator.registerLane("lane-a", {
-    run: async () => {
-      runCount += 1;
+  const mockEngine = createMockEngineClient({
+    dispatch: (command) => {
+      if (command.method === "syncNow") {
+        runCount += 1;
+        return { kind: "ok" };
+      }
+      return undefined;
     },
   });
+  engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 
   const view = renderSyncLanesPanelContainer({ domainScope });
 
@@ -93,27 +105,22 @@ test("ExplorerSyncLanesPanel triggers a manual sync from Refresh", async () => {
   });
   fireEvent.click(button);
 
-  expect(
-    await waitForDomainSyncCoordinatorToSettle(domainScope, {
-      quietMs: 0,
-      timeoutMs: 1_000,
-    }),
-  ).toBe(true);
-  expect(runCount).toBe(1);
+  await waitFor(() => {
+    expect(runCount).toBe(1);
+  });
 });
 
 test("ExplorerSyncLanesPanel keeps Refresh enabled while syncing", async () => {
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  let releaseLane: () => void = () => undefined;
-  coordinator.registerLane("lane-a", {
-    run: () =>
-      new Promise<void>((resolve) => {
-        releaseLane = resolve;
-      }),
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      rootRefreshInProgress: true,
+    },
   });
-  // Kick off a sync that stays in flight so the snapshot reports pending work.
-  requestAllDomainSyncLanes(domainScope);
+  engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 
   const view = renderSyncLanesPanelContainer({ domainScope });
 
@@ -126,45 +133,55 @@ test("ExplorerSyncLanesPanel keeps Refresh enabled while syncing", async () => {
   await waitFor(() => {
     expect(button.disabled).toBe(false);
   });
-
-  releaseLane();
-  await waitForDomainSyncCoordinatorToSettle(domainScope, {
-    quietMs: 0,
-    timeoutMs: 1_000,
-  });
 });
 
 test("Clear completed hides completed lanes from list and metrics, keeps others, and reappears on rerun", async () => {
   const domainScope = createDomainScope();
-  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
-  let completeRuns = 0;
-  const completeLane = coordinator.registerLane("documents:alpha", {
-    label: "Alpha",
-    run: async () => {
-      completeRuns += 1;
+  let refreshCount = 0;
+  const mockEngine = createMockEngineClient({
+    dispatch: (command) => {
+      if (command.method === "syncNow") {
+        refreshCount += 1;
+        mockEngine.emitSyncStatus({
+          pendingDocumentSyncs: [{ documentId: "doc-beta", localId: "beta" }],
+          rootListingConfirmed: true,
+          rootListingConfirmedAt: `2026-12-15T00:0${refreshCount}:00.000Z`,
+          rootRefreshInProgress: true,
+          treeReady: true,
+        });
+        mockEngine.emitSyncStatus({
+          pendingDocumentSyncs: [{ documentId: "doc-beta", localId: "beta" }],
+          rootListingConfirmed: true,
+          rootListingConfirmedAt: `2026-12-15T00:0${refreshCount}:00.000Z`,
+          rootRefreshInProgress: false,
+          treeReady: true,
+        });
+        return { kind: "ok" };
+      }
+      return undefined;
+    },
+    initialSyncStatus: {
+      pendingDocumentSyncs: [{ documentId: "doc-beta", localId: "beta" }],
+      treeReady: false,
     },
   });
-  const failingLane = coordinator.registerLane("documents:beta", {
-    label: "Beta",
-    onUnexpectedError: () => undefined,
-    run: async () => {
-      throw new Error("still broken");
-    },
-  });
+  engineSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 
   const view = renderSyncLanesPanelContainer({ domainScope });
   const clearButton = (await view.findByRole("button", {
     name: EXPLORER_LABELS.syncLanesClearCompletedAction,
   })) as HTMLButtonElement;
-  // Both lanes are idle before running, so there is nothing completed to clear.
   expect(clearButton.disabled).toBe(true);
 
   await act(async () => {
-    completeLane.requestSync();
-    failingLane.requestSync();
-    await waitForDomainSyncCoordinatorToSettle(domainScope, {
-      quietMs: 0,
-      timeoutMs: 1_000,
+    mockEngine.emitSyncStatus({
+      pendingDocumentSyncs: [{ documentId: "doc-beta", localId: "beta" }],
+      rootListingConfirmed: true,
+      rootListingConfirmedAt: "2026-12-15T00:00:00.000Z",
+      treeReady: true,
     });
   });
 
@@ -190,9 +207,6 @@ test("Clear completed hides completed lanes from list and metrics, keeps others,
   expect(view.getByRole("button", { name: /Complete/u }).textContent).toBe(
     "0Complete",
   );
-  expect(view.getByRole("button", { name: /Errors/u }).textContent).toBe(
-    "1Errors",
-  );
   expect(
     view.container.querySelectorAll(".explorer-sync-lane-table-row"),
   ).toHaveLength(1);
@@ -200,22 +214,20 @@ test("Clear completed hides completed lanes from list and metrics, keeps others,
   // Persists across unmount/remount within the same scope.
   view.unmount();
   const reopened = renderSyncLanesPanelContainer({ domainScope });
-  expect(
-    reopened.getByRole("button", { name: /Registered/u }).textContent,
-  ).toBe("1Registered");
+  await waitFor(() => {
+    expect(
+      reopened.getByRole("button", { name: /Registered/u }).textContent,
+    ).toBe("1Registered");
+  });
   expect(reopened.getByRole("button", { name: /Complete/u }).textContent).toBe(
     "0Complete",
   );
 
-  // Refresh still re-drives the cleared pump lane, which immediately reappears.
+  // Refresh still re-drives the cleared lane, which immediately reappears.
   await act(async () => {
     fireEvent.click(reopened.getByRole("button", { name: "Refresh" }));
-    await waitForDomainSyncCoordinatorToSettle(domainScope, {
-      quietMs: 0,
-      timeoutMs: 1_000,
-    });
   });
-  expect(completeRuns).toBe(2);
+  expect(refreshCount).toBe(1);
   await waitFor(() => {
     expect(
       reopened.getByRole("button", { name: /Complete/u }).textContent,
@@ -236,13 +248,10 @@ test("Clear completed hides completed lanes from list and metrics, keeps others,
       reopened.getByRole("button", { name: /Complete/u }).textContent,
     ).toBe("0Complete");
   });
-  expect(
-    reopened.getByRole("button", { name: /Registered/u }).textContent,
-  ).toBe("1Registered");
   reopened.rerender(
     renderSyncLanesPanelElement({
       domainScope,
-      selectedLaneKey: "documents:alpha",
+      selectedLaneKey: "engine:containers",
     }),
   );
   expect(
@@ -250,6 +259,5 @@ test("Clear completed hides completed lanes from list and metrics, keeps others,
       name: EXPLORER_LABELS.syncLanesClearCompletedAction,
     }),
   ).toBeNull();
-  expect(reopened.getByText("documents:alpha")).toBeTruthy();
-  coordinator.dispose();
+  expect(reopened.getByText("engine:containers")).toBeTruthy();
 });

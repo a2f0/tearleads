@@ -7,7 +7,7 @@ import {
   type SeedProgressCallback,
   throwIfSeedAborted,
 } from "@tearleads/app-domain/providers/seed/seedSession";
-import { SYNC_REFUSALS_NAMESPACE } from "@tearleads/app-domain/providers/seed/seedSyncRefusalsRemote";
+import { SYNC_REFUSALS_NAMESPACE } from "@tearleads/app-domain/providers/seed/syncRefusalsConstants";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { resolveCanonicalApiOrigin } from "../engine/engineLiveSyncCredentials";

@@ -7,6 +7,7 @@ import {
   removeDocumentPhoto,
 } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import { useContext } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
   DocumentContext,
@@ -28,7 +29,8 @@ export function useContactPhotos({
 }) {
   const store = useContext(DocumentContext);
   const document = useDocument();
-  const { infra, state } = useTearleadsRuntime();
+  const { infra } = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const imageUrlBySlotId = useAttachmentImageUrls(
     document.attachments,
     document.attachmentStorageKeyBySlotId,
@@ -62,7 +64,7 @@ export function useContactPhotos({
         onSelectedAttachment={onSelectedAttachment}
         previewNotice={{
           blobStore: infra.blobStore,
-          domainScope: state.domainScope,
+          engineClient,
         }}
         onClearAttachment={(slotId) => {
           if (store) removeDocumentPhoto(store, CONTACT_PHOTOS, slotId);

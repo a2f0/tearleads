@@ -6,6 +6,10 @@ import type {
 } from "@tearleads/client-sdk";
 import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
 import {
+  registerEngineDocumentWriteProbe,
+  unregisterEngineDocumentWriteProbe,
+} from "../../providers/db/engineDocumentWritesRegistry";
+import {
   createDocumentStoreLifecycle,
   createInitialStoreState,
   type EngineDocumentStoreOptions,
@@ -219,6 +223,7 @@ export function getOrCreateEngineDocumentStore(
   const lifecycle = createDocumentStoreLifecycle(client, localId, state, () => {
     if (storeRef && byId.get(localId) === storeRef) {
       byId.delete(localId);
+      unregisterEngineDocumentWriteProbe(client, localId, storeRef);
     }
   });
   const opsCtx = createOpsContext(client, localId, state, lifecycle);
@@ -283,5 +288,6 @@ export function getOrCreateEngineDocumentStore(
 
   storeRef = store;
   byId.set(localId, store);
+  registerEngineDocumentWriteProbe(client, localId, store);
   return store;
 }

@@ -1,13 +1,12 @@
-import {
-  type ContainerDocumentQueries,
-  type DomainScope,
-  type DomainSyncSnapshot,
-  getDomainSyncCoordinatorSnapshot,
-  requestAllDomainSyncLanes,
+import type {
+  ContainerDocumentQueries,
+  DomainScope,
+  DomainSyncSnapshot,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import { MiniAppPanel } from "../../../../components/mini-app/MiniAppLayout";
+import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { useTearleadsExternalStoreSnapshot } from "../../../../providers/sdk/useTearleadsSubscription";
 import {
@@ -94,6 +93,7 @@ export function ExplorerSyncLanesPanel(params: {
   onOpenLaneDetail: (laneKey: string) => void;
   selectedLaneKey: string | null;
 }) {
+  const engineClient = useIdentityEngineClient();
   const snapshot = useDomainSyncSnapshot(params.domainScope);
   const { documentQueries, domainScope, onOpenDocument, selectedLaneKey } =
     params;
@@ -120,19 +120,16 @@ export function ExplorerSyncLanesPanel(params: {
         : undefined,
     [documentQueries, loadDocumentSummary, onOpenDocument],
   );
-  const handleRefresh = useCallback(
-    () => requestAllDomainSyncLanes(domainScope),
-    [domainScope],
-  );
+  const handleRefresh = useCallback(() => {
+    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+  }, [engineClient]);
   const hasCompletedLanes = useMemo(
     () => visibleSnapshot.lanes.some((lane) => lane.status === "complete"),
     [visibleSnapshot.lanes],
   );
   const handleClearCompleted = useCallback(() => {
-    dismissedStore.dismissCompleted(
-      getDomainSyncCoordinatorSnapshot(domainScope).lanes,
-    );
-  }, [dismissedStore, domainScope]);
+    dismissedStore.dismissCompleted(snapshot.lanes);
+  }, [dismissedStore, snapshot.lanes]);
 
   // Re-requesting is idempotent and must remain enabled while lanes are pending:
   // a stuck queue is exactly when this escape hatch is needed (issue #1672).

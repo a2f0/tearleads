@@ -1,12 +1,13 @@
-import { afterEach, expect, jest, test } from "bun:test";
+import { afterEach, expect, jest, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
   type DomainScope,
-  getOrCreateDomainSyncCoordinator,
   type PendingDownloadQueueItem,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import { getOrCreateExplorerUploadHistory } from "../../stores/explorer/explorerUploadHistory";
 import type {
   ExplorerUploadItem,
@@ -14,19 +15,16 @@ import type {
 } from "../../stores/explorer/explorerUploadItemMachine";
 import { usePopoverTransfers } from "./usePopoverTransfers";
 
-const scopes: DomainScope[] = [];
+const spies: Array<{ mockRestore: () => void }> = [];
 
 afterEach(() => {
   cleanup();
   jest.useRealTimers();
-  for (const scope of scopes.splice(0))
-    getOrCreateDomainSyncCoordinator(scope).dispose();
+  for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
 function createScope(): DomainScope {
-  const scope = createDomainScope();
-  scopes.push(scope);
-  return scope;
+  return createDomainScope();
 }
 
 const DOWNLOAD: PendingDownloadQueueItem = {
@@ -83,6 +81,12 @@ async function elapse(ms: number) {
 test("the download queue is read while the popover is open, and only then", async () => {
   jest.useFakeTimers();
   const domainScope = createScope();
+  const mockEngine = createMockEngineClient();
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+  );
   const { counter, queries } = countingQueries();
   const popover = renderHook(() =>
     usePopoverTransfers({
@@ -100,18 +104,16 @@ test("the download queue is read while the popover is open, and only then", asyn
     status: "read",
   });
 
-  // A lane run while the popover is open re-reads the queue...
-  const lane = getOrCreateDomainSyncCoordinator(domainScope).registerLane(
-    "documents:folder",
-    { run: async () => undefined },
-  );
-  lane.requestSync();
+  // An engine slice update while the popover is open re-reads the queue...
+  await act(async () => {
+    mockEngine.emitSlice("sync-queues");
+  });
   await elapse(1000);
   expect(counter.reads).toBe(2);
 
   // ...and the same signal after it closes reads nothing.
   popover.unmount();
-  lane.requestSync();
+  mockEngine.emitSlice("sync-queues");
   await elapse(1000);
   expect(counter.reads).toBe(2);
 });
