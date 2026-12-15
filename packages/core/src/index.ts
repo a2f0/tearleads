@@ -165,6 +165,28 @@ export {
 } from "./generated/tearleads/core/v1/transparency_client";
 export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
 export {
+  createEngineBlobServiceClient,
+  type EngineBlobServiceClient,
+} from "./generated/tearleads/engine/v1/blobs_client";
+export {
+  BlobInfoAttachmentKind,
+  BlobInfoSortDirection,
+  BlobInfoSortKey,
+} from "./generated/tearleads/engine/v1/blobs_pb";
+export {
+  createEngineSliceServiceClient,
+  type EngineSliceServiceClient,
+} from "./generated/tearleads/engine/v1/slices_client";
+export {
+  createEngineSystemServiceClient,
+  type EngineSystemServiceClient,
+} from "./generated/tearleads/engine/v1/system_client";
+export {
+  createEngineThumbnailServiceClient,
+  type EngineThumbnailServiceClient,
+} from "./generated/tearleads/engine/v1/thumbnails_client";
+export { BlobThumbnailStatus as CoreBlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_pb";
+export {
   createDocumentProjectorServiceClient,
   type DocumentProjectorServiceClient,
 } from "./generated/tearleads/viewmodels/v1/documents_client";

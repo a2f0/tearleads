@@ -1,0 +1,179 @@
+//! Stateful binary Protobuf RPC dispatcher (`tearleads.engine.v1.*`) over
+//! `tearleads-proto` generated `&mut self` service traits and dispatchers.
+//!
+//! Uses the same `tearleads.core.v1.RpcRequest` / `RpcResponse` wire envelope
+//! as `tearleads-wasm` and `tearleads-ffi` so TypeScript and multi-language
+//! generated clients share one `bytes -> bytes` transport contract.
+
+use tearleads_proto::engine::v1::{
+    dispatch_engine_blob_service, dispatch_engine_slice_service, dispatch_engine_system_service,
+    dispatch_engine_thumbnail_service,
+};
+use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::{DecodeError, Message as _};
+use zeroize::Zeroize as _;
+
+use crate::host_bridge::EngineHostCallbacks;
+use crate::session_state::WasmEngineState;
+
+/// Package prefix owned by stateful `tearleads-engine-wasm` Protobuf services.
+pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.v1.";
+
+/// Structured error converted into `tearleads.core.v1.ErrorResponse`.
+#[derive(Debug)]
+pub(crate) struct EngineProtoError {
+    pub(crate) code: ErrorCode,
+    pub(crate) message: String,
+}
+
+impl EngineProtoError {
+    pub(crate) fn decode(err: &DecodeError) -> Self {
+        Self {
+            code: ErrorCode::DecodeError,
+            message: format!("failed to decode request payload: {err}"),
+        }
+    }
+
+    pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
+        Self {
+            code: ErrorCode::InvalidArgument,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn resource_exhausted(message: impl Into<String>) -> Self {
+        Self {
+            code: ErrorCode::ResourceExhausted,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn from_cmd_err((tag, message): (&'static str, String)) -> Self {
+        let code = match tag {
+            "invalid_params" | "local_seeding_disabled" | "unsaved_session_edits" => {
+                ErrorCode::InvalidArgument
+            }
+            "not_found" => ErrorCode::NotFound,
+            "resource_exhausted" => ErrorCode::ResourceExhausted,
+            _ => ErrorCode::Internal,
+        };
+        Self { code, message }
+    }
+}
+
+/// Mutable per-call execution context implementing generated stateful
+/// `tearleads.engine.v1.*Handler` traits.
+pub(crate) struct EngineDispatchCtx<'a, H: EngineHostCallbacks> {
+    pub(crate) host: &'a H,
+    pub(crate) state: &'a mut WasmEngineState,
+}
+
+/// Validates that a required Protobuf string field is non-empty.
+pub(crate) fn require_non_empty<'a>(
+    value: &'a str,
+    field: &str,
+) -> Result<&'a str, EngineProtoError> {
+    if value.is_empty() {
+        return Err(EngineProtoError::invalid_argument(format!(
+            "missing required non-empty string field '{field}'"
+        )));
+    }
+    Ok(value)
+}
+
+/// Validates an optional Protobuf string field: `None` is permitted, while
+/// `Some("")` is rejected to match the JSON `opt_str` contract.
+pub(crate) fn validate_opt_non_empty<'a>(
+    value: Option<&'a str>,
+    field: &str,
+) -> Result<Option<&'a str>, EngineProtoError> {
+    match value {
+        None => Ok(None),
+        Some("") => Err(EngineProtoError::invalid_argument(format!(
+            "optional field '{field}' must not be empty"
+        ))),
+        Some(non_empty) => Ok(Some(non_empty)),
+    }
+}
+
+/// Dispatches an encoded `tearleads.core.v1.RpcRequest` against `host` and
+/// mutable per-instance `state`, wiping the caller's request buffer before
+/// returning the encoded `tearleads.core.v1.RpcResponse`.
+#[must_use]
+pub fn dispatch_engine_proto_owned_with_state<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    mut request_bytes: Vec<u8>,
+) -> Vec<u8> {
+    let response = dispatch_engine_proto_with_state(host, state, &request_bytes);
+    request_bytes.zeroize();
+    response
+}
+
+/// Dispatches an encoded `tearleads.core.v1.RpcRequest` targeting
+/// `tearleads.engine.v1.*` against `host` and mutable per-instance `state`,
+/// returning an encoded `tearleads.core.v1.RpcResponse`.
+#[must_use]
+pub fn dispatch_engine_proto_with_state<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    request_bytes: &[u8],
+) -> Vec<u8> {
+    let response = match RpcRequest::decode(request_bytes) {
+        Ok(request) => dispatch_decoded_request(host, state, &request),
+        Err(err) => error_response(
+            ErrorCode::DecodeError,
+            format!("failed to decode request: {err}"),
+        ),
+    };
+    response.encode_to_vec()
+}
+
+fn dispatch_decoded_request<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    request: &RpcRequest,
+) -> RpcResponse {
+    let method = request.method.as_str();
+    let payload = request.payload.as_slice();
+    let mut ctx = EngineDispatchCtx { host, state };
+
+    let dispatched = dispatch_engine_system_service(&mut ctx, method, payload, |err| {
+        EngineProtoError::decode(&err)
+    })
+    .or_else(|| {
+        dispatch_engine_blob_service(&mut ctx, method, payload, |err| {
+            EngineProtoError::decode(&err)
+        })
+    })
+    .or_else(|| {
+        dispatch_engine_thumbnail_service(&mut ctx, method, payload, |err| {
+            EngineProtoError::decode(&err)
+        })
+    })
+    .or_else(|| {
+        dispatch_engine_slice_service(&mut ctx, method, payload, |err| {
+            EngineProtoError::decode(&err)
+        })
+    });
+
+    match dispatched {
+        Some(Ok(bytes)) => RpcResponse {
+            result: Some(rpc_response::Result::Payload(bytes)),
+        },
+        Some(Err(err)) => error_response(err.code, err.message),
+        None => error_response(
+            ErrorCode::Unimplemented,
+            format!("unimplemented engine RPC method: {method}"),
+        ),
+    }
+}
+
+fn error_response(code: ErrorCode, message: String) -> RpcResponse {
+    RpcResponse {
+        result: Some(rpc_response::Result::Error(ErrorResponse {
+            code: code.into(),
+            message,
+        })),
+    }
+}

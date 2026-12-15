@@ -12,11 +12,15 @@ impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
     fn generate(&mut self, service: prost_build::Service, buf: &mut String) {
         let trait_name = format!("{}Handler", service.name);
         let dispatch_fn_name = format!("dispatch_{}", to_snake_case(&service.name));
+        let is_stateful = service.package.starts_with("tearleads.engine.");
+        let self_ref = if is_stateful { "&mut self" } else { "&self" };
+        let handler_ref = if is_stateful { "&mut H" } else { "&H" };
 
         let _ = writeln!(buf);
         let _ = writeln!(
             buf,
-            "/// Generated handler trait for `{}`.",
+            "/// Generated {}handler trait for `{}`.",
+            if is_stateful { "stateful " } else { "" },
             service.proto_name
         );
         let _ = writeln!(buf, "pub trait {trait_name} {{");
@@ -30,7 +34,7 @@ impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
             );
             let _ = writeln!(
                 buf,
-                "    fn {name}(&self, request: {input}) -> Result<{output}, Self::Error>;",
+                "    fn {name}({self_ref}, request: {input}) -> Result<{output}, Self::Error>;",
                 name = method.name,
                 input = method.input_type,
                 output = method.output_type,
@@ -45,7 +49,7 @@ impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
             service.proto_name
         );
         let _ = writeln!(buf, "pub fn {dispatch_fn_name}<H, E>(");
-        let _ = writeln!(buf, "    handler: &H,");
+        let _ = writeln!(buf, "    handler: {handler_ref},");
         let _ = writeln!(buf, "    method: &str,");
         let _ = writeln!(buf, "    payload: &[u8],");
         let _ = writeln!(
