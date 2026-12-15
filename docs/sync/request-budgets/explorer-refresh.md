@@ -12,13 +12,14 @@ hint that was lost while the socket stayed connected. Rebuild Sync State, a
 toolbar action while Explorer's Sync Lanes view is open, keeps what Refresh did
 before: it re-lists the folder tree from no watermark, lists every known lane
 and revalidates every registered document, and the discovered-document primer
-registers every document the device holds. It is the one on-demand action
-that re-lists the folder tree from no watermark and re-reads every registered
-document. A catch-up lists from watermarks, so it does not see access a
-principal policy changed on a row the device already holds, which
-republishes nothing
-([not covered](../document-listing-coverage.md#which-lanes-a-catch-up-lists)):
-when that change's hint is lost, only Rebuild looks at those rows again.
+registers every document the device holds. It is the one on-demand action that
+re-lists the folder tree from no watermark and re-reads every registered
+document. Warm catch-up pairs the watermarked root lane with an unwatermarked
+`idsOnly: true` root-membership lane inside the same
+`POST /containers/parent-lanes/query` request and derives effective access
+changes locally across synced descendant containers and linked documents
+([policy access propagation](../document-listing-coverage.md#which-lanes-a-catch-up-lists)),
+without adding extra HTTP requests on quiet refreshes.
 
 [`PaneRefreshRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRefreshRequestVolume.test.tsx)
 uses the

@@ -20,6 +20,8 @@
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
 //!   revision atomically with the final page (`SettledLaneIsApplied`).
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::{
     get_container_tombstone, quarantine_containers_discovery,
@@ -27,10 +29,22 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use super::SyncError;
-use super::containers_apply::apply_parent_lane_page;
+use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 pub use super::containers_docs::{
     DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
     step_container_document_lanes_batch,
+};
+use super::containers_membership::validate_root_ids_page_items;
+pub use super::containers_membership::{
+    ParentLaneMode, ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
+    RootMembershipSweepEvent, RootMembershipSweepPhase, needs_full_root_fallback_for_ids_item,
+    transition_root_membership_sweep,
+};
+pub use super::containers_root_crawl::{
+    MembershipLanePageAction, RootMembershipStepCtx, apply_reconcile_outcome_to_crawl,
+    crawl_root_parent_lane_with_membership,
+    crawl_root_parent_lane_with_membership_with_fenced_cache, merge_parent_lane_crawl_outcome,
+    record_fenced_root_fallback_results, step_root_membership_lane_page,
 };
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
@@ -143,16 +157,24 @@ where
                     "parent-lane response laneId {resp_lane} != requested {lane_id}"
                 )));
             }
+            let empty_paused = BTreeSet::new();
+            let mut ignored_root_items = Vec::new();
             let applied = apply_parent_lane_page(
                 storage,
-                &lane_key,
-                parent_id,
+                &ParentLanePageApplyOptions {
+                    lane_key: &lane_key,
+                    expected_parent_id: parent_id,
+                    next_watermark: next_watermark.as_ref(),
+                    revalidation_revision,
+                    now_iso,
+                    skip_watermark_write: false,
+                    paused_org_ids: &empty_paused,
+                    extra_preserved_root_ids: &empty_paused,
+                },
                 &items,
                 &tombstones,
-                next_watermark.as_ref(),
-                revalidation_revision,
-                now_iso,
                 outcome,
+                &mut ignored_root_items,
             )?;
             if applied && has_more {
                 let Some(ref next) = next_watermark else {
@@ -235,23 +257,91 @@ where
 pub struct ParentLaneBatchEntry {
     /// Parent container ID (`None` for root lane).
     pub parent_id: Option<String>,
-    /// Stable wire `laneId` (`"root"` or `"parent:<id>"`).
+    /// Stable wire `laneId` (`"root"`, `"root:membership"`, or `"parent:<id>"`).
     pub lane_id: String,
     /// Current persisted watermark, if any.
     pub watermark: Option<SyncWatermarkWire>,
     /// Active revalidation revision recorded for discovered children.
     pub revalidation_revision: String,
+    /// Closed execution mode (`Delta`, `MembershipIds`, or `MembershipFull`).
+    pub mode: ParentLaneMode,
+    /// Organizations currently paused locally (excluded from access propagation).
+    pub paused_org_ids: BTreeSet<String>,
+    /// Live root IDs already observed by a paired membership sweep across earlier
+    /// rounds (preserved when an ancestor tombstone lands on a later `"root"` page).
+    pub preserved_root_ids: BTreeSet<String>,
+    /// Compact root items observed on the most recent applied root-lane page.
+    pub last_page_root_items: Vec<ContainerParentIdItemWire>,
+    /// Container IDs tombstoned on the most recent applied parent-lane page.
+    pub last_page_tombstoned_ids: Vec<String>,
     /// Accumulated crawl outcome across pages.
     pub outcome: ParentLaneCrawlOutcome,
+}
+
+impl ParentLaneBatchEntry {
+    /// Creates a standard full-page parent-lane batch entry.
+    #[must_use]
+    pub fn new(
+        parent_id: Option<String>,
+        lane_id: String,
+        watermark: Option<SyncWatermarkWire>,
+        revalidation_revision: String,
+        paused_org_ids: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            parent_id,
+            lane_id,
+            watermark,
+            revalidation_revision,
+            mode: ParentLaneMode::Delta,
+            paused_org_ids,
+            preserved_root_ids: BTreeSet::new(),
+            last_page_root_items: Vec::new(),
+            last_page_tombstoned_ids: Vec::new(),
+            outcome: ParentLaneCrawlOutcome::default(),
+        }
+    }
+}
+
+fn check_parent_lane_next_step(
+    applied: bool,
+    has_more: bool,
+    current_watermark: Option<&SyncWatermarkWire>,
+    next_watermark: Option<SyncWatermarkWire>,
+) -> Result<ContainerLanePageStep, SyncError> {
+    if applied && has_more {
+        match next_watermark.as_ref() {
+            None => Err(SyncError::protocol(
+                "parent lane returned hasMore: true without nextWatermark",
+            )),
+            Some(next) if current_watermark == Some(next) => Err(SyncError::protocol(
+                "parent lane watermark failed to advance across pages",
+            )),
+            Some(_) => Ok(ContainerLanePageStep {
+                applied,
+                has_more: true,
+                next_watermark,
+            }),
+        }
+    } else {
+        Ok(ContainerLanePageStep {
+            applied,
+            has_more: false,
+            next_watermark,
+        })
+    }
 }
 
 fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     storage: &mut S,
     entry: &mut ParentLaneBatchEntry,
     res: ContainerParentLaneResult,
+    extra_preserved_root_ids: &BTreeSet<String>,
     now_iso: &str,
 ) -> Result<ContainerLanePageStep, SyncError> {
     entry.outcome.pages_fetched += 1;
+    entry.last_page_root_items.clear();
+    entry.last_page_tombstoned_ids.clear();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
@@ -267,9 +357,21 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                 next_watermark: None,
             })
         }
-        ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::protocol(
-            "unexpected idsPage during full parent-lane crawl",
-        )),
+        ContainerParentLaneResult::IdsPage {
+            items,
+            has_more,
+            next_watermark,
+            ..
+        } => {
+            if !entry.mode.is_ids_only() {
+                return Err(SyncError::protocol(
+                    "unexpected idsPage during full parent-lane crawl",
+                ));
+            }
+            validate_root_ids_page_items(&items)?;
+            entry.last_page_root_items = items;
+            check_parent_lane_next_step(true, has_more, entry.watermark.as_ref(), next_watermark)
+        }
         ContainerParentLaneResult::Page {
             items,
             tombstones,
@@ -277,38 +379,38 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
             next_watermark,
             ..
         } => {
+            if entry.mode.is_ids_only() {
+                return Err(SyncError::protocol(
+                    "unexpected full page during idsOnly parent-lane crawl",
+                ));
+            }
+            let prev_tomb_len = entry.outcome.tombstoned_container_ids.len();
             let applied = apply_parent_lane_page(
                 storage,
-                &lane_key,
-                entry.parent_id.as_deref(),
+                &ParentLanePageApplyOptions {
+                    lane_key: &lane_key,
+                    expected_parent_id: entry.parent_id.as_deref(),
+                    next_watermark: next_watermark.as_ref(),
+                    revalidation_revision: &entry.revalidation_revision,
+                    now_iso,
+                    skip_watermark_write: entry.mode.skips_watermark_write(),
+                    paused_org_ids: &entry.paused_org_ids,
+                    extra_preserved_root_ids,
+                },
                 &items,
                 &tombstones,
-                next_watermark.as_ref(),
-                &entry.revalidation_revision,
-                now_iso,
                 &mut entry.outcome,
+                &mut entry.last_page_root_items,
             )?;
-            if applied && has_more {
-                match next_watermark.as_ref() {
-                    None => Err(SyncError::protocol(
-                        "parent lane returned hasMore: true without nextWatermark",
-                    )),
-                    Some(next) if entry.watermark.as_ref() == Some(next) => Err(
-                        SyncError::protocol("parent lane watermark failed to advance across pages"),
-                    ),
-                    Some(_) => Ok(ContainerLanePageStep {
-                        applied,
-                        has_more: true,
-                        next_watermark,
-                    }),
-                }
-            } else {
-                Ok(ContainerLanePageStep {
-                    applied,
-                    has_more: false,
-                    next_watermark,
-                })
+            if applied {
+                entry.last_page_tombstoned_ids = entry
+                    .outcome
+                    .tombstoned_container_ids
+                    .get(prev_tomb_len..)
+                    .unwrap_or_default()
+                    .to_vec();
             }
+            check_parent_lane_next_step(applied, has_more, entry.watermark.as_ref(), next_watermark)
         }
     }
 }
@@ -339,19 +441,32 @@ where
             parent_id: entry.parent_id.clone(),
             watermark: entry.watermark.clone(),
             limit: Some(per_lane_limit),
-            ids_only: false,
+            ids_only: entry.mode.is_ids_only(),
         })
         .collect();
     let results = query_container_parent_lanes(client, &requests)?;
     let mut by_lane = tearleads_core::canonical::StringMap::new();
+    let mut batch_live_root_ids = BTreeSet::new();
     for res in results {
         let key = match &res {
-            ContainerParentLaneResult::Failure { lane_id, .. }
-            | ContainerParentLaneResult::IdsPage { lane_id, .. }
-            | ContainerParentLaneResult::Page { lane_id, .. } => lane_id.clone(),
+            ContainerParentLaneResult::IdsPage { lane_id, items, .. } => {
+                if lane_id == ROOT_MEMBERSHIP_LANE_ID && validate_root_ids_page_items(items).is_ok()
+                {
+                    batch_live_root_ids.extend(items.iter().map(|i| i.id.clone()));
+                }
+                lane_id.clone()
+            }
+            ContainerParentLaneResult::Page { lane_id, items, .. } => {
+                if lane_id == ROOT_MEMBERSHIP_FULL_LANE_ID {
+                    batch_live_root_ids.extend(items.iter().map(|i| i.id.clone()));
+                }
+                lane_id.clone()
+            }
+            ContainerParentLaneResult::Failure { lane_id, .. } => lane_id.clone(),
         };
         let _ = by_lane.insert(key, res);
     }
+    let empty_preserved = BTreeSet::new();
     let mut steps = Vec::with_capacity(entries.len());
     for entry in entries.iter_mut() {
         let Some(res) = by_lane.remove(&entry.lane_id) else {
@@ -361,7 +476,25 @@ where
             ))));
             continue;
         };
-        steps.push(apply_parent_lane_batch_result(storage, entry, res, now_iso));
+        let combined_preserved;
+        let preserved = if entry.parent_id.is_none() {
+            if entry.preserved_root_ids.is_empty() {
+                &batch_live_root_ids
+            } else {
+                combined_preserved = tearleads_core::canonical::collect_btree_set(
+                    batch_live_root_ids
+                        .iter()
+                        .chain(entry.preserved_root_ids.iter())
+                        .cloned(),
+                );
+                &combined_preserved
+            }
+        } else {
+            &empty_preserved
+        };
+        steps.push(apply_parent_lane_batch_result(
+            storage, entry, res, preserved, now_iso,
+        ));
     }
     Ok(steps)
 }

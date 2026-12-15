@@ -5,6 +5,7 @@ use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::documents::{
     DocumentRecord, find_document_by_server_id, get_document_projection,
@@ -251,6 +252,10 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
             }
             unlinked.push(tomb.document_id.clone());
         }
+    }
+    if !unlinked.is_empty() {
+        let doc_refs: Vec<&str> = unlinked.iter().map(String::as_str).collect();
+        let _ = recompute_documents_effective_access_for_server_ids(tx, &doc_refs)?;
     }
     Ok(unlinked)
 }

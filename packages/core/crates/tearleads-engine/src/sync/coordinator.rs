@@ -46,6 +46,7 @@ pub struct SyncEngine {
     pub(super) owed_resume: OwedDiscoveryResumeState,
     pub(super) lane_refusals: StringMap<SyncRefusalCode>,
     pub(super) purge_hint_document_ids: BTreeSet<String>,
+    pub(super) attempted_fenced_root_fallbacks: BTreeMap<String, i64>,
     pub(super) tree_ready: bool,
 }
 
@@ -77,6 +78,7 @@ impl SyncEngine {
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_refusals: StringMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
+            attempted_fenced_root_fallbacks: BTreeMap::new(),
             tree_ready: false,
         }
     }
@@ -112,6 +114,7 @@ impl SyncEngine {
                 actual_user_id: next.user_id,
             });
         }
+        self.attempted_fenced_root_fallbacks.clear();
         if let Some(cur) = self.session.as_mut() {
             cur.apply_renewal(next)
         } else {
@@ -192,6 +195,19 @@ impl SyncEngine {
         self.pause_gate.has_any_paused()
     }
 
+    /// Returns the set of currently paused organization IDs.
+    #[must_use]
+    pub fn paused_organization_ids(&self) -> BTreeSet<String> {
+        self.pause_gate.paused_organization_ids()
+    }
+
+    /// Already-tried un-clearable `AccessRevoked` fence generations skipped by
+    /// quiet warm `idsOnly` sweeps until a realtime invalidation or fence change.
+    #[must_use]
+    pub const fn attempted_fenced_root_fallbacks(&self) -> &BTreeMap<String, i64> {
+        &self.attempted_fenced_root_fallbacks
+    }
+
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(
@@ -202,6 +218,7 @@ impl SyncEngine {
         if self.lifecycle == SyncEngineLifecycle::LoggedOut {
             return;
         }
+        self.attempted_fenced_root_fallbacks.clear();
         self.pause_gate.load(paused, resume_resets);
         self.replay_parked_lanes();
     }
@@ -358,6 +375,7 @@ impl SyncEngine {
         R: RngPort + ?Sized,
     {
         self.ensure_active()?;
+        self.attempted_fenced_root_fallbacks.clear();
         let nodes = load_interest_nodes(deps.storage)?;
         self.realtime
             .on_socket_open(deps.ws, &nodes, self.tree_ready)

@@ -44,10 +44,18 @@ fn empty_parent_pages_for_request(status: &Value) -> Value {
         .unwrap()
         .iter()
         .map(|lane| {
-            json!({
-                "laneId": lane["laneId"].as_str().unwrap(),
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-            })
+            let lane_id = lane["laneId"].as_str().unwrap();
+            if lane["idsOnly"].as_bool().unwrap_or(false) {
+                json!({
+                    "laneId": lane_id,
+                    "idsPage": { "items": [], "hasMore": false, "nextWatermark": null }
+                })
+            } else {
+                json!({
+                    "laneId": lane_id,
+                    "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+                })
+            }
         })
         .collect();
     json!({ "results": results })

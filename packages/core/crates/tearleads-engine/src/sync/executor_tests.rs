@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{FixedClock, TestRng};
 
-use super::containers_apply::apply_parent_lane_page;
+use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 use super::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };
@@ -235,6 +235,36 @@ fn make_tomb(
     }
 }
 
+fn apply_lane_res(
+    db: &mut NativeSqliteConnection,
+    parent: Option<&str>,
+    items: &[ContainerSummaryWire],
+    tombs: &[ContainerTombstoneWire],
+    rev: &str,
+    ts: &str,
+) -> Result<bool, crate::sync::SyncError> {
+    let lane = ContainerSyncLane::Parent(parent.map(str::to_owned));
+    let paused = std::collections::BTreeSet::new();
+    let opts = ParentLanePageApplyOptions {
+        lane_key: &lane,
+        expected_parent_id: parent,
+        next_watermark: None,
+        revalidation_revision: rev,
+        now_iso: ts,
+        skip_watermark_write: false,
+        paused_org_ids: &paused,
+        extra_preserved_root_ids: &paused,
+    };
+    apply_parent_lane_page(
+        db,
+        &opts,
+        items,
+        tombs,
+        &mut ParentLaneCrawlOutcome::default(),
+        &mut Vec::new(),
+    )
+}
+
 fn apply_lane_ok(
     db: &mut NativeSqliteConnection,
     parent: Option<&str>,
@@ -243,21 +273,7 @@ fn apply_lane_ok(
     rev: &str,
     ts: &str,
 ) {
-    let lane = ContainerSyncLane::Parent(parent.map(str::to_owned));
-    assert!(
-        apply_parent_lane_page(
-            db,
-            &lane,
-            parent,
-            items,
-            tombs,
-            None,
-            rev,
-            ts,
-            &mut ParentLaneCrawlOutcome::default()
-        )
-        .unwrap()
-    );
+    assert!(apply_lane_res(db, parent, items, tombs, rev, ts).unwrap());
 }
 
 #[test]
@@ -379,20 +395,9 @@ fn apply_lane_err(
     rev: &str,
     ts: &str,
 ) -> String {
-    let lane = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
-    apply_parent_lane_page(
-        db,
-        &lane,
-        parent_id,
-        items,
-        tombstones,
-        None,
-        rev,
-        ts,
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err()
-    .to_string()
+    apply_lane_res(db, parent_id, items, tombstones, rev, ts)
+        .unwrap_err()
+        .to_string()
 }
 
 #[test]

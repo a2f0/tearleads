@@ -9,7 +9,7 @@ use tearleads_client::ports::{
     WebSocketPort, WebSocketState,
 };
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_engine::sync::containers::{DocumentLaneBatchEntry, ParentLaneBatchEntry};
+use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
@@ -18,23 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
 use crate::sync_intent_lanes::ReplayWorkItem;
-
-/// One admitted container parent lane inside a batched parent-lane page request.
-#[derive(Debug)]
-pub(crate) struct ParentLaneAdmittedEntry {
-    pub(crate) admitted_key: String,
-    pub(crate) admitted_token: u64,
-    pub(crate) root_crawl_id: Option<u64>,
-    pub(crate) started_refresh_epoch: u64,
-    pub(crate) entry: ParentLaneBatchEntry,
-}
-
-/// In-flight state for a step-driven batched multi-page container parent-lane crawl.
-#[derive(Debug)]
-pub(crate) struct ParentLanePageState {
-    pub(crate) request_id: u64,
-    pub(crate) lanes: Vec<ParentLaneAdmittedEntry>,
-}
+use crate::sync_root_membership::ParentLanePageState;
 
 /// One admitted container document lane inside a batched document-lane page request.
 #[derive(Debug)]

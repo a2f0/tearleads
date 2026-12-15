@@ -261,6 +261,7 @@ pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
         if !paused {
             let mut rng = crate::host_bridge::HostRng::new(host);
             sync.enqueue_durable_pending_syncs(&mut storage, &mut rng, false);
+            sync.engine.request_container_crawl(None);
             sync.engine.request_local_intents_replay();
         }
     }

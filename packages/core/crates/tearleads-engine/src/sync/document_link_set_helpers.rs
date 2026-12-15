@@ -9,12 +9,14 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
@@ -337,7 +339,12 @@ where
     let mut links = tearleads_core::canonical::collect_btree_set(
         targets
             .iter()
-            .filter(|t| t.operation == IntentLinkOperation::Link)
+            .filter(|t| {
+                matches!(
+                    t.operation,
+                    IntentLinkOperation::Link | IntentLinkOperation::Keep
+                )
+            })
             .map(|t| t.container_id.clone()),
     );
     let mut unlinks = tearleads_core::canonical::collect_btree_set(
@@ -402,13 +409,19 @@ where
         }
     }
 
-    let settled = delete_local_intent_cas(
-        storage,
-        LocalIntentLane::DocumentPlacement,
-        &intent.subject_id,
-        &intent.id,
-        &intent.updated_at,
-    )?;
+    let settled = run_in_savepoint(storage, "settle_document_placement", |tx| {
+        let deleted = delete_local_intent_cas(
+            tx,
+            LocalIntentLane::DocumentPlacement,
+            &intent.subject_id,
+            &intent.id,
+            &intent.updated_at,
+        )?;
+        if deleted {
+            let _ = recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
+        }
+        Ok(deleted)
+    })?;
     Ok(settled)
 }
 

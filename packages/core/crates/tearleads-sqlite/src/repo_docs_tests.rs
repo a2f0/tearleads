@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::repo_containers_tests::open_migrated_db;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
@@ -19,17 +20,8 @@ use tearleads_client::repos::history::{
     get_history_checkpoint, list_history_tail_updates, list_queued_history_updates,
     rekey_queued_history_update, save_history_checkpoint_cas, settle_queued_history_update,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
-use crate::NativeSqliteConnection;
-
-fn open_migrated_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
-
-fn sample_document() -> DocumentRecord {
+pub(crate) fn sample_document() -> DocumentRecord {
     DocumentRecord {
         app_kind: "documents".to_owned(),
         local_id: "loc-1".to_owned(),

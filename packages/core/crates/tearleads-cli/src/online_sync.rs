@@ -135,6 +135,7 @@ where
         rng,
         &BootstrapContainersInput {
             memberships: &selected.selected,
+            skipped_paused_org_ids: &selected.skipped_paused_organization_ids,
             params,
             own_peer_id,
             deadline,
@@ -192,6 +193,7 @@ where
 
 struct BootstrapContainersInput<'a> {
     memberships: &'a [OrganizationMembership],
+    skipped_paused_org_ids: &'a [String],
     params: &'a OnlineSyncParams<'a>,
     own_peer_id: u64,
     deadline: Instant,
@@ -248,6 +250,7 @@ where
             client,
             rng,
             &target_org_ids,
+            input.skipped_paused_org_ids,
             input.params.now_iso,
         )
     })?;

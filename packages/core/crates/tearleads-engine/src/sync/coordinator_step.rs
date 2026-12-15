@@ -217,6 +217,7 @@ impl SyncEngine {
         effects: &RealtimeEffects,
     ) -> Result<(), SyncError> {
         if effects.crawl_root_lane {
+            self.attempted_fenced_root_fallbacks.clear();
             self.request_container_crawl(None);
         }
         if !effects.evict_writer_projection_container_ids.is_empty() {
@@ -247,5 +248,23 @@ impl SyncEngine {
         }
         self.record_purge_hints(&effects.purge_hint_document_ids);
         Ok(())
+    }
+
+    /// Updates cached un-clearable fenced fallback generations from a completed root crawl.
+    ///
+    /// # Errors
+    /// Returns [`tearleads_client::repos::RepoError`] on SQLite query failure.
+    pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        hydrated_ids: &[String],
+        fenced_ids: &[String],
+    ) -> Result<(), tearleads_client::repos::RepoError> {
+        super::containers::record_fenced_root_fallback_results(
+            storage,
+            &mut self.attempted_fenced_root_fallbacks,
+            hydrated_ids,
+            fenced_ids,
+        )
     }
 }

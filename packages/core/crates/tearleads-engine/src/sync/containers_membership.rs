@@ -1,0 +1,333 @@
+//! Pure state machine for unwatermarked root-lane membership sweeps
+//! (`idsOnly: true` with full-listing fallback) and local container/document
+//! effective-access reconciliation.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_access::{
+    RootAccessReconcileOutcome, normalize_effective_access_level,
+    reconcile_root_membership_and_effective_access,
+};
+use tearleads_client::repos::containers::{
+    TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
+    has_unsynced_container_structural_intent,
+};
+
+use super::SyncError;
+use super::containers_types::ContainerParentIdItemWire;
+
+/// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParentLaneMode {
+    /// Standard watermarked or cold-start full-summary crawl (`idsOnly: false`, persists watermark).
+    #[default]
+    Delta,
+    /// Unwatermarked compact root-membership sweep (`idsOnly: true`, never touches watermark).
+    MembershipIds,
+    /// Unwatermarked full-summary root-membership fallback (`idsOnly: false`, never touches
+    /// watermark or replays historical tombstones).
+    MembershipFull,
+}
+
+impl ParentLaneMode {
+    /// Whether this mode requests compact `idsPage` responses (`idsOnly: true`).
+    #[must_use]
+    pub const fn is_ids_only(self) -> bool {
+        matches!(self, Self::MembershipIds)
+    }
+
+    /// Whether this mode skips persisting parent watermarks and replaying historical tombstones.
+    #[must_use]
+    pub const fn skips_watermark_write(self) -> bool {
+        matches!(self, Self::MembershipIds | Self::MembershipFull)
+    }
+}
+
+/// Stable wire `laneId` for the compact unwatermarked `idsOnly` root-membership lane.
+pub const ROOT_MEMBERSHIP_LANE_ID: &str = "root:membership";
+/// Stable wire `laneId` for the unwatermarked full-summary root-membership fallback lane.
+pub const ROOT_MEMBERSHIP_FULL_LANE_ID: &str = "root:membership-full";
+
+/// Returns `true` when an `idsOnly` root-membership item requires falling back
+/// to one unwatermarked full root-lane listing (`idsOnly: false`,
+/// `ParentLaneMode::MembershipFull`) to hydrate or structurally refresh it.
+///
+/// Pure `effective_access_level` changes on already-held synced containers do
+/// **not** require a full fallback because
+/// [`reconcile_root_membership_and_effective_access`] derives and persists
+/// container and document access levels locally from the verified `idsOnly`
+/// sweep. Local optimistic moves (`container.create` / `container.move`
+/// intents) also suppress false structural mismatches until settled.
+///
+/// # Errors
+/// Returns [`RepoError`] on SQLite query failure.
+pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    item: &ContainerParentIdItemWire,
+    paused_org_ids: &BTreeSet<String>,
+    attempted_fenced_generations: &BTreeMap<String, i64>,
+) -> Result<bool, RepoError> {
+    if paused_org_ids.contains(&item.organization_id) {
+        return Ok(false);
+    }
+    if let Some(held) = get_container(storage, &item.id)? {
+        let parent_mismatch =
+            if let Some(move_source) = get_unsynced_container_move_source(storage, &item.id)? {
+                move_source != item.parent_id
+            } else {
+                held.parent_id != item.parent_id
+                    && !has_unsynced_container_structural_intent(storage, &item.id)?
+            };
+        return Ok(held.server_created_at.is_none()
+            || held.metadata_document_id.is_none()
+            || held.organization_id != item.organization_id
+            || parent_mismatch
+            || held.system_slot != item.system_slot);
+    }
+    let suppress_fallback = get_container_tombstone(storage, &item.id)?.is_some_and(|t| {
+        !t.cleared
+            && (t.reason == TombstoneReason::Deleted
+                || (t.reason == TombstoneReason::AccessRevoked
+                    && attempted_fenced_generations.get(&item.id) == Some(&t.generation)))
+    });
+    Ok(!suppress_fallback)
+}
+
+/// Validates that no root `idsPage` item cites itself as `parentId`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] on a self-parenting item.
+pub(super) fn validate_root_ids_page_items(
+    items: &[ContainerParentIdItemWire],
+) -> Result<(), SyncError> {
+    for item in items {
+        if item.parent_id.as_deref() == Some(item.id.as_str()) {
+            return Err(SyncError::Protocol(format!(
+                "root-lane idsPage container {} cites itself as parentId",
+                item.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Closed lifecycle phase for one unwatermarked root-lane membership sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RootMembershipSweepPhase {
+    /// Collecting pages from the initial `idsOnly` or cold-start full sweep.
+    #[default]
+    Collecting,
+    /// An `idsOnly` item requires transferring ownership to a full fallback pass.
+    FallbackNeeded,
+    /// Collecting pages from the unwatermarked full-summary fallback pass.
+    FallbackRunning,
+    /// Sweep drained cleanly and is eligible to reconcile local access levels.
+    Completed,
+    /// Sweep aborted due to lane or HTTP failure; reconciliation is forbidden.
+    Failed,
+}
+
+/// Typed transition events for [`RootMembershipSweepPhase`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootMembershipSweepEvent {
+    /// An `idsOnly` page cited a container requiring full-summary fallback.
+    RequireFallback,
+    /// Caller started the full-summary fallback lane.
+    StartFallback,
+    /// Active sweep lane drained cleanly (`hasMore == false`).
+    Complete,
+    /// Any lane in the sweep failed.
+    Fail,
+}
+
+/// Pure transition function for [`RootMembershipSweepPhase`].
+#[must_use]
+pub const fn transition_root_membership_sweep(
+    phase: RootMembershipSweepPhase,
+    event: RootMembershipSweepEvent,
+) -> RootMembershipSweepPhase {
+    match (phase, event) {
+        (_, RootMembershipSweepEvent::Fail) => RootMembershipSweepPhase::Failed,
+        (RootMembershipSweepPhase::Collecting, RootMembershipSweepEvent::RequireFallback) => {
+            RootMembershipSweepPhase::FallbackNeeded
+        }
+        (
+            RootMembershipSweepPhase::Collecting | RootMembershipSweepPhase::FallbackNeeded,
+            RootMembershipSweepEvent::StartFallback,
+        ) => RootMembershipSweepPhase::FallbackRunning,
+        (
+            RootMembershipSweepPhase::Collecting | RootMembershipSweepPhase::FallbackRunning,
+            RootMembershipSweepEvent::Complete,
+        ) => RootMembershipSweepPhase::Completed,
+        (state, _) => state,
+    }
+}
+
+/// Explicit state machine tracking one unwatermarked root-lane membership sweep
+/// across paginated `idsPage` or full root-lane pages.
+#[derive(Debug, Clone, Default)]
+pub struct RootMembershipSweep {
+    observed_access_by_id: BTreeMap<String, String>,
+    /// Live root IDs observed across `idsOnly`, fallback, and paired delta
+    /// pages; intentionally retained across `start_fallback()` so later delta
+    /// pages never quarantine a directly granted child observed before fallback.
+    preserved_live_ids: BTreeSet<String>,
+    phase: RootMembershipSweepPhase,
+    pages_fetched: usize,
+}
+
+impl RootMembershipSweep {
+    /// Creates a new uncompleted root-membership sweep accumulator.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Current closed sweep phase.
+    #[must_use]
+    pub const fn phase(&self) -> RootMembershipSweepPhase {
+        self.phase
+    }
+
+    /// Returns `true` when an `idsOnly` page requested a full-listing fallback
+    /// that has not started yet.
+    #[must_use]
+    pub const fn is_fallback_needed(&self) -> bool {
+        matches!(self.phase, RootMembershipSweepPhase::FallbackNeeded)
+    }
+
+    /// Returns `true` when the active sweep drained cleanly without failure.
+    #[must_use]
+    pub const fn is_completed(&self) -> bool {
+        matches!(self.phase, RootMembershipSweepPhase::Completed)
+    }
+
+    /// Iterates live root IDs observed so far (surviving `start_fallback()`).
+    pub fn preserved_live_root_ids(&self) -> impl Iterator<Item = &str> {
+        self.preserved_live_ids.iter().map(String::as_str)
+    }
+
+    fn record_live_root(&mut self, id: &str, raw_level: &str) {
+        let level = normalize_effective_access_level(raw_level);
+        let _ = self
+            .observed_access_by_id
+            .insert(id.to_owned(), level.to_owned());
+        let _ = self.preserved_live_ids.insert(id.to_owned());
+    }
+
+    /// Records one `idsOnly` page and inspects SQLite to decide whether a full
+    /// unwatermarked fallback sweep is required.
+    ///
+    /// Returns `Ok(true)` when the caller should transition to
+    /// [`ROOT_MEMBERSHIP_FULL_LANE_ID`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on self-parenting wire items or SQLite failure.
+    pub fn record_ids_page<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        items: &[ContainerParentIdItemWire],
+        paused_org_ids: &BTreeSet<String>,
+        attempted_fenced_generations: &BTreeMap<String, i64>,
+    ) -> Result<bool, SyncError> {
+        validate_root_ids_page_items(items)?;
+        for item in items {
+            self.record_live_root(&item.id, &item.effective_access_level);
+            if matches!(self.phase, RootMembershipSweepPhase::Collecting)
+                && needs_full_root_fallback_for_ids_item(
+                    storage,
+                    item,
+                    paused_org_ids,
+                    attempted_fenced_generations,
+                )?
+            {
+                self.phase = transition_root_membership_sweep(
+                    self.phase,
+                    RootMembershipSweepEvent::RequireFallback,
+                );
+            }
+        }
+        Ok(self.is_fallback_needed())
+    }
+
+    /// Records compact root items extracted from a full unwatermarked root page.
+    pub fn record_full_page_items(&mut self, items: &[ContainerParentIdItemWire]) {
+        for item in items {
+            self.record_live_root(&item.id, &item.effective_access_level);
+        }
+    }
+
+    /// Merges live root observations from the paired watermarked `"root"` delta
+    /// lane so grants delivered on later delta pages are not overwritten by an
+    /// earlier `idsOnly` sweep snapshot.
+    pub fn merge_delta_root_items(&mut self, items: &[ContainerParentIdItemWire]) {
+        self.record_full_page_items(items);
+    }
+
+    /// Removes root IDs tombstoned by the paired watermarked `"root"` delta lane
+    /// after an earlier sweep page observed them.
+    pub fn remove_observed_roots(&mut self, container_ids: &[String]) {
+        for cid in container_ids {
+            let _ = self.observed_access_by_id.remove(cid);
+            let _ = self.preserved_live_ids.remove(cid);
+        }
+    }
+
+    /// Records one applied page in the current sweep phase and returns the new
+    /// page count (reset when transitioning into fallback).
+    pub const fn record_page_fetched(&mut self) -> usize {
+        self.pages_fetched = self.pages_fetched.saturating_add(1);
+        self.pages_fetched
+    }
+
+    /// Transfers sweep ownership to the unwatermarked full-summary fallback,
+    /// clearing partial `idsOnly` observations and resetting the phase page count.
+    pub fn start_fallback(&mut self) {
+        let next =
+            transition_root_membership_sweep(self.phase, RootMembershipSweepEvent::StartFallback);
+        if matches!(next, RootMembershipSweepPhase::FallbackRunning) {
+            self.observed_access_by_id.clear();
+            self.pages_fetched = 0;
+        }
+        self.phase = next;
+    }
+
+    /// Marks the active sweep failed so reconciliation will not run from partial data.
+    pub const fn mark_failed(&mut self) {
+        self.phase = transition_root_membership_sweep(self.phase, RootMembershipSweepEvent::Fail);
+    }
+
+    /// Marks the active sweep complete only from an active collecting or
+    /// fallback-running phase (never from `FallbackNeeded` or `Failed`).
+    pub const fn mark_complete(&mut self) {
+        self.phase =
+            transition_root_membership_sweep(self.phase, RootMembershipSweepEvent::Complete);
+    }
+
+    /// Reconciles local SQLite container/document effective access levels and
+    /// `root_lane_member` flags when the sweep completed cleanly without failure.
+    ///
+    /// # Errors
+    /// Returns [`RepoError`] on SQLite persistence failure.
+    pub fn finish_and_reconcile<S: StoragePort + ?Sized>(
+        self,
+        storage: &mut S,
+        paused_org_ids: &BTreeSet<String>,
+        revalidation_revision: &str,
+        now_iso: &str,
+    ) -> Result<Option<RootAccessReconcileOutcome>, RepoError> {
+        if !self.is_completed() {
+            return Ok(None);
+        }
+        reconcile_root_membership_and_effective_access(
+            storage,
+            &self.observed_access_by_id,
+            paused_org_ids,
+            revalidation_revision,
+            now_iso,
+        )
+        .map(Some)
+    }
+}

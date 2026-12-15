@@ -97,12 +97,14 @@ against older concurrent batches in `catchUpMachine.ts`, and checked in
 whose connection is never acknowledged is outside the model
 ([DiscoveryLaneResumption](./DiscoveryLaneResumption.tla) covers the lanes
 such a start resumes). The serialized publication order that makes "past the
-watermark" mean "not yet served" is [DiscoveryPublication](./DiscoveryPublication.tla)'s
-subject. A change to what a lane returns that publishes no row at all is
-outside the model, and was outside the listing it replaces too: access gained
-or lost through a principal policy changes each row's effective access level
-without republishing the row, and a listing from a watermark returned nothing
-for it before this change as well.
+watermark" mean "not yet served" is
+[DiscoveryPublication](./DiscoveryPublication.tla)'s subject. Access gained or
+lost through a principal policy changes each row's effective access level
+without republishing descendant rows, so it remains outside this single-lane
+TLA+ model: in production, the paired unwatermarked `idsOnly: true`
+root-membership sweep derives descendant container and linked-document
+`effective_access_level` updates locally in SQLite and owes a fresh listing for
+`Roster Profiles` upon promotion to `admin`.
 
 The model has one server that answers every listing from its current state.
 Two things production does are assumptions here, not checked properties. A

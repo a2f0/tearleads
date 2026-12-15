@@ -16,10 +16,12 @@ use super::{
 /// Link operation stored in `document_intent_link_targets.operation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntentLinkOperation {
-    /// Link document into `container_id`.
+    /// Link document into `container_id` (newly added optimistically, not yet on server).
     Link,
-    /// Unlink document from `container_id`.
+    /// Unlink document from `container_id` (optimistically removed, still on server).
     Unlink,
+    /// Keep an already-server-linked `container_id` during a `replace_linked_containers` placement.
+    Keep,
 }
 
 impl IntentLinkOperation {
@@ -29,17 +31,16 @@ impl IntentLinkOperation {
         match self {
             Self::Link => "link",
             Self::Unlink => "unlink",
+            Self::Keep => "keep",
         }
     }
 
     /// Parses SQL representation.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "link" => Some(Self::Link),
-            "unlink" => Some(Self::Unlink),
-            _ => None,
-        }
+        [Self::Link, Self::Unlink, Self::Keep]
+            .into_iter()
+            .find(|op| op.as_str() == raw)
     }
 }
 

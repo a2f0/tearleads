@@ -9,8 +9,8 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
-    ParentLaneBatchEntry, ParentLaneCrawlOutcome, SyncWatermarkWire,
-    step_container_parent_lanes_batch,
+    ParentLaneBatchEntry, ParentLaneCrawlOutcome, ParentLaneMode, ROOT_MEMBERSHIP_LANE_ID,
+    RootMembershipSweep, SyncWatermarkWire, step_container_parent_lanes_batch,
 };
 use tearleads_engine::sync::coordinator::{
     AdmittedLane, SyncEngine, SyncLaneKind, classify_sync_error,
@@ -20,8 +20,10 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
-use crate::sync_effects::{
-    ParentLaneAdmittedEntry, ParentLanePageState, PendingHttpOp, StepHttpPort,
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
+use crate::sync_root_membership::{
+    ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
+    RootSweepPairing, WasmRootMembershipState, WasmSweepLifecycle,
 };
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -31,6 +33,11 @@ const MAX_PARENT_LANE_BATCH_SIZE: usize = 32;
 pub(crate) enum LaneStartOutcome {
     PendingHttp,
     Settled,
+}
+
+struct BuiltParentLaneBatch {
+    lanes: Vec<ParentLaneAdmittedEntry>,
+    root_membership: Option<WasmRootMembershipState>,
 }
 
 impl WasmSyncRuntime {
@@ -233,14 +240,17 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         batch_admitted: Vec<(AdmittedLane, Option<String>)>,
-    ) -> Result<Vec<ParentLaneAdmittedEntry>, (&'static str, String)> {
+    ) -> Result<BuiltParentLaneBatch, (&'static str, String)> {
         let mut rng = HostRng::new(host);
         let revalidation_revision =
             SyncEngine::next_revalidation_revision(&mut rng).map_err(crate::cmd_errors::rng_err)?;
 
         let mut storage = HostStoragePort::new(host);
-        let mut active_lanes = Vec::with_capacity(batch_admitted.len());
+        let mut active_lanes = Vec::with_capacity(batch_admitted.len() + 1);
         let refresh_epoch = self.root_refresh_epoch;
+        let paused_org_ids = self.engine.paused_organization_ids();
+        let mut root_membership: Option<WasmRootMembershipState> = None;
+        let mut append_ids_only_lane = false;
         for (lane_admitted, pid) in batch_admitted {
             if let Some(p) = pid.as_deref() {
                 if self
@@ -280,21 +290,56 @@ impl WasmSyncRuntime {
             let root_crawl_id = pid
                 .is_none()
                 .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
+            if pid.is_none() {
+                let pairing = if watermark.is_some() {
+                    RootSweepPairing::WarmPairedIds
+                } else {
+                    RootSweepPairing::ColdFull
+                };
+                root_membership = Some(WasmRootMembershipState {
+                    sweep: WasmSweepLifecycle::Active(RootMembershipSweep::new()),
+                    pairing,
+                    revalidation_revision: revalidation_revision.clone(),
+                    delta_state: RootDeltaLaneState::Running,
+                    accumulated_outcome: ParentLaneCrawlOutcome::default(),
+                });
+                append_ids_only_lane = pairing == RootSweepPairing::WarmPairedIds;
+            }
             active_lanes.push(ParentLaneAdmittedEntry {
-                admitted_key: lane_admitted.key,
-                admitted_token: lane_admitted.token,
-                root_crawl_id,
+                kind: ParentLaneSlotKind::Admitted {
+                    admitted_key: lane_admitted.key,
+                    admitted_token: lane_admitted.token,
+                    root_crawl_id,
+                },
                 started_refresh_epoch: refresh_epoch,
-                entry: ParentLaneBatchEntry {
-                    parent_id: pid,
+                entry: ParentLaneBatchEntry::new(
+                    pid,
                     lane_id,
                     watermark,
-                    revalidation_revision: revalidation_revision.clone(),
-                    outcome: ParentLaneCrawlOutcome::default(),
-                },
+                    revalidation_revision.clone(),
+                    paused_org_ids.clone(),
+                ),
             });
         }
-        Ok(active_lanes)
+        if append_ids_only_lane {
+            let mut membership_entry = ParentLaneBatchEntry::new(
+                None,
+                ROOT_MEMBERSHIP_LANE_ID.to_owned(),
+                None,
+                revalidation_revision,
+                paused_org_ids,
+            );
+            membership_entry.mode = ParentLaneMode::MembershipIds;
+            active_lanes.push(ParentLaneAdmittedEntry {
+                kind: ParentLaneSlotKind::Membership,
+                started_refresh_epoch: refresh_epoch,
+                entry: membership_entry,
+            });
+        }
+        Ok(BuiltParentLaneBatch {
+            lanes: active_lanes,
+            root_membership,
+        })
     }
 
     fn start_parent_lane<H: EngineHostCallbacks>(
@@ -323,17 +368,23 @@ impl WasmSyncRuntime {
 
         let mut batch_admitted = Vec::with_capacity(MAX_PARENT_LANE_BATCH_SIZE);
         batch_admitted.push((admitted.clone(), parent_id.map(str::to_owned)));
+        // Reserve one slot so pairing synthetic `"root:membership"` stays within
+        // `MAX_PARENT_LANE_BATCH_SIZE` (32) whenever `"root"` is in the batch.
+        let max_extras = MAX_PARENT_LANE_BATCH_SIZE.saturating_sub(2);
         let extras = self
             .engine
             .scheduler_mut()
-            .admit_ready_container_parents(now_ms, MAX_PARENT_LANE_BATCH_SIZE - 1);
+            .admit_ready_container_parents(now_ms, max_extras);
         for extra in extras {
             if let SyncLaneKind::ContainerParent { parent_id: pid } = extra.kind.clone() {
                 batch_admitted.push((extra, pid));
             }
         }
 
-        let active_lanes = self.build_active_parent_lanes(host, batch_admitted)?;
+        let BuiltParentLaneBatch {
+            lanes: active_lanes,
+            root_membership,
+        } = self.build_active_parent_lanes(host, batch_admitted)?;
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }
@@ -351,6 +402,7 @@ impl WasmSyncRuntime {
                 ParentLanePageState {
                     request_id,
                     lanes: active_lanes,
+                    root_membership,
                 },
             ))),
             effects,
