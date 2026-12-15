@@ -77,6 +77,7 @@ pub(crate) fn handle_organization_creation(
             http_status: req.http_status,
             error_code: &req.error_code,
             replaces_organization: req.replaces_organization,
+            #[cfg(feature = "billing")]
             native_subscription_restore: req.native_subscription_restore,
         },
     );

@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 thiserror.workspace = true
 zeroize.workspace = true
 

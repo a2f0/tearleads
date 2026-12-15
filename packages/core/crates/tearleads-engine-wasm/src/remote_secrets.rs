@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationOp;
+#[cfg(feature = "billing")]
 use crate::commands_remote_org::{OrgBillingOp, OrgWorkflowSpec};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteTapeSpec, encode_remote_workflow_result,
@@ -80,6 +81,7 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
                 | AuthWorkflowSpec::TwoFactorEnable { .. }
                 | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
         ),
+        #[cfg(feature = "billing")]
         RemoteTapeSpec::OrgWorkflow(s) => matches!(
             **s,
             OrgWorkflowSpec::Billing {
@@ -87,6 +89,8 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
                 ..
             }
         ),
+        #[cfg(not(feature = "billing"))]
+        RemoteTapeSpec::OrgWorkflow(_) => false,
         RemoteTapeSpec::RootAdmin(_) | RemoteTapeSpec::ContainerDeletePurge(_) => false,
     }
 }

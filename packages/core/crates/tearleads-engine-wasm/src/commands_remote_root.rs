@@ -5,14 +5,17 @@ use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::root::{
     RootAdminContext, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunFilter,
-    RootJobRunsQuery, RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
-    RootRevenuecatDisposition, root_get_identity, root_get_job_run, root_get_ops_health_report,
-    root_get_organization, root_get_organization_data_usage, root_lift_identity_suspension,
-    root_list_audit_events, root_list_data_usage_report, root_list_identities,
-    root_list_identity_organizations, root_list_job_runs, root_list_jobs,
-    root_list_organization_identities, root_list_organization_revenuecat_events,
-    root_list_organizations, root_list_pending_blob_deletions, root_list_revenuecat_events_report,
-    root_suspend_identity,
+    RootJobRunsQuery, RootOrganizationsQuery, RootPendingBlobDeletionsQuery, root_get_identity,
+    root_get_job_run, root_get_ops_health_report, root_get_organization,
+    root_get_organization_data_usage, root_lift_identity_suspension, root_list_audit_events,
+    root_list_data_usage_report, root_list_identities, root_list_identity_organizations,
+    root_list_job_runs, root_list_jobs, root_list_organization_identities, root_list_organizations,
+    root_list_pending_blob_deletions, root_suspend_identity,
+};
+#[cfg(feature = "billing")]
+use tearleads_engine::admin::root::{
+    RootRevenuecatDisposition, root_list_organization_revenuecat_events,
+    root_list_revenuecat_events_report,
 };
 use tearleads_engine::sync::SyncError;
 
@@ -56,11 +59,13 @@ pub(crate) enum RootAdminOp {
         job_id: String,
         run_id: String,
     },
+    #[cfg(feature = "billing")]
     ListOrganizationRevenuecatEvents {
         organization_id: String,
         cursor: Option<String>,
         limit: Option<u32>,
     },
+    #[cfg(feature = "billing")]
     ListRevenuecatEventsReport {
         cursor: Option<String>,
         limit: Option<u32>,
@@ -98,9 +103,11 @@ impl RootAdminSpec {
             RootAdminOp::ListJobs => "listJobs",
             RootAdminOp::ListJobRuns { .. } => "listJobRuns",
             RootAdminOp::GetJobRun { .. } => "getJobRun",
+            #[cfg(feature = "billing")]
             RootAdminOp::ListOrganizationRevenuecatEvents { .. } => {
                 "listOrganizationRevenuecatEvents"
             }
+            #[cfg(feature = "billing")]
             RootAdminOp::ListRevenuecatEventsReport { .. } => "listRevenuecatEventsReport",
             RootAdminOp::ListAuditEvents(_) => "listAuditEvents",
             RootAdminOp::SuspendIdentity { .. } => "suspendIdentity",
@@ -152,11 +159,13 @@ fn parse_root_ops_and_audit_op(
             job_id: req_str(params, "jobId")?.to_owned(),
             run_id: req_str(params, "runId")?.to_owned(),
         }),
+        #[cfg(feature = "billing")]
         "listOrganizationRevenuecatEvents" => Ok(RootAdminOp::ListOrganizationRevenuecatEvents {
             organization_id: req_str(params, "organizationId")?.to_owned(),
             cursor: opt_str(params, "cursor")?.map(str::to_owned),
             limit: opt_u32(params, "limit")?,
         }),
+        #[cfg(feature = "billing")]
         "listRevenuecatEventsReport" => {
             let disposition = match opt_str(params, "disposition")? {
                 None => None,
@@ -302,6 +311,7 @@ pub(crate) fn execute_root_admin(
         RootAdminOp::GetJobRun { job_id, run_id } => {
             let _ = root_get_job_run(ctx, client, job_id, run_id)?;
         }
+        #[cfg(feature = "billing")]
         RootAdminOp::ListOrganizationRevenuecatEvents {
             organization_id,
             cursor,
@@ -315,6 +325,7 @@ pub(crate) fn execute_root_admin(
                 *limit,
             )?;
         }
+        #[cfg(feature = "billing")]
         RootAdminOp::ListRevenuecatEventsReport {
             cursor,
             limit,

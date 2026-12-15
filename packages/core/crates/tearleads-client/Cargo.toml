@@ -8,9 +8,16 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+default = ["billing"]
+# Commercial hosted billing touchpoints (`BillingPaused`, `purchases`/
+# `direct_checkout`, `open_subscription_management`, and
+# `native_subscription_restore`). Disabled in open-source builds.
+billing = ["tearleads-proto/billing"]
+
 [dependencies]
 tearleads-core = { path = "../tearleads-core" }
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true

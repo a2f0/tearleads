@@ -48,7 +48,11 @@ if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
   exit 1
 fi
 
-cargo build --locked --profile release-native -p tearleads-native
+CARGO_FEATURE_ARGS=()
+if [ -n "${TEARLEADS_CORE_OSS:-}" ]; then
+  CARGO_FEATURE_ARGS=(--no-default-features)
+fi
+cargo build --locked --profile release-native -p tearleads-native "${CARGO_FEATURE_ARGS[@]+"${CARGO_FEATURE_ARGS[@]}"}"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_LIB="$TARGET_DIR/release-native/$LIB_NAME"

@@ -5,6 +5,14 @@ import {
   RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
+import { createEngineBillingServiceClient } from "./generated/tearleads/engine/billing/v1/billing_client";
+import {
+  OrganizationBillingPhaseKind,
+  OrganizationBillingStatus,
+  OrganizationBillingSubscriptionSource,
+  ResolveBillingViewRequestSchema,
+  ResolveBillingViewResponseSchema,
+} from "./generated/tearleads/engine/billing/v1/billing_pb";
 import { createEngineBlobServiceClient } from "./generated/tearleads/engine/v1/blobs_client";
 import {
   BlobInfoAttachmentKind,
@@ -158,6 +166,30 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
                 }),
               ),
             );
+          case "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView": {
+            const parsed = fromBinary(
+              ResolveBillingViewRequestSchema,
+              req.payload,
+            );
+            expect(parsed.billing?.organizationId).toBe("org-1");
+            return encodeOkResponse(
+              toBinary(
+                ResolveBillingViewResponseSchema,
+                create(ResolveBillingViewResponseSchema, {
+                  assignedSeatCount: 1n,
+                  canCancelDirectly: true,
+                  canSync: true,
+                  currentUserHasSyncSeat: true,
+                  isActive: true,
+                  phase: OrganizationBillingPhaseKind.ACTIVE,
+                  seatCount: 5n,
+                  status: OrganizationBillingStatus.ACTIVE,
+                  subscriptionSource:
+                    OrganizationBillingSubscriptionSource.STRIPE,
+                }),
+              ),
+            );
+          }
           default:
             return toBinary(
               RpcResponseSchema,
@@ -179,6 +211,7 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     const blobs = createEngineBlobServiceClient(transport);
     const thumbnails = createEngineThumbnailServiceClient(transport);
     const slices = createEngineSliceServiceClient(transport);
+    const billing = createEngineBillingServiceClient(transport);
 
     const ver = system.getVersion({});
     expect(ver.tableCount).toBe(76);
@@ -228,8 +261,26 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
       expect.objectContaining({ revision: 3n, slice: "explorer" }),
     ]);
 
+    const billingView = billing.resolveBillingView({
+      billing: {
+        activeMemberCount: 1n,
+        assignedSeatCount: 1n,
+        assignedUserIds: ["u-1"],
+        canCancelDirectly: true,
+        currentUserHasSyncSeat: true,
+        organizationId: "org-1",
+        seatCount: 5n,
+        status: OrganizationBillingStatus.ACTIVE,
+        subscriptionSource: OrganizationBillingSubscriptionSource.STRIPE,
+      },
+      nowMs: 1_775_520_000_000n,
+    });
+    expect(billingView.isActive).toBe(true);
+    expect(billingView.canSync).toBe(true);
+    expect(billingView.seatCount).toBe(5n);
+
     expect(() => system.clearSession({})).toThrow(TearleadsCoreError);
-    expect(calls).toHaveLength(8);
+    expect(calls).toHaveLength(9);
 
     // Lone UTF-16 surrogates are rejected client-side before Protobuf encoding.
     const loneSurrogate = "bad-\uD800-key";
@@ -249,6 +300,6 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     expect(() =>
       thumbnails.getBlobThumbnail({ storageKey: loneSurrogate }),
     ).toThrow(TearleadsCoreError);
-    expect(calls).toHaveLength(8);
+    expect(calls).toHaveLength(9);
   });
 });

@@ -7,6 +7,13 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+default = ["billing"]
+# Commercial hosted billing workflows (Stripe, RevenueCat, organization billing,
+# root billing/RevenueCat inspection, HTTP 402 PaymentRequired pause, and native
+# subscription restore). Disabled in open-source builds (`--no-default-features`).
+billing = ["tearleads-client/billing", "tearleads-proto/billing"]
+
 [dependencies]
 aes-gcm.workspace = true
 flate2.workspace = true
@@ -14,9 +21,9 @@ hmac.workspace = true
 loro.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true
 zeroize.workspace = true
 

@@ -239,6 +239,7 @@ pub enum DocumentPullItemFailure {
         error: String,
     },
     /// `402` organization payment required.
+    #[cfg(feature = "billing")]
     PaymentRequired {
         /// Optional organization ID.
         organization_id: Option<String>,

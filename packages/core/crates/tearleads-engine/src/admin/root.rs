@@ -12,15 +12,20 @@ use super::pending_blobs::{
 };
 pub use super::root_ops::{
     root_get_job_run, root_get_ops_health_report, root_list_audit_events, root_list_job_runs,
-    root_list_jobs, root_list_organization_revenuecat_events, root_list_revenuecat_events_report,
+    root_list_jobs,
+};
+#[cfg(feature = "billing")]
+pub use super::root_ops::{
+    root_list_organization_revenuecat_events, root_list_revenuecat_events_report,
 };
 pub use super::root_ops_types::{
     RootDocumentUpdateCountDrift, RootDocumentUpdateCountsHealth, RootJob, RootJobRunDetail,
     RootJobRunFilter, RootJobRunOutputLine, RootJobRunStepError, RootJobRunStepResult,
     RootJobRunSummary, RootJobRunsPage, RootJobRunsQuery, RootJobSchedule, RootJobStep,
     RootJobsList, RootOpsHealthReport, RootOpsHealthSection, RootPurgeDue, RootPurgeIssue,
-    RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue,
 };
+#[cfg(feature = "billing")]
+pub use super::root_ops_types::{RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue};
 use super::root_parse::{
     parse_root_data_usage_report, parse_root_identities_page, parse_root_identity_detail,
     parse_root_identity_organizations, parse_root_identity_summary, parse_root_org_identities_page,
@@ -29,13 +34,16 @@ use super::root_parse::{
 pub use super::root_types::{
     RootAuditEvent, RootAuditEventsPage, RootAuditEventsQuery, RootDataUsageReportEntry,
     RootDataUsageReportPage, RootIdentitiesPage, RootIdentitiesQuery, RootIdentityDetail,
-    RootIdentityOrganization, RootIdentitySession, RootIdentitySummary,
-    RootOrganizationBillingDetail, RootOrganizationBillingSummary, RootOrganizationDetail,
+    RootIdentityOrganization, RootIdentitySession, RootIdentitySummary, RootOrganizationDetail,
     RootOrganizationIdentitiesPage, RootOrganizationIdentity, RootOrganizationOverview,
-    RootOrganizationRevenuecatEvent, RootOrganizationRevenuecatEventsPage,
-    RootOrganizationStripeState, RootOrganizationSummary, RootOrganizationsPage,
-    RootOrganizationsQuery, RootPendingBlobDeletionsQuery, RootRevenuecatDisposition,
-    RootRevenuecatEvent, RootRevenuecatEventsReportPage, RootRosterEntry,
+    RootOrganizationSummary, RootOrganizationsPage, RootOrganizationsQuery,
+    RootPendingBlobDeletionsQuery, RootRosterEntry,
+};
+#[cfg(feature = "billing")]
+pub use super::root_types::{
+    RootOrganizationBillingDetail, RootOrganizationBillingSummary, RootOrganizationRevenuecatEvent,
+    RootOrganizationRevenuecatEventsPage, RootOrganizationStripeState, RootRevenuecatDisposition,
+    RootRevenuecatEvent, RootRevenuecatEventsReportPage,
 };
 use super::wire::{is_uuid_v4, push_query_param, req_obj};
 use crate::sync::SyncError;

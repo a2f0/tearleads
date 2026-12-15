@@ -8,10 +8,11 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::admin::http::AdminHttpClient;
+#[cfg(feature = "billing")]
+use crate::admin::org_create::remove_native_restore_provisioning_attempt;
 use crate::admin::org_create::{
     CreateOrganizationOutcome, CreateOrganizationResponse, CreateOrganizationSubmitRequest,
-    finalize_organization_replacement, remove_native_restore_provisioning_attempt,
-    submit_organization_creation,
+    finalize_organization_replacement, submit_organization_creation,
 };
 use crate::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
@@ -90,6 +91,7 @@ fn ordinary_org_creation_persists_retains_on_503_and_clears_on_terminal_outcomes
         organization_id: NEW_ORG_ID.to_owned(),
         root_container_id: ROOT_CTR_ID.to_owned(),
         replaces_organization_id: None,
+        #[cfg(feature = "billing")]
         native_subscription_restore: false,
         creation_intent: Some("{\"name\":\"Acme\"}".to_owned()),
         request_body: create_req_body(NEW_ORG_ID, ROOT_CTR_ID, None),
@@ -223,6 +225,7 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
         organization_id: NEW_ORG_ID.to_owned(),
         root_container_id: ROOT_CTR_ID.to_owned(),
         replaces_organization_id: Some(OLD_ORG_ID.to_owned()),
+        #[cfg(feature = "billing")]
         native_subscription_restore: false,
         creation_intent: None,
         request_body: create_req_body(NEW_ORG_ID, ROOT_CTR_ID, Some(&signed_json)),
@@ -237,25 +240,28 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
     let sent: Value = serde_json::from_slice(&http.seen[1].body).unwrap();
     assert_eq!(sent["finalizeReplacement"], true);
 
-    // Native restore attempt release helper works cleanly.
-    let native_req = CreateOrganizationSubmitRequest {
-        user_id: USER_ID.to_owned(),
-        organization_id: NEW_ORG_ID.to_owned(),
-        root_container_id: ROOT_CTR_ID.to_owned(),
-        replaces_organization_id: None,
-        native_subscription_restore: true,
-        creation_intent: None,
-        request_body: create_req_body(NEW_ORG_ID, ROOT_CTR_ID, None),
-        replacement_signer_public_key: None,
-        now_iso: NOW_ISO.to_owned(),
-    };
-    let mut http2 = ScriptedHttp::new(vec![json_resp(
-        200,
-        &create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, None),
-    )]);
-    let mut client2 = admin_client(&mut http2, &clock);
-    submit_organization_creation(&mut db, &mut client2, &native_req).unwrap();
-    assert!(remove_native_restore_provisioning_attempt(&mut db, USER_ID, NEW_ORG_ID).unwrap());
+    #[cfg(feature = "billing")]
+    {
+        // Native restore attempt release helper works cleanly.
+        let native_req = CreateOrganizationSubmitRequest {
+            user_id: USER_ID.to_owned(),
+            organization_id: NEW_ORG_ID.to_owned(),
+            root_container_id: ROOT_CTR_ID.to_owned(),
+            replaces_organization_id: None,
+            native_subscription_restore: true,
+            creation_intent: None,
+            request_body: create_req_body(NEW_ORG_ID, ROOT_CTR_ID, None),
+            replacement_signer_public_key: None,
+            now_iso: NOW_ISO.to_owned(),
+        };
+        let mut http2 = ScriptedHttp::new(vec![json_resp(
+            200,
+            &create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, None),
+        )]);
+        let mut client2 = admin_client(&mut http2, &clock);
+        submit_organization_creation(&mut db, &mut client2, &native_req).unwrap();
+        assert!(remove_native_restore_provisioning_attempt(&mut db, USER_ID, NEW_ORG_ID).unwrap());
+    }
 }
 
 fn assert_replacement_submit_and_finalize(

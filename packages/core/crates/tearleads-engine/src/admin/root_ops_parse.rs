@@ -6,9 +6,10 @@ use super::root_ops_types::{
     RootDocumentUpdateCountDrift, RootDocumentUpdateCountsHealth, RootJob, RootJobRunDetail,
     RootJobRunOutputLine, RootJobRunStepError, RootJobRunStepResult, RootJobRunSummary,
     RootJobRunsPage, RootJobSchedule, RootJobStep, RootJobsList, RootOpsHealthReport,
-    RootOpsHealthSection, RootPurgeDue, RootPurgeIssue, RootSeatSyncIssue, RootTrialEnding,
-    RootTrialExpiryIssue,
+    RootOpsHealthSection, RootPurgeDue, RootPurgeIssue,
 };
+#[cfg(feature = "billing")]
+use super::root_ops_types::{RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue};
 use super::wire::{
     opt_str, opt_u64, req_array, req_bool, req_i64, req_non_empty_str, req_obj, req_str, req_u64,
 };
@@ -17,9 +18,12 @@ use crate::sync::SyncError;
 pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport, SyncError> {
     let ctx = "root_ops_health";
     let root = req_obj(value, ctx)?;
+    #[cfg(feature = "billing")]
     let seat_sync = parse_section(root, "seatSync", parse_seat_sync_issue)?;
+    #[cfg(feature = "billing")]
     let trial_expiry = parse_section(root, "trialExpiry", parse_trial_expiry_issue)?;
     let purges = parse_section(root, "purges", parse_purge_issue)?;
+    #[cfg(feature = "billing")]
     let trials_ending = parse_section(root, "trialsEnding", parse_trial_ending)?;
     let purges_due = parse_section(root, "purgesDue", parse_purge_due)?;
     let duc_val = root
@@ -32,9 +36,12 @@ pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport
         .collect::<Result<_, _>>()?;
     Ok(RootOpsHealthReport {
         generated_at: req_str(root, "generatedAt", ctx)?,
+        #[cfg(feature = "billing")]
         seat_sync,
+        #[cfg(feature = "billing")]
         trial_expiry,
         purges,
+        #[cfg(feature = "billing")]
         trials_ending,
         purges_due,
         document_update_counts: RootDocumentUpdateCountsHealth {
@@ -116,6 +123,7 @@ where
     })
 }
 
+#[cfg(feature = "billing")]
 fn parse_seat_sync_issue(value: &Value) -> Result<RootSeatSyncIssue, SyncError> {
     let ctx = "seatSync.row";
     let obj = req_obj(value, ctx)?;
@@ -141,6 +149,7 @@ fn parse_seat_sync_issue(value: &Value) -> Result<RootSeatSyncIssue, SyncError> 
     })
 }
 
+#[cfg(feature = "billing")]
 fn parse_trial_expiry_issue(value: &Value) -> Result<RootTrialExpiryIssue, SyncError> {
     let ctx = "trialExpiry.row";
     let obj = req_obj(value, ctx)?;
@@ -171,6 +180,7 @@ fn parse_purge_issue(value: &Value) -> Result<RootPurgeIssue, SyncError> {
     })
 }
 
+#[cfg(feature = "billing")]
 fn parse_trial_ending(value: &Value) -> Result<RootTrialEnding, SyncError> {
     let ctx = "trialsEnding.row";
     let obj = req_obj(value, ctx)?;

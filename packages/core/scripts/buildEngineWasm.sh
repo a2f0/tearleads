@@ -20,21 +20,9 @@ fi
 # Compile tearleads-engine-wasm to wasm32-wasip1 so loro-internal builds with
 # pure C-ABI imports (tearleads_host + minimal wasi_snapshot_preview1) and zero
 # wasm-bindgen / js-sys glue.
-CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
-US=$'\x1f'
-if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
-  ENCODED_FLAGS="${CARGO_ENCODED_RUSTFLAGS}${US}"
-elif [ -n "${RUSTFLAGS:-}" ]; then
-  ENCODED_FLAGS=""
-  read -r -a EXISTING_RUSTFLAGS <<< "$RUSTFLAGS"
-  for flag in "${EXISTING_RUSTFLAGS[@]}"; do
-    ENCODED_FLAGS="${ENCODED_FLAGS}${flag}${US}"
-  done
-else
-  ENCODED_FLAGS=""
-fi
-ENCODED_FLAGS="${ENCODED_FLAGS}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${US}--remap-path-prefix=${PKG_ROOT}=."
-CARGO_ENCODED_RUSTFLAGS="$ENCODED_FLAGS" cargo build --locked --release --target wasm32-wasip1 -p tearleads-engine-wasm
+# shellcheck source=packages/core/scripts/wasmCargoFlags.sh
+. "$PKG_ROOT/scripts/wasmCargoFlags.sh"
+wasm_cargo_build --target wasm32-wasip1 -p tearleads-engine-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_WASM="$TARGET_DIR/wasm32-wasip1/release/tearleads_engine_wasm.wasm"

@@ -5,6 +5,8 @@
 //! as `tearleads-wasm` and `tearleads-ffi` so TypeScript and multi-language
 //! generated clients share one `bytes -> bytes` transport contract.
 
+#[cfg(feature = "billing")]
+use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
     dispatch_engine_blob_service, dispatch_engine_slice_service, dispatch_engine_system_service,
     dispatch_engine_thumbnail_service,
@@ -17,7 +19,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 
 /// Package prefix owned by stateful `tearleads-engine-wasm` Protobuf services.
-pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.v1.";
+pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.";
 
 /// Structured error converted into `tearleads.core.v1.ErrorResponse`.
 #[derive(Debug)]
@@ -153,6 +155,12 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
     })
     .or_else(|| {
         dispatch_engine_slice_service(&mut ctx, method, payload, |err| {
+            EngineProtoError::decode(&err)
+        })
+    });
+    #[cfg(feature = "billing")]
+    let dispatched = dispatched.or_else(|| {
+        dispatch_engine_billing_service(&mut ctx, method, payload, |err| {
             EngineProtoError::decode(&err)
         })
     });

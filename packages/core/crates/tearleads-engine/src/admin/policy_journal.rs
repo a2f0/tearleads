@@ -435,8 +435,9 @@ fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 
 fn is_known_initial_refusal(err: &SyncError) -> bool {
     match err {
-        SyncError::PaymentRequired { .. }
-        | SyncError::AccountSuspended(_)
+        #[cfg(feature = "billing")]
+        SyncError::PaymentRequired { .. } => true,
+        SyncError::AccountSuspended(_)
         | SyncError::TwoFactorRequired { .. }
         | SyncError::HttpStatus {
             status: 400 | 401 | 402 | 403 | 409,

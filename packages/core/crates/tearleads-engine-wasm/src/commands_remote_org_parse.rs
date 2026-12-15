@@ -197,6 +197,7 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
         request_body: req_obj_field(params, "requestBody")?.clone(),
         creation_intent: opt_str(params, "creationIntent")?.map(str::to_owned),
         replaces_organization_id,
+        #[cfg(feature = "billing")]
         native_subscription_restore: opt_bool(params, "nativeSubscriptionRestore", false)?,
         replacement_signer_public_key,
     })

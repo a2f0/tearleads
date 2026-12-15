@@ -3,21 +3,28 @@
 
 use serde_json::Value;
 
+#[cfg(feature = "billing")]
 use super::org_billing_parse::parse_organization_billing_history_entry;
+#[cfg(feature = "billing")]
 use super::org_billing_types::OrganizationBillingStatus;
 use super::org_usage::parse_organization_data_usage;
 use super::root_types::{
     RootAuditEvent, RootAuditEventsPage, RootDataUsageReportEntry, RootDataUsageReportPage,
     RootIdentitiesPage, RootIdentityDetail, RootIdentityOrganization, RootIdentitySession,
-    RootIdentitySummary, RootOrganizationBillingDetail, RootOrganizationBillingSummary,
-    RootOrganizationDetail, RootOrganizationIdentitiesPage, RootOrganizationIdentity,
-    RootOrganizationOverview, RootOrganizationRevenuecatEvent,
-    RootOrganizationRevenuecatEventsPage, RootOrganizationStripeState, RootOrganizationSummary,
-    RootOrganizationsPage, RootRevenuecatEvent, RootRevenuecatEventsReportPage, RootRosterEntry,
+    RootIdentitySummary, RootOrganizationDetail, RootOrganizationIdentitiesPage,
+    RootOrganizationIdentity, RootOrganizationOverview, RootOrganizationSummary,
+    RootOrganizationsPage, RootRosterEntry,
 };
+#[cfg(feature = "billing")]
+use super::root_types::{
+    RootOrganizationBillingDetail, RootOrganizationBillingSummary, RootOrganizationRevenuecatEvent,
+    RootOrganizationRevenuecatEventsPage, RootOrganizationStripeState, RootRevenuecatEvent,
+    RootRevenuecatEventsReportPage,
+};
+#[cfg(feature = "billing")]
+use super::wire::{opt_i64, opt_u64};
 use super::wire::{
-    opt_i64, opt_non_empty_str, opt_str, opt_u64, req_array, req_bool, req_non_empty_str, req_obj,
-    req_str, req_u64,
+    opt_non_empty_str, opt_str, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
 };
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -125,6 +132,7 @@ pub(super) fn parse_root_identity_organizations(
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         let obj = req_obj(item, "root_identity_org")?;
+        #[cfg(feature = "billing")]
         let billing = match obj.get("billing") {
             None | Some(Value::Null) => None,
             Some(v) => Some(parse_root_billing_summary(v)?),
@@ -137,6 +145,7 @@ pub(super) fn parse_root_identity_organizations(
             created_at: req_str(obj, "createdAt", "root_identity_org")?,
             is_default_organization: req_bool(obj, "isDefaultOrganization", "root_identity_org")?,
             roster: parse_root_roster(roster_val)?,
+            #[cfg(feature = "billing")]
             billing,
         });
     }
@@ -146,6 +155,7 @@ pub(super) fn parse_root_identity_organizations(
 pub(super) fn parse_root_org_summary(value: &Value) -> Result<RootOrganizationSummary, SyncError> {
     let ctx = "root_org_summary";
     let obj = req_obj(value, ctx)?;
+    #[cfg(feature = "billing")]
     let billing_status = match opt_str(obj, "billingStatus", ctx)? {
         None => None,
         Some(raw) => Some(
@@ -156,6 +166,7 @@ pub(super) fn parse_root_org_summary(value: &Value) -> Result<RootOrganizationSu
     Ok(RootOrganizationSummary {
         organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
         created_at: req_str(obj, "createdAt", ctx)?,
+        #[cfg(feature = "billing")]
         billing_status,
     })
 }
@@ -196,24 +207,29 @@ pub(super) fn parse_root_organization_detail(
         sync_paused_member_count: req_u64(ov, "syncPausedMemberCount", "root_org_overview")?,
         open_seat_assignment_count: req_u64(ov, "openSeatAssignmentCount", "root_org_overview")?,
     };
+    #[cfg(feature = "billing")]
     let billing = match root.get("billing") {
         None | Some(Value::Null) => None,
         Some(v) => Some(parse_root_billing_detail(v)?),
     };
+    #[cfg(feature = "billing")]
     let stripe = match root.get("stripe") {
         None | Some(Value::Null) => None,
         Some(v) => Some(parse_root_stripe_state(v)?),
     };
-    let hist_arr = req_array(root, "history", ctx)?;
-    let history = hist_arr
+    #[cfg(feature = "billing")]
+    let history = req_array(root, "history", ctx)?
         .iter()
         .map(parse_organization_billing_history_entry)
         .collect::<Result<_, _>>()?;
     Ok(RootOrganizationDetail {
         organization: parse_root_org_summary(org_val)?,
         overview,
+        #[cfg(feature = "billing")]
         billing,
+        #[cfg(feature = "billing")]
         stripe,
+        #[cfg(feature = "billing")]
         history,
     })
 }
@@ -270,6 +286,7 @@ pub(super) fn parse_root_data_usage_report(
     })
 }
 
+#[cfg(feature = "billing")]
 pub(super) fn parse_root_org_revenuecat_events(
     value: &Value,
 ) -> Result<RootOrganizationRevenuecatEventsPage, SyncError> {
@@ -296,6 +313,7 @@ pub(super) fn parse_root_org_revenuecat_events(
     })
 }
 
+#[cfg(feature = "billing")]
 pub(super) fn parse_root_revenuecat_report(
     value: &Value,
 ) -> Result<RootRevenuecatEventsReportPage, SyncError> {
@@ -350,6 +368,7 @@ pub(super) fn parse_root_audit_events(value: &Value) -> Result<RootAuditEventsPa
     })
 }
 
+#[cfg(feature = "billing")]
 #[inline(never)]
 fn parse_root_billing_summary(value: &Value) -> Result<RootOrganizationBillingSummary, SyncError> {
     let ctx = "root_billing_summary";
@@ -370,6 +389,7 @@ fn parse_root_billing_summary(value: &Value) -> Result<RootOrganizationBillingSu
     })
 }
 
+#[cfg(feature = "billing")]
 #[inline(never)]
 fn parse_root_billing_detail(value: &Value) -> Result<RootOrganizationBillingDetail, SyncError> {
     let ctx = "root_billing_detail";
@@ -388,6 +408,7 @@ fn parse_root_billing_detail(value: &Value) -> Result<RootOrganizationBillingDet
     })
 }
 
+#[cfg(feature = "billing")]
 #[inline(never)]
 fn parse_root_stripe_state(value: &Value) -> Result<RootOrganizationStripeState, SyncError> {
     let ctx = "root_org_stripe";
@@ -409,6 +430,7 @@ fn parse_root_stripe_state(value: &Value) -> Result<RootOrganizationStripeState,
     })
 }
 
+#[cfg(feature = "billing")]
 fn parse_revenuecat_event(value: &Value) -> Result<RootRevenuecatEvent, SyncError> {
     let ctx = "root_revenuecat_event";
     let obj = req_obj(value, ctx)?;

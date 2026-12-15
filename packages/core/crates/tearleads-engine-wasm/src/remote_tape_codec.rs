@@ -27,6 +27,7 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "status": 403,
             "errorCode": code,
         }),
+        #[cfg(feature = "billing")]
         SyncError::PaymentRequired {
             organization_id,
             message,

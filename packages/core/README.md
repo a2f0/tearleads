@@ -62,9 +62,16 @@ already: see [porting a keying verifier](#porting-a-keying-verifier).
    `create<Name>ServiceClient` and its client type from
    [`src/index.ts`](src/index.ts) (when a service needs a hardened host wrapper
    for CSPRNG defaults or response invariants, export only the wrapper factory
-   and the client type from `src/index.ts`). Annotate security-sensitive string
-   fields with `[(require_well_formed) = true]` in Protobuf so generated clients
-   reject lone UTF-16 surrogates automatically.
+   and the client type from `src/index.ts`). Stateful `tearleads.engine.*`
+   services are handled in `tearleads-engine-wasm` via
+   `dispatch_engine_proto_with_state` and stay off `src/index.ts` so callers
+   cannot wire them to the stateless `tearleads-wasm` transport. Commercial
+   billing contracts live under `tearleads.engine.billing.v1` behind the Cargo
+   `billing` feature (`default = ["billing"]`); set `TEARLEADS_CORE_OSS=1` for
+   `--no-default-features` builds and run `bun run --cwd packages/core check:oss-billing`
+   to verify OSS artifacts contain zero Stripe, RevenueCat, or billing symbols.
+   Annotate security-sensitive string fields with `[(require_well_formed) = true]`
+   in Protobuf so generated clients reject lone UTF-16 surrogates automatically.
 7. **Benchmark**: give the slice's
    [benchmark suite](../performance/rust-core-benchmarks.md#migrating-a-suite)
    its Rust arm.

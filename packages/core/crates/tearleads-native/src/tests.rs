@@ -11,10 +11,11 @@ use std::ptr;
 use serde_json::{Value, json};
 use tearleads_client::capabilities::HostCapabilities;
 use tearleads_client::execution::HostEffect;
+#[cfg(feature = "billing")]
+use tearleads_client::ports::SubscriptionManagementOutcome;
 use tearleads_client::ports::{
     ClockPort, HostCapabilityPort, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
-    SaveFileRequest, SqlQuery, SqlValue, SubscriptionManagementOutcome, WebSocketFrame,
-    WebSocketPort, WebSocketState,
+    SaveFileRequest, SqlQuery, SqlValue, WebSocketFrame, WebSocketPort, WebSocketState,
 };
 use tearleads_ffi::native_host::{NativeEffectOutcome, NativeHostRuntime, cli_host_capabilities};
 use tearleads_proto::Message as _;
@@ -73,6 +74,7 @@ impl HostCapabilityPort for CliCaps {
     fn save_file(&mut self, _request: &SaveFileRequest) -> Result<(), PortError> {
         Ok(())
     }
+    #[cfg(feature = "billing")]
     fn open_subscription_management(
         &mut self,
         _management_url: &str,
