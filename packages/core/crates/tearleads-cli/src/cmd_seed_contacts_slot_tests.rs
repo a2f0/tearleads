@@ -82,11 +82,11 @@ fn cli_seed_writes_contacts_on_ml_kem_epoch1_v2_slot_matching_paired_devices()
 }
 
 #[test]
-fn cli_seed_refuses_when_account_has_no_epoch1_device_key() -> Result<(), CliError> {
+fn cli_seed_refuses_without_device_chain_before_creating_containers() -> Result<(), CliError> {
     let fill = 0x77;
     let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
     server.set_omit_device_chain(true);
-    let tmp = TempDirGuard::new("seed-no-epoch1-key")?;
+    let tmp = TempDirGuard::new("seed-no-device-chain")?;
     let data_dir = tmp.path().join("data");
     let dataset_dir = tmp.path().join("mini-genesis");
     fs::create_dir_all(&data_dir)?;
@@ -107,18 +107,17 @@ fn cli_seed_refuses_when_account_has_no_epoch1_device_key() -> Result<(), CliErr
         &mut env,
         &mut io,
     )
-    .expect_err("CLI seed without an enrolled epoch-1 key must fail");
+    .expect_err("CLI seed without a device chain must fail");
 
     assert!(
         err.to_string()
-            .contains("user device chain has no genesis state")
-            || err.to_string().contains("epoch-1"),
-        "expected missing device-chain / epoch-1 refusal, got: {err}"
+            .contains("user device chain has no genesis state"),
+        "expected missing device-chain refusal, got: {err}"
     );
     assert_eq!(
         server.counts().0,
         0,
-        "CLI seed without epoch-1 key must create zero containers on the server"
+        "CLI seed without a device chain must create zero containers on the server"
     );
     Ok(())
 }

@@ -260,7 +260,7 @@ fn run_founding_refusal_case(case: &str) {
             root_id: "ctr-root",
             root_projection: shared_root_proj,
             signing_private_key: &signing_key,
-            epoch1_user_encryption_secret_key: Some(&[42_u8; 32]),
+            epoch1_user_encryption_secret_key: &alice.kem_sk,
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(&alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),

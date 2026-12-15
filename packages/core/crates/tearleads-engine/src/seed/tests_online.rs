@@ -67,7 +67,7 @@ fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     pack_online_source(seed_json)
 }
 
-fn make_roster_ctx<'a>(
+pub(super) fn make_roster_ctx<'a>(
     rng: &mut TestRng,
     alice: &'a UserActor,
     owner_signing_private_key: &'a [u8],
@@ -246,7 +246,9 @@ fn assert_online_roster_and_manifest_invariants(
     assert!(srv.shared_doc_cites_latest_manifest);
 }
 
-fn owner_roster_entries(alice: &UserActor) -> (PrincipalProjectionEntry, MemberEncryptionTarget) {
+pub(super) fn owner_roster_entries(
+    alice: &UserActor,
+) -> (PrincipalProjectionEntry, MemberEncryptionTarget) {
     let proj = PrincipalProjectionEntry {
         user_id: "alice".to_owned(),
         role: "admin".to_owned(),
@@ -266,7 +268,7 @@ fn owner_roster_entries(alice: &UserActor) -> (PrincipalProjectionEntry, MemberE
     (proj, target)
 }
 
-fn make_admin_client<'a, H: tearleads_client::ports::HttpPort>(
+pub(super) fn make_admin_client<'a, H: tearleads_client::ports::HttpPort>(
     http: &'a mut H,
     clock: &'a FixedClock,
 ) -> AdminHttpClient<'a, H, FixedClock> {
@@ -359,7 +361,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             root_id: "ctr-root",
             root_projection: root.writer_projection,
             signing_private_key: &owner_key,
-            epoch1_user_encryption_secret_key: Some(&[42_u8; 32]),
+            epoch1_user_encryption_secret_key: &alice.kem_sk,
             mutation_ctx,
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),
