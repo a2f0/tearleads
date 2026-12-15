@@ -1,6 +1,8 @@
-import { LEGAL_TERMS_VERSION, type Tearleads } from "@tearleads/client-sdk";
-import { openLocalDatabase } from "./localDatabase";
-import { createSdkHost } from "./sdkHost";
+import {
+  generatePerfIdentity,
+  openPerfEngineHost,
+  type PerfEngineHost,
+} from "./engineHost";
 import { createMeasuredFetch, type RequestMeasurement } from "./transport";
 
 interface Phase {
@@ -59,44 +61,38 @@ export async function provision(input: {
       });
     }
   }
-  const originalFetch = globalThis.fetch;
-  let database: Awaited<ReturnType<typeof openLocalDatabase>> | undefined;
-  let client: Tearleads | undefined;
+  const measuredFetch = createMeasuredFetch({
+    fetch: globalThis.fetch,
+    origin: input.origin,
+    runId: input.runId,
+    sampleId: sample.id,
+    startedAt: start,
+    phase: () => phase,
+    signal: input.signal,
+    requests: sample.requests,
+  });
+  let host: PerfEngineHost | undefined;
   try {
-    // SQLite's Bun bootstrap temporarily adapts fetch while loading WASM.
-    // Finish it before installing our process-local HTTP instrumentation.
-    database = await measure("setup", openLocalDatabase);
-    sample.localSql = database.measurements;
-    globalThis.fetch = createMeasuredFetch({
-      fetch: originalFetch,
-      origin: input.origin,
-      runId: input.runId,
-      sampleId: sample.id,
-      startedAt: start,
-      phase: () => phase,
-      signal: input.signal,
-      requests: sample.requests,
-    });
-    const sdk = createSdkHost(input.origin, sample.id, database.client);
-    client = sdk;
-    await measure("identity", () => sdk.identity.generate());
-    const result = await measure("registration", async () => {
-      // The operator running the probe agrees to the terms for its accounts.
-      const response = await sdk.session.registerIdentity({
-        acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-      });
-      if (!response || "status" in response)
-        throw new Error("Registration refused");
-      return response;
-    });
+    host = await measure("setup", () =>
+      openPerfEngineHost({ fetchImpl: measuredFetch, origin: input.origin }),
+    );
+    sample.localSql = host.measurements;
+    const identity = await measure("identity", () => generatePerfIdentity());
+    const activeHost = host;
+    const result = await measure("registration", () =>
+      activeHost.register(identity),
+    );
     sample.userId = result.userId;
     sample.organizationId = result.organizationId;
-    await measure("login", async () => {
-      if (!(await sdk.session.login(result.challenge)))
-        throw new Error("Login failed");
-    });
+    await measure("login", () =>
+      activeHost.login({
+        challengeHex: result.challenge,
+        identity,
+        userId: result.userId,
+      }),
+    );
     await measure("logout", async () => {
-      sample.sessionRevoked = await sdk.session.logoutRemote();
+      sample.sessionRevoked = await activeHost.logout();
       if (!sample.sessionRevoked) throw new Error("Session cleanup failed");
     });
     sample.status = "passed";
@@ -105,15 +101,8 @@ export async function provision(input: {
     // HTTP status, phase, request IDs, and sanitized cost logs explain failures.
     sample.status = "failed";
     sample.failurePhase = phase;
-    sample.userId ??= client?.session.userId ?? null;
-    sample.organizationId ??= client?.session.organizationId ?? null;
   } finally {
-    globalThis.fetch = originalFetch;
-    try {
-      client?.dispose();
-    } finally {
-      database?.close();
-    }
+    await host?.close();
   }
   return sample;
 }

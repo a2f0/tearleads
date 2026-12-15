@@ -1,30 +1,20 @@
 import { expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
 import {
   countSeededDocuments,
+  type FolderTreeNoteWriter,
   parentPosition,
   seedFolderDocuments,
 } from "./folderTree";
 
-function fakeNoteSdk(failFolder?: string) {
+function fakeNoteWriter(failFolder?: string) {
   const createdNotes: { containerId: string; text: string }[] = [];
-  const sdk = {
-    containerContents: {
-      documentLinks: () => ({
-        openDocument: (input: { containerId: string; initialText: string }) => {
-          createdNotes.push({
-            containerId: input.containerId,
-            text: input.initialText,
-          });
-          return {
-            ensureInitialized: async () => input.containerId !== failFolder,
-            requestRemoteSyncAndWait: async () => true,
-          };
-        },
-      }),
+  const noteWriter: FolderTreeNoteWriter = {
+    async createNote({ containerId, text }) {
+      createdNotes.push({ containerId, text });
+      return containerId !== failFolder;
     },
-  } as unknown as Tearleads;
-  return { createdNotes, sdk };
+  };
+  return { createdNotes, noteWriter };
 }
 
 test("parentPosition lays out a breadth-first tree of fanout children", () => {
@@ -35,7 +25,7 @@ test("parentPosition lays out a breadth-first tree of fanout children", () => {
 });
 
 test("seedFolderDocuments batches every 25 notes and resumes incrementally", async () => {
-  const { createdNotes, sdk } = fakeNoteSdk();
+  const { createdNotes, noteWriter } = fakeNoteWriter();
   const seededByFolder = new Map<string, number>();
   let settles = 0;
   const folders15 = Array.from({ length: 15 }, (_, i) => `folder-${i + 1}`);
@@ -44,7 +34,7 @@ test("seedFolderDocuments batches every 25 notes and resumes incrementally", asy
   await seedFolderDocuments({
     created: folders15,
     documentsPerFolder: 2,
-    sdk,
+    noteWriter,
     seededByFolder,
     settle: async () => {
       settles += 1;
@@ -59,7 +49,7 @@ test("seedFolderDocuments batches every 25 notes and resumes incrementally", asy
   await seedFolderDocuments({
     created: folders17,
     documentsPerFolder: 2,
-    sdk,
+    noteWriter,
     seededByFolder,
     settle: async () => {
       settles += 1;
@@ -73,7 +63,7 @@ test("seedFolderDocuments batches every 25 notes and resumes incrementally", asy
   await seedFolderDocuments({
     created: folders17,
     documentsPerFolder: 0,
-    sdk,
+    noteWriter,
     seededByFolder,
     settle: async () => {
       settles += 1;
@@ -83,13 +73,13 @@ test("seedFolderDocuments batches every 25 notes and resumes incrementally", asy
 });
 
 test("seedFolderDocuments propagates a failed note sync", async () => {
-  const { sdk } = fakeNoteSdk("bad-folder");
+  const { noteWriter } = fakeNoteWriter("bad-folder");
   const seededByFolder = new Map<string, number>();
   await expect(
     seedFolderDocuments({
       created: ["good-folder", "bad-folder"],
       documentsPerFolder: 1,
-      sdk,
+      noteWriter,
       seededByFolder,
       settle: async () => undefined,
     }),

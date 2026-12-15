@@ -3,9 +3,9 @@ import { recreateScratchDatabase, recreateStatements } from "./scratchDatabase";
 import { sweepSuiteDatabases } from "./suites";
 
 test("only a probe's own scratch database may be dropped", () => {
-  expect(recreateStatements("tearleads_reload_probe")).toEqual([
-    'DROP DATABASE IF EXISTS "tearleads_reload_probe" WITH (FORCE)',
-    'CREATE DATABASE "tearleads_reload_probe"',
+  expect(recreateStatements("tearleads_realtime_probe")).toEqual([
+    'DROP DATABASE IF EXISTS "tearleads_realtime_probe" WITH (FORCE)',
+    'CREATE DATABASE "tearleads_realtime_probe"',
   ]);
   for (const name of Object.values(sweepSuiteDatabases))
     expect(recreateStatements(name)).toHaveLength(2);
@@ -24,7 +24,7 @@ test("nothing is dropped on a server that is not this machine", async () => {
   await expect(
     recreateScratchDatabase(
       "postgres://me@db.example.com:5432",
-      "tearleads_reload_probe",
+      "tearleads_realtime_probe",
     ),
   ).rejects.toThrow(/loopback host/u);
   await expect(

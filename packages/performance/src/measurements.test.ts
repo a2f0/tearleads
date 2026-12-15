@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { sanitizeCostEvent } from "./costEvents";
-import { openLocalDatabase } from "./localDatabase";
+import { openPerfEngineHost } from "./engineHost";
 import { parseOptions } from "./options";
 import { provision, type Sample } from "./provision";
 import { summarize } from "./report";
@@ -68,26 +68,14 @@ test("Cloudflare events require exact correlation and cannot retain raw logs or 
   expect(JSON.stringify(cost)).not.toContain("private-id");
 });
 
-test("local database adapter supports rollback, named binds, and array rows", async () => {
-  const db = await openLocalDatabase();
+test("Rust engine host migrates local SQLite schema and records SQL metrics", async () => {
+  const host = await openPerfEngineHost({ origin: "http://127.0.0.1:1" });
   try {
-    await db.client.exec({ sql: "CREATE TABLE items (id TEXT PRIMARY KEY)" });
-    await db.client.exec({ sql: "BEGIN" });
-    await db.client.exec({
-      sql: "INSERT INTO items VALUES ($id)",
-      bind: { $id: "a" },
-    });
-    expect(
-      (await db.client.exec({ sql: "SELECT id FROM items", rowMode: "array" }))
-        .rows,
-    ).toEqual([["a"]]);
-    await db.client.exec({ sql: "ROLLBACK" });
-    expect(
-      (await db.client.exec({ sql: "SELECT id FROM items" })).rows,
-    ).toEqual([]);
-    expect(db.measurements.calls).toBe(6);
+    const listed = await host.client.dispatch({ method: "listContainers" });
+    expect(listed.kind).toBe("containers");
+    expect(host.measurements.calls).toBeGreaterThan(0);
   } finally {
-    db.close();
+    await host.close();
   }
 });
 

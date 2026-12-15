@@ -1,5 +1,5 @@
 /**
- * The nine suites of a measurement sweep with the arguments every sweep
+ * The five suites of a measurement sweep with the arguments every sweep
  * uses, so one epoch's checkpoints, and one epoch and the next, measure the
  * same thing.
  */
@@ -10,11 +10,7 @@ export const sweepSuiteNames = [
   "inventory",
   "plans",
   "scenarios",
-  "reload",
   "realtime",
-  "rotations",
-  "baselines",
-  "hydration",
 ] as const;
 
 export type SweepSuiteName = (typeof sweepSuiteNames)[number];
@@ -41,11 +37,7 @@ export const coreScenarios = [
 /** The scratch PostgreSQL database each probe measures against. */
 export const sweepSuiteDatabases: Partial<Record<SweepSuiteName, string>> = {
   plans: "tearleads_plans_probe",
-  reload: "tearleads_reload_probe",
   realtime: "tearleads_realtime_probe",
-  rotations: "tearleads_rotations_probe",
-  baselines: "tearleads_baselines_probe",
-  hydration: "tearleads_hydration_probe",
 };
 
 const captureFlags = [
@@ -123,35 +115,11 @@ function suiteCommand(
           ...captureFlags,
         ],
       };
-    case "reload":
-      return {
-        suite,
-        script,
-        args: ["--documents", "10,100", "--samples", "2", "--peer-edits", "3"],
-      };
     case "realtime":
       return {
         suite,
         script,
         args: ["--sizes", "100", "--samples", "3"],
-      };
-    case "rotations":
-      return {
-        suite,
-        script,
-        args: ["--rotations", "1,4", "--depth", "3", "--samples", "1"],
-      };
-    case "baselines":
-      return {
-        suite,
-        script,
-        args: ["--sizes-mb", "1,5", "--chunk-mb", "6", "--samples", "1"],
-      };
-    case "hydration":
-      return {
-        suite,
-        script,
-        args: ["--folders", "54", "--samples", "2", "--latency-ms", "300"],
       };
   }
 }
