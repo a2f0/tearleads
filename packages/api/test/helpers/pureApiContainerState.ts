@@ -97,6 +97,7 @@ function nextStateForRotation(
       parentManifestHash: body.parentManifestHash,
       previousManifestHash,
       referencedPrincipalHeads: body.referencedPrincipalHeads,
+      referencedUserDeviceHeads: body.referencedUserDeviceHeads,
     };
   }
   if (body.eventType === "container.revoke") {

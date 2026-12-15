@@ -438,9 +438,17 @@ export async function syncPureApiDocument(input: {
   };
 
   const firstAuth = projection.authorizingContainerPaths[0];
-  const rootBundle = firstAuth?.path[0] as unknown as AccessManifestBundleWire;
-  const rootKek = firstAuth
-    ?.containerKeks[0] as unknown as VerifiedContainerKekState;
+  const rootBundle = firstAuth?.path[0] as unknown as
+    | AccessManifestBundleWire
+    | undefined;
+  const rootKek = firstAuth?.containerKeks[0] as unknown as
+    | VerifiedContainerKekState
+    | undefined;
+  if (!firstAuth || !rootBundle || !rootKek) {
+    throw new Error(
+      `Document ${input.documentId} projection has no authorizing root container`,
+    );
+  }
   const { request, updateId } = await createSignedDocumentSyncRequest({
     authorizingContainerPathRefs,
     contentKeyBundle,
