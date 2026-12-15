@@ -36,7 +36,7 @@ pub use super::containers_docs::{
 };
 use super::containers_membership::validate_root_ids_page_items;
 pub use super::containers_membership::{
-    ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
+    ParentLaneMode, ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
     RootMembershipSweepEvent, RootMembershipSweepPhase, needs_full_root_fallback_for_ids_item,
     transition_root_membership_sweep,
 };
@@ -169,6 +169,7 @@ where
                     now_iso,
                     skip_watermark_write: false,
                     paused_org_ids: &empty_paused,
+                    extra_preserved_root_ids: &empty_paused,
                 },
                 &items,
                 &tombstones,
@@ -251,33 +252,6 @@ where
     )))
 }
 
-/// Closed execution mode for one container parent lane in [`step_container_parent_lanes_batch`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ParentLaneMode {
-    /// Standard watermarked or cold-start full-summary crawl (`idsOnly: false`, persists watermark).
-    #[default]
-    Delta,
-    /// Unwatermarked compact root-membership sweep (`idsOnly: true`, never touches watermark).
-    MembershipIds,
-    /// Unwatermarked full-summary root-membership fallback (`idsOnly: false`, never touches
-    /// watermark or replays historical tombstones).
-    MembershipFull,
-}
-
-impl ParentLaneMode {
-    /// Whether this mode requests compact `idsPage` responses (`idsOnly: true`).
-    #[must_use]
-    pub const fn is_ids_only(self) -> bool {
-        matches!(self, Self::MembershipIds)
-    }
-
-    /// Whether this mode skips persisting parent watermarks and replaying historical tombstones.
-    #[must_use]
-    pub const fn skips_watermark_write(self) -> bool {
-        matches!(self, Self::MembershipIds | Self::MembershipFull)
-    }
-}
-
 /// Input state for one container parent lane in [`step_container_parent_lanes_batch`].
 #[derive(Debug, Clone)]
 pub struct ParentLaneBatchEntry {
@@ -358,6 +332,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     storage: &mut S,
     entry: &mut ParentLaneBatchEntry,
     res: ContainerParentLaneResult,
+    extra_preserved_root_ids: &BTreeSet<String>,
     now_iso: &str,
 ) -> Result<ContainerLanePageStep, SyncError> {
     entry.outcome.pages_fetched += 1;
@@ -416,6 +391,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     now_iso,
                     skip_watermark_write: entry.mode.skips_watermark_write(),
                     paused_org_ids: &entry.paused_org_ids,
+                    extra_preserved_root_ids,
                 },
                 &items,
                 &tombstones,
@@ -466,14 +442,22 @@ where
         .collect();
     let results = query_container_parent_lanes(client, &requests)?;
     let mut by_lane = tearleads_core::canonical::StringMap::new();
+    let mut batch_live_root_ids = BTreeSet::new();
     for res in results {
         let key = match &res {
+            ContainerParentLaneResult::IdsPage { lane_id, items, .. } => {
+                if lane_id == ROOT_MEMBERSHIP_LANE_ID && validate_root_ids_page_items(items).is_ok()
+                {
+                    batch_live_root_ids.extend(items.iter().map(|i| i.id.clone()));
+                }
+                lane_id.clone()
+            }
             ContainerParentLaneResult::Failure { lane_id, .. }
-            | ContainerParentLaneResult::IdsPage { lane_id, .. }
             | ContainerParentLaneResult::Page { lane_id, .. } => lane_id.clone(),
         };
         let _ = by_lane.insert(key, res);
     }
+    let empty_preserved = BTreeSet::new();
     let mut steps = Vec::with_capacity(entries.len());
     for entry in entries.iter_mut() {
         let Some(res) = by_lane.remove(&entry.lane_id) else {
@@ -483,7 +467,14 @@ where
             ))));
             continue;
         };
-        steps.push(apply_parent_lane_batch_result(storage, entry, res, now_iso));
+        let preserved = if entry.parent_id.is_none() {
+            &batch_live_root_ids
+        } else {
+            &empty_preserved
+        };
+        steps.push(apply_parent_lane_batch_result(
+            storage, entry, res, preserved, now_iso,
+        ));
     }
     Ok(steps)
 }

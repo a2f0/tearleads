@@ -116,6 +116,7 @@ pub(super) struct ParentLanePageApplyOptions<'a> {
     pub(super) now_iso: &'a str,
     pub(super) skip_watermark_write: bool,
     pub(super) paused_org_ids: &'a BTreeSet<String>,
+    pub(super) extra_preserved_root_ids: &'a BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -166,6 +167,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         let was_held_and_synced = existing.as_ref().is_some_and(|e| {
             e.server_created_at.is_some()
                 && e.metadata_document_id.is_some()
+                && e.organization_id == item.organization_id
                 && effective_parent_matches
                 && e.system_slot == item.system_slot
         });
@@ -289,7 +291,10 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
             let preserved_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
-                items.iter().map(|item| item.id.clone()),
+                items
+                    .iter()
+                    .map(|item| item.id.clone())
+                    .chain(opts.extra_preserved_root_ids.iter().cloned()),
             );
             buf.tombstoned
                 .extend(quarantine_containers_discovery_preserving(

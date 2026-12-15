@@ -30,7 +30,9 @@ pub use super::container_access_docs::{
 use super::container_access_docs::{
     finalize_access_change_side_effects, is_roster_profiles_container, level_from_rank,
 };
-use super::containers::{ContainerRecord, list_all_containers};
+use super::containers::{
+    ContainerRecord, list_all_containers, list_unsynced_container_move_sources,
+};
 use super::{RepoError, run_in_savepoint};
 
 /// Defensive cycle/depth cap aligned with `MAX_CONTAINER_PATH_DEPTH` in `tearleads-engine`.
@@ -84,6 +86,17 @@ struct DeriveContext<'a> {
     index: &'a [(&'a str, usize)],
     observed: &'a BTreeMap<String, String>,
     paused_org_ids: &'a BTreeSet<String>,
+    move_sources: &'a [(String, Option<String>)],
+}
+
+fn effective_parent_for_access<'a>(
+    ctr: &'a ContainerRecord,
+    move_sources: &'a [(String, Option<String>)],
+) -> Option<&'a str> {
+    match move_sources.iter().find(|(id, _)| id == &ctr.id) {
+        Some((_, source)) => source.as_deref(),
+        None => ctr.parent_id.as_deref(),
+    }
 }
 
 fn resolve_derived_level(
@@ -111,9 +124,7 @@ fn resolve_derived_level(
         .observed
         .get(ctr.id.as_str())
         .map(|lvl| access_level_rank(lvl));
-    let parent_rank = ctr
-        .parent_id
-        .as_deref()
+    let parent_rank = effective_parent_for_access(ctr, ctx.move_sources)
         .and_then(|pid| find_index(ctx.index, pid))
         .filter(|&p_idx| {
             ctx.containers.get(p_idx).is_some_and(|parent| {
@@ -163,12 +174,14 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
         if containers.is_empty() {
             return Ok(RootAccessReconcileOutcome::default());
         }
+        let move_sources = list_unsynced_container_move_sources(tx)?;
         let index = build_index(&containers);
         let ctx = DeriveContext {
             containers: &containers,
             index: &index,
             observed: observed_access_by_id,
             paused_org_ids,
+            move_sources: &move_sources,
         };
         let mut memo = vec![None; containers.len()];
         let mut visiting = vec![false; containers.len()];
@@ -261,13 +274,12 @@ fn record_roster_admin_promotion(
 fn build_children_by_parent(
     containers: &[ContainerRecord],
     index: &[(&str, usize)],
+    move_sources: &[(String, Option<String>)],
 ) -> Vec<Vec<usize>> {
     let mut children_by_parent: Vec<Vec<usize>> = vec![Vec::new(); containers.len()];
     for (idx, ctr) in containers.iter().enumerate() {
-        if let Some(p_idx) = ctr
-            .parent_id
-            .as_deref()
-            .and_then(|pid| find_index(index, pid))
+        if let Some(p_idx) =
+            effective_parent_for_access(ctr, move_sources).and_then(|pid| find_index(index, pid))
             && let Some(children) = children_by_parent.get_mut(p_idx)
         {
             children.push(idx);
@@ -292,10 +304,11 @@ fn collect_descendant_access_updates<'a>(
     containers: &'a [ContainerRecord],
     changed_containers: &[(&str, &str)],
     paused_org_ids: &BTreeSet<String>,
+    move_sources: &[(String, Option<String>)],
     now_iso: &str,
 ) -> PropagationWork<'a> {
     let index = build_index(containers);
-    let children_by_parent = build_children_by_parent(containers, &index);
+    let children_by_parent = build_children_by_parent(containers, &index, move_sources);
 
     let mut changed_level_by_idx: Vec<Option<&'static str>> = vec![None; containers.len()];
     let mut visited = vec![false; containers.len()];
@@ -412,10 +425,12 @@ pub fn propagate_container_effective_access_change<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "propagate_container_access", |tx| {
         let containers = list_all_containers(tx)?;
+        let move_sources = list_unsynced_container_move_sources(tx)?;
         let mut work = collect_descendant_access_updates(
             &containers,
             changed_containers,
             paused_org_ids,
+            &move_sources,
             now_iso,
         );
         if !work.descendant_updates.is_empty() {

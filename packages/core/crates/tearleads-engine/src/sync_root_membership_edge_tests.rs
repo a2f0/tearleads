@@ -124,6 +124,8 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
     seed_ctr(&mut db, "parent-p", None, "read", true, None);
     seed_ctr(&mut db, "child-c", Some("parent-p"), "read", false, None);
     seed_ctr(&mut db, "grand-d", Some("child-c"), "read", false, None);
+    // Already-held directly granted child not republished on `"root"`, only live in `idsPage`.
+    seed_ctr(&mut db, "child-live", Some("parent-p"), "write", true, None);
     save_root_wm(&mut db, "parent-p", T0);
 
     // Watermarked `"root"` revokes `parent-p` while granting direct `"write"` on `child-c`.
@@ -133,22 +135,15 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
                 "laneId": "root",
                 "page": {
                     "items": [nested_full_item("child-c", "parent-p", "write")],
-                    "tombstones": [{
-                        "containerId": "parent-p",
-                        "parentId": Value::Null,
-                        "reason": "access_revoked",
-                        "updatedAt": T1
-                    }],
-                    "hasMore": false,
-                    "nextWatermark": { "id": "child-c", "updatedAt": T1 }
+                    "tombstones": [{ "containerId": "parent-p", "parentId": Value::Null, "reason": "access_revoked", "updatedAt": T1 }],
+                    "hasMore": false, "nextWatermark": { "id": "child-c", "updatedAt": T1 }
                 }
             },
             {
                 "laneId": ROOT_MEMBERSHIP_LANE_ID,
                 "idsPage": {
-                    "items": [nested_ids_item("child-c", "parent-p", "write")],
-                    "hasMore": false,
-                    "nextWatermark": Value::Null
+                    "items": [nested_ids_item("child-c", "parent-p", "write"), nested_ids_item("child-live", "parent-p", "write")],
+                    "hasMore": false, "nextWatermark": Value::Null
                 }
             }
         ]
@@ -156,11 +151,13 @@ fn same_page_ancestor_tombstone_preserves_newly_granted_child_and_its_subtree() 
     let mut http = ScriptedHttp::new(vec![json_resp(200, &resp)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
 
+    assert_eq!(http.seen.len(), 1, "live idsPage child must avoid fallback");
     assert!(get_container(&mut db, "parent-p").unwrap().is_none());
     let child = get_container(&mut db, "child-c").unwrap().unwrap();
     assert!(child.root_lane_member);
     assert_eq!(child.effective_access_level, "write");
     assert_ctr_lvl(&mut db, "grand-d", "write");
+    assert_ctr_lvl(&mut db, "child-live", "write");
 }
 
 #[test]
@@ -217,28 +214,44 @@ fn later_root_delta_page_grant_survives_earlier_finished_ids_only_sweep() {
 fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
     let (_dir, mut db, clock) = open_test_db("root-membership-pending-move", 0x59);
 
-    seed_ctr(&mut db, "old-parent", None, "write", true, None);
+    seed_ctr(&mut db, "old-parent", None, "admin", true, None);
     seed_ctr(&mut db, "new-parent", None, "write", true, None);
-    // Locally moved under `new-parent` with a pending `container.move` intent.
-    seed_ctr(&mut db, "moving", Some("new-parent"), "write", true, None);
+    // Locally moved under `new-parent` with pending `container.move` intents:
+    // `moving` has a direct grant; `moving-inh` only inherits `"admin"` from `old-parent`.
+    seed_ctr(&mut db, "moving", Some("new-parent"), "admin", true, None);
+    seed_ctr(
+        &mut db,
+        "moving-inh",
+        Some("new-parent"),
+        "admin",
+        false,
+        None,
+    );
     save_root_wm(&mut db, "moving", T0);
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"INSERT INTO "local_intents" (
-                      id, lane, intent_type, subject_id, target_container_id,
-                      source_container_id, replace_linked_containers, sync_status,
-                      created_at, updated_at
-                    ) VALUES ('intent-move-1', 'container.move', 'container.move', 'moving',
-                              'new-parent', 'old-parent', 0, 'pending', ?1, ?1)"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(T0.to_owned())],
-        })
-        .unwrap();
+    for (iid, sub) in [("intent-move-1", "moving"), ("intent-move-2", "moving-inh")] {
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"INSERT INTO "local_intents" (
+                          id, lane, intent_type, subject_id, target_container_id,
+                          source_container_id, replace_linked_containers, sync_status,
+                          created_at, updated_at
+                        ) VALUES (?1, 'container.move', 'container.move', ?2,
+                                  'new-parent', 'old-parent', 0, 'pending', ?3, ?3)"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text(iid.to_owned()),
+                    SqlValue::Text(sub.to_owned()),
+                    SqlValue::Text(T0.to_owned()),
+                ],
+            })
+            .unwrap();
+    }
 
-    // Server still reports `moving.parentId = old-parent` in `idsOnly` -> MUST NOT fallback.
+    // Server still reports `moving.parentId = old-parent` in `idsOnly` -> MUST NOT fallback,
+    // and `moving-inh` MUST retain `"admin"` from its server-accepted `source_container_id`.
     let ids_resp = paired_resp(
         &[
-            ids_item("old-parent", "write"),
+            ids_item("old-parent", "admin"),
             ids_item("new-parent", "write"),
             nested_ids_item("moving", "old-parent", "write"),
         ],
@@ -248,6 +261,7 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
     let mut http = ScriptedHttp::new(vec![json_resp(200, &ids_resp)]);
     let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
     assert_eq!(http.seen.len(), 1, "pending move must not trigger fallback");
+    assert_ctr_lvl(&mut db, "moving-inh", "admin");
     assert_eq!(
         get_container(&mut db, "moving")
             .unwrap()
@@ -264,21 +278,14 @@ fn queued_local_move_is_not_reverted_by_ids_only_sweep_or_full_root_page() {
                 "laneId": "root",
                 "page": {
                     "items": [nested_full_item("moving", "old-parent", "admin")],
-                    "tombstones": [],
-                    "hasMore": false,
-                    "nextWatermark": { "id": "moving", "updatedAt": T2 }
+                    "tombstones": [], "hasMore": false, "nextWatermark": { "id": "moving", "updatedAt": T2 }
                 }
             },
             {
                 "laneId": ROOT_MEMBERSHIP_LANE_ID,
                 "idsPage": {
-                    "items": [
-                        ids_item("old-parent", "write"),
-                        ids_item("new-parent", "write"),
-                        nested_ids_item("moving", "old-parent", "admin"),
-                    ],
-                    "hasMore": false,
-                    "nextWatermark": Value::Null
+                    "items": [ids_item("old-parent", "write"), ids_item("new-parent", "write"), nested_ids_item("moving", "old-parent", "admin")],
+                    "hasMore": false, "nextWatermark": Value::Null
                 }
             }
         ]

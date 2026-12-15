@@ -18,6 +18,33 @@ use tearleads_client::repos::containers::{
 use super::SyncError;
 use super::containers_types::ContainerParentIdItemWire;
 
+/// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParentLaneMode {
+    /// Standard watermarked or cold-start full-summary crawl (`idsOnly: false`, persists watermark).
+    #[default]
+    Delta,
+    /// Unwatermarked compact root-membership sweep (`idsOnly: true`, never touches watermark).
+    MembershipIds,
+    /// Unwatermarked full-summary root-membership fallback (`idsOnly: false`, never touches
+    /// watermark or replays historical tombstones).
+    MembershipFull,
+}
+
+impl ParentLaneMode {
+    /// Whether this mode requests compact `idsPage` responses (`idsOnly: true`).
+    #[must_use]
+    pub const fn is_ids_only(self) -> bool {
+        matches!(self, Self::MembershipIds)
+    }
+
+    /// Whether this mode skips persisting parent watermarks and replaying historical tombstones.
+    #[must_use]
+    pub const fn skips_watermark_write(self) -> bool {
+        matches!(self, Self::MembershipIds | Self::MembershipFull)
+    }
+}
+
 /// Stable wire `laneId` for the compact unwatermarked `idsOnly` root-membership lane.
 pub const ROOT_MEMBERSHIP_LANE_ID: &str = "root:membership";
 /// Stable wire `laneId` for the unwatermarked full-summary root-membership fallback lane.

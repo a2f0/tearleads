@@ -254,10 +254,12 @@ crawl that the same acknowledgement starts already says which folders moved.
   `POST /containers/parent-lanes/query` batch (falling back to one unwatermarked
   full root listing only when a non-paused root is missing or structurally
   changed). Once the membership sweep drains cleanly, the Rust engine derives
-  every synced container's and linked document's exact `effective_access_level`
-  and `root_lane_member` locally in one SQLite savepoint using container access
-  monotonicity (`effective(C) = max(directGrant(C), effective(parent))`,
-  `effective(D) = max_{C in links(D)} effective(C)`), evicts cached writer
+  each non-paused synced container's and linked document's
+  `effective_access_level` and `root_lane_member` locally in one SQLite
+  savepoint using container access monotonicity
+  (`effective(C) = max(directGrant(C), effective(parent))`,
+  `effective(D) = max_{C in links(D)} effective(C)`; unobserved containers
+  with no held synced parent retain their stored level), evicts cached writer
   projection citations on access changes, and resets an organization's
   `Roster Profiles` document-lane watermark (recording an owed listing) when it
   transitions from non-`admin` to `admin`. Rebuild Sync State remains the

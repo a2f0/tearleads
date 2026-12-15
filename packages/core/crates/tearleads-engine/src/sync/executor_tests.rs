@@ -253,6 +253,7 @@ fn apply_lane_res(
         now_iso: ts,
         skip_watermark_write: false,
         paused_org_ids: &paused,
+        extra_preserved_root_ids: &paused,
     };
     apply_parent_lane_page(
         db,

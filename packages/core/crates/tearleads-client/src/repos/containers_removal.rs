@@ -328,3 +328,34 @@ pub fn has_unsynced_container_structural_intent<S: StoragePort + ?Sized>(
     )?;
     Ok(!res.rows.is_empty())
 }
+
+/// Lists `(subject_id, source_container_id)` for every unsynced `container.move`
+/// (`pending` / `blocked`) intent in `local_intents`, taking the earliest move
+/// per subject so local effective-access derivation uses the server-accepted
+/// parent instead of an optimistic local move target.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn list_unsynced_container_move_sources<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<(String, Option<String>)>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT subject_id, source_container_id FROM "local_intents"
+           WHERE lane = 'container.move' AND sync_status IN ('pending', 'blocked')
+           ORDER BY created_at ASC, id ASC"#,
+        Vec::new(),
+    )?;
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for row in &res.rows {
+        let Some(subject_id) = super::opt_text(row, "local_intents", "subject_id")? else {
+            continue;
+        };
+        if out.iter().any(|(existing, _)| existing == &subject_id) {
+            continue;
+        }
+        let source = super::opt_text(row, "local_intents", "source_container_id")?;
+        out.push((subject_id, source));
+    }
+    Ok(out)
+}

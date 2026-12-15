@@ -5,8 +5,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::containers_removal::{
     count_pending_container_intents, delete_containers_cascade,
-    has_unsynced_container_structural_intent, quarantine_containers_discovery,
-    quarantine_containers_discovery_preserving,
+    has_unsynced_container_structural_intent, list_unsynced_container_move_sources,
+    quarantine_containers_discovery, quarantine_containers_discovery_preserving,
 };
 use super::{
     RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,

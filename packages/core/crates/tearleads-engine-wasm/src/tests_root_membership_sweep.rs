@@ -226,15 +226,14 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
     );
     assert_eq!(ctr_lvl(&host, "org-root"), "read");
 
-    // 2. Unpause -> warm paired sweep upgrades `org-root = admin`, raises `sub-direct`,
-    //    and promotes `roster-ctr`.
+    // 2. Unpause alone MUST request a root crawl -> warm paired sweep upgrades
+    //    `org-root = admin`, raises `sub-direct`, and promotes `roster-ctr`.
     let _ = call_ok(
         &host,
         &mut state,
         "setOrgSyncPause",
         &json!({ "organizationId": "org-1", "paused": false }),
     );
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
     let (req2, _, body2) = step_until_parent_lanes_request(&host, &mut state);
     let done2 = deliver_json(
         &host,
