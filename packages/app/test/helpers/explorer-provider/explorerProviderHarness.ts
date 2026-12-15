@@ -24,7 +24,6 @@ import type {
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { createSqlRuntimeBase } from "../createSqlRuntime";
-import type { StoredDocumentFixture } from "../document-store/documentStoreSyncFixtures";
 import { createTestRuntimeTrustedUserIdentityResolver } from "../trustedUserIdentity";
 import {
   createExplorerContainerMutationResponse,
@@ -33,6 +32,7 @@ import {
   createExplorerMetadataSyncResponse,
   listContainersResponse,
   readRequestString,
+  type StoredDocumentFixture,
   type TestRuntime,
 } from "./explorerProviderFixtures";
 

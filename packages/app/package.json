@@ -37,7 +37,6 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "catalog:testing",
     "@testing-library/react": "catalog:testing",
-    "@tearleads/loro": "workspace:*",
     "@tearleads/sqlite-worker": "workspace:*",
     "@tearleads/test-utils": "workspace:*",
     "@types/bun": "catalog:",

@@ -1,11 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
 import { getVisibleVariantFields } from "../shared/variantDocumentFieldModel";
 import {
   INSURANCE_POLICY_DOCUMENT_KIND,
@@ -13,24 +7,17 @@ import {
   readInsurancePolicyFields,
 } from "./insurancePolicyDocumentDefinition";
 
-async function projectTitle(fields: Record<string, string>): Promise<string> {
-  const doc = await createDocument("insurance-title");
-  initializeStoredDocumentKind(doc, INSURANCE_POLICY_DOCUMENT_KIND, projectors);
-  writeStoredDocumentFields(
-    doc,
-    INSURANCE_POLICY_DOCUMENT_KIND,
-    fields,
-    projectors,
-  );
-  return readStoredDocumentState(doc, projectors).title;
+function projectPolicy(fields: Readonly<Record<string, unknown>>) {
+  return projectDocumentWithRust({
+    documentKind: INSURANCE_POLICY_DOCUMENT_KIND,
+    rows: [],
+    structuredFields: fields,
+    text: "",
+  });
 }
 
-test("a health card snapshot keeps its member and prescription details", async () => {
-  const doc = await createDocument("insurance-policy");
-  initializeStoredDocumentKind(doc, INSURANCE_POLICY_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled insurance policy",
-  );
+test("a health card projection keeps its member and prescription details", () => {
+  expect(projectPolicy({}).title).toBe("Untitled insurance policy");
   const fields = {
     policyType: "health",
     insurer: "Acme Mutual",
@@ -48,48 +35,39 @@ test("a health card snapshot keeps its member and prescription details", async (
     agentName: "Member Services",
     agentPhone: "+1 800 555 0100",
   };
-  writeStoredDocumentFields(
-    doc,
-    INSURANCE_POLICY_DOCUMENT_KIND,
-    fields,
-    projectors,
-  );
-  const restored = await createDocument("restored-insurance-policy");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: INSURANCE_POLICY_DOCUMENT_KIND,
+  expect(projectPolicy(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "Acme Mutual Health Insurance",
   });
 });
 
-test("titles name the insurer and type, never a whole identifier", async () => {
-  expect(await projectTitle({ insurer: "Acme", policyType: "auto" })).toBe(
+test("titles name the insurer and type, never a whole identifier", () => {
+  expect(projectPolicy({ insurer: "Acme", policyType: "auto" }).title).toBe(
     "Acme Auto Insurance",
   );
-  expect(await projectTitle({ policyType: "renters" })).toBe(
+  expect(projectPolicy({ policyType: "renters" }).title).toBe(
     "Renters Insurance",
   );
-  expect(await projectTitle({ insurer: "Acme", policyType: "other" })).toBe(
+  expect(projectPolicy({ insurer: "Acme", policyType: "other" }).title).toBe(
     "Acme Insurance",
   );
   // A type written by a newer client still reads as a type.
-  expect(await projectTitle({ policyType: "pet_health" })).toBe(
+  expect(projectPolicy({ policyType: "pet_health" }).title).toBe(
     "Pet Health Insurance",
   );
-  expect(await projectTitle({ policyNumber: "HO-99 1234" })).toBe(
+  expect(projectPolicy({ policyNumber: "HO-99 1234" }).title).toBe(
     "Insurance Policy ending 1234",
   );
-  expect(await projectTitle({ memberId: "XJH123456789" })).toBe(
+  expect(projectPolicy({ memberId: "XJH123456789" }).title).toBe(
     "Insurance Policy ending 6789",
   );
   // An identifier of four characters or fewer would be whole in the title.
-  expect(await projectTitle({ policyNumber: "12 34" })).toBe(
+  expect(projectPolicy({ policyNumber: "12 34" }).title).toBe(
     "Untitled insurance policy",
   );
   expect(
-    await projectTitle({ memberId: "XJH123456789", policyNumber: "1234" }),
+    projectPolicy({ memberId: "XJH123456789", policyNumber: "1234" }).title,
   ).toBe("Insurance Policy ending 6789");
 });
 

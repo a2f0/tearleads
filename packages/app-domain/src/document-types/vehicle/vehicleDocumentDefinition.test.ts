@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  type DocumentProjection,
-  type DocumentRowSummary,
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
+import type {
+  DocumentProjection,
+  DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
 import {
   VEHICLE_DOCUMENT_KIND,
   vehicleDocumentProjectorDefinition,
@@ -25,12 +20,8 @@ function project(
   });
 }
 
-test("a vehicle snapshot keeps its registration and purchase details", async () => {
-  const doc = await createDocument("vehicle");
-  initializeStoredDocumentKind(doc, VEHICLE_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled vehicle",
-  );
+test("a vehicle projection keeps its registration and purchase details", () => {
+  expect(project({}).title).toBe("Untitled vehicle");
   const fields = {
     year: "2021",
     make: "Toyota",
@@ -44,11 +35,7 @@ test("a vehicle snapshot keeps its registration and purchase details", async () 
     purchaseCurrency: "USD",
     seller: "Valley Toyota",
   };
-  writeStoredDocumentFields(doc, VEHICLE_DOCUMENT_KIND, fields, projectors);
-  const restored = await createDocument("restored-vehicle");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: VEHICLE_DOCUMENT_KIND,
+  expect(project(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "2021 Toyota RAV4",
@@ -143,18 +130,9 @@ test("a saved service whose work was cleared is reported", () => {
   ]);
 });
 
-test("legacy registrationExpirationDate key is ignored after flag-day rename", async () => {
-  const doc = await createDocument("vehicle-legacy-key");
-  initializeStoredDocumentKind(doc, VEHICLE_DOCUMENT_KIND, projectors);
-  writeStoredDocumentFields(
-    doc,
-    VEHICLE_DOCUMENT_KIND,
-    { registrationExpirationDate: "2027-03-31" },
-    projectors,
-  );
-  const { expirationDate } = readStoredDocumentState(
-    doc,
-    projectors,
-  ).structuredFields;
+test("legacy registrationExpirationDate key is ignored after flag-day rename", () => {
+  const { expirationDate } = project({
+    registrationExpirationDate: "2027-03-31",
+  }).structuredFields;
   expect(expirationDate).toBe("");
 });

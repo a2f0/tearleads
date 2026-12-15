@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  type DocumentProjection,
-  type DocumentRowSummary,
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
+import type {
+  DocumentProjection,
+  DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
 import {
   MEDICATION_DOCUMENT_KIND,
   medicationDocumentProjectorDefinition,
@@ -26,12 +21,8 @@ function project(
   });
 }
 
-test("a medication snapshot keeps what was prescribed", async () => {
-  const doc = await createDocument("medication");
-  initializeStoredDocumentKind(doc, MEDICATION_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled medication",
-  );
+test("a medication projection keeps what was prescribed", () => {
+  expect(project({}).title).toBe("Untitled medication");
   const fields = {
     medicationName: "Lisinopril",
     strength: "10 mg",
@@ -44,11 +35,7 @@ test("a medication snapshot keeps what was prescribed", async () => {
     startDate: "2026-01-05",
     endDate: "2026-07-05",
   };
-  writeStoredDocumentFields(doc, MEDICATION_DOCUMENT_KIND, fields, projectors);
-  const restored = await createDocument("restored-medication");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: MEDICATION_DOCUMENT_KIND,
+  expect(project(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "Lisinopril 10 mg",

@@ -1,26 +1,47 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import {
-  backfillDocumentCalendarIndex,
-  type DocumentCalendarCategory,
-  type DocumentCalendarRecurrence,
-  defaultContainerContentsPersistence,
-  defaultDocumentsPersistence,
-  ensureDocumentCalendarSchema,
-  initializeStoredDocumentKind,
-  listLocalCalendarSources,
-  queryLocalCalendarItems,
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import type {
+  DocumentCalendarCategory,
+  DocumentCalendarRecurrence,
 } from "@tearleads/client-sdk";
 import { DocumentValueKind } from "@tearleads/core";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-  LoroMap,
-} from "@tearleads/loro";
-import { createTestExecSql } from "@tearleads/test-utils";
+  createEngineWasmHost,
+  type EngineWasmSqliteDatabase,
+} from "@tearleads/core/engine-wasm";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-projectors/appDocumentProjectors";
 import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
+
+const ENGINE_WASM_PATH = fileURLToPath(
+  import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
+);
+
+type SqliteBinding = string | number | bigint | Uint8Array | null;
+
+function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
+  const counts = { last: 0, total: 0 };
+  return {
+    changes: (total) => (total ? counts.total : counts.last),
+    exec(sql, options) {
+      const statement = db.query(sql);
+      const bindings = (options?.bind ?? []) as ReadonlyArray<SqliteBinding>;
+      if (statement.columnNames.length === 0) {
+        counts.last = Number(statement.run(...bindings).changes);
+        counts.total += counts.last;
+        return;
+      }
+      counts.last = 0;
+      options?.columnNames?.push(...statement.columnNames);
+      const outputRows = options?.resultRows;
+      if (!outputRows) return;
+      for (const tuple of statement.values(...bindings)) {
+        outputRows.push(tuple as unknown[]);
+      }
+    },
+  };
+}
 
 function findProjector(kind: string) {
   const projector = APP_DOCUMENT_PROJECTOR_DEFINITIONS.find(
@@ -30,66 +51,6 @@ function findProjector(kind: string) {
     throw new Error(`Missing extractCalendarItems for ${kind}`);
   }
   return projector;
-}
-
-async function seedDocument(
-  execSql: Awaited<ReturnType<typeof createTestExecSql>>["execSql"],
-  input: {
-    readonly kind: string;
-    readonly localId: string;
-    readonly rows?: ReadonlyArray<{
-      readonly fields: Readonly<Record<string, string>>;
-      readonly id: string;
-    }>;
-    readonly structuredFields: Readonly<Record<string, string>>;
-    readonly title: string;
-  },
-) {
-  const doc = await createDocument(`peer-${input.localId}`);
-  try {
-    initializeStoredDocumentKind(
-      doc,
-      input.kind,
-      APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-    );
-    const fieldsMap = doc.getMap("fields");
-    for (const [key, value] of Object.entries(input.structuredFields)) {
-      fieldsMap.set(key, value);
-    }
-    if (input.rows && input.rows.length > 0) {
-      const rowsList = doc.getList("rows");
-      for (const row of input.rows) {
-        const rowMap = rowsList.pushContainer(new LoroMap());
-        rowMap.set("@id", row.id);
-        for (const [key, value] of Object.entries(row.fields)) {
-          rowMap.set(key, value);
-        }
-      }
-    }
-    doc.commit();
-    await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      {
-        accessEpoch: 1,
-        containerId: "folder-1",
-        documentId: null,
-        documentKind: input.kind,
-        effectiveAccessLevel: "write",
-        id: input.localId,
-        snapshotEndVersion: encodeVersionVector(doc),
-        text: "",
-        title: input.title,
-      },
-      {
-        endVersionVector: encodeVersionVector(doc),
-        snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
-      },
-      { updatedAt: "2026-11-30T12:00:00.000Z" },
-      async () => undefined,
-    );
-  } finally {
-    doc.free();
-  }
 }
 
 describe("documentCalendarExtractors", () => {
@@ -309,32 +270,50 @@ describe("documentCalendarExtractors", () => {
     }
   });
 
-  test("indexes app calendar and dated vault documents end-to-end in local SQLite", async () => {
-    const db = await createTestExecSql("app-calendar-extractors-e2e");
-    try {
-      const { execSql } = db;
-      await defaultContainerContentsPersistence.ensureSchema(execSql);
-      await defaultDocumentsPersistence.ensureSchema(execSql);
-      await ensureDocumentCalendarSchema(execSql);
-      await defaultContainerContentsPersistence.saveContainer(
-        execSql,
-        {
-          effectiveAccessLevel: "admin",
-          icon: null,
-          id: "folder-1",
-          metadataDocumentId: null,
-          name: "Personal",
-          organizationId: "org-1",
-          parentId: null,
-          systemSlot: null,
+  test("indexes app calendar and dated vault documents end-to-end in Rust engine SQLite", async () => {
+    const db = new Database(":memory:");
+    const blobs = new Map<string, Uint8Array>();
+    const wasmModule = new WebAssembly.Module(
+      new Uint8Array(await readFile(ENGINE_WASM_PATH)),
+    );
+    const host = createEngineWasmHost({
+      blobEncryption: {
+        key: new Uint8Array(32).fill(0x5a),
+        namespace: "calendar-extractors-e2e",
+      },
+      blobs: {
+        deleteBlob: (key) => {
+          blobs.delete(key);
         },
-        null,
-        { localUpdatedAt: "2026-11-30T00:00:00.000Z" },
-      );
+        readBlob: (key) => blobs.get(key) ?? null,
+        writeBlob: (key, bytes) => {
+          blobs.set(key, bytes.slice());
+        },
+      },
+      database: createBunSqliteAdapter(db),
+      runtimePeerSeed: "calendar-extractors-peer",
+      wasmModule,
+    });
+    try {
+      host.migrateSchema();
+      host.upsertContainer({
+        displayName: "Personal",
+        effectiveAccessLevel: "admin",
+        id: "folder-1",
+        localCreatedAt: "2026-11-30T00:00:00.000Z",
+        localUpdatedAt: "2026-11-30T00:00:00.000Z",
+        organizationId: "org-1",
+      });
 
-      await seedDocument(execSql, {
-        kind: "calendar",
+      host.saveDocument({
+        containerId: "folder-1",
+        documentKind: "calendar",
+        fields: {
+          calendarName: "Personal",
+          color: "teal",
+        },
         localId: "cal-1",
+        organizationId: "org-1",
         rows: [
           {
             fields: {
@@ -348,39 +327,30 @@ describe("documentCalendarExtractors", () => {
             id: "ev-1",
           },
         ],
-        structuredFields: {
-          calendarName: "Personal",
-          color: "teal",
-        },
-        title: "Personal",
       });
-      await seedDocument(execSql, {
-        kind: "credit_card",
-        localId: "cc-1",
-        structuredFields: {
+      host.saveDocument({
+        containerId: "folder-1",
+        documentKind: "credit_card",
+        fields: {
           expirationDate: "2027-02",
           issuer: "Travel Card",
         },
-        title: "Travel Card",
+        localId: "cc-1",
+        organizationId: "org-1",
       });
-      await seedDocument(execSql, {
-        kind: "contact",
-        localId: "contact-1",
-        structuredFields: {
+      host.saveDocument({
+        containerId: "folder-1",
+        documentKind: "contact",
+        fields: {
           birthday: "1990-02-10",
           firstName: "Alex",
           lastName: "Rivera",
         },
-        title: "Alex Rivera",
+        localId: "contact-1",
+        organizationId: "org-1",
       });
 
-      const status = await backfillDocumentCalendarIndex(execSql, {
-        documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      });
-      expect(status.indexedCount).toBe(3);
-
-      const sourceResult = await listLocalCalendarSources({
-        execSql,
+      const sourceResult = host.listCalendarSources({
         scope: { kind: "global" },
       });
       expect(sourceResult.sources).toEqual([
@@ -392,11 +362,10 @@ describe("documentCalendarExtractors", () => {
         }),
       ]);
 
-      const itemResult = await queryLocalCalendarItems({
-        execSql,
-        rangeEnd: "2027-02-28",
-        rangeStart: "2027-02-01",
+      const itemResult = host.queryCalendarDetailed({
+        endDate: "2027-02-28",
         scope: { kind: "global" },
+        startDate: "2027-02-01",
       });
       expect(
         itemResult.items.map((item) => [item.category, item.title]),
@@ -406,6 +375,7 @@ describe("documentCalendarExtractors", () => {
         ["expiration", "Travel Card expires"],
       ]);
     } finally {
+      host.dispose();
       db.close();
     }
   });

@@ -1,32 +1,24 @@
 import { expect, test } from "bun:test";
-import {
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
 import { getVisibleVariantFields } from "../shared/variantDocumentFieldModel";
 import {
   getLicenseFieldLabel,
   LICENSE_DOCUMENT_KIND,
   LICENSE_FIELDS,
+  licenseDocumentProjectorDefinition,
   readLicenseFields,
 } from "./licenseDocumentDefinition";
 
-async function projectTitle(fields: Record<string, string>): Promise<string> {
-  const doc = await createDocument("license-title");
-  initializeStoredDocumentKind(doc, LICENSE_DOCUMENT_KIND, projectors);
-  writeStoredDocumentFields(doc, LICENSE_DOCUMENT_KIND, fields, projectors);
-  return readStoredDocumentState(doc, projectors).title;
+function projectLicense(fields: Readonly<Record<string, unknown>>) {
+  return licenseDocumentProjectorDefinition.project({
+    documentKind: LICENSE_DOCUMENT_KIND,
+    rows: [],
+    structuredFields: fields,
+    text: "",
+  });
 }
 
-test("a hunting license snapshot keeps its wildlife details", async () => {
-  const doc = await createDocument("license");
-  initializeStoredDocumentKind(doc, LICENSE_DOCUMENT_KIND, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled license",
-  );
+test("a hunting license projection keeps its wildlife details", () => {
+  expect(projectLicense({}).title).toBe("Untitled license");
   const fields = {
     licenseType: "hunting",
     holderName: "Alex Rivera",
@@ -40,50 +32,46 @@ test("a hunting license snapshot keeps its wildlife details", async () => {
     issueDate: "2026-03-01",
     expirationDate: "2027-02-28",
   };
-  writeStoredDocumentFields(doc, LICENSE_DOCUMENT_KIND, fields, projectors);
-  const restored = await createDocument("restored-license");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: LICENSE_DOCUMENT_KIND,
+  expect(projectLicense(fields)).toMatchObject({
     fieldValidationIssues: [],
     structuredFields: fields,
     title: "Montana Hunting License",
   });
 });
 
-test("titles name where and what, never a whole identifier", async () => {
+test("titles name where and what, never a whole identifier", () => {
   expect(
-    await projectTitle({ jurisdiction: "Texas", licenseType: "fishing" }),
+    projectLicense({ jurisdiction: "Texas", licenseType: "fishing" }).title,
   ).toBe("Texas Fishing License");
-  expect(await projectTitle({ licenseType: "concealed_carry" })).toBe(
+  expect(projectLicense({ licenseType: "concealed_carry" }).title).toBe(
     "Concealed Carry Permit",
   );
-  expect(await projectTitle({ licenseType: "hunter_education" })).toBe(
+  expect(projectLicense({ licenseType: "hunter_education" }).title).toBe(
     "Hunter Education Certificate",
   );
   expect(
-    await projectTitle({ jurisdiction: "Ohio", licenseType: "other" }),
+    projectLicense({ jurisdiction: "Ohio", licenseType: "other" }).title,
   ).toBe("Ohio License");
-  expect(await projectTitle({ jurisdiction: "Ohio" })).toBe("Ohio License");
+  expect(projectLicense({ jurisdiction: "Ohio" }).title).toBe("Ohio License");
   // A type written by a newer client still reads as a type.
   expect(
-    await projectTitle({
+    projectLicense({
       jurisdiction: "Idaho",
       licenseType: "falconry_permit",
-    }),
+    }).title,
   ).toBe("Idaho Falconry Permit");
-  expect(await projectTitle({ licenseNumber: "FOID 1234 5678" })).toBe(
+  expect(projectLicense({ licenseNumber: "FOID 1234 5678" }).title).toBe(
     "License ending 5678",
   );
   expect(
-    await projectTitle({ customerId: "ALS01234567", licenseType: "other" }),
+    projectLicense({ customerId: "ALS01234567", licenseType: "other" }).title,
   ).toBe("License ending 4567");
   // An identifier of four characters or fewer would be whole in the title.
-  expect(await projectTitle({ licenseNumber: "A 12" })).toBe(
+  expect(projectLicense({ licenseNumber: "A 12" }).title).toBe(
     "Untitled license",
   );
   expect(
-    await projectTitle({ customerId: "ALS01234567", licenseNumber: "4821" }),
+    projectLicense({ customerId: "ALS01234567", licenseNumber: "4821" }).title,
   ).toBe("License ending 4567");
 });
 

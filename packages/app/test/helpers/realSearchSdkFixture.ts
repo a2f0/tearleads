@@ -5,53 +5,38 @@ import {
   createMemoryBlobStore,
   defaultContainerContentsPersistence,
   defaultDocumentsPersistence,
-  initializeStoredDocumentKind,
   Tearleads,
 } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
+import { buildRustLoroSnapshotForTest } from "./inMemoryEngineClientFactory";
 
 async function seedRoadmapNote(execSql: ExecSql) {
-  const doc = await createDocument("search-real-sdk-peer");
-  try {
-    initializeStoredDocumentKind(doc, "note");
-    doc
-      .getText("text")
-      .insert(0, "Quarterly Roadmap\nShip hybrid search with SN994411");
-    doc.commit();
-    const version = encodeVersionVector(doc);
-    await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      {
-        accessEpoch: 1,
-        containerId: "folder-root",
-        documentId: null,
-        documentKind: "note",
-        id: "doc-roadmap",
-        snapshotEndVersion: version,
-        text: "Quarterly Roadmap",
-        title: "Quarterly Roadmap",
-      },
-      {
-        endVersionVector: version,
-        snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
-      },
-      { updatedAt: "2026-01-02T00:00:00.000Z" },
-      async () => undefined,
-    );
-  } finally {
-    doc.free();
-  }
+  const checkpoint = await buildRustLoroSnapshotForTest({
+    documentKind: "note",
+    localId: "doc-roadmap",
+    text: "Quarterly Roadmap\nShip hybrid search with SN994411",
+  });
+  await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
+    execSql,
+    {
+      accessEpoch: 1,
+      containerId: "folder-root",
+      documentId: null,
+      documentKind: "note",
+      id: "doc-roadmap",
+      snapshotEndVersion: checkpoint.endVersionVector,
+      text: "Quarterly Roadmap",
+      title: "Quarterly Roadmap",
+    },
+    checkpoint,
+    { updatedAt: "2026-01-02T00:00:00.000Z" },
+    async () => undefined,
+  );
 }
 
 /**

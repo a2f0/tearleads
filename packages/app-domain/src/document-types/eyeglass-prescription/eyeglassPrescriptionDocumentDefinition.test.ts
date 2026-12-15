@@ -1,20 +1,21 @@
 import { expect, test } from "bun:test";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
 import {
-  initializeStoredDocumentKind,
-  readStoredDocumentState,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
-import { readPrescriptionFields } from "./eyeglassPrescriptionDocumentDefinition";
+  EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
+  readPrescriptionFields,
+} from "./eyeglassPrescriptionDocumentDefinition";
 
-test("a prescription snapshot keeps each eye's notation and the split PD", async () => {
-  const doc = await createDocument("prescription");
-  const kind = "eyeglass_prescription";
-  initializeStoredDocumentKind(doc, kind, projectors);
-  expect(readStoredDocumentState(doc, projectors).title).toBe(
-    "Untitled eyeglass prescription",
-  );
+function projectPrescription(fields: Readonly<Record<string, unknown>>) {
+  return projectDocumentWithRust({
+    documentKind: EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
+    rows: [],
+    structuredFields: fields,
+    text: "",
+  });
+}
+
+test("a prescription projection keeps each eye's notation and the split PD", () => {
+  expect(projectPrescription({}).title).toBe("Untitled eyeglass prescription");
   const fields = {
     patientName: "Alex Rivera",
     prescriber: "Dr. Lee",
@@ -32,11 +33,7 @@ test("a prescription snapshot keeps each eye's notation and the split PD", async
     leftPrism: "2 BU",
     pupillaryDistance: "31 / 32",
   };
-  writeStoredDocumentFields(doc, kind, fields, projectors);
-  const restored = await createDocument("restored-prescription");
-  restored.import(doc.export({ mode: "snapshot" }));
-  expect(readStoredDocumentState(restored, projectors)).toMatchObject({
-    documentKind: kind,
+  expect(projectPrescription(fields)).toMatchObject({
     structuredFields: fields,
     title: "Eyeglass Prescription Alex Rivera · 2026-01-01",
     fieldValidationIssues: [],

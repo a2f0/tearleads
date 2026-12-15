@@ -22,11 +22,19 @@ import type {
   AccessManifestBundleWireResponse,
   ContainerSummary,
   ContainerWriterProjectionResponse,
+  DocumentContentKeyBundleResponse,
+  DocumentCreateResponse,
+  DocumentKekTargetsResponse,
   DocumentSyncResponse,
   ListContainersResponse,
 } from "@tearleads/validators/response";
-import type { StoredDocumentFixture } from "../document-store/documentStoreSyncFixtures";
 import { assertAccessEvent, assertWriteHeader } from "../keyingAssertions";
+
+export type StoredDocumentFixture = DocumentCreateResponse & {
+  readonly accessManifest: AccessManifestBundleWireResponse;
+  readonly contentKeyBundle: DocumentContentKeyBundleResponse;
+  readonly documentKekTargets: DocumentKekTargetsResponse;
+};
 
 export type ExplorerRuntime = Parameters<typeof createExplorerStore>[0];
 export type TestRuntime = ExplorerRuntime & { close: () => void };
