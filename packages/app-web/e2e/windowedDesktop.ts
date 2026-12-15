@@ -6,14 +6,16 @@ export async function switchToWindowedDesktop(page: Page): Promise<void> {
     .first()
     .waitFor({ state: "visible", timeout: 30_000 });
   const pane = page.locator(".pane:not(.pane-hidden)").first();
-  if (!(await pane.isVisible())) {
-    await page
-      .getByRole("button", { name: "Switch to windowed layout", exact: true })
-      .click();
-  }
-  await expect(pane).toBeVisible({
-    timeout: 30_000,
+  const switchButton = page.getByRole("button", {
+    name: "Switch to windowed layout",
+    exact: true,
   });
+  await expect(async () => {
+    if (!(await pane.isVisible()) && (await switchButton.isVisible())) {
+      await switchButton.click({ timeout: 10_000 });
+    }
+    await expect(pane).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(pane.locator(".pane-footer")).toBeVisible();
 }
 
