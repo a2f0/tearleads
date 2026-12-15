@@ -1,13 +1,59 @@
 //! Fuzz harnesses for the Protobuf RPC dispatch boundaries across
-//! `tearleads-core`, `tearleads-client`, `tearleads-viewmodels`, and
-//! `tearleads-ffi`.
+//! `tearleads-core`, `tearleads-client`, `tearleads-viewmodels`,
+//! `tearleads-ffi`, and `tearleads-engine-wasm`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult};
+use tearleads_engine::blobs::BlobError;
+use tearleads_engine_wasm::{
+    ENGINE_METHOD_PREFIX, EngineHostCallbacks, WasmEngineState,
+    dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,
+};
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+
+struct NoopFuzzEngineHost;
+
+impl EngineHostCallbacks for NoopFuzzEngineHost {
+    fn sql_exec(&self, _request_json: &[u8]) -> Vec<u8> {
+        br#"{"ok":true,"columns":[],"rows":[]}"#.to_vec()
+    }
+
+    fn blob_op(&self, _request_json: &[u8]) -> Vec<u8> {
+        br#"{"ok":true,"data":null}"#.to_vec()
+    }
+
+    fn now_ms(&self) -> u64 {
+        1_775_044_800_000
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        dst.fill(0x5a);
+        Ok(())
+    }
+
+    fn exec_sql_direct(&self, _query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        Ok(SqlQueryResult {
+            rows: Vec::new(),
+            rows_affected: 0,
+        })
+    }
+
+    fn read_blob_direct(&self, _storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        Ok(None)
+    }
+
+    fn write_blob_direct(&self, _storage_key: &str, _bytes: &[u8]) -> Result<(), BlobError> {
+        Ok(())
+    }
+
+    fn delete_blob_direct(&self, _storage_key: &str) -> Result<(), BlobError> {
+        Ok(())
+    }
+}
 
 fn collect_proto_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -92,6 +138,12 @@ pub(crate) fn check_raw_rpc_dispatch(bytes: &[u8]) {
     assert_valid_rpc_response(&tearleads_client::dispatch_bytes(bytes));
     assert_valid_rpc_response(&tearleads_viewmodels::dispatch_bytes(bytes));
     assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(bytes.to_owned()));
+    let mut engine_state = WasmEngineState::new();
+    assert_valid_rpc_response(&dispatch_engine_proto_with_state(
+        &NoopFuzzEngineHost,
+        &mut engine_state,
+        bytes,
+    ));
 }
 
 #[test]
@@ -117,12 +169,21 @@ pub(crate) fn check_registered_rpc_method_payload(input: &(usize, Vec<u8>)) {
         payload: payload.clone(),
     };
     let encoded = envelope.encode_to_vec();
-    let resp = assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(encoded));
+    let resp = if method.starts_with(ENGINE_METHOD_PREFIX) {
+        let mut engine_state = WasmEngineState::new();
+        assert_valid_rpc_response(&dispatch_engine_proto_owned_with_state(
+            &NoopFuzzEngineHost,
+            &mut engine_state,
+            encoded,
+        ))
+    } else {
+        assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(encoded))
+    };
     if let Some(rpc_response::Result::Error(ref err)) = resp.result {
         assert_ne!(
             err.code,
             i32::from(ErrorCode::Unimplemented),
-            "registered Protobuf method {method} must be routed by tearleads-ffi"
+            "registered Protobuf method {method} must be routed by its RPC dispatcher"
         );
     }
 }
