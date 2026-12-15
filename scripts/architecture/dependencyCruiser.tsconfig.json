@@ -4,6 +4,9 @@
     "baseUrl": "../..",
     "paths": {
       "@tearleads/client-sdk": ["packages/client-sdk/src/index.ts"],
+      "@tearleads/client-sdk/engine-workflows": [
+        "packages/client-sdk/src/engine-workflows/index.ts"
+      ],
       "@tearleads/client-sdk/sqlite": [
         "packages/client-sdk/src/sqlite/index.ts"
       ],

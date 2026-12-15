@@ -1,6 +1,6 @@
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
+import { createEngineDocumentQueries } from "@tearleads/client-sdk/engine-workflows";
 import { useMemo } from "react";
-import { createEngineDocumentQueries } from "../engine/engineDocumentQueries";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads } from "./TearleadsProvider";
 

@@ -149,6 +149,7 @@ const baseConfig = {
       // build and public API contract explicitly.
       entry: [
         "src/index.ts",
+        "src/engine-workflows/index.ts",
         "src/data/documents/index.ts",
         "src/sqlite/index.ts",
         // Bundled into dist/sqlite/engine-worker.js by scripts/buildSqliteWorker.ts.
@@ -335,6 +336,7 @@ const productionConfig = {
       // The manifest points at dist; these are its runtime source facades.
       entry: [
         "src/index.ts!",
+        "src/engine-workflows/index.ts!",
         "src/sqlite/index.ts!",
         "src/sqlite/engine-worker/engineWorkerEntrypoint.ts!",
       ],

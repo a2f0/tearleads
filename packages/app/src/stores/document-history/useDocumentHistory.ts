@@ -6,6 +6,10 @@ import type {
   EngineSliceView,
 } from "@tearleads/client-sdk";
 import {
+  type AsyncLoadableDocumentHistory,
+  openEngineDocumentHistory,
+} from "@tearleads/client-sdk/engine-workflows";
+import {
   type Dispatch,
   useCallback,
   useEffect,
@@ -13,10 +17,6 @@ import {
   useReducer,
   useRef,
 } from "react";
-import {
-  type AsyncLoadableDocumentHistory,
-  openEngineDocumentHistory,
-} from "../../providers/engine/engineDocumentHistory";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,

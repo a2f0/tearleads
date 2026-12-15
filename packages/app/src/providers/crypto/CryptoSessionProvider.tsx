@@ -1,4 +1,5 @@
 import type { EngineClient, SessionTwoFactorCode } from "@tearleads/client-sdk";
+import { renewSessionViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import {
   createContext,
   type PropsWithChildren,
@@ -11,8 +12,7 @@ import {
 } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
-import { renewSessionViaEngine } from "../engine/engineAuthLoginHelpers";
-import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
+import { resolveReadyEngineClientForIdentity } from "../engine/resolveReadyEngineClientForIdentity";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";

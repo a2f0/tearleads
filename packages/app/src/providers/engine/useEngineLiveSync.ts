@@ -1,28 +1,26 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useRef } from "react";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
   buildLiveSyncTarget,
   computeCredentialsFingerprint,
+  DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
+  type EngineLiveSyncEvent,
+  type EngineLiveSyncState,
+  INITIAL_ENGINE_LIVE_SYNC_STATE,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
   resolveLiveSyncSigner,
   resolveSignerDeviceId,
-} from "./engineLiveSyncCredentials";
+  transitionEngineLiveSyncState,
+} from "@tearleads/client-sdk/engine-workflows";
+import { useEffect, useMemo, useRef } from "react";
+import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
   clearPendingRetryTimer,
   type LiveSyncRunnerRefs,
   runLiveSyncConnectionRefresh,
   runLiveSyncEffect,
 } from "./engineLiveSyncEffects";
-import {
-  DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
-  type EngineLiveSyncEvent,
-  type EngineLiveSyncState,
-  INITIAL_ENGINE_LIVE_SYNC_STATE,
-  transitionEngineLiveSyncState,
-} from "./engineLiveSyncMachine";
 import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
 export { resolveCanonicalApiOrigin };

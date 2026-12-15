@@ -6,9 +6,9 @@ import type {
   DomainScope,
   EngineClient,
 } from "@tearleads/client-sdk";
+import { discardEngineDocumentLocalState } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import { useAppNavigationActions } from "../../../../navigation/AppNavigationProvider";
-import { discardEngineDocumentLocalState } from "../../../../providers/engine/engineDocumentQueries";
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,

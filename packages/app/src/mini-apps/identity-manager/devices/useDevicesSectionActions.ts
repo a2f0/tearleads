@@ -1,12 +1,12 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
-import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import {
   listEngineDevices,
   removeEngineDevice,
   renameEngineDevice,
   updateEngineDeviceDescriptor,
-} from "../../../providers/engine/engineDevicesAndTwoFactor";
+} from "@tearleads/client-sdk/engine-workflows";
+import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
+import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {

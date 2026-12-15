@@ -1,5 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
+import {
+  createEngineDocumentQueries,
+  inspectEngineDocumentBlame,
+  listEngineAllDocuments,
+  listEngineDocumentHistoryEntries,
+  loadEngineDocumentSummary,
+  loadEngineRecoverySummary,
+  openEngineDocumentHistory,
+  pullEngineDocumentHistoryPage,
+  readRecordField,
+} from "@tearleads/client-sdk/engine-workflows";
 import { cleanup } from "@testing-library/react";
 import {
   createWorkflowTransportHarness,
@@ -10,20 +21,7 @@ import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/pro
 import { loadCurrentSelfContactIdentityFromEngine } from "../../stores/contacts/currentSelfContactIdentity";
 import { mapEngineSecurityIncident } from "../../stores/security-incidents/useSecurityIncidentsLedger";
 import { searchEngineCalendarItems } from "./engineCalendarSearch";
-import {
-  inspectEngineDocumentBlame,
-  listEngineDocumentHistoryEntries,
-  openEngineDocumentHistory,
-  pullEngineDocumentHistoryPage,
-} from "./engineDocumentHistory";
 import { getOrCreateEngineDocumentIndexes } from "./engineDocumentIndexes";
-import {
-  createEngineDocumentQueries,
-  listEngineAllDocuments,
-  loadEngineDocumentSummary,
-  loadEngineRecoverySummary,
-} from "./engineDocumentQueries";
-import { readRecordField } from "./engineRemoteWorkflow";
 import {
   queryEngineCalendarData,
   searchEngineDocuments,

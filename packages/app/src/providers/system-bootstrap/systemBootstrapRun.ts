@@ -5,6 +5,7 @@ import type {
   EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { withEngineWorkflowInfraOverlay } from "@tearleads/client-sdk/engine-workflows";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   type EnsureSelfContactInput,
@@ -14,7 +15,6 @@ import {
   createContactsRuntimeForContainer,
   getOrCreateContactsStoreForRuntime,
 } from "../../stores/contacts/useContactsStoreForContainer";
-import { withEngineWorkflowInfraOverlay } from "../engine/overlayEngineWorkflowInfra";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import { ensureSystemBootstrapContainer } from "./systemContainerBootstrap";
 

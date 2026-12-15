@@ -9,8 +9,8 @@ import {
 } from "@tearleads/app-domain/providers/seed/seedSession";
 import { SYNC_REFUSALS_NAMESPACE } from "@tearleads/app-domain/providers/seed/syncRefusalsConstants";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { resolveCanonicalApiOrigin } from "../engine/engineLiveSyncCredentials";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";

@@ -1,4 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
+import * as EnginePurgedOrgRecovery from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
@@ -6,8 +8,6 @@ import { billingFixture } from "../../../../test/helpers/organizationBillingTest
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
-import * as EnginePurgedOrgRecovery from "../../../providers/engine/enginePurgedOrgRecovery";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";

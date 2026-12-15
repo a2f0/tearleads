@@ -10,9 +10,9 @@ import {
   TestWebSocket,
 } from "../../test/helpers/identityManagerTestRuntime";
 import "../../test/helpers/msw/server";
+import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
+import * as engineAuthSessionHelpers from "@tearleads/client-sdk/engine-workflows";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
-import * as engineAuthSessionHelpers from "../providers/engine/engineAuthSessionHelpers";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import {
   AutoProvisioningStatusContext,

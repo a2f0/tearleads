@@ -15,20 +15,16 @@ import {
   type Tearleads,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
-import { ensureAuthenticatedEngineSyncSession } from "../../providers/engine/engineAuthSessionHelpers";
-import {
-  listEngineAllDocuments,
-  loadEngineDocumentSummary,
-} from "../../providers/engine/engineDocumentQueries";
-import { resolveEngineVerifiedIdentity } from "../../providers/engine/engineIdentityLinks";
-import {
-  type EngineWorkflowInfraOverlay,
-  withEngineWorkflowInfraOverlay,
-} from "../../providers/engine/overlayEngineWorkflowInfra";
 import {
   type EngineDocumentStore,
+  type EngineWorkflowInfraOverlay,
+  ensureAuthenticatedEngineSyncSession,
   getOrCreateEngineDocumentStore,
-} from "../documents/engineDocumentStore";
+  listEngineAllDocuments,
+  loadEngineDocumentSummary,
+  resolveEngineVerifiedIdentity,
+  withEngineWorkflowInfraOverlay,
+} from "@tearleads/client-sdk/engine-workflows";
 
 const PROFILE_DOCUMENT_SYNC_TIMEOUT_MS = 15_000;
 

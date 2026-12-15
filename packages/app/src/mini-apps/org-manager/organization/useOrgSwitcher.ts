@@ -3,9 +3,11 @@ import type {
   LocalOrganizationSummary,
   SessionContext,
 } from "@tearleads/client-sdk";
+import {
+  createOrganizationViaEngine,
+  listEngineLocalOrganizations,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
-import { createOrganizationViaEngine } from "../../../providers/engine/engineOrgProvision";
-import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";

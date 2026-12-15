@@ -16,6 +16,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./engine-workflows": {
+      "types": "./dist/engine-workflows/index.d.ts",
+      "default": "./dist/engine-workflows/index.js"
+    },
     "./sqlite": {
       "types": "./dist/sqlite/index.d.ts",
       "default": "./dist/sqlite/index.js"

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createEngineRuntimeShell } from "@tearleads/client-sdk";
+import {
+  createEngineDocumentLinks,
+  isEngineDocumentStore,
+  localAttachmentStorageKey,
+} from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
 import { openWasmEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
 import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
-import { isEngineDocumentStore } from "../documents/engineDocumentStore";
-import { localAttachmentStorageKey } from "../documents/engineDocumentStoreHelpers";
-import { createEngineDocumentLinks } from "./engineDocumentLinks";
 
 describe("createEngineDocumentLinks (real WASM)", () => {
   test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {

@@ -3,14 +3,14 @@ import type {
   Tearleads,
   UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
+import {
+  type EngineRegisterOutcome,
+  readEngineBoundUserId,
+  registerViaEngine,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useVaultReady } from "../providers/db/DatabaseProvider";
-import {
-  type EngineRegisterOutcome,
-  registerViaEngine,
-} from "../providers/engine/engineAuthActions";
-import { readEngineBoundUserId } from "../providers/engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useDetectDeviceDescriptor } from "../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../providers/identity/IdentityProvider";

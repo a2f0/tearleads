@@ -1,10 +1,10 @@
+import { isEngineDocumentStore } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useEffect, useState } from "react";
 import { CopyMyIdentityLinkButton } from "../../components/identity/CopyMyIdentityLinkButton";
 import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
-import { isEngineDocumentStore } from "../../stores/documents/engineDocumentStore";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";

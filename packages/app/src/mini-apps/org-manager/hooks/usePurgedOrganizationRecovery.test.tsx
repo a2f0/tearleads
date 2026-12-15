@@ -3,6 +3,8 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   type SessionRecoverOrganizationResult,
 } from "@tearleads/client-sdk";
+import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
+import * as EnginePurgedOrgRecovery from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -17,8 +19,6 @@ import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
-import * as EnginePurgedOrgRecovery from "../../../providers/engine/enginePurgedOrgRecovery";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";

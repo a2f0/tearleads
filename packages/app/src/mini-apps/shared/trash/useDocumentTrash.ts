@@ -3,6 +3,7 @@ import {
   isContainerUnderTrashByLookup,
 } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { DocumentSummary } from "@tearleads/client-sdk";
+import { createEngineDocumentLinks } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useDiagnosticBreadcrumb } from "../../../providers/logging/useDiagnosticBreadcrumb";
@@ -10,7 +11,6 @@ import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
-import { createEngineDocumentLinks } from "../../../stores/explorer/engineDocumentLinks";
 import {
   ensureTrashSystemContainer,
   resolveDeleteToTrashTarget,

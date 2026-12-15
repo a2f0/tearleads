@@ -4,8 +4,8 @@ import {
   parseIdentityKeyPackage,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import { bootstrapEngineLocalRootContainer } from "@tearleads/client-sdk/engine-workflows";
 import { type MutableRefObject, useCallback, useMemo } from "react";
-import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import {
   logIdentityTransitionPhase,

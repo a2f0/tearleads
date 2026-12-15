@@ -7,6 +7,7 @@ import {
   type EngineClient,
   type EngineTransport,
 } from "@tearleads/client-sdk";
+import { refreshEngineUserOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -31,7 +32,6 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import { refreshEngineUserOrganizations } from "./engineOrgQueries";
 
 const restorers: Array<() => void> = [];
 const EMPTY_STRINGS: ReadonlyArray<string> = [];

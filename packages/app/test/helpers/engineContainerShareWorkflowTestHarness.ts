@@ -3,13 +3,13 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
+import { runEngineShareContainerWithUser } from "@tearleads/client-sdk/engine-workflows";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { runEngineShareContainerWithUser } from "../../src/providers/engine/engineContainerShareWorkflow";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,

@@ -1,6 +1,6 @@
 import type { EngineClient, UserSession } from "@tearleads/client-sdk";
+import { listEngineSessions } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listEngineSessions } from "../../../providers/engine/engineAuthActions";
 import type { useLog } from "../../../providers/logging/LogProvider";
 import {
   type useTearleads,

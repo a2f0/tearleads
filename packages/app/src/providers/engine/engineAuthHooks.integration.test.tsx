@@ -4,6 +4,14 @@ import {
   type EngineTransportPushHandlers,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import {
+  approveEngineDevicePairing,
+  inspectEngineDevicePairing,
+  isEnginePairingCandidate,
+  readRecordField,
+  runEngineRemoteAuthWorkflow,
+  runEngineRemoteRootAdmin,
+} from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   createRustEngineHostConfigForTest,
@@ -34,16 +42,6 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import {
-  approveEngineDevicePairing,
-  inspectEngineDevicePairing,
-  isEnginePairingCandidate,
-} from "./enginePairingAndDevices";
-import {
-  readRecordField,
-  runEngineRemoteAuthWorkflow,
-  runEngineRemoteRootAdmin,
-} from "./engineRemoteWorkflow";
 
 const restorers: Array<() => void> = [];
 

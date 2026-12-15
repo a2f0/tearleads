@@ -1,7 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import { useEffect, useState } from "react";
-import { resolveCanonicalApiOrigin } from "./engineLiveSyncCredentials";
 import { subscribeEngineSliceUpdates } from "./useEngineSlice";
 
 export interface EngineDeviceEnrollmentState {

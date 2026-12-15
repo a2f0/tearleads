@@ -11,13 +11,13 @@ import type {
   EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
-import { useEffect, useRef } from "react";
-import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
-import { createEngineDocumentLinks } from "../../stores/explorer/engineDocumentLinks";
 import {
+  createEngineDocumentLinks,
   listEngineAllDocuments,
   loadEngineDocumentSummary,
-} from "../engine/engineDocumentQueries";
+} from "@tearleads/client-sdk/engine-workflows";
+import { useEffect, useRef } from "react";
+import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
 
 const MIGRATION_PAGE_SIZE = 100;
 const SELF_SYSTEM_FIELD_KEYS = new Set([

@@ -3,13 +3,13 @@ import type {
   DevicePairingCandidate,
   InspectDevicePairingOutcome,
 } from "@tearleads/client-sdk";
-import { parseDevicePairingToken } from "@tearleads/crypto";
-import { type Dispatch, useCallback } from "react";
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
   isEnginePairingCandidate,
-} from "../../../providers/engine/enginePairingAndDevices";
+} from "@tearleads/client-sdk/engine-workflows";
+import { parseDevicePairingToken } from "@tearleads/crypto";
+import { type Dispatch, useCallback } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {

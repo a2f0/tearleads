@@ -5,13 +5,13 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import {
   type EngineDocumentSessionEvent,
+  getOrCreateEngineDocumentStore,
   INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
   transitionEngineDocumentSession,
-} from "./engineDocumentSessionMachine";
-import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
+} from "@tearleads/client-sdk/engine-workflows";
+import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 
 function makeSessionSnapshot(localId: string): EngineDocumentSessionSnapshot {
   return {

@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   answerAccountNamePrompt,
@@ -29,7 +30,6 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

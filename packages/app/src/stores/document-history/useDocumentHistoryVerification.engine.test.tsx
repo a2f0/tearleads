@@ -6,17 +6,17 @@ import {
   type EngineClient,
   type EngineTransport,
 } from "@tearleads/client-sdk";
+import * as EngineAuthSession from "@tearleads/client-sdk/engine-workflows";
+import * as EngineContainerWorkflow from "@tearleads/client-sdk/engine-workflows";
+import {
+  type AsyncLoadableDocumentHistory,
+  openEngineDocumentHistoryFromSnapshot,
+} from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   buildRustLoroSnapshotForTest,
   createInMemoryEngineClientFactory,
 } from "../../../test/helpers/inMemoryEngineClientFactory";
-import * as EngineAuthSession from "../../providers/engine/engineAuthSessionHelpers";
-import * as EngineContainerWorkflow from "../../providers/engine/engineContainerRemoteWorkflow";
-import {
-  type AsyncLoadableDocumentHistory,
-  openEngineDocumentHistoryFromSnapshot,
-} from "../../providers/engine/engineDocumentHistory";
 import * as IdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as SdkProvider from "../../providers/sdk/TearleadsProvider";
 import { useDocumentHistoryVerification } from "./useDocumentHistoryVerification";

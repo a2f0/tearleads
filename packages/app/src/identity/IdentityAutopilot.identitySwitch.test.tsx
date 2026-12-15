@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
+import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
 import {
   fireEvent,
   type RenderResult,
@@ -22,7 +23,6 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { compactIdentifier } from "../mini-apps/identity-manager/sessions/IdentityManagerSessionDisplay";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";

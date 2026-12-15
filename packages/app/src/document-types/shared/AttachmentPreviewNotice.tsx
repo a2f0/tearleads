@@ -1,8 +1,8 @@
 import type { BlobStore, EngineClient } from "@tearleads/client-sdk";
+import { hasPendingEngineDocumentWrites } from "@tearleads/client-sdk/engine-workflows";
 import { useState } from "react";
 import { MiniAppButton } from "../../components/mini-app/controls/MiniAppButton";
 import { MiniAppStatus } from "../../components/mini-app/controls/MiniAppStatus";
-import { hasPendingEngineDocumentWrites } from "../../providers/db/engineDocumentWritesRegistry";
 import { retryFailedPreviewReads } from "./attachmentPreviewReads";
 import { usePreviewReadHealth } from "./useAttachmentImageUrls";
 

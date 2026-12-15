@@ -1,4 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
+import * as engineAuthSessionHelpers from "@tearleads/client-sdk/engine-workflows";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
@@ -31,8 +33,6 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { LEGAL_TERMS_AGREEMENT_LABEL } from "../components/identity/legal-terms/LegalTermsAgreementPanel";
-import * as engineAuthActions from "../providers/engine/engineAuthActions";
-import * as engineAuthSessionHelpers from "../providers/engine/engineAuthSessionHelpers";
 import {
   createLegalTermsAgreementStore,
   KEPT_LEGAL_TERMS_STORAGE_PREFIX,

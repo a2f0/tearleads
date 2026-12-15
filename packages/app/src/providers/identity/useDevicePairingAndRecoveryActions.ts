@@ -6,13 +6,13 @@ import type {
   RecoverWithSeedPhraseOutcome,
   RootPublicIdentity,
 } from "@tearleads/client-sdk";
+import { runRustEngineSeedPhraseRecovery } from "@tearleads/client-sdk/engine-workflows";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
   validateIdentitySeedPhrase,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
-import { runRustEngineSeedPhraseRecovery } from "../engine/enginePairingAndDevices";
 import {
   completeRustEngineDevicePairing,
   type RustPairingHandoffProvider,

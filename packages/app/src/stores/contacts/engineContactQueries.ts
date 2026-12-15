@@ -1,11 +1,11 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import type { ContainerAccessLevel } from "@tearleads/crypto";
-import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
 import {
   listEngineAllDocuments,
   loadEngineDocumentSummary,
-} from "../../providers/engine/engineDocumentQueries";
-import { parseEngineAccessLevel } from "../../providers/engine/engineDocumentQueryMappers";
+  parseEngineAccessLevel,
+} from "@tearleads/client-sdk/engine-workflows";
+import type { ContainerAccessLevel } from "@tearleads/crypto";
+import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
 
 export interface EngineContactDocumentRecord {
   readonly containerId: string | null;

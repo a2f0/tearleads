@@ -13,17 +13,17 @@ import {
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
 import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { resolveCanonicalApiOrigin } from "../engine/engineLiveSyncCredentials";
-import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   readNonEmptyString,
   readRecordField,
+  resolveCanonicalApiOrigin,
   runEngineRemoteAuthWorkflow,
-} from "../engine/engineRemoteWorkflow";
+} from "@tearleads/client-sdk/engine-workflows";
+import {
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 
 const SEED_LOGOUT_REVOCATION_ERROR =

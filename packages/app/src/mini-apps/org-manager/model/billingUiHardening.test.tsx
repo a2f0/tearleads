@@ -5,6 +5,8 @@ import {
   type SessionRecoverOrganizationResult,
   type SyncSubscriptionOption,
 } from "@tearleads/client-sdk";
+import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
+import * as EnginePurgedOrgRecovery from "@tearleads/client-sdk/engine-workflows";
 import type { StripePlanChange } from "@tearleads/validators/response";
 import {
   act,
@@ -24,8 +26,6 @@ import {
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
-import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
-import * as EnginePurgedOrgRecovery from "../../../providers/engine/enginePurgedOrgRecovery";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";

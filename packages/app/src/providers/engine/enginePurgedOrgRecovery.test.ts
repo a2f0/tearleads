@@ -3,13 +3,13 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import * as EngineAuthSessionHelpers from "@tearleads/client-sdk/engine-workflows";
+import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
+import * as EngineOrgProvision from "@tearleads/client-sdk/engine-workflows";
+import * as EngineRemoteWorkflow from "@tearleads/client-sdk/engine-workflows";
+import { recoverEnginePurgedOrganization } from "@tearleads/client-sdk/engine-workflows";
 import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../test/helpers/organizationBillingTestFixtures";
-import * as EngineAuthSessionHelpers from "./engineAuthSessionHelpers";
-import * as EngineOrgBilling from "./engineOrgBilling";
-import * as EngineOrgProvision from "./engineOrgProvision";
-import { recoverEnginePurgedOrganization } from "./enginePurgedOrgRecovery";
-import * as EngineRemoteWorkflow from "./engineRemoteWorkflow";
 
 const spies: Array<{ mockRestore: () => void }> = [];
 

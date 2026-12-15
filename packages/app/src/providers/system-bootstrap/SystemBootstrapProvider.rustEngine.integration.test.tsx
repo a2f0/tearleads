@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { runEngineRefreshRootLane } from "@tearleads/client-sdk/engine-workflows";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import {
@@ -12,7 +13,6 @@ import {
 } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
-import { runEngineRefreshRootLane } from "../engine/engineContainerRemoteWorkflow";
 import { useSystemBootstrap } from "./SystemBootstrapProvider";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
 
