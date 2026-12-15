@@ -116,6 +116,7 @@ mod origin;
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
+mod principal_sync_fetch;
 /// Writer-projection batch queries and KEK/DEK log pagination.
 pub mod projections;
 mod projections_citations;
@@ -196,7 +197,12 @@ pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
+pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 pub use self::executor_doc_pull::derive_record_peer_id;
+pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
+pub use self::principal_sync_fetch::{
+    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
+};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order

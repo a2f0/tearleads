@@ -160,7 +160,13 @@ fn push_group_target(org_id: &str, h: &Value, out: &mut Vec<ReferencedGroupTarge
 /// - Ordered states (`version` ascending) enforce monotonicity: once an earlier
 ///   policy state cites a chain version `>= dev.removed_version`, no later
 ///   policy state may be signed by `dev`.
-pub(super) fn resolve_policy_signers_for_bundle(
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] on malformed policy state entries or
+/// [`SyncError::Crypto`] when any signer lacks a verified chain, cites a device
+/// inactive at that state, violates device-removal monotonicity, or spoofs a
+/// root signer with a non-root key.
+pub fn resolve_policy_signers_for_bundle(
     bundle: &Value,
     signer_public_keys: &super::WriterKeyMap,
     histories: &StringMap<TrustedUserChainHistory>,

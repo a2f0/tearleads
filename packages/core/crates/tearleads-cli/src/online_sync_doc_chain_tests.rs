@@ -25,9 +25,7 @@ use zeroize::Zeroizing;
 use crate::error::CliError;
 use crate::online_sync_docs::{PullVerifiedDocumentInput, verify_document_manifest_chain};
 use crate::online_sync_keys::SyncKeyContext;
-use crate::online_sync_mock_crypto::{
-    CryptoFixture, DEVICE_ID, NOW, ORG_PERSONAL, USER_ID, build_container,
-};
+use crate::online_sync_mock_crypto::{CryptoFixture, NOW, ORG_PERSONAL, USER_ID, build_container};
 use crate::online_sync_wire::manifest_path_entry;
 
 struct NoopHttp;
@@ -112,8 +110,9 @@ fn run_chain_verify(
     )
     .unwrap();
     let mut keys = SyncKeyContext::default();
+    let signer_device_id = fx.device_signer_id().unwrap();
     let _ = keys.writer_public_keys.insert(
-        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &fx.dev_sign_fp),
+        WriterKeyIdentity::new(USER_ID, &signer_device_id, &fx.dev_sign_fp),
         fx.dev_sign_pk.clone(),
     );
     let mut http = NoopHttp;
@@ -150,7 +149,7 @@ fn verify_document_manifest_chain_verifies_multi_step_history_checkpoints_head_o
     let author = ContainerMutationAuthor {
         organization_id: ORG_PERSONAL.to_owned(),
         signer_user_id: USER_ID.to_owned(),
-        signer_device_id: DEVICE_ID.to_owned(),
+        signer_device_id: fx.device_signer_id().unwrap(),
         signer_public_key: fx.dev_sign_pk.clone(),
         signer_secret_key: Zeroizing::new(fx.dev_sign_sk.clone()),
     };

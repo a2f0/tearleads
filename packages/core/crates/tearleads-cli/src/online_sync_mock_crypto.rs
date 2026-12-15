@@ -1,6 +1,6 @@
 use loro::LoroDoc;
 use serde_json::{Value, json};
-use tearleads_core::canonical::parse_canonical_json;
+use tearleads_core::canonical::{device_signer_name, parse_canonical_json};
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::derive_identity_key_pairs;
@@ -123,6 +123,11 @@ impl CryptoFixture {
         })
     }
 
+    pub(crate) fn device_signer_id(&self) -> Result<String, CliError> {
+        device_signer_name(DEVICE_ID, &self.device_state_hash)
+            .ok_or_else(|| CliError::Runtime("invalid mock device signer name".to_owned()))
+    }
+
     pub(crate) fn sign_access_event(
         &self,
         object_kind: &str,
@@ -138,6 +143,7 @@ impl CryptoFixture {
         ));
         let mut sorted_deps: Vec<&str> = deps.to_vec();
         sorted_deps.sort_unstable();
+        let signer_device_id = self.device_signer_id()?;
         let mut ev_json = json!({
             "version": 1,
             "eventId": format!("ev-{object_id}-{event_type}"),
@@ -149,7 +155,7 @@ impl CryptoFixture {
             "bodyHash": body_hash,
             "dependencyManifestHashes": sorted_deps,
             "signerUserId": USER_ID,
-            "signerDeviceId": DEVICE_ID,
+            "signerDeviceId": signer_device_id,
             "signerKeyFingerprint": self.dev_sign_fp,
             "signedAt": NOW,
         });

@@ -89,6 +89,8 @@ mod online_sync_doc_chain_tests;
 #[cfg(test)]
 mod online_sync_doc_paths_tests;
 #[cfg(test)]
+mod online_sync_keys_tests;
+#[cfg(test)]
 mod online_sync_mock_attachments;
 #[cfg(test)]
 mod online_sync_mock_crypto;
@@ -96,6 +98,8 @@ mod online_sync_mock_crypto;
 mod online_sync_mock_docs;
 #[cfg(test)]
 mod online_sync_mock_server;
+#[cfg(test)]
+mod online_sync_orgs_tests;
 #[cfg(test)]
 mod secrets_tests;
 #[cfg(test)]

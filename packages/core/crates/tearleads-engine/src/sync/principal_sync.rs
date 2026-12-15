@@ -6,10 +6,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::{
-    PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
-    pin_principal_policy_owner,
-};
+use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::principal::policy::{
     PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts, verify_principal_policy,
@@ -18,6 +15,9 @@ use tearleads_core::keying::principal::principal_member_envelopes_root;
 use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
 use super::http::SyncHttpClient;
+pub use super::principal_sync_fetch::{
+    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
+};
 use super::{
     SyncError, artifact_from_json, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment,
     verify_obligations,
@@ -134,105 +134,16 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if req.principal_type != "organization" && req.principal_type != "group" {
-        return Err(SyncError::Protocol(format!(
-            "unsupported principal_type: {}",
-            req.principal_type
-        )));
-    }
-    validate_path_segment(req.principal_id, "principalId")?;
-    let existing_cp = pin_principal_policy_owner(
-        storage,
-        req.principal_type,
-        req.principal_id,
-        req.organization_id,
-    )?;
-
-    let (path, sent_conditional) = match &existing_cp.pin {
-        PrincipalPolicyPin::Pinned {
-            version,
-            state_hash,
-            ..
-        } if req.expected_reference.is_none() => {
-            if !is_sha256_hex(state_hash) {
-                return Err(SyncError::protocol(
-                    "stored principal policy checkpoint state_hash is invalid hex",
-                ));
-            }
-            (
-                format!(
-                    "/principals/{}/{}/policy?ifVersion={version}&ifStateHash={state_hash}",
-                    req.principal_type, req.principal_id
-                ),
-                true,
-            )
-        }
-        _ => (
-            format!(
-                "/principals/{}/{}/policy",
-                req.principal_type, req.principal_id
-            ),
-            false,
-        ),
+    let resolve_req = PrincipalPolicyResolveSyncRequest {
+        organization_id: req.organization_id,
+        principal_type: req.principal_type,
+        principal_id: req.principal_id,
+        external_authority: req.external_authority,
+        expected_reference: req.expected_reference,
+        now_iso: req.now_iso,
     };
-
-    let resp = client.get_json(&path, true)?;
-    if resp.get("unchanged").and_then(Value::as_bool) == Some(true) {
-        if !sent_conditional {
-            return Err(SyncError::protocol(
-                "server returned unchanged: true for an unconditional policy request",
-            ));
-        }
-        let PrincipalPolicyPin::Pinned {
-            version,
-            state_hash,
-            ..
-        } = &existing_cp.pin
-        else {
-            return Err(SyncError::protocol(
-                "server returned unchanged: true without an existing local policy pin",
-            ));
-        };
-        let head = resp
-            .get("head")
-            .and_then(Value::as_object)
-            .ok_or_else(|| SyncError::protocol("unchanged policy response missing head"))?;
-        let srv_ver = head.get("version").and_then(Value::as_u64);
-        let srv_hash = head.get("stateHash").and_then(Value::as_str);
-        if srv_ver != u64::try_from(*version).ok() || srv_hash != Some(state_hash.as_str()) {
-            return Err(SyncError::protocol(
-                "unchanged policy response head disagreed with local checkpoint",
-            ));
-        }
-        return Ok(PrincipalPolicySyncOutcome::Unchanged {
-            checkpoint: existing_cp,
-        });
-    }
-
-    let head = verify_principal_policy_bundle_json(
-        &resp,
-        req.signers,
-        req.external_authority,
-        req.expected_reference,
-        &existing_cp,
-    )?;
-
-    let ver_i64 = i64::try_from(head.version)
-        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let checkpoint = advance_principal_policy_checkpoint(
-        storage,
-        req.principal_type,
-        req.principal_id,
-        req.organization_id,
-        ver_i64,
-        &head.state_hash,
-        req.now_iso,
-    )?;
-
-    Ok(PrincipalPolicySyncOutcome::Updated {
-        head,
-        checkpoint,
-        bundle: resp,
+    sync_principal_policy_with_resolver(storage, client, &resolve_req, |_, _, _| {
+        Ok(req.signers.to_vec())
     })
 }
 

@@ -10,8 +10,7 @@ use tearleads_host::clock_rng::NativeRng;
 
 use crate::error::CliError;
 use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, BuiltContainer, CryptoFixture, DEVICE_ID, NOW, ORG_PAUSED, ORG_PERSONAL, ORG_TEAM,
-    USER_ID,
+    BLOB_ATT_ID, BuiltContainer, CryptoFixture, NOW, ORG_PAUSED, ORG_PERSONAL, ORG_TEAM, USER_ID,
 };
 use crate::online_sync_mock_docs::BuiltDoc;
 
@@ -85,9 +84,10 @@ pub(crate) fn build_signed_attachment(
     let _ = pks.insert(ctr.kek_epoch_id.clone(), ctr.kek_pk.clone());
     let wrapped =
         wrap_blob_content_key_targets(&mut rng, BLOB_ATT_ID, 1, &content_key, &targets, &pks)?;
+    let signer_device_id = fx.device_signer_id()?;
     let signer = AttachmentEventSigner {
         signer_user_id: USER_ID,
-        signer_device_id: DEVICE_ID,
+        signer_device_id: &signer_device_id,
         signer_public_key: &fx.dev_sign_pk,
         signer_secret_key: &fx.dev_sign_sk,
     };
