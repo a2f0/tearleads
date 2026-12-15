@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -73,6 +73,25 @@ test(
     saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
     const engineClientRef: { current: EngineClient | null } = { current: null };
+    let enableBootstrap: (() => void) | null = null;
+    function DeferredBootstrapPane() {
+      const [enabled, setEnabled] = useState(false);
+      enableBootstrap = () => setEnabled(true);
+      return (
+        <PaneProvider
+          autoProvisionEnabled={enabled}
+          hostConfig={createTestHostConfig()}
+        >
+          <TearleadsProbe
+            onReady={(nextTearleads, nextEngineClient) => {
+              tearleadsRef.current = nextTearleads;
+              engineClientRef.current = nextEngineClient;
+            }}
+          />
+          <Pane className="pane" />
+        </PaneProvider>
+      );
+    }
     // Mirrors production composition: Layout mounts the developer-mode
     // provider above every Pane.
     const view = renderEmptyDesktop(
@@ -80,18 +99,7 @@ test(
         <DeveloperModeProvider>
           <DualPaneProvider>
             <PaneSideProvider side="left">
-              <PaneProvider
-                autoProvisionEnabled={false}
-                hostConfig={createTestHostConfig()}
-              >
-                <TearleadsProbe
-                  onReady={(nextTearleads, nextEngineClient) => {
-                    tearleadsRef.current = nextTearleads;
-                    engineClientRef.current = nextEngineClient;
-                  }}
-                />
-                <Pane className="pane" />
-              </PaneProvider>
+              <DeferredBootstrapPane />
             </PaneSideProvider>
           </DualPaneProvider>
         </DeveloperModeProvider>
@@ -139,16 +147,24 @@ test(
         within(contactsWindow).getByText(CONTACTS_LABELS.loadingDescription),
       ).toBeTruthy();
       allowLogin.resolve();
+      act(() => {
+        enableBootstrap?.();
+      });
 
       await waitFor(
         () => {
           expect(tearleads.session.isAuthenticated).toBe(true);
           expect(
-            within(contactsWindow).getByText(CONTACTS_LABELS.emptyState),
-          ).toBeTruthy();
-          expect(
             within(contactsWindow).queryByText(CONTACTS_LABELS.loadingState),
           ).toBeNull();
+          expect(
+            within(contactsWindow).queryByText(
+              CONTACTS_LABELS.loadingDescription,
+            ),
+          ).toBeNull();
+          expect(
+            within(contactsWindow).getByRole("button", { name: "You" }),
+          ).toBeTruthy();
         },
         { timeout: 10_000 },
       );

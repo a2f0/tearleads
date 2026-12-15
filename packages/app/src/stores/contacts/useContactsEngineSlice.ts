@@ -5,15 +5,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
-import { useEngineDeviceEnrollment } from "../../providers/engine/useEngineDeviceEnrollment";
 import {
   type OptionalEngineSliceOptions,
   useOptionalEngineSlice,
 } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
-import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
-import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
-import { isAwaitingUserEncryptionKeysForRuntime } from "../../providers/system-bootstrap/userEncryptionKeyReadiness";
 
 /**
  * Projects Rust `"contacts"` slice summaries into {@link ContactEntry} rows
@@ -61,28 +57,10 @@ function useContactsEngineSlice(
 }
 
 export function useContactsEngineState(input: {
-  readonly appData: RuntimeSnapshot;
   readonly contactsContainerId: string | null;
   readonly containerContentsReady: boolean;
 }) {
-  const hostConfig = useOptionalAppHostConfig();
   const engineClient = useIdentityEngineClient();
-  const engineEnrollment = useEngineDeviceEnrollment({
-    apiBaseUrl: hostConfig?.apiBaseUrl,
-    enabled: Boolean(
-      engineClient &&
-        input.appData.auth.isAuthenticated &&
-        input.appData.auth.userId,
-    ),
-    engineClient,
-    userId: input.appData.auth.userId,
-  });
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
-    apiBaseUrl: hostConfig?.apiBaseUrl,
-    engineClient,
-    engineEnrollment,
-    runtime: input.appData,
-  });
   const contactsSliceParams = useMemo<
     EngineSliceParamsMap["contacts"] | undefined
   >(
@@ -99,5 +77,5 @@ export function useContactsEngineState(input: {
     enabled:
       input.contactsContainerId !== null || !input.containerContentsReady,
   });
-  return { awaitingUserEncryptionKeys, engineClient, engineSlice };
+  return { engineClient, engineSlice };
 }

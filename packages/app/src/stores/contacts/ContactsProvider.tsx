@@ -2,11 +2,7 @@ import {
   getExplorerSystemContainerId,
   resolveActiveUserSystemContainerSlot,
 } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
-import {
-  CONTACTS_CONTAINER_ICON,
-  CONTACTS_CONTAINER_NAME,
-  findUserSystemContainer,
-} from "@tearleads/app-domain/stores/systemContainers";
+import { findUserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -20,7 +16,6 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
 } from "react";
 import {
@@ -32,10 +27,6 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
-import {
-  resolveContactsBootstrapPolicy,
-  usePrimaryLocalOrganization,
-} from "../../providers/sdk/usePrimaryLocalOrganization";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
@@ -93,7 +84,6 @@ function resolveContactsContainer(input: {
       | "id"
       | "organizationId"
       | "parentId"
-      | "syncState"
       | "systemSlot"
     >
   >;
@@ -105,7 +95,6 @@ function resolveContactsContainer(input: {
   id: string | null;
   organizationId: string | null;
   rootContainerId: string | null;
-  syncStatus: ContainerNode["syncState"]["status"] | null;
 } {
   const id = getExplorerSystemContainerId(
     input.nodes,
@@ -121,24 +110,7 @@ function resolveContactsContainer(input: {
     id,
     organizationId: input.organizationId ?? null,
     rootContainerId: input.rootContainerId ?? null,
-    syncStatus: container?.syncState.status ?? null,
   };
-}
-
-function useContactsOrganizationPolicy(input: { appData: RuntimeSnapshot }) {
-  const primaryLocalOrganization = usePrimaryLocalOrganization({
-    defaultOrganizationId: input.appData.auth.defaultOrganizationId,
-    enabled:
-      input.appData.auth.isAuthenticated &&
-      input.appData.infra.dbStatus === "ready",
-  });
-  return (
-    resolveContactsBootstrapPolicy({
-      currentOrganizationId: input.appData.auth.organizationId,
-      isAuthenticated: input.appData.auth.isAuthenticated,
-      primaryLocalOrganization,
-    }) === true
-  );
 }
 
 function useContactsSystemContainerResolution(input: {
@@ -160,7 +132,8 @@ function useContactsSystemContainerResolution(input: {
     appData.state.containerId,
     { allowLegacyPersonalContacts: true },
   );
-  // Shown by the held slot; created and uploaded by `contactsSystemSlot` only.
+  // Hold the displayed slot while the derived slot transitions; folder creation
+  // belongs solely to SystemBootstrapProvider (`TLP-03-R14`).
   const shownContactsSystemSlot = useContactsSlotHeldWhileDeriving({
     deriving: contactsSystemContainer === null,
     identity: appData.crypto.signingFingerprint,
@@ -179,7 +152,6 @@ function useContactsSystemContainerResolution(input: {
         id: null,
         organizationId: null,
         rootContainerId: null,
-        syncStatus: null,
       };
     }
 
@@ -210,16 +182,8 @@ function useContactsSystemContainerResolution(input: {
   const trashSystemSlot = contactsContainer.organizationId
     ? deriveOrganizationTrashSystemSlot(contactsContainer.organizationId)
     : (findUserSystemContainer(systemContainers, "trash")?.systemSlot ?? null);
-  const isLocalOnlyLegacyContactsSlot = Boolean(
-    contactsContainer.syncStatus === "local-only" &&
-      contactsSystemContainer &&
-      contactsSystemSlot &&
-      contactsSystemSlot !== contactsSystemContainer.systemSlot,
-  );
   return {
     contactsContainer,
-    contactsSystemSlot,
-    isLocalOnlyLegacyContactsSlot,
     trashSystemSlot,
   };
 }
@@ -279,69 +243,6 @@ function useContactsTrashResolver(input: {
   );
 }
 
-function useContactsSystemContainerBootstrap(input: {
-  canBootstrap: boolean;
-  contactsSystemSlot: ContainerSystemSlot | null;
-  hasRootContainerId: boolean;
-  isAuthenticated: boolean;
-  logError: (message: string | Error, cause?: unknown) => void;
-  ready: boolean;
-  store: ContainerContentsStore;
-}) {
-  const {
-    canBootstrap,
-    contactsSystemSlot,
-    hasRootContainerId,
-    isAuthenticated,
-    logError,
-    ready,
-    store,
-  } = input;
-  useEffect(() => {
-    if (
-      !hasRootContainerId ||
-      !isAuthenticated ||
-      !canBootstrap ||
-      !ready ||
-      !contactsSystemSlot
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    // Parent effects publish the authenticated store runtime after child
-    // effects. Queue the write afterward so that publication cannot invalidate
-    // the bootstrap's captured runtime before it starts.
-    void Promise.resolve()
-      .then(() => {
-        if (cancelled) return;
-        return store.ensureSystemContainer(
-          contactsSystemSlot,
-          CONTACTS_CONTAINER_NAME,
-          {
-            icon: CONTACTS_CONTAINER_ICON,
-            deferRemoteBootstrap: true,
-            skipAdvancedManagedRoot: true,
-          },
-        );
-      })
-      .catch((error: unknown) => {
-        logError("Failed to queue contacts system container", error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    canBootstrap,
-    contactsSystemSlot,
-    hasRootContainerId,
-    isAuthenticated,
-    logError,
-    ready,
-    store,
-  ]);
-}
-
 export function ContactsProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const appData = useTearleadsRuntime();
@@ -351,41 +252,18 @@ export function ContactsProvider({ children }: PropsWithChildren) {
   );
   const { containerStore: containerContentsStore } =
     useDeviceFirstContainerContents();
-  const hasRootContainerId = Boolean(
-    containerContentsRuntime.state.containerId,
-  );
   const containerContentsSnapshot = useTearleadsExternalStoreSnapshot(
     containerContentsStore,
   );
-  const canBootstrapContactsContainer = useContactsOrganizationPolicy({
-    appData,
-  });
-  const {
-    contactsContainer,
-    contactsSystemSlot,
-    isLocalOnlyLegacyContactsSlot,
-    trashSystemSlot,
-  } = useContactsSystemContainerResolution({
-    appData,
-    nodes: containerContentsSnapshot.nodes,
-  });
-  const { awaitingUserEncryptionKeys, engineClient, engineSlice } =
-    useContactsEngineState({
+  const { contactsContainer, trashSystemSlot } =
+    useContactsSystemContainerResolution({
       appData,
-      contactsContainerId: contactsContainer.id,
-      containerContentsReady: containerContentsSnapshot.ready,
+      nodes: containerContentsSnapshot.nodes,
     });
-  // Contacts stays projected on the default org while a custom org is active,
-  // so the org equality keeps bootstrap from creating another Contacts folder
-  // under the custom root. Wait for user encryption keys and leave local-only
-  // legacy slots to SystemBootstrapProvider's remote-checked promotion pass.
-  const canBootstrapActiveContactsContainer = Boolean(
-    canBootstrapContactsContainer &&
-      !awaitingUserEncryptionKeys &&
-      !isLocalOnlyLegacyContactsSlot &&
-      (!appData.auth.isAuthenticated ||
-        contactsContainer.organizationId === appData.auth.organizationId),
-  );
+  const { engineClient, engineSlice } = useContactsEngineState({
+    contactsContainerId: contactsContainer.id,
+    containerContentsReady: containerContentsSnapshot.ready,
+  });
   const resolveTrashContainerForDocument = useContactsTrashResolver({
     activeRootContainerId: containerContentsRuntime.state.containerId,
     containerContentsStore,
@@ -406,16 +284,6 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     }),
     [contactsContainer.canWrite, engineClient, engineSlice, store],
   );
-
-  useContactsSystemContainerBootstrap({
-    canBootstrap: canBootstrapActiveContactsContainer,
-    contactsSystemSlot,
-    hasRootContainerId,
-    isAuthenticated: containerContentsRuntime.auth.isAuthenticated,
-    logError: tearleads.logError,
-    ready: containerContentsSnapshot.ready,
-    store: containerContentsStore,
-  });
 
   return (
     <ContactsContext.Provider value={contextValue}>
