@@ -7,6 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
+import { EMPTY_RECOVERY_SUMMARY } from "../../../stores/sync-queues/useRecoverySummary";
 import { useExplorerDocumentViewModel } from "./useExplorerDocumentViewModel";
 
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -28,17 +29,21 @@ function rootNode(id: string, organizationId: string): ContainerNode {
 }
 
 function createDocumentQueries(): ContainerDocumentQueries {
-  return {
-    getDocumentSummaries: async () => [],
-    getRecoverySummary: async () => ({
-      detachedOrganizations: [],
-      orphanedDocumentCount: 0,
-      orphanedFolderCount: 0,
-      totalCount: 0,
-    }),
+  const stub: Pick<
+    ContainerDocumentQueries,
+    | "getRecoverySummary"
+    | "hasOrphanedDocuments"
+    | "listLinkedContainerIdsByDocumentIds"
+    | "loadDocumentSummary"
+    | "loadOrphanedDocumentSummary"
+  > = {
+    getRecoverySummary: async () => EMPTY_RECOVERY_SUMMARY,
     hasOrphanedDocuments: async () => false,
-    listDocumentLinkedContainerIds: async () => new Map(),
-  } as unknown as ContainerDocumentQueries;
+    listLinkedContainerIdsByDocumentIds: async () => new Map(),
+    loadDocumentSummary: async () => null,
+    loadOrphanedDocumentSummary: async () => null,
+  };
+  return stub as unknown as ContainerDocumentQueries;
 }
 
 function renderViewModel(params: {
@@ -80,11 +85,13 @@ function renderViewModel(params: {
     ),
   );
 
+  const documentQueries = createDocumentQueries();
+
   return renderHook(() =>
     useExplorerDocumentViewModel({
       appData,
       documentLinkProjectionVersion: 0,
-      documentQueries: createDocumentQueries(),
+      documentQueries,
       nodes: params.nodes,
       ready: true,
     }),
