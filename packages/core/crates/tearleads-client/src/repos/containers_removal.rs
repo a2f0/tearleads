@@ -66,20 +66,44 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
     }
     // Prune preserved containers and their subtrees in Rust so large root sets
     // never exceed SQLite's bind-variable limit (`SQLITE_MAX_VARIABLE_NUMBER`).
+    let mut children_edges: Vec<(&str, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
+        .collect();
+    children_edges.sort_unstable_by(|a, b| a.0.cmp(b.0));
+
+    let mut visited = vec![false; rows.len()];
     let mut kept: Vec<(String, Option<String>)> = Vec::with_capacity(rows.len());
     let mut frontier: Vec<String> = vec![root_id.to_owned()];
     kept.push((root_id.to_owned(), None));
+    if let Some((root_idx, _)) = rows.iter().enumerate().find(|(_, (id, _))| id == root_id)
+        && let Some(slot) = visited.get_mut(root_idx)
+    {
+        *slot = true;
+    }
     let mut cursor = 0;
     while let Some(parent_id) = frontier.get(cursor).cloned() {
         cursor += 1;
-        for (cid, fenced_by) in &rows {
-            if fenced_by.as_deref() == Some(parent_id.as_str())
-                && effective_preserved.binary_search(&cid.as_str()).is_err()
-                && !kept.iter().any(|(existing, _)| existing == cid)
-            {
-                kept.push((cid.clone(), Some(parent_id.clone())));
-                frontier.push(cid.clone());
+        let start = children_edges.partition_point(|&(p, _)| p < parent_id.as_str());
+        for &(p, child_idx) in children_edges.get(start..).unwrap_or_default() {
+            if p != parent_id.as_str() {
+                break;
             }
+            if visited.get(child_idx).copied().unwrap_or(true) {
+                continue;
+            }
+            let Some((cid, _)) = rows.get(child_idx) else {
+                continue;
+            };
+            if effective_preserved.binary_search(&cid.as_str()).is_ok() {
+                continue;
+            }
+            if let Some(slot) = visited.get_mut(child_idx) {
+                *slot = true;
+            }
+            kept.push((cid.clone(), Some(parent_id.clone())));
+            frontier.push(cid.clone());
         }
     }
     Ok(kept)

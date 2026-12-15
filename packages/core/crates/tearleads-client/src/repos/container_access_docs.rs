@@ -150,12 +150,6 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
                    FROM "document_container_projection" dcp
                    JOIN "containers" c ON c.id = dcp.container_id
                    WHERE dcp.document_id IN ({placeholders})
-                     AND NOT EXISTS (
-                       SELECT 1 FROM "local_intents" li
-                       WHERE li.lane = 'document.placement'
-                         AND li.sync_status <> 'synced'
-                         AND li.subject_id = dcp.document_id
-                     )
                    GROUP BY dcp.document_id"#
             ),
             bindings,

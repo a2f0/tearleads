@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::documents::replace_document_container_links;
 
 use super::super::containers::{
@@ -56,20 +54,7 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
     seed_ctr(&mut db, "c-write", None, "write", true, None);
     seed_ctr(&mut db, "c-read", None, "read", true, None);
     seed_doc(&mut db, "documents", "loc-shared", "srv-shared", "write");
-    seed_doc(&mut db, "documents", "loc-placed", "srv-placed", "read");
     replace_document_container_links(&mut db, "srv-shared", &["c-write", "c-read"], T0).unwrap();
-    replace_document_container_links(&mut db, "srv-placed", &["c-write"], T0).unwrap();
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"INSERT INTO "local_intents" (
-                      id, lane, intent_type, subject_id, target_container_id,
-                      replace_linked_containers, sync_status, created_at, updated_at
-                    ) VALUES ('intent-place-1', 'document.placement', 'document.placement',
-                              'srv-placed', 'c-write', 0, 'pending', ?1, ?1)"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(T0.to_owned())],
-        })
-        .unwrap();
     let unlink_page = json!({
         "results": [{
             "laneId": "docs:c-write",
@@ -88,7 +73,4 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
     )
     .unwrap();
     assert_doc_lvl(&mut db, "documents", "loc-shared", "read");
-    // Unsynced `document.placement` intent must NOT let sweep derive from optimistic `c-write`.
-    let _ = recompute_documents_effective_access_for_server_ids(&mut db, &["srv-placed"]).unwrap();
-    assert_doc_lvl(&mut db, "documents", "loc-placed", "read");
 }
