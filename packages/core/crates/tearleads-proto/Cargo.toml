@@ -8,6 +8,12 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+default = ["billing"]
+# Commercial hosted billing Protobuf schemas (`tearleads.engine.billing.v1`).
+# Disabled in open-source builds (`--no-default-features`).
+billing = []
+
 [dependencies]
 prost.workspace = true
 zeroize.workspace = true

@@ -10,9 +10,12 @@ use crate::admin::root::{
     root_get_ops_health_report, root_get_organization, root_get_organization_data_usage,
     root_lift_identity_suspension, root_list_audit_events, root_list_data_usage_report,
     root_list_identities, root_list_identity_organizations, root_list_job_runs, root_list_jobs,
-    root_list_organization_identities, root_list_organization_revenuecat_events,
-    root_list_organizations, root_list_pending_blob_deletions, root_list_revenuecat_events_report,
+    root_list_organization_identities, root_list_organizations, root_list_pending_blob_deletions,
     root_suspend_identity,
+};
+#[cfg(feature = "billing")]
+use crate::admin::root::{
+    root_list_organization_revenuecat_events, root_list_revenuecat_events_report,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
@@ -160,20 +163,23 @@ fn non_root_context_refuses_all_eighteen_endpoints_locally_without_http() {
         "billing-sweep",
         "run-1",
     ));
-    assert_forbidden(&root_list_organization_revenuecat_events(
-        non_root,
-        &mut client,
-        ROOT_TEST_ORG_ID,
-        None,
-        None,
-    ));
-    assert_forbidden(&root_list_revenuecat_events_report(
-        non_root,
-        &mut client,
-        None,
-        None,
-        None,
-    ));
+    #[cfg(feature = "billing")]
+    {
+        assert_forbidden(&root_list_organization_revenuecat_events(
+            non_root,
+            &mut client,
+            ROOT_TEST_ORG_ID,
+            None,
+            None,
+        ));
+        assert_forbidden(&root_list_revenuecat_events_report(
+            non_root,
+            &mut client,
+            None,
+            None,
+            None,
+        ));
+    }
     assert_forbidden(&root_list_audit_events(
         non_root,
         &mut client,

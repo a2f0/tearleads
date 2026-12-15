@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import * as coreRootExports from "./index";
 
 describe("@tearleads/core root export surface", () => {
@@ -25,14 +25,21 @@ describe("@tearleads/core root export surface", () => {
       expect(exportedNames.has(blockedRaw)).toBe(false);
     }
 
-    // Every other generated service factory under src/generated/ must be
-    // exported from the root entrypoint.
+    // Every other generated stateless service factory under src/generated/ must
+    // be exported from the root entrypoint. Stateful engine services under
+    // src/generated/tearleads/engine/ require the stateful engine transport
+    // (not the stateless tearleads-wasm transport) and must stay off the root.
     const wrappedRawFactories = new Set([
       "createEnvelopeServiceClient",
       "createIdentityServiceClient",
       "createPqcServiceClient",
     ]);
     const generatedFactories: string[] = [];
+    const statefulEngineFactories: string[] = [];
+    const engineGeneratedRoot = resolve(
+      import.meta.dir,
+      "generated/tearleads/engine",
+    );
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = join(dir, entry.name);
@@ -40,11 +47,18 @@ describe("@tearleads/core root export surface", () => {
           walk(full);
         } else if (entry.name.endsWith("_client.ts")) {
           const text = readFileSync(full, "utf8");
+          const rel = relative(engineGeneratedRoot, full);
+          const isEngine =
+            rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
           for (const match of text.matchAll(
             /export function (create\w+ServiceClient)\(/g,
           )) {
             if (match[1]) {
-              generatedFactories.push(match[1]);
+              if (isEngine) {
+                statefulEngineFactories.push(match[1]);
+              } else {
+                generatedFactories.push(match[1]);
+              }
             }
           }
         }
@@ -52,12 +66,16 @@ describe("@tearleads/core root export surface", () => {
     };
     walk(resolve(import.meta.dir, "generated"));
     expect(generatedFactories.length).toBeGreaterThanOrEqual(20);
+    expect(statefulEngineFactories.length).toBeGreaterThanOrEqual(4);
     for (const factory of generatedFactories) {
       if (wrappedRawFactories.has(factory)) {
         expect(exportedNames.has(factory)).toBe(false);
       } else {
         expect(exportedNames.has(factory)).toBe(true);
       }
+    }
+    for (const factory of statefulEngineFactories) {
+      expect(exportedNames.has(factory)).toBe(false);
     }
   });
 });

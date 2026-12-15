@@ -64,6 +64,7 @@ pub struct CreateOrganizationSubmitRequest {
     /// Purged personal organization this fresh org replaces, if any.
     pub replaces_organization_id: Option<String>,
     /// Whether this creation targets a native subscription restore.
+    #[cfg(feature = "billing")]
     pub native_subscription_restore: bool,
     /// Trusted ML-DSA-87 signing public key used to verify `replacementAuthorization`.
     pub replacement_signer_public_key: Option<Vec<u8>>,
@@ -110,18 +111,16 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let attempt_key = provisioning_attempt_key(
-        req.replaces_organization_id.as_deref(),
-        req.native_subscription_restore,
-        &req.user_id,
-        &req.organization_id,
-    );
-    let creation_intent =
-        if req.replaces_organization_id.is_some() || req.native_subscription_restore {
-            None
-        } else {
-            req.creation_intent.clone()
-        };
+    #[cfg(feature = "billing")]
+    let native_restore = req.native_subscription_restore;
+    #[cfg(not(feature = "billing"))]
+    let native_restore = false;
+    let attempt_key = provisioning_attempt_key(req);
+    let creation_intent = if req.replaces_organization_id.is_some() || native_restore {
+        None
+    } else {
+        req.creation_intent.clone()
+    };
     let serialized = serde_json::to_string(&req.request_body).map_err(|e| {
         SyncError::Protocol(format!("failed to serialize org provisioning request: {e}"))
     })?;
@@ -167,6 +166,7 @@ where
             http_status,
             error_code,
             replaces_organization: req.replaces_organization_id.is_some(),
+            #[cfg(feature = "billing")]
             native_subscription_restore: req.native_subscription_restore,
         },
     );
@@ -250,7 +250,11 @@ where
             "organization provisioning returned an unexpected organization",
         ));
     }
-    if req.replaces_organization_id.is_none() && !req.native_subscription_restore {
+    #[cfg(feature = "billing")]
+    let keep_for_native_restore = req.native_subscription_restore;
+    #[cfg(not(feature = "billing"))]
+    let keep_for_native_restore = false;
+    if req.replaces_organization_id.is_none() && !keep_for_native_restore {
         let _ = delete_org_provisioning_attempt(
             storage,
             &durable.replaced_organization_id,
@@ -335,6 +339,7 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] if the stored attempt conflicts with `(user_id, organization_id)`.
+#[cfg(feature = "billing")]
 pub fn remove_native_restore_provisioning_attempt<S: StoragePort + ?Sized>(
     storage: &mut S,
     user_id: &str,
@@ -357,19 +362,15 @@ pub fn remove_native_restore_provisioning_attempt<S: StoragePort + ?Sized>(
     )?)
 }
 
-fn provisioning_attempt_key(
-    replaces_organization_id: Option<&str>,
-    native_subscription_restore: bool,
-    user_id: &str,
-    organization_id: &str,
-) -> String {
-    if let Some(replaced) = replaces_organization_id {
-        replaced.to_owned()
-    } else if native_subscription_restore {
-        format!("native-subscription-restore:{user_id}")
-    } else {
-        organization_id.to_owned()
+fn provisioning_attempt_key(req: &CreateOrganizationSubmitRequest) -> String {
+    if let Some(replaced) = req.replaces_organization_id.as_deref() {
+        return replaced.to_owned();
     }
+    #[cfg(feature = "billing")]
+    if req.native_subscription_restore {
+        return format!("native-subscription-restore:{}", req.user_id);
+    }
+    req.organization_id.clone()
 }
 
 fn validate_attempt_body(

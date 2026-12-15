@@ -51,6 +51,7 @@ pub enum SyncRefusalCode {
     /// Parent container is not synced yet.
     ParentNotSynced,
     /// Organization billing is paused (HTTP 402).
+    #[cfg(feature = "billing")]
     BillingPaused,
     /// Organization requires two-factor authentication (HTTP 403).
     TwoFactorRequired,
@@ -102,6 +103,7 @@ impl SyncRefusalCode {
             "awaiting_parent_listing" => Some(Self::AwaitingParentListing),
             "slot_taken" => Some(Self::SlotTaken),
             "parent_not_synced" => Some(Self::ParentNotSynced),
+            #[cfg(feature = "billing")]
             "billing_paused" => Some(Self::BillingPaused),
             "two_factor_required" => Some(Self::TwoFactorRequired),
             "write_access_denied" => Some(Self::WriteAccessDenied),
@@ -134,6 +136,7 @@ impl SyncRefusalCode {
             Self::AwaitingParentListing => "awaiting_parent_listing",
             Self::SlotTaken => "slot_taken",
             Self::ParentNotSynced => "parent_not_synced",
+            #[cfg(feature = "billing")]
             Self::BillingPaused => "billing_paused",
             Self::TwoFactorRequired => "two_factor_required",
             Self::WriteAccessDenied => "write_access_denied",
@@ -162,10 +165,11 @@ impl SyncRefusalCode {
     #[must_use]
     pub const fn category(self) -> SyncAttentionCategory {
         match self {
+            #[cfg(feature = "billing")]
+            Self::BillingPaused => SyncAttentionCategory::Waiting,
             Self::AwaitingParentListing
             | Self::SlotTaken
             | Self::ParentNotSynced
-            | Self::BillingPaused
             | Self::TwoFactorRequired => SyncAttentionCategory::Waiting,
             Self::WriteAccessDenied
             | Self::MoveAccessDenied
@@ -219,6 +223,7 @@ pub fn classify_sync_submit_refusal(
     code: Option<&str>,
     message: &str,
 ) -> SyncRefusalCode {
+    #[cfg(feature = "billing")]
     if status == Some(402) {
         return SyncRefusalCode::BillingPaused;
     }
@@ -269,18 +274,37 @@ mod tests {
 
     #[test]
     fn picks_highest_precedence_refusal_and_classifies_http_failures() {
-        assert_eq!(
-            pick_primary_sync_refusal_code([
-                "billing_paused",
-                "write_access_denied",
-                "rekey_attempts_exhausted",
-            ]),
-            Some(SyncRefusalCode::RekeyAttemptsExhausted)
-        );
-        assert_eq!(
-            classify_sync_submit_refusal(Some(402), None, "payment required"),
-            SyncRefusalCode::BillingPaused
-        );
+        #[cfg(feature = "billing")]
+        {
+            assert_eq!(
+                pick_primary_sync_refusal_code([
+                    "billing_paused",
+                    "write_access_denied",
+                    "rekey_attempts_exhausted",
+                ]),
+                Some(SyncRefusalCode::RekeyAttemptsExhausted)
+            );
+            assert_eq!(
+                classify_sync_submit_refusal(Some(402), None, "payment required"),
+                SyncRefusalCode::BillingPaused
+            );
+        }
+        #[cfg(not(feature = "billing"))]
+        {
+            assert_eq!(SyncRefusalCode::parse("billing_paused"), None);
+            assert_eq!(
+                pick_primary_sync_refusal_code([
+                    "billing_paused",
+                    "write_access_denied",
+                    "rekey_attempts_exhausted",
+                ]),
+                Some(SyncRefusalCode::RekeyAttemptsExhausted)
+            );
+            assert_eq!(
+                classify_sync_submit_refusal(Some(402), None, "payment required"),
+                SyncRefusalCode::ServerRejected
+            );
+        }
         assert_eq!(
             classify_sync_submit_refusal(
                 Some(403),

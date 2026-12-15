@@ -190,6 +190,13 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
             signer_public_key: replacement_signer_public_key,
         });
     }
+    #[cfg(not(feature = "billing"))]
+    if opt_bool(params, "nativeSubscriptionRestore", false)? {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
     Ok(OrgWorkflowSpec::CreateOrganization {
         user_id: req_str(params, "userId")?.to_owned(),
         organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -197,6 +204,7 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
         request_body: req_obj_field(params, "requestBody")?.clone(),
         creation_intent: opt_str(params, "creationIntent")?.map(str::to_owned),
         replaces_organization_id,
+        #[cfg(feature = "billing")]
         native_subscription_restore: opt_bool(params, "nativeSubscriptionRestore", false)?,
         replacement_signer_public_key,
     })

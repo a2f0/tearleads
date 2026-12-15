@@ -11,14 +11,23 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["billing"]
+billing = [
+    "tearleads-client/billing",
+    "tearleads-engine/billing",
+    "tearleads-engine-wasm/billing",
+    "tearleads-ffi/billing",
+]
+
 [dependencies]
 getrandom.workspace = true
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-engine = { path = "../tearleads-engine" }
-tearleads-engine-wasm = { path = "../tearleads-engine-wasm" }
-tearleads-ffi = { path = "../tearleads-ffi" }
+tearleads-engine = { path = "../tearleads-engine", default-features = false }
+tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false }
+tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true
 
@@ -38,7 +47,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 serde_json.workspace = true
 
 [dev-dependencies]
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
 # `"forbid"`) so C ABI exports stay isolated to documented `#[allow(unsafe_code)]`

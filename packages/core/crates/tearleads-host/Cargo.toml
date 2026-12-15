@@ -11,12 +11,16 @@ description = "Reusable native Rust host runtime (OS Keychain, encrypted disk st
 [lints]
 workspace = true
 
+[features]
+default = ["billing"]
+billing = ["tearleads-client/billing", "tearleads-engine/billing"]
+
 [dependencies]
 getrandom.workspace = true
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-engine = { path = "../tearleads-engine" }
+tearleads-engine = { path = "../tearleads-engine", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 thiserror.workspace = true
 tungstenite.workspace = true

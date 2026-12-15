@@ -340,6 +340,7 @@ pub struct SaveFileRequest {
 }
 
 /// Outcome of requesting subscription management on the host platform.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionManagementOutcome {
     /// Opened an external billing portal URL.
@@ -363,6 +364,7 @@ pub trait HostCapabilityPort {
     ///
     /// # Errors
     /// Returns [`PortError::Unavailable`] when billing management is unsupported.
+    #[cfg(feature = "billing")]
     fn open_subscription_management(
         &mut self,
         management_url: &str,

@@ -68,14 +68,29 @@ const ROW_OPT_STR_COLS: &[(&str, &str)] = &[
     ("updatedAt", "updated_at"),
 ];
 
-fn opt_text(row: &SqlRow, col: &str) -> Option<String> {
+/// Typed query inputs shared between JSON and Protobuf `listBlobInfo` handlers.
+pub(crate) struct BlobInfoQueryInput<'a> {
+    pub(crate) query: &'a str,
+    pub(crate) limit: i64,
+    pub(crate) offset: i64,
+    pub(crate) sort_key: Option<&'a str>,
+    pub(crate) sort_asc: bool,
+}
+
+/// Typed grouped blob-info page returned by [`query_blob_info_rows`].
+pub(crate) struct BlobInfoPage {
+    pub(crate) total_count: i64,
+    pub(crate) rows: Vec<(SqlRow, Vec<SqlRow>)>,
+}
+
+pub(crate) fn opt_text(row: &SqlRow, col: &str) -> Option<String> {
     match row.columns.get(col) {
         Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
     }
 }
 
-fn col_i64(row: &SqlRow, col: &str) -> i64 {
+pub(crate) fn col_i64(row: &SqlRow, col: &str) -> i64 {
     match row.columns.get(col) {
         Some(SqlValue::Integer(n)) => *n,
         _ => 0,
@@ -112,13 +127,7 @@ fn encode_reference(row: &SqlRow) -> Value {
     Value::Object(obj)
 }
 
-fn order_by_clause(params: &Value) -> &'static str {
-    let sort = params.get("sort");
-    let key = sort.and_then(|s| s.get("key")).and_then(Value::as_str);
-    let asc = sort
-        .and_then(|s| s.get("direction"))
-        .and_then(Value::as_str)
-        == Some("asc");
+fn order_by_clause_for(key: Option<&str>, asc: bool) -> &'static str {
     match (key, asc) {
         (Some("mimeType"), true) => {
             "ORDER BY (mime_type IS NULL) ASC,mime_type COLLATE NOCASE ASC,changed_at_sort DESC,blob_key ASC"
@@ -155,96 +164,17 @@ fn build_grouped_cte(query: &str) -> (String, Vec<SqlValue>) {
     }
 }
 
-fn attach_blob_references<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    page_rows: &[SqlRow],
-) -> Result<Vec<Value>, (&'static str, String)> {
-    let mut keyed_rows: Vec<(String, Map<String, Value>, Vec<Value>)> =
-        Vec::with_capacity(page_rows.len());
-    let mut ref_bindings: Vec<SqlValue> = Vec::with_capacity(page_rows.len());
-    let mut placeholders = String::new();
-    for (idx, row) in page_rows.iter().enumerate() {
-        let key = opt_text(row, "blob_key").unwrap_or_default();
-        if idx > 0 {
-            placeholders.push(',');
-        }
-        placeholders.push('?');
-        placeholders.push_str(&(idx + 1).to_string());
-        ref_bindings.push(SqlValue::Text(key.clone()));
-        let mut obj = Map::new();
-        fill_opt_strs(&mut obj, row, ROW_OPT_STR_COLS);
-        let _ = obj.insert("byteLength".to_owned(), json!(col_i64(row, "byte_length")));
-        let _ = obj.insert(
-            "documentCount".to_owned(),
-            json!(col_i64(row, "document_count")),
-        );
-        let _ = obj.insert("key".to_owned(), Value::String(key.clone()));
-        let _ = obj.insert(
-            "referenceCount".to_owned(),
-            json!(col_i64(row, "reference_count")),
-        );
-        let _ = obj.insert(
-            "storageKey".to_owned(),
-            Value::String(opt_text(row, "storage_key").unwrap_or_default()),
-        );
-        keyed_rows.push((key, obj, Vec::new()));
-    }
-
-    if !ref_bindings.is_empty() {
-        let refs_res = storage
-            .exec(&SqlQuery {
-                sql: format!(
-                    "{BLOB_INFO_REFS_CTE} SELECT * FROM blob_info_references WHERE blob_key IN ({placeholders}) ORDER BY blob_key ASC,changed_at_sort DESC,local_id ASC,slot_id ASC"
-                ),
-                bindings: ref_bindings,
-            })
-            .map_err(crate::cmd_errors::repo_err)?;
-        for row in &refs_res.rows {
-            if let Some(blob_key) = opt_text(row, "blob_key")
-                && let Some((_, _, refs)) = keyed_rows.iter_mut().find(|(k, _, _)| *k == blob_key)
-            {
-                refs.push(encode_reference(row));
-            }
-        }
-    }
-
-    Ok(keyed_rows
-        .into_iter()
-        .map(|(_, mut obj, refs)| {
-            let _ = obj.insert("references".to_owned(), Value::Array(refs));
-            Value::Object(obj)
-        })
-        .collect())
-}
-
-pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
+/// Executes the grouped blob-info query and attaches per-blob reference rows.
+pub(crate) fn query_blob_info_rows<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = match params.get("query") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.trim().to_owned(),
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "optional field 'query' must be a string",
-            ));
-        }
-    };
-    let limit = params
-        .get("limit")
-        .and_then(Value::as_i64)
-        .unwrap_or(200)
-        .clamp(0, 999);
-    let offset = params
-        .get("offset")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    let order_by = order_by_clause(params);
+    input: &BlobInfoQueryInput<'_>,
+) -> Result<BlobInfoPage, (&'static str, String)> {
+    let limit = input.limit.clamp(0, 999);
+    let offset = input.offset.max(0);
+    let order_by = order_by_clause_for(input.sort_key, input.sort_asc);
     let mut storage = HostStoragePort::new(host);
 
-    let (grouped_cte, mut bindings) = build_grouped_cte(&query);
+    let (grouped_cte, mut bindings) = build_grouped_cte(input.query.trim());
 
     let count_res = storage
         .exec(&SqlQuery {
@@ -257,7 +187,10 @@ pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
         .first()
         .map_or(0, |r| col_i64(r, "total_count"));
     if limit == 0 || offset >= total_count {
-        return Ok(json!({ "rows": [], "totalCount": total_count }));
+        return Ok(BlobInfoPage {
+            total_count,
+            rows: Vec::new(),
+        });
     }
 
     let li = bindings.len() + 1;
@@ -273,6 +206,109 @@ pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
         })
         .map_err(crate::cmd_errors::repo_err)?;
 
-    let rows = attach_blob_references(&mut storage, &page_res.rows)?;
-    Ok(json!({ "rows": rows, "totalCount": total_count }))
+    let mut keyed_rows: Vec<(String, SqlRow, Vec<SqlRow>)> =
+        Vec::with_capacity(page_res.rows.len());
+    let mut ref_bindings: Vec<SqlValue> = Vec::with_capacity(page_res.rows.len());
+    let mut placeholders = String::new();
+    for (idx, row) in page_res.rows.into_iter().enumerate() {
+        let key = opt_text(&row, "blob_key").unwrap_or_default();
+        if idx > 0 {
+            placeholders.push(',');
+        }
+        placeholders.push('?');
+        placeholders.push_str(&(idx + 1).to_string());
+        ref_bindings.push(SqlValue::Text(key.clone()));
+        keyed_rows.push((key, row, Vec::new()));
+    }
+
+    if !ref_bindings.is_empty() {
+        let refs_res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    "{BLOB_INFO_REFS_CTE} SELECT * FROM blob_info_references WHERE blob_key IN ({placeholders}) ORDER BY blob_key ASC,changed_at_sort DESC,local_id ASC,slot_id ASC"
+                ),
+                bindings: ref_bindings,
+            })
+            .map_err(crate::cmd_errors::repo_err)?;
+        for row in refs_res.rows {
+            if let Some(blob_key) = opt_text(&row, "blob_key")
+                && let Some((_, _, refs)) = keyed_rows.iter_mut().find(|(k, _, _)| *k == blob_key)
+            {
+                refs.push(row);
+            }
+        }
+    }
+
+    Ok(BlobInfoPage {
+        total_count,
+        rows: keyed_rows
+            .into_iter()
+            .map(|(_, row, refs)| (row, refs))
+            .collect(),
+    })
+}
+
+pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let query = match params.get("query") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "optional field 'query' must be a string",
+            ));
+        }
+    };
+    let limit = params.get("limit").and_then(Value::as_i64).unwrap_or(200);
+    let offset = params.get("offset").and_then(Value::as_i64).unwrap_or(0);
+    let sort = params.get("sort");
+    let sort_key = sort.and_then(|s| s.get("key")).and_then(Value::as_str);
+    let sort_asc = sort
+        .and_then(|s| s.get("direction"))
+        .and_then(Value::as_str)
+        == Some("asc");
+
+    let page = query_blob_info_rows(
+        host,
+        &BlobInfoQueryInput {
+            query,
+            limit,
+            offset,
+            sort_key,
+            sort_asc,
+        },
+    )?;
+
+    let rows: Vec<Value> = page
+        .rows
+        .into_iter()
+        .map(|(row, refs)| {
+            let mut obj = Map::new();
+            fill_opt_strs(&mut obj, &row, ROW_OPT_STR_COLS);
+            let _ = obj.insert("byteLength".to_owned(), json!(col_i64(&row, "byte_length")));
+            let _ = obj.insert(
+                "documentCount".to_owned(),
+                json!(col_i64(&row, "document_count")),
+            );
+            let _ = obj.insert(
+                "key".to_owned(),
+                Value::String(opt_text(&row, "blob_key").unwrap_or_default()),
+            );
+            let _ = obj.insert(
+                "referenceCount".to_owned(),
+                json!(col_i64(&row, "reference_count")),
+            );
+            let _ = obj.insert(
+                "storageKey".to_owned(),
+                Value::String(opt_text(&row, "storage_key").unwrap_or_default()),
+            );
+            let encoded_refs: Vec<Value> = refs.iter().map(encode_reference).collect();
+            let _ = obj.insert("references".to_owned(), Value::Array(encoded_refs));
+            Value::Object(obj)
+        })
+        .collect();
+    Ok(json!({ "rows": rows, "totalCount": page.total_count }))
 }

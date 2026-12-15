@@ -1,6 +1,7 @@
 //! Typed models for root admin identities, organizations, data-usage reports,
 //! pending blob deletions, RevenueCat webhook events, and root audit trail.
 
+#[cfg(feature = "billing")]
 use super::org_billing_types::{OrganizationBillingHistoryEntry, OrganizationBillingStatus};
 use super::org_usage::OrganizationDataUsage;
 
@@ -76,6 +77,7 @@ pub struct RootIdentityDetail {
 }
 
 /// Billing summary shared by root identity-organization and org detail views.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOrganizationBillingSummary {
     /// Billing status.
@@ -108,6 +110,7 @@ pub struct RootIdentityOrganization {
     /// Roster entry for this identity in this organization.
     pub roster: RootRosterEntry,
     /// Optional billing summary.
+    #[cfg(feature = "billing")]
     pub billing: Option<RootOrganizationBillingSummary>,
 }
 
@@ -119,6 +122,7 @@ pub struct RootOrganizationSummary {
     /// Creation timestamp.
     pub created_at: String,
     /// Current billing status, if a billing row exists.
+    #[cfg(feature = "billing")]
     pub billing_status: Option<OrganizationBillingStatus>,
 }
 
@@ -149,6 +153,7 @@ pub struct RootOrganizationOverview {
 }
 
 /// Extended billing record in `GET /root/organizations/{id}`.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOrganizationBillingDetail {
     /// Common summary fields.
@@ -174,6 +179,7 @@ pub struct RootOrganizationBillingDetail {
 }
 
 /// Stripe synchronization state in `GET /root/organizations/{id}`.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOrganizationStripeState {
     /// Stripe customer ID.
@@ -212,10 +218,13 @@ pub struct RootOrganizationDetail {
     /// Group bindings and roster counts.
     pub overview: RootOrganizationOverview,
     /// Extended billing record, if present.
+    #[cfg(feature = "billing")]
     pub billing: Option<RootOrganizationBillingDetail>,
     /// Stripe sync state, if present.
+    #[cfg(feature = "billing")]
     pub stripe: Option<RootOrganizationStripeState>,
     /// Up to 50 recent merged billing events.
+    #[cfg(feature = "billing")]
     pub history: Vec<OrganizationBillingHistoryEntry>,
 }
 
@@ -256,6 +265,7 @@ pub struct RootDataUsageReportPage {
 }
 
 /// Disposition filter for `GET /root/reports/revenuecat-events`.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RootRevenuecatDisposition {
     /// Deliveries matching no organization (`"unmatched"`).
@@ -266,6 +276,7 @@ pub enum RootRevenuecatDisposition {
     Both,
 }
 
+#[cfg(feature = "billing")]
 impl RootRevenuecatDisposition {
     /// Wire query string value.
     #[must_use]
@@ -279,6 +290,7 @@ impl RootRevenuecatDisposition {
 }
 
 /// One stored `RevenueCat` webhook delivery.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootRevenuecatEvent {
     /// Server row ID.
@@ -322,6 +334,7 @@ pub struct RootRevenuecatEvent {
 }
 
 /// Organization-scoped `RevenueCat` event carrying `role` (`"target"` | `"source"`).
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOrganizationRevenuecatEvent {
     /// Common event fields.
@@ -331,6 +344,7 @@ pub struct RootOrganizationRevenuecatEvent {
 }
 
 /// Paged response from `GET /root/organizations/{id}/revenuecat-events`.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootOrganizationRevenuecatEventsPage {
     /// Events newest first.
@@ -340,6 +354,7 @@ pub struct RootOrganizationRevenuecatEventsPage {
 }
 
 /// Paged response from `GET /root/reports/revenuecat-events`.
+#[cfg(feature = "billing")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootRevenuecatEventsReportPage {
     /// Events newest first.

@@ -250,6 +250,7 @@ where
             request_body,
             creation_intent,
             replaces_organization_id: input.replaces_organization_id.map(str::to_owned),
+            #[cfg(feature = "billing")]
             native_subscription_restore: false,
             replacement_signer_public_key: input
                 .replaces_organization_id

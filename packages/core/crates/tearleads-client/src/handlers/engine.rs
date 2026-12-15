@@ -106,7 +106,9 @@ impl ClientEngineServiceHandler for ClientEngineHandler {
             file_viewer: matrix.file_viewer,
             password_keychain: matrix.password_keychain,
             scanner: matrix.scanner,
+            #[cfg(feature = "billing")]
             purchases: matrix.purchases,
+            #[cfg(feature = "billing")]
             direct_checkout: matrix.direct_checkout,
             printing_enabled: matrix.printing_enabled,
             native_cache_clear: matrix.native_cache_clear,

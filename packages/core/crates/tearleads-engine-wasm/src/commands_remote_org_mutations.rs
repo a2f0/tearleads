@@ -354,6 +354,7 @@ fn exec_org_creation<H: EngineHostCallbacks>(
             request_body,
             creation_intent,
             replaces_organization_id,
+            #[cfg(feature = "billing")]
             native_subscription_restore,
             replacement_signer_public_key,
         } => {
@@ -367,6 +368,7 @@ fn exec_org_creation<H: EngineHostCallbacks>(
                     request_body: request_body.clone(),
                     creation_intent: creation_intent.clone(),
                     replaces_organization_id: replaces_organization_id.clone(),
+                    #[cfg(feature = "billing")]
                     native_subscription_restore: *native_subscription_restore,
                     replacement_signer_public_key: replacement_signer_public_key.clone(),
                     now_iso: now_iso.to_owned(),

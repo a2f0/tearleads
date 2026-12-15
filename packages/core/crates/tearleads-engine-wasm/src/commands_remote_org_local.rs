@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+#[cfg(feature = "billing")]
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::org_usage::{
     PendingBlobDeletionsQuery, measure_organization_device_data_usage,
@@ -37,6 +38,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
 /// Parsed billing action for `remoteOrgWorkflow` (`operation == "billing"`).
+#[cfg(feature = "billing")]
 #[derive(Debug)]
 pub(crate) enum OrgBillingOp {
     GetStatus,
@@ -74,6 +76,7 @@ pub(crate) enum OrgWorkflowSpec {
         organization_id: String,
         query: PendingBlobDeletionsQuery,
     },
+    #[cfg(feature = "billing")]
     Billing {
         organization_id: String,
         action: OrgBillingOp,
@@ -90,6 +93,7 @@ pub(crate) enum OrgWorkflowSpec {
         request_body: Value,
         creation_intent: Option<String>,
         replaces_organization_id: Option<String>,
+        #[cfg(feature = "billing")]
         native_subscription_restore: bool,
         replacement_signer_public_key: Option<Vec<u8>>,
     },
@@ -191,6 +195,7 @@ impl OrgWorkflowSpec {
         match self {
             Self::SyncDataUsage { .. } => "syncDataUsage",
             Self::ListPendingBlobDeletions { .. } => "listPendingBlobDeletions",
+            #[cfg(feature = "billing")]
             Self::Billing { .. } => "billing",
             Self::PolicyJournalRecover { .. } => "policyJournalRecover",
             Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
@@ -217,6 +222,7 @@ impl OrgWorkflowSpec {
     }
 }
 
+#[cfg(feature = "billing")]
 fn parse_native_store(params: &Value) -> Result<NativeSubscriptionStore, (&'static str, String)> {
     match req_str(params, "store")? {
         "app_store" => Ok(NativeSubscriptionStore::AppStore),
@@ -292,6 +298,7 @@ pub(crate) fn parse_org_workflow_spec(
                 limit: opt_u32(params, "limit")?,
             },
         }),
+        #[cfg(feature = "billing")]
         "billing" => {
             let organization_id = req_str(params, "organizationId")?.to_owned();
             let action = match req_str(params, "action")? {

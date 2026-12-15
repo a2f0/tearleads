@@ -307,9 +307,49 @@ impl WasmEngineState {
     ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
         self.resolve_blob_encryption(params)?.open_store(host)
     }
+
+    /// Opens an [`EncryptedBlobStore`] using the installed session key when
+    /// present, or a raw-byte Protobuf `(blob_key, blob_namespace)` override.
+    pub(crate) fn open_encrypted_blob_store_raw<'a, H: EngineHostCallbacks>(
+        &self,
+        host: &'a H,
+        override_key: Option<(&[u8], &str)>,
+    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
+        if let Some(ref installed) = self.blob_encryption {
+            return installed.open_store(host);
+        }
+        let (raw_key, namespace) = override_key.ok_or_else(|| {
+            (
+                "invalid_params",
+                "blob encryption key is not installed and no encryption override was provided"
+                    .to_owned(),
+            )
+        })?;
+        let (key, ns) = decode_raw_blob_key(raw_key, namespace)?;
+        InstalledBlobEncryption::new(key, ns).open_store(host)
+    }
 }
 
 pub(crate) type DecodedBlobKey = (Zeroizing<[u8; 32]>, String);
+
+pub(crate) fn decode_raw_blob_key(
+    raw_key: &[u8],
+    namespace: &str,
+) -> Result<DecodedBlobKey, (&'static str, String)> {
+    if namespace.is_empty() {
+        return Err((
+            "invalid_params",
+            "missing required non-empty string field 'blobNamespace'".to_owned(),
+        ));
+    }
+    let key_arr: [u8; 32] = raw_key.try_into().map_err(|_| {
+        (
+            "invalid_params",
+            format!("blobKey must be exactly 32 bytes (got {})", raw_key.len()),
+        )
+    })?;
+    Ok((Zeroizing::new(key_arr), namespace.to_owned()))
+}
 
 pub(crate) fn decode_blob_key_params(
     params: &Value,

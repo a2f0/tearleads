@@ -3,10 +3,13 @@
 use serde_json::{Value, json};
 
 use crate::admin::root::{
-    RootAdminContext, RootAuditEventsQuery, RootJobRunFilter, RootJobRunsQuery,
-    RootRevenuecatDisposition, root_get_job_run, root_get_ops_health_report,
-    root_list_audit_events, root_list_job_runs, root_list_jobs,
-    root_list_organization_revenuecat_events, root_list_revenuecat_events_report,
+    RootAdminContext, RootAuditEventsQuery, RootJobRunFilter, RootJobRunsQuery, root_get_job_run,
+    root_get_ops_health_report, root_list_audit_events, root_list_job_runs, root_list_jobs,
+};
+#[cfg(feature = "billing")]
+use crate::admin::root::{
+    RootRevenuecatDisposition, root_list_organization_revenuecat_events,
+    root_list_revenuecat_events_report,
 };
 use crate::admin_root_tests::{
     ROOT_TEST_NOW_ISO, ROOT_TEST_ORG_ID, ROOT_TEST_USER_ID, root_admin_client, root_test_fp,
@@ -14,6 +17,7 @@ use crate::admin_root_tests::{
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::FixedClock;
 
+#[cfg(feature = "billing")]
 fn rc_event_json() -> Value {
     json!({
         "id": "rc-row-1",
@@ -39,8 +43,6 @@ fn rc_event_json() -> Value {
 }
 
 fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
-    let mut rc_org_ev = rc_event_json();
-    rc_org_ev["role"] = json!("target");
     let run_summary = json!({
         "id": "run-1",
         "jobId": "billing-sweep",
@@ -67,7 +69,7 @@ fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
         "lines": [{ "at": ROOT_TEST_NOW_ISO, "level": "info", "step": "expire-trials", "text": "done" }],
         "omittedLines": 0,
     });
-    vec![
+    let mut responses = vec![
         json_resp(
             200,
             &json!({
@@ -108,33 +110,39 @@ fn scripted_root_ops_responses() -> Vec<tearleads_client::ports::HttpResponse> {
             &json!({ "runs": [run_summary], "nextCursor": Value::Null }),
         ),
         json_resp(200, &run_detail),
-        json_resp(
+    ];
+    #[cfg(feature = "billing")]
+    {
+        let mut rc_org_ev = rc_event_json();
+        rc_org_ev["role"] = json!("target");
+        responses.push(json_resp(
             200,
             &json!({ "events": [rc_org_ev], "nextCursor": Value::Null }),
-        ),
-        json_resp(
+        ));
+        responses.push(json_resp(
             200,
             &json!({ "events": [rc_event_json()], "nextCursor": Value::Null }),
-        ),
-        json_resp(
-            200,
-            &json!({
-                "events": [{
-                    "id": "aud-1",
-                    "action": "root.identities.list",
-                    "actorUserId": ROOT_TEST_USER_ID,
-                    "actorSigningKeyFingerprint": root_test_fp(),
-                    "filter": "limit=10",
-                    "occurredAt": ROOT_TEST_NOW_ISO,
-                    "sourceIpAddress": "198.51.100.1",
-                    "targetOrganizationId": Value::Null,
-                    "targetUserId": Value::Null,
-                }],
-                "nextCursor": Value::Null,
-                "operatorOrganizationId": ROOT_TEST_ORG_ID,
-            }),
-        ),
-    ]
+        ));
+    }
+    responses.push(json_resp(
+        200,
+        &json!({
+            "events": [{
+                "id": "aud-1",
+                "action": "root.identities.list",
+                "actorUserId": ROOT_TEST_USER_ID,
+                "actorSigningKeyFingerprint": root_test_fp(),
+                "filter": "limit=10",
+                "occurredAt": ROOT_TEST_NOW_ISO,
+                "sourceIpAddress": "198.51.100.1",
+                "targetOrganizationId": Value::Null,
+                "targetUserId": Value::Null,
+            }],
+            "nextCursor": Value::Null,
+            "operatorOrganizationId": ROOT_TEST_ORG_ID,
+        }),
+    ));
+    responses
 }
 
 #[test]
@@ -174,32 +182,35 @@ fn root_ops_health_jobs_revenuecat_and_audit_endpoints() {
             .len(),
         1
     );
-    assert_eq!(
-        root_list_organization_revenuecat_events(
-            root,
-            &mut client,
-            ROOT_TEST_ORG_ID,
-            None,
-            Some(25)
-        )
-        .unwrap()
-        .events[0]
-            .role,
-        "target"
-    );
-    assert_eq!(
-        root_list_revenuecat_events_report(
-            root,
-            &mut client,
-            None,
-            Some(25),
-            Some(RootRevenuecatDisposition::Both),
-        )
-        .unwrap()
-        .events
-        .len(),
-        1
-    );
+    #[cfg(feature = "billing")]
+    {
+        assert_eq!(
+            root_list_organization_revenuecat_events(
+                root,
+                &mut client,
+                ROOT_TEST_ORG_ID,
+                None,
+                Some(25)
+            )
+            .unwrap()
+            .events[0]
+                .role,
+            "target"
+        );
+        assert_eq!(
+            root_list_revenuecat_events_report(
+                root,
+                &mut client,
+                None,
+                Some(25),
+                Some(RootRevenuecatDisposition::Both),
+            )
+            .unwrap()
+            .events
+            .len(),
+            1
+        );
+    }
     assert_eq!(
         root_list_audit_events(
             root,
@@ -216,7 +227,15 @@ fn root_ops_health_jobs_revenuecat_and_audit_endpoints() {
         1
     );
     drop(client);
-    assert_eq!(http.seen.len(), 7);
-    assert!(http.seen[5].url.contains("disposition=both"));
-    assert!(http.seen[6].url.contains("subjectId="));
+    #[cfg(feature = "billing")]
+    {
+        assert_eq!(http.seen.len(), 7);
+        assert!(http.seen[5].url.contains("disposition=both"));
+        assert!(http.seen[6].url.contains("subjectId="));
+    }
+    #[cfg(not(feature = "billing"))]
+    {
+        assert_eq!(http.seen.len(), 5);
+        assert!(http.seen[4].url.contains("subjectId="));
+    }
 }

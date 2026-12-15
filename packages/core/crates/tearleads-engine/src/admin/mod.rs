@@ -7,9 +7,12 @@
 pub mod http;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
+#[cfg(feature = "billing")]
 pub mod org_billing;
+#[cfg(feature = "billing")]
 mod org_billing_parse;
 /// Typed models for organization billing snapshots, history, eligibility, and Stripe plans.
+#[cfg(feature = "billing")]
 pub mod org_billing_types;
 /// Organization creation (`POST /organizations`), durable provisioning attempts,
 /// and purged-organization replacement recovery.

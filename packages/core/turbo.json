@@ -9,6 +9,7 @@
         "$TURBO_ROOT$/mise.lock"
       ],
       "env": [
+        "TEARLEADS_CORE_OSS",
         "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
         "TEARLEADS_WASM_MAX_GZIP_BYTES"
       ],

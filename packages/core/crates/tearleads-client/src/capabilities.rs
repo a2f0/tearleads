@@ -72,8 +72,10 @@ pub struct HostCapabilities {
     /// Host exposes a camera/document scanner.
     pub scanner: bool,
     /// Host supports store-hosted purchases.
+    #[cfg(feature = "billing")]
     pub purchases: bool,
     /// Host supports direct in-app checkout.
+    #[cfg(feature = "billing")]
     pub direct_checkout: bool,
     /// Host permits printing workflows.
     pub printing_enabled: bool,

@@ -12,12 +12,13 @@ use super::root_ops_parse::{
 use super::root_ops_types::{
     RootJobRunDetail, RootJobRunsPage, RootJobRunsQuery, RootJobsList, RootOpsHealthReport,
 };
-use super::root_parse::{
-    parse_root_audit_events, parse_root_org_revenuecat_events, parse_root_revenuecat_report,
-};
+use super::root_parse::parse_root_audit_events;
+#[cfg(feature = "billing")]
+use super::root_parse::{parse_root_org_revenuecat_events, parse_root_revenuecat_report};
+use super::root_types::{RootAuditEventsPage, RootAuditEventsQuery};
+#[cfg(feature = "billing")]
 use super::root_types::{
-    RootAuditEventsPage, RootAuditEventsQuery, RootOrganizationRevenuecatEventsPage,
-    RootRevenuecatDisposition, RootRevenuecatEventsReportPage,
+    RootOrganizationRevenuecatEventsPage, RootRevenuecatDisposition, RootRevenuecatEventsReportPage,
 };
 use super::wire::{push_query_param, validate_root_job_id};
 use crate::sync::{SyncError, validate_path_segment};
@@ -93,6 +94,7 @@ pub fn root_get_job_run<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ///
 /// # Errors
 /// Returns `403 root_access_required` if `!ctx.is_root`, or [`SyncError`] on failure.
+#[cfg(feature = "billing")]
 pub fn root_list_organization_revenuecat_events<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     ctx: RootAdminContext,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -115,6 +117,7 @@ pub fn root_list_organization_revenuecat_events<H: HttpPort + ?Sized, K: ClockPo
 ///
 /// # Errors
 /// Returns `403 root_access_required` if `!ctx.is_root`, or [`SyncError`] on failure.
+#[cfg(feature = "billing")]
 pub fn root_list_revenuecat_events_report<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     ctx: RootAdminContext,
     client: &mut AdminHttpClient<'_, H, K>,

@@ -11,12 +11,19 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["billing"]
+# Commercial hosted billing commands, root RevenueCat operations, and
+# `tearleads.engine.billing.v1` Protobuf RPCs. Disabled in open-source builds.
+billing = ["tearleads-client/billing", "tearleads-engine/billing", "tearleads-proto/billing"]
+
 [dependencies]
 loro.workspace = true
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
+tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-engine = { path = "../tearleads-engine" }
+tearleads-engine = { path = "../tearleads-engine", default-features = false }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 zeroize.workspace = true
 

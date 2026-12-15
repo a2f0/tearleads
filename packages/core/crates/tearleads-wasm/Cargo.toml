@@ -11,15 +11,19 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["billing"]
+billing = ["tearleads-ffi/billing"]
+
 [dependencies]
 tearleads-core = { path = "../tearleads-core" }
-tearleads-ffi = { path = "../tearleads-ffi" }
+tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zeroize.workspace = true
 
 [dev-dependencies]
-tearleads-proto = { path = "../tearleads-proto" }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 zeroize.workspace = true
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of

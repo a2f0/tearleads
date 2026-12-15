@@ -4,10 +4,12 @@
 use std::collections::VecDeque;
 
 use tearleads_client::capabilities::HostCapabilities;
+#[cfg(feature = "billing")]
+use tearleads_client::ports::SubscriptionManagementOutcome;
 use tearleads_client::ports::{
     ClockPort, HostCapabilityPort, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
-    SaveFileRequest, SqlQuery, SqlQueryResult, StoragePort, SubscriptionManagementOutcome,
-    WebSocketFrame, WebSocketPort, WebSocketState,
+    SaveFileRequest, SqlQuery, SqlQueryResult, StoragePort, WebSocketFrame, WebSocketPort,
+    WebSocketState,
 };
 use tearleads_core::hash::sha256_bytes;
 
@@ -226,6 +228,7 @@ impl WebSocketPort for RecordingWebSocketPort {
 pub(crate) struct RecordingHostCapabilityPort {
     capabilities: HostCapabilities,
     saved_files: Vec<SaveFileRequest>,
+    #[cfg(feature = "billing")]
     opened_management_urls: Vec<String>,
     cache_clears: usize,
 }
@@ -243,6 +246,7 @@ impl RecordingHostCapabilityPort {
         Self {
             capabilities,
             saved_files: Vec::new(),
+            #[cfg(feature = "billing")]
             opened_management_urls: Vec::new(),
             cache_clears: 0,
         }
@@ -276,6 +280,7 @@ impl HostCapabilityPort for RecordingHostCapabilityPort {
         Ok(())
     }
 
+    #[cfg(feature = "billing")]
     fn open_subscription_management(
         &mut self,
         management_url: &str,

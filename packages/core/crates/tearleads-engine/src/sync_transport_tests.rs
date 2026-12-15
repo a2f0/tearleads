@@ -119,6 +119,18 @@ fn canonical_auth_origin_normalizes_and_rejects_invalid_inputs() {
     assert!(canonical_auth_origin("https://[not-ipv6]").is_err());
 }
 
+fn assert_402_error(result: &Result<Value, SyncError>) {
+    #[cfg(feature = "billing")]
+    assert!(
+        matches!(result, Err(SyncError::PaymentRequired { organization_id: Some(id), .. }) if id == "org-1")
+    );
+    #[cfg(not(feature = "billing"))]
+    assert!(matches!(
+        result,
+        Err(SyncError::HttpStatus { status: 402, .. })
+    ));
+}
+
 #[test]
 fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
     let clock = FixedClock(1_000);
@@ -204,10 +216,7 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
     let rollback_err = client.get_json("/test/rollback", false).unwrap_err();
     assert!(rollback_err.proves_preparation_rollback());
 
-    assert!(matches!(
-        client.get_json("/test/402", false),
-        Err(SyncError::PaymentRequired { organization_id: Some(ref id), .. }) if id == "org-1"
-    ));
+    assert_402_error(&client.get_json("/test/402", false));
     assert!(matches!(
         client.get_json("/test/403", false),
         Err(SyncError::AccountSuspended(_))

@@ -301,3 +301,17 @@ fn identity_org_pairing_and_keyring_machines_round_trip_and_reject_unspecified()
     );
     assert_eq!(err_code, i32::from(ErrorCode::InvalidArgument));
 }
+
+#[cfg(not(feature = "billing"))]
+#[test]
+fn org_creation_rejects_native_subscription_restore_in_oss_build() {
+    let restore_err = call_rpc_err(
+        "tearleads.client.v1.ClientSubsystemsService/TransitionOrganizationCreation",
+        &TransitionOrganizationCreationRequest {
+            status: OrganizationCreationStatus::Pending.into(),
+            native_subscription_restore: true,
+            ..TransitionOrganizationCreationRequest::default()
+        },
+    );
+    assert_eq!(restore_err, i32::from(ErrorCode::InvalidArgument));
+}

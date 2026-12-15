@@ -45,6 +45,7 @@ mod commands_remote_containers_rotate;
 mod commands_remote_dispatch;
 mod commands_remote_org;
 mod commands_remote_org_admission;
+#[cfg(feature = "billing")]
 mod commands_remote_org_billing;
 mod commands_remote_org_groups;
 mod commands_remote_org_groups_parse;
@@ -72,8 +73,15 @@ mod commands_slices;
 mod commands_sync;
 mod commands_sync_creds;
 mod commands_thumbnails;
+mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+#[cfg(feature = "billing")]
+mod proto_billing;
+mod proto_blobs;
+/// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
+pub mod proto_dispatch;
+mod proto_system;
 mod remote_secrets;
 mod remote_tape;
 mod remote_tape_codec;
@@ -137,6 +145,10 @@ mod tests_mutations_container;
 mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_projection;
+#[cfg(test)]
+mod tests_proto_blobs;
+#[cfg(test)]
+mod tests_proto_dispatch;
 #[cfg(test)]
 mod tests_query_edge_cases;
 #[cfg(test)]
@@ -202,6 +214,9 @@ mod tests_workflows;
 
 pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;
+pub use proto_dispatch::{
+    ENGINE_METHOD_PREFIX, dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,
+};
 pub use session_state::WasmEngineState;
 
 // Reference `log` / `tracing` on `wasm32` only so Cargo strips release-mode

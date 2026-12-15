@@ -153,7 +153,11 @@ case "$TARGET_LABEL" in
 esac
 
 cd "$PKG_ROOT"
-cargo build --locked --profile release-native -p tearleads-cli
+CARGO_FEATURE_ARGS=()
+if [ -n "${TEARLEADS_CORE_OSS:-}" ]; then
+  CARGO_FEATURE_ARGS=(--no-default-features)
+fi
+cargo build --locked --profile release-native -p tearleads-cli "${CARGO_FEATURE_ARGS[@]+"${CARGO_FEATURE_ARGS[@]}"}"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_BIN="$TARGET_DIR/release-native/$BIN_NAME"

@@ -475,4 +475,20 @@ fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures
     let single = pull_document_page(&mut client, &make_frontier("doc-single-4")).unwrap();
     assert_eq!(single.document_id, "doc-single-4");
     assert!(!single.commit_lsn_tracked);
+
+    let item_402 = crate::sync::document_sync_wire::parse_pull_item_failure(&json!({
+        "status": 402,
+        "body": { "code": "org_paused", "organizationId": "org-1", "error": "paused" }
+    }))
+    .unwrap();
+    #[cfg(feature = "billing")]
+    assert!(matches!(
+        item_402,
+        DocumentPullItemFailure::PaymentRequired { organization_id: Some(ref id), .. } if id == "org-1"
+    ));
+    #[cfg(not(feature = "billing"))]
+    assert!(matches!(
+        item_402,
+        DocumentPullItemFailure::Forbidden { code: Some(ref code), .. } if code == "org_paused"
+    ));
 }

@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Engine runtime lifecycle, schema migration, blob-key installation, and
+// local SQLite diagnostics.
+service EngineSystemService {
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
+  rpc MigrateSchema(MigrateSchemaRequest) returns (MigrateSchemaResponse);
+  rpc InstallBlobKey(InstallBlobKeyRequest) returns (InstallBlobKeyResponse);
+  rpc ClearSession(ClearSessionRequest) returns (ClearSessionResponse);
+  rpc GetDatabaseCharacteristics(GetDatabaseCharacteristicsRequest)
+      returns (GetDatabaseCharacteristicsResponse);
+}
+
+message GetVersionRequest {}
+
+message GetVersionResponse {
+  string version = 1;
+  uint32 schema_version = 2;
+  uint32 table_count = 3;
+  repeated string registered_kinds = 4;
+}
+
+message MigrateSchemaRequest {}
+
+message MigrateSchemaResponse {
+  uint32 schema_version = 1;
+  uint32 table_count = 2;
+}
+
+message InstallBlobKeyRequest {
+  // Raw 32-byte AES-256-GCM blob encryption key.
+  bytes blob_key = 1;
+  // Non-empty storage namespace bound into per-blob AAD.
+  string blob_namespace = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // One-way latch permitting local seed helpers when true at initialization.
+  bool allow_local_seeding = 3;
+}
+
+message InstallBlobKeyResponse {
+  bool installed = 1;
+}
+
+message ClearSessionRequest {}
+
+message ClearSessionResponse {
+  bool cleared = 1;
+}
+
+message GetDatabaseCharacteristicsRequest {}
+
+message DatabaseTableCharacteristic {
+  string name = 1;
+  uint64 row_count = 2;
+}
+
+message GetDatabaseCharacteristicsResponse {
+  uint32 table_count = 1;
+  uint64 total_row_count = 2;
+  repeated DatabaseTableCharacteristic tables = 3;
+}

@@ -194,7 +194,9 @@ fn push_client_cases(cases: &mut Vec<BenchCase>) {
         file_viewer: true,
         password_keychain: true,
         scanner: false,
+        #[cfg(feature = "billing")]
         purchases: false,
+        #[cfg(feature = "billing")]
         direct_checkout: false,
         printing_enabled: false,
         native_cache_clear: true,
