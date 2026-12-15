@@ -6,6 +6,7 @@ use std::time::Duration;
 use tearleads_client::ports::ClockPort;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
 use tearleads_engine::seed::documents::{ContinuityFolder, continuity_folders};
 use tearleads_engine::seed::runner::{
@@ -199,6 +200,20 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     });
     admin_client.set_session(auth_session.clone())?;
 
+    // Defense in depth: SyncKeyContext::bootstrap already requires a valid
+    // device chain and complete key epochs, and this fails fast before any
+    // `--roster` mutations if epoch 1 is ever missing.
+    let epoch1_user_encryption_secret_key = account
+        .keys
+        .own_epoch1_encryption_secret_key
+        .clone()
+        .ok_or_else(|| {
+            CliError::Seed(SeedError::InvalidSpec(
+                "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
+                    .to_owned(),
+            ))
+        })?;
+
     let prepared_roster = if params.roster {
         Some(prepare_roster_state(
             store,
@@ -228,11 +243,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         root_id: &account.root_id,
         root_projection,
         signing_private_key: &params.derived.keys.signing_secret_key,
-        epoch1_user_encryption_secret_key: account
-            .keys
-            .own_epoch1_encryption_secret
-            .as_deref()
-            .map(<[u8; 32]>::as_slice),
+        epoch1_user_encryption_secret_key: epoch1_user_encryption_secret_key.as_slice(),
         mutation_ctx: ContainerMutationContext {
             author: &account.author,
             caller_keys: &caller_keys,

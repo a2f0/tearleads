@@ -9,6 +9,7 @@ use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
+use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
@@ -31,12 +32,13 @@ use super::SeedError;
 pub(super) use super::container_metadata_retry::ensure_container_metadata_committed;
 use super::container_metadata_retry::upsert_committed_container_display;
 use super::deterministic::{
-    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_system_container_id, unique_folder_name,
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
+    derive_contacts_system_slot_v2, seed_system_container_id, unique_folder_name,
 };
 use super::refusals_remote_helpers::{
     fetch_verified_container_projection, projection_leaf_parent_id,
 };
-use super::runner::resolve_contacts_slots_and_existing;
+use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
 
 /// Outcome of [`create_or_fetch_named_container`].
@@ -306,6 +308,18 @@ where
     }
 }
 
+pub(super) fn validate_online_epoch1_contacts_key(
+    epoch1_user_encryption_secret_key: &[u8],
+) -> Result<(), SeedError> {
+    if epoch1_user_encryption_secret_key.len() != ML_KEM1024_SECRET_KEY_BYTES {
+        return Err(SeedError::InvalidSpec(format!(
+            "online seeding requires the {ML_KEM1024_SECRET_KEY_BYTES}-byte enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts (got {} bytes)",
+            epoch1_user_encryption_secret_key.len()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn ensure_contacts_container_online<S, H, K, C, R>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -321,12 +335,11 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (existing, active_slot) = resolve_contacts_slots_and_existing(
-        storage,
-        input.root_id,
-        input.signing_private_key,
-        input.epoch1_user_encryption_secret_key,
-    )?;
+    validate_online_epoch1_contacts_key(input.epoch1_user_encryption_secret_key)?;
+    let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
+    let active_slot = derive_contacts_system_slot_v2(input.epoch1_user_encryption_secret_key)?;
+    let existing =
+        find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
     if let Some(existing_id) = existing {
         if get_container(storage, &existing_id)?.is_some_and(|c| c.metadata_document_id.is_none()) {
             return Err(SeedError::InvalidSpec(format!(
@@ -381,7 +394,7 @@ where
         NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
         NamedContainerOutcome::MovedElsewhere(_) => {
             return Err(SeedError::InvalidSpec(format!(
-                "existing Contacts container {contacts_id} disagrees with expected root parent or system slot"
+                "existing Contacts container {contacts_id} disagrees with expected root parent or v2 system slot (accounts seeded before the epoch-1 v2 Contacts slot fix need a reset)"
             )));
         }
     };

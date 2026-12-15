@@ -42,6 +42,7 @@ pub(crate) struct TransferState {
     pub(crate) created_container_count: usize,
     pub(crate) created_doc_count: usize,
     pub(crate) logout_calls: usize,
+    pub(crate) omit_device_chain: bool,
 }
 
 impl TransferState {

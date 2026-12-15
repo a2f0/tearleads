@@ -42,7 +42,7 @@ const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
 #[derive(Default)]
 pub(crate) struct SyncKeyContext {
     pub(crate) user_unwrap_keys: Vec<Zeroizing<Vec<u8>>>,
-    pub(crate) own_epoch1_encryption_secret: Option<Zeroizing<[u8; 32]>>,
+    pub(crate) own_epoch1_encryption_secret_key: Option<Zeroizing<Vec<u8>>>,
     pub(crate) own_latest_encryption_secret_key: Option<Zeroizing<Vec<u8>>>,
     pub(crate) user_encryption_targets: BTreeMap<String, MemberEncryptionTarget>,
     pub(crate) principal_unwrap_keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
@@ -121,7 +121,7 @@ impl SyncKeyContext {
         )?;
 
         let mut user_unwrap_keys = Vec::new();
-        let mut own_epoch1_encryption_secret = None;
+        let mut own_epoch1_encryption_secret_key = None;
         let mut own_latest_encryption_secret_key = None;
         let mut user_encryption_targets = BTreeMap::new();
         if let Some(head_state) = synced.advance.head.as_ref() {
@@ -132,10 +132,12 @@ impl SyncKeyContext {
                 head_state,
                 &derived.keys.encapsulation_secret_key,
             )?;
-            own_epoch1_encryption_secret = epochs.secrets_by_epoch.get(&1).cloned();
             let mut latest_pair: Option<(u64, Vec<u8>, Zeroizing<Vec<u8>>)> = None;
             for (&epoch, secret) in &epochs.secrets_by_epoch {
                 let pair = derive_user_encryption_key_pair(secret)?;
+                if epoch == 1 {
+                    own_epoch1_encryption_secret_key = Some(pair.secret_key.clone());
+                }
                 user_unwrap_keys.push(pair.secret_key.clone());
                 let epoch_u64 = u64::from(epoch);
                 if latest_pair.as_ref().is_none_or(|(e, _, _)| epoch_u64 >= *e) {
@@ -159,7 +161,7 @@ impl SyncKeyContext {
 
         let mut ctx = Self {
             user_unwrap_keys,
-            own_epoch1_encryption_secret,
+            own_epoch1_encryption_secret_key,
             own_latest_encryption_secret_key,
             user_encryption_targets,
             principal_unwrap_keys: BTreeMap::new(),

@@ -302,7 +302,7 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
                 root_id: "ctr-root",
                 root_projection: root.writer_projection.clone(),
                 signing_private_key: &[41_u8; 32],
-                epoch1_user_encryption_secret_key: None,
+                epoch1_user_encryption_secret_key: &alice.kem_sk,
                 reference_date: Some("2026-04-01"),
                 mutation_ctx: make_ctx(
                     &alice,
@@ -419,7 +419,7 @@ fn assert_local_online_db_mixing_rejected(
             root_id: "ctr-root",
             root_projection: root_projection.clone(),
             signing_private_key: &[41_u8; 32],
-            epoch1_user_encryption_secret_key: None,
+            epoch1_user_encryption_secret_key: &alice.kem_sk,
             reference_date: Some("2026-04-01"),
             mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
             container_projections: BTreeMap::new(),
@@ -429,7 +429,10 @@ fn assert_local_online_db_mixing_rejected(
         NoRoster::None,
     )
     .unwrap_err();
-    assert!(matches!(err, SeedError::InvalidSpec(_)));
+    assert!(
+        matches!(&err, SeedError::InvalidSpec(msg) if msg.contains("metadata_document_id")),
+        "expected local/online DB mixing guard, got {err:?}"
+    );
 }
 
 #[test]
