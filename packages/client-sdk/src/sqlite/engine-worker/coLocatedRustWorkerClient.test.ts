@@ -385,4 +385,74 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
 
     await tabB.close();
   });
+
+  test("applies dedicated openTimeoutMs to open while keeping commandTimeoutMs for commands", async () => {
+    const target = new EventTarget();
+    const stubWorker: CoLocatedRustDedicatedWorker = {
+      addEventListener(type, listener) {
+        target.addEventListener(type, listener as EventListener);
+      },
+      postMessage(req) {
+        if (req.method === "open") {
+          setTimeout(() => {
+            target.dispatchEvent(
+              new MessageEvent("message", {
+                data: {
+                  id: req.id,
+                  ok: true,
+                  payload: {
+                    kind: "opened",
+                    version: {
+                      registeredKinds: ["note"],
+                      schemaVersion: 25,
+                      tableCount: 74,
+                      version: "0.1.0",
+                    },
+                  },
+                },
+              }),
+            );
+          }, 60);
+        } else if (req.method === "migrateSchema") {
+          queueMicrotask(() => {
+            target.dispatchEvent(
+              new MessageEvent("message", {
+                data: { id: req.id, ok: true, payload: { kind: "migrated" } },
+              }),
+            );
+          });
+        }
+      },
+      removeEventListener(type, listener) {
+        target.removeEventListener(type, listener as EventListener);
+      },
+      terminate() {},
+    };
+
+    const failures: string[] = [];
+    let ready = false;
+    const client = new CoLocatedRustWorkerClient(
+      {
+        cipher: "chacha20",
+        dbName: "open-timeout-test",
+        key: "22".repeat(32),
+        persistence: "memory",
+        scopeKey: "scope-open-timeout",
+      },
+      () => stubWorker,
+      30,
+      (reason) => failures.push(reason),
+      {},
+      250,
+    );
+    client.start(() => {
+      ready = true;
+    });
+    await waitUntil(() => ready);
+    expect(failures).toEqual([]);
+    await expect(client.runCommand({ method: "version" })).rejects.toThrow(
+      /timed out after 30ms/i,
+    );
+    await client.stop(true);
+  });
 });

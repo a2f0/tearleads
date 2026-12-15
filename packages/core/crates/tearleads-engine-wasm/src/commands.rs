@@ -53,6 +53,7 @@ use crate::commands_remote_org_local::{
     cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
     cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
 };
+use crate::commands_remote_reset::cmd_clear_remote_sync_state;
 use crate::commands_search::cmd_search_documents;
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
@@ -199,6 +200,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "listBlobInfo" => cmd_list_blob_info(host, params),
         "getOrgReadModel" => cmd_get_org_read_model(host, params),
         "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage(host, params),
+        "clearRemoteSyncState" => cmd_clear_remote_sync_state(host, state, params),
         "getPolicyJournalStatus" => cmd_get_policy_journal_status(host, params),
         "abandonPolicyJournal" => cmd_abandon_policy_journal(host, params),
         "discardUnreadablePolicyJournal" => cmd_discard_unreadable_policy_journal(host, params),
@@ -336,6 +338,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
         "restoreBackup"
         | "finishBackupRestore"
+        | "clearRemoteSyncState"
         | "seedLocalContinuity"
         | "seedLocalSyncRefusals" => {
             let had_open = !state.editing_sessions.is_empty();

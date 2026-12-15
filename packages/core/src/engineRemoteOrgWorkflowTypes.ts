@@ -162,7 +162,7 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly finalizeReplacement: true;
       readonly userId: string;
       readonly replacesOrganizationId: string;
-      readonly replacementSignerPublicKeyBase64: string;
+      readonly replacementSignerPublicKeyBase64?: string;
       readonly nowIso?: string;
     }
   | {
@@ -170,6 +170,7 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly userId: string;
       readonly organizationProfileName?: string;
       readonly rosterProfileNickname?: string;
+      readonly replacesOrganizationId?: string;
       readonly systemContainers?: ReadonlyArray<{
         readonly slotNamespace: string;
         readonly name: string;

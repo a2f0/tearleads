@@ -181,6 +181,7 @@ pub(crate) fn dirty_slices_for_command(
         "migrateSchema"
         | "restoreBackup"
         | "finishBackupRestore"
+        | "clearRemoteSyncState"
         | "clearSession"
         | "seedLocalContinuity"
         | "seedLocalSyncRefusals" => SliceId::ALL.to_vec(),

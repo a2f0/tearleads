@@ -354,4 +354,34 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     ).toBe(true);
     host.dispose();
   });
+
+  test("open starts wasmModule and backend.open in parallel and closes DB if wasmModule rejects", async () => {
+    let backendEntered = false;
+    let releaseWasm!: (err: Error) => void;
+    const wasmGate = new Promise<WebAssembly.Module>((_resolve, reject) => {
+      releaseWasm = reject;
+    });
+    const { backend, counts } = createTrackingBackend({
+      onOpen: async () => {
+        backendEntered = true;
+      },
+    });
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      wasmModule: () => wasmGate,
+    });
+    const openPromise = host.dispatch({
+      id: 1,
+      method: "open",
+      options: TEST_OPEN_OPTIONS,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(backendEntered).toBe(true);
+    releaseWasm(new Error("wasm fetch failed"));
+    const result = await openPromise;
+    expect(result.ok).toBe(false);
+    expect(counts).toEqual({ closed: 1, deleted: 0, opened: 1 });
+    expect(host.state.status).toBe("closed");
+  });
 });

@@ -364,6 +364,7 @@ function dispatchExtraCommand(
     case "listBlobInfo":
     case "inspectDocumentBlame":
     case "measureOrgDeviceDataUsage":
+    case "clearRemoteSyncState":
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":

@@ -21,8 +21,12 @@ import {
   stubEnvironment,
   wrapper,
 } from "../../../../test/helpers/billingPanelTestKit";
+import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
+import * as EngineOrgBilling from "../../../providers/engine/engineOrgBilling";
+import * as EnginePurgedOrgRecovery from "../../../providers/engine/enginePurgedOrgRecovery";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -310,7 +314,22 @@ test("unpaid purge-recovery refresh keeps awaiting-billing copy and stable refer
   });
   const localFixture = billingFixture(false, false, false);
   const purgedFixture = billingFixture(false, false, false);
+  const mockEngine = createMockEngineClient();
   spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+      async (_client, organizationId) => ({
+        ...localFixture.billing,
+        organizationId,
+        status: "local",
+      }),
+    ),
+    spyOn(
+      EnginePurgedOrgRecovery,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       persistSession: () => Promise.resolve(true),
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
@@ -325,7 +344,7 @@ test("unpaid purge-recovery refresh keeps awaiting-billing copy and stable refer
           }),
         startTrial: () => Promise.resolve(null),
       },
-      session: { recoverPurgedOrganization },
+      session: {},
     } as never),
   );
   const sourceBilling = {

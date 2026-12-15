@@ -121,6 +121,7 @@ export class CoLocatedRustWorkerClient {
     private readonly commandTimeoutMs: number,
     private readonly onFailure: (reason: string) => void,
     private readonly pushHandlers: CoLocatedRustWorkerPushHandlers,
+    private readonly openTimeoutMs: number = commandTimeoutMs,
   ) {
     this.sanitizedOpenOptions = stripBlobKeyFromOpenOptions(openOptions);
     this.blobKeyCopy = openOptions.blobKey ? openOptions.blobKey.slice() : null;
@@ -373,15 +374,17 @@ export class CoLocatedRustWorkerClient {
     worker: CoLocatedRustDedicatedWorker,
     request: CoLocatedRustEngineRequest,
   ): Promise<CoLocatedRustEngineResultPayload> {
+    const timeoutMs =
+      request.method === "open" ? this.openTimeoutMs : this.commandTimeoutMs;
     return new Promise<CoLocatedRustEngineResultPayload>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(request.id);
         reject(
           new Error(
-            `Co-located Rust engine command "${request.method}" timed out after ${this.commandTimeoutMs}ms.`,
+            `Co-located Rust engine command "${request.method}" timed out after ${timeoutMs}ms.`,
           ),
         );
-      }, this.commandTimeoutMs);
+      }, timeoutMs);
 
       this.pending.set(request.id, { reject, resolve, timeoutId });
       try {

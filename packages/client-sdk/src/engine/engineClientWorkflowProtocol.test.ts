@@ -33,6 +33,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "setContainerPrimaryDocument",
       "discardRecoveryFolder",
       "clearDownloadHistory",
+      "clearRemoteSyncState",
       "abandonPolicyJournal",
       "discardUnreadablePolicyJournal",
       "remoteContainerMutation",
@@ -123,6 +124,19 @@ describe("EngineClient workflow read-only classification and worker protocol val
         params: { localId: "doc-1", stopIndex: 0 },
       },
       { id: 13, method: "measureOrgDeviceDataUsage", organizationId: "org-1" },
+      {
+        id: 131,
+        method: "clearRemoteSyncState",
+        params: {
+          organizationId: "org-1",
+          replacement: {
+            identityTrustDomain: "https://api.example",
+            organizationId: "org-2",
+            rootContainerId: "root-2",
+            userId: "user-1",
+          },
+        },
+      },
       {
         id: 14,
         method: "getPolicyJournalStatus",

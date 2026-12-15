@@ -1,0 +1,447 @@
+//! Durable history reconstruction and republish planning for
+//! [`super::remote_reset::clear_remote_sync_state`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use loro::LoroDoc;
+use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+
+use super::document_write::random_uuid_v4;
+use super::remote_reset_scope::{
+    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, PurgeReplacementIdMaps, RemoteResetInput,
+    RemoteResetReplacement, RemoteSyncStateSnapshot, ResetDocumentRow,
+    SELF_CONTACT_DOCUMENT_ID_PREFIX, col_i64, col_text,
+};
+use crate::auth::derive_stable_document_id;
+use crate::crdt::document_shape::list_document_attachments;
+use crate::crdt::{export_all_updates, get_import_blob_metadata, import_snapshot, import_updates};
+use crate::sync::SyncError;
+
+#[derive(Debug, Clone)]
+pub(super) struct ResetDocumentUpdate {
+    pub(super) app_kind: String,
+    pub(super) local_id: String,
+    pub(super) update_data: String,
+    pub(super) partial_start_version_vector: String,
+    pub(super) partial_end_version_vector: String,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ResetAttachmentUpload {
+    pub(super) byte_length: i64,
+    pub(super) content_sha256: String,
+    pub(super) local_id: String,
+    pub(super) mime_type: Option<String>,
+    pub(super) name: String,
+    pub(super) slot_id: String,
+    pub(super) storage_key: String,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ResetPlans {
+    pub(super) attachment_uploads: Vec<ResetAttachmentUpload>,
+    pub(super) document_updates: Vec<ResetDocumentUpdate>,
+}
+
+struct StoredAttachmentRow {
+    local_id: String,
+    slot_id: String,
+    storage_key: String,
+    mime_type: Option<String>,
+    byte_length: i64,
+}
+
+pub(super) fn import_history_blobs_into_doc(
+    doc: &LoroDoc,
+    blobs: &[String],
+) -> Result<(), SyncError> {
+    let mut pending_updates: Vec<Vec<u8>> = Vec::new();
+    for blob_b64 in blobs {
+        if blob_b64.is_empty() {
+            continue;
+        }
+        let bytes = decode_canonical_base64(blob_b64)
+            .ok_or_else(|| SyncError::crypto("stored history blob is not canonical base64"))?;
+        let meta =
+            get_import_blob_metadata(&bytes).map_err(|e| SyncError::Crypto(e.to_string()))?;
+        if matches!(
+            meta.mode,
+            crate::crdt::ImportBlobMode::Snapshot | crate::crdt::ImportBlobMode::ShallowSnapshot
+        ) {
+            if !pending_updates.is_empty() {
+                import_updates(doc, &pending_updates)
+                    .map_err(|e| SyncError::Crypto(e.to_string()))?;
+                pending_updates.clear();
+            }
+            import_snapshot(doc, &bytes).map_err(|e| SyncError::Crypto(e.to_string()))?;
+        } else {
+            pending_updates.push(bytes);
+        }
+    }
+    if !pending_updates.is_empty() {
+        import_updates(doc, &pending_updates).map_err(|e| SyncError::Crypto(e.to_string()))?;
+    }
+    Ok(())
+}
+
+pub(super) fn load_record_history_blobs<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Vec<String>, SyncError> {
+    // Read tail BEFORE checkpoint to match TS `loadResetHistoryRows` compaction-safe order.
+    let tail = tx.exec(&SqlQuery {
+        sql: r#"SELECT "update_data" FROM "document_history_updates"
+                WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" <> 'outbox'
+                ORDER BY rowid"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ],
+    })?;
+    let ckpt = tx.exec(&SqlQuery {
+        sql: r#"SELECT "snapshot" FROM "document_history_checkpoints"
+                WHERE "app_kind" = ?1 AND "local_id" = ?2 LIMIT 1"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ],
+    })?;
+    let mut blobs = Vec::with_capacity(tail.rows.len() + 1);
+    if let Some(snap) = ckpt
+        .rows
+        .first()
+        .and_then(|r| col_text(r, "snapshot"))
+        .filter(|s| !s.is_empty())
+    {
+        blobs.push(snap);
+    }
+    for row in &tail.rows {
+        if let Some(upd) = col_text(row, "update_data").filter(|s| !s.is_empty()) {
+            blobs.push(upd);
+        }
+    }
+    Ok(blobs)
+}
+
+fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    doc_local_ids: &BTreeSet<String>,
+) -> Result<Vec<StoredAttachmentRow>, SyncError> {
+    if doc_local_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_key: BTreeMap<(String, String), StoredAttachmentRow> = BTreeMap::new();
+    for sql in [
+        r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_attachment_blob_projection""#,
+        r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_pending_attachments""#,
+    ] {
+        let res = tx.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })?;
+        for row in &res.rows {
+            let (Some(local_id), Some(slot_id), Some(storage_key)) = (
+                col_text(row, "local_id"),
+                col_text(row, "slot_id"),
+                col_text(row, "storage_key"),
+            ) else {
+                continue;
+            };
+            if !doc_local_ids.contains(&local_id) {
+                continue;
+            }
+            let mime_type = col_text(row, "mime_type");
+            let byte_length = col_i64(row, "byte_length").unwrap_or(0);
+            let _ = by_key.insert(
+                (local_id.clone(), slot_id.clone()),
+                StoredAttachmentRow {
+                    local_id,
+                    slot_id,
+                    storage_key,
+                    mime_type,
+                    byte_length,
+                },
+            );
+        }
+    }
+    Ok(by_key.into_values().collect())
+}
+
+pub(super) fn build_reset_plans<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    document_rows: &[ResetDocumentRow],
+) -> Result<ResetPlans, SyncError> {
+    let mut seen_scopes = BTreeSet::new();
+    let mut doc_local_ids = BTreeSet::new();
+    let mut document_updates = Vec::new();
+    let mut live_attachments_by_local: BTreeMap<
+        String,
+        BTreeMap<String, crate::crdt::document_shape::DocumentAttachment>,
+    > = BTreeMap::new();
+
+    for row in document_rows {
+        if !seen_scopes.insert((row.app_kind.clone(), row.local_id.clone())) {
+            continue;
+        }
+        if row.app_kind == DOCUMENTS_APP_KIND {
+            let _ = doc_local_ids.insert(row.local_id.clone());
+        }
+        let blobs = load_record_history_blobs(tx, &row.app_kind, &row.local_id)?;
+        if blobs.is_empty() {
+            continue;
+        }
+        let doc = LoroDoc::new();
+        import_history_blobs_into_doc(&doc, &blobs)?;
+        let exported = export_all_updates(&doc).map_err(|e| SyncError::Crypto(e.to_string()))?;
+        if !exported.is_empty() {
+            let meta = get_import_blob_metadata(&exported)
+                .map_err(|e| SyncError::Crypto(e.to_string()))?;
+            if meta.partial_start_version_vector != meta.partial_end_version_vector {
+                document_updates.push(ResetDocumentUpdate {
+                    app_kind: row.app_kind.clone(),
+                    local_id: row.local_id.clone(),
+                    update_data: encode_canonical_base64(&exported),
+                    partial_start_version_vector: meta.partial_start_version_vector,
+                    partial_end_version_vector: meta.partial_end_version_vector,
+                });
+            }
+        }
+        if row.app_kind == DOCUMENTS_APP_KIND {
+            let mut slot_map = BTreeMap::new();
+            for att in list_document_attachments(&doc) {
+                let _ = slot_map.insert(att.slot_id.clone(), att);
+            }
+            let _ = live_attachments_by_local.insert(row.local_id.clone(), slot_map);
+        }
+    }
+
+    let attachment_rows = load_attachment_rows_for_locals(tx, &doc_local_ids)?;
+    let mut attachment_uploads = Vec::new();
+    for att in attachment_rows {
+        let Some(intent) = live_attachments_by_local
+            .get(&att.local_id)
+            .and_then(|m| m.get(&att.slot_id))
+        else {
+            continue;
+        };
+        attachment_uploads.push(ResetAttachmentUpload {
+            byte_length: att.byte_length,
+            content_sha256: intent.content_sha256.clone(),
+            local_id: att.local_id,
+            mime_type: att.mime_type,
+            name: intent.name.clone(),
+            slot_id: att.slot_id,
+            storage_key: att.storage_key,
+        });
+    }
+
+    Ok(ResetPlans {
+        attachment_uploads,
+        document_updates,
+    })
+}
+
+pub(super) fn build_purge_replacement_id_maps(
+    container_ids: &[String],
+    document_rows: &[ResetDocumentRow],
+    replacement: &RemoteResetReplacement,
+) -> Result<PurgeReplacementIdMaps, SyncError> {
+    let mut mapped_containers = BTreeMap::new();
+    for cid in container_ids {
+        let derived = derive_purge_replacement_id(
+            PurgeReplacementDomain::Container,
+            &replacement.organization_id,
+            cid,
+            &*replacement.id_derivation_secret,
+        )
+        .map_err(|e| SyncError::Crypto(e.to_string()))?;
+        let _ = mapped_containers.insert(cid.clone(), derived);
+    }
+    let mut document_recovery_ids = BTreeMap::new();
+    let mut document_local_id_remaps = BTreeMap::new();
+    for row in document_rows {
+        if row.app_kind != DOCUMENTS_APP_KIND {
+            continue;
+        }
+        let is_self_contact = row.local_id.starts_with(SELF_CONTACT_DOCUMENT_ID_PREFIX);
+        let prev_id = row
+            .document_id
+            .clone()
+            .or_else(|| row.recovery_document_id.clone())
+            .or_else(|| is_self_contact.then(|| derive_stable_document_id(&row.local_id)));
+        let Some(previous_id) = prev_id else {
+            continue;
+        };
+        let derived = derive_purge_replacement_id(
+            PurgeReplacementDomain::Document,
+            &replacement.organization_id,
+            &previous_id,
+            &*replacement.id_derivation_secret,
+        )
+        .map_err(|e| SyncError::Crypto(e.to_string()))?;
+        let _ = document_recovery_ids.insert(row.local_id.clone(), derived.clone());
+        if is_self_contact {
+            let _ = document_local_id_remaps.insert(row.local_id.clone(), derived);
+        }
+    }
+    Ok(PurgeReplacementIdMaps {
+        container_ids: mapped_containers,
+        document_local_id_remaps,
+        document_recovery_ids,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn queue_republish_work<S, R>(
+    tx: &mut S,
+    rng: &mut R,
+    input: &RemoteResetInput,
+    snapshot: &RemoteSyncStateSnapshot,
+    plans: &ResetPlans,
+    replacement_ids: Option<&PurgeReplacementIdMaps>,
+    existing_container_ids: Option<&BTreeSet<String>>,
+    effective_doc_targets: Option<&BTreeMap<String, String>>,
+    now_iso: &str,
+) -> Result<usize, SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    for upd in &plans.document_updates {
+        let target_local_id = if upd.app_kind == CONTAINER_METADATA_APP_KIND {
+            replacement_ids
+                .and_then(|m| m.container_ids.get(&upd.local_id))
+                .map_or(upd.local_id.as_str(), String::as_str)
+        } else if upd.app_kind == DOCUMENTS_APP_KIND {
+            effective_doc_targets
+                .and_then(|m| m.get(&upd.local_id))
+                .map_or(upd.local_id.as_str(), String::as_str)
+        } else {
+            upd.local_id.as_str()
+        };
+        let row_id = random_uuid_v4(rng)?;
+        let update_id = random_uuid_v4(rng)?;
+        tx.exec(&SqlQuery {
+            sql: r#"INSERT INTO "document_history_updates"
+                    ("id", "app_kind", "local_id", "update_data", "origin", "created_at",
+                     "update_id", "partial_start_version_vector", "partial_end_version_vector", "rekey_count")
+                    VALUES (?1, ?2, ?3, ?4, 'outbox', ?5, ?6, ?7, ?8, 0)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(row_id),
+                SqlValue::Text(upd.app_kind.clone()),
+                SqlValue::Text(target_local_id.to_owned()),
+                SqlValue::Text(upd.update_data.clone()),
+                SqlValue::Text(now_iso.to_owned()),
+                SqlValue::Text(update_id),
+                SqlValue::Text(upd.partial_start_version_vector.clone()),
+                SqlValue::Text(upd.partial_end_version_vector.clone()),
+            ],
+        })?;
+    }
+
+    let queued_creates = queue_container_create_intents(
+        tx,
+        rng,
+        input,
+        snapshot,
+        replacement_ids,
+        existing_container_ids,
+        now_iso,
+    )?;
+
+    for att in &plans.attachment_uploads {
+        let target_local_id = effective_doc_targets
+            .and_then(|m| m.get(&att.local_id))
+            .map_or(att.local_id.as_str(), String::as_str);
+        tx.exec(&SqlQuery {
+            sql: r#"INSERT OR IGNORE INTO "document_pending_attachments"
+                    ("local_id", "slot_id", "name", "mime_type", "storage_key",
+                     "byte_length", "content_sha256", "created_at")
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(target_local_id.to_owned()),
+                SqlValue::Text(att.slot_id.clone()),
+                SqlValue::Text(att.name.clone()),
+                att.mime_type
+                    .as_ref()
+                    .map_or(SqlValue::Null, |m| SqlValue::Text(m.clone())),
+                SqlValue::Text(att.storage_key.clone()),
+                SqlValue::Integer(att.byte_length),
+                SqlValue::Text(att.content_sha256.clone()),
+                SqlValue::Text(now_iso.to_owned()),
+            ],
+        })?;
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "document_attachment_blob_projection"
+                    WHERE "local_id" = ?1 AND "slot_id" = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(target_local_id.to_owned()),
+                SqlValue::Text(att.slot_id.clone()),
+            ],
+        })?;
+    }
+    Ok(queued_creates)
+}
+
+fn queue_container_create_intents<S, R>(
+    tx: &mut S,
+    rng: &mut R,
+    input: &RemoteResetInput,
+    snapshot: &RemoteSyncStateSnapshot,
+    replacement_ids: Option<&PurgeReplacementIdMaps>,
+    existing_container_ids: Option<&BTreeSet<String>>,
+    now_iso: &str,
+) -> Result<usize, SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut queued_creates = 0_usize;
+    for row in &snapshot.container_rows {
+        let id = replacement_ids
+            .and_then(|m| m.container_ids.get(&row.id))
+            .map_or(row.id.as_str(), String::as_str);
+        if existing_container_ids.is_some_and(|set| set.contains(id)) {
+            continue;
+        }
+        let parent_id = match row.parent_id.as_deref() {
+            None => input
+                .replacement
+                .as_ref()
+                .map(|r| r.root_container_id.as_str()),
+            Some(pid) => Some(
+                replacement_ids
+                    .and_then(|m| m.container_ids.get(pid))
+                    .map_or(pid, String::as_str),
+            ),
+        };
+        let Some(target_parent_id) = parent_id else {
+            continue;
+        };
+        let intent_id = random_uuid_v4(rng)?;
+        tx.exec(&SqlQuery {
+            sql: r#"INSERT INTO "local_intents"
+                    ("id", "lane", "intent_type", "subject_id", "target_container_id",
+                     "sync_status", "created_at", "updated_at")
+                    VALUES (?1, 'container_create', 'container.create', ?2, ?3, 'pending', ?4, ?5)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(intent_id),
+                SqlValue::Text(id.to_owned()),
+                SqlValue::Text(target_parent_id.to_owned()),
+                SqlValue::Text(now_iso.to_owned()),
+                SqlValue::Text(now_iso.to_owned()),
+            ],
+        })?;
+        queued_creates += 1;
+    }
+    Ok(queued_creates)
+}

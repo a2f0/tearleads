@@ -18,6 +18,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "listBlobInfo",
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
+  "clearRemoteSyncState",
   "getPolicyJournalStatus",
   "abandonPolicyJournal",
   "discardUnreadablePolicyJournal",
@@ -155,6 +156,7 @@ const REMOTE_ORG_OPS = new Set([
   "provisionOrganization",
   "leaveOrganization",
   "listUserOrganizations",
+  "updateOrganizationMembership",
   "createGroup",
   "deleteGroup",
   "addUserToGroup",
@@ -166,6 +168,8 @@ const REMOTE_ORG_OPS = new Set([
   "loadPolicyHistory",
   "importVerifiedUser",
   "rewrapPrincipalMemberEnvelopes",
+  "verifyRosterRecipient",
+  "flushPersonalOrgRotation",
 ]);
 const REMOTE_ROOT_OPS = new Set([
   "listIdentities",
@@ -336,6 +340,28 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   [
     "measureOrgDeviceDataUsage",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),
+  ],
+  [
+    "clearRemoteSyncState",
+    (obj) => {
+      const params = prop(obj, "params");
+      if (
+        !isPlainRecord(params) ||
+        !isNonEmptyString(prop(params, "organizationId")) ||
+        !isOptStr(prop(params, "nowIso"))
+      ) {
+        return false;
+      }
+      const rep = prop(params, "replacement");
+      if (rep === undefined) return true;
+      return (
+        isPlainRecord(rep) &&
+        isNonEmptyString(prop(rep, "organizationId")) &&
+        isNonEmptyString(prop(rep, "rootContainerId")) &&
+        isNonEmptyString(prop(rep, "userId")) &&
+        isOptStr(prop(rep, "identityTrustDomain"))
+      );
+    },
   ],
   [
     "getPolicyJournalStatus",

@@ -15,6 +15,7 @@ import {
   DEFAULT_RUST_COMMAND_TIMEOUT_MS,
   DEFAULT_RUST_RETRY_BASE_DELAY_MS,
   hasRustLeaderChanged,
+  resolveRustOpenTimeoutMs,
 } from "./coLocatedRustCoordinatorTypes";
 import {
   CoLocatedRustCrossTabChannel,
@@ -91,11 +92,12 @@ class CoLocatedRustEngineCoordinatorImpl
       options.lockName ?? defaultRustLockName(options.openOptions);
     this.commandTimeoutMs =
       options.commandTimeoutMs ?? DEFAULT_RUST_COMMAND_TIMEOUT_MS;
+    const openTimeoutMs = resolveRustOpenTimeoutMs(options);
     this.retryScheduler = new CoLocatedRustRetryScheduler(
       options.retryBaseDelayMs ?? DEFAULT_RUST_RETRY_BASE_DELAY_MS,
     );
     this.locks = options.locks ?? resolveDefaultLocks();
-    this.queue = new CoLocatedRustCommandQueue(this.commandTimeoutMs);
+    this.queue = new CoLocatedRustCommandQueue(openTimeoutMs);
     this.roleWaiters = new CoLocatedRustRoleWaiters(this.commandTimeoutMs);
     this.pushHub = new CoLocatedRustPushEventHub(
       pickCoLocatedPushHandlers(options),
@@ -116,6 +118,7 @@ class CoLocatedRustEngineCoordinatorImpl
         onSyncError: (message) => this.pushHub.emitSyncError(message),
         onSyncStatus: (status) => this.broadcastAndEmitSyncStatus(status),
       },
+      openTimeoutMs,
     );
     this.crossTab = this.createCrossTabChannel(channelName);
     this.leaderDelete = this.createLeaderDeleteController();

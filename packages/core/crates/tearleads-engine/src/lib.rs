@@ -202,6 +202,8 @@ mod sync_realtime_tests;
 #[cfg(test)]
 mod sync_rebase_and_guards_tests;
 #[cfg(test)]
+mod sync_remote_reset_tests;
+#[cfg(test)]
 mod sync_root_membership_edge_tests;
 #[cfg(test)]
 mod sync_root_membership_tests;
