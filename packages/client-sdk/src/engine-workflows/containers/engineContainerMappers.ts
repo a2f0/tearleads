@@ -61,8 +61,9 @@ export function mapEngineProjectionContainerToNode(
 }
 
 /**
- * Projects Rust `"explorer"` slice container summaries into the `ContainerNode`
- * representation expected by Explorer presentation and provisioning helpers.
+ * Projects Rust container-tree slice (`CONTAINER_TREE_ENGINE_SLICE_ID`) container
+ * summaries into the `ContainerNode` representation expected by tree presentation
+ * and provisioning helpers.
  */
 export function mapEngineContainersToExplorerNodes(
   containers: ReadonlyArray<EngineWasmContainerSummary>,

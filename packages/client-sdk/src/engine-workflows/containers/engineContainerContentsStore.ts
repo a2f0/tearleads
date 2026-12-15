@@ -1,9 +1,7 @@
 import {
-  ENGINE_SLICE_IDS,
+  CONTAINER_TREE_ENGINE_SLICE_ID,
   type EngineWasmContainerSummary,
 } from "@tearleads/core/engine-wasm";
-
-const CONTAINER_TREE_SLICE = ENGINE_SLICE_IDS[1];
 
 import type { ContainerContentsStore, ContainerNode } from "../../client";
 import type { EngineClient } from "../../engine";
@@ -148,10 +146,13 @@ function createContainerStoreLifecycle(
 
   const ensureSliceSubscription = () => {
     if (state.unsubscribeSlice) return;
-    state.unsubscribeSlice = client.subscribe(CONTAINER_TREE_SLICE, () => {
-      const view = client.getSnapshot(CONTAINER_TREE_SLICE);
-      if (view.status === "ready") applySummaries(view.state.containers);
-    });
+    state.unsubscribeSlice = client.subscribe(
+      CONTAINER_TREE_ENGINE_SLICE_ID,
+      () => {
+        const view = client.getSnapshot(CONTAINER_TREE_ENGINE_SLICE_ID);
+        if (view.status === "ready") applySummaries(view.state.containers);
+      },
+    );
     void refreshLocalContainers();
   };
 

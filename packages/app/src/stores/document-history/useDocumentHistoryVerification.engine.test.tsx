@@ -6,8 +6,7 @@ import {
   type EngineClient,
   type EngineTransport,
 } from "@tearleads/client-sdk";
-import * as EngineAuthSession from "@tearleads/client-sdk/engine-workflows";
-import * as EngineContainerWorkflow from "@tearleads/client-sdk/engine-workflows";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
   type AsyncLoadableDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
@@ -135,7 +134,7 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
     "useIdentityEngineClient",
   ).mockReturnValue(engineClient);
   const authSpy = spyOn(
-    EngineAuthSession,
+    engineWorkflows,
     "ensureAuthenticatedEngineSyncSession",
   ).mockResolvedValue(undefined);
   let nextPayload: Readonly<Record<string, unknown>> = {
@@ -147,7 +146,7 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
     voidUpdateCount: 0,
   };
   const workflowSpy = spyOn(
-    EngineContainerWorkflow,
+    engineWorkflows,
     "runEngineRemoteContainerMutation",
   ).mockImplementation(async () => nextPayload);
   restorers.push(

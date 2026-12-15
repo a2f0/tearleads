@@ -1,21 +1,12 @@
-import { ORGANIZATION_TRASH_SLOT_NAMESPACE } from "@tearleads/validators/containerSystemSlot";
-import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
-
-const DEFAULT_PROVISIONED_SYSTEM_CONTAINERS: ReadonlyArray<ProvisionedSystemContainerSpec> =
-  [
-    {
-      icon: "theme:trash",
-      name: "Trash",
-      slotNamespace: ORGANIZATION_TRASH_SLOT_NAMESPACE,
-    },
-  ];
-
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import type { SessionTwoFactorCode, UserSession } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { LegalTermsOutdatedError } from "../../workflows/registration";
+import {
+  LegalTermsOutdatedError,
+  type ProvisionedSystemContainerSpec,
+} from "../../workflows/registration";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
@@ -24,6 +15,7 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
+import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
 import {
   dispatchEngineLoginWorkflow,
   ensureRootLoginDeviceEnrolled,

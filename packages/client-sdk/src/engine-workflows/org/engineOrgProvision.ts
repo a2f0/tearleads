@@ -1,24 +1,14 @@
-import { ORGANIZATION_TRASH_SLOT_NAMESPACE } from "@tearleads/validators/containerSystemSlot";
-import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
-
-const DEFAULT_PROVISIONED_SYSTEM_CONTAINERS: ReadonlyArray<ProvisionedSystemContainerSpec> =
-  [
-    {
-      icon: "theme:trash",
-      name: "Trash",
-      slotNamespace: ORGANIZATION_TRASH_SLOT_NAMESPACE,
-    },
-  ];
-
 import type { SessionCreateOrganizationResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "./defaultProvisionedSystemContainers";
 
 export async function createOrganizationViaEngine(
   client: EngineClient,

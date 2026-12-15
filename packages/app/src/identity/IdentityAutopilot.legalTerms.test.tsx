@@ -1,6 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
-import * as engineAuthSessionHelpers from "@tearleads/client-sdk/engine-workflows";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
@@ -85,7 +84,7 @@ test(
     );
     const manager = await openIdentityManagerFromPane(view);
     await chooseNewIdentity(manager);
-    using register = spyOn(engineAuthActions, "registerViaEngine");
+    using register = spyOn(engineWorkflows, "registerViaEngine");
 
     // Both documents show, in the text the website publishes.
     await within(manager).findByRole(
@@ -127,7 +126,7 @@ test(
       { legalTermsAgreement: legalTerms },
     );
     await waitForPaneKey(view);
-    using register = spyOn(engineAuthActions, "registerViaEngine");
+    using register = spyOn(engineWorkflows, "registerViaEngine");
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
     expect(register).not.toHaveBeenCalled();
     expect(getPaneStatusText(view)).toMatch(/userId:\s*none/);
@@ -234,11 +233,8 @@ test(
     globalThis.localStorage.removeItem(keptAgreement);
 
     // After a restart nobody has agreed on this page, and none is needed.
-    using boundUserId = spyOn(
-      engineAuthSessionHelpers,
-      "readEngineBoundUserId",
-    );
-    using register = spyOn(engineAuthActions, "registerViaEngine");
+    using boundUserId = spyOn(engineWorkflows, "readEngineBoundUserId");
+    using register = spyOn(engineWorkflows, "registerViaEngine");
     const second = renderLifecyclePane(config, {
       legalTermsAgreement: createLegalTermsAgreementStore(),
     });
@@ -280,7 +276,7 @@ test(
     await waitForPersistedPaneLocalIdentity(namespace);
     // Its registration never lands, as when the key is created offline.
     const unanswered = spyOn(
-      engineAuthActions,
+      engineWorkflows,
       "registerViaEngine",
     ).mockResolvedValue(null);
     let signingFingerprint: string | null = null;
@@ -304,7 +300,7 @@ test(
     // After a relaunch nobody has agreed on this page, and the device binds
     // the key to no account; the agreement kept for the key stands.
     const secondAgreement = createLegalTermsAgreementStore();
-    using register = spyOn(engineAuthActions, "registerViaEngine");
+    using register = spyOn(engineWorkflows, "registerViaEngine");
     const second = renderLifecyclePane(config, {
       legalTermsAgreement: secondAgreement,
     });

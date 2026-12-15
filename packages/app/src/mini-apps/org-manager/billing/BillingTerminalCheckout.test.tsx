@@ -1,6 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
-import * as EnginePurgedOrgRecovery from "@tearleads/client-sdk/engine-workflows";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
@@ -54,18 +53,16 @@ function stubTerminalBilling(status: "deleting" | "purged") {
     spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
       mockEngine.client,
     ),
-    spyOn(EngineOrgBilling, "loadEngineBillingHistory").mockResolvedValue(null),
-    spyOn(EngineOrgBilling, "loadEngineBillingManagementUrl").mockResolvedValue(
-      {
-        managementUrl: null,
-      },
-    ),
+    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
+    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue({
+      managementUrl: null,
+    }),
     spyOn(
-      EngineOrgBilling,
+      engineWorkflows,
       "loadEngineStripeCheckoutOptions",
     ).mockImplementation(loadStripeCheckoutOptions),
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(() => new Promise(() => undefined)),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({

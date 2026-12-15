@@ -5,8 +5,7 @@ import {
   type SessionRecoverOrganizationResult,
   type SyncSubscriptionOption,
 } from "@tearleads/client-sdk";
-import * as EngineOrgBilling from "@tearleads/client-sdk/engine-workflows";
-import * as EnginePurgedOrgRecovery from "@tearleads/client-sdk/engine-workflows";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import type { StripePlanChange } from "@tearleads/validators/response";
 import {
   act,
@@ -319,7 +318,7 @@ test("unpaid purge-recovery refresh keeps awaiting-billing copy and stable refer
     spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
       mockEngine.client,
     ),
-    spyOn(EngineOrgBilling, "loadEngineBilling").mockImplementation(
+    spyOn(engineWorkflows, "loadEngineBilling").mockImplementation(
       async (_client, organizationId) => ({
         ...localFixture.billing,
         organizationId,
@@ -327,7 +326,7 @@ test("unpaid purge-recovery refresh keeps awaiting-billing copy and stable refer
       }),
     ),
     spyOn(
-      EnginePurgedOrgRecovery,
+      engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(recoverPurgedOrganization),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
