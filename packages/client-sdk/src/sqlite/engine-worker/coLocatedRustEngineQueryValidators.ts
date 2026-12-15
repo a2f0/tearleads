@@ -299,7 +299,8 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
         ids.length > 0 &&
         ids.length <= MAX_PROJECTION_QUERY_CONTAINERS &&
         ids.every(isNonEmptyString) &&
-        isOptBool(prop(obj, "includeMetadataDocument"))
+        isOptBool(prop(obj, "includeMetadataDocument")) &&
+        isOptBool(prop(obj, "bypassCache"))
       );
     },
   ],

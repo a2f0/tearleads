@@ -279,6 +279,8 @@ fn exec_login<H: EngineHostCallbacks>(
             "rootContainerId": authed.root_container_id,
             "isRoot": authed.is_root,
             "twoFactorDeviceToken": authed.two_factor_device_token,
+            "userDeviceHeadVersion": authed.user_device_head_version,
+            "userDeviceHeadStateHash": authed.user_device_head_state_hash,
             "signingKeyFingerprint": signing_fp,
             "usedEnrolledDeviceKey": *use_enrolled_device_key,
             "deviceId": resolved.device_id,

@@ -203,7 +203,7 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
     if commit_mode == DocumentSessionCommitMode::Immediate
-        && (persisted || snap.document_id.is_none())
+        && (persisted || (!snap.defer_initial_update && snap.document_id.is_none()))
     {
         let live_slot_ids: Vec<String> =
             snap.attachments.iter().map(|a| a.slot_id.clone()).collect();

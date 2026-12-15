@@ -332,6 +332,7 @@ export interface EngineWasmSyncMethods {
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
+    bypassCache?: boolean,
   ): EngineWasmSyncStatus;
   /**
    * Lists server attachments for a document over the shared single in-flight

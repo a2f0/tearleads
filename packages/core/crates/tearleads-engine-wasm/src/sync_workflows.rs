@@ -270,6 +270,7 @@ impl WasmSyncRuntime {
         host: &H,
         container_ids: Vec<String>,
         include_metadata_document: bool,
+        bypass_cache: bool,
     ) -> Result<Value, (&'static str, String)> {
         self.ensure_workflow_slot(host)?;
         {
@@ -286,6 +287,12 @@ impl WasmSyncRuntime {
                     ));
                 }
             }
+        }
+        if !include_metadata_document
+            && !bypass_cache
+            && let Some(cached) = self.try_cached_container_projections_status(&container_ids)
+        {
+            return Ok(cached);
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();

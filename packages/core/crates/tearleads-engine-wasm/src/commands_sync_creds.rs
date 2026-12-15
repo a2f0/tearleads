@@ -448,13 +448,14 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
     }
     let include_metadata =
         crate::commands_params::opt_bool(params, "includeMetadataDocument", false)?;
+    let bypass_cache = crate::commands_params::opt_bool(params, "bypassCache", false)?;
     state
         .sync
         .as_mut()
         .ok_or_else(|| {
             crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
         })?
-        .start_container_projections_query(host, container_ids, include_metadata)
+        .start_container_projections_query(host, container_ids, include_metadata, bypass_cache)
 }
 
 pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(

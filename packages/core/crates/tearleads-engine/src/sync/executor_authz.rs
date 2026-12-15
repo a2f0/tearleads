@@ -375,36 +375,6 @@ pub(crate) fn build_optional_policies(
     }
 }
 
-fn resolve_update_target_refs(
-    update: &DocumentSyncUpdateWire,
-    doc_projection: &Value,
-    bundle_by_epoch: &[(u32, &Value)],
-) -> Result<Vec<Value>, SyncError> {
-    if let Some(ref targets) = update.authorization_targets {
-        return Ok(targets.iter().map(extract_target_ref_fields).collect());
-    }
-    let key_epoch = update.content_key_epoch();
-    let matching_bundle = bundle_by_epoch
-        .iter()
-        .find(|&&(ep, _)| ep == key_epoch)
-        .map(|&(_, b)| b);
-    let source = matching_bundle
-        .filter(|b| b.get("targets").and_then(Value::as_array).is_some())
-        .or_else(|| {
-            doc_projection
-                .get("contentKeyBundle")
-                .filter(|b| b.get("targets").and_then(Value::as_array).is_some())
-        })
-        .or(matching_bundle)
-        .or_else(|| doc_projection.get("contentKeyBundle"))
-        .ok_or_else(|| SyncError::protocol("missing contentKeyBundle for target refill"))?;
-    let targets = source
-        .get("targets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing targets"))?;
-    Ok(targets.iter().map(extract_target_ref_fields).collect())
-}
-
 fn extract_target_ref_fields(entry: &Value) -> Value {
     let mut obj = Map::new();
     for key in [
@@ -420,27 +390,69 @@ fn extract_target_ref_fields(entry: &Value) -> Value {
     Value::Object(obj)
 }
 
+fn canonicalize_target_refs(entries: &[Value]) -> Vec<Value> {
+    let mut sorted: Vec<Value> = entries.iter().map(extract_target_ref_fields).collect();
+    tearleads_core::canonical::sort_stable_by(&mut sorted, |a, b| {
+        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
+        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
+        compare_canonical_strings(ca, cb)
+    });
+    sorted
+}
+
 fn verify_update_target_hash(
     update: &DocumentSyncUpdateWire,
     target_hash: &str,
     doc_projection: &Value,
     bundle_by_epoch: &[(u32, &Value)],
 ) -> Result<Vec<Value>, SyncError> {
-    let mut sorted_targets = resolve_update_target_refs(update, doc_projection, bundle_by_epoch)?;
-    tearleads_core::canonical::sort_stable_by(&mut sorted_targets, |a, b| {
-        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
-        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
-        compare_canonical_strings(ca, cb)
-    });
-    let computed_target_hash =
-        compute_document_content_key_target_hash(&Value::Array(sorted_targets.clone()))?;
-    if computed_target_hash != target_hash {
+    if let Some(ref explicit) = update.authorization_targets {
+        let sorted = canonicalize_target_refs(explicit);
+        if compute_document_content_key_target_hash(&Value::Array(sorted.clone()))? == target_hash {
+            return Ok(sorted);
+        }
         return Err(SyncError::Crypto(format!(
             "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
             update.id
         )));
     }
-    Ok(sorted_targets)
+    let key_epoch = update.content_key_epoch();
+    let mut candidates: Vec<&[Value]> = Vec::new();
+    let sources = [
+        bundle_by_epoch
+            .iter()
+            .find(|&&(ep, _)| ep == key_epoch)
+            .map(|&(_, b)| b),
+        doc_projection.get("contentKeyBundle"),
+        doc_projection.get("documentKekTargets"),
+    ];
+    for src in sources.into_iter().flatten().chain(
+        bundle_by_epoch
+            .iter()
+            .filter(|&&(ep, _)| ep != key_epoch)
+            .map(|&(_, b)| b),
+    ) {
+        if let Some(arr) = src.get("targets").and_then(Value::as_array)
+            && !arr.is_empty()
+        {
+            candidates.push(arr.as_slice());
+        }
+    }
+    if candidates.is_empty() {
+        return Err(SyncError::protocol(
+            "missing contentKeyBundle targets for target refill",
+        ));
+    }
+    for raw in candidates {
+        let sorted = canonicalize_target_refs(raw);
+        if compute_document_content_key_target_hash(&Value::Array(sorted.clone()))? == target_hash {
+            return Ok(sorted);
+        }
+    }
+    Err(SyncError::Crypto(format!(
+        "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
+        update.id
+    )))
 }
 
 #[allow(clippy::type_complexity)]

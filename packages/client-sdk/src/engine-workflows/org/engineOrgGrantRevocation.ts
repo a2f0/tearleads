@@ -159,6 +159,7 @@ async function revokeEngineUserContainerGrant(input: {
       env.client,
       [containerId],
       false,
+      attempt > 0 ? { bypassCache: true } : undefined,
     );
     const entry = projections.find(
       (item) => item.containerId === containerId && item.kind === "projection",

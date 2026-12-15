@@ -58,21 +58,21 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
     let app_kind = &engine.config().app_kind;
     let res = storage.exec(&SqlQuery {
-        sql: r#"SELECT d.local_id,
-                       COALESCE(NULLIF(p.container_id, ''), (
-                         SELECT l.container_id FROM "document_container_projection" l
-                         WHERE l.document_id = d.local_id
-                         ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1
-                       )) AS container_id
-                FROM "documents" d
-                LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-                WHERE d.app_kind = ?1
-                  AND d.document_id IS NULL
-                  AND d.sync_failure_code IS NULL
-                  AND d.sync_failure_message IS NULL
-                ORDER BY d.updated_at ASC, d.local_id ASC
-                LIMIT 256"#
-            .to_owned(),
+        sql: concat!(
+            r#"SELECT d.local_id, COALESCE(NULLIF(p.container_id, ''), ("#,
+            r#"SELECT l.container_id FROM "document_container_projection" l "#,
+            r#"WHERE l.document_id = d.local_id ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1"#,
+            r#")) AS container_id FROM "documents" d "#,
+            r#"LEFT JOIN "document_projection" p ON p.local_id = d.local_id "#,
+            r#"WHERE d.app_kind = ?1 AND d.document_id IS NULL "#,
+            r#"AND d.sync_failure_code IS NULL AND d.sync_failure_message IS NULL "#,
+            r#"AND (EXISTS (SELECT 1 FROM "document_history_updates" u "#,
+            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id AND u.update_id IS NOT NULL) "#,
+            r#"OR NOT EXISTS (SELECT 1 FROM "document_history_updates" u "#,
+            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id)) "#,
+            r#"ORDER BY d.updated_at ASC, d.local_id ASC LIMIT 256"#,
+        )
+        .to_owned(),
         bindings: vec![SqlValue::Text(app_kind.clone())],
     })?;
     for row in &res.rows {

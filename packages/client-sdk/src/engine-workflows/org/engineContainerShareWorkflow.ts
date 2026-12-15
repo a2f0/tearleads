@@ -179,7 +179,11 @@ async function dispatchUserShareWithRetries(input: {
   } = input;
   const maxAttempts = 4;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const projection = await loadContainerProjection(client, containerId);
+    const projection = await loadContainerProjection(
+      client,
+      containerId,
+      attempt > 0,
+    );
     if (!projection) return false;
     if (hasMatchingDirectUserGrant(projection, userId, accessLevel)) {
       return true;

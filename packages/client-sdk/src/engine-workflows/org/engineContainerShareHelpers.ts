@@ -35,11 +35,13 @@ import {
 export async function loadContainerProjection(
   client: EngineClient,
   containerId: string,
+  bypassCache = false,
 ): Promise<Readonly<Record<string, unknown>> | null> {
   const projections = await runEngineSyncQueryContainerProjections(
     client,
     [containerId],
     false,
+    bypassCache ? { bypassCache: true } : undefined,
   );
   const entry = projections.find(
     (item) => item.containerId === containerId && item.kind === "projection",
@@ -221,26 +223,24 @@ export async function resolveUserShareRecipientFingerprint(input: {
     }
   };
   let readModel = await loadModel();
-  let expectedRecipientFp = readModel
-    ? readNonEmptyString(
-        readModel.directoryUsers.find((u) => u.userId === input.userId)
-          ?.signingKeyFingerprint,
-      )
-    : null;
-  if (!expectedRecipientFp) {
+  if (!readModel) return null;
+  let directoryEntry = readModel.directoryUsers.find(
+    (u) => u.userId === input.userId,
+  );
+  if (!directoryEntry) {
     await syncEngineOrgReadModelOnce(
       input.client,
       input.organizationId,
       input.callerUserId,
     ).catch(() => undefined);
     readModel = await loadModel();
-    expectedRecipientFp = readModel
-      ? readNonEmptyString(
-          readModel.directoryUsers.find((u) => u.userId === input.userId)
-            ?.signingKeyFingerprint,
-        )
-      : null;
+    directoryEntry = readModel?.directoryUsers.find(
+      (u) => u.userId === input.userId,
+    );
   }
+  const expectedRecipientFp = readNonEmptyString(
+    directoryEntry?.signingKeyFingerprint,
+  );
   if (!readModel || !expectedRecipientFp) return null;
   return {
     expectedRecipientFp,

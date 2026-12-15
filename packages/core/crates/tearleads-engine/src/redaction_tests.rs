@@ -222,6 +222,8 @@ fn sync_secret_and_credential_types_redact_debug_output() {
         root_container_id: None,
         is_root: false,
         two_factor_device_token: Some("SECRET_NEW_DEV_TOK_888".to_owned()),
+        user_device_head_version: None,
+        user_device_head_state_hash: None,
     };
 
     let all_debug = format!(

@@ -417,7 +417,11 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     });
     expect(
       await removeEngineDevice(harness.client, tearleads, "dev-2"),
-    ).toEqual({ status: "removed", thisInstall: false });
+    ).toEqual({
+      personalOrgRotated: false,
+      status: "removed",
+      thisInstall: false,
+    });
 
     expect((await getEngineTwoFactorStatus(harness.client)).enabled).toBe(true);
     const setup = await beginEngineTwoFactorSetup(harness.client, tearleads);

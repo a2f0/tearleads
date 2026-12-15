@@ -407,8 +407,9 @@ export async function recoverEngineWithSeedPhrase(
     };
   }
   if (
-    tearleads.identity.signingFingerprint !== signingFingerprint ||
-    tearleads.identity.signingKeyPair !== null
+    (tearleads.identity.signingFingerprint !== signingFingerprint ||
+      tearleads.identity.signingKeyPair !== null) &&
+    seedPhrase.trim().split(/\s+/u).length === 24
   ) {
     const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
     const signingPublicKey = derived.signingKeyPair.signingPublicKey.slice();

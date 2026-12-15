@@ -374,12 +374,30 @@ export function createEngineDataFacades(
   });
   const openTree = (): ContainerContentsStore => {
     if (!cachedTree) {
-      const store = getOrCreateEngineContainerContentsStore(
+      const base = getOrCreateEngineContainerContentsStore(
         engine,
         buildContainerRuntime(),
         origin,
       );
-      openCleanups.push(store.subscribe(() => {}));
+      openCleanups.push(base.subscribe(() => {}));
+      const store: ContainerContentsStore = {
+        ...base,
+        async ensureSystemContainer(systemSlot, name, options) {
+          const rootId = shell.session.containerId;
+          if (
+            !options?.deferRemoteSync &&
+            rootId &&
+            shell.session.isAuthenticated &&
+            shell.network.online &&
+            !base.getSnapshot().nodes.some((n) => n.id === rootId)
+          ) {
+            await base.refresh().catch(() => false);
+            await waitForEngineIdle(engine).catch(() => undefined);
+            await base.refreshLocalContainers().catch(() => undefined);
+          }
+          return base.ensureSystemContainer(systemSlot, name, options);
+        },
+      };
       cachedTree = store;
     }
     cachedTree.updateRuntime(buildContainerRuntime());

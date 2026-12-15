@@ -52,6 +52,7 @@ function createSyncQueryMethods(callJson: SyncCallJson) {
     syncQueryContainerProjections(
       containerIds: ReadonlyArray<string>,
       includeMetadataDocument?: boolean,
+      bypassCache?: boolean,
     ) {
       return decodeSyncStatus(
         callJson("syncQueryContainerProjections", {
@@ -59,6 +60,7 @@ function createSyncQueryMethods(callJson: SyncCallJson) {
           ...(includeMetadataDocument !== undefined
             ? { includeMetadataDocument }
             : {}),
+          ...(bypassCache !== undefined ? { bypassCache } : {}),
         }),
       );
     },

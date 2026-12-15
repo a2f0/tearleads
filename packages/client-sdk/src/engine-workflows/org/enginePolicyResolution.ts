@@ -195,6 +195,7 @@ export async function resolveEngineUserEncryptionTarget(input: {
     operation: "deviceStateRead",
     rootRecoveryPublicKeyBase64: importedKeys.encapsulationPublicKeyBase64,
     rootSigningPublicKeyBase64: importedKeys.signingPublicKeyBase64,
+    ...(input.useCachedPin !== false ? { useCachedEnrollment: true } : {}),
     userId: input.userId,
   });
   const deviceHead = parseVerifiedDeviceHead(deviceState);
@@ -277,9 +278,6 @@ async function importCandidatePolicySigner(
   const signingPublicKeyBase64 = readNonEmptyString(
     readRecordField(imported, "signingPublicKey"),
   );
-  const encapsulationPublicKeyBase64 = readNonEmptyString(
-    readRecordField(imported, "encapsulationPublicKey"),
-  );
   const verifiedFp = readNonEmptyString(
     readRecordField(imported, "signingKeyFingerprint"),
   );
@@ -287,22 +285,6 @@ async function importCandidatePolicySigner(
     return;
   }
   push(user.userId, verifiedFp, signingPublicKeyBase64, "root");
-  if (!encapsulationPublicKeyBase64) return;
-  const deviceState = await runEngineRemoteAuthWorkflow(client, {
-    operation: "deviceStateRead",
-    rootRecoveryPublicKeyBase64: encapsulationPublicKeyBase64,
-    rootSigningPublicKeyBase64: signingPublicKeyBase64,
-    userId: user.userId,
-  }).catch(() => null);
-  if (!deviceState) return;
-  for (const dev of parseDeviceSigners(deviceState)) {
-    push(
-      user.userId,
-      dev.signingKeyFingerprint,
-      dev.signingPublicKeyBase64,
-      dev.deviceId,
-    );
-  }
 }
 
 export async function collectEnginePolicySigners(input: {

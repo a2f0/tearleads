@@ -274,7 +274,11 @@ export async function removeEngineDevice(
     },
     apiBaseUrl,
   );
-  if (outcome.status === "removed" && !outcome.thisInstall) {
+  if (
+    outcome.status === "removed" &&
+    !outcome.thisInstall &&
+    tearleads.session.snapshot.defaultOrganizationId
+  ) {
     const personalOrgRotated = await flushEnginePersonalOrgRotation(
       client,
       tearleads,

@@ -43,18 +43,15 @@ impl std::fmt::Debug for TwoFactorCredential<'_> {
 /// Optional parameters for [`authenticate_with_signing_key`].
 #[derive(Default, Clone)]
 pub struct AuthenticateOptions<'a> {
-    /// Target user ID being authenticated. Refuses mismatched active sessions
-    /// before `/auth/challenge` and revokes mismatched `/auth/verify` tokens.
+    /// Target user ID being authenticated.
     pub user_id: Option<&'a str>,
-    /// Pre-fetched 64-hex challenge string from `POST /auth/challenge`. When
-    /// `Some`, skips issuing a second `POST /auth/challenge` request.
+    /// Pre-fetched 64-hex challenge string from `POST /auth/challenge`.
     pub challenge_hex: Option<&'a str>,
     /// Two-factor verification code when prompted (`401 two_factor_required`).
     pub two_factor: Option<TwoFactorCredential<'a>>,
     /// Whether the server should remember this device for 2FA (`rememberDevice`).
     pub remember_device: bool,
-    /// Request a short-lived single-use device handoff token (`singleUseDeviceToken`)
-    /// when `two_factor` is supplied and `remember_device` is `false`.
+    /// Request a short-lived single-use device handoff token (`singleUseDeviceToken`).
     pub single_use_device_token: bool,
     /// Trusted-device token returned by a previous 2FA login.
     pub two_factor_device_token: Option<&'a str>,
@@ -76,8 +73,7 @@ impl std::fmt::Debug for AuthenticateOptions<'_> {
     }
 }
 
-/// Result returned by [`authenticate_with_signing_key`] after binding the new
-/// [`SessionContext`] on the client.
+/// Result returned by [`authenticate_with_signing_key`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct AuthenticatedSession {
     /// Actor-bound session context installed on [`SyncHttpClient`].
@@ -90,6 +86,10 @@ pub struct AuthenticatedSession {
     pub is_root: bool,
     /// Newly issued trusted-device 2FA token, if any.
     pub two_factor_device_token: Option<String>,
+    /// Server-reported head version of the user's device chain at verify time.
+    pub user_device_head_version: Option<i64>,
+    /// Server-reported head stateHash of the user's device chain at verify time.
+    pub user_device_head_state_hash: Option<String>,
 }
 
 impl std::fmt::Debug for AuthenticatedSession {
@@ -102,6 +102,11 @@ impl std::fmt::Debug for AuthenticatedSession {
             .field(
                 "two_factor_device_token",
                 &self.two_factor_device_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("user_device_head_version", &self.user_device_head_version)
+            .field(
+                "user_device_head_state_hash",
+                &self.user_device_head_state_hash,
             )
             .finish()
     }
@@ -192,12 +197,24 @@ where
         client.revoke_token_best_effort(&old_token);
     }
 
+    let user_device_head = resp.get("userDeviceHead").and_then(Value::as_object);
+    let user_device_head_version = user_device_head
+        .and_then(|h| h.get("version"))
+        .and_then(Value::as_i64);
+    let user_device_head_state_hash = user_device_head
+        .and_then(|h| h.get("stateHash"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
     Ok(AuthenticatedSession {
         session,
         organization_id: opt_non_empty_str(&resp, "organizationId"),
         root_container_id: opt_non_empty_str(&resp, "rootContainerId"),
         is_root: resp.get("isRoot").and_then(Value::as_bool).unwrap_or(false),
         two_factor_device_token: opt_non_empty_str(&resp, "twoFactorDeviceToken"),
+        user_device_head_version,
+        user_device_head_state_hash,
     })
 }
 
@@ -332,17 +349,16 @@ where
     K: ClockPort + ?Sized,
 {
     validate_path_segment(user_id, "userId")?;
-    let path = format!("/auth/user-identity/{user_id}");
-    let resp = client.get_json(&path, true)?;
-    verify_and_pin_user_identity_response_with_expected(
-        storage,
+    let resp = client.get_json(&format!("/auth/user-identity/{user_id}"), true)?;
+    let pin = verify_user_identity_response_unpinned(
         client.api_origin(),
         user_id,
         &resp,
         provenance,
         now_iso,
         expected,
-    )
+    )?;
+    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 
 pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
@@ -354,9 +370,10 @@ pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<TrustedUserIdentityPin, SyncError> {
     let expected = ExpectedUserIdentityFingerprints::default();
-    verify_and_pin_user_identity_response_with_expected(
-        storage, api_origin, user_id, resp, provenance, now_iso, expected,
-    )
+    let pin = verify_user_identity_response_unpinned(
+        api_origin, user_id, resp, provenance, now_iso, expected,
+    )?;
+    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 
 pub(crate) fn verify_user_identity_response_unpinned(
@@ -425,23 +442,7 @@ pub(crate) fn verify_user_identity_response_unpinned(
     })
 }
 
-fn verify_and_pin_user_identity_response_with_expected<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    resp: &Value,
-    provenance: IdentityPinProvenance,
-    now_iso: &str,
-    expected: ExpectedUserIdentityFingerprints<'_>,
-) -> Result<TrustedUserIdentityPin, SyncError> {
-    let pin = verify_user_identity_response_unpinned(
-        api_origin, user_id, resp, provenance, now_iso, expected,
-    )?;
-    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
-}
-
-/// Checks optional caller-supplied fingerprint expectations against verified
-/// identity keys.
+/// Checks optional caller-supplied fingerprint expectations against verified keys.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when any supplied expectation does not match.
@@ -454,41 +455,37 @@ pub fn verify_expected_identity_fingerprints(
     enc_fp: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<(), SyncError> {
-    if let Some(exp) = expected.signing_key_fingerprint
-        && signing_fp != exp
+    if expected
+        .signing_key_fingerprint
+        .is_some_and(|exp| signing_fp != exp)
     {
         return Err(SyncError::crypto(
             "fetched user signingKeyFingerprint does not match expected fingerprint",
         ));
     }
-    if let Some(exp) = expected.encapsulation_key_fingerprint
-        && enc_fp != exp
+    if expected
+        .encapsulation_key_fingerprint
+        .is_some_and(|exp| enc_fp != exp)
     {
         return Err(SyncError::crypto(
             "fetched user encapsulationKeyFingerprint does not match expected fingerprint",
         ));
     }
-    if let Some(exp) = expected.bundle_fingerprint {
-        let actual = user_identity_bundle_fingerprint(api_origin, user_id, signing_pk, enc_pk);
-        if actual != exp {
-            return Err(SyncError::crypto(
-                "fetched user identity bundle fingerprint does not match expected fingerprint",
-            ));
-        }
+    if let Some(exp) = expected.bundle_fingerprint
+        && user_identity_bundle_fingerprint(api_origin, user_id, signing_pk, enc_pk) != exp
+    {
+        return Err(SyncError::crypto(
+            "fetched user identity bundle fingerprint does not match expected fingerprint",
+        ));
     }
     Ok(())
 }
 
-#[inline(never)]
 fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
-    val.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    opt_non_empty_str(val, key)
         .ok_or_else(|| SyncError::Protocol(format!("auth response missing string field {key}")))
 }
 
-#[inline(never)]
 fn opt_non_empty_str(val: &Value, key: &str) -> Option<String> {
     val.get(key)
         .and_then(Value::as_str)

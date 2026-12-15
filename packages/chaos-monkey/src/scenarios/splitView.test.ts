@@ -260,6 +260,7 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
 
   await world.shareWithUser(alice, folder, carol);
   expect(await readText(carolDevice, ref)).toBe("seed\n");
+  await carolDevice.idle();
   capturing = false;
 
   if (!capturedDoc || !capturedContainer || !capturedSync) {

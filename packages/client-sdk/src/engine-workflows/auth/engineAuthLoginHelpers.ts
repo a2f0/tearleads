@@ -371,11 +371,28 @@ export async function ensureRootLoginDeviceEnrolled(input: {
         userId,
       })
       .catch(() => null);
-    const enrolledDeviceId =
+    const enrolled =
       existing?.kind === "deviceEnrollment" &&
       existing.enrollment?.status === "enrolled"
-        ? existing.enrollment.deviceId
+        ? existing.enrollment
         : null;
+    const serverHeadHash = readNonEmptyString(
+      readRecordField(input.data, "userDeviceHeadStateHash"),
+    );
+    const serverHeadVersion = readRecordField(
+      input.data,
+      "userDeviceHeadVersion",
+    );
+    if (
+      enrolled &&
+      (!serverHeadHash ||
+        (enrolled.chainStateHash === serverHeadHash &&
+          (typeof serverHeadVersion !== "number" ||
+            enrolled.chainVersion === serverHeadVersion)))
+    ) {
+      return;
+    }
+    const enrolledDeviceId = enrolled?.deviceId ?? null;
     await enqueueClientWorkflow(input.client, async () => {
       await input.client.dispatch({
         config: {

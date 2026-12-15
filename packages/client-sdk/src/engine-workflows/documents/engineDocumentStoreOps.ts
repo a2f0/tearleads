@@ -291,7 +291,7 @@ export async function runEngineCheckHeldAttachments(
   }
 }
 
-export function requestEngineDocumentSync(
+export async function requestEngineDocumentSync(
   ctx: EngineDocumentOpsContext,
   includeAttachments: boolean,
   ifNeeded = false,
@@ -299,14 +299,19 @@ export function requestEngineDocumentSync(
   const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
   const containerId = ctx.getContainerId();
   if (targetDocId) {
-    const docPromise = ctx.client.dispatch({
-      documentId: targetDocId,
-      ...(ifNeeded ? { ifNeeded: true } : {}),
-      localId: ctx.localId,
-      method: "syncRequestDocumentSync",
-    });
+    const docOk = await ctx.client
+      .dispatch({
+        documentId: targetDocId,
+        ...(ifNeeded ? { ifNeeded: true } : {}),
+        localId: ctx.localId,
+        method: "syncRequestDocumentSync",
+      })
+      .then(
+        () => true,
+        () => false,
+      );
     if (includeAttachments) {
-      void ctx.client
+      await ctx.client
         .dispatch({
           documentId: targetDocId,
           localId: ctx.localId,
@@ -314,15 +319,12 @@ export function requestEngineDocumentSync(
         })
         .catch(() => undefined);
     }
-    return docPromise.then(
-      () => true,
-      () => false,
-    );
+    return docOk;
   }
   if (ifNeeded) {
     // Local-only documents already enqueue `LocalIntents` on commit/recovery;
     // do not force a container document-lane crawl (`POST /containers/documents/query`).
-    return Promise.resolve(true);
+    return true;
   }
   return ctx.client
     .dispatch({
@@ -343,15 +345,21 @@ function isDocSyncStatusSettled(
   if (status.lifecycle !== "active" || !status.authenticated) {
     return true;
   }
+  if (
+    status.pendingHttpRequestId !== null ||
+    status.rootRefreshInProgress === true ||
+    status.discoveryHttpInFlight === true
+  ) {
+    return false;
+  }
+  if (documentId === null) {
+    return status.primaryAttention === null;
+  }
   const matches = (entry: {
     readonly documentId: string;
     readonly localId: string;
-  }) =>
-    entry.localId === localId ||
-    (documentId !== null && entry.documentId === documentId);
+  }) => entry.localId === localId || entry.documentId === documentId;
   return (
-    status.pendingHttpRequestId === null &&
-    status.rootRefreshInProgress !== true &&
     !status.pendingDocumentSyncs.some(matches) &&
     !status.pendingAttachmentSyncs.some(matches)
   );
