@@ -93,7 +93,11 @@ export function useExplorerDocumentViewModel(params: {
       documentSummaries,
       logError: appData.util.logError,
     });
-  const selection = useExplorerSelection(nodes, documentSummaries);
+  const selection = useExplorerSelection(nodes, documentSummaries, {
+    preferredOrganizationId:
+      appData.auth.organizationId ?? appData.auth.defaultOrganizationId ?? null,
+    preferredRootContainerId: appData.state.containerId ?? null,
+  });
 
   return {
     accessibleOrganizationIds,
