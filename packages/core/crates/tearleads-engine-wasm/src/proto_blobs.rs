@@ -1,12 +1,13 @@
 //! Stateful Protobuf handlers for `EngineBlobService` and `EngineThumbnailService`.
 
 use tearleads_client::ports::SqlRow;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailRecord, BlobThumbnailStatus as RepoThumbnailStatus,
     count_blobs_needing_thumbnails, delete_blob_thumbnail, get_blob_thumbnail,
     list_blobs_needing_thumbnails, record_blob_thumbnail,
 };
-use tearleads_engine::blobs::BlobStorePort as _;
+use tearleads_engine::blobs::{BlobError, BlobStorePort as _};
 use tearleads_proto::engine::v1::{
     BlobEncryptionOverride, BlobInfoAttachmentKind, BlobInfoReference, BlobInfoRow,
     BlobInfoSortDirection, BlobInfoSortKey, BlobThumbnailCandidate, BlobThumbnailEntry,
@@ -55,11 +56,30 @@ fn encode_proto_reference(row: &SqlRow) -> BlobInfoReference {
     }
 }
 
+fn map_blob_err(err: BlobError) -> EngineProtoError {
+    EngineProtoError::from_cmd_err(crate::cmd_errors::blob_err(err))
+}
+
+fn map_repo_err(err: RepoError) -> EngineProtoError {
+    EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err))
+}
+
 fn map_repo_thumbnail_status(status: RepoThumbnailStatus) -> BlobThumbnailStatus {
     match status {
         RepoThumbnailStatus::Ready => BlobThumbnailStatus::Ready,
         RepoThumbnailStatus::Unrenderable => BlobThumbnailStatus::Unrenderable,
     }
+}
+
+fn with_thumbnail_key<'h, 'k, H: EngineHostCallbacks, T>(
+    host: &'h H,
+    raw_key: &'k str,
+    op: impl FnOnce(&mut HostStoragePort<'h, H>, &'k str) -> Result<T, RepoError>,
+) -> Result<(&'k str, T), EngineProtoError> {
+    let storage_key = require_non_empty(raw_key, "storageKey")?;
+    let mut storage = HostStoragePort::new(host);
+    let value = op(&mut storage, storage_key).map_err(map_repo_err)?;
+    Ok((storage_key, value))
 }
 
 impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, H> {
@@ -80,7 +100,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             .map_err(EngineProtoError::from_cmd_err)?;
         blobs
             .write_blob(storage_key, &request.data)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::blob_err(err)))?;
+            .map_err(map_blob_err)?;
         Ok(WriteBlobResponse {
             storage_key: storage_key.to_owned(),
             byte_length,
@@ -93,9 +113,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             .state
             .open_encrypted_blob_store_raw(self.host, override_ref(request.encryption.as_ref()))
             .map_err(EngineProtoError::from_cmd_err)?;
-        let maybe_bytes = blobs
-            .read_blob(storage_key)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::blob_err(err)))?;
+        let maybe_bytes = blobs.read_blob(storage_key).map_err(map_blob_err)?;
         let data = match maybe_bytes {
             Some(mut plain) => {
                 if plain.len() > MAX_BACKUP_ARCHIVE_BYTES {
@@ -124,9 +142,7 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             .state
             .open_encrypted_blob_store_raw(self.host, override_ref(request.encryption.as_ref()))
             .map_err(EngineProtoError::from_cmd_err)?;
-        blobs
-            .delete_blob(storage_key)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::blob_err(err)))?;
+        blobs.delete_blob(storage_key).map_err(map_blob_err)?;
         Ok(DeleteBlobResponse {
             storage_key: storage_key.to_owned(),
             deleted: true,
@@ -195,10 +211,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         &mut self,
         request: GetBlobThumbnailRequest,
     ) -> Result<GetBlobThumbnailResponse, Self::Error> {
-        let storage_key = require_non_empty(&request.storage_key, "storageKey")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let found = get_blob_thumbnail(&mut storage, storage_key)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let (_, found) = with_thumbnail_key(self.host, &request.storage_key, get_blob_thumbnail)?;
         let thumbnail = found.map(|row| BlobThumbnailEntry {
             storage_key: row.storage_key,
             status: map_repo_thumbnail_status(row.status).into(),
@@ -239,8 +252,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             },
         };
         let mut storage = HostStoragePort::new(self.host);
-        record_blob_thumbnail(&mut storage, &record)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        record_blob_thumbnail(&mut storage, &record).map_err(map_repo_err)?;
         self.state
             .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         Ok(RecordBlobThumbnailResponse {
@@ -254,10 +266,8 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         &mut self,
         request: DeleteBlobThumbnailRequest,
     ) -> Result<DeleteBlobThumbnailResponse, Self::Error> {
-        let storage_key = require_non_empty(&request.storage_key, "storageKey")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let deleted = delete_blob_thumbnail(&mut storage, storage_key)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let (storage_key, deleted) =
+            with_thumbnail_key(self.host, &request.storage_key, delete_blob_thumbnail)?;
         self.state
             .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         Ok(DeleteBlobThumbnailResponse {
@@ -281,10 +291,9 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             Some(n) => usize::try_from(n).unwrap_or(1000).min(1000),
         };
         let mut storage = HostStoragePort::new(self.host);
-        let total_count = count_blobs_needing_thumbnails(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let candidates = list_blobs_needing_thumbnails(&mut storage, after, limit)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let total_count = count_blobs_needing_thumbnails(&mut storage).map_err(map_repo_err)?;
+        let candidates =
+            list_blobs_needing_thumbnails(&mut storage, after, limit).map_err(map_repo_err)?;
         Ok(ListBlobsNeedingThumbnailsResponse {
             candidates: candidates
                 .into_iter()
