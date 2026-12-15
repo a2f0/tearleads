@@ -72,7 +72,7 @@ async function buildCarriedDescendantRekeys(input: {
 
   const bundles = new Map(input.rotatedBundles);
   const keks = new Map(input.rotatedKeks);
-  const paths = new Map(input.rotatedPaths);
+  const paths = new Map(input.rotatedPaths ?? []);
   const carried: ContainerMutationRequest[] = [];
 
   for (const { containerId, fetched } of projections) {

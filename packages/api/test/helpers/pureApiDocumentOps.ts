@@ -391,9 +391,6 @@ export async function syncPureApiDocument(input: {
       authorizingManifestHashes: authorizingContainerPathRefs.flatMap((path) =>
         path.map((ref) => ref.manifestHash),
       ),
-      ...(nextContentKeyEpoch === existingBundle.contentKeyEpoch
-        ? { contentKeyCommitment: existingBundle.contentKeyCommitment }
-        : {}),
       contentKeyEpoch: nextContentKeyEpoch,
       documentId: input.documentId,
       linkSetManifestHash: projection.documentManifest.manifestHash,

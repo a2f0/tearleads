@@ -1,14 +1,21 @@
 import { expect, test } from "bun:test";
 import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { isDocumentSyncResponse } from "@tearleads/validators/response";
+import {
+  isContainerWriterProjectionResponse,
+  isDocumentSyncResponse,
+} from "@tearleads/validators/response";
 import { MAX_INLINE_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import {
+  buildBareRekeyMutation,
   createPureApiChild,
+  fetchContainerProjection,
   rekeyPureApiContainer,
   sharePureApiContainer,
 } from "../../../test/helpers/pureApiContainerOps";
@@ -22,6 +29,7 @@ import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
+import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 
 const DEEP_DESCENDANT_COUNT = MAX_INLINE_CONTAINER_REKEYS + 2;
 
@@ -256,3 +264,103 @@ test("shallow 2-level inline repair commits post-rekey targets and updates docum
   expect(targetForLeaf?.containerManifestHash).toBe(afterLeaf?.manifestHash);
   expect(targetForLeaf?.containerKeyEpoch).toBeGreaterThan(1);
 }, 30_000);
+
+test("document sync commits an inline root rekey against post-rekey targets", async () => {
+  const owner = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  const root = await bootstrapRoot(owner);
+  const rootId = root.kekState.containerId;
+  const organizationId = String(
+    Reflect.get(root.bundle.state, "organizationId"),
+  );
+  const created = await createPureApiDocument({
+    containerId: rootId,
+    owner,
+  });
+  const rotatedRoot = await buildBareRekeyMutation(owner, rootId);
+  const nextTargets = [
+    {
+      containerId: rootId,
+      containerKeyEpoch: rotatedRoot.kekState.containerKeyEpoch,
+      containerKeyEpochId: rotatedRoot.kekState.containerKeyEpochId,
+      containerManifestHash: rotatedRoot.bundle.manifestHash,
+      ...contentKeyEnvelopeFixture(
+        "Document",
+        `inline-root-rekey:${created.documentId}`,
+      ),
+    },
+  ];
+  const nextTargetHash = await computeDocumentContentKeyTargetHash(
+    nextTargets.map((entry) => ({
+      containerId: entry.containerId,
+      containerKeyEpoch: entry.containerKeyEpoch,
+      containerKeyEpochId: entry.containerKeyEpochId,
+      containerManifestHash: entry.containerManifestHash,
+    })),
+  );
+  const signedBundle = await buildSignedDocumentContentKeyBundleArtifacts({
+    authorizingManifestHashes: [rotatedRoot.bundle.manifestHash],
+    contentKeyEpoch: created.contentKeyEpoch + 1,
+    documentId: created.documentId,
+    linkSetManifestHash: created.manifestHash,
+    openingContainerManifestHashes: [rotatedRoot.bundle.manifestHash],
+    organizationId,
+    signer: owner,
+  });
+  const contentKeyBundle = {
+    ...signedBundle,
+    contentKeyEpoch: created.contentKeyEpoch + 1,
+    documentId: created.documentId,
+    linkSetManifestHash: created.manifestHash,
+    targetHash: nextTargetHash,
+    targets: nextTargets,
+  };
+  const { request, updateId } = await createSignedDocumentSyncRequest({
+    authorizingContainerPathRefs: [
+      [{ containerId: rootId, manifestHash: rotatedRoot.bundle.manifestHash }],
+    ],
+    contentKeyBundle,
+    created,
+    includeContentKeyBundle: true,
+    owner,
+    root: { bundle: rotatedRoot.bundle, kekState: rotatedRoot.kekState },
+  });
+  const syncRes = await postJson({
+    path: `/documents/${created.documentId}/sync`,
+    request: {
+      ...request,
+      containerRekeys: [rotatedRoot.request],
+      inlineRekeyCommitId: new Bun.CryptoHasher("sha256")
+        .update(
+          `inline-root:${created.documentId}:${rotatedRoot.bundle.manifestHash}`,
+        )
+        .digest("hex"),
+    },
+    token: owner.token,
+  });
+  expect(syncRes.status, await syncRes.clone().text()).toBe(200);
+  const syncBody = await syncRes.json();
+  expect(isDocumentSyncResponse(syncBody)).toBe(true);
+  if (!isDocumentSyncResponse(syncBody)) {
+    throw new Error("Expected inline root rekey sync response");
+  }
+  expect(syncBody.acceptedOutgoingUpdateIds).toContain(updateId);
+
+  const rootProjection = await fetchContainerProjection(owner, rootId);
+  expect(isContainerWriterProjectionResponse(rootProjection.projection)).toBe(
+    true,
+  );
+  expect(rootProjection.bundle.manifestHash).toBe(
+    rotatedRoot.bundle.manifestHash,
+  );
+  const docProjection = await fetchDocumentProjection(
+    owner,
+    created.documentId,
+  );
+  expect(
+    docProjection.documentKekTargets.linkedContainerManifestHashes,
+  ).toEqual([rotatedRoot.bundle.manifestHash]);
+  expect(docProjection.contentKeyBundle.targetHash).toBe(nextTargetHash);
+  expect(docProjection.contentKeyBundleStale).toBeUndefined();
+}, 20_000);

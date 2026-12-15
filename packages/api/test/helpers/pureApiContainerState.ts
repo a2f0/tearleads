@@ -132,6 +132,7 @@ function nextStateForRotation(
       parentContainerId: body.parentContainerId,
       parentManifestHash: body.parentManifestHash,
       previousManifestHash,
+      referencedUserDeviceHeads: body.referencedUserDeviceHeads,
     };
   }
   throw new Error(`Unsupported rotation eventType: ${body.eventType}`);
