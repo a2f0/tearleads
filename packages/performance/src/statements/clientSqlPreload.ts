@@ -1,13 +1,9 @@
 /**
  * Bun test preload that records client SQLite statements and serialized
- * mutation-lock holds via `@tearleads/client-sdk/sqlite` into a bounded JSONL
- * file (`PERF_CLIENT_SQL_OUT`). Used by `perf:canaries --client-statements`.
+ * mutation-lock holds into a bounded JSONL file (`PERF_CLIENT_SQL_OUT`) via a
+ * process-global observer hook (`tearleads.perf.clientSqlObserver`).
  */
 import { beforeEach } from "bun:test";
-import {
-  observeClientSqlMutations,
-  observeClientSqlStatements,
-} from "@tearleads/client-sdk/sqlite";
 import { createCaptureWriter } from "./captureFile";
 import type { ClientSqlRecord } from "./clientSqlSummary";
 import { phaseFromConsole, phaseStartFromConsole } from "./recorder";
@@ -18,6 +14,23 @@ interface ClientSqlEnv {
   readonly PERF_CLIENT_SQL_LIMIT?: string;
 }
 
+interface ObservedClientSqlStatement {
+  readonly bindCount: number;
+  readonly durationMs: number;
+  readonly failed: boolean;
+  readonly inMutationLock: boolean;
+  readonly rowCount: number;
+  readonly sql: string;
+}
+
+interface ObservedClientSqlMutation {
+  readonly failed: boolean;
+  readonly holdMs: number;
+  readonly statements: number;
+  readonly waitMs: number;
+}
+
+const CLIENT_SQL_OBSERVER_KEY = Symbol.for("tearleads.perf.clientSqlObserver");
 const defaultLimit = 500_000;
 
 function readEnv(env: ClientSqlEnv) {
@@ -55,28 +68,29 @@ beforeEach(() => {
   testNumber += 1;
 });
 
-observeClientSqlStatements((stmt) => {
-  record({
-    kind: "stmt",
-    label: currentLabel(),
-    sql: stmt.sql,
-    bindCount: stmt.bindCount,
-    durationMs: stmt.durationMs,
-    rows: stmt.rowCount,
-    inLock: stmt.inMutationLock,
-    failed: stmt.failed,
-  });
-});
-
-observeClientSqlMutations((mut) => {
-  record({
-    kind: "mutation",
-    label: currentLabel(),
-    waitMs: mut.waitMs,
-    holdMs: mut.holdMs,
-    statements: mut.statements,
-    failed: mut.failed,
-  });
+Reflect.set(globalThis, CLIENT_SQL_OBSERVER_KEY, {
+  onMutation(mut: ObservedClientSqlMutation): void {
+    record({
+      kind: "mutation",
+      label: currentLabel(),
+      waitMs: mut.waitMs,
+      holdMs: mut.holdMs,
+      statements: mut.statements,
+      failed: mut.failed,
+    });
+  },
+  onStatement(stmt: ObservedClientSqlStatement): void {
+    record({
+      kind: "stmt",
+      label: currentLabel(),
+      sql: stmt.sql,
+      bindCount: stmt.bindCount,
+      durationMs: stmt.durationMs,
+      rows: stmt.rowCount,
+      inLock: stmt.inMutationLock,
+      failed: stmt.failed,
+    });
+  },
 });
 
 const info = console.info.bind(console);

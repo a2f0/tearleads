@@ -338,7 +338,6 @@
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
-        "@tearleads/sqlite-worker": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",

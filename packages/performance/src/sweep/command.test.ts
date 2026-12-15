@@ -110,7 +110,7 @@ async function savedManifest(printed: readonly string[]) {
   return parsed;
 }
 
-test("runs all nine suites in order and records every report", async () => {
+test("runs all five suites in order and records every report", async () => {
   const { host, reports, runs, printed } = await fakeHost();
 
   expect(await runSweepCommand([], host)).toBe(0);
@@ -147,12 +147,8 @@ test("gives each probe its own database and no suite the caller's", async () => 
     "prepare postgres://me@127.0.0.1:5433/tearleads_plans_probe",
     "run plans",
     "run scenarios",
-    ...["reload", "realtime", "rotations", "baselines", "hydration"].flatMap(
-      (suite) => [
-        `prepare postgres://me@127.0.0.1:5433/tearleads_${suite}_probe`,
-        `run ${suite}`,
-      ],
-    ),
+    "prepare postgres://me@127.0.0.1:5433/tearleads_realtime_probe",
+    "run realtime",
   ]);
 
   const urls = Object.fromEntries(
@@ -166,14 +162,10 @@ test("gives each probe its own database and no suite the caller's", async () => 
     inventory: undefined,
     plans: "postgres://me@127.0.0.1:5433/tearleads_plans_probe",
     scenarios: undefined,
-    reload: "postgres://me@127.0.0.1:5433/tearleads_reload_probe",
     realtime: "postgres://me@127.0.0.1:5433/tearleads_realtime_probe",
-    rotations: "postgres://me@127.0.0.1:5433/tearleads_rotations_probe",
-    baselines: "postgres://me@127.0.0.1:5433/tearleads_baselines_probe",
-    hydration: "postgres://me@127.0.0.1:5433/tearleads_hydration_probe",
   });
   expect(runs.map(({ env: { USER: user } }) => user)).toEqual(
-    Array.from({ length: 9 }, () => "tester"),
+    Array.from({ length: 5 }, () => "tester"),
   );
 
   const inventory = runs.find((run) => run.log.endsWith("inventory.log"));
@@ -210,10 +202,10 @@ test("a failed suite fails the sweep and skips the suites that read it", async (
     inventory: "skipped",
     plans: "skipped",
     scenarios: "passed",
-    baselines: "passed",
+    realtime: "passed",
   });
   expect(manifest.reports.canaries).toBeUndefined();
-  expect(runs).toHaveLength(7);
+  expect(runs).toHaveLength(3);
   const output = printed.join("\n");
   expect(output).toContain("canaries: failed (exited 1)");
   expect(output).toContain("boom");
@@ -263,8 +255,8 @@ test("a suite that exits cleanly without a report has failed", async () => {
       return { exitCode: 0, timedOut: false, wallMs: 1 };
     },
   };
-  expect(await runSweepCommand(["--suite", "reload"], silent)).toBe(1);
-  expect(printed.join("\n")).toContain("reload: failed (saved no report)");
+  expect(await runSweepCommand(["--suite", "realtime"], silent)).toBe(1);
+  expect(printed.join("\n")).toContain("realtime: failed (saved no report)");
 });
 
 test("a scenarios run that is not exactly the core set fails the sweep", async () => {
@@ -316,8 +308,8 @@ test("parses sweep options and refuses ones that cannot work", () => {
   expect(parseSweepOptions(["--help"])).toBeNull();
   expect(parseSweepOptions([])).toEqual({ suites: [...sweepSuiteNames] });
   expect(
-    parseSweepOptions(["--suite", "reload", "--suite", "canaries"]),
-  ).toEqual({ suites: ["canaries", "reload"] });
+    parseSweepOptions(["--suite", "realtime", "--suite", "canaries"]),
+  ).toEqual({ suites: ["canaries", "realtime"] });
   expect(() => parseSweepOptions(["--suite", "bogus"])).toThrow(
     /Unknown suite/,
   );
@@ -344,7 +336,7 @@ test("a suite that times out or cannot start fails, and the rest still run", asy
     ...host,
     runSuite: async (run) => {
       const suite = basename(run.log, ".log");
-      if (suite === "reload") {
+      if (suite === "scenarios") {
         await writeFile(run.log, "still seeding\n");
         return { exitCode: null, timedOut: true, wallMs: 2_700_000 };
       }
@@ -355,27 +347,27 @@ test("a suite that times out or cannot start fails, and the rest still run", asy
 
   expect(
     await runSweepCommand(
-      ["--suite", "reload", "--suite", "realtime", "--suite", "rotations"],
+      ["--suite", "canaries", "--suite", "scenarios", "--suite", "realtime"],
       flaky,
     ),
   ).toBe(1);
 
   const manifest = await savedManifest(printed);
   expect(manifest.suites.map(({ suite, status }) => [suite, status])).toEqual([
-    ["reload", "failed"],
+    ["canaries", "passed"],
+    ["scenarios", "failed"],
     ["realtime", "failed"],
-    ["rotations", "passed"],
   ]);
-  expect(Object.keys(manifest.reports)).toEqual(["rotations"]);
+  expect(Object.keys(manifest.reports)).toEqual(["canaries"]);
   const output = printed.join("\n");
-  expect(output).toContain("reload: failed (timed out) after 2700.0 s");
+  expect(output).toContain("scenarios: failed (timed out) after 2700.0 s");
   expect(output).toContain("still seeding");
   expect(output).toContain("realtime: failed (spawn failed: EAGAIN)");
   // A suite that never started still records what it was asked to run.
-  expect(manifest.suites[1]).toMatchObject({
+  expect(manifest.suites[2]).toMatchObject({
     args: ["--sizes", "100", "--samples", "3"],
   });
-  expect(output).toContain("rerun reload, realtime with --suite");
+  expect(output).toContain("rerun scenarios, realtime with --suite");
 });
 
 test("refuses a --postgres value it could not append a database to", async () => {
@@ -404,44 +396,41 @@ test("pins the scenario set and the probe sizes", () => {
     coreScenarios[1],
   ]);
   expect(coreScenarios).toHaveLength(11);
-  expect(planSweepSuite("reload", {})).toEqual({
-    suite: "reload",
-    script: "src/reload/index.ts",
-    args: ["--documents", "10,100", "--samples", "2", "--peer-edits", "3"],
-    database: "tearleads_reload_probe",
+  expect(planSweepSuite("realtime", {})).toEqual({
+    suite: "realtime",
+    script: "src/realtime/index.ts",
+    args: ["--sizes", "100", "--samples", "3"],
+    database: "tearleads_realtime_probe",
   });
   expect(planSweepSuite("inventory", {})).toEqual({
     suite: "inventory",
     missing: "a canary report",
   });
-  expect(planSweepSuite("hydration", {})).toEqual({
-    suite: "hydration",
-    script: "src/hydration/index.ts",
-    args: ["--folders", "54", "--samples", "2", "--latency-ms", "300"],
-    database: "tearleads_hydration_probe",
-  });
 });
 
 test("a scratch database that cannot be emptied fails its probe alone", async () => {
   const { host, order, printed } = await fakeHost({
-    unprepared: ["tearleads_reload_probe"],
+    unprepared: ["tearleads_realtime_probe"],
   });
 
   expect(
-    await runSweepCommand(["--suite", "reload", "--suite", "realtime"], host),
+    await runSweepCommand(
+      ["--suite", "scenarios", "--suite", "realtime"],
+      host,
+    ),
   ).toBe(1);
 
   // The probe never starts against rows it did not write.
   expect(order.filter((entry) => entry.startsWith("run "))).toEqual([
-    "run realtime",
+    "run scenarios",
   ]);
   const manifest = await savedManifest(printed);
   expect(manifest.suites).toMatchObject([
+    { suite: "scenarios", status: "passed" },
     {
-      suite: "reload",
+      suite: "realtime",
       status: "failed",
       reason: "the server refused the connection",
     },
-    { suite: "realtime", status: "passed" },
   ]);
 });
