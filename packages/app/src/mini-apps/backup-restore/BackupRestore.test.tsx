@@ -28,6 +28,10 @@ import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { BackupRestoreApp } from "./BackupRestoreApp";
 
 const originalWebSocket = globalThis.WebSocket;
+// Real Rust WASM PBKDF2-HMAC-SHA-256 (600,000 iterations) backup key derivation
+// can exceed Testing Library's default 1,000ms waitFor timeout on shared CI runners.
+const BACKUP_CRYPTO_WAIT_OPTIONS = { timeout: 10_000 } as const;
+const BACKUP_CRYPTO_TEST_TIMEOUT_MS = 30_000;
 
 beforeAll(() => {
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
@@ -100,8 +104,9 @@ async function exportBackup(view: BackupRestoreView, password?: string) {
     fireEvent.click(checkbox);
   }
   fireEvent.click(view.getByRole("button", { name: "Export Backup" }));
-  await waitFor(() =>
-    expect(view.savedFiles.length).toBeGreaterThan(previousCount),
+  await waitFor(
+    () => expect(view.savedFiles.length).toBeGreaterThan(previousCount),
+    password !== undefined ? BACKUP_CRYPTO_WAIT_OPTIONS : undefined,
   );
   const savedFile = view.savedFiles.at(-1);
   if (!savedFile) throw new Error("Backup was not saved.");
@@ -257,30 +262,37 @@ test("Reload App clears the stale caches, keeps session records and reloads", as
   }
 });
 
-test("encrypted backups still require the correct password and can be retried", async () => {
-  const view = await renderBackupRestore();
-  const bytes = await exportBackup(view, "test-password");
-  expect(await backupFileRequiresPassword(bytes)).toBe(true);
-  fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-  await act(async () => chooseBackup(view, bytes));
-  expect(view.queryByText(/This backup is not encrypted/)).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-  expect(view.queryByText("Enter the restore password.")).toBeTruthy();
-  fireEvent.change(view.getByLabelText("Password"), {
-    target: { value: "wrong-password" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-  await waitFor(() =>
-    expect(view.queryByText(/Backup password is incorrect/)).toBeTruthy(),
-  );
-  fireEvent.change(view.getByLabelText("Password"), {
-    target: { value: "test-password" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-  await waitFor(() =>
-    expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
-  );
-});
+test(
+  "encrypted backups still require the correct password and can be retried",
+  async () => {
+    const view = await renderBackupRestore();
+    const bytes = await exportBackup(view, "test-password");
+    expect(await backupFileRequiresPassword(bytes)).toBe(true);
+    fireEvent.click(view.getByRole("tab", { name: "Restore" }));
+    await act(async () => chooseBackup(view, bytes));
+    expect(view.queryByText(/This backup is not encrypted/)).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+    expect(view.queryByText("Enter the restore password.")).toBeTruthy();
+    fireEvent.change(view.getByLabelText("Password"), {
+      target: { value: "wrong-password" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+    await waitFor(
+      () =>
+        expect(view.queryByText(/Backup password is incorrect/)).toBeTruthy(),
+      BACKUP_CRYPTO_WAIT_OPTIONS,
+    );
+    fireEvent.change(view.getByLabelText("Password"), {
+      target: { value: "test-password" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+    await waitFor(
+      () => expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
+      BACKUP_CRYPTO_WAIT_OPTIONS,
+    );
+  },
+  BACKUP_CRYPTO_TEST_TIMEOUT_MS,
+);
 
 test("the password option is disabled while the backup is being saved", async () => {
   const gate = createDeferred();
@@ -302,24 +314,28 @@ test("the password option is disabled while the backup is being saved", async ()
   expect(view.getByRole("checkbox").hasAttribute("disabled")).toBe(false);
 });
 
-test("switching files clears stale restore data and ignores superseded file reads", async () => {
-  const view = await renderBackupRestore();
-  const plaintext = await exportBackup(view);
-  const encrypted = await exportBackup(view, "password");
-  fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-  await act(async () => chooseBackup(view, plaintext));
-  expect(view.queryByLabelText("Password")).toBeNull();
+test(
+  "switching files clears stale restore data and ignores superseded file reads",
+  async () => {
+    const view = await renderBackupRestore();
+    const plaintext = await exportBackup(view);
+    const encrypted = await exportBackup(view, "password");
+    fireEvent.click(view.getByRole("tab", { name: "Restore" }));
+    await act(async () => chooseBackup(view, plaintext));
+    expect(view.queryByLabelText("Password")).toBeNull();
 
-  const slowFile = createDeferred<Uint8Array<ArrayBuffer>>();
-  chooseBackup(view, slowFile.promise);
-  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-  expect(view.queryByText("Choose a backup file.")).toBeTruthy();
-  await act(async () => chooseBackup(view, encrypted));
-  await act(async () => slowFile.resolve(plaintext));
-  expect(view.queryByLabelText("Password")).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-  expect(view.queryByText("Enter the restore password.")).toBeTruthy();
-});
+    const slowFile = createDeferred<Uint8Array<ArrayBuffer>>();
+    chooseBackup(view, slowFile.promise);
+    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+    expect(view.queryByText("Choose a backup file.")).toBeTruthy();
+    await act(async () => chooseBackup(view, encrypted));
+    await act(async () => slowFile.resolve(plaintext));
+    expect(view.queryByLabelText("Password")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+    expect(view.queryByText("Enter the restore password.")).toBeTruthy();
+  },
+  BACKUP_CRYPTO_TEST_TIMEOUT_MS,
+);
 
 test.each([undefined, "password"])(
   "backup progress matches encryption (password: %s)",
@@ -363,4 +379,5 @@ test.each([undefined, "password"])(
     expect(restoreProgress.includes("decrypting")).toBe(password !== undefined);
     expect(restoreProgress).toContain("restoring");
   },
+  BACKUP_CRYPTO_TEST_TIMEOUT_MS,
 );
