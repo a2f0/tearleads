@@ -7,10 +7,9 @@ import {
   type UserDeviceDescriptor,
   type UserSession,
 } from "@tearleads/client-sdk";
-import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
 import { KeyingVerificationError } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  dispatchEngineLoginWorkflow,
   ensureRootLoginDeviceEnrolled,
   resolveEngineLoginKey,
 } from "./engineAuthLoginHelpers";
@@ -39,52 +38,6 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
-}
-
-async function dispatchEngineLoginWorkflow(input: {
-  readonly challengeHex: string | undefined;
-  readonly claimToken: string;
-  readonly client: EngineClient;
-  readonly signingFingerprint: string | null;
-  readonly signingKeyPair: Tearleads["identity"]["signingKeyPair"];
-  readonly twoFactor: EngineRemoteTwoFactorInput | undefined;
-  readonly twoFactorDeviceToken: string | null;
-  readonly useEnrolled: boolean;
-  readonly userId: string | null;
-}): Promise<Readonly<Record<string, unknown>> | null> {
-  const shared = {
-    ...(input.challengeHex ? { challengeHex: input.challengeHex } : {}),
-    claimToken: input.claimToken,
-    installSession: true,
-    operation: "login" as const,
-    ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
-    ...(input.twoFactorDeviceToken
-      ? { twoFactorDeviceToken: input.twoFactorDeviceToken }
-      : {}),
-    ...(input.userId ? { userId: input.userId } : {}),
-  };
-  if (input.useEnrolled) {
-    return runEngineRemoteAuthWorkflow(input.client, {
-      ...shared,
-      ...(input.signingFingerprint
-        ? { rootSigningKeyFingerprint: input.signingFingerprint }
-        : {}),
-      useEnrolledDeviceKey: true,
-    });
-  }
-  if (!input.signingKeyPair) {
-    return null;
-  }
-  return runEngineRemoteAuthWorkflow(input.client, {
-    ...shared,
-    signingPublicKeyBase64: bytesToBase64(
-      input.signingKeyPair.signingPublicKey,
-    ),
-    signingSecretKeyBase64: bytesToBase64(
-      input.signingKeyPair.signingPrivateKey,
-    ),
-    useEnrolledDeviceKey: false,
-  });
 }
 
 function failEngineLogin(tearleads: Tearleads, removed: boolean): false {

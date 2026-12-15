@@ -306,7 +306,10 @@ export {
   createDocumentsWorkflowRuntime,
   type DocumentsWorkflowRuntimeInput,
 } from "./runtime/documentsRuntime";
-export { createEngineRuntimeShell } from "./runtime/engineRuntimeShell";
+export {
+  createEngineRuntimeShell,
+  type EngineRuntimeShellOptions,
+} from "./runtime/engineRuntimeShell";
 export {
   Events,
   type EventsListener,
@@ -333,6 +336,10 @@ export type {
   SecurityIncidentObjectKind,
   SecurityIncidents,
 } from "./securityIncidents";
+export type {
+  EngineShellSessionRenewalResult,
+  EngineShellSessionRenewer,
+} from "./session/engineShellSession";
 export type {
   ApproveDevicePairingOptions,
   ApproveDevicePairingOutcome,

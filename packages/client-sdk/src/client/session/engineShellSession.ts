@@ -22,6 +22,19 @@ import type {
   UserSession,
 } from "./sessionTypes";
 
+export type EngineShellSessionRenewalResult =
+  | {
+      readonly context: SessionContext;
+      readonly status: "renewed";
+    }
+  | {
+      readonly signInRefusal?: "device_removed" | null | undefined;
+      readonly status: "refused";
+    };
+
+export type EngineShellSessionRenewer =
+  () => Promise<EngineShellSessionRenewalResult | null>;
+
 function legacySessionMethodUnavailable(method: string): never {
   throw new Error(
     `Legacy Tearleads session.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`,
@@ -39,6 +52,7 @@ export class EngineShellSession implements Session {
   private readonly identityAcknowledgments =
     new SessionIdentityAcknowledgments();
   private readonly listeners = createListenerSet();
+  private inFlightRenewal: Promise<boolean> | null = null;
   private syncEnabledValue = true;
   private snapshotValue = emptySessionSnapshot();
 
@@ -46,6 +60,7 @@ export class EngineShellSession implements Session {
     private readonly dependencies: {
       readonly api: ApiClient;
       readonly identity: Identity;
+      readonly onSessionExpired?: EngineShellSessionRenewer | undefined;
     },
   ) {}
 
@@ -135,6 +150,19 @@ export class EngineShellSession implements Session {
   login(): never {
     return legacySessionMethodUnavailable("login");
   }
+
+  renewExpired = (): Promise<boolean> => {
+    if (this.inFlightRenewal) {
+      return this.inFlightRenewal;
+    }
+    const pending = this.runRenewal().finally(() => {
+      if (this.inFlightRenewal === pending) {
+        this.inFlightRenewal = null;
+      }
+    });
+    this.inFlightRenewal = pending;
+    return pending;
+  };
 
   logout(): void {
     this.commitContext(
@@ -229,6 +257,80 @@ export class EngineShellSession implements Session {
   subscribe = (listener: SessionListener): (() => void) =>
     this.listeners.subscribe(listener);
 
+  private async runRenewal(): Promise<boolean> {
+    const identitySnapshot = this.dependencies.identity.snapshot;
+    const snapshotAtStart = this.snapshotValue;
+    const sameSignIn = this.captureSignIn();
+    const isCurrent = () =>
+      sameSignIn() && this.dependencies.identity.snapshot === identitySnapshot;
+    const hasIdentity =
+      identitySnapshot.rootIdentity !== null ||
+      identitySnapshot.signingKeyPair !== null;
+    if (!snapshotAtStart.authToken || !hasIdentity) {
+      this.clearRenewalRefused();
+      return false;
+    }
+    const renewer = this.dependencies.onSessionExpired;
+    if (!renewer) {
+      this.clearRenewalRefused();
+      return false;
+    }
+    let outcome: EngineShellSessionRenewalResult | null;
+    try {
+      outcome = await renewer();
+    } catch {
+      if (isCurrent()) {
+        this.clearRenewalRefused();
+      }
+      return false;
+    }
+    if (!isCurrent()) {
+      return false;
+    }
+    if (outcome?.status !== "renewed") {
+      this.clearRenewalRefused(outcome?.signInRefusal ?? null);
+      return false;
+    }
+    const nextToken = outcome.context.authToken;
+    const nextUserId = outcome.context.userId;
+    if (
+      typeof nextToken !== "string" ||
+      nextToken.length === 0 ||
+      nextToken === snapshotAtStart.authToken ||
+      (snapshotAtStart.userId !== null &&
+        nextUserId !== undefined &&
+        nextUserId !== snapshotAtStart.userId)
+    ) {
+      this.clearRenewalRefused();
+      return false;
+    }
+    this.commitContext(
+      {
+        ...outcome.context,
+        authToken: nextToken,
+        isAuthenticated: true,
+        signInRefusal: null,
+      },
+      "renewal",
+    );
+    return true;
+  }
+
+  private clearRenewalRefused(
+    signInRefusal: "device_removed" | null = null,
+  ): void {
+    this.commitContext(
+      {
+        authToken: null,
+        isAuthenticated: false,
+        isRoot: false,
+        pendingInitialSignIn: false,
+        signInRefusal,
+      },
+      "renewal-refused",
+    );
+  }
+
   private commitContext(
     context: SessionContext,
     kind?: SessionTransition,
@@ -271,6 +373,9 @@ export class EngineShellSession implements Session {
         previous.isAuthenticated || previous.authToken !== null,
         next.isAuthenticated,
       );
+    if (boundary) {
+      this.inFlightRenewal = null;
+    }
     if (boundary || previous.authToken !== next.authToken) {
       this.dependencies.api.setAuthToken(next.authToken, {
         verifiedTicket,

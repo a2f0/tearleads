@@ -426,11 +426,20 @@ fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
     };
 
     assert_eq!(credit_document_history_updates(&[])?.len(), 0);
+    assert_eq!(
+        credit_document_history_updates(&[mk("noop", &[("99", 5)], &[("99", 5)])?])?.len(),
+        0
+    );
 
-    // Overlapping relay + gap filling + numeric peer order ("11" before "222").
+    // Overlapping relay + gap filling + zero-width span + numeric peer order ("11" before "222").
     let ranges = credit_document_history_updates(&[
         mk("a", &[], &[("222", 1)])?,
         mk("b", &[], &[("11", 2)])?,
+        mk(
+            "zero_width",
+            &[("11", 2), ("333", 4)],
+            &[("11", 2), ("333", 4)],
+        )?,
         mk("relay", &[], &[("11", 4), ("222", 3)])?,
         mk("gap_hi", &[("11", 6)], &[("11", 8)])?,
         mk("fill", &[("11", 1)], &[("11", 9)])?,

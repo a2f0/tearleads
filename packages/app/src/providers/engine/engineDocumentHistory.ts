@@ -120,6 +120,8 @@ export interface AsyncLoadableDocumentHistory extends DocumentHistory {
 class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
   readonly stops: ReadonlyArray<DocumentHistoryStop>;
   private closed = false;
+  // Retained for lazy stop inspection of detached verification replays and
+  // cleared in close() so the base64 payload can be garbage-collected.
   private snapshotBase64: string | undefined;
   private readonly headVersion: DocumentHistoryVersion | undefined;
   private readonly views = new Map<number, DocumentHistoryView>();

@@ -1,7 +1,6 @@
 import type {
   RegisteredSeedAccount,
   SeedAccountHost,
-  SeedAccountSession,
 } from "@tearleads/app-domain/providers/seed/seedAccountHost";
 import {
   isSeedAbortError,
@@ -214,17 +213,6 @@ async function logoutAndCloseSeedClient(
   }
 }
 
-async function withEngineSeedAccountSession<T>(
-  options: EngineBrowserSeedAccountsOptions,
-  _recoveryKey: string,
-  _work: (session: SeedAccountSession) => Promise<T>,
-): Promise<T> {
-  throwIfSeedAborted(options.signal);
-  throw new Error(
-    "Legacy in-memory database seed account sessions have been retired in Rust engine mode.",
-  );
-}
-
 /**
  * Ephemeral in-memory Rust `EngineClient` host for derived multi-account
  * browser seeding in `"rust-engine"` mode.
@@ -270,7 +258,11 @@ export function createEngineBrowserSeedAccounts(
         userId: created.userId,
       };
     },
-    withSession: (recoveryKey, work) =>
-      withEngineSeedAccountSession(options, recoveryKey, work),
+    async withSession() {
+      throwIfSeedAborted(options.signal);
+      throw new Error(
+        "Legacy in-memory database seed account sessions have been retired in Rust engine mode.",
+      );
+    },
   };
 }

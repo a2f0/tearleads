@@ -32,7 +32,10 @@ import { logErrorToConsole } from "../host/logger";
 import { createIdentity, type Identity } from "../identity";
 import { createRoot } from "../root";
 import { createSecurityIncidentService } from "../securityIncidents";
-import { EngineShellSession } from "../session/engineShellSession";
+import {
+  EngineShellSession,
+  type EngineShellSessionRenewer,
+} from "../session/engineShellSession";
 import { sessionLifetime } from "../session/sessionLifetime";
 import { acknowledgedSessionRoot } from "../session/sessionRootAuthority";
 import { createTwoFactor } from "../twoFactor";
@@ -53,6 +56,17 @@ import { reuseIfShallowEqual } from "./runtimeInputReuse";
 import { createRuntimeSubscription } from "./runtimeSubscription";
 import { SyncBillingGate } from "./syncBillingGate";
 import type { Runtime, WorkflowRuntimeInput } from "./workflowRuntime";
+
+export interface EngineRuntimeShellOptions extends TearleadsOptions {
+  /**
+   * Host-provided 401 session renewer (for example, Rust `EngineClient`
+   * re-authentication). Returning `{ status: "renewed", context }` installs a
+   * replacement bearer token for the same user without rotating the session
+   * scope; returning `{ status: "refused" }` or `null` fails closed and clears
+   * authentication.
+   */
+  readonly onSessionExpired?: EngineShellSessionRenewer | undefined;
+}
 
 function createShellApiClient(input: {
   readonly apiBaseUrl: string;
@@ -226,7 +240,23 @@ function createShellWorkflowRuntimeBuilder(input: {
   };
 }
 
-function createShellCoreServices(options: TearleadsOptions) {
+function createShellSession(input: {
+  readonly apiClient: ApiClient;
+  readonly identity: Identity;
+  readonly options: EngineRuntimeShellOptions;
+}): EngineShellSession {
+  const session = new EngineShellSession({
+    api: input.apiClient,
+    identity: input.identity,
+    onSessionExpired: input.options.onSessionExpired,
+  });
+  if (input.options.automaticSessionRenewal !== false) {
+    input.apiClient.setOnSessionExpired(session.renewExpired);
+  }
+  return session;
+}
+
+function createShellCoreServices(options: EngineRuntimeShellOptions) {
   const apiBaseUrl = options.apiBaseUrl ?? "";
   const apiVersion = new ApiVersion();
   const apiNetworkFailures = createListenerSet<[ApiNetworkFailureDetails]>();
@@ -269,7 +299,7 @@ function createShellCoreServices(options: TearleadsOptions) {
   );
   const identity = createIdentity(options.identity, blobs, log);
   identityRef = identity;
-  const session = new EngineShellSession({ api: apiClient, identity });
+  const session = createShellSession({ apiClient, identity, options });
   const syncDomainScope = createShellDomainScopeTracker({
     database,
     events,
@@ -374,7 +404,7 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
  * shell for hosts running on the Rust `EngineClient` worker/native engine.
  */
 export function createEngineRuntimeShell(
-  options: TearleadsOptions = {},
+  options: EngineRuntimeShellOptions = {},
 ): Tearleads {
   const core = createShellCoreServices(options);
   const facades = createShellFacades(core);

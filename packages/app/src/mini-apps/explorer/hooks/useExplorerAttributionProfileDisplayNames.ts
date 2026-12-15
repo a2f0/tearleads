@@ -43,14 +43,15 @@ async function loadLocalProfileDisplayNames(input: {
     typeof getExplorerAttributionProfileBindingsByLocalId
   >;
 }): Promise<ReadonlyMap<string, string>> {
-  const documents = input.engineClient
-    ? {
-        rows: await listEngineAllDocuments(input.engineClient, {
-          documentKind: "contact",
-        }),
-        totalCount: 0,
-      }
-    : await input.documents.list({ documentKind: "contact" });
+  let documents: Awaited<ReturnType<TearleadsRuntime["documents"]["list"]>>;
+  if (input.engineClient) {
+    const rows = await listEngineAllDocuments(input.engineClient, {
+      documentKind: "contact",
+    });
+    documents = { rows, totalCount: rows.length };
+  } else {
+    documents = await input.documents.list({ documentKind: "contact" });
+  }
   return getExplorerAttributionProfileDisplayNames({
     documents,
     profileBindingsByLocalId: input.profileBindingsByLocalId,

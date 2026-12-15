@@ -6,6 +6,7 @@ import {
   createEncryptedBlobStore,
   createEngineRuntimeShell,
   createLazyEncryptedBlobStore,
+  type EngineShellSessionRenewer,
   type LocalKeyPurpose,
   type LocalKeyring,
   type Tearleads,
@@ -13,6 +14,7 @@ import {
 import {
   createContext,
   type PropsWithChildren,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -54,6 +56,9 @@ export type RuntimeSnapshot = Omit<TearleadsRuntimeInput, "auth" | "infra"> & {
 };
 
 const RuntimeContext = createContext<RuntimeSnapshot | null>(null);
+const SessionExpiredRenewerContext = createContext<
+  ((renewer: EngineShellSessionRenewer | null) => void) | null
+>(null);
 
 function allowDevelopmentBlobStoreFallback(): boolean {
   if (typeof location !== "object") {
@@ -224,43 +229,7 @@ function useBlobStoreFactory(
   }, [createBlobStore, createLocalKeyring]);
 }
 
-export function TearleadsProvider({ children }: PropsWithChildren) {
-  const hostConfig = useAppHostConfig();
-  const localKeyringLock = useLocalKeyringLock();
-  const { log, logError } = useLog();
-  const { syncEnabled } = useSyncMode();
-  const blobStoreFactory = useBlobStoreFactory(
-    hostConfig.createBlobStore,
-    localKeyringLock.createLocalKeyring,
-  );
-  const [tearleads] = useState(() => {
-    const instance = createEngineRuntimeShell({
-      apiBaseUrl: hostConfig.apiBaseUrl,
-      apiRequestMetrics: getApiRequestMetrics(
-        hostConfig.apiBaseUrl,
-        hostConfig.localIdentityNamespace,
-      ),
-      blobStoreFactory,
-      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      logger: { log, logError },
-      peerScope: hostConfig.localIdentityNamespace,
-      probeApiNetworkFailures: hostConfig.probeApiNetworkFailures,
-      principalHistoryKeyProvider: localKeyringLock.createLocalKeyring
-        ? createPrincipalHistoryKeyProvider(localKeyringLock.createLocalKeyring)
-        : undefined,
-      // Every new organization is born with the Explorer Trash bin in the same
-      // provisioning transaction as the org itself.
-      provisionedSystemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS,
-      ...appThumbnailOptions(),
-    });
-    // Apply the persisted preference before the first runtime.input() (read
-    // below), so the initial render and every child provider mount consistent
-    // with it — a persisted "local-only" preference never triggers a first-
-    // render sync attempt or an extra render pass. Runtime toggles go through
-    // the effect below.
-    instance.session.setSyncEnabled(syncEnabled);
-    return instance;
-  });
+function useRuntimeSnapshot(tearleads: Tearleads): RuntimeSnapshot {
   const runtimeVersion = useTearleadsExternalValue(
     tearleads.runtime.subscribe,
     () => tearleads.runtime.version,
@@ -283,7 +252,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
     }),
     [runtimeInput.infra, tearleads.database.id],
   );
-  const runtimeSnapshot = useMemo<RuntimeSnapshot>(
+  return useMemo<RuntimeSnapshot>(
     () => ({
       ...runtimeInput,
       auth: runtimeAuth,
@@ -291,6 +260,57 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
     }),
     [runtimeInput, runtimeAuth, runtimeInfra],
   );
+}
+
+export function TearleadsProvider({ children }: PropsWithChildren) {
+  const hostConfig = useAppHostConfig();
+  const localKeyringLock = useLocalKeyringLock();
+  const { log, logError } = useLog();
+  const { syncEnabled } = useSyncMode();
+  const blobStoreFactory = useBlobStoreFactory(
+    hostConfig.createBlobStore,
+    localKeyringLock.createLocalKeyring,
+  );
+  const sessionExpiredRenewerRef = useRef<EngineShellSessionRenewer | null>(
+    null,
+  );
+  const registerSessionExpiredRenewer = useCallback(
+    (renewer: EngineShellSessionRenewer | null) => {
+      sessionExpiredRenewerRef.current = renewer;
+    },
+    [],
+  );
+  const [tearleads] = useState(() => {
+    const instance = createEngineRuntimeShell({
+      apiBaseUrl: hostConfig.apiBaseUrl,
+      apiRequestMetrics: getApiRequestMetrics(
+        hostConfig.apiBaseUrl,
+        hostConfig.localIdentityNamespace,
+      ),
+      blobStoreFactory,
+      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+      logger: { log, logError },
+      onSessionExpired: () =>
+        sessionExpiredRenewerRef.current?.() ?? Promise.resolve(null),
+      peerScope: hostConfig.localIdentityNamespace,
+      probeApiNetworkFailures: hostConfig.probeApiNetworkFailures,
+      principalHistoryKeyProvider: localKeyringLock.createLocalKeyring
+        ? createPrincipalHistoryKeyProvider(localKeyringLock.createLocalKeyring)
+        : undefined,
+      // Every new organization is born with the Explorer Trash bin in the same
+      // provisioning transaction as the org itself.
+      provisionedSystemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS,
+      ...appThumbnailOptions(),
+    });
+    // Apply the persisted preference before the first runtime.input() (read
+    // below), so the initial render and every child provider mount consistent
+    // with it — a persisted "local-only" preference never triggers a first-
+    // render sync attempt or an extra render pass. Runtime toggles go through
+    // the effect below.
+    instance.session.setSyncEnabled(syncEnabled);
+    return instance;
+  });
+  const runtimeSnapshot = useRuntimeSnapshot(tearleads);
 
   // Keep the SDK in sync with runtime preference toggles (the initial value is
   // applied at construction above). Folded into the resolved runtime
@@ -308,11 +328,32 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
 
   return (
     <SdkContext.Provider value={tearleads}>
-      <RuntimeContext.Provider value={runtimeSnapshot}>
-        {children}
-      </RuntimeContext.Provider>
+      <SessionExpiredRenewerContext.Provider
+        value={registerSessionExpiredRenewer}
+      >
+        <RuntimeContext.Provider value={runtimeSnapshot}>
+          {children}
+        </RuntimeContext.Provider>
+      </SessionExpiredRenewerContext.Provider>
     </SdkContext.Provider>
   );
+}
+
+/**
+ * Registers the active host's 401 session renewer (for example, Rust
+ * `EngineClient` re-authentication) with the enclosing `TearleadsProvider`.
+ */
+export function useRegisterSessionExpiredRenewer(
+  renewer: EngineShellSessionRenewer | null,
+): void {
+  const register = useContext(SessionExpiredRenewerContext);
+  useEffect(() => {
+    if (!register) return;
+    register(renewer);
+    return () => {
+      register(null);
+    };
+  }, [register, renewer]);
 }
 
 export function useOptionalTearleads(): Tearleads | null {

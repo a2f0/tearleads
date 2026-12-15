@@ -145,12 +145,18 @@ async function parseEngineVerifyOutcome(
   input: {
     readonly engineClient: EngineClient;
     readonly localId: string;
+    readonly log: (message: string) => void;
     readonly signal: AbortSignal;
   },
 ): Promise<DocumentHistoryVerification> {
   const status = readRecordField(data, "status");
   if (status === "unavailable") {
     const reason = readRecordField(data, "reason");
+    if (reason !== "not_synced" && reason !== "unsettled") {
+      input.log(
+        `Unexpected engine document history verification unavailable reason: ${String(reason)}`,
+      );
+    }
     return {
       reason: reason === "not_synced" ? "not_synced" : "unsettled",
       status: "unavailable",
@@ -168,6 +174,9 @@ async function parseEngineVerifyOutcome(
     typeof serverAhead !== "boolean" ||
     typeof voidUpdateCount !== "number"
   ) {
+    input.log(
+      "Malformed engine document history verification payload; falling back to unsettled",
+    );
     return { reason: "unsettled", status: "unavailable" };
   }
   const report = { localVersion, ranges, serverAhead, voidUpdateCount };
@@ -175,10 +184,16 @@ async function parseEngineVerifyOutcome(
     return { ...report, status: "verified" };
   }
   if (status !== "mismatch") {
+    input.log(
+      `Unexpected engine document history verification status: ${String(status)}`,
+    );
     return { reason: "unsettled", status: "unavailable" };
   }
   const signedSnapshotBase64 = readRecordField(data, "signedSnapshotBase64");
   if (typeof signedSnapshotBase64 !== "string") {
+    input.log(
+      "Engine document history verification mismatch omitted signedSnapshotBase64",
+    );
     return { reason: "unsettled", status: "unavailable" };
   }
   const signed = await openEngineDocumentHistoryFromSnapshot(
@@ -190,9 +205,13 @@ async function parseEngineVerifyOutcome(
     signed?.close();
     return { reason: "interrupted", status: "unavailable" };
   }
-  return signed
-    ? { ...report, signed, status: "mismatch" }
-    : { reason: "unsettled", status: "unavailable" };
+  if (!signed) {
+    input.log(
+      "Failed to open detached engine history viewer from signed mismatch snapshot",
+    );
+    return { reason: "unsettled", status: "unavailable" };
+  }
+  return { ...report, signed, status: "mismatch" };
 }
 
 async function verifyHistoryViaEngine(input: {
@@ -234,6 +253,7 @@ async function verifyHistoryViaEngine(input: {
     return await parseEngineVerifyOutcome(data, {
       engineClient,
       localId,
+      log: tearleads.log,
       signal,
     });
   } catch (error: unknown) {
