@@ -1,9 +1,13 @@
-/** Exported 6-symbol C ABI surface of `tearleads_engine_wasm.wasm`. */
+/** Exported 7-symbol C ABI surface of `tearleads_engine_wasm.wasm`. */
 export interface TearleadsEngineWasmExports {
   readonly memory: WebAssembly.Memory;
   readonly tearleads_engine_alloc: (len: number) => number;
   readonly tearleads_engine_call: (reqPtr: number, reqLen: number) => number;
   readonly tearleads_engine_free: (ptr: number, len: number) => void;
+  readonly tearleads_engine_proto_call: (
+    reqPtr: number,
+    reqLen: number,
+  ) => number;
   readonly tearleads_engine_result_len: () => number;
   readonly tearleads_engine_version_len: () => number;
   readonly tearleads_engine_version_ptr: () => number;
@@ -117,6 +121,7 @@ export function writeWasmMemoryBuffer(
 
 export function invokeWasmCommandRaw(
   exp: TearleadsEngineWasmExports,
+  callExport: (reqPtr: number, reqLen: number) => number,
   reqBytes: Uint8Array,
   onTrap: (
     exp: TearleadsEngineWasmExports,
@@ -133,26 +138,28 @@ export function invokeWasmCommandRaw(
 ): Uint8Array {
   const reqLen = reqBytes.byteLength;
   let reqPtr = 0;
-  try {
-    reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
-  } catch (trapError: unknown) {
-    onTrap(exp, 0, reqLen, false, trapError);
-  }
-  if (reqPtr === 0) {
-    throw new Error(
-      `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
-    );
-  }
-  try {
-    new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
-  } catch (copyError: unknown) {
-    freeOrPoison(exp, reqPtr, reqLen);
-    throw copyError;
+  if (reqLen > 0) {
+    try {
+      reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
+    } catch (trapError: unknown) {
+      onTrap(exp, 0, reqLen, false, trapError);
+    }
+    if (reqPtr === 0) {
+      throw new Error(
+        `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
+      );
+    }
+    try {
+      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
+    } catch (copyError: unknown) {
+      freeOrPoison(exp, reqPtr, reqLen);
+      throw copyError;
+    }
   }
   let respPtr: number;
   let respLen: number;
   try {
-    respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
+    respPtr = callExport(reqPtr, reqLen) >>> 0;
     respLen = exp.tearleads_engine_result_len() >>> 0;
   } catch (trapError: unknown) {
     onTrap(exp, reqPtr, reqLen, true, trapError);

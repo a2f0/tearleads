@@ -15,9 +15,11 @@ import {
   decodeNativeUtf8,
   loadNativeLibrary,
   type NativeLibrary,
+  nativeSlicePtr,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
 } from "./nativeLibrary";
+import type { CoreWasmTransport } from "./transport";
 
 const UTF8_ENCODER = new TextEncoder();
 const STORE_KEY_BYTES = 32;
@@ -65,6 +67,14 @@ export interface NativeEngineHost
    * JSON response envelope (`{"ok":true,"result":{...}}` or `{"ok":false,...}`).
    */
   callRawJson(requestJson: string): string;
+  /**
+   * Executes one binary `tearleads.core.v1.RpcRequest` targeting stateful
+   * `tearleads.engine.*` Protobuf services against
+   * `tearleads_native_engine_proto_call` and returns the encoded
+   * `tearleads.core.v1.RpcResponse` bytes.
+   */
+  callRawProto(requestBytes: Uint8Array): Uint8Array;
+  protoTransport(): CoreWasmTransport;
   close(): void;
 }
 
@@ -185,6 +195,72 @@ function installInitialBlobKey(
   }
 }
 
+function invokeNativeEngineSymbol(
+  library: NativeLibrary,
+  handle: bigint,
+  symbol: NativeLibrary["symbols"]["tearleads_native_engine_call"],
+  reqBytes: Uint8Array,
+  fallbackMessage: string,
+  guard: GuardHandle | undefined,
+  outPtr: BigUint64Array,
+  outLen: BigUint64Array,
+): Uint8Array {
+  if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+    throw new NativeEngineError(
+      "invalid",
+      `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES} bytes.`,
+    );
+  }
+  outPtr[0] = 0n;
+  outLen[0] = 0n;
+  guard?.clearError();
+  const status = symbol(
+    handle,
+    nativeSlicePtr(reqBytes),
+    BigInt(reqBytes.byteLength),
+    ptr(outPtr),
+    ptr(outLen),
+  );
+  if (status !== 0) {
+    throw toNativeError(
+      library,
+      outPtr[0] ?? 0n,
+      outLen[0] ?? 0n,
+      fallbackMessage,
+      guard,
+    );
+  }
+  return takeNativeOutputBytes(library, outPtr[0] ?? 0n, outLen[0] ?? 0n);
+}
+
+function readNativeCoreVersion(
+  library: NativeLibrary,
+  outPtr: BigUint64Array,
+  outLen: BigUint64Array,
+): string {
+  outPtr[0] = 0n;
+  outLen[0] = 0n;
+  const status = library.symbols.tearleads_native_core_version(
+    ptr(outPtr),
+    ptr(outLen),
+  );
+  if (status !== 0) {
+    throw toNativeError(
+      library,
+      outPtr[0] ?? 0n,
+      outLen[0] ?? 0n,
+      "Failed to read native core version.",
+      undefined,
+    );
+  }
+  const bytes = takeNativeOutputBytes(
+    library,
+    outPtr[0] ?? 0n,
+    outLen[0] ?? 0n,
+  );
+  return decodeNativeUtf8(bytes);
+}
+
 function wrapEngineHandle(
   library: NativeLibrary,
   handle: bigint,
@@ -199,41 +275,25 @@ function wrapEngineHandle(
       ? options.runtimePeerSeed
       : crypto.randomUUID();
 
-  const callRawJson = (requestJson: string): string => {
+  const assertOpen = (): void => {
     if (closed) {
       throw new NativeEngineError("invalid", "Native engine handle is closed.");
     }
+  };
+
+  const callRawJson = (requestJson: string): string => {
+    assertOpen();
     const reqBytes = UTF8_ENCODER.encode(requestJson);
     try {
-      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
-        throw new NativeEngineError(
-          "invalid",
-          `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES} bytes.`,
-        );
-      }
-      outPtr[0] = 0n;
-      outLen[0] = 0n;
-      guard?.clearError();
-      const status = library.symbols.tearleads_native_engine_call(
-        handle,
-        ptr(reqBytes),
-        BigInt(reqBytes.byteLength),
-        ptr(outPtr),
-        ptr(outLen),
-      );
-      if (status !== 0) {
-        throw toNativeError(
-          library,
-          outPtr[0] ?? 0n,
-          outLen[0] ?? 0n,
-          "Native engine command failed.",
-          guard,
-        );
-      }
-      const respBytes = takeNativeOutputBytes(
+      const respBytes = invokeNativeEngineSymbol(
         library,
-        outPtr[0] ?? 0n,
-        outLen[0] ?? 0n,
+        handle,
+        library.symbols.tearleads_native_engine_call,
+        reqBytes,
+        "Native engine command failed.",
+        guard,
+        outPtr,
+        outLen,
       );
       try {
         return decodeNativeUtf8(respBytes);
@@ -245,14 +305,42 @@ function wrapEngineHandle(
     }
   };
 
+  const callRawProto = (requestBytes: Uint8Array): Uint8Array => {
+    assertOpen();
+    const respBytes = invokeNativeEngineSymbol(
+      library,
+      handle,
+      library.symbols.tearleads_native_engine_proto_call,
+      requestBytes,
+      "Native engine proto RPC failed.",
+      guard,
+      outPtr,
+      outLen,
+    );
+    const captured = guard?.takeError();
+    if (captured instanceof Error) {
+      respBytes.fill(0);
+      throw captured;
+    }
+    return respBytes;
+  };
+
+  const protoTransport = (): CoreWasmTransport => ({
+    coreVersion: () => {
+      assertOpen();
+      return readNativeCoreVersion(library, outPtr, outLen);
+    },
+    dispatch: callRawProto,
+  });
+
   const callJson = (
     method: string,
     params: Record<string, unknown> = {},
-  ): Record<string, unknown> => {
-    const raw = callRawJson(JSON.stringify({ method, params }));
-    const parsed: unknown = JSON.parse(raw);
-    return unwrapWithGuard(parsed, guard);
-  };
+  ): Record<string, unknown> =>
+    unwrapWithGuard(
+      JSON.parse(callRawJson(JSON.stringify({ method, params }))),
+      guard,
+    );
 
   const close = (): void => {
     if (closed) return;
@@ -266,13 +354,13 @@ function wrapEngineHandle(
 
   installInitialBlobKey(callJson, close, options);
 
-  const domain = createEngineDomainMethods(callJson, runtimePeerSeed);
-  const sync = createEngineWasmSyncMethods(callJson, runtimePeerSeed);
   return {
-    ...domain,
-    ...sync,
+    ...createEngineDomainMethods(callJson, runtimePeerSeed),
+    ...createEngineWasmSyncMethods(callJson, runtimePeerSeed),
     callRawJson,
+    callRawProto,
     close,
+    protoTransport,
   };
 }
 

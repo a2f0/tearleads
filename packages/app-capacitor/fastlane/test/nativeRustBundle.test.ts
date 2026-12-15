@@ -134,7 +134,7 @@ puts JSON.generate(
         libC,
         [
           "#include <stdint.h>",
-          "uint32_t tearleads_native_abi_version(void) { return 4u; }",
+          "uint32_t tearleads_native_abi_version(void) { return 5u; }",
           "void tearleads_native_free(uint64_t a, uint64_t b) { (void)a; (void)b; }",
           "int32_t tearleads_native_engine_open_memory(void) { return 0; }",
           "int32_t tearleads_native_engine_open_persistent(void) { return 0; }",

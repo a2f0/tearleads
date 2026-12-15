@@ -75,6 +75,10 @@ export function bindEngineExports(
   const alloc = readNumericExport(instance.exports, "tearleads_engine_alloc");
   const call = readNumericExport(instance.exports, "tearleads_engine_call");
   const free = readVoidExport(instance.exports, "tearleads_engine_free");
+  const protoCall = readNumericExport(
+    instance.exports,
+    "tearleads_engine_proto_call",
+  );
   const resultLen = readNumericExport(
     instance.exports,
     "tearleads_engine_result_len",
@@ -92,6 +96,7 @@ export function bindEngineExports(
     tearleads_engine_alloc: (len) => alloc(len),
     tearleads_engine_call: (reqPtr, reqLen) => call(reqPtr, reqLen),
     tearleads_engine_free: (ptr, len) => free(ptr, len),
+    tearleads_engine_proto_call: (reqPtr, reqLen) => protoCall(reqPtr, reqLen),
     tearleads_engine_result_len: () => resultLen(),
     tearleads_engine_version_len: () => versionLen(),
     tearleads_engine_version_ptr: () => versionPtr(),

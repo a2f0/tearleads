@@ -1,8 +1,6 @@
 //! Stateful Protobuf handlers for `EngineSystemService` and `EngineSliceService`.
 
-use tearleads_client::schema::{
-    LOCAL_SCHEMA_LATEST_VERSION, all_tables, ensure_full_database_schema,
-};
+use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 use tearleads_proto::engine::v1::{
     ClearSessionRequest, ClearSessionResponse, DatabaseTableCharacteristic,
@@ -13,8 +11,9 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
+use crate::commands::migrate_schema_core;
 use crate::db_characteristics::collect_database_characteristics;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError};
 use crate::session_state::decode_raw_blob_key;
 
@@ -44,11 +43,7 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         &mut self,
         _request: MigrateSchemaRequest,
     ) -> Result<MigrateSchemaResponse, Self::Error> {
-        let mut storage = HostStoragePort::new(self.host);
-        let now_ms = i64::try_from(self.host.now_ms()).unwrap_or(i64::MAX);
-        ensure_full_database_schema(&mut storage, now_ms)
-            .map_err(|err| EngineProtoError::from_cmd_err(("schema_error", err.to_string())))?;
-        self.state.backup_sessions.sweep_orphaned_chunks(self.host);
+        migrate_schema_core(self.host, self.state).map_err(EngineProtoError::from_cmd_err)?;
         self.state.bump_slices(&SliceId::ALL);
         Ok(MigrateSchemaResponse {
             schema_version: LOCAL_SCHEMA_LATEST_VERSION,

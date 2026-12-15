@@ -28,7 +28,6 @@ pub(crate) use crate::remote_tape_codec::{
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
 pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 64;
-const REMOTE_SAVEPOINT_NAME: &str = "tearleads_remote_wf_step";
 
 /// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
 /// originating request. Response body bytes are zeroized automatically on drop
@@ -286,6 +285,48 @@ impl fmt::Debug for RemoteWorkflowOpState {
     }
 }
 
+const SAVEPOINT_BEGIN_SQL: &str = "SAVEPOINT tearleads_remote_wf_step";
+const SAVEPOINT_ROLLBACK_SQL: &str = "ROLLBACK TO SAVEPOINT tearleads_remote_wf_step";
+const SAVEPOINT_RELEASE_SQL: &str = "RELEASE SAVEPOINT tearleads_remote_wf_step";
+
+fn exec_savepoint_sql<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &'static str,
+) -> Result<(), PortError> {
+    storage
+        .exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })
+        .map(|_| ())
+}
+
+fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
+    RemoteStepOutcome::Finished {
+        ok: false,
+        payload: json!({ "error": err.to_string() }),
+        invalidate_slices: Vec::new(),
+    }
+}
+
+#[inline(never)]
+fn finish_remote_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    outcome: RemoteStepOutcome,
+) -> RemoteStepOutcome {
+    if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
+        if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
+            let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
+            let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
+            return savepoint_error_outcome(&err);
+        }
+        return outcome;
+    }
+    let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
+    let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
+    outcome
+}
+
 /// Runs `f` inside a SQLite `SAVEPOINT`, rolling back all intermediate writes
 /// whenever `f` yields, diverges, or finishes with `ok: false`, and committing
 /// atomically only when `f` completes with `Finished { ok: true, .. }`.
@@ -294,51 +335,9 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> RemoteStepOutcome,
 {
-    if let Err(err) = storage.exec(&SqlQuery {
-        sql: format!("SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-        bindings: Vec::new(),
-    }) {
-        return RemoteStepOutcome::Finished {
-            ok: false,
-            payload: json!({ "error": err.to_string() }),
-            invalidate_slices: Vec::new(),
-        };
+    if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL) {
+        return savepoint_error_outcome(&err);
     }
     let outcome = f(storage);
-    match &outcome {
-        RemoteStepOutcome::Yield(_)
-        | RemoteStepOutcome::Diverged { .. }
-        | RemoteStepOutcome::Finished { ok: false, .. } => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("ROLLBACK TO SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-                bindings: Vec::new(),
-            });
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-                bindings: Vec::new(),
-            });
-            outcome
-        }
-        RemoteStepOutcome::Finished { ok: true, .. } => {
-            if let Err(err) = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-                bindings: Vec::new(),
-            }) {
-                let _ = storage.exec(&SqlQuery {
-                    sql: format!("ROLLBACK TO SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-                    bindings: Vec::new(),
-                });
-                let _ = storage.exec(&SqlQuery {
-                    sql: format!("RELEASE SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
-                    bindings: Vec::new(),
-                });
-                return RemoteStepOutcome::Finished {
-                    ok: false,
-                    payload: json!({ "error": err.to_string() }),
-                    invalidate_slices: Vec::new(),
-                };
-            }
-            outcome
-        }
-    }
+    finish_remote_savepoint(storage, outcome)
 }

@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.engine.billing.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Optional commercial billing service for hosted builds, gated behind the
 // Cargo `billing` feature so open-source builds compile and ship with zero
 // billing, Stripe, or RevenueCat code or symbols.
@@ -36,7 +38,7 @@ enum OrganizationBillingPhaseKind {
 }
 
 message OrganizationBillingSnapshot {
-  string organization_id = 1;
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   uint64 active_member_count = 2;
   uint64 assigned_seat_count = 3;
   repeated string assigned_user_ids = 4;
