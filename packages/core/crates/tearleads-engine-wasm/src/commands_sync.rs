@@ -1,12 +1,9 @@
-//! Command handlers for per-instance blob key installation (`installBlobKey`,
-//! `clearSession`) and step-driven Sans-I/O sync (`syncInit`, `syncSetSession`,
-//! `syncRequestCrawl`, `syncStep`, `syncDeliverHttpResponse`,
-//! `syncDeliverHttpError`, `syncOnWsOpen`, `syncOnWsFrame`, `syncOnWsClose`,
-//! `syncOnTimer`, `syncLogout`, `syncStatus`).
+//! Legacy JSON command handlers for per-instance blob key installation and
+//! step-driven Sans-I/O sync (non-wasm32 only; wasm32 uses `proto_sync.rs`).
 
-use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+#![cfg(not(target_arch = "wasm32"))]
+
+use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
@@ -14,9 +11,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::session_state::decode_blob_key_params;
-use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
+use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
 use crate::sync_effects::{
     MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
 };
@@ -59,7 +54,6 @@ fn split_sync(
     Ok((runtime, blob_encryption.as_ref()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_install_blob_key(
     state: &mut WasmEngineState,
     params: &Value,
@@ -71,7 +65,6 @@ pub(crate) fn cmd_install_blob_key(
     Ok(json!({ "installed": true }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_clear_session<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -91,33 +84,16 @@ pub(crate) fn cmd_sync_init(
         .to_owned();
     let user_id = req_str(params, "userId")?.to_owned();
     let device_id = req_str(params, "deviceId")?.to_owned();
-    let carried_root_binding = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.session_root_binding.clone())
-        .filter(|(uid, _, _)| uid == &user_id);
-    let carried_ws_ticket = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.pending_login_ws_ticket.clone())
-        .filter(|(uid, _, _)| uid == &user_id);
-    let carried_primed = state
-        .sync
-        .as_ref()
-        .and_then(|prev| prev.primed_bootstrap.clone())
-        .filter(|(uid, _)| uid == &user_id);
-    let mut runtime = WasmSyncRuntime::new(SyncEngineConfig {
-        api_origin,
-        app_kind,
-        user_id,
-        device_id,
-    });
-    runtime.session_root_binding = carried_root_binding;
-    runtime.pending_login_ws_ticket = carried_ws_ticket;
-    runtime.primed_bootstrap = carried_primed;
-    let status = runtime.status_json(&[]);
-    state.sync = Some(runtime);
-    Ok(status)
+    let rt = crate::proto_sync::init_sync_runtime_core(
+        state,
+        SyncEngineConfig {
+            api_origin,
+            app_kind,
+            user_id,
+            device_id,
+        },
+    );
+    Ok(rt.status_json(&[]))
 }
 
 pub(crate) fn cmd_sync_set_session(
@@ -129,38 +105,21 @@ pub(crate) fn cmd_sync_set_session(
     let issued_at_ms = req_u64(params, "issuedAtMs")?;
     let login_ws_ticket = match params.get("loginWsTicket") {
         None | Some(Value::Null) => None,
-        Some(obj) => {
-            let ticket = req_str(obj, "ticket")?.to_owned();
-            let ticket_issued = req_u64(obj, "issuedAtMs")?;
-            Some(LoginWsTicket {
-                ticket,
-                issued_at_ms: ticket_issued,
-            })
-        }
+        Some(obj) => Some(LoginWsTicket {
+            ticket: req_str(obj, "ticket")?.to_owned(),
+            issued_at_ms: req_u64(obj, "issuedAtMs")?,
+        }),
     };
-    let runtime = require_sync(state)?;
-    let login_ws_ticket = login_ws_ticket.or_else(|| {
-        let matches = runtime
-            .pending_login_ws_ticket
-            .as_ref()
-            .is_some_and(|(uid, tok, _)| uid == &user_id && tok == &token);
-        if matches {
-            runtime
-                .pending_login_ws_ticket
-                .take()
-                .map(|(_, _, ticket)| ticket)
-        } else {
-            None
-        }
-    });
-    runtime.set_session(SessionContext {
-        user_id,
-        token,
-        issued_at_ms,
-        login_ws_ticket,
-    })?;
-    runtime.engine.scheduler_mut().clear_all_backoff();
-    Ok(runtime.status_json(&[]))
+    let rt = crate::proto_sync::set_sync_session_core(
+        state,
+        SessionContext {
+            user_id,
+            token,
+            issued_at_ms,
+            login_ws_ticket,
+        },
+    )?;
+    Ok(rt.status_json(&[]))
 }
 
 pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
@@ -170,24 +129,8 @@ pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
     let container_id = opt_str(params, "containerId")?.map(str::to_owned);
-    if parent_id.is_some() && container_id.is_some() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "specify either 'parentId' or 'containerId', not both",
-        ));
-    }
-    let runtime = require_sync(state)?;
-    if let Some(cid) = container_id {
-        runtime.request_container_document_crawl_recovery(host, cid);
-    } else {
-        let key = match parent_id.as_deref() {
-            None => "struct:parent:root".to_owned(),
-            Some(pid) => format!("struct:parent:{pid}"),
-        };
-        runtime.engine.scheduler_mut().clear_backoff(&key);
-        runtime.request_container_crawl(parent_id);
-    }
-    Ok(runtime.status_json(&[]))
+    let rt = crate::proto_sync::request_crawl_core(host, state, parent_id, container_id)?;
+    Ok(rt.status_json(&[]))
 }
 
 pub(crate) fn cmd_sync_refresh_root_lane<H: EngineHostCallbacks>(
@@ -199,13 +142,14 @@ pub(crate) fn cmd_sync_refresh_root_lane<H: EngineHostCallbacks>(
     let include_active_root_child_lane = opt_bool(params, "includeActiveRootChildLane", false)?;
     let organization_id = opt_str(params, "organizationId")?;
     let (runtime, blob_enc) = split_sync(state)?;
-    runtime.refresh_root_lane(
+    let effects = runtime.refresh_root_lane(
         host,
         blob_enc,
         confirm_root_child_listing,
         include_active_root_child_lane,
         organization_id,
-    )
+    )?;
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
@@ -213,7 +157,8 @@ pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
     let (runtime, blob_enc) = split_sync(state)?;
-    Ok(runtime.step(host, blob_enc))
+    let effects = runtime.step(host, blob_enc);
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
@@ -228,12 +173,13 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     } else {
         MAX_SYNC_HTTP_BODY_BYTES
     };
-    let status = match decode_http_response(params, max_body_bytes) {
+    let (effects, workflow) = match decode_http_response(params, max_body_bytes) {
         Ok(response) => runtime.deliver_http(host, blob_enc, request_id, Ok(response)),
         Err((_code, message)) => {
             runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)))
         }
     };
+    let status = runtime.status_json_with_workflow(&effects, workflow.as_ref());
     if runtime.take_primary_doc_cache_dirty() {
         state.primary_doc_cache.clear();
     }
@@ -248,7 +194,9 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
     let request_id = req_u64(params, "requestId")?;
     let message = req_str(params, "message")?.to_owned();
     let (runtime, blob_enc) = split_sync(state)?;
-    Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
+    let (effects, workflow) =
+        runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)));
+    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
 pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
@@ -256,7 +204,8 @@ pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
     let (runtime, blob_enc) = split_sync(state)?;
-    runtime.on_ws_open(host, blob_enc)
+    let effects = runtime.on_ws_open(host, blob_enc)?;
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
@@ -268,7 +217,8 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
         crate::cmd_errors::err_msg("invalid_params", "missing string field 'text'")
     })?;
     let (runtime, blob_enc) = split_sync(state)?;
-    runtime.on_ws_frame(host, blob_enc, text)
+    let effects = runtime.on_ws_frame(host, blob_enc, text)?;
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
@@ -289,7 +239,9 @@ pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
                 })?,
         ),
     };
-    Ok(require_sync(state)?.on_ws_close(host, code))
+    let runtime = require_sync(state)?;
+    let effects = runtime.on_ws_close(host, code);
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
@@ -299,7 +251,8 @@ pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let timer_id = req_u64(params, "timerId")?;
     let (runtime, blob_enc) = split_sync(state)?;
-    Ok(runtime.on_timer(host, blob_enc, timer_id))
+    let effects = runtime.on_timer(host, blob_enc, timer_id);
+    Ok(runtime.status_json(&effects))
 }
 
 pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(
@@ -307,8 +260,10 @@ pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let revoke_session = crate::commands::opt_bool(params, "revokeSession", true)?;
-    Ok(require_sync(state)?.logout_with_options(host, revoke_session))
+    let revoke_session = opt_bool(params, "revokeSession", true)?;
+    let runtime = require_sync(state)?;
+    let (effects, workflow) = runtime.logout_with_options(host, revoke_session);
+    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
 pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
@@ -326,7 +281,8 @@ pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
             )
         })?;
     let (runtime, blob_enc) = split_sync(state)?;
-    Ok(runtime.set_online(host, blob_enc, online))
+    let (effects, workflow) = runtime.set_online(host, blob_enc, online);
+    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
 pub(crate) fn cmd_sync_status(
@@ -404,10 +360,71 @@ pub(crate) fn cmd_sync_pull_document_page<H: EngineHostCallbacks>(
             .map(str::to_owned),
         pull_cursor: opt_str(params, "pullCursor")?.map(str::to_owned),
     };
-    require_sync(state)?.start_document_pull_page(host, frontier)
+    let runtime = require_sync(state)?;
+    let effects = runtime.start_document_pull_page(host, frontier)?;
+    Ok(runtime.status_json(&effects))
 }
 
-pub(crate) use crate::commands_sync_creds::{
-    cmd_sync_fetch_purge_proof, cmd_sync_list_document_attachments,
-    cmd_sync_query_container_projections,
-};
+pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let checkpoint_manifest_hash = opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
+    let rt = state.sync.as_mut().ok_or_else(|| {
+        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+    })?;
+    let effects = rt.start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)?;
+    Ok(rt.status_json(&effects))
+}
+
+pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing required 'containerIds' array",
+        ));
+    };
+    if arr.is_empty() {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "'containerIds' must not be empty",
+        ));
+    }
+    let mut container_ids = Vec::with_capacity(arr.len());
+    for raw in arr {
+        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "every entry in 'containerIds' must be a non-empty string",
+            ));
+        };
+        container_ids.push(cid.to_owned());
+    }
+    let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
+    let bypass_cache = opt_bool(params, "bypassCache", false)?;
+    let rt = state.sync.as_mut().ok_or_else(|| {
+        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+    })?;
+    let (effects, workflow) =
+        rt.start_container_projections_query(host, container_ids, include_metadata, bypass_cache)?;
+    Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
+}
+
+pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let rt = state.sync.as_mut().ok_or_else(|| {
+        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+    })?;
+    let effects = rt.start_document_attachments_list(host, document_id)?;
+    Ok(rt.status_json(&effects))
+}

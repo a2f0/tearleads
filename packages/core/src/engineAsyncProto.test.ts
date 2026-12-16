@@ -263,6 +263,14 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       expect(await asyncHost.queryCalendar("2026-01-01", "2026-12-31")).toEqual(
         [],
       );
+      expect(
+        (
+          await asyncHost.queryCalendarDetailed({
+            endDate: "2026-12-31",
+            startDate: "2026-01-01",
+          })
+        ).items,
+      ).toEqual([]);
       expect((await asyncHost.listCalendarSources()).sources).toEqual([]);
       expect(await asyncHost.listContacts()).toEqual([]);
       expect(await asyncHost.listContactIdentityCandidates()).toEqual([]);
@@ -314,11 +322,51 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         (await asyncHost.measureOrgDeviceDataUsage("org-1")).organizationId,
       ).toBe("org-1");
 
-      expect(jsonMethods).toEqual([]);
-      expect(protoCalls).toBeGreaterThanOrEqual(70);
-
-      // Unmigrated methods continue routing over callJson cleanly.
+      // Slice, sync, and remote workflow methods also route over CoreAsyncTransport with zero JSON calls.
+      expect((await asyncHost.getSliceSnapshot("runtime")).slice).toBe(
+        "runtime",
+      );
       expect((await asyncHost.getSliceSnapshot("contacts")).slice).toBe(
+        "contacts",
+      );
+      const initRes = await asyncHost.syncInit({
+        apiOrigin: "https://api.example",
+        deviceId: "dev-async",
+        userId: "u-async",
+      });
+      expect(initRes.lifecycle).toBe("active");
+      expect(
+        (
+          await asyncHost.syncSetSession({
+            issuedAtMs: 1_775_044_800_000,
+            token: "tok-async",
+            userId: "u-async",
+          })
+        ).authenticated,
+      ).toBe(true);
+      expect((await asyncHost.syncStatus()).authenticated).toBe(true);
+      expect(
+        (await asyncHost.clearRemoteSyncState({ organizationId: "org-1" }))
+          .resetDocumentCount,
+      ).toBe(0);
+      expect(
+        await asyncHost.takeRemoteWorkflowResult(99, "claim-token-00000001"),
+      ).toEqual({ found: false, workflowId: 99 });
+      expect(
+        (await asyncHost.syncLogout({ revokeSession: false })).lifecycle,
+      ).toBe("logged_out");
+
+      expect(jsonMethods).toEqual([]);
+      expect(protoCalls).toBeGreaterThanOrEqual(78);
+
+      // Without protoTransport, JSON-only bridges (e.g. Capacitor pre-callProto) still work.
+      const jsonOnlyHost = createAsyncEngineHost(async (method, params) => {
+        jsonMethods.push(method);
+        return unwrapEnvelope(
+          JSON.parse(native.callRawJson(JSON.stringify({ method, params }))),
+        );
+      }, "async-json-seed");
+      expect((await jsonOnlyHost.getSliceSnapshot("contacts")).slice).toBe(
         "contacts",
       );
       expect(jsonMethods).toEqual(["getSliceSnapshot"]);

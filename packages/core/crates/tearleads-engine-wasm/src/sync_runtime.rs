@@ -207,10 +207,10 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
-    ) -> Value {
+    ) -> Vec<HostEffect> {
         let mut effects = Vec::new();
         self.pump_effects(host, blob_encryption, &mut effects);
-        self.status_json(&effects)
+        effects
     }
 
     pub(crate) fn on_timer<H: EngineHostCallbacks>(
@@ -218,13 +218,13 @@ impl WasmSyncRuntime {
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         timer_id: u64,
-    ) -> Value {
+    ) -> Vec<HostEffect> {
         if !self.driver.consume_fired_timer(timer_id) {
-            return self.status_json(&[]);
+            return Vec::new();
         }
         let mut effects = Vec::new();
         self.pump_effects(host, blob_encryption, &mut effects);
-        self.status_json(&effects)
+        effects
     }
 
     pub(crate) fn transition_root_refresh(&mut self, event: RootListingRefreshEvent) {
@@ -242,9 +242,9 @@ impl WasmSyncRuntime {
         blob_encryption: Option<&InstalledBlobEncryption>,
         request_id: u64,
         response: Result<HttpResponse, PortError>,
-    ) -> Value {
+    ) -> (Vec<HostEffect>, Option<Value>) {
         let Some(op) = self.driver.take_matching_http(request_id) else {
-            return self.status_json(&[]);
+            return (Vec::new(), None);
         };
         let mut effects = Vec::new();
         let workflow_result = match op {
@@ -309,7 +309,7 @@ impl WasmSyncRuntime {
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
             self.pump_effects(host, blob_encryption, &mut effects);
         }
-        self.status_json_with_workflow(&effects, workflow_result.as_ref())
+        (effects, workflow_result)
     }
 
     pub(crate) fn pump_effects<H: EngineHostCallbacks>(

@@ -37,22 +37,35 @@ import {
   type EngineProtoQueryMethodKey,
 } from "./engineProtoQueryMethods";
 import {
+  createAsyncRemoteProtoMethods,
+  createRemoteProtoMethods,
+  type EngineProtoRemoteMethodKey,
+} from "./engineProtoRemoteMethods";
+import {
   createAsyncSessionProtoMethods,
   createSessionProtoMethods,
   type EngineProtoSessionMethodKey,
 } from "./engineProtoSessionMethods";
+import {
+  type AsyncProtoSliceMethods,
+  createAsyncSliceProtoMethods,
+  createSliceProtoMethods,
+  type EngineProtoSliceMethodKey,
+} from "./engineProtoSliceMethods";
+import {
+  createAsyncSyncProtoMethods,
+  createSyncProtoMethods,
+  type EngineProtoSyncMethodKey,
+} from "./engineProtoSyncMethods";
 import type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailRecord,
   EngineBlobThumbnailStatus,
   EngineDatabaseCharacteristicsResult,
 } from "./engineQueryTypes";
-import {
-  type EngineSliceMethods,
-  type EngineSliceRevisionEntry,
-  isEngineSliceId,
-} from "./engineSliceTypes";
+import type { EngineSliceMethods } from "./engineSliceTypes";
 import { assertBoundedPayload } from "./engineWasmState";
+import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type {
   EngineWasmMigrateResult,
   EngineWasmVersionInfo,
@@ -65,7 +78,6 @@ import type {
   EngineBlobInfoSortInput,
 } from "./engineWorkflowTypes";
 import type { ListBlobInfoResponse } from "./generated/tearleads/engine/v1/blobs_pb";
-import type { ListSliceRevisionsResponse } from "./generated/tearleads/engine/v1/slices_pb";
 import type {
   GetDatabaseCharacteristicsResponse,
   GetVersionResponse,
@@ -78,17 +90,10 @@ import type {
   CoreWasmTransport,
 } from "./transport";
 
-export type EngineProtoMethodKey =
-  | EngineProtoBackupMethodKey
-  | EngineProtoContainerMethodKey
-  | EngineProtoDocumentMethodKey
-  | EngineProtoOrgMethodKey
-  | EngineProtoQueryMethodKey
-  | EngineProtoSessionMethodKey
+type EngineProtoCoreMethodKey =
   | "version"
   | "migrateSchema"
   | "getDatabaseCharacteristics"
-  | "listSliceRevisions"
   | "writeBlob"
   | "readBlob"
   | "deleteBlob"
@@ -98,13 +103,30 @@ export type EngineProtoMethodKey =
   | "deleteBlobThumbnail"
   | "listBlobsNeedingThumbnails";
 
+type EngineProtoMethodKey =
+  | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
+  | EngineProtoRemoteMethodKey
+  | EngineProtoSessionMethodKey
+  | EngineProtoSliceMethodKey
+  | EngineProtoSyncMethodKey
+  | EngineProtoCoreMethodKey;
+
 export type EngineProtoDomainMethods = Pick<
-  EngineDomainMethods & EngineSliceMethods,
+  EngineDomainMethods & EngineSliceMethods & EngineWasmSyncMethods,
   EngineProtoMethodKey
 >;
 
-export type AsyncEngineProtoDomainMethods =
-  AsyncifyMethods<EngineProtoDomainMethods>;
+export type AsyncEngineProtoDomainMethods = AsyncifyMethods<
+  Pick<
+    EngineDomainMethods & EngineWasmSyncMethods,
+    Exclude<EngineProtoMethodKey, EngineProtoSliceMethodKey>
+  >
+> &
+  AsyncProtoSliceMethods;
 
 function encodeSort(sort: EngineBlobInfoSortInput): {
   readonly direction: BlobInfoSortDirection;
@@ -173,17 +195,6 @@ function mapDatabaseCharacteristics(
     })),
     totalRowCount: Number(res.totalRowCount),
   };
-}
-
-function mapSliceRevisions(
-  res: ListSliceRevisionsResponse,
-): ReadonlyArray<EngineSliceRevisionEntry> {
-  return res.revisions.map((entry) => {
-    if (!isEngineSliceId(entry.slice)) {
-      throw new Error(`Invalid engine slice id: ${entry.slice}`);
-    }
-    return { revision: Number(entry.revision), slice: entry.slice };
-  });
 }
 
 function mapMigrateSchema(res: MigrateSchemaResponse): EngineWasmMigrateResult {
@@ -288,15 +299,7 @@ function mapBlobsNeedingThumbnails(
 
 function createCoreProtoMethods(
   clients: EngineProtoClients,
-): Omit<
-  EngineProtoDomainMethods,
-  | EngineProtoBackupMethodKey
-  | EngineProtoContainerMethodKey
-  | EngineProtoDocumentMethodKey
-  | EngineProtoOrgMethodKey
-  | EngineProtoQueryMethodKey
-  | EngineProtoSessionMethodKey
-> {
+): Pick<EngineDomainMethods, EngineProtoCoreMethodKey> {
   return {
     deleteBlob(storageKey) {
       clients.blobs.deleteBlob({ storageKey });
@@ -326,9 +329,6 @@ function createCoreProtoMethods(
         ),
       );
     },
-    listSliceRevisions() {
-      return mapSliceRevisions(clients.slices.listSliceRevisions({}));
-    },
     migrateSchema() {
       return mapMigrateSchema(clients.system.migrateSchema({}));
     },
@@ -357,15 +357,7 @@ function createCoreProtoMethods(
 
 function createAsyncCoreProtoMethods(
   clients: AsyncEngineProtoClients,
-): Omit<
-  AsyncEngineProtoDomainMethods,
-  | EngineProtoBackupMethodKey
-  | EngineProtoContainerMethodKey
-  | EngineProtoDocumentMethodKey
-  | EngineProtoOrgMethodKey
-  | EngineProtoQueryMethodKey
-  | EngineProtoSessionMethodKey
-> {
+): AsyncifyMethods<Pick<EngineDomainMethods, EngineProtoCoreMethodKey>> {
   return {
     async deleteBlob(storageKey) {
       await clients.blobs.deleteBlob({ storageKey });
@@ -395,9 +387,6 @@ function createAsyncCoreProtoMethods(
         ),
       );
     },
-    async listSliceRevisions() {
-      return mapSliceRevisions(await clients.slices.listSliceRevisions({}));
-    },
     async migrateSchema() {
       return mapMigrateSchema(await clients.system.migrateSchema({}));
     },
@@ -425,10 +414,11 @@ function createAsyncCoreProtoMethods(
 }
 
 /**
- * Implements the Protobuf-backed slice of `EngineDomainMethods` and
- * `EngineSliceMethods` directly over generated `tearleads.engine.v1.*` clients
- * so `EngineWasmHost` and `NativeEngineHost` share one binary wire path with
- * zero base64 encoding for blobs, keys, and `.tbu` backup archives/chunks.
+ * Implements the full stateful engine method surface (`EngineDomainMethods`,
+ * `EngineSliceMethods`, and `EngineWasmSyncMethods`) directly over generated
+ * `tearleads.engine.v1.*` Protobuf clients so `EngineWasmHost` and
+ * `NativeEngineHost` share one binary wire path with zero base64 encoding for
+ * blobs, keys, HTTP sync bodies, and `.tbu` backup archives/chunks.
  */
 export function createEngineProtoMethods(
   transport: CoreWasmTransport,
@@ -442,7 +432,10 @@ export function createEngineProtoMethods(
     ...createDocumentProtoMethods(clients, runtimePeerSeed),
     ...createOrgProtoMethods(clients),
     ...createQueryProtoMethods(clients),
+    ...createRemoteProtoMethods(clients),
     ...createSessionProtoMethods(clients, runtimePeerSeed),
+    ...createSliceProtoMethods(clients),
+    ...createSyncProtoMethods(clients, runtimePeerSeed),
   };
 }
 
@@ -463,6 +456,9 @@ export function createAsyncEngineProtoMethods(
     ...createAsyncDocumentProtoMethods(clients, runtimePeerSeed),
     ...createAsyncOrgProtoMethods(clients),
     ...createAsyncQueryProtoMethods(clients),
+    ...createAsyncRemoteProtoMethods(clients),
     ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
+    ...createAsyncSliceProtoMethods(clients),
+    ...createAsyncSyncProtoMethods(clients, runtimePeerSeed),
   };
 }

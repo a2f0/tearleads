@@ -3,23 +3,28 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::containers::{
     ContainerRecord, count_pending_container_intents, delete_containers_cascade, get_container,
-    list_all_containers, list_child_containers, upsert_container,
+    list_child_containers, upsert_container,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
+use tearleads_client::repos::containers::{
+    TombstoneReason, list_all_containers, record_container_tombstone,
+};
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::repos::search::{
-    delete_container_search_entry, search_containers_hybrid, upsert_container_search_entry,
+    delete_container_search_entry, upsert_container_search_entry,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::commands::{opt_bool, req_str};
-use crate::commands::{opt_limit, opt_str};
+use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::commands_containers_summary::encode_container_summaries;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -105,6 +110,7 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -271,6 +277,7 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

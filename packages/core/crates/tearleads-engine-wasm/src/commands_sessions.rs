@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
@@ -15,6 +16,7 @@ use tearleads_engine::editing::{
     DocumentSessionSnapshot, OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_doc_mutations::verify_attachment_blobs_raw;
@@ -395,6 +397,7 @@ pub(crate) fn close_document_session_core(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {
     match method {
         "openDocumentSession" if result.get("created").and_then(Value::as_bool) == Some(true) => {

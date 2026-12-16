@@ -2,9 +2,17 @@
 
 use std::collections::HashMap;
 
+use serde_json::json;
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::policy_journal::{
+    AuthoredPrincipalMutation as EngineAuthoredMutation, JournalSigningKeypair,
+    PrincipalMutationJournalScope, submit_journaled_principal_mutation,
+};
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_proto::engine::v1::{
     AbandonPolicyJournalRequest, AbandonPolicyJournalResponse, AuthoredPrincipalMutation,
     AuthoredPrincipalMutationKind, DiscardUnreadablePolicyJournalRequest,
@@ -23,6 +31,7 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
+use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::tests_proto_containers::{TestRes, boot_root};
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -307,5 +316,154 @@ fn org_service_policy_journal_status_abandon_and_discard() -> TestRes<()> {
         },
     )?;
     assert!(!discarded.discarded);
+    Ok(())
+}
+
+struct FailingJournalHttp;
+
+impl HttpPort for FailingJournalHttp {
+    fn send(&mut self, _request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        Err(PortError::Io("simulated outage".to_owned()))
+    }
+}
+
+fn seed_pending_journal_row(
+    h: &ProtoHarness,
+    scope: &PrincipalMutationJournalScope,
+    pub_key: &[u8],
+    sec_key: &[u8],
+    group_id: &str,
+) -> TestRes<()> {
+    let mut storage = HostStoragePort::new(&h.host);
+    let mut http = FailingJournalHttp;
+    let clock = FixedClock(1_775_044_800_000);
+    let mut sync_client = SyncHttpClient::new("https://api.example", &mut http, &clock)?;
+    sync_client.set_session(SessionContext {
+        user_id: scope.user_id.clone(),
+        token: "tok-1".to_owned(),
+        issued_at_ms: 1_775_044_800_000,
+        login_ws_ticket: None,
+    })?;
+    let mut admin = AdminHttpClient::from_sync_client(sync_client);
+    let mut rng = HostRng::new(&h.host);
+    let mutation = EngineAuthoredMutation::GroupDelete {
+        group_id: group_id.to_owned(),
+        request: json!({
+            "organizationPolicy": {
+                "state": {
+                    "principalType": "organization",
+                    "principalId": scope.organization_id,
+                    "signerUserId": scope.user_id,
+                    "signerDeviceId": "root",
+                    "signerUserKeyFingerprint": scope.signing_fingerprint,
+                }
+            }
+        }),
+    };
+    let _ = submit_journaled_principal_mutation(
+        &mut storage,
+        &mut admin,
+        &mut rng,
+        scope,
+        &mutation,
+        JournalSigningKeypair {
+            public_key: pub_key,
+            secret_key: sec_key,
+        },
+        None,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn org_service_policy_journal_pending_abandon_and_unreadable_discard() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let (pub_key, sec_key) = ml_dsa87_keygen(&[0x61; 32])?;
+    let fp = hex_lower(&sha256_bytes(&pub_key));
+    let eng_scope = PrincipalMutationJournalScope {
+        identity_trust_domain: "api.example".to_owned(),
+        organization_id: "org-pj-live".to_owned(),
+        user_id: "alice".to_owned(),
+        signing_fingerprint: fp.clone(),
+        device_signer: None,
+    };
+    let proto_scope = PolicyJournalScope {
+        identity_trust_domain: "api.example".to_owned(),
+        organization_id: "org-pj-live".to_owned(),
+        user_id: "alice".to_owned(),
+        signing_fingerprint: fp,
+        device_signer: None,
+    };
+    let grp_pending = "11111111-1111-4111-8111-111111111111";
+    let grp_corrupt = "22222222-2222-4222-8222-222222222222";
+    seed_pending_journal_row(&h, &eng_scope, &pub_key, &sec_key, grp_pending)?;
+
+    let status: GetPolicyJournalStatusResponse = h.call(
+        &org_rpc("GetPolicyJournalStatus"),
+        &GetPolicyJournalStatusRequest {
+            scope: Some(proto_scope.clone()),
+            signing_public_key: pub_key.clone(),
+        },
+    )?;
+    let Some(get_policy_journal_status_response::Outcome::Pending(pending)) = status.outcome else {
+        return Err("expected Pending policy journal outcome".into());
+    };
+    let returned_mutation = pending.mutation.ok_or("missing pending mutation")?;
+    assert_eq!(returned_mutation.group_id, grp_pending);
+    assert_eq!(
+        returned_mutation.kind,
+        AuthoredPrincipalMutationKind::GroupDelete as i32
+    );
+
+    let rev_before = h.state.slice_revision(SliceId::OrgManager).0;
+    let abandoned: AbandonPolicyJournalResponse = h.call(
+        &org_rpc("AbandonPolicyJournal"),
+        &AbandonPolicyJournalRequest {
+            scope: Some(proto_scope.clone()),
+            signing_public_key: pub_key.clone(),
+            expected_mutation: Some(returned_mutation),
+            acknowledge_unknown_outcome: true,
+        },
+    )?;
+    assert!(abandoned.abandoned);
+    assert!(h.state.slice_revision(SliceId::OrgManager).0 > rev_before);
+
+    seed_pending_journal_row(&h, &eng_scope, &pub_key, &sec_key, grp_corrupt)?;
+    tearleads_client::ports::StoragePort::exec(
+        &mut HostStoragePort::new(&h.host),
+        &tearleads_client::ports::SqlQuery {
+            sql: "UPDATE principal_mutation_journal SET serialized_request = ? WHERE organization_id = ?"
+                .to_owned(),
+            bindings: vec![
+                tearleads_client::ports::SqlValue::Text("{corrupted".to_owned()),
+                tearleads_client::ports::SqlValue::Text(eng_scope.organization_id.clone()),
+            ],
+        },
+    )?;
+    let unreadable: GetPolicyJournalStatusResponse = h.call(
+        &org_rpc("GetPolicyJournalStatus"),
+        &GetPolicyJournalStatusRequest {
+            scope: Some(proto_scope.clone()),
+            signing_public_key: pub_key.clone(),
+        },
+    )?;
+    let Some(get_policy_journal_status_response::Outcome::Unreadable(unr)) = unreadable.outcome
+    else {
+        return Err("expected Unreadable policy journal outcome".into());
+    };
+    assert_ne!(unr.record_id, "");
+
+    let rev_before_discard = h.state.slice_revision(SliceId::OrgManager).0;
+    let discarded: DiscardUnreadablePolicyJournalResponse = h.call(
+        &org_rpc("DiscardUnreadablePolicyJournal"),
+        &DiscardUnreadablePolicyJournalRequest {
+            scope: Some(proto_scope),
+            signing_public_key: pub_key,
+            expected_record_id: unr.record_id,
+            acknowledge_unknown_outcome: true,
+        },
+    )?;
+    assert!(discarded.discarded);
+    assert!(h.state.slice_revision(SliceId::OrgManager).0 > rev_before_discard);
     Ok(())
 }

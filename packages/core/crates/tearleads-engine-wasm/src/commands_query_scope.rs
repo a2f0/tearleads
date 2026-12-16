@@ -1,14 +1,16 @@
-//! Shared SQL row helpers and visibility scope resolution (`resolve_scope_filter`)
+//! Shared SQL row helpers and visibility scope resolution (`resolve_scope_filter_parsed`)
 //! for `searchDocuments`, `queryCalendar`, `listCalendarSources`, and document
 //! summary queries in `tearleads-engine-wasm`.
 
 use std::collections::BTreeSet;
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_bool, opt_str};
 
 #[inline(never)]
@@ -106,6 +108,7 @@ pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
     Ok(total)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_opt_str_list(
     params: &Value,
     field: &str,
@@ -135,6 +138,7 @@ pub(crate) fn parse_opt_str_list(
     Ok(Some(out))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn opt_offset(params: &Value) -> Result<usize, (&'static str, String)> {
     match params.get("offset") {
         None | Some(Value::Null) => Ok(0),
@@ -173,6 +177,7 @@ pub(crate) struct ParsedScopeParams<'a> {
     pub(crate) visible_slots: Option<Vec<String>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn opt_scope_bool(
     scope_obj: Option<&Value>,
     params: &Value,
@@ -187,6 +192,7 @@ fn opt_scope_bool(
 }
 
 #[inline(never)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_scope_params(
     params: &Value,
 ) -> Result<ParsedScopeParams<'_>, (&'static str, String)> {

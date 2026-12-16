@@ -1,13 +1,12 @@
-//! Stateful Protobuf handlers for `EngineSystemService` and `EngineSliceService`.
+//! Stateful Protobuf handlers for `EngineSystemService`.
 
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 use tearleads_proto::engine::v1::{
     ClearSessionRequest, ClearSessionResponse, DatabaseTableCharacteristic,
-    EngineSliceServiceHandler, EngineSystemServiceHandler, GetDatabaseCharacteristicsRequest,
+    EngineSystemServiceHandler, GetDatabaseCharacteristicsRequest,
     GetDatabaseCharacteristicsResponse, GetVersionRequest, GetVersionResponse,
-    InstallBlobKeyRequest, InstallBlobKeyResponse, ListSliceRevisionsRequest,
-    ListSliceRevisionsResponse, MigrateSchemaRequest, MigrateSchemaResponse, SliceRevisionEntry,
+    InstallBlobKeyRequest, InstallBlobKeyResponse, MigrateSchemaRequest, MigrateSchemaResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -90,25 +89,5 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
             total_row_count: stats.total_row_count,
             tables,
         })
-    }
-}
-
-impl<H: EngineHostCallbacks> EngineSliceServiceHandler for EngineDispatchCtx<'_, H> {
-    type Error = EngineProtoError;
-
-    fn list_slice_revisions(
-        &mut self,
-        _request: ListSliceRevisionsRequest,
-    ) -> Result<ListSliceRevisionsResponse, Self::Error> {
-        let revisions = self
-            .state
-            .all_slice_revisions()
-            .into_iter()
-            .map(|(slice, rev)| SliceRevisionEntry {
-                slice: slice.key().to_owned(),
-                revision: rev.0,
-            })
-            .collect();
-        Ok(ListSliceRevisionsResponse { revisions })
     }
 }

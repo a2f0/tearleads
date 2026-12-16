@@ -4,13 +4,23 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { ContainerSummary } from "./containers_pb";
+import { file_tearleads_engine_v1_containers } from "./containers_pb";
+import type { DocumentHistoryItem, DocumentSummary, ReadDocumentResponse } from "./documents_pb";
+import { file_tearleads_engine_v1_documents } from "./documents_pb";
+import type { LocalIntentSummary, LocalSyncNoticeSummary, OrgReadModel, SecurityIncidentSummary } from "./org_pb";
+import { file_tearleads_engine_v1_org } from "./org_pb";
+import type { CalendarItem, ContactSummary } from "./queries_pb";
+import { file_tearleads_engine_v1_queries } from "./queries_pb";
+import type { RealtimeState, SyncLifecycle, SyncStatus } from "./sync_types_pb";
+import { file_tearleads_engine_v1_sync_types } from "./sync_types_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/engine/v1/slices.proto.
  */
 export const file_tearleads_engine_v1_slices: GenFile = /*@__PURE__*/
-  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3NsaWNlcy5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSIbChlMaXN0U2xpY2VSZXZpc2lvbnNSZXF1ZXN0IjUKElNsaWNlUmV2aXNpb25FbnRyeRINCgVzbGljZRgBIAEoCRIQCghyZXZpc2lvbhgCIAEoBCJYChpMaXN0U2xpY2VSZXZpc2lvbnNSZXNwb25zZRI6CglyZXZpc2lvbnMYASADKAsyJy50ZWFybGVhZHMuZW5naW5lLnYxLlNsaWNlUmV2aXNpb25FbnRyeTKLAQoSRW5naW5lU2xpY2VTZXJ2aWNlEnUKEkxpc3RTbGljZVJldmlzaW9ucxIuLnRlYXJsZWFkcy5lbmdpbmUudjEuTGlzdFNsaWNlUmV2aXNpb25zUmVxdWVzdBovLnRlYXJsZWFkcy5lbmdpbmUudjEuTGlzdFNsaWNlUmV2aXNpb25zUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3NsaWNlcy5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSIbChlMaXN0U2xpY2VSZXZpc2lvbnNSZXF1ZXN0IjUKElNsaWNlUmV2aXNpb25FbnRyeRINCgVzbGljZRgBIAEoCRIQCghyZXZpc2lvbhgCIAEoBCJYChpMaXN0U2xpY2VSZXZpc2lvbnNSZXNwb25zZRI6CglyZXZpc2lvbnMYASADKAsyJy50ZWFybGVhZHMuZW5naW5lLnYxLlNsaWNlUmV2aXNpb25FbnRyeSIUChJSdW50aW1lU2xpY2VQYXJhbXMivQEKE0V4cGxvcmVyU2xpY2VQYXJhbXMSHAoPb3JnYW5pemF0aW9uX2lkGAEgASgJSACIAQESGQoMY29udGFpbmVyX2lkGAIgASgJSAGIAQESGQoMc2VhcmNoX3F1ZXJ5GAMgASgJSAKIAQESEgoFbGltaXQYBCABKA1IA4gBAUISChBfb3JnYW5pemF0aW9uX2lkQg8KDV9jb250YWluZXJfaWRCDwoNX3NlYXJjaF9xdWVyeUIICgZfbGltaXQiQAoaRG9jdW1lbnRTZXNzaW9uU2xpY2VQYXJhbXMSFQoIbG9jYWxfaWQYASABKAlIAIgBAUILCglfbG9jYWxfaWQieAoaRG9jdW1lbnRIaXN0b3J5U2xpY2VQYXJhbXMSFQoIbG9jYWxfaWQYASABKAlIAIgBARIYChBpbmNsdWRlX3BheWxvYWRzGAIgASgIEhIKBWxpbWl0GAMgASgNSAGIAQFCCwoJX2xvY2FsX2lkQggKBl9saW1pdCJhChNDYWxlbmRhclNsaWNlUGFyYW1zEhcKCnN0YXJ0X2RhdGUYASABKAlIAIgBARIVCghlbmRfZGF0ZRgCIAEoCUgBiAEBQg0KC19zdGFydF9kYXRlQgsKCV9lbmRfZGF0ZSJxChVTeW5jUXVldWVzU2xpY2VQYXJhbXMSEQoEbGFuZRgBIAEoCUgAiAEBEhMKBnN0YXR1cxgCIAEoCUgBiAEBEhIKBWxpbWl0GAMgASgNSAKIAQFCBwoFX2xhbmVCCQoHX3N0YXR1c0IICgZfbGltaXQifwoVT3JnTWFuYWdlclNsaWNlUGFyYW1zEhwKD29yZ2FuaXphdGlvbl9pZBgBIAEoCUgAiAEBEh4KEXJlcXVlc3Rlcl91c2VyX2lkGAIgASgJSAGIAQFCEgoQX29yZ2FuaXphdGlvbl9pZEIUChJfcmVxdWVzdGVyX3VzZXJfaWQiSQoURmF2b3JpdGVzU2xpY2VQYXJhbXMSFQoNY29udGFpbmVyX2lkcxgBIAMoCRIaChJkb2N1bWVudF9sb2NhbF9pZHMYAiADKAkiXwoTQ29udGFjdHNTbGljZVBhcmFtcxIZCgxjb250YWluZXJfaWQYASABKAlIAIgBARISCgVsaW1pdBgCIAEoDUgBiAEBQg8KDV9jb250YWluZXJfaWRCCAoGX2xpbWl0InYKGFN5c3RlbU1vbml0b3JTbGljZVBhcmFtcxIbCg5pbmNpZGVudF9saW1pdBgBIAEoDUgAiAEBEhkKDGludGVudF9saW1pdBgCIAEoDUgBiAEBQhEKD19pbmNpZGVudF9saW1pdEIPCg1faW50ZW50X2xpbWl0IsIFChdHZXRTbGljZVNuYXBzaG90UmVxdWVzdBI6CgdydW50aW1lGAEgASgLMicudGVhcmxlYWRzLmVuZ2luZS52MS5SdW50aW1lU2xpY2VQYXJhbXNIABI8CghleHBsb3JlchgCIAEoCzIoLnRlYXJsZWFkcy5lbmdpbmUudjEuRXhwbG9yZXJTbGljZVBhcmFtc0gAEksKEGRvY3VtZW50X3Nlc3Npb24YAyABKAsyLy50ZWFybGVhZHMuZW5naW5lLnYxLkRvY3VtZW50U2Vzc2lvblNsaWNlUGFyYW1zSAASSwoQZG9jdW1lbnRfaGlzdG9yeRgEIAEoCzIvLnRlYXJsZWFkcy5lbmdpbmUudjEuRG9jdW1lbnRIaXN0b3J5U2xpY2VQYXJhbXNIABI8CghjYWxlbmRhchgFIAEoCzIoLnRlYXJsZWFkcy5lbmdpbmUudjEuQ2FsZW5kYXJTbGljZVBhcmFtc0gAEkEKC3N5bmNfcXVldWVzGAYgASgLMioudGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jUXVldWVzU2xpY2VQYXJhbXNIABJBCgtvcmdfbWFuYWdlchgHIAEoCzIqLnRlYXJsZWFkcy5lbmdpbmUudjEuT3JnTWFuYWdlclNsaWNlUGFyYW1zSAASPgoJZmF2b3JpdGVzGAggASgLMikudGVhcmxlYWRzLmVuZ2luZS52MS5GYXZvcml0ZXNTbGljZVBhcmFtc0gAEjwKCGNvbnRhY3RzGAkgASgLMigudGVhcmxlYWRzLmVuZ2luZS52MS5Db250YWN0c1NsaWNlUGFyYW1zSAASRwoOc3lzdGVtX21vbml0b3IYCiABKAsyLS50ZWFybGVhZHMuZW5naW5lLnYxLlN5c3RlbU1vbml0b3JTbGljZVBhcmFtc0gAQggKBnBhcmFtcyLXAgoRUnVudGltZVNsaWNlU3RhdGUSDwoHdmVyc2lvbhgBIAEoCRIWCg5zY2hlbWFfdmVyc2lvbhgCIAEoDRITCgt0YWJsZV9jb3VudBgDIAEoDRIYChBzeW5jX2luaXRpYWxpemVkGAQgASgIEjoKCWxpZmVjeWNsZRgFIAEoDjIiLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY0xpZmVjeWNsZUgAiAEBEhUKDWF1dGhlbnRpY2F0ZWQYBiABKAgSPwoOcmVhbHRpbWVfc3RhdGUYByABKA4yIi50ZWFybGVhZHMuZW5naW5lLnYxLlJlYWx0aW1lU3RhdGVIAYgBARISCgp0cmVlX3JlYWR5GAggASgIEiEKGXBhdXNlZF9vcmdhbml6YXRpb25fY291bnQYCSABKARCDAoKX2xpZmVjeWNsZUIRCg9fcmVhbHRpbWVfc3RhdGUiggIKEkV4cGxvcmVyU2xpY2VTdGF0ZRI5Cgpjb250YWluZXJzGAEgAygLMiUudGVhcmxlYWRzLmVuZ2luZS52MS5Db250YWluZXJTdW1tYXJ5EjcKCWRvY3VtZW50cxgCIAMoCzIkLnRlYXJsZWFkcy5lbmdpbmUudjEuRG9jdW1lbnRTdW1tYXJ5EhsKE3NlYXJjaF9kb2N1bWVudF9pZHMYAyADKAkSHAoUc2VhcmNoX2NvbnRhaW5lcl9pZHMYBCADKAkSHgoWcGVuZGluZ19kb3dubG9hZF9jb3VudBgFIAEoBBIdChVyZWNvdmVyeV9mb2xkZXJfY291bnQYBiABKAQipQEKGURvY3VtZW50U2Vzc2lvblNsaWNlU3RhdGUSFQoIbG9jYWxfaWQYASABKAlIAIgBARJACghkb2N1bWVudBgCIAEoCzIpLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVhZERvY3VtZW50UmVzcG9uc2VIAYgBARIVCg1jb250YWluZXJfaWRzGAMgAygJQgsKCV9sb2NhbF9pZEILCglfZG9jdW1lbnQiegoZRG9jdW1lbnRIaXN0b3J5U2xpY2VTdGF0ZRIVCghsb2NhbF9pZBgBIAEoCUgAiAEBEjkKB3VwZGF0ZXMYAiADKAsyKC50ZWFybGVhZHMuZW5naW5lLnYxLkRvY3VtZW50SGlzdG9yeUl0ZW1CCwoJX2xvY2FsX2lkImwKEkNhbGVuZGFyU2xpY2VTdGF0ZRISCgpzdGFydF9kYXRlGAEgASgJEhAKCGVuZF9kYXRlGAIgASgJEjAKBWl0ZW1zGAMgAygLMiEudGVhcmxlYWRzLmVuZ2luZS52MS5DYWxlbmRhckl0ZW0iuQIKFFN5bmNRdWV1ZXNTbGljZVN0YXRlEjkKC3N5bmNfc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzSACIAQESOAoHaW50ZW50cxgCIAMoCzInLnRlYXJsZWFkcy5lbmdpbmUudjEuTG9jYWxJbnRlbnRTdW1tYXJ5EjwKB25vdGljZXMYAyADKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkxvY2FsU3luY05vdGljZVN1bW1hcnkSHgoWcGVuZGluZ19kb3dubG9hZF9jb3VudBgEIAEoBBIdChVyZWNvdmVyeV9mb2xkZXJfY291bnQYBSABKAQSHwoXb3JwaGFuZWRfZG9jdW1lbnRfY291bnQYBiABKARCDgoMX3N5bmNfc3RhdHVzIosCChRPcmdNYW5hZ2VyU2xpY2VTdGF0ZRIfChdwYXVzZWRfb3JnYW5pemF0aW9uX2lkcxgBIAMoCRJSCg1yZXN1bWVfcmVzZXRzGAIgAygLMjsudGVhcmxlYWRzLmVuZ2luZS52MS5PcmdNYW5hZ2VyU2xpY2VTdGF0ZS5SZXN1bWVSZXNldHNFbnRyeRI6CgpyZWFkX21vZGVsGAMgASgLMiEudGVhcmxlYWRzLmVuZ2luZS52MS5PcmdSZWFkTW9kZWxIAIgBARozChFSZXN1bWVSZXNldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQg0KC19yZWFkX21vZGVsIokBChNGYXZvcml0ZXNTbGljZVN0YXRlEjkKCmNvbnRhaW5lcnMYASADKAsyJS50ZWFybGVhZHMuZW5naW5lLnYxLkNvbnRhaW5lclN1bW1hcnkSNwoJZG9jdW1lbnRzGAIgAygLMiQudGVhcmxlYWRzLmVuZ2luZS52MS5Eb2N1bWVudFN1bW1hcnkiSwoSQ29udGFjdHNTbGljZVN0YXRlEjUKCGNvbnRhY3RzGAEgAygLMiMudGVhcmxlYWRzLmVuZ2luZS52MS5Db250YWN0U3VtbWFyeSKRAwoXU3lzdGVtTW9uaXRvclNsaWNlU3RhdGUSDwoHdmVyc2lvbhgBIAEoCRIWCg5zY2hlbWFfdmVyc2lvbhgCIAEoDRITCgt0YWJsZV9jb3VudBgDIAEoDRI5CgtzeW5jX3N0YXR1cxgEIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1c0gAiAEBEh8KF3BhdXNlZF9vcmdhbml6YXRpb25faWRzGAUgAygJEkYKEHJlY2VudF9pbmNpZGVudHMYBiADKAsyLC50ZWFybGVhZHMuZW5naW5lLnYxLlNlY3VyaXR5SW5jaWRlbnRTdW1tYXJ5Ej8KDnJlY2VudF9pbnRlbnRzGAcgAygLMicudGVhcmxlYWRzLmVuZ2luZS52MS5Mb2NhbEludGVudFN1bW1hcnkSQwoOcmVjZW50X25vdGljZXMYCCADKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkxvY2FsU3luY05vdGljZVN1bW1hcnlCDgoMX3N5bmNfc3RhdHVzItkFChhHZXRTbGljZVNuYXBzaG90UmVzcG9uc2USDQoFc2xpY2UYASABKAkSEAoIcmV2aXNpb24YAiABKAQSOQoHcnVudGltZRgDIAEoCzImLnRlYXJsZWFkcy5lbmdpbmUudjEuUnVudGltZVNsaWNlU3RhdGVIABI7CghleHBsb3JlchgEIAEoCzInLnRlYXJsZWFkcy5lbmdpbmUudjEuRXhwbG9yZXJTbGljZVN0YXRlSAASSgoQZG9jdW1lbnRfc2Vzc2lvbhgFIAEoCzIuLnRlYXJsZWFkcy5lbmdpbmUudjEuRG9jdW1lbnRTZXNzaW9uU2xpY2VTdGF0ZUgAEkoKEGRvY3VtZW50X2hpc3RvcnkYBiABKAsyLi50ZWFybGVhZHMuZW5naW5lLnYxLkRvY3VtZW50SGlzdG9yeVNsaWNlU3RhdGVIABI7CghjYWxlbmRhchgHIAEoCzInLnRlYXJsZWFkcy5lbmdpbmUudjEuQ2FsZW5kYXJTbGljZVN0YXRlSAASQAoLc3luY19xdWV1ZXMYCCABKAsyKS50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNRdWV1ZXNTbGljZVN0YXRlSAASQAoLb3JnX21hbmFnZXIYCSABKAsyKS50ZWFybGVhZHMuZW5naW5lLnYxLk9yZ01hbmFnZXJTbGljZVN0YXRlSAASPQoJZmF2b3JpdGVzGAogASgLMigudGVhcmxlYWRzLmVuZ2luZS52MS5GYXZvcml0ZXNTbGljZVN0YXRlSAASOwoIY29udGFjdHMYCyABKAsyJy50ZWFybGVhZHMuZW5naW5lLnYxLkNvbnRhY3RzU2xpY2VTdGF0ZUgAEkYKDnN5c3RlbV9tb25pdG9yGAwgASgLMiwudGVhcmxlYWRzLmVuZ2luZS52MS5TeXN0ZW1Nb25pdG9yU2xpY2VTdGF0ZUgAQgcKBXN0YXRlMvwBChJFbmdpbmVTbGljZVNlcnZpY2USdQoSTGlzdFNsaWNlUmV2aXNpb25zEi4udGVhcmxlYWRzLmVuZ2luZS52MS5MaXN0U2xpY2VSZXZpc2lvbnNSZXF1ZXN0Gi8udGVhcmxlYWRzLmVuZ2luZS52MS5MaXN0U2xpY2VSZXZpc2lvbnNSZXNwb25zZRJvChBHZXRTbGljZVNuYXBzaG90EiwudGVhcmxlYWRzLmVuZ2luZS52MS5HZXRTbGljZVNuYXBzaG90UmVxdWVzdBotLnRlYXJsZWFkcy5lbmdpbmUudjEuR2V0U2xpY2VTbmFwc2hvdFJlc3BvbnNlYgZwcm90bzM", [file_tearleads_engine_v1_containers, file_tearleads_engine_v1_documents, file_tearleads_engine_v1_org, file_tearleads_engine_v1_queries, file_tearleads_engine_v1_sync_types]);
 
 /**
  * @generated from message tearleads.engine.v1.ListSliceRevisionsRequest
@@ -65,7 +75,733 @@ export const ListSliceRevisionsResponseSchema: GenMessage<ListSliceRevisionsResp
   messageDesc(file_tearleads_engine_v1_slices, 2);
 
 /**
- * ViewModel slice revision tracking for the stateful client engine.
+ * @generated from message tearleads.engine.v1.RuntimeSliceParams
+ */
+export type RuntimeSliceParams = Message<"tearleads.engine.v1.RuntimeSliceParams"> & {
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RuntimeSliceParams.
+ * Use `create(RuntimeSliceParamsSchema)` to create a new message.
+ */
+export const RuntimeSliceParamsSchema: GenMessage<RuntimeSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 3);
+
+/**
+ * @generated from message tearleads.engine.v1.ExplorerSliceParams
+ */
+export type ExplorerSliceParams = Message<"tearleads.engine.v1.ExplorerSliceParams"> & {
+  /**
+   * @generated from field: optional string organization_id = 1;
+   */
+  organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional string container_id = 2;
+   */
+  containerId?: string | undefined;
+
+  /**
+   * @generated from field: optional string search_query = 3;
+   */
+  searchQuery?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 4;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ExplorerSliceParams.
+ * Use `create(ExplorerSliceParamsSchema)` to create a new message.
+ */
+export const ExplorerSliceParamsSchema: GenMessage<ExplorerSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 4);
+
+/**
+ * @generated from message tearleads.engine.v1.DocumentSessionSliceParams
+ */
+export type DocumentSessionSliceParams = Message<"tearleads.engine.v1.DocumentSessionSliceParams"> & {
+  /**
+   * @generated from field: optional string local_id = 1;
+   */
+  localId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.DocumentSessionSliceParams.
+ * Use `create(DocumentSessionSliceParamsSchema)` to create a new message.
+ */
+export const DocumentSessionSliceParamsSchema: GenMessage<DocumentSessionSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 5);
+
+/**
+ * @generated from message tearleads.engine.v1.DocumentHistorySliceParams
+ */
+export type DocumentHistorySliceParams = Message<"tearleads.engine.v1.DocumentHistorySliceParams"> & {
+  /**
+   * @generated from field: optional string local_id = 1;
+   */
+  localId?: string | undefined;
+
+  /**
+   * @generated from field: bool include_payloads = 2;
+   */
+  includePayloads: boolean;
+
+  /**
+   * @generated from field: optional uint32 limit = 3;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.DocumentHistorySliceParams.
+ * Use `create(DocumentHistorySliceParamsSchema)` to create a new message.
+ */
+export const DocumentHistorySliceParamsSchema: GenMessage<DocumentHistorySliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 6);
+
+/**
+ * @generated from message tearleads.engine.v1.CalendarSliceParams
+ */
+export type CalendarSliceParams = Message<"tearleads.engine.v1.CalendarSliceParams"> & {
+  /**
+   * @generated from field: optional string start_date = 1;
+   */
+  startDate?: string | undefined;
+
+  /**
+   * @generated from field: optional string end_date = 2;
+   */
+  endDate?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.CalendarSliceParams.
+ * Use `create(CalendarSliceParamsSchema)` to create a new message.
+ */
+export const CalendarSliceParamsSchema: GenMessage<CalendarSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 7);
+
+/**
+ * @generated from message tearleads.engine.v1.SyncQueuesSliceParams
+ */
+export type SyncQueuesSliceParams = Message<"tearleads.engine.v1.SyncQueuesSliceParams"> & {
+  /**
+   * @generated from field: optional string lane = 1;
+   */
+  lane?: string | undefined;
+
+  /**
+   * @generated from field: optional string status = 2;
+   */
+  status?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 3;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.SyncQueuesSliceParams.
+ * Use `create(SyncQueuesSliceParamsSchema)` to create a new message.
+ */
+export const SyncQueuesSliceParamsSchema: GenMessage<SyncQueuesSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 8);
+
+/**
+ * @generated from message tearleads.engine.v1.OrgManagerSliceParams
+ */
+export type OrgManagerSliceParams = Message<"tearleads.engine.v1.OrgManagerSliceParams"> & {
+  /**
+   * @generated from field: optional string organization_id = 1;
+   */
+  organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional string requester_user_id = 2;
+   */
+  requesterUserId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.OrgManagerSliceParams.
+ * Use `create(OrgManagerSliceParamsSchema)` to create a new message.
+ */
+export const OrgManagerSliceParamsSchema: GenMessage<OrgManagerSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 9);
+
+/**
+ * @generated from message tearleads.engine.v1.FavoritesSliceParams
+ */
+export type FavoritesSliceParams = Message<"tearleads.engine.v1.FavoritesSliceParams"> & {
+  /**
+   * @generated from field: repeated string container_ids = 1;
+   */
+  containerIds: string[];
+
+  /**
+   * @generated from field: repeated string document_local_ids = 2;
+   */
+  documentLocalIds: string[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.FavoritesSliceParams.
+ * Use `create(FavoritesSliceParamsSchema)` to create a new message.
+ */
+export const FavoritesSliceParamsSchema: GenMessage<FavoritesSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 10);
+
+/**
+ * @generated from message tearleads.engine.v1.ContactsSliceParams
+ */
+export type ContactsSliceParams = Message<"tearleads.engine.v1.ContactsSliceParams"> & {
+  /**
+   * @generated from field: optional string container_id = 1;
+   */
+  containerId?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 2;
+   */
+  limit?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ContactsSliceParams.
+ * Use `create(ContactsSliceParamsSchema)` to create a new message.
+ */
+export const ContactsSliceParamsSchema: GenMessage<ContactsSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 11);
+
+/**
+ * @generated from message tearleads.engine.v1.SystemMonitorSliceParams
+ */
+export type SystemMonitorSliceParams = Message<"tearleads.engine.v1.SystemMonitorSliceParams"> & {
+  /**
+   * @generated from field: optional uint32 incident_limit = 1;
+   */
+  incidentLimit?: number | undefined;
+
+  /**
+   * @generated from field: optional uint32 intent_limit = 2;
+   */
+  intentLimit?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.SystemMonitorSliceParams.
+ * Use `create(SystemMonitorSliceParamsSchema)` to create a new message.
+ */
+export const SystemMonitorSliceParamsSchema: GenMessage<SystemMonitorSliceParams> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 12);
+
+/**
+ * @generated from message tearleads.engine.v1.GetSliceSnapshotRequest
+ */
+export type GetSliceSnapshotRequest = Message<"tearleads.engine.v1.GetSliceSnapshotRequest"> & {
+  /**
+   * @generated from oneof tearleads.engine.v1.GetSliceSnapshotRequest.params
+   */
+  params: {
+    /**
+     * @generated from field: tearleads.engine.v1.RuntimeSliceParams runtime = 1;
+     */
+    value: RuntimeSliceParams;
+    case: "runtime";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.ExplorerSliceParams explorer = 2;
+     */
+    value: ExplorerSliceParams;
+    case: "explorer";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.DocumentSessionSliceParams document_session = 3;
+     */
+    value: DocumentSessionSliceParams;
+    case: "documentSession";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.DocumentHistorySliceParams document_history = 4;
+     */
+    value: DocumentHistorySliceParams;
+    case: "documentHistory";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.CalendarSliceParams calendar = 5;
+     */
+    value: CalendarSliceParams;
+    case: "calendar";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.SyncQueuesSliceParams sync_queues = 6;
+     */
+    value: SyncQueuesSliceParams;
+    case: "syncQueues";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.OrgManagerSliceParams org_manager = 7;
+     */
+    value: OrgManagerSliceParams;
+    case: "orgManager";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.FavoritesSliceParams favorites = 8;
+     */
+    value: FavoritesSliceParams;
+    case: "favorites";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.ContactsSliceParams contacts = 9;
+     */
+    value: ContactsSliceParams;
+    case: "contacts";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.SystemMonitorSliceParams system_monitor = 10;
+     */
+    value: SystemMonitorSliceParams;
+    case: "systemMonitor";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.engine.v1.GetSliceSnapshotRequest.
+ * Use `create(GetSliceSnapshotRequestSchema)` to create a new message.
+ */
+export const GetSliceSnapshotRequestSchema: GenMessage<GetSliceSnapshotRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 13);
+
+/**
+ * @generated from message tearleads.engine.v1.RuntimeSliceState
+ */
+export type RuntimeSliceState = Message<"tearleads.engine.v1.RuntimeSliceState"> & {
+  /**
+   * @generated from field: string version = 1;
+   */
+  version: string;
+
+  /**
+   * @generated from field: uint32 schema_version = 2;
+   */
+  schemaVersion: number;
+
+  /**
+   * @generated from field: uint32 table_count = 3;
+   */
+  tableCount: number;
+
+  /**
+   * @generated from field: bool sync_initialized = 4;
+   */
+  syncInitialized: boolean;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.SyncLifecycle lifecycle = 5;
+   */
+  lifecycle?: SyncLifecycle | undefined;
+
+  /**
+   * @generated from field: bool authenticated = 6;
+   */
+  authenticated: boolean;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RealtimeState realtime_state = 7;
+   */
+  realtimeState?: RealtimeState | undefined;
+
+  /**
+   * @generated from field: bool tree_ready = 8;
+   */
+  treeReady: boolean;
+
+  /**
+   * @generated from field: uint64 paused_organization_count = 9;
+   */
+  pausedOrganizationCount: bigint;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RuntimeSliceState.
+ * Use `create(RuntimeSliceStateSchema)` to create a new message.
+ */
+export const RuntimeSliceStateSchema: GenMessage<RuntimeSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 14);
+
+/**
+ * @generated from message tearleads.engine.v1.ExplorerSliceState
+ */
+export type ExplorerSliceState = Message<"tearleads.engine.v1.ExplorerSliceState"> & {
+  /**
+   * @generated from field: repeated tearleads.engine.v1.ContainerSummary containers = 1;
+   */
+  containers: ContainerSummary[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.DocumentSummary documents = 2;
+   */
+  documents: DocumentSummary[];
+
+  /**
+   * @generated from field: repeated string search_document_ids = 3;
+   */
+  searchDocumentIds: string[];
+
+  /**
+   * @generated from field: repeated string search_container_ids = 4;
+   */
+  searchContainerIds: string[];
+
+  /**
+   * @generated from field: uint64 pending_download_count = 5;
+   */
+  pendingDownloadCount: bigint;
+
+  /**
+   * @generated from field: uint64 recovery_folder_count = 6;
+   */
+  recoveryFolderCount: bigint;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ExplorerSliceState.
+ * Use `create(ExplorerSliceStateSchema)` to create a new message.
+ */
+export const ExplorerSliceStateSchema: GenMessage<ExplorerSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 15);
+
+/**
+ * @generated from message tearleads.engine.v1.DocumentSessionSliceState
+ */
+export type DocumentSessionSliceState = Message<"tearleads.engine.v1.DocumentSessionSliceState"> & {
+  /**
+   * @generated from field: optional string local_id = 1;
+   */
+  localId?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.ReadDocumentResponse document = 2;
+   */
+  document?: ReadDocumentResponse | undefined;
+
+  /**
+   * @generated from field: repeated string container_ids = 3;
+   */
+  containerIds: string[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.DocumentSessionSliceState.
+ * Use `create(DocumentSessionSliceStateSchema)` to create a new message.
+ */
+export const DocumentSessionSliceStateSchema: GenMessage<DocumentSessionSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 16);
+
+/**
+ * @generated from message tearleads.engine.v1.DocumentHistorySliceState
+ */
+export type DocumentHistorySliceState = Message<"tearleads.engine.v1.DocumentHistorySliceState"> & {
+  /**
+   * @generated from field: optional string local_id = 1;
+   */
+  localId?: string | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.DocumentHistoryItem updates = 2;
+   */
+  updates: DocumentHistoryItem[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.DocumentHistorySliceState.
+ * Use `create(DocumentHistorySliceStateSchema)` to create a new message.
+ */
+export const DocumentHistorySliceStateSchema: GenMessage<DocumentHistorySliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 17);
+
+/**
+ * @generated from message tearleads.engine.v1.CalendarSliceState
+ */
+export type CalendarSliceState = Message<"tearleads.engine.v1.CalendarSliceState"> & {
+  /**
+   * @generated from field: string start_date = 1;
+   */
+  startDate: string;
+
+  /**
+   * @generated from field: string end_date = 2;
+   */
+  endDate: string;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.CalendarItem items = 3;
+   */
+  items: CalendarItem[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.CalendarSliceState.
+ * Use `create(CalendarSliceStateSchema)` to create a new message.
+ */
+export const CalendarSliceStateSchema: GenMessage<CalendarSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 18);
+
+/**
+ * @generated from message tearleads.engine.v1.SyncQueuesSliceState
+ */
+export type SyncQueuesSliceState = Message<"tearleads.engine.v1.SyncQueuesSliceState"> & {
+  /**
+   * @generated from field: optional tearleads.engine.v1.SyncStatus sync_status = 1;
+   */
+  syncStatus?: SyncStatus | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.LocalIntentSummary intents = 2;
+   */
+  intents: LocalIntentSummary[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.LocalSyncNoticeSummary notices = 3;
+   */
+  notices: LocalSyncNoticeSummary[];
+
+  /**
+   * @generated from field: uint64 pending_download_count = 4;
+   */
+  pendingDownloadCount: bigint;
+
+  /**
+   * @generated from field: uint64 recovery_folder_count = 5;
+   */
+  recoveryFolderCount: bigint;
+
+  /**
+   * @generated from field: uint64 orphaned_document_count = 6;
+   */
+  orphanedDocumentCount: bigint;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.SyncQueuesSliceState.
+ * Use `create(SyncQueuesSliceStateSchema)` to create a new message.
+ */
+export const SyncQueuesSliceStateSchema: GenMessage<SyncQueuesSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 19);
+
+/**
+ * @generated from message tearleads.engine.v1.OrgManagerSliceState
+ */
+export type OrgManagerSliceState = Message<"tearleads.engine.v1.OrgManagerSliceState"> & {
+  /**
+   * @generated from field: repeated string paused_organization_ids = 1;
+   */
+  pausedOrganizationIds: string[];
+
+  /**
+   * @generated from field: map<string, string> resume_resets = 2;
+   */
+  resumeResets: { [key: string]: string };
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.OrgReadModel read_model = 3;
+   */
+  readModel?: OrgReadModel | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.OrgManagerSliceState.
+ * Use `create(OrgManagerSliceStateSchema)` to create a new message.
+ */
+export const OrgManagerSliceStateSchema: GenMessage<OrgManagerSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 20);
+
+/**
+ * @generated from message tearleads.engine.v1.FavoritesSliceState
+ */
+export type FavoritesSliceState = Message<"tearleads.engine.v1.FavoritesSliceState"> & {
+  /**
+   * @generated from field: repeated tearleads.engine.v1.ContainerSummary containers = 1;
+   */
+  containers: ContainerSummary[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.DocumentSummary documents = 2;
+   */
+  documents: DocumentSummary[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.FavoritesSliceState.
+ * Use `create(FavoritesSliceStateSchema)` to create a new message.
+ */
+export const FavoritesSliceStateSchema: GenMessage<FavoritesSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 21);
+
+/**
+ * @generated from message tearleads.engine.v1.ContactsSliceState
+ */
+export type ContactsSliceState = Message<"tearleads.engine.v1.ContactsSliceState"> & {
+  /**
+   * @generated from field: repeated tearleads.engine.v1.ContactSummary contacts = 1;
+   */
+  contacts: ContactSummary[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ContactsSliceState.
+ * Use `create(ContactsSliceStateSchema)` to create a new message.
+ */
+export const ContactsSliceStateSchema: GenMessage<ContactsSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 22);
+
+/**
+ * @generated from message tearleads.engine.v1.SystemMonitorSliceState
+ */
+export type SystemMonitorSliceState = Message<"tearleads.engine.v1.SystemMonitorSliceState"> & {
+  /**
+   * @generated from field: string version = 1;
+   */
+  version: string;
+
+  /**
+   * @generated from field: uint32 schema_version = 2;
+   */
+  schemaVersion: number;
+
+  /**
+   * @generated from field: uint32 table_count = 3;
+   */
+  tableCount: number;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.SyncStatus sync_status = 4;
+   */
+  syncStatus?: SyncStatus | undefined;
+
+  /**
+   * @generated from field: repeated string paused_organization_ids = 5;
+   */
+  pausedOrganizationIds: string[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.SecurityIncidentSummary recent_incidents = 6;
+   */
+  recentIncidents: SecurityIncidentSummary[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.LocalIntentSummary recent_intents = 7;
+   */
+  recentIntents: LocalIntentSummary[];
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.LocalSyncNoticeSummary recent_notices = 8;
+   */
+  recentNotices: LocalSyncNoticeSummary[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.SystemMonitorSliceState.
+ * Use `create(SystemMonitorSliceStateSchema)` to create a new message.
+ */
+export const SystemMonitorSliceStateSchema: GenMessage<SystemMonitorSliceState> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 23);
+
+/**
+ * @generated from message tearleads.engine.v1.GetSliceSnapshotResponse
+ */
+export type GetSliceSnapshotResponse = Message<"tearleads.engine.v1.GetSliceSnapshotResponse"> & {
+  /**
+   * @generated from field: string slice = 1;
+   */
+  slice: string;
+
+  /**
+   * @generated from field: uint64 revision = 2;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from oneof tearleads.engine.v1.GetSliceSnapshotResponse.state
+   */
+  state: {
+    /**
+     * @generated from field: tearleads.engine.v1.RuntimeSliceState runtime = 3;
+     */
+    value: RuntimeSliceState;
+    case: "runtime";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.ExplorerSliceState explorer = 4;
+     */
+    value: ExplorerSliceState;
+    case: "explorer";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.DocumentSessionSliceState document_session = 5;
+     */
+    value: DocumentSessionSliceState;
+    case: "documentSession";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.DocumentHistorySliceState document_history = 6;
+     */
+    value: DocumentHistorySliceState;
+    case: "documentHistory";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.CalendarSliceState calendar = 7;
+     */
+    value: CalendarSliceState;
+    case: "calendar";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.SyncQueuesSliceState sync_queues = 8;
+     */
+    value: SyncQueuesSliceState;
+    case: "syncQueues";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.OrgManagerSliceState org_manager = 9;
+     */
+    value: OrgManagerSliceState;
+    case: "orgManager";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.FavoritesSliceState favorites = 10;
+     */
+    value: FavoritesSliceState;
+    case: "favorites";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.ContactsSliceState contacts = 11;
+     */
+    value: ContactsSliceState;
+    case: "contacts";
+  } | {
+    /**
+     * @generated from field: tearleads.engine.v1.SystemMonitorSliceState system_monitor = 12;
+     */
+    value: SystemMonitorSliceState;
+    case: "systemMonitor";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.engine.v1.GetSliceSnapshotResponse.
+ * Use `create(GetSliceSnapshotResponseSchema)` to create a new message.
+ */
+export const GetSliceSnapshotResponseSchema: GenMessage<GetSliceSnapshotResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_slices, 24);
+
+/**
+ * ViewModel slice revision tracking and live storage-backed slice snapshots
+ * for the stateful client engine.
  *
  * @generated from service tearleads.engine.v1.EngineSliceService
  */
@@ -77,6 +813,14 @@ export const EngineSliceService: GenService<{
     methodKind: "unary";
     input: typeof ListSliceRevisionsRequestSchema;
     output: typeof ListSliceRevisionsResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.engine.v1.EngineSliceService.GetSliceSnapshot
+   */
+  getSliceSnapshot: {
+    methodKind: "unary";
+    input: typeof GetSliceSnapshotRequestSchema;
+    output: typeof GetSliceSnapshotResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_engine_v1_slices, 0);

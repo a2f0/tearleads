@@ -10,21 +10,23 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
-#[cfg(not(target_arch = "wasm32"))]
-use tearleads_engine::admin::org_usage::measure_organization_device_data_usage;
-#[cfg(not(target_arch = "wasm32"))]
-use tearleads_engine::admin::policy_journal::{
-    AuthoredPrincipalMutation, JournalReadResult, UnreadableJournalReason,
-    abandon_journaled_principal_mutation, discard_unreadable_journaled_principal_mutation,
-    read_journaled_principal_mutation,
-};
 use tearleads_engine::admin::policy_journal::{DeviceSignerScope, PrincipalMutationJournalScope};
 use tearleads_engine::admin::policy_mutations::{
     MemberEncryptionTarget, PrincipalHeadRef, PrincipalMemberEnvelope,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::admin::{
+    org_usage::measure_organization_device_data_usage,
+    policy_journal::{
+        AuthoredPrincipalMutation, JournalReadResult, UnreadableJournalReason,
+        abandon_journaled_principal_mutation, discard_unreadable_journaled_principal_mutation,
+        read_journaled_principal_mutation,
+    },
+};
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -439,20 +441,18 @@ pub(crate) fn cmd_abandon_policy_journal<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let scope = parse_journal_scope(params)?;
-    let signing_public_key = req_b64_bytes(params, "signingPublicKeyBase64")?;
-    let expected_val = params.get("expectedMutation").ok_or_else(|| {
+    let pk = req_b64_bytes(params, "signingPublicKeyBase64")?;
+    let expected = parse_authored_mutation(params.get("expectedMutation").ok_or_else(|| {
         (
             "invalid_params",
             "missing 'expectedMutation' object".to_owned(),
         )
-    })?;
-    let expected = parse_authored_mutation(expected_val)?;
+    })?)?;
     let ack = opt_bool(params, "acknowledgeUnknownOutcome", false)?;
-    let mut storage = HostStoragePort::new(host);
     let abandoned = abandon_journaled_principal_mutation(
-        &mut storage,
+        &mut HostStoragePort::new(host),
         &scope,
-        &signing_public_key,
+        &pk,
         &expected,
         ack,
     )
@@ -467,32 +467,31 @@ pub(crate) fn cmd_discard_unreadable_policy_journal<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let scope = parse_journal_scope(params)?;
-    let signing_public_key = req_b64_bytes(params, "signingPublicKeyBase64")?;
-    let expected_record_id = req_str(params, "expectedRecordId")?;
+    let pk = req_b64_bytes(params, "signingPublicKeyBase64")?;
+    let record_id = req_str(params, "expectedRecordId")?;
     let ack = opt_bool(params, "acknowledgeUnknownOutcome", false)?;
-    let mut storage = HostStoragePort::new(host);
     let discarded = discard_unreadable_journaled_principal_mutation(
-        &mut storage,
+        &mut HostStoragePort::new(host),
         &scope,
-        &signing_public_key,
-        expected_record_id,
+        &pk,
+        record_id,
         ack,
     )
     .map_err(|e| ("policy_journal_error", e.to_string()))?;
     Ok(json!({ "discarded": discarded }))
 }
 
-/// Dirty slice attribution for local policy-journal mutations.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dirty_slices_for_policy_journal_command(
     method: &str,
     result: &Value,
 ) -> Vec<SliceId> {
-    let changed = match method {
-        "abandonPolicyJournal" => result.get("abandoned").and_then(Value::as_bool),
-        "discardUnreadablePolicyJournal" => result.get("discarded").and_then(Value::as_bool),
-        _ => None,
+    let key = match method {
+        "abandonPolicyJournal" => "abandoned",
+        "discardUnreadablePolicyJournal" => "discarded",
+        _ => return Vec::new(),
     };
-    if changed == Some(true) {
+    if result.get(key).and_then(Value::as_bool) == Some(true) {
         vec![SliceId::OrgManager, SliceId::SystemMonitor]
     } else {
         Vec::new()

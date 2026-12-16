@@ -24,14 +24,12 @@ use crate::proto_dispatch::{EngineProtoError, require_non_empty};
 
 pub(crate) fn decode_pin_provenance(raw: i32) -> Result<IdentityPinProvenance, EngineProtoError> {
     match ProtoPinProvenance::try_from(raw) {
-        Ok(ProtoPinProvenance::Unspecified | ProtoPinProvenance::Self_) => {
-            Ok(IdentityPinProvenance::SelfPin)
-        }
+        Ok(ProtoPinProvenance::Self_) => Ok(IdentityPinProvenance::SelfPin),
         Ok(ProtoPinProvenance::Observed) => Ok(IdentityPinProvenance::Observed),
         Ok(ProtoPinProvenance::Link) => Ok(IdentityPinProvenance::Link),
-        Err(_) => Err(EngineProtoError::invalid_argument(format!(
-            "unsupported identity pin provenance '{raw}'"
-        ))),
+        Ok(ProtoPinProvenance::Unspecified) | Err(_) => Err(EngineProtoError::invalid_argument(
+            format!("unsupported identity pin provenance '{raw}'"),
+        )),
     }
 }
 
@@ -294,7 +292,7 @@ pub(crate) fn encode_authored_mutation_proto(
         }
     };
     let request_json = serde_json::to_string(request)
-        .map_err(|err| EngineProtoError::from_cmd_err(("policy_journal_error", err.to_string())))?;
+        .map_err(|err| EngineProtoError::from_cmd_err(("encode_error", err.to_string())))?;
     Ok(ProtoAuthoredPrincipalMutation {
         kind: kind.into(),
         group_id: group_id.clone(),

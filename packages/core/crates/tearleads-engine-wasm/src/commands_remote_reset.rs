@@ -2,6 +2,7 @@
 //! reset / purged personal-organization replacement rebind and clearing
 //! in-memory engine projection caches.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -9,22 +10,27 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::remote_reset::{
-    RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
+    ClearRemoteSyncStateResult, RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
-fn resolve_replacement<H: EngineHostCallbacks>(
+pub(crate) struct RemoteResetReplacementCore<'a> {
+    pub(crate) organization_id: &'a str,
+    pub(crate) root_container_id: &'a str,
+    pub(crate) user_id: &'a str,
+    pub(crate) identity_trust_domain: Option<&'a str>,
+}
+
+fn resolve_replacement_core<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     state: &WasmEngineState,
-    rep_val: &Value,
+    rep: &RemoteResetReplacementCore<'_>,
 ) -> Result<RemoteResetReplacement, (&'static str, String)> {
-    let organization_id = req_str(rep_val, "organizationId")?.to_owned();
-    let root_container_id = req_str(rep_val, "rootContainerId")?.to_owned();
-    let user_id = req_str(rep_val, "userId")?;
-    let trust_domain = match opt_str(rep_val, "identityTrustDomain")? {
+    let trust_domain = match rep.identity_trust_domain {
         Some(td) => td.to_owned(),
         None => state
             .sync
@@ -38,7 +44,7 @@ fn resolve_replacement<H: EngineHostCallbacks>(
                 )
             })?,
     };
-    let row = get_user_device_enrollment(storage, &trust_domain, user_id)
+    let row = get_user_device_enrollment(storage, &trust_domain, rep.user_id)
         .map_err(crate::cmd_errors::repo_err)?
         .filter(|r| r.status == DeviceEnrollmentStatus::Enrolled)
         .ok_or_else(|| {
@@ -58,43 +64,35 @@ fn resolve_replacement<H: EngineHostCallbacks>(
         )
     })?;
     Ok(RemoteResetReplacement {
-        organization_id,
-        root_container_id,
+        organization_id: rep.organization_id.to_owned(),
+        root_container_id: rep.root_container_id.to_owned(),
         id_derivation_secret,
     })
 }
 
-/// Pure-local command: `clearRemoteSyncState`.
-pub(crate) fn cmd_clear_remote_sync_state<H: EngineHostCallbacks>(
+/// Core pure-local `clearRemoteSyncState` shared by Protobuf and JSON handlers.
+pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let organization_id = req_str(params, "organizationId")?.to_owned();
-    let now_iso = opt_str(params, "nowIso")?
-        .map_or_else(|| format_epoch_ms_iso(host.now_ms()), str::to_owned);
+    organization_id: &str,
+    now_iso: Option<&str>,
+    replacement_in: Option<&RemoteResetReplacementCore<'_>>,
+) -> Result<ClearRemoteSyncStateResult, (&'static str, String)> {
+    let effective_now = now_iso.map_or_else(|| format_epoch_ms_iso(host.now_ms()), str::to_owned);
     let mut storage = HostStoragePort::new(host);
-    let replacement = match params.get("replacement") {
-        None | Some(Value::Null) => None,
-        Some(rep_val) if rep_val.is_object() => {
-            Some(resolve_replacement(&mut storage, state, rep_val)?)
-        }
-        Some(_) => {
-            return Err((
-                "invalid_params",
-                "optional field 'replacement' must be a JSON object".to_owned(),
-            ));
-        }
+    let replacement = match replacement_in {
+        Some(rep) => Some(resolve_replacement_core(&mut storage, state, rep)?),
+        None => None,
     };
     let mut rng = HostRng::new(host);
     let res = clear_remote_sync_state(
         &mut storage,
         &mut rng,
         &RemoteResetInput {
-            organization_id: organization_id.clone(),
+            organization_id: organization_id.to_owned(),
             replacement,
         },
-        &now_iso,
+        &effective_now,
     )
     .map_err(|e| ("remote_reset_error", e.to_string()))?;
 
@@ -104,13 +102,41 @@ pub(crate) fn cmd_clear_remote_sync_state<H: EngineHostCallbacks>(
         sync.pending_document_syncs.clear();
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
-        let _ = sync.pending_org_read_model_syncs.remove(&organization_id);
+        let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         *sync.engine.held_citations_mut() = HeldProjectionCitations::default();
         if let Some(exec) = sync.executor.as_mut() {
             exec.clear_prefetched_doc_caches();
         }
     }
+    Ok(res)
+}
 
+/// Pure-local command: `clearRemoteSyncState`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_clear_remote_sync_state<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let organization_id = req_str(params, "organizationId")?;
+    let now_iso = opt_str(params, "nowIso")?;
+    let replacement = match params.get("replacement") {
+        None | Some(Value::Null) => None,
+        Some(rep_val) if rep_val.is_object() => Some(RemoteResetReplacementCore {
+            organization_id: req_str(rep_val, "organizationId")?,
+            root_container_id: req_str(rep_val, "rootContainerId")?,
+            user_id: req_str(rep_val, "userId")?,
+            identity_trust_domain: opt_str(rep_val, "identityTrustDomain")?,
+        }),
+        Some(_) => {
+            return Err((
+                "invalid_params",
+                "optional field 'replacement' must be a JSON object".to_owned(),
+            ));
+        }
+    };
+    let res =
+        clear_remote_sync_state_core(host, state, organization_id, now_iso, replacement.as_ref())?;
     Ok(json!({
         "clearedContainerCreateIntentCount": res.cleared_container_create_intent_count,
         "clearedContainerMoveIntentCount": res.cleared_container_move_intent_count,
