@@ -255,6 +255,13 @@ fn hydrated_adoption_keying_failure_parks_records_incident_and_drains_sibling() 
         "expected security incident for {folder_f}, got {incidents:?}"
     );
     assert_sibling_drains_denied(&host, &mut state, &after_keying, &folder_f, &sibling_id);
+
+    // Manual Retry (`syncRequestCrawl` with no id / `syncNow`) resets `revalidation_refused` to Pending.
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    assert_eq!(
+        read_create(&host, &folder_f).sync_status,
+        LocalIntentSyncStatus::Pending
+    );
 }
 
 #[test]
@@ -294,9 +301,38 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     );
     assert_sibling_drains_denied(&host, &mut state, &after_html, &folder_f, &sibling_id);
 
-    // 2. Once cooldown elapses, folder_f retries and adopts cleanly on a valid projection.
-    host.advance_ms(2_500);
-    let _ = drive_two_step_adoption(&host, &mut state, &folder_f, &ctr_batch, &doc_batch);
+    // 2. Manual Retry (`syncRequestCrawl` with no id / `syncNow`) clears the adoption cooldown
+    //    immediately (no 2.5s sleep) so folder_f retries and adopts cleanly on a valid projection.
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    // Drain the enqueued root crawl first, or step until folder_f's projection query is emitted.
+    let s_retry = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (first_retry_id, _, first_retry_url, _) =
+        find_http_effect(&s_retry).expect("retry request");
+    let step_ctr = if first_retry_url.contains("/containers/writer-projections/query") {
+        s_retry
+    } else {
+        let after_root = deliver_http_json(
+            &host,
+            &mut state,
+            first_retry_id,
+            200,
+            &json!({ "results": [{ "laneId": "parent:root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } }] }),
+        );
+        if find_http_effect(&after_root).is_some() {
+            after_root
+        } else {
+            call_ok(&host, &mut state, "syncStep", &json!({}))
+        }
+    };
+    let (ctr_req, _, ctr_url, _) = find_http_effect(&step_ctr).expect("folder_f immediate retry");
+    assert!(
+        ctr_url.contains("/containers/writer-projections/query")
+            && first_http_body_utf8(&step_ctr).contains(&folder_f)
+    );
+    let step_doc = deliver_http_json(&host, &mut state, ctr_req, 200, &ctr_batch);
+    let (doc_req, _, doc_url, _) = find_http_effect(&step_doc).expect("folder_f doc retry");
+    assert!(doc_url.contains("/documents/writer-projections/query"));
+    let _ = deliver_http_json(&host, &mut state, doc_req, 200, &doc_batch);
     assert_eq!(
         read_create(&host, &folder_f).sync_status,
         LocalIntentSyncStatus::Synced

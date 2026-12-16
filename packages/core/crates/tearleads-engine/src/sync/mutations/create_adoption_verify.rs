@@ -59,46 +59,61 @@ fn check_state_scope<'a>(
         .ok_or("remote projection is a root container, not a child folder")
 }
 
+const REFUSAL_FOREIGN: &str = "foreign_container_create";
+const REFUSAL_REVALIDATION: &str = "revalidation_refused";
+
 fn verify_adoptable_container_identity(
     projection: &Value,
     container: &ContainerRecord,
     expected_org_id: &str,
     expected_parent_id: &str,
     expected_signer_user_id: &str,
-) -> Result<(String, String, String), String> {
+) -> Result<(String, String, String), (&'static str, String)> {
+    let malformed = |msg: &str| (REFUSAL_REVALIDATION, msg.to_owned());
+    let foreign = |msg: &str| (REFUSAL_FOREIGN, msg.to_owned());
     if expected_org_id.is_empty() {
-        return Err("cannot verify remote projection without intended organizationId".to_owned());
+        return Err(malformed(
+            "cannot verify remote projection without intended organizationId",
+        ));
     }
     let leaf = projection
         .get("path")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
-        .ok_or("container projection missing leaf bundle")?;
-    let state = leaf.get("state").ok_or("leaf bundle missing state")?;
+        .ok_or_else(|| malformed("container projection missing leaf bundle"))?;
+    let state = leaf
+        .get("state")
+        .ok_or_else(|| malformed("leaf bundle missing state"))?;
     if state.get("containerId").and_then(Value::as_str) != Some(container.id.as_str()) {
-        return Err("remote projection containerId mismatch".to_owned());
+        return Err(malformed("remote projection containerId mismatch"));
     }
     let head_parent_id =
-        check_state_scope(state, expected_org_id, container.system_slot.as_deref())?;
+        check_state_scope(state, expected_org_id, container.system_slot.as_deref())
+            .map_err(foreign)?;
 
     let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, &container.id)
-        .map_err(|err| err.to_string())?;
-    let birth_state = birth.get("state").ok_or("birth bundle missing state")?;
+        .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
+    let birth_state = birth
+        .get("state")
+        .ok_or_else(|| malformed("birth bundle missing state"))?;
     let birth_parent_id = check_state_scope(
         birth_state,
         expected_org_id,
         container.system_slot.as_deref(),
-    )?;
+    )
+    .map_err(foreign)?;
     if container.system_slot.is_some() && birth_parent_id != expected_parent_id {
-        return Err("remote systemSlot parentContainerId disagrees with local create".to_owned());
+        return Err(foreign(
+            "remote systemSlot parentContainerId disagrees with local create",
+        ));
     }
     let birth_event = birth
         .get("event")
         .and_then(|e| e.get("event").or(Some(e)))
-        .ok_or("birth bundle missing signed event")?;
+        .ok_or_else(|| malformed("birth bundle missing signed event"))?;
     if birth_event.get("signerUserId").and_then(Value::as_str) != Some(expected_signer_user_id) {
-        return Err("container id was created by a different user".to_owned());
+        return Err(foreign("container id was created by a different user"));
     }
 
     let meta = projection.get("metadataDocument");
@@ -108,7 +123,7 @@ fn verify_adoptable_container_identity(
         .or_else(|| state.get("metadataDocumentId").and_then(Value::as_str))
         .or_else(|| projection.get("metadataDocumentId").and_then(Value::as_str))
         .filter(|s| !s.is_empty())
-        .ok_or("remote projection missing metadataDocumentId")?
+        .ok_or_else(|| malformed("remote projection missing metadataDocumentId"))?
         .to_owned();
     Ok((
         meta_doc_id,
@@ -165,7 +180,8 @@ pub(super) fn verify_adoptable_self_authored_create(
             expected_org_id,
             expected_parent_id,
             expected_signer_user_id,
-        )?;
+        )
+        .map_err(|(code, msg)| format!("{code}: {msg}"))?;
     build_verified_adoptable_create(
         projection,
         metadata_document_id,
@@ -348,9 +364,10 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
     }
 }
 
-fn park_foreign_create<S: StoragePort + ?Sized>(
+fn park_adoption_refusal<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
+    failure_code: &str,
     reason: &str,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
@@ -358,7 +375,7 @@ fn park_foreign_create<S: StoragePort + ?Sized>(
         storage,
         intent,
         LocalIntentSyncStatus::Blocked,
-        "foreign_container_create",
+        failure_code,
         reason,
         None,
         now_iso,
@@ -426,7 +443,7 @@ where
     );
     let (meta_doc_id, birth_parent_id, head_parent_id) = match identity {
         Ok(ids) => ids,
-        Err(reason) => return park_foreign_create(storage, intent, &reason, now_iso),
+        Err((code, msg)) => return park_adoption_refusal(storage, intent, code, &msg, now_iso),
     };
     if remote_proj.get("metadataDocument").is_none() {
         let doc_proj = match fetch_and_verify_document_projection(
@@ -475,6 +492,8 @@ where
             verified,
             now_iso,
         ),
-        Err(reason) => park_foreign_create(storage, intent, reason, now_iso),
+        Err(reason) => {
+            park_adoption_refusal(storage, intent, REFUSAL_REVALIDATION, reason, now_iso)
+        }
     }
 }

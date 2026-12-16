@@ -444,11 +444,11 @@ pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
     Ok(woken)
 }
 
-/// Resets non-foreign parked `container.create` intents on already-hydrated
-/// containers (`containers.server_created_at IS NOT NULL`) back to `pending` on
-/// cold startup so parked creates recover without waiting for a server parent
-/// re-listing. Terminal `foreign_container_create` stays blocked (greenfield
-/// deployments have no pre-lineage-adoption databases).
+/// Resets retryable parked `container.create` intents (`revalidation_refused`
+/// or non-foreign parked intents on already-hydrated containers) back to
+/// `pending` on cold startup or manual Retry so parked creates recover without
+/// waiting for a server parent re-listing. Terminal `foreign_container_create`
+/// stays blocked (greenfield deployments have no pre-lineage-adoption DBs).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] on SQLite failure.
@@ -466,12 +466,17 @@ pub fn wake_hydrated_parked_container_creates_on_startup<S: StoragePort + ?Sized
                hold_since = NULL,
                updated_at = ?1
            WHERE lane = 'container.create'
-             AND sync_status IN ('unavailable', 'blocked', 'denied')
-             AND COALESCE(failure_code, '') <> 'foreign_container_create'
-             AND EXISTS (
-                 SELECT 1 FROM "containers" c
-                 WHERE c.id = "local_intents".subject_id
-                   AND c.server_created_at IS NOT NULL
+             AND (
+                 (sync_status = 'blocked' AND failure_code = 'revalidation_refused')
+                 OR (
+                     sync_status IN ('unavailable', 'blocked', 'denied')
+                     AND COALESCE(failure_code, '') <> 'foreign_container_create'
+                     AND EXISTS (
+                         SELECT 1 FROM "containers" c
+                         WHERE c.id = "local_intents".subject_id
+                           AND c.server_created_at IS NOT NULL
+                     )
+                 )
              )"#,
         vec![SqlValue::Text(now_iso.to_owned())],
     )?;

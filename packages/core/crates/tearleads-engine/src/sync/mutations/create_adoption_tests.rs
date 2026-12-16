@@ -240,7 +240,7 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
     assert_eq!(verified_local_move.birth_parent_id, "ctr-drafts");
     assert_eq!(verified_local_move.head_parent_id, "ctr-archive");
 
-    // SECURITY: epoch-2 folder moved by Alice whose epoch-1 birth was signed by Mallory MUST fail.
+    // SECURITY: epoch-2 folder moved by Alice whose epoch-1 birth was signed by Mallory MUST fail as foreign.
     let foreign_birth = moved_folder_projection(
         "ctr-drafts",
         "ctr-archive",
@@ -257,7 +257,17 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
             "ctr-drafts",
             "alice"
         )
-        .is_err()
+        .unwrap_err()
+        .starts_with("foreign_container_create:")
+    );
+
+    // Incomplete lineage (missing epoch-1 predecessor) MUST route to revalidation_refused, not foreign.
+    let mut truncated = moved_by_peer;
+    truncated["containerKeks"][0]["containerManifestHistory"] = json!([]);
+    assert!(
+        verify_adoptable_self_authored_create(&truncated, &folder, "org-1", "ctr-drafts", "alice")
+            .unwrap_err()
+            .starts_with("revalidation_refused:")
     );
 
     // SECURITY: epoch-1 birth in a different organization MUST fail.

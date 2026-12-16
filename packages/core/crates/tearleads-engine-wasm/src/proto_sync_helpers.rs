@@ -98,6 +98,19 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
+        if parent_id.is_none() {
+            let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+            let mut storage = crate::host_bridge::HostStoragePort::new(host);
+            let _ = tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
+                &mut storage,
+                &now_iso,
+            );
+            runtime.clear_adoption_retry_backoff();
+            runtime.engine.scheduler_mut().clear_backoff(
+                &tearleads_engine::sync::coordinator_lanes::SyncLaneKind::LocalIntents.key(),
+            );
+            runtime.engine.request_local_intents_replay();
+        }
         let key = match parent_id.as_deref() {
             None => "struct:parent:root".to_owned(),
             Some(pid) => format!("struct:parent:{pid}"),

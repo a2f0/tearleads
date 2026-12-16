@@ -438,7 +438,7 @@ fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot(
 }
 
 #[test]
-fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_records_all_parents() {
+fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_keeps_first_parent() {
     use crate::sync_intent_reconcile::tests::{parent_page, run_parent_crawl};
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);

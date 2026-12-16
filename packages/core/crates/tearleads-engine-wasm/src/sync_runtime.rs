@@ -58,7 +58,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) session_root_binding: Option<(String, String, String)>,
     /// Container IDs rejected by cryptographic creator verification in this session.
     pub(crate) rejected_reconcile_targets: BTreeSet<String>,
-    /// Parked deleted-create intent revisions already widened to cached org parents.
+    /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
+    /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
