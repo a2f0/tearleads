@@ -45,12 +45,11 @@ host adapters -> SDK stores -> SDK workflows -> data/persistence + data/sqlite +
   [`documents/documentSummary.ts`](documents/documentSummary.ts) so
   presentation, stores, workflows, and persistence can share document
   read-model shapes without importing document shared-helper internals.
-- Key and projection verification lives under
+- Keying verification cancellation and Rust-engine regression tests live under
   [`keyingProjectionVerification/`](keyingProjectionVerification/),
-  entered through its [`index.ts`](keyingProjectionVerification/index.ts)
-  facade. The keying primitives it shares with
-  persistence and workflows (canonical JSON, effective access levels, stable
-  id derivation) live under [`keying/`](keying/).
+  exposing [`cancellation.ts`](keyingProjectionVerification/cancellation.ts).
+  The keying primitives it shares with persistence and workflows (stable id
+  derivation) live under [`keying/`](keying/).
 - [`shared/`](shared/) holds the few layer-neutral contracts and helpers every
   layer uses:
   the [`DomainScope`](shared/domainScope.ts) token that keys per-scope

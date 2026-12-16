@@ -73,7 +73,6 @@ without submitting unreadable work.
 | `documents` | Platform document diagnostics | History change helpers ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts)), raw history unavailability error ([`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), thumbnail draw logging ([`thumbnailDrawLog.ts`](documents/attachments/thumbnailDrawLog.ts)), and history type contracts. |
 | `container-contents` | Platform container contracts | Container info formatting ([`containerInfo.ts`](container-contents/info/containerInfo.ts)), remote document info ([`documentInfoRemote.ts`](container-contents/info/documentInfoRemote.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. [Container-view contracts](../../../../docs/developer/client-sdk/container-views.md) and product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
-| `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
 | `registration` | Platform runtime | Atomic bootstrap. A provisioned container’s `slotNamespace` and organization ID determine its system slot. `RegistrationApi.registerUser` requires the organization metadata container at argument 13; omitted roster arguments 11–12 and arguments 14–15 are `undefined`; argument 16 is the agreed `acceptedLegalTermsVersion`, and a refused revision throws `LegalTermsOutdatedError` when the optional `getRequestFailure` reports it. |
 | `root` | Platform operator administration | Root-only identity lookups for internal staff: identities by fingerprint prefix, user ID, or root flag, identity detail with live sessions and device chain size, each identity's organizations, organizations by exact ID, organization detail with persisted billing/provider state and the latest 50 billing events, paged organization rosters linking back to identities, synced data usage and organization usage reports, [pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots), a cross-organization ops-health report of seat-sync, trial-expiry and purge trouble, scheduled jobs with their schedules, run history, and each run's steps and captured output (`listRootJobs`, `listRootJobRuns`, `loadRootJobRun`), each organization's stored RevenueCat webhook deliveries and a report of unmatched or ignored ones, the paged root audit trail, optionally narrowed to one identity or organization, and suspending or lifting a non-root identity (`suspendRootIdentity`, `liftRootIdentitySuspension`). Locally gated on the session's server-reported root flag; the API enforces access. Root console screens belong in [`packages/app`](../../../app/). |
 
@@ -207,8 +206,8 @@ report the same way, alongside their local log line and without changing their
 failure contract. A thrown container share reports before it rethrows. Hosts
 filter their own catches with the documents facade's
 [`isDatabaseUnavailableError`](../data/sqlite/availability/databaseUnavailable.ts)
-and the containers facade's
-[`isProjectionVerificationCancelledError`](../data/keyingProjectionVerification/types.ts),
+and the cancellation helper
+[`isProjectionVerificationCancelledError`](../data/keyingProjectionVerification/cancellation.ts),
 both exported from the SDK root.
 
 ### Persistence adapters
@@ -489,34 +488,11 @@ data if that recovery cannot find the account.
 
 ## Principal History Recovery
 
-Standalone document and container runtimes require private
-`withPrincipalHistoryProtection: PrincipalHistoryProtectionLease` for built-in
-history recovery. The view's `principalPolicies`
-([`PrincipalPolicyService`](principals/principalPolicyService.ts)) holds it for
-store and derived-document adapters without exposing the callback. This includes
-[current group sharing](../../../../docs/developer/principals/principal-current-sharing.md).
-Hosts own key cleanup and lease invalidation on authority/storage changes, as
-specified in the principal-history recovery guide.
-
-[`recoverProjectionPolicyHistory`](principals/publicHistory/recoverProjectionPolicyHistory.ts)
-resolves compact projection sources into verified historical authorization
-selections. Standalone hosts provide private local protection, the projection's
-manifest references, trusted identity resolution, and a lifetime predicate.
-Attach it through the policy warmer's `resolveProjectionHistory` capability and
-return the same lifetime predicate with the selections. Projection verification
-rechecks that lifetime and the latest local pins at final admission. Historical
-selections never advance current-policy checkpoints or become current key
-material. Attachment detach, hydration, retained-wrap checks, and relinking
-accept the same private policy warmer and operation-lifetime guard; the document
-store supplies both.
-
-[`captureAcknowledgedPrincipalPredecessor`](principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
-captures sealed evidence before sending the mutation. Each acknowledgement
-requires this
-[`AcknowledgedPrincipalPredecessor`](principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
-in `predecessor` (null only for a newly created group). A newer authenticated
-prefix must prove the exact receipt belongs to its history; its progress and
-checkpoint remain monotonic. See
+Principal-policy verification, history recovery, projection policy history
+resolution, and acknowledged predecessor capture run inside the Rust client
+engine ([`tearleads-engine`](../../../core/crates/tearleads-engine/)). See
+[current group sharing](../../../../docs/developer/principals/principal-current-sharing.md)
+and
 [current mutation primitives](../../../../docs/developer/principals/principal-current-mutations.md).
 
 ## Devices And Pairing

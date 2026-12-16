@@ -381,7 +381,7 @@ export {
   deriveStableDocumentId,
   SELF_CONTACT_DOCUMENT_ID_PREFIX,
 } from "./data/documents/shared/stableDocumentId";
-export { isProjectionVerificationCancelledError } from "./data/keyingProjectionVerification/types";
+export { isProjectionVerificationCancelledError } from "./data/keyingProjectionVerification/cancellation";
 export {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
@@ -487,25 +487,6 @@ export {
   ORGANIZATION_METADATA_CONTAINER_NAME,
   ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
 } from "./workflows/organizations/profiles/rosterProfileMetadata";
-export type {
-  AcknowledgedPrincipalPredecessor,
-  CacheReferencedPrincipalPoliciesOptions,
-  PrincipalHistoryProtectionLease,
-  PrincipalPolicyService,
-  ProjectionPolicyHistoryRecoveryOptions,
-  RecoveredPrincipalPolicyHistory,
-  RecoveredScopedPrincipalPolicyHistory,
-  RecoverPrincipalPolicyHistoryOptions,
-  RecoverScopedPrincipalPolicyHistoryOptions,
-} from "./workflows/principals";
-export {
-  cacheReferencedPrincipalPolicies,
-  captureAcknowledgedPrincipalPredecessor,
-  PrincipalPolicyHistoryReadError,
-  recoverPrincipalPolicyHistory,
-  recoverProjectionPolicyHistory,
-  recoverScopedPrincipalPolicyHistory,
-} from "./workflows/principals";
 export { LegalTermsOutdatedError } from "./workflows/registration/legalTermsOutdatedError";
 export { deriveRegistrationOrganizationId } from "./workflows/registration/registrationIds";
 export type {

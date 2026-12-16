@@ -131,10 +131,6 @@ function closeCommitCallbackScope(
   for (const callback of callbacks) callback();
 }
 
-export function canonicalExecSqlOfScope(scope: object): ExecSql | undefined {
-  return canonicalExecSqlByScope.get(scope);
-}
-
 function toSqlRowValue(value: unknown): SqlRowValue {
   if (value === null || value === undefined) {
     return null;
