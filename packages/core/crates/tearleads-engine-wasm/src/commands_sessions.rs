@@ -4,33 +4,73 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::attachments::{
-    list_attachment_blob_projections, list_pending_attachments,
+    AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
-    OpenDocumentSessionOptions,
+    DocumentSessionSnapshot, OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands::{opt_bool, opt_str, req_str};
-use crate::commands_doc_mutations::verify_attachment_blobs;
+use crate::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::commands_documents::{
     auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
 };
-use crate::commands_sessions_encode::encode_session_snapshot;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::commands_sessions_history::{
-    cmd_inspect_document_history, cmd_run_index_backfill_batch,
+    cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
+    cmd_open_document_session, cmd_run_index_backfill_batch,
 };
-use crate::commands_sessions_parse::{
-    map_editing_error, parse_commit_mode, parse_session_edit_with_attachments, parse_string_map,
-};
+use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+
+pub(crate) struct OpenDocumentSessionCoreInput<'a> {
+    pub(crate) local_id: &'a str,
+    pub(crate) runtime_seed: &'a str,
+    pub(crate) user_id: Option<&'a str>,
+    pub(crate) app_kind: &'a str,
+    pub(crate) document_id: Option<String>,
+    pub(crate) container_id: Option<String>,
+    pub(crate) organization_id: Option<String>,
+    pub(crate) document_kind: Option<&'a str>,
+    pub(crate) effective_access_level: Option<&'a str>,
+    pub(crate) create_if_missing: bool,
+    pub(crate) defer_initial_update: bool,
+    pub(crate) initial_text: Option<String>,
+    pub(crate) initial_fields: BTreeMap<String, String>,
+    pub(crate) initial_icon: Option<String>,
+    pub(crate) initial_seed_tag: Option<String>,
+}
+
+pub(crate) struct OpenDocumentSessionCoreOutput {
+    pub(crate) snapshot: DocumentSessionSnapshot,
+    pub(crate) storage_keys: BTreeMap<String, String>,
+    pub(crate) created: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SessionActionKind {
+    Flush,
+    SettleDeferredInitialUpdate,
+    MarkRelinkedElsewhere,
+}
+
+pub(crate) struct ApplySessionCoreOutput {
+    pub(crate) snapshot: DocumentSessionSnapshot,
+    pub(crate) storage_keys: BTreeMap<String, String>,
+    pub(crate) persisted: bool,
+}
+
+pub(crate) struct CloseSessionCoreOutput {
+    pub(crate) closed: bool,
+    pub(crate) discarded_unsaved_edits: bool,
+}
 
 fn load_attachment_storage_keys<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -56,40 +96,36 @@ fn load_attachment_storage_keys<H: EngineHostCallbacks>(
     map
 }
 
-pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
+pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?.or_else(|| {
-        state
-            .sync
-            .as_ref()
-            .map(|r| r.engine.config().user_id.as_str())
-    });
-    let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
-    if app_kind != DOCUMENTS_APP_KIND {
+    input: OpenDocumentSessionCoreInput<'_>,
+) -> Result<OpenDocumentSessionCoreOutput, (&'static str, String)> {
+    if input.app_kind != DOCUMENTS_APP_KIND {
         return Err((
             "invalid_params",
             format!("openDocumentSession only supports appKind '{DOCUMENTS_APP_KIND}'"),
         ));
     }
+    let user_id = input.user_id.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|r| r.engine.config().user_id.as_str())
+    });
     let now_iso = format_epoch_ms_iso(host.now_ms());
-
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let existing =
-        get_document(&mut storage, app_kind, local_id).map_err(crate::cmd_errors::repo_err)?;
+    let existing = get_document(&mut storage, input.app_kind, input.local_id)
+        .map_err(crate::cmd_errors::repo_err)?;
     let existed_before = existing.is_some();
     let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
+    let peer_id = derive_record_peer_id(input.runtime_seed, user_id, input.local_id, peer_salt)?;
 
-    let mut options = OpenDocumentSessionOptions::new(local_id, peer_id, now_iso);
-    app_kind.clone_into(&mut options.app_kind);
-    options.document_id = opt_str(params, "documentId")?.map(str::to_owned);
-    options.container_id = opt_str(params, "containerId")?.map(str::to_owned);
+    let mut options = OpenDocumentSessionOptions::new(input.local_id, peer_id, now_iso);
+    input.app_kind.clone_into(&mut options.app_kind);
+    options.document_id = input.document_id;
+    options.container_id = input.container_id;
     let container_org_id = options
         .container_id
         .as_deref()
@@ -100,23 +136,19 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
         })
         .map(|c| c.organization_id)
         .filter(|org| !org.is_empty());
-    options.organization_id =
-        container_org_id.or(opt_str(params, "organizationId")?.map(str::to_owned));
-    if let Some(kind) = opt_str(params, "documentKind")? {
+    options.organization_id = container_org_id.or(input.organization_id);
+    if let Some(kind) = input.document_kind {
         kind.clone_into(&mut options.document_kind);
     }
-    if let Some(level) = opt_str(params, "effectiveAccessLevel")? {
+    if let Some(level) = input.effective_access_level {
         level.clone_into(&mut options.effective_access_level);
     }
-    options.create_if_missing = opt_bool(params, "createIfMissing", false)?;
-    options.defer_initial_update = opt_bool(params, "deferInitialUpdate", false)?;
-    options.initial_text = params
-        .get("initialText")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    options.initial_fields = parse_string_map(params.get("initialFields"), "initialFields")?;
-    options.initial_icon = opt_str(params, "initialIcon")?.map(str::to_owned);
-    options.initial_seed_tag = opt_str(params, "initialSeedTag")?.map(str::to_owned);
+    options.create_if_missing = input.create_if_missing;
+    options.defer_initial_update = input.defer_initial_update;
+    options.initial_text = input.initial_text;
+    options.initial_fields = input.initial_fields;
+    options.initial_icon = input.initial_icon;
+    options.initial_seed_tag = input.initial_seed_tag;
 
     let snapshot = state
         .editing_sessions
@@ -131,127 +163,56 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
         auto_enqueue_document_sync(
             state,
             &mut storage,
-            local_id,
+            input.local_id,
             snapshot.document_id.as_deref(),
             &live_slot_ids,
             false,
         );
     }
-    let storage_keys =
-        load_attachment_storage_keys(&mut storage, local_id, !snapshot.attachments.is_empty());
-    let mut encoded = encode_session_snapshot(&snapshot, &storage_keys);
-    if let Some(obj) = encoded.as_object_mut() {
-        obj.insert("created".to_owned(), Value::Bool(!existed_before));
-    }
-    Ok(encoded)
+    let storage_keys = load_attachment_storage_keys(
+        &mut storage,
+        input.local_id,
+        !snapshot.attachments.is_empty(),
+    );
+    Ok(OpenDocumentSessionCoreOutput {
+        snapshot,
+        storage_keys,
+        created: !existed_before,
+    })
 }
 
-pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
+pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
+    local_id: &str,
+    action: SessionActionKind,
+) -> Result<ApplySessionCoreOutput, (&'static str, String)> {
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-
     let pre_state = state
         .editing_sessions
         .get(local_id)
         .map(tearleads_engine::editing::DocumentSession::persistence_fingerprint);
 
-    if let Some(action) = opt_str(params, "action")? {
-        return apply_session_action(
-            state,
-            &mut storage,
-            &mut rng,
-            local_id,
-            action,
-            &now_iso,
-            pre_state.as_ref(),
-        );
-    }
-
-    let edit_val = params.get("edit").ok_or_else(|| {
-        (
-            "invalid_params",
-            "missing required 'edit' object".to_owned(),
-        )
-    })?;
-    let default_user_id = opt_str(params, "userId")?.unwrap_or("local");
-    let (edit, attachment_projections) =
-        parse_session_edit_with_attachments(local_id, edit_val, default_user_id, &now_iso)?;
-    let commit_mode = parse_commit_mode(params)?;
-    verify_attachment_blobs(host, state, params, &attachment_projections)?;
-
-    let snap = state
-        .editing_sessions
-        .apply_edit_request(
-            &mut storage,
-            &mut rng,
-            &ApplySessionEditRequest {
-                local_id,
-                edit: &edit,
-                attachment_projections: &attachment_projections,
-                commit_mode,
-                now_iso: &now_iso,
-            },
-        )
-        .map_err(|err| map_editing_error(&err))?;
-    let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
-    let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
-        && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
-    if commit_mode == DocumentSessionCommitMode::Immediate
-        && (persisted || (!snap.defer_initial_update && snap.document_id.is_none()))
-    {
-        let live_slot_ids: Vec<String> =
-            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
-        auto_enqueue_document_sync(
-            state,
-            &mut storage,
-            local_id,
-            snap.document_id.as_deref(),
-            &live_slot_ids,
-            edit_att,
-        );
-    }
-    let storage_keys =
-        load_attachment_storage_keys(&mut storage, local_id, !snap.attachments.is_empty());
-    let mut encoded = encode_session_snapshot(&snap, &storage_keys);
-    if let Some(obj) = encoded.as_object_mut() {
-        obj.insert("persisted".to_owned(), Value::Bool(persisted));
-    }
-    Ok(encoded)
-}
-
-fn apply_session_action<H: EngineHostCallbacks>(
-    state: &mut WasmEngineState,
-    storage: &mut HostStoragePort<'_, H>,
-    rng: &mut HostRng<'_, H>,
-    local_id: &str,
-    action: &str,
-    now_iso: &str,
-    pre_state: Option<&(bool, String, String)>,
-) -> Result<Value, (&'static str, String)> {
-    let (snap, persisted) = match action {
-        "flush" => {
+    let (snapshot, persisted) = match action {
+        SessionActionKind::Flush => {
             let snap = state
                 .editing_sessions
-                .flush_session(storage, rng, local_id, now_iso)
+                .flush_session(&mut storage, &mut rng, local_id, &now_iso)
                 .map_err(|err| map_editing_error(&err))?;
-            let persisted = did_session_persist(pre_state, &snap);
+            let persisted = did_session_persist(pre_state.as_ref(), &snap);
             (snap, persisted)
         }
-        "settleDeferredInitialUpdate" => {
+        SessionActionKind::SettleDeferredInitialUpdate => {
             let snap = state
                 .editing_sessions
-                .settle_deferred_initial_update(storage, rng, local_id, now_iso)
+                .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
                 .map_err(|err| map_editing_error(&err))?;
-            let persisted = did_session_persist(pre_state, &snap);
+            let persisted = did_session_persist(pre_state.as_ref(), &snap);
             (snap, persisted)
         }
-        "markRelinkedElsewhere" => {
+        SessionActionKind::MarkRelinkedElsewhere => {
             if !state.editing_sessions.mark_relinked_elsewhere(local_id) {
                 return Err((
                     "session_not_open",
@@ -269,44 +230,120 @@ fn apply_session_action<H: EngineHostCallbacks>(
                 false,
             )
         }
-        other => {
-            return Err((
-                "invalid_params",
-                format!("unknown session action '{other}'"),
-            ));
-        }
     };
-    if matches!(action, "flush" | "settleDeferredInitialUpdate") {
-        let live_slot_ids: Vec<String> =
-            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
+    if matches!(
+        action,
+        SessionActionKind::Flush | SessionActionKind::SettleDeferredInitialUpdate
+    ) {
+        let live_slot_ids: Vec<String> = snapshot
+            .attachments
+            .iter()
+            .map(|a| a.slot_id.clone())
+            .collect();
         let app_kind = state
             .sync
             .as_ref()
             .map_or(DOCUMENTS_APP_KIND, |s| s.engine.config().app_kind.as_str());
         let has_durable_work = persisted
-            || list_queued_history_updates(storage, app_kind, local_id)
+            || list_queued_history_updates(&mut storage, app_kind, local_id)
                 .is_ok_and(|rows| !rows.is_empty())
-            || snap.document_id.as_deref().is_some_and(|doc_id| {
-                has_durable_attachment_work(storage, app_kind, local_id, doc_id, &live_slot_ids)
+            || snapshot.document_id.as_deref().is_some_and(|doc_id| {
+                has_durable_attachment_work(
+                    &mut storage,
+                    app_kind,
+                    local_id,
+                    doc_id,
+                    &live_slot_ids,
+                )
             });
         if has_durable_work {
             auto_enqueue_document_sync(
                 state,
-                storage,
+                &mut storage,
                 local_id,
-                snap.document_id.as_deref(),
+                snapshot.document_id.as_deref(),
                 &live_slot_ids,
                 false,
             );
         }
     }
     let storage_keys =
-        load_attachment_storage_keys(storage, local_id, !snap.attachments.is_empty());
-    let mut encoded = encode_session_snapshot(&snap, &storage_keys);
-    if let Some(obj) = encoded.as_object_mut() {
-        obj.insert("persisted".to_owned(), Value::Bool(persisted));
+        load_attachment_storage_keys(&mut storage, local_id, !snapshot.attachments.is_empty());
+    Ok(ApplySessionCoreOutput {
+        snapshot,
+        storage_keys,
+        persisted,
+    })
+}
+
+pub(crate) struct ApplySessionEditCoreInput<'a> {
+    pub(crate) local_id: &'a str,
+    pub(crate) edit: &'a DocumentSessionEdit,
+    pub(crate) attachment_projections: &'a [AttachmentBlobProjectionRecord],
+    pub(crate) commit_mode: DocumentSessionCommitMode,
+    pub(crate) encryption: Option<(&'a [u8], &'a str)>,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    input: &ApplySessionEditCoreInput<'_>,
+) -> Result<ApplySessionCoreOutput, (&'static str, String)> {
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+    let pre_state = state
+        .editing_sessions
+        .get(input.local_id)
+        .map(tearleads_engine::editing::DocumentSession::persistence_fingerprint);
+
+    verify_attachment_blobs_raw(host, state, input.encryption, input.attachment_projections)?;
+
+    let snapshot = state
+        .editing_sessions
+        .apply_edit_request(
+            &mut storage,
+            &mut rng,
+            &ApplySessionEditRequest {
+                local_id: input.local_id,
+                edit: input.edit,
+                attachment_projections: input.attachment_projections,
+                commit_mode: input.commit_mode,
+                now_iso: input.now_iso,
+            },
+        )
+        .map_err(|err| map_editing_error(&err))?;
+    let edit_att = !input.attachment_projections.is_empty() || edit_touches_attachments(input.edit);
+    let persisted = input.commit_mode != DocumentSessionCommitMode::StageOnly
+        && (did_session_persist(pre_state.as_ref(), &snapshot)
+            || !input.attachment_projections.is_empty());
+    if input.commit_mode == DocumentSessionCommitMode::Immediate
+        && (persisted || (!snapshot.defer_initial_update && snapshot.document_id.is_none()))
+    {
+        let live_slot_ids: Vec<String> = snapshot
+            .attachments
+            .iter()
+            .map(|a| a.slot_id.clone())
+            .collect();
+        auto_enqueue_document_sync(
+            state,
+            &mut storage,
+            input.local_id,
+            snapshot.document_id.as_deref(),
+            &live_slot_ids,
+            edit_att,
+        );
     }
-    Ok(encoded)
+    let storage_keys = load_attachment_storage_keys(
+        &mut storage,
+        input.local_id,
+        !snapshot.attachments.is_empty(),
+    );
+    Ok(ApplySessionCoreOutput {
+        snapshot,
+        storage_keys,
+        persisted,
+    })
 }
 
 fn edit_touches_attachments(edit: &DocumentSessionEdit) -> bool {
@@ -321,7 +358,7 @@ fn edit_touches_attachments(edit: &DocumentSessionEdit) -> bool {
 
 fn did_session_persist(
     pre: Option<&(bool, String, String)>,
-    snap: &tearleads_engine::editing::DocumentSessionSnapshot,
+    snap: &DocumentSessionSnapshot,
 ) -> bool {
     if snap.queued_update_id.is_some() {
         return true;
@@ -334,12 +371,11 @@ fn did_session_persist(
         || snap.version_vector != *prev_vv
 }
 
-pub(crate) fn cmd_close_document_session(
+pub(crate) fn close_document_session_core(
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let discard_unsaved = opt_bool(params, "discardUnsaved", false)?;
+    local_id: &str,
+    discard_unsaved: bool,
+) -> Result<CloseSessionCoreOutput, (&'static str, String)> {
     let had_unsaved = state
         .editing_sessions
         .get(local_id)
@@ -353,11 +389,10 @@ pub(crate) fn cmd_close_document_session(
         ));
     }
     let closed = state.editing_sessions.close_session(local_id);
-    Ok(json!({
-        "localId": local_id,
-        "closed": closed,
-        "discardedUnsavedEdits": had_unsaved,
-    }))
+    Ok(CloseSessionCoreOutput {
+        closed,
+        discarded_unsaved_edits: had_unsaved,
+    })
 }
 
 pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {

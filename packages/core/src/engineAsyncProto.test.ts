@@ -202,8 +202,53 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       const emptyTrashRes = await asyncHost.emptyTrash(sysTrash.container.id);
       expect(emptyTrashRes).toMatchObject({ mode: "local" });
 
+      // Document & session RPCs also route over CoreAsyncTransport with 0 JSON calls.
+      const savedDoc = await asyncHost.saveDocument({
+        containerId: "async-root",
+        documentKind: "note",
+        localId: "async-doc-1",
+        organizationId: "org-async",
+        text: "Hello async proto",
+      });
+      expect(savedDoc.title).toBe("Hello async proto");
+      expect((await asyncHost.readDocument("async-doc-1")).text).toBe(
+        "Hello async proto",
+      );
+      expect(await asyncHost.listDocuments("async-root")).toHaveLength(1);
+      expect(await asyncHost.listDocumentContainerLinks("async-doc-1")).toEqual(
+        ["async-root"],
+      );
+      expect(await asyncHost.listDocumentHistory("async-doc-1")).toHaveLength(
+        1,
+      );
+      const sess = await asyncHost.openDocumentSession({
+        localId: "async-doc-1",
+      });
+      expect(sess.text).toBe("Hello async proto");
+      const edited = await asyncHost.applyDocumentSessionEdit({
+        edit: { kind: "setText", text: "Updated async proto" },
+        localId: "async-doc-1",
+      });
+      expect(edited.text).toBe("Updated async proto");
+      expect(
+        (await asyncHost.inspectDocumentHistory({ localId: "async-doc-1" }))
+          .stopCount,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        (await asyncHost.inspectDocumentBlame({ localId: "async-doc-1" })).blame
+          .documentKind,
+      ).toBe("note");
+      expect((await asyncHost.closeDocumentSession("async-doc-1")).closed).toBe(
+        true,
+      );
+      expect((await asyncHost.runIndexBackfillBatch()).done).toBe(true);
+      expect(
+        (await asyncHost.deleteDocument("async-doc-1", { force: true }))
+          .deleted,
+      ).toBe(true);
+
       expect(jsonMethods).toEqual([]);
-      expect(protoCalls).toBeGreaterThanOrEqual(34);
+      expect(protoCalls).toBeGreaterThanOrEqual(46);
 
       // Unmigrated methods continue routing over callJson cleanly.
       expect(await asyncHost.listContacts()).toEqual([]);

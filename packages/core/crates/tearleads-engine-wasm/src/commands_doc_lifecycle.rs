@@ -24,8 +24,15 @@ use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+
+pub(crate) struct DeleteDocumentCoreOutput {
+    pub(crate) deleted: bool,
+    pub(crate) purged_blob_count: u64,
+    pub(crate) failed_blob_keys: Vec<String>,
+}
 
 enum DocDeleteOutcome {
     PendingWrites {
@@ -40,22 +47,14 @@ enum DocDeleteOutcome {
     },
 }
 
-/// Local-only document purge (removes local SQLite document, projection,
-/// intent, revalidation, and discovery rows plus unreferenced blobs; does not
-/// queue a server-side delete mutation).
-pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
+fn delete_document_with_store<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let purge_blobs = opt_bool(params, "purgeBlobs", false)?;
-    let force = opt_bool(params, "force", false)?;
-    let mut blob_store = if purge_blobs {
-        Some(state.open_encrypted_blob_store(host, params)?)
-    } else {
-        None
-    };
+    local_id: &str,
+    purge_blobs: bool,
+    force: bool,
+    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
+) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let outcome = run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
         let server_id = get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
@@ -146,40 +145,74 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         }
     }
 
-    Ok(json!({
-        "localId": local_id,
-        "deleted": deleted,
-        "purgedBlobCount": purged_blob_count,
-        "failedBlobKeys": failed_blob_keys,
-    }))
+    Ok(DeleteDocumentCoreOutput {
+        deleted,
+        purged_blob_count,
+        failed_blob_keys,
+    })
 }
 
-/// Local-only projection container-link update: the first element of
-/// `containerIds` becomes the primary `document_projection.container_id` (or
-/// `null` when `containerIds` is empty, unassigning the document from all
-/// containers), while `listDocumentContainerLinks` returns linked IDs in
-/// canonical sorted order. Does not queue a server link-set mutation intent.
-pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
+pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    purge_blobs: bool,
+    force: bool,
+    encryption: Option<(&[u8], &str)>,
+) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+    let blob_store = if purge_blobs {
+        Some(
+            state
+                .resolve_blob_encryption_raw(encryption)?
+                .open_store(host)?,
+        )
+    } else {
+        None
+    };
+    delete_document_with_store(host, state, local_id, purge_blobs, force, blob_store)
+}
+
+/// Local-only document purge (removes local SQLite document, projection,
+/// intent, revalidation, and discovery rows plus unreferenced blobs; does not
+/// queue a server-side delete mutation).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
+    let purge_blobs = opt_bool(params, "purgeBlobs", false)?;
+    let force = opt_bool(params, "force", false)?;
+    let blob_store = if purge_blobs {
+        Some(state.open_encrypted_blob_store(host, params)?)
+    } else {
+        None
     };
-    let mut container_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
+    let out = delete_document_with_store(host, state, local_id, purge_blobs, force, blob_store)?;
+    Ok(json!({
+        "localId": local_id,
+        "deleted": out.deleted,
+        "purgedBlobCount": out.purged_blob_count,
+        "failedBlobKeys": out.failed_blob_keys,
+    }))
+}
+
+pub(crate) fn set_document_container_links_core<H: EngineHostCallbacks>(
+    host: &H,
+    local_id: &str,
+    raw_container_ids: &[String],
+) -> Result<Vec<String>, (&'static str, String)> {
+    let mut container_ids = Vec::with_capacity(raw_container_ids.len());
+    for cid in raw_container_ids {
+        if cid.is_empty() {
             return Err(crate::cmd_errors::err_msg(
                 "invalid_params",
                 "every containerId must be a non-empty string",
             ));
-        };
+        }
         if !container_ids.iter().any(|existing| existing == cid) {
-            container_ids.push(cid.to_owned());
+            container_ids.push(cid.clone());
         }
     }
     let now_iso = format_epoch_ms_iso(host.now_ms());
@@ -226,6 +259,37 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
         Ok(())
     })
     .map_err(crate::cmd_errors::repo_err)?;
+    Ok(container_ids)
+}
+
+/// Local-only projection container-link update: the first element of
+/// `containerIds` becomes the primary `document_projection.container_id` (or
+/// `null` when `containerIds` is empty, unassigning the document from all
+/// containers), while `listDocumentContainerLinks` returns linked IDs in
+/// canonical sorted order. Does not queue a server link-set mutation intent.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing required 'containerIds' array",
+        ));
+    };
+    let mut raw_ids = Vec::with_capacity(arr.len());
+    for raw in arr {
+        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "every containerId must be a non-empty string",
+            ));
+        };
+        raw_ids.push(cid.to_owned());
+    }
+    let container_ids = set_document_container_links_core(host, local_id, &raw_ids)?;
     Ok(json!({
         "localId": local_id,
         "containerIds": container_ids,

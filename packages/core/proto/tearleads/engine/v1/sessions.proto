@@ -1,0 +1,291 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/blobs.proto";
+import "tearleads/engine/v1/documents.proto";
+
+// Stateful interactive CRDT document editing sessions and history inspection.
+service EngineDocumentSessionService {
+  rpc OpenDocumentSession(OpenDocumentSessionRequest) returns (OpenDocumentSessionResponse);
+  rpc ApplyDocumentSessionEdit(ApplyDocumentSessionEditRequest) returns (ApplyDocumentSessionEditResponse);
+  rpc CloseDocumentSession(CloseDocumentSessionRequest) returns (CloseDocumentSessionResponse);
+  rpc InspectDocumentHistory(InspectDocumentHistoryRequest) returns (InspectDocumentHistoryResponse);
+}
+
+enum DocumentSessionCommitMode {
+  DOCUMENT_SESSION_COMMIT_MODE_UNSPECIFIED = 0;
+  DOCUMENT_SESSION_COMMIT_MODE_IMMEDIATE = 1;
+  DOCUMENT_SESSION_COMMIT_MODE_DEFER_REMOTE_SYNC = 2;
+  DOCUMENT_SESSION_COMMIT_MODE_STAGE_ONLY = 3;
+}
+
+enum DocumentSessionWriteAccess {
+  DOCUMENT_SESSION_WRITE_ACCESS_UNSPECIFIED = 0;
+  DOCUMENT_SESSION_WRITE_ACCESS_WRITABLE = 1;
+  DOCUMENT_SESSION_WRITE_ACCESS_READ_ONLY = 2;
+  DOCUMENT_SESSION_WRITE_ACCESS_RELINKED_ELSEWHERE = 3;
+  DOCUMENT_SESSION_WRITE_ACCESS_REMOTELY_PURGED = 4;
+}
+
+enum DocumentSessionAction {
+  DOCUMENT_SESSION_ACTION_UNSPECIFIED = 0;
+  DOCUMENT_SESSION_ACTION_FLUSH = 1;
+  DOCUMENT_SESSION_ACTION_SETTLE_DEFERRED_INITIAL_UPDATE = 2;
+  DOCUMENT_SESSION_ACTION_MARK_RELINKED_ELSEWHERE = 3;
+}
+
+enum TextSpliceEncoding {
+  TEXT_SPLICE_ENCODING_UNSPECIFIED = 0;
+  TEXT_SPLICE_ENCODING_UNICODE = 1;
+  TEXT_SPLICE_ENCODING_UTF16 = 2;
+}
+
+message OpenDocumentSessionRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string container_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_kind = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional string effective_access_level = 9 [(tearleads.core.v1.require_well_formed) = true];
+  bool create_if_missing = 10;
+  bool defer_initial_update = 11;
+  optional string initial_text = 12 [(tearleads.core.v1.require_well_formed) = true];
+  map<string, string> initial_fields = 13;
+  optional string initial_icon = 14 [(tearleads.core.v1.require_well_formed) = true];
+  optional string initial_seed_tag = 15 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DocumentSessionSnapshot {
+  string local_id = 1;
+  optional string document_id = 2;
+  optional string container_id = 3;
+  string document_kind = 4;
+  string title = 5;
+  optional string icon = 6;
+  optional string seed_tag = 7;
+  string text = 8;
+  map<string, string> structured_fields = 9;
+  repeated DocumentRowData rows = 10;
+  repeated DocumentAttachmentInfo attachments = 11;
+  repeated DocumentValidationIssue field_validation_issues = 12;
+  string effective_access_level = 13;
+  DocumentSessionWriteAccess write_access = 14;
+  bool can_write = 15;
+  bool relinked_elsewhere = 16;
+  bool defer_initial_update = 17;
+  bool has_pending_local_writes = 18;
+  bool unsaved_local_edits = 19;
+  string version_vector = 20;
+  string pending_base_version = 21;
+  optional string queued_update_id = 22;
+  bool contact_changed = 23;
+  bool calendar_changed = 24;
+  optional bool created = 25;
+  optional bool persisted = 26;
+}
+
+message OpenDocumentSessionResponse {
+  DocumentSessionSnapshot snapshot = 1;
+}
+
+message DocumentAttachmentEditInput {
+  string slot_id = 1;
+  optional string storage_key = 2;
+  optional string blob_id = 3;
+  string name = 4;
+  optional string mime_type = 5;
+  uint64 byte_length = 6;
+  string content_sha256 = 7;
+}
+
+message SetTextSessionEdit {
+  string text = 1;
+}
+
+message SpliceTextSessionEdit {
+  uint64 pos = 1;
+  uint64 delete_len = 2;
+  string insert = 3;
+  TextSpliceEncoding encoding = 4;
+}
+
+message SetFieldSessionEdit {
+  string key = 1;
+  optional string value = 2;
+}
+
+message PatchFieldsSessionEdit {
+  map<string, NullableStringValue> patch = 1;
+}
+
+message SetIconSessionEdit {
+  optional string icon = 1;
+}
+
+message UpsertRowSessionEdit {
+  string row_id = 1;
+  map<string, string> fields = 2;
+  bool replace_all_fields = 3;
+  optional string user_id = 4;
+  optional string at = 5;
+}
+
+message DeleteRowSessionEdit {
+  string row_id = 1;
+}
+
+message AddAttachmentsSessionEdit {
+  repeated DocumentAttachmentEditInput attachments = 1;
+  bool settle_deferred_initial_update = 2;
+}
+
+message ReplaceAttachmentSessionEdit {
+  DocumentAttachmentEditInput attachment = 1;
+  bool settle_deferred_initial_update = 2;
+}
+
+message RemoveAttachmentsSessionEdit {
+  repeated string slot_ids = 1;
+}
+
+message BatchSessionEdit {
+  repeated DocumentSessionEdit edits = 1;
+}
+
+message DocumentSessionEdit {
+  oneof edit {
+    SetTextSessionEdit set_text = 1;
+    SpliceTextSessionEdit splice_text = 2;
+    SetFieldSessionEdit set_field = 3;
+    PatchFieldsSessionEdit patch_fields = 4;
+    SetIconSessionEdit set_icon = 5;
+    UpsertRowSessionEdit upsert_row = 6;
+    DeleteRowSessionEdit delete_row = 7;
+    AddAttachmentsSessionEdit add_attachments = 8;
+    ReplaceAttachmentSessionEdit replace_attachment = 9;
+    RemoveAttachmentsSessionEdit remove_attachments = 10;
+    BatchSessionEdit batch = 11;
+  }
+}
+
+message ApplySessionEditOperation {
+  DocumentSessionEdit edit = 1;
+  DocumentSessionCommitMode commit_mode = 2;
+  optional string user_id = 3;
+}
+
+message ApplyDocumentSessionEditRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  oneof operation {
+    DocumentSessionAction action = 2;
+    ApplySessionEditOperation edit_operation = 3;
+  }
+  optional BlobEncryptionOverride encryption = 4;
+}
+
+message ApplyDocumentSessionEditResponse {
+  DocumentSessionSnapshot snapshot = 1;
+}
+
+message CloseDocumentSessionRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool discard_unsaved = 2;
+}
+
+message CloseDocumentSessionResponse {
+  string local_id = 1;
+  bool closed = 2;
+  bool discarded_unsaved_edits = 3;
+}
+
+message InspectDocumentHistoryRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // Optional raw Loro snapshot bytes; empty bytes opens an empty history viewer.
+  optional bytes snapshot_bytes = 3;
+  optional sint64 stop_index = 4;
+  bool include_diff = 5;
+  bool include_founding_update = 6;
+  optional bool include_blame = 7;
+  repeated DocumentAttributionInterval attribution_segments = 8;
+}
+
+message DocumentHistoryVersionEntry {
+  string peer_id = 1;
+  int32 counter = 2;
+}
+
+message DocumentHistoryStop {
+  uint64 index = 1;
+  string peer_id = 2;
+  int32 start_counter = 3;
+  int32 end_counter = 4;
+  uint32 lamport = 5;
+  optional int64 timestamp = 6;
+  optional int64 committed_at_ms = 7;
+}
+
+message DocumentHistoryView {
+  string document_kind = 1;
+  string title = 2;
+  optional string icon = 3;
+  optional string seed_tag = 4;
+  string text = 5;
+  map<string, string> structured_fields = 6;
+  repeated DocumentRowData rows = 7;
+  repeated DocumentAttachmentInfo attachments = 8;
+  repeated DocumentValidationIssue field_validation_issues = 9;
+}
+
+message DocumentHistoryTextChange {
+  uint64 start = 1;
+  uint64 removed_length = 2;
+  uint64 inserted_length = 3;
+}
+
+message DocumentHistoryRowFieldChange {
+  string id = 1;
+  repeated string fields = 2;
+}
+
+message DocumentHistoryRowsChange {
+  repeated string added = 1;
+  repeated string removed = 2;
+  repeated DocumentHistoryRowFieldChange changed = 3;
+}
+
+message DocumentHistoryAttachmentsChange {
+  repeated string added = 1;
+  repeated string removed = 2;
+  repeated string replaced = 3;
+}
+
+message DocumentHistoryChange {
+  bool kind_changed = 1;
+  repeated string fields = 2;
+  optional DocumentHistoryTextChange text = 3;
+  DocumentHistoryRowsChange rows = 4;
+  DocumentHistoryAttachmentsChange attachments = 5;
+}
+
+message DocumentFoundingUpdate {
+  DocumentHistoryView content = 1;
+  optional string seed_tag = 2;
+  optional string writer_user_id = 3;
+}
+
+message InspectDocumentHistoryResponse {
+  string local_id = 1;
+  uint64 stop_count = 2;
+  repeated DocumentHistoryStop stops = 3;
+  repeated DocumentHistoryVersionEntry head_version = 4;
+  optional DocumentHistoryView view = 5;
+  optional DocumentHistoryChange diff = 6;
+  optional DocumentFoundingUpdate founding_update = 7;
+  optional DocumentBlameReport blame = 8;
+}

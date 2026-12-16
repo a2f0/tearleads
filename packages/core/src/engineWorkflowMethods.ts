@@ -48,6 +48,7 @@ type BackupStreamMethodKey =
 type SyncProtoWorkflowMethodKey =
   | BackupStreamMethodKey
   | "discardRecoveryFolder"
+  | "inspectDocumentBlame"
   | "listBlobInfo"
   | "listRecoveryFolders"
   | "setContainerPrimaryDocument";
@@ -81,11 +82,6 @@ export function createEngineWorkflowMethods(
     getPolicyJournalStatus(scope, signingPublicKeyBase64) {
       return decodePolicyJournalStatus(
         callJson("getPolicyJournalStatus", { scope, signingPublicKeyBase64 }),
-      );
-    },
-    inspectDocumentBlame(params) {
-      return decodeInspectDocumentBlame(
-        callJson("inspectDocumentBlame", { ...params }),
       );
     },
     clearDownloadHistory() {

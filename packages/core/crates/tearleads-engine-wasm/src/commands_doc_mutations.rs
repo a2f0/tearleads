@@ -4,23 +4,32 @@
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
+};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::{BlobStorePort as _, PureRustBulkCrypto};
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, set_document_text,
     upsert_document_row, write_structured_fields,
 };
+use tearleads_engine::materializer::{
+    DocumentMaterializationInput, DocumentMaterializationSummary, materialize_document_projections,
+};
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_str, req_str};
-use crate::host_bridge::EngineHostCallbacks;
+use crate::commands_backup::HostEncryptedBlobStore;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 pub(crate) fn build_queued_history_update(
@@ -48,14 +57,14 @@ pub(crate) fn build_queued_history_update(
     }
 }
 
-pub(crate) fn build_doc_record(
+pub(crate) fn build_doc_record_core(
     local_id: &str,
-    params: &Value,
+    document_id: Option<String>,
+    effective_access_level: Option<&str>,
     existing: Option<&DocumentRecord>,
     end_vv: &str,
     now_iso: &str,
-) -> Result<DocumentRecord, (&'static str, String)> {
-    let document_id = opt_str(params, "documentId")?.map(str::to_owned);
+) -> DocumentRecord {
     if let Some(prev) = existing {
         let mut next = prev.clone();
         if next.document_id.is_none() {
@@ -66,17 +75,15 @@ pub(crate) fn build_doc_record(
         }
         end_vv.clone_into(&mut next.snapshot_end_version);
         now_iso.clone_into(&mut next.updated_at);
-        return Ok(next);
+        return next;
     }
-    Ok(DocumentRecord {
+    DocumentRecord {
         app_kind: "documents".to_owned(),
         local_id: local_id.to_owned(),
         document_id,
         access_epoch: 1,
         access_state_hash: None,
-        effective_access_level: opt_str(params, "effectiveAccessLevel")?
-            .unwrap_or("admin")
-            .to_owned(),
+        effective_access_level: effective_access_level.unwrap_or("admin").to_owned(),
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
@@ -88,9 +95,10 @@ pub(crate) fn build_doc_record(
         restored_from_backup: false,
         sync_failure: DocumentSyncFailure::None,
         updated_at: now_iso.to_owned(),
-    })
+    }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
     match att.get("byteLength") {
         None => Ok(0),
@@ -103,16 +111,64 @@ pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, Strin
     }
 }
 
-pub(crate) fn apply_document_mutations(
+pub(crate) struct SaveDocumentMutations<'a> {
+    pub(crate) text: Option<&'a str>,
+    pub(crate) fields: Option<&'a tearleads_core::canonical::StringMap<Option<String>>>,
+    pub(crate) rows: &'a [(String, BTreeMap<String, String>)],
+    pub(crate) attachments: &'a [DocumentAttachment],
+    pub(crate) user_id: &'a str,
+}
+
+pub(crate) fn apply_document_mutations_core(
     doc: &LoroDoc,
-    params: &Value,
+    mutations: &SaveDocumentMutations<'_>,
     now_iso: &str,
 ) -> Result<(), (&'static str, String)> {
-    if let Some(text) = params.get("text").and_then(Value::as_str) {
+    if let Some(text) = mutations.text {
         set_document_text(doc, text).map_err(crate::cmd_errors::crdt_err)?;
     }
-    if let Some(fields_obj) = params.get("fields").and_then(Value::as_object) {
-        let mut fields = tearleads_core::canonical::StringMap::new();
+    if let Some(fields) = mutations.fields
+        && !fields.is_empty()
+    {
+        write_structured_fields(doc, fields).map_err(crate::cmd_errors::crdt_err)?;
+    }
+    if !mutations.rows.is_empty() {
+        let attr = DocumentRowAttribution {
+            user_id: mutations.user_id.to_owned(),
+            at: now_iso.to_owned(),
+        };
+        for (row_id, cells) in mutations.rows {
+            upsert_document_row(doc, row_id, cells, &attr).map_err(crate::cmd_errors::crdt_err)?;
+        }
+    }
+    if !mutations.attachments.is_empty() {
+        add_document_attachments(doc, mutations.attachments)
+            .map_err(crate::cmd_errors::crdt_err)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ParsedJsonSaveMutations {
+    pub(crate) text: Option<String>,
+    pub(crate) fields: Option<tearleads_core::canonical::StringMap<Option<String>>>,
+    pub(crate) rows: Vec<(String, BTreeMap<String, String>)>,
+    pub(crate) attachments: Vec<DocumentAttachment>,
+    pub(crate) attachments_meta: Vec<AttachmentBlobProjectionRecord>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_json_save_mutations(
+    local_id: &str,
+    params: &Value,
+    now_iso: &str,
+) -> Result<ParsedJsonSaveMutations, (&'static str, String)> {
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let fields = if let Some(fields_obj) = params.get("fields").and_then(Value::as_object) {
+        let mut map = tearleads_core::canonical::StringMap::new();
         for (k, v) in fields_obj {
             let opt = match v {
                 Value::Null => None,
@@ -124,17 +180,16 @@ pub(crate) fn apply_document_mutations(
                     ));
                 }
             };
-            let _ = fields.insert(k.clone(), opt);
+            let _ = map.insert(k.clone(), opt);
         }
-        write_structured_fields(doc, &fields).map_err(crate::cmd_errors::crdt_err)?;
-    }
+        Some(map)
+    } else {
+        None
+    };
+    let mut rows = Vec::new();
     if let Some(rows_arr) = params.get("rows").and_then(Value::as_array) {
-        let attr = DocumentRowAttribution {
-            user_id: opt_str(params, "userId")?.unwrap_or("local").to_owned(),
-            at: now_iso.to_owned(),
-        };
         for row in rows_arr {
-            let row_id = req_str(row, "id")?;
+            let row_id = req_str(row, "id")?.to_owned();
             let Some(cells_obj) = row.get("fields").and_then(Value::as_object) else {
                 return Err(crate::cmd_errors::err_msg(
                     "invalid_params",
@@ -151,13 +206,13 @@ pub(crate) fn apply_document_mutations(
                 };
                 cells.insert(k.clone(), s.to_owned());
             }
-            upsert_document_row(doc, row_id, &cells, &attr).map_err(crate::cmd_errors::crdt_err)?;
+            rows.push((row_id, cells));
         }
     }
+    let mut attachments = Vec::new();
     if let Some(att_arr) = params.get("attachments").and_then(Value::as_array) {
-        let mut atts = Vec::with_capacity(att_arr.len());
         for a in att_arr {
-            atts.push(DocumentAttachment {
+            attachments.push(DocumentAttachment {
                 slot_id: req_str(a, "slotId")?.to_owned(),
                 name: req_str(a, "name")?.to_owned(),
                 mime_type: opt_str(a, "mimeType")?.map(str::to_owned),
@@ -165,11 +220,18 @@ pub(crate) fn apply_document_mutations(
                 content_sha256: req_str(a, "contentSha256")?.to_owned(),
             });
         }
-        add_document_attachments(doc, &atts).map_err(crate::cmd_errors::crdt_err)?;
     }
-    Ok(())
+    let attachments_meta = parse_attachment_projections(local_id, params, now_iso)?;
+    Ok(ParsedJsonSaveMutations {
+        text,
+        fields,
+        rows,
+        attachments,
+        attachments_meta,
+    })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_attachment_projections(
     local_id: &str,
     params: &Value,
@@ -198,19 +260,10 @@ pub(crate) fn parse_attachment_projections(
     Ok(out)
 }
 
-/// Verifies every locally-stored attachment projection (`storageKey` present)
-/// against the decrypted blob in the encrypted blob store so callers cannot
-/// record mismatched `byteLength` or `contentSha256` metadata.
-pub(crate) fn verify_attachment_blobs<H: EngineHostCallbacks>(
-    host: &H,
-    state: &WasmEngineState,
-    params: &Value,
+fn verify_attachment_blobs_in_store<H: EngineHostCallbacks>(
+    blobs: &mut HostEncryptedBlobStore<'_, H>,
     projections: &[AttachmentBlobProjectionRecord],
 ) -> Result<(), (&'static str, String)> {
-    if projections.is_empty() {
-        return Ok(());
-    }
-    let mut blobs = state.open_encrypted_blob_store(host, params)?;
     for att in projections {
         let Some(mut plain) = blobs
             .read_blob(&att.storage_key)
@@ -247,4 +300,75 @@ pub(crate) fn verify_attachment_blobs<H: EngineHostCallbacks>(
         }
     }
     Ok(())
+}
+
+/// Verifies every locally-stored attachment projection (`storageKey` present)
+/// using either the installed session blob key or an explicit raw override.
+pub(crate) fn verify_attachment_blobs_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    encryption: Option<(&[u8], &str)>,
+    projections: &[AttachmentBlobProjectionRecord],
+) -> Result<(), (&'static str, String)> {
+    if projections.is_empty() {
+        return Ok(());
+    }
+    let mut blobs = state
+        .resolve_blob_encryption_raw(encryption)?
+        .open_store(host)?;
+    verify_attachment_blobs_in_store(&mut blobs, projections)
+}
+
+pub(crate) struct PersistSavedDocumentInput<'a> {
+    pub(crate) doc: &'a LoroDoc,
+    pub(crate) doc_record: &'a DocumentRecord,
+    pub(crate) history_update: &'a DocumentHistoryUpdate,
+    pub(crate) attachments_meta: &'a [AttachmentBlobProjectionRecord],
+    pub(crate) effective_primary: Option<&'a str>,
+    pub(crate) container_id: Option<&'a str>,
+    pub(crate) existing_links: &'a [String],
+    pub(crate) organization_id: Option<&'a str>,
+    pub(crate) icon: Option<&'a str>,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    input: &PersistSavedDocumentInput<'_>,
+) -> Result<DocumentMaterializationSummary, (&'static str, String)> {
+    let local_id = input.doc_record.local_id.as_str();
+    run_in_savepoint(storage, "engine_wasm_save_doc", |tx| {
+        let _ = upsert_document(tx, input.doc_record)?;
+        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
+        let mat = materialize_document_projections(
+            tx,
+            input.doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: input.doc_record.document_id.as_deref(),
+                container_id: input.effective_primary,
+                organization_id: input.organization_id,
+                icon: input.icon,
+                updated_at: input.now_iso,
+            },
+        )
+        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
+        if let Some(cid) = input.container_id {
+            let mut links = input.existing_links.to_vec();
+            if !links.iter().any(|existing_cid| existing_cid == cid) {
+                links.push(cid.to_owned());
+            }
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
+        }
+        tearleads_engine::editing::persist_attachment_projections_in_tx(
+            tx,
+            input.doc,
+            local_id,
+            input.attachments_meta,
+            input.now_iso,
+        )?;
+        Ok(mat)
+    })
+    .map_err(crate::cmd_errors::repo_err)
 }

@@ -1,0 +1,390 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/blobs.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// Stateful document CRUD, container-link, history, purge, relink, restore,
+// index-backfill, and blame-inspection commands.
+service EngineDocumentService {
+  rpc SaveDocument(SaveDocumentRequest) returns (SaveDocumentResponse);
+  rpc ReadDocument(ReadDocumentRequest) returns (ReadDocumentResponse);
+  rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
+  rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse);
+  rpc SetDocumentContainerLinks(SetDocumentContainerLinksRequest) returns (SetDocumentContainerLinksResponse);
+  rpc ListDocumentContainerLinks(ListDocumentContainerLinksRequest) returns (ListDocumentContainerLinksResponse);
+  rpc ListDocumentHistory(ListDocumentHistoryRequest) returns (ListDocumentHistoryResponse);
+  rpc PurgeDocument(PurgeDocumentRequest) returns (PurgeDocumentResponse);
+  rpc RelinkDocument(RelinkDocumentRequest) returns (RelinkDocumentResponse);
+  rpc RestoreDocumentContent(RestoreDocumentContentRequest) returns (RestoreDocumentContentResponse);
+  rpc RunIndexBackfillBatch(RunIndexBackfillBatchRequest) returns (RunIndexBackfillBatchResponse);
+  rpc InspectDocumentBlame(InspectDocumentBlameRequest) returns (InspectDocumentBlameResponse);
+}
+
+// Wrapper preserving explicit null (delete field) vs empty string in map<string, NullableStringValue>.
+message NullableStringValue {
+  optional string value = 1;
+}
+
+// Lossless raw structured field value decoded from a Loro document.
+message DocumentRawFieldValue {
+  oneof value {
+    bool is_null = 1;
+    string string_value = 2;
+    bool bool_value = 3;
+    int64 int_value = 4;
+    double float_value = 5;
+  }
+}
+
+message DocumentRowInput {
+  string id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  map<string, string> fields = 2;
+}
+
+message DocumentRowData {
+  string id = 1;
+  map<string, string> fields = 2;
+  optional string created_by = 3;
+  optional string created_at = 4;
+  optional string updated_by = 5;
+  optional string updated_at = 6;
+}
+
+message DocumentAttachmentInput {
+  string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string storage_key = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string blob_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string mime_type = 5 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 byte_length = 6;
+  string content_sha256 = 7 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DocumentAttachmentInfo {
+  string slot_id = 1;
+  string name = 2;
+  optional string mime_type = 3;
+  uint64 byte_length = 4;
+  string content_sha256 = 5;
+  optional string storage_key = 6;
+}
+
+message DocumentValidationIssue {
+  string field = 1;
+  string message = 2;
+  string value = 3;
+  bool is_non_string_value = 4;
+}
+
+message DocumentAvatarSummary {
+  optional string blob_id = 1;
+  string storage_key = 2;
+  optional string mime_type = 3;
+  uint64 byte_length = 4;
+}
+
+message DocumentSummary {
+  string local_id = 1;
+  optional string document_id = 2;
+  optional string container_id = 3;
+  optional string organization_id = 4;
+  string document_kind = 5;
+  string title = 6;
+  optional string icon = 7;
+  string created_at = 8;
+  string updated_at = 9;
+  optional string effective_access_level = 10;
+  optional string access_state_hash = 11;
+  optional DocumentAvatarSummary avatar = 12;
+}
+
+message DocumentAttributionInterval {
+  string peer_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  int32 start_counter = 2;
+  int32 end_counter = 3;
+  string writer_user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  string writer_key_fingerprint = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string authority_kind = 6 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message PeerWriterAttribution {
+  string writer_user_id = 1;
+  string writer_key_fingerprint = 2;
+}
+
+message DocumentBlameContributor {
+  string writer_user_id = 1;
+  string writer_key_fingerprint = 2;
+  uint64 op_count = 3;
+}
+
+message TextBlameWriter {
+  string writer_user_id = 1;
+  string writer_key_fingerprint = 2;
+  uint64 character_count = 3;
+}
+
+message TextBlameRange {
+  uint64 start_index = 1;
+  uint64 end_index = 2;
+  string text = 3;
+  optional string writer_user_id = 4;
+  optional string writer_key_fingerprint = 5;
+  optional string authority_kind = 6;
+}
+
+message DocumentTextBlame {
+  uint64 total_character_count = 1;
+  uint64 unattributed_character_count = 2;
+  repeated TextBlameWriter writers = 3;
+  repeated TextBlameRange ranges = 4;
+}
+
+message DocumentFieldBlame {
+  string field_key = 1;
+  optional string writer_user_id = 2;
+  optional string writer_key_fingerprint = 3;
+}
+
+message DocumentRowBlame {
+  string row_id = 1;
+  optional PeerWriterAttribution created_by = 2;
+  optional PeerWriterAttribution updated_by = 3;
+  repeated DocumentFieldBlame field_blame = 4;
+}
+
+message DocumentBlameReport {
+  string document_kind = 1;
+  repeated DocumentBlameContributor contributors = 2;
+  optional DocumentTextBlame text_blame = 3;
+  repeated DocumentFieldBlame field_blame = 4;
+  repeated DocumentRowBlame row_blame = 5;
+}
+
+message SaveDocumentRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string container_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_kind = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string effective_access_level = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string text = 8 [(tearleads.core.v1.require_well_formed) = true];
+  map<string, NullableStringValue> fields = 9;
+  repeated DocumentRowInput rows = 10;
+  repeated DocumentAttachmentInput attachments = 11;
+  string runtime_peer_seed = 12 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 13 [(tearleads.core.v1.require_well_formed) = true];
+  optional BlobEncryptionOverride encryption = 14;
+}
+
+message SaveDocumentResponse {
+  string local_id = 1;
+  string document_kind = 2;
+  string title = 3;
+  string snapshot_end_version = 4;
+  string queued_update_id = 5;
+  bool search_indexed = 6;
+  uint64 calendar_item_count = 7;
+  bool calendar_changed = 8;
+  bool contact_projected = 9;
+  bool contact_changed = 10;
+}
+
+message ReadDocumentRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ReadDocumentResponse {
+  string local_id = 1;
+  string document_kind = 2;
+  string text = 3;
+  map<string, DocumentRawFieldValue> fields = 4;
+  repeated DocumentRowData rows = 5;
+  repeated DocumentAttachmentInfo attachments = 6;
+  string version_vector = 7;
+}
+
+message DeleteDocumentRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool purge_blobs = 2;
+  bool force = 3;
+  optional BlobEncryptionOverride encryption = 4;
+}
+
+message DeleteDocumentResponse {
+  string local_id = 1;
+  bool deleted = 2;
+  uint64 purged_blob_count = 3;
+  repeated string failed_blob_keys = 4;
+}
+
+message ListDocumentsRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListDocumentsResponse {
+  repeated DocumentSummary documents = 1;
+}
+
+message SetDocumentContainerLinksRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string container_ids = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SetDocumentContainerLinksResponse {
+  string local_id = 1;
+  repeated string container_ids = 2;
+}
+
+message ListDocumentContainerLinksRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListDocumentContainerLinksResponse {
+  repeated string container_ids = 1;
+}
+
+message ListDocumentHistoryRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool include_payloads = 2;
+  optional uint32 limit = 3;
+}
+
+message DocumentHistoryItem {
+  string id = 1;
+  string status = 2;
+  optional string origin = 3;
+  optional string update_id = 4;
+  uint32 rekey_count = 5;
+  string created_at = 6;
+  optional string update_data = 7;
+}
+
+message ListDocumentHistoryResponse {
+  repeated DocumentHistoryItem updates = 1;
+}
+
+message PurgeDocumentRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message LocalPurgeDocumentResult {
+  bool deleted = 1;
+  string document_id = 2;
+  string purged_at = 3;
+  repeated string reclaimed_blob_storage_keys = 4;
+}
+
+message PurgeDocumentResponse {
+  oneof outcome {
+    LocalPurgeDocumentResult local = 1;
+    SyncStatus remote_sync_status = 2;
+  }
+}
+
+message RelinkDocumentRequest {
+  optional string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string target_container_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string source_container_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string add_container_ids = 5 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string remove_container_ids = 6 [(tearleads.core.v1.require_well_formed) = true];
+  bool replace_linked_containers = 7;
+}
+
+message RelinkDocumentResponse {
+  string local_id = 1;
+  optional string document_id = 2;
+  string primary_container_id = 3;
+  repeated string linked_container_ids = 4;
+  bool changed = 5;
+  bool intent_enqueued = 6;
+}
+
+message RestoreDocumentRowInput {
+  string id = 1;
+  map<string, string> fields = 2;
+}
+
+message RestoreDocumentAttachmentInput {
+  string slot_id = 1;
+  string content_sha256 = 2;
+  string name = 3;
+  uint64 byte_length = 4;
+  optional string mime_type = 5;
+}
+
+message RestoreIconUpdate {
+  optional string icon = 1;
+}
+
+message RestoreAttachmentsList {
+  repeated RestoreDocumentAttachmentInput attachments = 1;
+}
+
+message RestoreDocumentPayload {
+  string text = 1;
+  map<string, string> structured_fields = 2;
+  repeated RestoreDocumentRowInput rows = 3;
+  optional RestoreIconUpdate icon_update = 4;
+  optional RestoreAttachmentsList attachments_list = 5;
+}
+
+message RestoreDocumentContentRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  oneof source {
+    sint64 stop_index = 2;
+    RestoreDocumentPayload content = 3;
+  }
+  string runtime_peer_seed = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string author_user_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RestoreDocumentContentResponse {
+  string local_id = 1;
+  optional string document_id = 2;
+  bool changed = 3;
+  optional string queued_update_id = 4;
+  string version_vector = 5;
+  bool contact_changed = 6;
+  bool calendar_changed = 7;
+}
+
+message RunIndexBackfillBatchRequest {
+  optional uint32 batch_limit = 1;
+  bool read_only = 2;
+  optional string after_document_local_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RunIndexBackfillBatchResponse {
+  uint64 processed_documents = 1;
+  uint64 failed_documents = 2;
+  uint64 processed_containers = 3;
+  uint64 pruned_document_orphans = 4;
+  uint64 pruned_container_orphans = 5;
+  uint64 remaining_documents = 6;
+  uint64 remaining_containers = 7;
+  optional string next_document_cursor = 8;
+  bool done = 9;
+}
+
+message InspectDocumentBlameRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 max_characters = 3;
+  optional sint64 stop_index = 4;
+  repeated DocumentAttributionInterval attribution_segments = 5;
+}
+
+message InspectDocumentBlameResponse {
+  string local_id = 1;
+  uint64 stop_count = 2;
+  sint64 stop_index = 3;
+  DocumentBlameReport blame = 4;
+}

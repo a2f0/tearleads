@@ -21,11 +21,11 @@ use tearleads_engine::seed::verify::{
     check_document_content_with_seed_tag, check_synced_placement, has_seed_placement,
     verify_document_attachments_online,
 };
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -275,15 +275,23 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
     let stored_local_id =
         find_document_by_server_id(run.store.db_mut(), DOCUMENTS_APP_KIND, document_id)?
             .map_or_else(|| fixture.local_id.clone(), |d| d.local_id);
-    let _ = run.account.sync.pull_single_document(
-        run.store.db_mut(),
-        client,
-        &crypto,
-        rng,
-        &stored_local_id,
-        document_id,
-        run.now_iso,
-    )?;
+    if matches!(
+        run.account.sync.pull_single_document(
+            run.store.db_mut(),
+            client,
+            &crypto,
+            rng,
+            &stored_local_id,
+            document_id,
+            run.now_iso,
+        )?,
+        DocumentSyncPassOutcome::TerminallyPurged
+    ) {
+        return Err(CliError::Runtime(format!(
+            "Seed fixture {} ({document_id}) was terminally purged",
+            fixture.document.key
+        )));
+    }
     let projection = run
         .account
         .sync

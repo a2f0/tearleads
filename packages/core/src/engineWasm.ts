@@ -69,6 +69,9 @@ export {
   ContainerTombstoneReason,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
+  DocumentSessionAction,
+  DocumentSessionCommitMode,
+  DocumentSessionWriteAccess,
   type EngineProtoClients,
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
@@ -77,6 +80,7 @@ export {
   RemoteWorkflowKind,
   SyncHttpMethod,
   SyncLifecycle,
+  TextSpliceEncoding,
   VfsEntryKind,
 } from "./engineProtoClients";
 export type {
