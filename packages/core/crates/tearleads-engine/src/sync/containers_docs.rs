@@ -14,12 +14,12 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
-use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, get_container_sync_watermark, is_full_rescan_revalidation,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
-use crate::editing::document_relink_intent::{
-    FULL_RESCAN_REVALIDATION_PREFIX, mark_parked_placement_reconciled_for_doc,
-};
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::containers::ContainerLanePageStep;
@@ -462,15 +462,14 @@ where
         return Ok(DocumentLaneCrawlOutcome::default());
     }
     let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-    let mut watermark =
-        if revalidation_revision.is_some_and(|r| r.starts_with(FULL_RESCAN_REVALIDATION_PREFIX)) {
-            None
-        } else {
-            get_container_sync_watermark(storage, &lane_key)?.map(|wm| SyncWatermarkWire {
-                id: wm.watermark_id,
-                updated_at: wm.watermark_updated_at,
-            })
-        };
+    let mut watermark = if is_full_rescan_revalidation(revalidation_revision) {
+        None
+    } else {
+        get_container_sync_watermark(storage, &lane_key)?.map(|wm| SyncWatermarkWire {
+            id: wm.watermark_id,
+            updated_at: wm.watermark_updated_at,
+        })
+    };
     let lane_id = format!("docs:{container_id}");
     let mut outcome = DocumentLaneCrawlOutcome::default();
 

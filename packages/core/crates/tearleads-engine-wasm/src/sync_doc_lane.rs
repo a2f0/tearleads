@@ -9,8 +9,8 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
+    is_full_rescan_revalidation,
 };
-use tearleads_engine::editing::FULL_RESCAN_REVALIDATION_PREFIX;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, SyncWatermarkWire,
@@ -77,10 +77,7 @@ impl WasmSyncRuntime {
             let revalidation_revision = get_document_lane_revalidation(&mut storage, &cid)
                 .map_err(crate::cmd_errors::repo_err)?
                 .map(|r| r.revision);
-            let watermark = if revalidation_revision
-                .as_deref()
-                .is_some_and(|r| r.starts_with(FULL_RESCAN_REVALIDATION_PREFIX))
-            {
+            let watermark = if is_full_rescan_revalidation(revalidation_revision.as_deref()) {
                 None
             } else {
                 get_container_sync_watermark(&mut storage, &lane_key)

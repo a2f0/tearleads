@@ -386,6 +386,29 @@ fn pure_cancel_validates_missing_container_and_purge_checkpoint_except_when_reco
         .unwrap(),
         None
     );
+    // 4. Unchanged peer-added folder without a local container row must NOT block cancel.
+    let mut conn4 = setup_adopted_move_with_links(
+        "local-peer-unheld",
+        "doc-peer-unheld",
+        "intent-pu",
+        &["drafts", "peer-unheld"],
+    );
+    let cancelled_pu =
+        pure_cancel_relink_result(&mut conn4, "local-peer-unheld", "doc-peer-unheld").unwrap();
+    assert!(cancelled_pu.changed);
+    assert_eq!(
+        cancelled_pu.linked_container_ids,
+        vec!["drafts".to_owned(), "peer-unheld".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(
+            &mut conn4,
+            LocalIntentLane::DocumentPlacement,
+            "doc-peer-unheld"
+        )
+        .unwrap(),
+        None
+    );
 }
 
 #[test]

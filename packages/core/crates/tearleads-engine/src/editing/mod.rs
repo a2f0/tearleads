@@ -81,7 +81,6 @@ pub use container_mutations::{
 };
 pub use container_primary_doc::set_container_primary_document;
 pub use document_relink::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
-pub use document_relink_intent::FULL_RESCAN_REVALIDATION_PREFIX;
 pub use document_restore::{
     RestoreDocumentInput, RestoreDocumentPayload, RestoreDocumentResult, RestoreDocumentRow,
     RestoreDocumentSource, restore_document_content,

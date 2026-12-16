@@ -465,12 +465,12 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                         .as_deref()
                         .is_some_and(|cid| links.iter().any(|l| l == cid))
                 {
-                    update_document_projection_container(
-                        tx,
-                        &lid,
-                        links.first().map(String::as_str),
-                        now_iso,
-                    )?;
+                    let next_primary = intent
+                        .source_container_id
+                        .as_deref()
+                        .filter(|src| links.iter().any(|l| l == src))
+                        .or_else(|| links.first().map(String::as_str));
+                    update_document_projection_container(tx, &lid, next_primary, now_iso)?;
                 }
                 let _ =
                     recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;

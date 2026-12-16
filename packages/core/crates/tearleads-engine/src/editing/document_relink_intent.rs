@@ -22,8 +22,8 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, DocumentLaneRevalidation, delete_container_sync_watermark,
-    request_document_lane_revalidations,
+    ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
+    delete_container_sync_watermark, request_document_lane_revalidations,
 };
 
 use super::document_relink::RelinkDocumentResult;
@@ -279,10 +279,6 @@ fn invert_placement_intent_links<S: StoragePort + ?Sized>(
     Ok(restored)
 }
 
-/// Revision prefix for durable document-lane revalidations that must scan from
-/// `watermark: null` (even if an older in-flight crawl wrote a newer watermark).
-pub const FULL_RESCAN_REVALIDATION_PREFIX: &str = "parked-move:";
-
 /// Resets document-lane watermarks and requests durable revalidations for
 /// non-optimistic lanes when a refused placement move parks unreconciled.
 pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort + ?Sized>(
@@ -338,13 +334,13 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
 fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
-    restored: &BTreeSet<String>,
+    newly_restored: &BTreeSet<String>,
     expected_org: Option<&str>,
 ) -> Result<(), EditingError> {
     if get_document_purge_checkpoint(tx, server_doc_id)?.is_some() {
         return Err(EditingError::RemotelyPurged(server_doc_id.to_owned()));
     }
-    for cid in restored {
+    for cid in newly_restored {
         let ctr =
             get_container(tx, cid)?.ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
         if let Some(org) = expected_org
@@ -419,7 +415,10 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
                 current_links.iter().cloned().collect(),
             ));
         }
-        if let Err(err) = validate_cancel_restored_state(tx, server_doc_id, &restored, expected_org)
+        let newly_restored: BTreeSet<String> =
+            restored.difference(&current_links).cloned().collect();
+        if let Err(err) =
+            validate_cancel_restored_state(tx, server_doc_id, &newly_restored, expected_org)
         {
             let msg = err.to_string();
             inner_err = Some(err);

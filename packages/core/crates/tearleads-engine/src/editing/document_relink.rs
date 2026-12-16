@@ -318,6 +318,11 @@ fn is_pure_cancel_relink(input: &RelinkDocumentInput<'_>) -> bool {
 /// Applies a durable device-first document relink locally and queues/coalesces
 /// a `document.placement` intent when the document is synced.
 ///
+/// An all-empty input (no `target_container_id`, `source_container_id`,
+/// `add_container_ids`, or `remove_container_ids`, and `replace_linked_containers
+/// == false`) acts as a pure cancel of any pending or parked `document.placement`
+/// intent for the document.
+///
 /// # Errors
 /// Returns [`EditingError`] if the document or containers are missing, purged,
 /// read-only, cross-organization, or if relinking would leave zero containers.

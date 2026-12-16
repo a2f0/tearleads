@@ -4011,7 +4011,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Typed hold on a pending container create\n(`awaiting_parent_listing` with `holdSince`, `slot_taken`, or\n`path_too_deep`), keeping `lastError` strictly for real replay failures."
+          "description": "Typed hold on a pending container create\n(`awaiting_parent_listing` with `holdSince`, `slot_taken`, or\n`path_too_deep`) or `placement_reconciled` on a parked `document.placement`\nintent whose local links already match the verified server head, keeping\n`lastError` strictly for real replay failures."
         },
         {
           "name": "hold_since",
@@ -4021,7 +4021,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Typed hold on a pending container create\n(`awaiting_parent_listing` with `holdSince`, `slot_taken`, or\n`path_too_deep`), keeping `lastError` strictly for real replay failures."
+          "description": "Typed hold on a pending container create\n(`awaiting_parent_listing` with `holdSince`, `slot_taken`, or\n`path_too_deep`) or `placement_reconciled` on a parked `document.placement`\nintent whose local links already match the verified server head, keeping\n`lastError` strictly for real replay failures."
         },
         {
           "name": "failure_code",

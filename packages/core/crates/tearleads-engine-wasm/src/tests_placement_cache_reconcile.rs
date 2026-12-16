@@ -441,6 +441,18 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
 
+        // Simulate a parent listing or placement-skip overwriting F1's revalidation row
+        // right after park; ON CONFLICT must preserve the `parked-move:` full-rescan prefix.
+        request_document_lane_revalidations(
+            &mut HostStoragePort::new(&host),
+            &[DocumentLaneRevalidation {
+                container_id: MOVE_F1.to_owned(),
+                revision: "parent-hydrated:2026-06-01T00:06:01.000Z".to_owned(),
+                requested_at: "2026-06-01T00:06:01.000Z".to_owned(),
+            }],
+        )
+        .unwrap();
+
         // Complete any pre-403 WS discovery query with a newer watermark past MOVE_DOC_ID;
         // the queued post-403 recovery crawl must STILL start from watermark=null.
         let mut cur = if let Some((ws_rid, _, _, _)) = find_http_effect(&ws_res) {

@@ -241,6 +241,7 @@ export async function runEngineRelinkDocument(
   input: DocumentStoreRelinkInput,
 ): Promise<DocumentSummary | null> {
   if (input.stillCurrent && !input.stillCurrent()) return null;
+  if (!input.containerId) return null;
   try {
     const resolvedDocId = input.documentId ?? ctx.getDocumentId();
     const response = await ctx.client.dispatch({
@@ -248,12 +249,8 @@ export async function runEngineRelinkDocument(
       params: {
         ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
         localId: input.localId || ctx.localId,
-        ...(input.containerId
-          ? {
-              replaceLinkedContainers: true,
-              targetContainerId: input.containerId,
-            }
-          : {}),
+        replaceLinkedContainers: true,
+        targetContainerId: input.containerId,
       },
     });
     if (response.kind !== "documentRelinked") return null;
