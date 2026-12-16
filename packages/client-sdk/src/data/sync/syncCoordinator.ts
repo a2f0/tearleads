@@ -30,14 +30,7 @@ export {
   didRegainSyncPrerequisites,
   type SyncRuntimeStatus,
 } from "./syncPrerequisites";
-export type {
-  DomainSyncSnapshot,
-  SyncLaneLastAction,
-  SyncLanePhase,
-  SyncLaneProgress,
-  SyncLaneSnapshot,
-  SyncLaneStatus,
-} from "./syncTelemetry";
+export type { DomainSyncSnapshot } from "./syncTelemetry";
 export type { UploadSyncLane, UploadSyncLaneOptions } from "./uploadLane";
 
 export interface DomainSyncCoordinator {

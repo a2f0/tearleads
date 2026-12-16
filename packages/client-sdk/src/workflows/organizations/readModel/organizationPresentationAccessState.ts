@@ -224,47 +224,6 @@ export async function runOrganizationPresentationRead<T>(
     : null;
 }
 
-function beginOrganizationPresentationAccessReset(
-  execSql: ExecSql,
-  organizationId: string,
-): void {
-  const executor = accessExecutorState(execSql);
-  executor.generationByOrganization.set(
-    organizationId,
-    organizationGeneration(executor, organizationId) + 1,
-  );
-  executor.resetDepthByOrganization.set(
-    organizationId,
-    organizationResetDepth(executor, organizationId) + 1,
-  );
-  for (const scope of executor.scopes.values()) {
-    if (scope.organizationId !== organizationId) continue;
-    // A reset denies presentation locally but is not a server denial: the next
-    // session re-derives server state, and startup sync already re-drives the
-    // lanes, so the lost-access memory must not survive into it.
-    scope.readModel.denied = true;
-    scope.readModel.deniedByServer = false;
-    scope.usage.denied = true;
-    scope.usage.deniedByServer = false;
-  }
-}
-
-function finishOrganizationPresentationAccessReset(
-  execSql: ExecSql,
-  organizationId: string,
-): void {
-  const executor = accessExecutorState(execSql);
-  const nextDepth = Math.max(
-    0,
-    organizationResetDepth(executor, organizationId) - 1,
-  );
-  if (nextDepth === 0) {
-    executor.resetDepthByOrganization.delete(organizationId);
-  } else {
-    executor.resetDepthByOrganization.set(organizationId, nextDepth);
-  }
-}
-
 export async function runOrganizationPresentationMutation<T>(
   execSql: ExecSql,
   operation: () => Promise<T>,
@@ -287,18 +246,5 @@ export async function runOrganizationPresentationMutation<T>(
     if (executor.mutationQueue === queuedCurrent) {
       executor.mutationQueue = undefined;
     }
-  }
-}
-
-export async function runOrganizationPresentationReset<T>(
-  execSql: ExecSql,
-  organizationId: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  beginOrganizationPresentationAccessReset(execSql, organizationId);
-  try {
-    return await runOrganizationPresentationMutation(execSql, operation);
-  } finally {
-    finishOrganizationPresentationAccessReset(execSql, organizationId);
   }
 }

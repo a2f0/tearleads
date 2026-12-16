@@ -138,26 +138,6 @@ export function canonicalExecSqlOfScope(scope: object): ExecSql | undefined {
   return canonicalExecSqlByScope.get(scope);
 }
 
-/**
- * Run `callback` once the SQLite scope's enclosing transaction commits (or
- * immediately when `tx` runs outside an open transaction). Rolled-back
- * transactions and savepoints discard their registered callbacks. Callbacks
- * must be synchronous and non-throwing.
- */
-export function afterClientSQLiteScopeCommit(
-  tx: object,
-  callback: (canonicalExecSql: ExecSql) => void,
-): void {
-  const canonical = canonicalExecSqlByScope.get(tx);
-  if (!canonical) return;
-  const stack = commitCallbacksByCanonicalExecSql.get(canonical);
-  if (stack && stack.length > 0) {
-    stack[stack.length - 1]?.push(() => callback(canonical));
-    return;
-  }
-  callback(canonical);
-}
-
 function toSqlRowValue(value: unknown): SqlRowValue {
   if (value === null || value === undefined) {
     return null;

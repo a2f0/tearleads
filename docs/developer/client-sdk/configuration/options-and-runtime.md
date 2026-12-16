@@ -56,19 +56,17 @@ Two per-row recovery actions pair with that view.
 state (for documents, the durable re-key budget; the recorded terminal failure
 clears only alongside queued work — a failure-only revalidation row survives as
 the priming ticket and clears on the next clean pass) before the caller re-arms
-the sync lanes and, for documents, requests a priming pass.
-[`discardRegisteredDocumentLocalState(domainScope, localId,
-documentId)`](../../../../packages/client-sdk/src/stores/documents/registry.ts)
-is the
-give-up path for a remote-backed document whose queue can never converge: one
-transaction converts the local record to the freshly-discovered-share shell
-(queued updates, staged uploads, durable history, kind projections, and the
-failure row dropped; identity, title, placement, and links kept) and the store
-re-pulls the server copy. Local-only, unlinked, and move-pending documents are
-refused.
-[`requestContainerContentsDocumentPriming(domainScope)`](../../../../packages/client-sdk/src/stores/container-contents/documentWork/documentPrimingRegistry.ts)
-re-arms the
-structural pass's document-priming scan for callers outside a registered store.
+the sync lanes and, for documents, requests a priming pass. Discarding local
+edits on a remote-backed document
+([`engineDocumentStoreOps.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts),
+[`documents.rs`](../../../../packages/core/crates/tearleads-client/src/repos/documents.rs))
+is the give-up path when a queue can never converge: one transaction converts
+the local record to the freshly-discovered-share shell (queued updates, staged
+uploads, durable history, kind projections, and the failure row dropped;
+identity, title, placement, and links kept) and the store re-pulls the server
+copy. Local-only, unlinked, and move-pending documents are refused. Priming
+and container sync re-arming run through the engine sync coordinator
+([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)).
 
 Document diagnostics keep the default read bounded: `loadDocumentInfo(...)`
 uses at most 2,000 compact effective attribution intervals for contributor and
@@ -97,7 +95,7 @@ purge requires one link and verifies its
 [signed proof](../../../sync/document-purge-verification.md). A container store's
 `purgeContainer` and `emptyTrash` first wait for moves queued inside their
 scope, reporting the wait through `PurgeOptions.onMoveSettlement`
-([`PurgeMoveSettlement`](../../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeProgress.ts)).
+([`PurgeMoveSettlement`](../../../../packages/client-sdk/src/stores/container-contents/types.ts)).
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

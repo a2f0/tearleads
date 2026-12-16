@@ -386,7 +386,7 @@ export function isVerifiedSessionRootContainer(
  * `expectedSlot`, lacks any cached/durable role yet (`"uncached"`), or has a
  * cached/durable role that fails verification (`"rejected"`).
  */
-export function checkSessionSystemContainerVerification(
+function checkSessionSystemContainerVerification(
   execSql: ExecSql,
   container: DestinationIdentity,
   input: {

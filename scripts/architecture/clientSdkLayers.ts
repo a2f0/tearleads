@@ -26,12 +26,7 @@ export const clientSdkLayers: SubsystemLayers = [
     "Document Store & Sync",
     "Container Contents",
   ],
-  [
-    "Local Backup",
-    "Organization Read Models",
-    "Client Registration",
-    "Sync Engine",
-  ],
+  ["Local Backup", "Organization Read Models", "Client Registration"],
   [
     "Identity & Session Client",
     "Security Incident Client",

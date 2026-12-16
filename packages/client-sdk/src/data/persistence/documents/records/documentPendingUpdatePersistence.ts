@@ -151,7 +151,7 @@ export async function documentWriteFenceMatchesInTransaction(
 }
 
 /** One log row for a queued update; `origin` decides its tail role. */
-export function queuedUpdateRow(input: {
+function queuedUpdateRow(input: {
   createdAt: string;
   origin: PendingUpdateOrigin;
   pendingUpdate: PendingUpdateFields;

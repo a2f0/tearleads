@@ -18,9 +18,6 @@ projections.
   diagnostic; the rest of [`../pendingWrites/`](../pendingWrites/) owns its
   source queries, Loro
   coverage check, and grouping.
-- [`documentSubtreeQueries.ts`](documentSubtreeQueries.ts) owns the
-  container-subtree traversal and the
-  batched summary/runtime-target queries built on it.
 - [`documentStructure.ts`](documentStructure.ts), with its types in
   [`documentStructureTypes.ts`](documentStructureTypes.ts), holds
   the document-link mutations (add, remove, move, activate) that the

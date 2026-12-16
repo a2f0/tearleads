@@ -94,7 +94,6 @@ unreadable work.
 | `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
 | `registration` | Platform runtime | Atomic bootstrap. A provisioned container’s `slotNamespace` and organization ID determine its system slot. `RegistrationApi.registerUser` requires the organization metadata container at argument 13; omitted roster arguments 11–12 and arguments 14–15 are `undefined`; argument 16 is the agreed `acceptedLegalTermsVersion`, and a refused revision throws `LegalTermsOutdatedError` when the optional `getRequestFailure` reports it. |
 | `root` | Platform operator administration | Root-only identity lookups for internal staff: identities by fingerprint prefix, user ID, or root flag, identity detail with live sessions and device chain size, each identity's organizations, organizations by exact ID, organization detail with persisted billing/provider state and the latest 50 billing events, paged organization rosters linking back to identities, synced data usage and organization usage reports, [pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots), a cross-organization ops-health report of seat-sync, trial-expiry and purge trouble, scheduled jobs with their schedules, run history, and each run's steps and captured output (`listRootJobs`, `listRootJobRuns`, `loadRootJobRun`), each organization's stored RevenueCat webhook deliveries and a report of unmatched or ignored ones, the paged root audit trail, optionally narrowed to one identity or organization, and suspending or lifting a non-root identity (`suspendRootIdentity`, `liftRootIdentitySuspension`). Locally gated on the session's server-reported root flag; the API enforces access. Root console screens belong in [`packages/app`](../../../app/). |
-| `sync` | Platform runtime | Shared sync coordinator helpers and organization-scoped remote-state reset/recovery inputs. `SyncLaneConfig.priority()` ranks eligible work within a phase: lower finite values first, default zero, with fair rotation among ties. A throw or nonfinite result uses zero. |
 
 Name SDK facades after platform state; keep product names in the app. For
 example, the SDK exports [`workflows/organizations`](organizations/), while the
@@ -349,16 +348,10 @@ and [`rotateRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) rotates it whenever
 a scope's local database is wiped so a recreated database never reuses an old
 CRDT peer ID from counter 0.
 
-[`clearRemoteSyncState(execSql, { organizationId })`](sync/remoteReset.ts)
-clears remote-derived rows, child/document cursors, and the global root-list
-cursor while retaining local Loro history, principal-policy checkpoints, and
-access-manifest checkpoints. A post-purge reset takes replacement org/root ids
-and `idDerivationSecret` via `replacement` to derive fresh container/document
-ids across owner devices. `session.recoverPurgedOrganization` verifies signed
-replacement intent, surfaces
+Remote sync-state reset and post-purge organization recovery run in the Rust
+client engine; `session.recoverPurgedOrganization` surfaces
 [`PurgedOrganizationRecoveryBillingRequiredError`](../client/session/sessionRecoveryErrors.ts)
-until billing is sync-eligible, rebinds retained data, and finalizes the
-default org pointer.
+until billing is sync-eligible.
 
 Workflow code consumes the resolved `runtime.state.online` value. Host-level
 network detection and any manual online/offline override belong to the SDK

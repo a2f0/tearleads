@@ -339,6 +339,25 @@ export {
   writeStoredDocumentFields,
 } from "./data/documents";
 export {
+  getRuntimePeerSeed,
+  rotateRuntimePeerSeed,
+} from "./data/sync/crdtPeerSeed";
+export type {
+  CompletedDownloadItem,
+  DomainDownloadHistorySnapshot,
+} from "./data/sync/downloadHistory";
+export type {
+  LocalSyncNotice,
+  SyncRefusalCode,
+} from "./data/sync/syncAttention";
+export type {
+  DomainSyncSnapshot,
+  SyncLaneLastAction,
+  SyncLanePhase,
+  SyncLaneSnapshot,
+  SyncLaneStatus,
+} from "./data/sync/syncTelemetry";
+export {
   type CreateDirectEngineTransportOptions,
   type CreateRemoteEngineTransportOptions,
   type CreateWorkerEngineTransportOptions,
@@ -365,25 +384,10 @@ export {
 } from "./engine";
 export type {
   ContainerContentsSnapshot,
-  ContainerContentsStoreState,
-  ContainerContentsStoreSyncAgent,
-  ContainerContentsStoreSyncState,
-  ContainerState,
   PurgeMoveSettlement,
   PurgeOptions,
   PurgeProgress,
-} from "./stores/container-contents";
-export {
-  createContainerContentsStore,
-  createContainerContentsStoreState,
-  createContainerContentsStoreSyncAgent,
-  getOrCreateContainerContentsStore,
-  isSystemContainerNode,
-  requestContainerContentsDocumentPriming,
-  subscribeToContainerContentsStore,
-  updateContainerContentsSnapshot,
-  updateContainerContentsStoreRuntime,
-} from "./stores/container-contents";
+} from "./stores/container-contents/types";
 export type {
   DocumentAttachmentRestoreResult,
   DocumentMutationGuard,
@@ -760,44 +764,3 @@ export {
   type RootSuspensionApi,
   suspendRootIdentity,
 } from "./workflows/root";
-export type {
-  ClearRemoteSyncStateResult,
-  CompletedDownloadItem,
-  DomainDownloadHistory,
-  DomainDownloadHistorySnapshot,
-  DomainSyncCoordinator,
-  DomainSyncSnapshot,
-  LocalSyncNotice,
-  LocalSyncNoticeKind,
-  RemoteResetInput,
-  RemoteResetReplacement,
-  SyncAttentionCategory,
-  SyncIdleOptions,
-  SyncLane,
-  SyncLaneConfig,
-  SyncLaneLastAction,
-  SyncLanePhase,
-  SyncLaneSnapshot,
-  SyncLaneStatus,
-  SyncRefusalCode,
-} from "./workflows/sync";
-export {
-  classifySyncRefusalCode,
-  clearDomainDownloadHistory,
-  clearRemoteSyncState,
-  getDomainDownloadHistorySnapshot,
-  getDomainSyncCoordinatorSnapshot,
-  getOrCreateDomainDownloadHistory,
-  getOrCreateDomainSyncCoordinator,
-  getRuntimePeerSeed,
-  hasDomainSyncCoordinatorPendingWork,
-  isSyncRefusalCode,
-  parseSyncRefusalCode,
-  requestAllDomainSyncLanes,
-  rotateRuntimePeerSeed,
-  SYNC_ATTENTION_CATEGORIES,
-  SYNC_REFUSAL_CODES,
-  subscribeToDomainDownloadHistory,
-  subscribeToDomainSyncCoordinator,
-  waitForDomainSyncCoordinatorToSettle,
-} from "./workflows/sync";

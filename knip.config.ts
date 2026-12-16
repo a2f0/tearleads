@@ -155,7 +155,6 @@ const baseConfig = {
         // Bundled into dist/sqlite/engine-worker.js by scripts/buildSqliteWorker.ts.
         "src/sqlite/engine-worker/engineWorkerEntrypoint.ts",
         "src/data/trustedUserIdentity/testFixtures.ts",
-        "src/stores/container-contents/index.ts",
         "src/stores/documents/index.ts",
         "src/workflows/blobs/index.ts",
         "src/workflows/containers/index.ts",
@@ -164,7 +163,6 @@ const baseConfig = {
         "src/workflows/organizations/index.ts",
         "src/workflows/principals/index.ts",
         "src/workflows/registration/index.ts",
-        "src/workflows/sync/index.ts",
       ],
       project: ["src/**/*.ts", "test/**/*.ts"],
     },
