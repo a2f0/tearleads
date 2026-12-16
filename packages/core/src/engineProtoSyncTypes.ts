@@ -1,3 +1,4 @@
+import { isRecord } from "./engineWasmCodec";
 import type {
   EngineWasmContainerProjectionItem,
   EngineWasmDocumentPullResponse,
@@ -24,14 +25,10 @@ import {
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Invalid engine ${label}: expected object`);
   }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    out[k] = v;
-  }
-  return out;
+  return value;
 }
 
 export function mapSyncLifecycle(

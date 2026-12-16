@@ -189,6 +189,8 @@ mod tests_proto_queries;
 #[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]
+mod tests_proto_slices;
+#[cfg(test)]
 mod tests_proto_sync_remote;
 #[cfg(test)]
 mod tests_proto_sync_unwrap;

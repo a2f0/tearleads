@@ -12,6 +12,24 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.Base64
 
+private fun decodeProtoRpcMethod(requestBytes: ByteArray): String? {
+    val cursor = ProtoCursor(requestBytes)
+    return try {
+        while (cursor.hasMore()) {
+            val tag = cursor.readVarint()
+            val fieldNumber = (tag ushr 3).toInt()
+            val wireType = (tag and 0x07).toInt()
+            if (fieldNumber == 1 && wireType == 2) {
+                return String(cursor.readLengthDelimited(), Charsets.UTF_8)
+            }
+            cursor.skipField(wireType)
+        }
+        null
+    } catch (_: TearleadsEngineStorageException) {
+        null
+    }
+}
+
 private class StubEngineBackend : TearleadsEngineBackend {
     var nextHandle = 1L
     val openedMemoryHandles = mutableListOf<Long>()
@@ -266,6 +284,17 @@ class TearleadsNativeEngineManagerTest {
         val payloadLenOffset = 2 + methodBytes.size + 1
         assertEquals(0xC5.toByte(), longEncoded[payloadLenOffset])
         assertEquals(0x01.toByte(), longEncoded[payloadLenOffset + 1])
+
+        // Multi-byte UTF-8 namespace (240 UTF-8 bytes from 60 4-byte emoji code points)
+        // must encode cleanly without buffer reallocation leaving raw key bytes behind.
+        val unicodeNs = "\uD83D\uDD12".repeat(60)
+        val unicodeEncoded = encodeInstallBlobKeyRpcRequest(key, unicodeNs)
+        assertEquals(INSTALL_BLOB_KEY_PROTO_METHOD, decodeProtoRpcMethod(unicodeEncoded))
+        val unicodeNsBytes = unicodeNs.toByteArray(Charsets.UTF_8)
+        assertEquals(240, unicodeNsBytes.size)
+        // Payload length = (1+1+32) + (1+2+240) = 277 -> varint [0x95, 0x02].
+        assertEquals(0x95.toByte(), unicodeEncoded[payloadLenOffset])
+        assertEquals(0x02.toByte(), unicodeEncoded[payloadLenOffset + 1])
 
         // Valid installed=true passes; empty, installed=false, error, truncated, and bad wire type throw.
         assertInstallBlobKeyRpcResponse(byteArrayOf(0x0A, 0x02, 0x08, 0x01))

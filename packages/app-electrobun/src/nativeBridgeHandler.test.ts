@@ -165,7 +165,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
       {
         body: "{}",
         headers: {
-          "content-length": String(400 * 1024 * 1024),
+          "content-length": String(100 * 1024),
           "content-type": "application/json",
           host: "127.0.0.1:3002",
           origin: "http://127.0.0.1:3002",
