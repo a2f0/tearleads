@@ -17,9 +17,7 @@ import {
   rethrowClientSQLiteCommitGuardFailure,
 } from "./sqliteCommitGuards";
 import {
-  createExecSql,
   type ExecSql,
-  type ExecSqlClientLike,
   resolveCanonicalExecSql,
   runSerializedSqlMutation,
   type SqlArrayRow,
@@ -108,7 +106,6 @@ const commitCallbacksByCanonicalExecSql = new WeakMap<
   ExecSql,
   Array<Array<() => void>>
 >();
-const execSqlByClient = new WeakMap<ExecSqlClientLike, ExecSql>();
 
 function openCommitCallbackScope(canonical: ExecSql): void {
   const stack = commitCallbacksByCanonicalExecSql.get(canonical) ?? [];
@@ -399,16 +396,4 @@ export function getClientSQLitePersistenceRuntime(
   execSql: ExecSql,
 ): ClientSQLitePersistenceRuntime {
   return runtimeByExecSql.get(execSql) ?? createRuntimeForExecSql(execSql);
-}
-
-export function createClientSQLitePersistenceRuntime(
-  client: ExecSqlClientLike,
-): ClientSQLitePersistenceRuntime {
-  let execSql = execSqlByClient.get(client);
-  if (!execSql) {
-    execSql = createExecSql(client);
-    execSqlByClient.set(client, execSql);
-  }
-
-  return getClientSQLitePersistenceRuntime(execSql);
 }
