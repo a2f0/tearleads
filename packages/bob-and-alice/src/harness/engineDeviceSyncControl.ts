@@ -225,6 +225,7 @@ export function syncLiveEngineCredentials(
 function isSyncStatusQuiet(status: EngineWasmSyncStatus): boolean {
   return (
     status.pendingHttpRequestId === null &&
+    status.sessionStanding !== "renewing" &&
     status.pendingDocumentSyncs.length === 0 &&
     status.pendingAttachmentSyncs.length === 0 &&
     status.rootRefreshInProgress !== true

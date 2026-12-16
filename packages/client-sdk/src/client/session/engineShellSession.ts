@@ -277,15 +277,7 @@ export class EngineShellSession implements Session {
       this.clearRenewalRefused();
       return false;
     }
-    let outcome: EngineShellSessionRenewalResult | null;
-    try {
-      outcome = await renewer();
-    } catch {
-      if (isCurrent()) {
-        this.clearRenewalRefused();
-      }
-      return false;
-    }
+    const outcome = await renewer().catch(() => null);
     if (!isCurrent()) {
       return false;
     }
@@ -293,6 +285,10 @@ export class EngineShellSession implements Session {
       return false;
     }
     if (outcome?.status !== "renewed") {
+      if (this.authToken !== snapshotAtStart.authToken) {
+        // This refusal is about a session that was replaced meanwhile.
+        return this.isAuthenticated;
+      }
       this.clearRenewalRefused(outcome?.signInRefusal ?? null);
       return false;
     }

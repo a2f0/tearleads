@@ -135,6 +135,8 @@ impl AuthRuntimeScratch {
                         reason: "sync_engine_not_active",
                     };
                 }
+                rt.session_renewal
+                    .trust_device(&session.user_id, two_factor_device_token);
                 if rt.engine.config().user_id != session.user_id {
                     if let Some(ticket) = session.login_ws_ticket {
                         rt.pending_login_ws_ticket = Some((session.user_id, session.token, ticket));
@@ -144,8 +146,6 @@ impl AuthRuntimeScratch {
                     };
                 }
                 let _ = rt.set_session(*session);
-                rt.session_renewal
-                    .set_two_factor_device_token(two_factor_device_token);
                 SessionInstallOutcome::Installed
             }
             AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {

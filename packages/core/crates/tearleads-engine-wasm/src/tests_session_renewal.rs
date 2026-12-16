@@ -2,13 +2,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::subsystems::containers::TreeCatchUpStatus;
-use tearleads_engine::sync::auth::AuthenticatedSession;
-use tearleads_engine::sync::http::SessionContext;
 
-use crate::commands_remote_auth_scratch::AuthSessionTransition;
-use crate::session_renewal::{
-    CompletedRenewal, RenewalFailure, SessionEvent, SessionStanding, transition_session_standing,
-};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{
@@ -401,83 +395,39 @@ fn server_closes_reconnect_instead_of_waiting_for_a_new_session() {
 }
 
 #[test]
-fn repeated_refusals_back_off_and_unclear_failures_are_bounded() {
-    let refused = |now_ms| SessionEvent::Refused { now_ms };
-    let fresh = SessionStanding::Usable { last_renewal: None };
-    let first = transition_session_standing(fresh, refused(100));
-    assert_eq!(
-        first,
-        SessionStanding::Due {
-            attempt: 0,
-            at_ms: 100
-        }
-    );
-
-    let renewed = SessionStanding::Usable {
-        last_renewal: Some(CompletedRenewal::new(1_000, 2, 7)),
-    };
-    assert_eq!(
-        transition_session_standing(renewed, refused(2_000)),
-        SessionStanding::Due {
-            attempt: 3,
-            at_ms: 10_000
-        }
-    );
-    assert_eq!(
-        transition_session_standing(renewed, refused(61_000)),
-        SessionStanding::Due {
-            attempt: 0,
-            at_ms: 61_000
-        }
-    );
-
-    let mut state = first;
-    let mut attempts = 0;
-    while state != SessionStanding::HostSignInRequired {
-        state = transition_session_standing(state, SessionEvent::Started { workflow_id: 1 });
-        state = transition_session_standing(
-            state,
-            SessionEvent::Failed {
-                failure: RenewalFailure::Unclear,
-                now_ms: 0,
-            },
+fn first_sign_in_keeps_the_trusted_device_for_the_engine_that_follows() {
+    let mut sync = Sync::open(true, &json!({}));
+    let init = |sync: &mut Sync, user_id: &str| {
+        sync.call(
+            "syncInit",
+            &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": "dev-1" }),
         );
-        attempts += 1;
-        assert!(attempts <= 3);
-    }
-    assert_eq!(attempts, 3);
-    assert_eq!(transition_session_standing(state, refused(5)), state);
-}
-
-#[test]
-fn every_installed_sign_in_keeps_its_trusted_device_token() {
-    let kept = |issued: Option<&str>, presented: Option<&str>| {
-        let authed = AuthenticatedSession {
-            session: SessionContext {
-                user_id: "u-1".to_owned(),
-                token: NEW_TOKEN.to_owned(),
-                issued_at_ms: 1,
-                login_ws_ticket: None,
-            },
-            organization_id: None,
-            root_container_id: None,
-            is_root: false,
-            two_factor_device_token: issued.map(str::to_owned),
-            user_device_head_version: None,
-            user_device_head_state_hash: None,
-        };
-        match AuthSessionTransition::install(&authed, presented) {
-            AuthSessionTransition::Install {
-                two_factor_device_token,
-                ..
-            } => two_factor_device_token.map(|token| token.to_string()),
-            _ => unreachable!("install always installs"),
-        }
     };
-    assert_eq!(
-        kept(Some("issued"), Some("presented")).as_deref(),
-        Some("issued")
+    init(&mut sync, "pre-auth-user");
+    let login = sync.call(
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "login",
+            "claimToken": "claim-nonce-0123456789",
+            "userId": "u-1",
+            "useEnrolledDeviceKey": true,
+            "twoFactorDeviceToken": "trusted-device-1",
+        }),
     );
-    assert_eq!(kept(None, Some("presented")).as_deref(), Some("presented"));
-    assert_eq!(kept(None, None), None);
+    let (verify_id, _) = sync.answer_challenge(&login);
+    sync.deliver(
+        verify_id,
+        200,
+        &json!({ "authenticated": true, "userId": "u-1", "token": OLD_TOKEN }),
+    );
+
+    init(&mut sync, "u-1");
+    sync.set_session(OLD_TOKEN, &json!({}));
+    let challenge = sync.refuse_first_request();
+    let (_, verify) = sync.answer_challenge(&challenge);
+    assert_eq!(verify["twoFactorDeviceToken"], "trusted-device-1");
+
+    init(&mut sync, "u-2");
+    let renewal = &sync.state.sync.as_ref().unwrap().session_renewal;
+    assert!(renewal.trusted_device_for("u-1").is_none());
 }

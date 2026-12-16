@@ -249,6 +249,8 @@ mod tests_seed_contacts_slot;
 #[cfg(test)]
 mod tests_session_renewal;
 #[cfg(test)]
+mod tests_session_renewal_machine;
+#[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]
 mod tests_sessions_guards;

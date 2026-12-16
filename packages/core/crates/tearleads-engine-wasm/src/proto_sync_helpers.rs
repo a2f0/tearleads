@@ -52,10 +52,17 @@ pub(crate) fn init_sync_runtime_core(
         .as_ref()
         .and_then(|prev| prev.primed_bootstrap.clone())
         .filter(|(uid, _)| uid == &user_id);
+    let trusted_device = state
+        .sync
+        .as_ref()
+        .and_then(|prev| prev.session_renewal.trusted_device_for(&user_id));
     let mut runtime = WasmSyncRuntime::new(cfg);
     runtime.session_root_binding = carried_root_binding;
     runtime.pending_login_ws_ticket = carried_ws_ticket;
     runtime.primed_bootstrap = carried_primed;
+    runtime
+        .session_renewal
+        .trust_device(&user_id, trusted_device);
     state.sync.insert(runtime)
 }
 

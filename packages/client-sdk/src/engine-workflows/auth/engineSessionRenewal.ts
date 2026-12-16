@@ -52,22 +52,26 @@ export function buildRenewedSessionContext(
 const ENGINE_RENEWAL_WAIT_MS = 30_000;
 
 /**
- * Collects the session the engine renewed on its own, if `previous` holds the
- * token it replaced. That token is the proof the engine asks for.
+ * Collects the session the engine renewed on its own in place of
+ * `replacedToken`. Holding that token is the proof the engine asks for.
  */
 async function claimRenewedSession(
   client: EngineClient,
-  previous: SessionSnapshot,
+  tearleads: Tearleads,
+  replacedToken: string,
   workflowId: number,
 ): Promise<SessionContext | null> {
-  if (!previous.authToken) return null;
   const claimed = await client.dispatch({
-    claimToken: previous.authToken,
+    claimToken: replacedToken,
     method: "takeRemoteWorkflowResult",
     workflowId,
   });
+  // Read the session only now, so a choice made meanwhile is kept.
   return claimed.kind === "remoteWorkflowResult" && claimed.result.found
-    ? buildRenewedSessionContext(previous, claimed.result.data)
+    ? buildRenewedSessionContext(
+        tearleads.session.snapshot,
+        claimed.result.data,
+      )
     : null;
 }
 
@@ -78,13 +82,13 @@ async function readEngineSyncStatus(
   return result.kind === "syncStatus" ? result.status : null;
 }
 
-/** Watches for a status in which no renewal is under way; null on timeout. */
-function watchSettledStatus(client: EngineClient, waitMs: number) {
-  const settled = Promise.withResolvers<EngineWasmSyncStatus | null>();
+/** Watches for any status in which no renewal is under way. */
+function watchForSettledRenewal(client: EngineClient, waitMs: number) {
+  const settled = Promise.withResolvers<"settled" | "timed-out">();
   const unsubscribe = client.onSyncStatus((status) => {
-    if (status.sessionStanding !== "renewing") settled.resolve(status);
+    if (status.sessionStanding !== "renewing") settled.resolve("settled");
   });
-  const timer = setTimeout(() => settled.resolve(null), waitMs);
+  const timer = setTimeout(() => settled.resolve("timed-out"), waitMs);
   return {
     promise: settled.promise,
     stop: () => {
@@ -95,35 +99,58 @@ function watchSettledStatus(client: EngineClient, waitMs: number) {
 }
 
 /**
+ * The engine's status once no renewal is under way, or "renewing" if that takes
+ * longer than `waitMs`.
+ */
+async function readSettledStatus(
+  client: EngineClient,
+  waitMs: number,
+): Promise<EngineWasmSyncStatus | "renewing" | null> {
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    // Watch first, so a renewal that settles during the read is not missed. The
+    // status seen may be older than the read, so only a new read is trusted.
+    const watch = watchForSettledRenewal(client, deadline - Date.now());
+    try {
+      const status = await readEngineSyncStatus(client);
+      if (status?.sessionStanding !== "renewing") return status;
+      if ((await watch.promise) === "timed-out") return "renewing";
+    } finally {
+      watch.stop();
+    }
+  }
+}
+
+/**
  * Lets the engine finish a renewal of its own before the host signs in, since a
  * second sign-in would revoke the engine's new token. Null when the engine has
  * no session for this host, so the host has to sign in.
  */
 export async function settleEngineRenewal(
   client: EngineClient,
-  previous: SessionSnapshot,
+  tearleads: Tearleads,
   waitMs = ENGINE_RENEWAL_WAIT_MS,
 ): Promise<Exclude<
   EngineShellSessionRenewalResult,
   { readonly status: "refused" }
 > | null> {
-  // Subscribe first, so a renewal that settles during the read is seen.
-  const settled = watchSettledStatus(client, waitMs);
+  const replacedToken = tearleads.session.authToken;
+  if (!replacedToken) return null;
   try {
-    let status = await readEngineSyncStatus(client);
-    if (status?.sessionStanding === "renewing") {
-      status = await settled.promise;
-      if (!status) return { status: "pending" };
-    }
+    const status = await readSettledStatus(client, waitMs);
+    if (status === "renewing") return { status: "pending" };
     const workflowId = status?.renewedSessionWorkflowId ?? null;
     if (workflowId === null) return null;
-    const context = await claimRenewedSession(client, previous, workflowId);
+    const context = await claimRenewedSession(
+      client,
+      tearleads,
+      replacedToken,
+      workflowId,
+    );
     return context ? { context, status: "renewed" } : null;
   } catch {
     // Nothing to collect from an engine that is closed or not syncing.
     return null;
-  } finally {
-    settled.stop();
   }
 }
 
@@ -139,8 +166,7 @@ export function bindEngineSessionRenewal(
   let active = true;
   let handled: string | null = null;
   const follow = (status: EngineWasmSyncStatus) => {
-    const { snapshot } = tearleads.session;
-    const token = snapshot.authToken;
+    const token = tearleads.session.authToken;
     const signInRequired = status.sessionStanding === "sign_in_required";
     const workflowId = status.renewedSessionWorkflowId ?? null;
     if (!active || !token || (workflowId === null && !signInRequired)) return;
@@ -152,7 +178,7 @@ export function bindEngineSessionRenewal(
       void tearleads.session.renewExpired();
       return;
     }
-    void claimRenewedSession(client, snapshot, workflowId).then(
+    void claimRenewedSession(client, tearleads, token, workflowId).then(
       (renewed) => {
         // The host may have stopped following this engine meanwhile.
         if (active && renewed) tearleads.session.adoptRenewal(token, renewed);

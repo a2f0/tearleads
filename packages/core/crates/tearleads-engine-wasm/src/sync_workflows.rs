@@ -41,12 +41,13 @@ impl WasmSyncRuntime {
                 "sync session is required before starting HTTP workflows".to_owned(),
             ));
         }
-        if self.driver.is_http_in_flight() || self.session_renewal.is_pending() {
+        if self.driver.is_http_in_flight() {
             return Err((
                 "sync_http_busy",
                 "another sync HTTP operation is already in flight".to_owned(),
             ));
         }
+        self.ensure_no_pending_renewal()?;
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread

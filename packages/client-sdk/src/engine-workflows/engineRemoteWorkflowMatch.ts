@@ -3,6 +3,8 @@ import { errorMessage as unknownErrorMessage } from "../data/shared/errorMessage
 import type { EngineClient, EngineWasmSyncStatus } from "../engine";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
+/** A renewal can back off for a minute, and a status announces its end. */
+const RENEWAL_RETRY_FALLBACK_MS = 1_000;
 const ABANDONED_SECRET_CLEANUP_TTL_MS = 60_000;
 const MAX_TRACKED_CONSUMED_IDS = 128;
 
@@ -70,10 +72,17 @@ export function generateEngineClaimToken(): string {
   return token;
 }
 
+/** Waits until the workflow that `busyError` refused is worth another try. */
 export function waitForHttpSlotFree(
   client: EngineClient,
   signal: AbortSignal | undefined,
+  busyError?: unknown,
 ): Promise<void> {
+  const fallbackMs = unknownErrorMessage(busyError).includes(
+    "the session is being renewed",
+  )
+    ? RENEWAL_RETRY_FALLBACK_MS
+    : BUSY_RETRY_FALLBACK_MS;
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("Remote engine workflow aborted."));
@@ -94,11 +103,14 @@ export function waitForHttpSlotFree(
     const onAbort = () => finish(new Error("Remote engine workflow aborted."));
     signal?.addEventListener("abort", onAbort, { once: true });
     unsubscribe = client.onSyncStatus((status) => {
-      if (status.pendingHttpRequestId === null) {
+      if (
+        status.pendingHttpRequestId === null &&
+        status.sessionStanding !== "renewing"
+      ) {
         finish();
       }
     });
-    timer = setTimeout(() => finish(), BUSY_RETRY_FALLBACK_MS);
+    timer = setTimeout(() => finish(), fallbackMs);
   });
 }
 

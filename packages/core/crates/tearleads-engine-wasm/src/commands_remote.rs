@@ -209,13 +209,14 @@ impl WasmSyncRuntime {
                 "sync session required for authenticated remote workflows".to_owned(),
             ));
         }
-        if self.driver.is_http_in_flight()
-            || (requires_session && self.session_renewal.is_pending())
-        {
+        if self.driver.is_http_in_flight() {
             return Err((
                 "sync_http_busy",
                 "another sync HTTP operation is already in flight".to_owned(),
             ));
+        }
+        if requires_session {
+            self.ensure_no_pending_renewal()?;
         }
         Ok(())
     }

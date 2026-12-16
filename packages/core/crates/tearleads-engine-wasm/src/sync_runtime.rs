@@ -143,7 +143,6 @@ impl WasmSyncRuntime {
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
-            self.session_renewal.set_two_factor_device_token(None);
             self.engine
                 .realtime_mut()
                 .set_applied_memberships_revision(None);

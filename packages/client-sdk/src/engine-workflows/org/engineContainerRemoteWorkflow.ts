@@ -311,7 +311,7 @@ export function runEngineContainerDeletePurge(
           });
         } catch (error: unknown) {
           if (isEngineSyncHttpBusyError(error) && Date.now() < deadline) {
-            await waitForHttpSlotFree(client, options?.signal);
+            await waitForHttpSlotFree(client, options?.signal, error);
             continue;
           }
           throw error;

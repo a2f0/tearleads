@@ -178,9 +178,10 @@ pub(crate) struct SessionRenewal {
     standing: SessionStanding,
     /// Requests below this ID were sent under an earlier session.
     first_request_id: u64,
-    /// Trusted-device token from the last sign-in this engine ran. Without one,
-    /// a two-factor account falls back to [`SessionStanding::HostSignInRequired`].
-    two_factor_device_token: Option<Zeroizing<String>>,
+    /// User and trusted-device token of the last sign-in this engine ran. Without
+    /// one, a two-factor account falls back to
+    /// [`SessionStanding::HostSignInRequired`].
+    trusted_device: Option<(String, Zeroizing<String>)>,
 }
 
 impl fmt::Debug for SessionRenewal {
@@ -197,7 +198,7 @@ impl Default for SessionRenewal {
         Self {
             standing: SessionStanding::Usable { last_renewal: None },
             first_request_id: 0,
-            two_factor_device_token: None,
+            trusted_device: None,
         }
     }
 }
@@ -246,8 +247,13 @@ impl SessionRenewal {
         }
     }
 
-    pub(crate) fn set_two_factor_device_token(&mut self, token: Option<Zeroizing<String>>) {
-        self.two_factor_device_token = token;
+    pub(crate) fn trust_device(&mut self, user_id: &str, token: Option<Zeroizing<String>>) {
+        self.trusted_device = token.map(|token| (user_id.to_owned(), token));
+    }
+
+    pub(crate) fn trusted_device_for(&self, user_id: &str) -> Option<Zeroizing<String>> {
+        let (trusted_user, token) = self.trusted_device.as_ref()?;
+        (trusted_user == user_id).then(|| token.clone())
     }
 
     pub(crate) fn on_session_replaced(&mut self, first_request_id: u64) {
@@ -287,6 +293,14 @@ impl WasmSyncRuntime {
         refused
     }
 
+    /// Makes a workflow wait for a pending renewal as it would for a busy slot.
+    pub(crate) fn ensure_no_pending_renewal(&self) -> Result<(), (&'static str, String)> {
+        if self.session_renewal.is_pending() {
+            return Err(("sync_http_busy", "the session is being renewed".to_owned()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn try_start_session_renewal<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -313,7 +327,7 @@ impl WasmSyncRuntime {
             signing_secret_key: None,
             challenge_hex: None,
             two_factor: None,
-            two_factor_device_token: self.session_renewal.two_factor_device_token.clone(),
+            two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),
             install_session: Some(true),
         }));
         let started = self.start_remote_tape_raw(

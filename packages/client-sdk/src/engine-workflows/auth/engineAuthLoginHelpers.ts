@@ -250,7 +250,7 @@ export async function renewSessionViaEngine(
   if (!previous.authToken) {
     return { status: "refused" };
   }
-  const settledByEngine = await settleEngineRenewal(client, previous);
+  const settledByEngine = await settleEngineRenewal(client, tearleads);
   if (!isCurrent()) {
     return null;
   }

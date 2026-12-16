@@ -21,11 +21,14 @@ function createRenewedEngine() {
   const claimTokens: string[] = [];
   let status = {} as EngineWasmSyncStatus;
   let lostClaims = 0;
+  let onStatusRead = () => {};
   const client = {
     async dispatch(command: Parameters<EngineClient["dispatch"]>[0]) {
       methods.push(command.method);
       if (command.method === "syncStatus") {
-        return { kind: "syncStatus", status };
+        const read = { kind: "syncStatus", status };
+        onStatusRead();
+        return read;
       }
       if (command.method !== "takeRemoteWorkflowResult") {
         throw new Error(`unexpected command: ${command.method}`);
@@ -62,8 +65,18 @@ function createRenewedEngine() {
     claimTokens,
     client,
     listeners,
+    /** Runs `listener` while a status read is on its way back. */
+    duringStatusRead(listener: () => void) {
+      onStatusRead = () => {
+        onStatusRead = () => {};
+        listener();
+      };
+    },
     loseNextClaim() {
       lostClaims += 1;
+    },
+    setStatus(next: Partial<EngineWasmSyncStatus>) {
+      status = next as EngineWasmSyncStatus;
     },
     emit(next: Partial<EngineWasmSyncStatus>) {
       status = next as EngineWasmSyncStatus;
@@ -194,6 +207,16 @@ describe("bindEngineSessionRenewal", () => {
     tab.dispose();
   });
 
+  test("keeps the organization chosen while the result was collected", async () => {
+    const { engine, tab } = followEngine("stale-token");
+    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    tab.session.setContext({ organizationId: "org-2" });
+    await Bun.sleep(5);
+    expect(tab.session.authToken).toBe("renewed-token");
+    expect(tab.session.organizationId).toBe("org-2");
+    tab.dispose();
+  });
+
   test("tries again when a claim does not get through", async () => {
     const { engine, tab } = followEngine("stale-token");
     engine.loseNextClaim();
@@ -225,10 +248,19 @@ describe("bindEngineSessionRenewal", () => {
 });
 
 describe("a request refused while the engine is renewing", () => {
-  test("waits for the engine instead of signing in again", async () => {
+  test.each([
+    ["waits for the engine instead of signing in again", false],
+    ["is not misled by a status from before the renewal", true],
+  ])("%s", async (_name, olderStatusArrives) => {
     const engine = createRenewedEngine();
     const tab = signIn("stale-token", engine.client);
     engine.emit({ sessionStanding: "renewing" });
+    if (olderStatusArrives) {
+      engine.duringStatusRead(() => {
+        engine.emit({ sessionStanding: "usable" });
+        engine.setStatus({ sessionStanding: "renewing" });
+      });
+    }
     const renewed = tab.session.renewExpired();
     await Bun.sleep(5);
     expect(tab.session.authToken).toBe("stale-token");
@@ -246,10 +278,31 @@ describe("a request refused while the engine is renewing", () => {
     tab.dispose();
   });
 
+  test.each([
+    ["is refused", async () => ({ status: "refused" as const })],
+    ["fails", () => Promise.reject(new Error("offline"))],
+  ])("keeps a session adopted while a host sign-in %s", async (_name, end) => {
+    const engine = createRenewedEngine();
+    const signInEnds = Promise.withResolvers<void>();
+    const tab = signIn("stale-token", engine.client, () =>
+      signInEnds.promise.then(end),
+    );
+    const renewed = tab.session.renewExpired();
+    tab.session.adoptRenewal("stale-token", {
+      authToken: "renewed-token",
+      userId: "user-1",
+    });
+    signInEnds.resolve();
+    expect(await renewed).toBe(true);
+    expect(tab.session.authToken).toBe("renewed-token");
+    expect(tab.session.isAuthenticated).toBe(true);
+    tab.dispose();
+  });
+
   test("fails without signing the user out when the engine takes too long", async () => {
     const engine = createRenewedEngine();
     const shell = signIn("stale-token", engine.client, (tab) =>
-      settleEngineRenewal(engine.client, tab.session.snapshot, 5),
+      settleEngineRenewal(engine.client, tab, 5),
     );
     engine.emit({ sessionStanding: "renewing" });
     expect(await shell.session.renewExpired()).toBe(false);
