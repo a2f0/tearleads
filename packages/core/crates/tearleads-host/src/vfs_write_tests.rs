@@ -74,15 +74,16 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
         .ok_or("expected queued_update_id on changed note")?;
     assert_eq!(queued_id.len(), 36);
 
-    // Multi-container links and settled `snapshot_end_version` MUST remain intact.
+    // Multi-container links MUST remain intact while `snapshot_end_version`
+    // advances to the persisted end version vector (matching `documents` schema).
     assert_eq!(
         list_document_container_links(acct.db_mut(), "srv-doc-log-1")?,
         vec!["ctr-other".to_owned(), "ctr-work".to_owned()]
     );
-    assert_eq!(
-        get_document(acct.db_mut(), "documents", "doc-log-1")?.map(|d| d.snapshot_end_version),
-        Some(settled_vv_before)
-    );
+    let updated_snapshot_vv = get_document(acct.db_mut(), "documents", "doc-log-1")?
+        .map(|d| d.snapshot_end_version)
+        .ok_or("missing doc row after update")?;
+    assert_ne!(updated_snapshot_vv, settled_vv_before);
 
     let queued = list_queued_history_updates(acct.db_mut(), "documents", "doc-log-1")?;
     assert_eq!(queued.len(), 1);
@@ -90,9 +91,9 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
         queued.first().map(|u| &u.state),
         Some(HistoryUpdateState::QueuedLocal {
             update_id,
-            partial: Some(_),
+            partial: Some(range),
             ..
-        }) if update_id == queued_id
+        }) if update_id == queued_id && range.end_version_vector == updated_snapshot_vv
     ));
 
     // Re-saving identical content MUST NOT queue an empty 0-op history row.

@@ -5,9 +5,9 @@
 //! server-side access manifests (`container.create` / `POST /documents`). This
 //! module therefore only permits in-place edits of existing, server-bound
 //! (`document_id: Some(...)`) writable Markdown notes, queuing real Loro
-//! updates with [`PartialVersionRange`] without advancing
-//! `documents.snapshot_end_version` or altering multi-container links (matching
-//! `SyncEngine::on_local_edit`).
+//! updates with [`PartialVersionRange`], advancing `documents.snapshot_end_version`
+//! (and `pending_base_version` when set) to match `saveDocument` and
+//! `DocumentSession`, and preserving multi-container links.
 
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::ContainerRecord;
@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
     encode_base64, encode_encoded_version_vector, encode_version_vector, export_updates_since,
-    get_import_blob_metadata, merge_version_vectors, satisfies_version_vector,
+    merge_version_vectors, satisfies_version_vector,
 };
 use crate::editing::read_stored_document_icon;
 use crate::materializer::{
@@ -81,9 +81,10 @@ pub fn validate_single_name(raw: &str, label: &str) -> Result<String, VfsError> 
 /// Updates an existing, server-bound writable Markdown note inside container
 /// `folder_path`, recording a real incremental Loro CRDT update with
 /// [`PartialVersionRange`] in `document_history_updates` (with a CSPRNG UUID v4
-/// `update_id`, leaving `documents.snapshot_end_version` and multi-container
-/// links untouched to match `SyncEngine::on_local_edit`) and materializing
-/// SQLite + FTS5 projections atomically inside one SQLite savepoint.
+/// `update_id`, advancing `documents.snapshot_end_version` and
+/// `pending_base_version` when set while leaving multi-container links
+/// untouched) and materializing SQLite + FTS5 projections atomically inside
+/// one SQLite savepoint.
 ///
 /// Target resolution uses the exact same [`list_container_children`] naming
 /// rules as [`super::vfs_readdir`], so both plain filenames and disambiguated
@@ -217,7 +218,6 @@ fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     now_iso: &str,
 ) -> Result<VfsWriteOutcome, VfsError> {
     let delta_bytes = Zeroizing::new(export_updates_since(doc, Some(export_from))?);
-    let meta = get_import_blob_metadata(&delta_bytes)?;
     let update_id = random_uuid_v4(rng)?;
 
     let history_row = DocumentHistoryUpdate {
@@ -229,8 +229,8 @@ fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         state: HistoryUpdateState::QueuedLocal {
             update_id: update_id.clone(),
             partial: Some(PartialVersionRange {
-                start_version_vector: meta.partial_start_version_vector,
-                end_version_vector: meta.partial_end_version_vector,
+                start_version_vector: export_from.to_owned(),
+                end_version_vector: current_vv.to_owned(),
             }),
             rekey_count: 0,
         },
@@ -239,17 +239,15 @@ fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let effective_icon = stored_icon
         .as_deref()
         .or(resolved.projection.icon.as_deref());
-    let updated_doc_row = resolved.doc_row.pending_base_version.as_ref().map(|_| {
-        let mut next = resolved.doc_row.clone();
-        next.pending_base_version = Some(current_vv.to_owned());
-        now_iso.clone_into(&mut next.updated_at);
-        next
-    });
+    let mut updated_doc_row = resolved.doc_row;
+    if updated_doc_row.pending_base_version.is_some() {
+        updated_doc_row.pending_base_version = Some(current_vv.to_owned());
+    }
+    current_vv.clone_into(&mut updated_doc_row.snapshot_end_version);
+    now_iso.clone_into(&mut updated_doc_row.updated_at);
 
     let summary = run_in_savepoint(storage, "vfs_update_note", |tx| {
-        if let Some(ref next_row) = updated_doc_row {
-            let _ = upsert_document(tx, next_row)?;
-        }
+        let _ = upsert_document(tx, &updated_doc_row)?;
         append_history_updates(tx, &[history_row])?;
         materialize_document_projections(
             tx,

@@ -1,7 +1,6 @@
 //! Stateful Protobuf handlers for `EngineVfsService`.
 
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
-use tearleads_engine::editing::DocumentSession;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id;
 use tearleads_engine::vfs::{
@@ -224,14 +223,19 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
             &request.content_utf8,
             &now_iso,
             |doc| {
-                if editing_sessions
-                    .get(&doc.local_id)
-                    .is_some_and(DocumentSession::unsaved_local_edits)
-                {
-                    return Err(VfsError::Invalid(format!(
-                        "document '{}' has unsaved edits in an open editing session",
-                        doc.local_id
-                    )));
+                if let Some(session) = editing_sessions.get(&doc.local_id) {
+                    if session.unsaved_local_edits() {
+                        return Err(VfsError::Invalid(format!(
+                            "document '{}' has unsaved edits in an open editing session",
+                            doc.local_id
+                        )));
+                    }
+                    if !session.can_write() {
+                        return Err(VfsError::ReadOnly(format!(
+                            "document '{}' has a read-only open editing session",
+                            doc.local_id
+                        )));
+                    }
                 }
                 match peer_source {
                     PeerIdSource::Explicit(pid) => Ok(pid),

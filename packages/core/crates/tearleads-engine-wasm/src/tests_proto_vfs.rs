@@ -7,7 +7,9 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection, upsert_document,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, list_queued_history_updates,
+};
 use tearleads_proto::engine::v1::{
     InstallBlobKeyRequest, InstallBlobKeyResponse, VfsEntryKind, VfsReadDirRequest,
     VfsReadDirResponse, VfsReadFileRequest, VfsReadFileResponse, VfsStatRequest, VfsStatResponse,
@@ -26,14 +28,42 @@ fn vfs_rpc(op: &str) -> String {
     format!("tearleads.engine.v1.EngineVfsService/{op}")
 }
 
-fn run_json_cmd(h: &mut ProtoHarness, method: &str, params: &Value) -> Result<(), String> {
+fn run_json_cmd(h: &mut ProtoHarness, method: &str, params: &Value) -> Result<Value, String> {
     let req = json!({ "method": method, "params": params }).to_string();
     let resp_bytes = dispatch_engine_command_with_state(&h.host, &mut h.state, req.as_bytes());
     let resp: Value = serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())?;
     if resp.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(format!("{method} failed: {resp}"));
     }
-    Ok(())
+    Ok(resp)
+}
+
+fn queued_partial_range(row: &DocumentHistoryUpdate) -> Option<(&str, &str, &str)> {
+    match &row.state {
+        HistoryUpdateState::QueuedLocal {
+            update_id,
+            partial: Some(r),
+            ..
+        } => Some((
+            update_id.as_str(),
+            r.start_version_vector.as_str(),
+            r.end_version_vector.as_str(),
+        )),
+        _ => None,
+    }
+}
+
+fn stat_req(path: &str) -> VfsStatRequest {
+    VfsStatRequest {
+        path: path.to_owned(),
+    }
+}
+
+fn read_file_req(path: &str) -> VfsReadFileRequest {
+    VfsReadFileRequest {
+        path: path.to_owned(),
+        encryption: None,
+    }
 }
 
 fn queued_count(h: &ProtoHarness) -> Result<usize, Box<dyn std::error::Error>> {
@@ -46,24 +76,16 @@ fn open_and_edit_session(
     seed: &str,
     commit_mode: &str,
     edit: &Value,
-) -> Result<(), String> {
-    run_json_cmd(
+) -> Result<Value, String> {
+    let _ = run_json_cmd(
         h,
         "openDocumentSession",
-        &json!({
-            "localId": "local-note-1",
-            "runtimePeerSeed": seed,
-            "containerId": "c-work",
-        }),
+        &json!({ "localId": "local-note-1", "runtimePeerSeed": seed, "containerId": "c-work" }),
     )?;
     run_json_cmd(
         h,
         "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-note-1",
-            "commitMode": commit_mode,
-            "edit": edit,
-        }),
+        &json!({ "localId": "local-note-1", "commitMode": commit_mode, "edit": edit }),
     )
 }
 
@@ -79,7 +101,7 @@ fn update_note_req(
         runtime_peer_seed: seed.map(str::to_owned),
         user_id: Some("user-1".to_owned()),
         peer_id,
-        now_iso: Some("2026-12-15T13:00:00.000Z".to_owned()),
+        now_iso: None,
     }
 }
 
@@ -141,12 +163,7 @@ fn proto_vfs_stat_readdir_and_readfile_round_trip() -> Result<(), Box<dyn std::e
     let mut h = open_seeded_vfs()?;
 
     // Reading root and note file works even before a blob key is installed.
-    let root_stat: VfsStatResponse = h.call(
-        &vfs_rpc("VfsStat"),
-        &VfsStatRequest {
-            path: "/".to_owned(),
-        },
-    )?;
+    let root_stat: VfsStatResponse = h.call(&vfs_rpc("VfsStat"), &stat_req("/"))?;
     let root_attr = root_stat.attr.ok_or("missing root attr")?;
     assert_eq!(root_attr.inode, 1);
     assert_eq!(root_attr.kind, i32::from(VfsEntryKind::Directory));
@@ -163,10 +180,7 @@ fn proto_vfs_stat_readdir_and_readfile_round_trip() -> Result<(), Box<dyn std::e
 
     let note_bytes: VfsReadFileResponse = h.call(
         &vfs_rpc("VfsReadFile"),
-        &VfsReadFileRequest {
-            path: "/Work/Daily Log.md".to_owned(),
-            encryption: None,
-        },
+        &read_file_req("/Work/Daily Log.md"),
     )?;
     assert_eq!(
         std::str::from_utf8(&note_bytes.data)?,
@@ -176,10 +190,7 @@ fn proto_vfs_stat_readdir_and_readfile_round_trip() -> Result<(), Box<dyn std::e
     // Reading an attachment without an installed blob key fails with InvalidArgument.
     h.expect_err(
         &vfs_rpc("VfsReadFile"),
-        &VfsReadFileRequest {
-            path: "/Work/Daily Log.md.attachments/diagram.png".to_owned(),
-            encryption: None,
-        },
+        &read_file_req("/Work/Daily Log.md.attachments/diagram.png"),
         ErrorCode::InvalidArgument,
     )?;
 
@@ -202,10 +213,7 @@ fn proto_vfs_stat_readdir_and_readfile_round_trip() -> Result<(), Box<dyn std::e
     )?;
     let att: VfsReadFileResponse = h.call(
         &vfs_rpc("VfsReadFile"),
-        &VfsReadFileRequest {
-            path: "/Work/Daily Log.md.attachments/diagram.png".to_owned(),
-            encryption: None,
-        },
+        &read_file_req("/Work/Daily Log.md.attachments/diagram.png"),
     )?;
     assert_eq!(att.data.as_slice(), b"PNG-BYTES");
     Ok(())
@@ -285,10 +293,7 @@ fn proto_vfs_update_note_icon_noop_and_slice_revisions() -> Result<(), Box<dyn s
 
     let updated_bytes: VfsReadFileResponse = h.call(
         &vfs_rpc("VfsReadFile"),
-        &VfsReadFileRequest {
-            path: "/Work/Daily Log.md".to_owned(),
-            encryption: None,
-        },
+        &read_file_req("/Work/Daily Log.md"),
     )?;
     assert_eq!(
         std::str::from_utf8(&updated_bytes.data)?,
@@ -310,13 +315,13 @@ fn proto_vfs_defer_remote_sync_exports_combined_delta() -> Result<(), Box<dyn st
         &json!({ "kind": "setText", "text": "Daily Log\n\nDeferred edit." }),
     )?;
     let queued_after_defer = queued_count(&h)?;
-    let pending_before = get_document(
-        &mut HostStoragePort::new(&h.host),
-        "documents",
-        "local-note-1",
-    )?
-    .ok_or("missing doc")?
-    .pending_base_version;
+    let pending_of = |host: &crate::test_host::NativeCallbackHost| {
+        get_document(&mut HostStoragePort::new(host), "documents", "local-note-1")
+            .ok()
+            .flatten()
+            .and_then(|d| d.pending_base_version)
+    };
+    let pending_before = pending_of(&h.host);
 
     // Even saving the exact same text as the deferred edit must flush the
     // unexported deferred ops and advance pending_base_version.
@@ -327,14 +332,7 @@ fn proto_vfs_defer_remote_sync_exports_combined_delta() -> Result<(), Box<dyn st
     assert!(flushed.queued_update_id.is_some());
 
     assert_eq!(queued_count(&h)?, queued_after_defer + 1);
-    let pending_after = get_document(
-        &mut HostStoragePort::new(&h.host),
-        "documents",
-        "local-note-1",
-    )?
-    .ok_or("missing doc")?
-    .pending_base_version;
-    assert_ne!(pending_after, pending_before);
+    assert_ne!(pending_of(&h.host), pending_before);
 
     // Repeating the same text a second time is now a true no-op.
     let second: VfsUpdateNoteResponse = h.call(
@@ -346,22 +344,88 @@ fn proto_vfs_defer_remote_sync_exports_combined_delta() -> Result<(), Box<dyn st
 }
 
 #[test]
+fn proto_vfs_reopen_session_does_not_overlap_and_refuses_relinked()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut h = open_seeded_vfs()?;
+    // Simulate a previously synced note (committed_version set to initial snapshot).
+    {
+        let mut storage = HostStoragePort::new(&h.host);
+        let mut rec =
+            get_document(&mut storage, "documents", "local-note-1")?.ok_or("missing doc")?;
+        rec.committed_version = Some(rec.snapshot_end_version.clone());
+        let _ = upsert_document(&mut storage, &rec)?;
+    }
+
+    let vfs_upd: VfsUpdateNoteResponse = h.call(
+        &vfs_rpc("VfsUpdateNote"),
+        &update_note_req("Daily Log\n\nFirst VFS edit.", Some("proto-vfs-seed"), None),
+    )?;
+    let first_id = vfs_upd.queued_update_id.ok_or("expected queued update")?;
+
+    // Reopen session and apply an immediate edit; its queued range must start
+    // where the VFS update ended rather than falsely rebasing to committed_version.
+    let session_resp = open_and_edit_session(
+        &mut h,
+        "reopen-seed",
+        "immediate",
+        &json!({ "kind": "setText", "text": "Daily Log\n\nSecond session edit." }),
+    )?;
+    let second_id = session_resp["result"]["queuedUpdateId"]
+        .as_str()
+        .ok_or("missing session queuedUpdateId")?;
+    let queued = list_queued_history_updates(
+        &mut HostStoragePort::new(&h.host),
+        "documents",
+        "local-note-1",
+    )?;
+    let vfs_end = queued
+        .iter()
+        .filter_map(queued_partial_range)
+        .find(|(id, _, _)| *id == first_id)
+        .map(|(_, _, end)| end)
+        .ok_or("missing VFS queued row")?;
+    let second_start = queued
+        .iter()
+        .filter_map(queued_partial_range)
+        .find(|(id, _, _)| *id == second_id)
+        .map(|(_, start, _)| start)
+        .ok_or("missing session queued row")?;
+    assert_eq!(second_start, vfs_end);
+
+    // A clean open session marked RelinkedElsewhere is read-only; VFS must
+    // refuse to overwrite it and preserve the open session marker.
+    assert!(
+        h.state
+            .editing_sessions
+            .mark_relinked_elsewhere("local-note-1")
+    );
+    let msg = h.expect_err_message(
+        &vfs_rpc("VfsUpdateNote"),
+        &update_note_req(
+            "Daily Log\n\nBlocked relinked",
+            Some("proto-vfs-seed"),
+            None,
+        ),
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(msg.contains("read-only"), "got: {msg}");
+    assert!(h.state.editing_sessions.is_open("local-note-1"));
+    Ok(())
+}
+
+#[test]
 fn proto_vfs_error_codes_remotely_purged_and_unsaved_session_guard()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut h = open_seeded_vfs()?;
 
     h.expect_err(
         &vfs_rpc("VfsStat"),
-        &VfsStatRequest {
-            path: "/Missing".to_owned(),
-        },
+        &stat_req("/Missing"),
         ErrorCode::NotFound,
     )?;
     h.expect_err(
         &vfs_rpc("VfsStat"),
-        &VfsStatRequest {
-            path: "/Work/../secret".to_owned(),
-        },
+        &stat_req("/Work/../secret"),
         ErrorCode::InvalidArgument,
     )?;
     h.expect_err(
@@ -373,10 +437,7 @@ fn proto_vfs_error_codes_remotely_purged_and_unsaved_session_guard()
     )?;
     h.expect_err(
         &vfs_rpc("VfsReadFile"),
-        &VfsReadFileRequest {
-            path: "/Work".to_owned(),
-            encryption: None,
-        },
+        &read_file_req("/Work"),
         ErrorCode::InvalidArgument,
     )?;
 
@@ -421,12 +482,8 @@ fn proto_vfs_error_codes_remotely_purged_and_unsaved_session_guard()
         };
         let _ = upsert_document(&mut storage, &rec)?;
     }
-    let purged_stat: VfsStatResponse = h.call(
-        &vfs_rpc("VfsStat"),
-        &VfsStatRequest {
-            path: "/Work/Daily Log.md".to_owned(),
-        },
-    )?;
+    let purged_stat: VfsStatResponse =
+        h.call(&vfs_rpc("VfsStat"), &stat_req("/Work/Daily Log.md"))?;
     assert!(!purged_stat.attr.ok_or("missing attr")?.writable);
     let purged_msg = h.expect_err_message(
         &vfs_rpc("VfsUpdateNote"),
