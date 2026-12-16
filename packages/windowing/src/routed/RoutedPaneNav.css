@@ -124,6 +124,25 @@
   border: 0;
   background: var(--overlay-background);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.routed-pane-scrim[data-open] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--transition),
+    visibility 0s linear 0.18s;
+}
+
+.routed-pane-scrim[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--transition),
+    visibility 0s;
 }
 
 .routed-pane-scrim:focus-visible {
@@ -148,6 +167,8 @@
     var(--routed-sheet-max-height)
   );
   overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: layout style;
   scrollbar-gutter: var(--scrollbar-gutter);
   padding-bottom: max(var(--space-sm), var(--safe-area-bottom));
   padding-inline: var(--safe-area-left) var(--safe-area-right);
@@ -158,6 +179,7 @@
      the accessibility tree while closed; the delayed transition keeps it
      visible through the slide-out so the animation still plays. */
   visibility: hidden;
+  pointer-events: none;
   transition:
     transform var(--transition),
     visibility 0s linear 0.18s;
@@ -170,6 +192,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .routed-pane-scrim[data-open],
   .routed-pane-sheet {
     transition: none;
   }
@@ -178,9 +201,23 @@
 .routed-pane-sheet[data-open="true"] {
   transform: translateY(0);
   visibility: visible;
+  pointer-events: auto;
   transition:
     transform var(--transition),
     visibility 0s;
+}
+
+/* While WAAPI drives FLIP sheet motion (`useSheetMotion`), suppress the CSS
+   transform transition so they never race, keep the sheet visible during a
+   close slide, and hint compositor promotion for the duration of motion. */
+.routed-pane-sheet[data-animating="true"] {
+  visibility: visible;
+  transition: none;
+  will-change: transform;
+}
+
+.routed-pane-sheet[data-open="false"][data-animating="true"] {
+  pointer-events: none;
 }
 
 .routed-pane-sheet-header {
@@ -208,6 +245,7 @@
   color: inherit;
   cursor: grab;
   touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .routed-pane-sheet-handle:active,
@@ -236,6 +274,7 @@
 
 .routed-pane-sheet[data-dragging="true"] {
   transition: none;
+  will-change: transform;
 }
 
 /* Above a software keyboard the open sheet sits on the keyboard's top edge and
@@ -339,6 +378,7 @@
   text-align: center;
   text-decoration: none;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .routed-pane-sheet-tile:focus-visible,

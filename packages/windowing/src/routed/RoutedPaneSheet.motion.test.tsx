@@ -1,0 +1,202 @@
+import { afterEach, expect, test } from "bun:test";
+import { act, fireEvent, render } from "@testing-library/react";
+import { LauncherNavigationProvider } from "../launcher/LauncherNavigationProvider";
+import type { LauncherDefinition } from "../launcher/launcherDefinition";
+import { WindowStateProvider } from "../window/WindowStateProvider/WindowStateProvider";
+import { RoutedPane } from "./RoutedPane";
+import {
+  createKeyboardVisibilityStub,
+  forceMobileRoutedTier,
+  renderRoutedPane,
+} from "./routedPane.testUtils";
+
+let cleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const restore of cleanup.reverse()) restore();
+  cleanup = [];
+});
+
+interface RecordedAnimation {
+  cancelled: boolean;
+  finish: () => void;
+  keyframes: ReadonlyArray<Keyframe>;
+  options: KeyframeAnimationOptions | undefined;
+}
+
+function stubSheetAnimate(sheet: HTMLElement): RecordedAnimation[] {
+  const recorded: RecordedAnimation[] = [];
+  const originalAnimate = sheet.animate;
+  sheet.animate = ((
+    keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+    options?: number | KeyframeAnimationOptions,
+  ) => {
+    const entry: RecordedAnimation = {
+      cancelled: false,
+      finish: () => {},
+      keyframes: Array.isArray(keyframes) ? keyframes : [],
+      options: typeof options === "object" ? options : undefined,
+    };
+    let onfinish: ((ev: AnimationPlaybackEvent) => void) | null = null;
+    let oncancel: ((ev: AnimationPlaybackEvent) => void) | null = null;
+    const animation = {
+      cancel() {
+        entry.cancelled = true;
+        oncancel?.({} as AnimationPlaybackEvent);
+      },
+      finished: Promise.resolve({} as Animation),
+      get oncancel() {
+        return oncancel;
+      },
+      set oncancel(handler: ((ev: AnimationPlaybackEvent) => void) | null) {
+        oncancel = handler;
+      },
+      get onfinish() {
+        return onfinish;
+      },
+      set onfinish(handler: ((ev: AnimationPlaybackEvent) => void) | null) {
+        onfinish = handler;
+      },
+      startTime: null as CSSNumberish | null,
+    };
+    entry.finish = () => {
+      onfinish?.({} as AnimationPlaybackEvent);
+    };
+    recorded.push(entry);
+    return animation as unknown as Animation;
+  }) as HTMLElement["animate"];
+  cleanup.push(() => {
+    sheet.animate = originalAnimate;
+  });
+  return recorded;
+}
+
+function setElementGeometry(
+  element: HTMLElement,
+  props: { clientHeight?: number; offsetHeight?: number; offsetTop?: number },
+): void {
+  for (const [key, value] of Object.entries(props)) {
+    if (value !== undefined) {
+      Object.defineProperty(element, key, {
+        configurable: true,
+        value,
+      });
+    }
+  }
+}
+
+test("useSheetMotion retargets open and close animations continuously across keyboard shifts", () => {
+  cleanup.push(forceMobileRoutedTier());
+  const keyboard = createKeyboardVisibilityStub();
+  const view = renderRoutedPane({
+    subscribeKeyboardVisibility: keyboard.subscribe,
+  });
+  cleanup.push(() => view.unmount());
+
+  const sheet = view.container.querySelector<HTMLElement>(".routed-pane-sheet");
+  const pane = sheet?.parentElement ?? null;
+  if (!sheet || !pane) {
+    throw new Error("Expected routed pane and launcher sheet.");
+  }
+
+  const animations = stubSheetAnimate(sheet);
+  setElementGeometry(pane, { clientHeight: 952 });
+  setElementGeometry(sheet, { offsetHeight: 685, offsetTop: 267 });
+
+  // Open the sheet: animates from pane bottom (685px) to 0px.
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  expect(sheet.getAttribute("data-animating")).toBe("true");
+  expect(animations).toHaveLength(1);
+  expect(animations[0]?.keyframes).toEqual([
+    { transform: "translateY(685px)" },
+    { transform: "translateY(0px)" },
+  ]);
+
+  // Mid-slide, native keyboardWillShow raises the sheet (layoutTop: 267 -> 68)
+  // while the live composited transform is at translateY(400px).
+  const originalGetComputedStyle = window.getComputedStyle;
+  window.getComputedStyle = ((el: Element) => {
+    if (el === sheet) {
+      return { transform: "matrix(1, 0, 0, 1, 0, 400)" } as CSSStyleDeclaration;
+    }
+    return originalGetComputedStyle(el);
+  }) as typeof window.getComputedStyle;
+  cleanup.push(() => {
+    window.getComputedStyle = originalGetComputedStyle;
+  });
+
+  setElementGeometry(sheet, { offsetHeight: 884, offsetTop: 68 });
+  act(() => keyboard.notify(true));
+
+  expect(animations[0]?.cancelled).toBe(true);
+  expect(animations).toHaveLength(2);
+  // Visual top stays 267 + 400 = 667 -> 68 + 599 = 667 (0px teleport).
+  expect(animations[1]?.keyframes).toEqual([
+    { transform: "translateY(599px)" },
+    { transform: "translateY(0px)" },
+  ]);
+
+  // Finish the open animation; data-animating clears.
+  act(() => animations[1]?.finish());
+  expect(sheet.hasAttribute("data-animating")).toBe(false);
+
+  // Close from the raised state (68px): layout drops to 172px in a 616px pane,
+  // so close starts at translateY(-104px) (68px visual top) and exits to 444px.
+  setElementGeometry(pane, { clientHeight: 616 });
+  setElementGeometry(sheet, { offsetHeight: 444, offsetTop: 172 });
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+
+  expect(sheet.getAttribute("data-open")).toBe("false");
+  expect(sheet.getAttribute("data-animating")).toBe("true");
+  expect(animations).toHaveLength(3);
+  expect(animations[2]?.keyframes).toEqual([
+    { transform: "translateY(-104px)" },
+    { transform: "translateY(444px)" },
+  ]);
+
+  act(() => animations[2]?.finish());
+  expect(sheet.hasAttribute("data-animating")).toBe(false);
+});
+
+test("opening and closing the launcher sheet does not re-render the active mini-app", () => {
+  cleanup.push(forceMobileRoutedTier());
+  let renderCount = 0;
+  function CountingExplorer() {
+    renderCount += 1;
+    return <div>Explorer content</div>;
+  }
+  const launcher: LauncherDefinition<"explorer" | "notes"> = {
+    apps: {
+      explorer: {
+        createComponent: () => CountingExplorer,
+        title: "Explorer",
+      },
+      notes: {
+        createComponent: () => () => <div>Notes content</div>,
+        title: "Notes",
+      },
+    },
+    homeAppId: "explorer",
+    order: ["explorer", "notes"],
+  };
+
+  const view = render(
+    <WindowStateProvider>
+      <LauncherNavigationProvider
+        definition={launcher}
+        mode="routed"
+        routing="memory"
+      >
+        <RoutedPane menuIcon={<svg aria-hidden="true" />} />
+      </LauncherNavigationProvider>
+    </WindowStateProvider>,
+  );
+  cleanup.push(() => view.unmount());
+
+  const initialRenders = renderCount;
+  expect(initialRenders).toBeGreaterThan(0);
+
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+  expect(renderCount).toBe(initialRenders);
+});
