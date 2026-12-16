@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::subsystems::containers::TreeCatchUpStatus;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::http::SessionContext;
 
@@ -128,7 +129,7 @@ fn bearer(status: &Value) -> String {
 fn expired_session_is_renewed_and_handed_to_every_host_that_held_it() {
     let mut sync = Sync::open(true, &json!({}));
     let challenge = sync.refuse_first_request();
-    assert_eq!(challenge["sessionSignInRequired"], false);
+    assert_eq!(challenge["sessionStanding"], "renewing");
     assert!(challenge["renewedSessionWorkflowId"].is_null());
 
     let done = sync.finish_renewal(&challenge);
@@ -169,6 +170,52 @@ fn interrupted_crawl_runs_again_after_the_renewal() {
 }
 
 #[test]
+fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
+    let mut sync = Sync::open(
+        true,
+        &json!({ "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 } }),
+    );
+    let empty_root = json!({ "results": [{
+        "laneId": "root",
+        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+    }] });
+    sync.call("syncRequestCrawl", &json!({}));
+    let first = sync.call("syncStep", &json!({}));
+    sync.call("syncOnWsOpen", &json!({}));
+    let declared = sync.deliver(first_http(&first).0, 200, &empty_root);
+    let frame = effect(&declared, "sendWebSocket").expect("known_containers");
+    let frame: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+    let ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": frame["declarationId"],
+        "containerIds": [],
+    });
+    let memberships = sync.call("syncOnWsFrame", &json!({ "text": ack.to_string() }));
+    let no_memberships = json!({ "memberships": [] });
+    let catch_up = sync.deliver(first_http(&memberships).0, 200, &no_memberships);
+    let (catch_up_id, _, crawl_url, _) = first_http(&catch_up);
+    assert!(crawl_url.ends_with("/containers/parent-lanes/query"));
+
+    let challenge = sync.expire(catch_up_id);
+    let resumed = sync.finish_renewal(&challenge);
+    assert_eq!(first_http(&resumed).2, crawl_url);
+    sync.deliver(first_http(&resumed).0, 200, &empty_root);
+    let runtime = sync.state.sync.as_ref().unwrap();
+    assert_eq!(
+        runtime.engine.realtime().tree_catch_up_status(),
+        TreeCatchUpStatus::Complete
+    );
+}
+
+#[test]
+fn logout_during_a_renewal_reports_no_cancelled_workflow() {
+    let mut sync = Sync::open(true, &json!({}));
+    sync.refuse_first_request();
+    let logged_out = sync.call("syncLogout", &json!({ "revokeSession": false }));
+    assert!(logged_out["lastWorkflowResult"].is_null(), "{logged_out}");
+}
+
+#[test]
 fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
     let mut sync = Sync::open(true, &json!({}));
     let challenge = sync.refuse_first_request();
@@ -187,7 +234,7 @@ fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
 
     // A late refusal of the earlier session says nothing about this one.
     let late = sync.expire(ticket_id);
-    assert_eq!(late["sessionSignInRequired"], false);
+    assert_eq!(late["sessionStanding"], "usable");
     assert!(
         !late.to_string().contains("/auth/challenge"),
         "renewed a session that was not refused: {late}"
@@ -225,13 +272,13 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
         let challenge = sync.refuse_first_request();
         let (verify_id, _) = sync.answer_challenge(&challenge);
         let refused = sync.deliver(verify_id, status, &body);
-        assert_eq!(refused["sessionSignInRequired"], true, "{refused}");
+        assert_eq!(refused["sessionStanding"], "sign_in_required", "{refused}");
         assert!(effect(&refused, "sendHttp").is_none());
         assert!(effect(&refused, "scheduleTimer").is_none());
         assert!(effect(&sync.call("syncStep", &json!({})), "sendHttp").is_none());
 
         let signed_in = sync.set_session(NEW_TOKEN, &json!({}));
-        assert_eq!(signed_in["sessionSignInRequired"], false);
+        assert_eq!(signed_in["sessionStanding"], "usable");
         assert_eq!(
             bearer(&sync.call("syncStep", &json!({}))),
             format!("Bearer {NEW_TOKEN}")
@@ -240,7 +287,7 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
 
     let mut unenrolled = Sync::open(false, &json!({}));
     let refused = unenrolled.refuse_first_request();
-    assert_eq!(refused["sessionSignInRequired"], true);
+    assert_eq!(refused["sessionStanding"], "sign_in_required");
     assert!(effect(&refused, "sendHttp").is_none());
 }
 

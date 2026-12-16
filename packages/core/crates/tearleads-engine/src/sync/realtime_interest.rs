@@ -344,6 +344,14 @@ impl ReconnectCrawlTracker {
             transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::RuntimeChanged).next;
     }
 
+    /// Makes the crawl owed again after `crawl_id` was cut short, so the one
+    /// that replaces it can settle catch-up.
+    pub(super) fn interrupt_crawl(&mut self, crawl_id: u64) {
+        if self.slot == (ReconnectCrawlSlot::Crawling { crawl_id }) {
+            self.on_socket_close();
+        }
+    }
+
     pub(super) fn on_stop(&mut self) {
         self.slot = ReconnectCrawlSlot::None;
         self.refresh =

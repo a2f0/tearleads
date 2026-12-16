@@ -7,10 +7,7 @@ import {
   type SessionContext,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import {
-  bindEngineSessionRenewal,
-  renewSessionViaEngine,
-} from "@tearleads/client-sdk/engine-workflows";
+import { renewSessionViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineCompletedDownloadItem } from "@tearleads/core/engine-wasm";
 import {
   generateKemSeedAndKeyPair,
@@ -157,7 +154,6 @@ export class Device {
         await shell.identity.setKeyPairs(keys);
       }
       shellByClient.set(engine, shell);
-      bindEngineSessionRenewal(engine, shell);
       const { sdk } = assembleEngineSdk({ engine, origin, shell, storage });
       return new Device(label, sdk, engine, storage, origin, keys);
     } catch (error) {

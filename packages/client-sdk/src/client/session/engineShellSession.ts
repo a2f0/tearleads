@@ -30,7 +30,9 @@ export type EngineShellSessionRenewalResult =
   | {
       readonly signInRefusal?: "device_removed" | null | undefined;
       readonly status: "refused";
-    };
+    }
+  /** The engine is still renewing, so the session stays as it is for now. */
+  | { readonly status: "pending" };
 
 export type EngineShellSessionRenewer =
   () => Promise<EngineShellSessionRenewalResult | null>;
@@ -287,30 +289,45 @@ export class EngineShellSession implements Session {
     if (!isCurrent()) {
       return false;
     }
+    if (outcome?.status === "pending") {
+      return false;
+    }
     if (outcome?.status !== "renewed") {
       this.clearRenewalRefused(outcome?.signInRefusal ?? null);
       return false;
     }
-    const nextToken = outcome.context.authToken;
-    const nextUserId = outcome.context.userId;
-    if (
-      typeof nextToken !== "string" ||
-      nextToken.length === 0 ||
-      nextToken === snapshotAtStart.authToken ||
-      (snapshotAtStart.userId !== null &&
-        nextUserId !== undefined &&
-        nextUserId !== snapshotAtStart.userId)
-    ) {
+    if (!this.commitRenewal(snapshotAtStart, outcome.context)) {
       this.clearRenewalRefused();
       return false;
     }
+    return true;
+  }
+
+  adoptRenewal(replacedToken: string, renewed: SessionContext): boolean {
+    return (
+      this.authToken === replacedToken &&
+      this.commitRenewal(this.snapshotValue, renewed)
+    );
+  }
+
+  /** Replaces `previous` in place, unless `context` is not its renewal. */
+  private commitRenewal(
+    previous: SessionSnapshot,
+    context: SessionContext,
+  ): boolean {
+    const { authToken, userId } = context;
+    if (
+      typeof authToken !== "string" ||
+      authToken.length === 0 ||
+      authToken === previous.authToken ||
+      (previous.userId !== null &&
+        userId !== undefined &&
+        userId !== previous.userId)
+    ) {
+      return false;
+    }
     this.commitContext(
-      {
-        ...outcome.context,
-        authToken: nextToken,
-        isAuthenticated: true,
-        signInRefusal: null,
-      },
+      { ...context, authToken, isAuthenticated: true, signInRefusal: null },
       "renewal",
     );
     return true;

@@ -295,6 +295,10 @@ impl WasmSyncRuntime {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return (Vec::new(), None);
         }
+        // No caller is waiting for the engine's own renewal.
+        if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
+            self.driver.drop_remote_workflow(workflow_id);
+        }
         let cancelled_workflow = self
             .driver
             .take_all_http()

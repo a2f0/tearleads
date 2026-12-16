@@ -26,7 +26,7 @@ import {
 import { flushEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
 import {
   buildRenewedSessionContext,
-  claimEngineRenewedSession,
+  settleEngineRenewal,
 } from "./engineSessionRenewal";
 
 const rootLoginEnrollmentInFlight = new WeakMap<EngineClient, Promise<void>>();
@@ -250,12 +250,12 @@ export async function renewSessionViaEngine(
   if (!previous.authToken) {
     return { status: "refused" };
   }
-  const renewedByEngine = await claimEngineRenewedSession(client, previous);
+  const settledByEngine = await settleEngineRenewal(client, previous);
   if (!isCurrent()) {
     return null;
   }
-  if (renewedByEngine) {
-    return { context: renewedByEngine, status: "renewed" };
+  if (settledByEngine) {
+    return settledByEngine;
   }
   const keyResolution = await resolveEngineLoginKey(
     client,

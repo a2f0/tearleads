@@ -1,4 +1,9 @@
-import type { Session, Tearleads, UserDevices } from "@tearleads/client-sdk";
+import type {
+  Session,
+  SessionContext,
+  Tearleads,
+  UserDevices,
+} from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
   bootstrapEngineLocalRootContainer,
@@ -234,6 +239,8 @@ export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {
         return shell.session.captureSignIn(purpose);
       },
       renewExpired: () => shell.session.renewExpired(),
+      adoptRenewal: (replacedToken: string, renewed: SessionContext) =>
+        shell.session.adoptRenewal(replacedToken, renewed),
       async clearRemoteSyncState(organizationId: string) {
         const result = await engine.dispatch({
           method: "clearRemoteSyncState",

@@ -216,8 +216,8 @@ impl SessionRenewal {
         )
     }
 
-    pub(crate) const fn host_sign_in_required(&self) -> bool {
-        matches!(self.standing, SessionStanding::HostSignInRequired)
+    pub(crate) const fn standing(&self) -> SessionStanding {
+        self.standing
     }
 
     /// When a due renewal should start.

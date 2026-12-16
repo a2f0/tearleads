@@ -81,7 +81,7 @@ test("the app follows the engine's session renewals while its engine is ready", 
       userId: "user-1",
     });
     for (const listener of listeners) {
-      listener({ sessionSignInRequired: true } as EngineWasmSyncStatus);
+      listener({ sessionStanding: "sign_in_required" } as EngineWasmSyncStatus);
     }
   });
   expect(renewExpired).toHaveBeenCalledTimes(1);

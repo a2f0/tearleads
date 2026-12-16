@@ -172,6 +172,11 @@ export interface Session {
    * when the session was not replaced.
    */
   renewExpired(): Promise<boolean>;
+  /**
+   * Continues this sign-in with a session that was already `renewed`
+   * elsewhere. False when the session no longer holds `replacedToken`.
+   */
+  adoptRenewal(replacedToken: string, renewed: SessionContext): boolean;
   readonly isAuthenticated: boolean;
   /**
    * Platform-operator flag reported by the server at login. It only decides

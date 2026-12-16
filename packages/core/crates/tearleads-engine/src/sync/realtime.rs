@@ -445,6 +445,11 @@ impl RealtimeController {
         self.reconnect.start_crawl()
     }
 
+    /// Releases a root reconnect crawl that was cut short, not refused.
+    pub fn record_reconnect_crawl_interrupted(&mut self, crawl_id: u64) {
+        self.reconnect.interrupt_crawl(crawl_id);
+    }
+
     /// Closes the socket and transitions permanently to `Closed`.
     pub fn stop<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         ws.close(Some(1000), Some("client stopped"));

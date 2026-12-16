@@ -21,7 +21,11 @@ result can be claimed by every host that held the replaced token. A host calls
 to collect it. The same binding calls `session.renewExpired()` when the engine
 cannot sign in alone, for example without an enrolled device key or when a
 two-factor code is needed; that signs the user out if the host cannot renew
-either.
+either. The engine reports which of these applies as `sessionStanding` in its sync
+status. While it is `renewing`, a host request that meets the same refusal waits
+for the engine, because a second sign-in would revoke the engine's new token. If
+the engine is still retrying after 30 seconds, that request fails and the user
+stays signed in.
 
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass
