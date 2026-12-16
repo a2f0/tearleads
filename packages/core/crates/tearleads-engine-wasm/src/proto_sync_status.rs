@@ -151,7 +151,13 @@ fn encode_projection_item(raw: &Value) -> Option<ContainerProjectionResultItem> 
                 .unwrap_or_default();
             container_projection_result_item::Item::Failure(failure)
         }
-        _ => return None,
+        other => {
+            debug_assert!(
+                false,
+                "unrecognized container projection item kind: {other:?}"
+            );
+            return None;
+        }
     };
     Some(ContainerProjectionResultItem {
         container_id,
@@ -210,7 +216,7 @@ fn parse_remote_workflow_kind(kind: &str) -> Option<RemoteWorkflowKind> {
     }
 }
 
-fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> {
+pub(crate) fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> {
     let kind = raw.get("kind").and_then(Value::as_str)?;
     let ok = val_bool(raw, "ok").unwrap_or(false);
     if let Some(remote_kind) = parse_remote_workflow_kind(kind) {
@@ -284,7 +290,10 @@ fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> {
                 },
             )
         }
-        _ => return None,
+        _ => {
+            debug_assert!(false, "unrecognized sync workflow result kind: {kind}");
+            return None;
+        }
     };
     Some(SyncWorkflowResult {
         result: Some(inner),

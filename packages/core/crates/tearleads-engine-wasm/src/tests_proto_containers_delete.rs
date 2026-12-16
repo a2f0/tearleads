@@ -6,13 +6,18 @@ use serde_json::json;
 use tearleads_client::repos::containers::get_container;
 use tearleads_proto::engine::v1::{
     DeleteContainerRequest, DeleteContainerResponse, EmptyTrashRequest, EmptyTrashResponse,
-    PurgeContainerRequest, PurgeContainerResponse, SyncHttpMethod, SyncLifecycle,
-    UpsertContainerRequest, UpsertContainerResponse, delete_container_response,
-    empty_trash_response, host_effect, purge_container_response,
+    PurgeContainerRequest, PurgeContainerResponse, RemoteWorkflowKind, SyncHttpMethod,
+    SyncLifecycle, UpsertContainerRequest, UpsertContainerResponse,
+    container_projection_result_item, delete_container_response, empty_trash_response, host_effect,
+    purge_container_response, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
+use crate::proto_sync_status::encode_workflow_result;
+use crate::remote_tape_codec::{
+    encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
+};
 use crate::tests_live_sync_fixtures::LiveActor;
 use crate::tests_proto_containers::{
     TestRes, boot_root, create_child, ctr_rpc, ensure_trash, run_json_cmd,
@@ -232,5 +237,141 @@ fn proto_containers_remote_purge_and_empty_trash_return_typed_sync_status() -> T
                 .iter()
                 .any(|e| matches!(e.effect, Some(host_effect::Effect::SendHttp(_))))
     );
+    Ok(())
+}
+
+#[test]
+fn proto_sync_status_encode_remote_workflow_results() -> TestRes {
+    let ok_val = encode_remote_workflow_result_flagged(
+        "containerDeletePurge",
+        "deleteContainer",
+        Some(11),
+        true,
+        json!({ "deleted": true }),
+        true,
+    );
+    let Some(sync_workflow_result::Result::RemoteWorkflow(rw_ok)) =
+        encode_workflow_result(&ok_val).and_then(|r| r.result)
+    else {
+        return Err("expected RemoteWorkflow ok".into());
+    };
+    assert_eq!(
+        rw_ok.kind,
+        i32::from(RemoteWorkflowKind::ContainerDeletePurge)
+    );
+    assert!(
+        rw_ok.ok && rw_ok.request_id == Some(11) && rw_ok.sensitive_result_available == Some(true)
+    );
+    assert_eq!(rw_ok.operation, "deleteContainer");
+    assert_eq!(rw_ok.data_json.as_deref(), Some(r#"{"deleted":true}"#));
+
+    let err_val = encode_remote_workflow_result(
+        "remoteAuthWorkflow",
+        "login",
+        Some(12),
+        false,
+        json!({ "error": "bad sig", "status": 401, "errorCode": "unauthorized" }),
+    );
+    let Some(sync_workflow_result::Result::RemoteWorkflow(rw_err)) =
+        encode_workflow_result(&err_val).and_then(|r| r.result)
+    else {
+        return Err("expected RemoteWorkflow err".into());
+    };
+    assert!(!rw_err.ok && rw_err.status == Some(401));
+    assert_eq!(rw_err.error.as_deref(), Some("bad sig"));
+    assert_eq!(rw_err.error_code.as_deref(), Some("unauthorized"));
+
+    let div_val = encode_diverged_result(
+        "remoteOrgWorkflow",
+        "invite",
+        Some(13),
+        "tape mismatch",
+        true,
+    );
+    let Some(sync_workflow_result::Result::RemoteWorkflow(rw_div)) =
+        encode_workflow_result(&div_val).and_then(|r| r.result)
+    else {
+        return Err("expected diverged RemoteWorkflow".into());
+    };
+    assert!(!rw_div.ok && rw_div.server_may_have_committed == Some(true));
+    assert_eq!(
+        rw_div.error_code.as_deref(),
+        Some("replay_diverged_outcome_unknown")
+    );
+    assert_eq!(rw_div.error.as_deref(), Some("tape mismatch"));
+    Ok(())
+}
+
+#[test]
+fn proto_sync_status_encode_query_and_pull_workflow_results() -> TestRes {
+    let pull_val = json!({
+        "kind": "documentPullPage", "requestId": 14, "ok": true,
+        "response": {
+            "documentId": "doc-1", "commitLsn": "0/20", "commitLsnTracked": true,
+            "acceptedOutgoingUpdateIds": ["u-1"], "updates": [{"id": "u-2"}],
+            "contentKeyBundles": [{"epoch": 1}],
+            "pullPage": { "hasMore": true, "nextCursor": "c-2", "throughUpdateCount": 2, "throughUpdateId": "u-2" },
+        },
+    });
+    let Some(sync_workflow_result::Result::DocumentPullPage(pull)) =
+        encode_workflow_result(&pull_val).and_then(|r| r.result)
+    else {
+        return Err("expected DocumentPullPage".into());
+    };
+    let resp = pull.response.ok_or("missing pull response")?;
+    assert!(
+        pull.ok && pull.request_id == 14 && resp.document_id == "doc-1" && resp.commit_lsn_tracked
+    );
+    assert_eq!(resp.accepted_outgoing_update_ids, vec!["u-1"]);
+    assert_eq!(
+        resp.pull_page.ok_or("missing page")?.next_cursor.as_deref(),
+        Some("c-2")
+    );
+
+    let purge_val = json!({
+        "kind": "purgeProofFetch", "requestId": 15, "ok": true,
+        "documentId": "doc-p", "proof": { "verified": true },
+    });
+    let Some(sync_workflow_result::Result::PurgeProofFetch(pp)) =
+        encode_workflow_result(&purge_val).and_then(|r| r.result)
+    else {
+        return Err("expected PurgeProofFetch".into());
+    };
+    assert!(pp.ok && pp.document_id == "doc-p" && pp.proof_json.is_some());
+
+    let proj_val = json!({
+        "kind": "containerProjectionsQuery", "requestId": 16, "ok": true,
+        "results": [
+            { "containerId": "c-ok", "kind": "projection", "projection": { "id": "c-ok" } },
+            { "containerId": "c-err", "kind": "failure", "failure": { "status": 403, "code": "FORBIDDEN", "error": "denied" } },
+        ],
+    });
+    let Some(sync_workflow_result::Result::ContainerProjectionsQuery(cp)) =
+        encode_workflow_result(&proj_val).and_then(|r| r.result)
+    else {
+        return Err("expected ContainerProjectionsQuery".into());
+    };
+    assert_eq!(cp.results.len(), 2);
+    let first = cp.results.first().ok_or("missing first")?;
+    let second = cp.results.get(1).ok_or("missing second")?;
+    assert!(matches!(
+        first.item,
+        Some(container_projection_result_item::Item::Projection(_))
+    ));
+    assert!(matches!(
+        second.item,
+        Some(container_projection_result_item::Item::Failure(ref f)) if f.status == 403
+    ));
+
+    let att_val = json!({
+        "kind": "documentAttachmentsList", "requestId": 17, "ok": true,
+        "documentId": "doc-a", "attachments": [{ "blobId": "b-1" }],
+    });
+    let Some(sync_workflow_result::Result::DocumentAttachmentsList(att)) =
+        encode_workflow_result(&att_val).and_then(|r| r.result)
+    else {
+        return Err("expected DocumentAttachmentsList".into());
+    };
+    assert!(att.ok && att.document_id == "doc-a" && att.attachments_json.len() == 1);
     Ok(())
 }

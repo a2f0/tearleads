@@ -100,7 +100,7 @@ export function mapContainerSummary(
   };
 }
 
-export function requireProjectionNode(
+function requireProjectionNode(
   node: ProjectionContainerNode | undefined,
   label: string,
 ): EngineProjectionContainerNode {
