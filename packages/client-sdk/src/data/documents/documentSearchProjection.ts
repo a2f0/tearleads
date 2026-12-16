@@ -1,11 +1,10 @@
 import { getRustPersistenceClient } from "../shared/rustClient";
-import type { DocumentRowSummary } from "./documentRowList";
+import type { DocumentRowSummary } from "./documentRowTypes";
 
-export const DOCUMENT_SEARCH_INDEX_VERSION = 2;
-export const DOCUMENT_SEARCH_MAX_BODY_CHARS = 65_536;
-export const DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS = 32_768;
-export const DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS = 8_192;
-export const DOCUMENT_SEARCH_MAX_TITLE_CHARS = 1_024;
+const DOCUMENT_SEARCH_MAX_BODY_CHARS = 65_536;
+const DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS = 32_768;
+const DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS = 8_192;
+const DOCUMENT_SEARCH_MAX_TITLE_CHARS = 1_024;
 export const DOCUMENT_SEARCH_MAX_TYPE_CHARS = 256;
 
 export interface DocumentSearchAttachmentSummary {
@@ -40,10 +39,7 @@ const MAX_INT32 = 0x7fff_ffff;
  * Collapse control characters and whitespace and cap to `maxChars` UTF-16 code
  * units without splitting surrogate pairs (`tearleads-client`).
  */
-export function normalizeDocumentSearchText(
-  value: string,
-  maxChars: number,
-): string {
+function normalizeDocumentSearchText(value: string, maxChars: number): string {
   if (Number.isNaN(maxChars) || maxChars <= 0 || value.length === 0) {
     return "";
   }

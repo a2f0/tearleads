@@ -12,7 +12,7 @@ import type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defa
 
 export type TearleadsDatabaseOptions = Omit<DatabaseOptions, "status">;
 
-/** What a host passes to `new Tearleads(options)`; every field is optional. */
+/** What a host passes to `createEngineRuntimeShell(options)`; every field is optional. */
 export interface TearleadsOptions {
   apiBaseUrl?: string | undefined;
   /** Reuse a memory-only request counter across client lifetimes. */

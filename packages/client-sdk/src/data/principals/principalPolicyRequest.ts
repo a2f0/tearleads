@@ -1,5 +1,6 @@
 import {
   buildPrincipalStateSigningInput,
+  computeUserIdentityBundleFingerprint,
   type EncapsulationKeyPair,
   encodeBuiltinGroupMetadata,
   encryptGroupMetadata,
@@ -9,6 +10,7 @@ import {
   normalizePrincipalProjectionMembers,
   type PrincipalContainerGrant,
   type PrincipalPolicyExternalAuthority,
+  type PrincipalProjectionMember,
   type SigningKeyPair,
   signPrincipalState,
   toFingerprint,
@@ -22,8 +24,33 @@ import type {
   PutPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
-import { createPrincipalProjectionMember } from "../principalContracts/principalIdentityCommitments";
-import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
+
+export interface UserEncryptionKeyTarget {
+  readonly userId: string;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
+  readonly keyFingerprint: string;
+  readonly publicKey: Uint8Array;
+}
+
+async function createPrincipalProjectionMember(
+  identity: {
+    readonly userId: string;
+    readonly identityTrustDomain: string;
+    readonly signingPublicKey: Uint8Array;
+    readonly encapsulationPublicKey: Uint8Array;
+  },
+  role: "member" | "admin",
+): Promise<PrincipalProjectionMember> {
+  if (!identity.identityTrustDomain)
+    throw new Error("Identity trust domain is unavailable");
+  return {
+    userId: identity.userId,
+    role,
+    identityBundleFingerprint:
+      await computeUserIdentityBundleFingerprint(identity),
+  };
+}
 
 interface BuildInitialGroupPolicyInput {
   readonly identityTrustDomain: string;

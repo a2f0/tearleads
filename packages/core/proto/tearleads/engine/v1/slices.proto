@@ -2,9 +2,17 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
-// ViewModel slice revision tracking for the stateful client engine.
+import "tearleads/engine/v1/containers.proto";
+import "tearleads/engine/v1/documents.proto";
+import "tearleads/engine/v1/org.proto";
+import "tearleads/engine/v1/queries.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// ViewModel slice revision tracking and live storage-backed slice snapshots
+// for the stateful client engine.
 service EngineSliceService {
   rpc ListSliceRevisions(ListSliceRevisionsRequest) returns (ListSliceRevisionsResponse);
+  rpc GetSliceSnapshot(GetSliceSnapshotRequest) returns (GetSliceSnapshotResponse);
 }
 
 message ListSliceRevisionsRequest {}
@@ -16,4 +24,159 @@ message SliceRevisionEntry {
 
 message ListSliceRevisionsResponse {
   repeated SliceRevisionEntry revisions = 1;
+}
+
+message RuntimeSliceParams {}
+
+message ExplorerSliceParams {
+  optional string organization_id = 1;
+  optional string container_id = 2;
+  optional string search_query = 3;
+  optional uint32 limit = 4;
+}
+
+message DocumentSessionSliceParams {
+  optional string local_id = 1;
+}
+
+message DocumentHistorySliceParams {
+  optional string local_id = 1;
+  bool include_payloads = 2;
+  optional uint32 limit = 3;
+}
+
+message CalendarSliceParams {
+  optional string start_date = 1;
+  optional string end_date = 2;
+}
+
+message SyncQueuesSliceParams {
+  optional string lane = 1;
+  optional string status = 2;
+  optional uint32 limit = 3;
+}
+
+message OrgManagerSliceParams {
+  optional string organization_id = 1;
+  optional string requester_user_id = 2;
+}
+
+message FavoritesSliceParams {
+  repeated string container_ids = 1;
+  repeated string document_local_ids = 2;
+}
+
+message ContactsSliceParams {
+  optional string container_id = 1;
+  optional uint32 limit = 2;
+}
+
+message SystemMonitorSliceParams {
+  optional uint32 incident_limit = 1;
+  optional uint32 intent_limit = 2;
+}
+
+message GetSliceSnapshotRequest {
+  oneof params {
+    RuntimeSliceParams runtime = 1;
+    ExplorerSliceParams explorer = 2;
+    DocumentSessionSliceParams document_session = 3;
+    DocumentHistorySliceParams document_history = 4;
+    CalendarSliceParams calendar = 5;
+    SyncQueuesSliceParams sync_queues = 6;
+    OrgManagerSliceParams org_manager = 7;
+    FavoritesSliceParams favorites = 8;
+    ContactsSliceParams contacts = 9;
+    SystemMonitorSliceParams system_monitor = 10;
+  }
+}
+
+message RuntimeSliceState {
+  string version = 1;
+  uint32 schema_version = 2;
+  uint32 table_count = 3;
+  bool sync_initialized = 4;
+  optional SyncLifecycle lifecycle = 5;
+  bool authenticated = 6;
+  optional RealtimeState realtime_state = 7;
+  bool tree_ready = 8;
+  uint64 paused_organization_count = 9;
+}
+
+message ExplorerSliceState {
+  repeated ContainerSummary containers = 1;
+  repeated DocumentSummary documents = 2;
+  repeated string search_document_ids = 3;
+  repeated string search_container_ids = 4;
+  uint64 pending_download_count = 5;
+  uint64 recovery_folder_count = 6;
+}
+
+message DocumentSessionSliceState {
+  optional string local_id = 1;
+  optional ReadDocumentResponse document = 2;
+  repeated string container_ids = 3;
+}
+
+message DocumentHistorySliceState {
+  optional string local_id = 1;
+  repeated DocumentHistoryItem updates = 2;
+}
+
+message CalendarSliceState {
+  string start_date = 1;
+  string end_date = 2;
+  repeated CalendarItem items = 3;
+}
+
+message SyncQueuesSliceState {
+  optional SyncStatus sync_status = 1;
+  repeated LocalIntentSummary intents = 2;
+  repeated LocalSyncNoticeSummary notices = 3;
+  uint64 pending_download_count = 4;
+  uint64 recovery_folder_count = 5;
+  uint64 orphaned_document_count = 6;
+}
+
+message OrgManagerSliceState {
+  repeated string paused_organization_ids = 1;
+  map<string, string> resume_resets = 2;
+  optional OrgReadModel read_model = 3;
+}
+
+message FavoritesSliceState {
+  repeated ContainerSummary containers = 1;
+  repeated DocumentSummary documents = 2;
+}
+
+message ContactsSliceState {
+  repeated ContactSummary contacts = 1;
+}
+
+message SystemMonitorSliceState {
+  string version = 1;
+  uint32 schema_version = 2;
+  uint32 table_count = 3;
+  optional SyncStatus sync_status = 4;
+  repeated string paused_organization_ids = 5;
+  repeated SecurityIncidentSummary recent_incidents = 6;
+  repeated LocalIntentSummary recent_intents = 7;
+  repeated LocalSyncNoticeSummary recent_notices = 8;
+}
+
+message GetSliceSnapshotResponse {
+  string slice = 1;
+  uint64 revision = 2;
+  oneof state {
+    RuntimeSliceState runtime = 3;
+    ExplorerSliceState explorer = 4;
+    DocumentSessionSliceState document_session = 5;
+    DocumentHistorySliceState document_history = 6;
+    CalendarSliceState calendar = 7;
+    SyncQueuesSliceState sync_queues = 8;
+    OrgManagerSliceState org_manager = 9;
+    FavoritesSliceState favorites = 10;
+    ContactsSliceState contacts = 11;
+    SystemMonitorSliceState system_monitor = 12;
+  }
 }

@@ -419,8 +419,35 @@ fn execute_share<H: EngineHostCallbacks>(
     ))
 }
 
+/// Core container KEK unwrapping shared by Protobuf and JSON handlers.
+#[inline(never)]
+pub(crate) fn unwrap_container_keks_core(
+    projection: &Value,
+    parsed_keys: &CallerUnwrapKeys,
+    fallback_keys: Option<&CallerUnwrapKeys>,
+) -> Result<
+    tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
+    (&'static str, String),
+> {
+    if !projection.is_object() {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing 'projection' object",
+        ));
+    }
+    let caller_keys = merge_caller_keys(parsed_keys, fallback_keys);
+    unwrap_container_kek_path_for_mutation(
+        &PureRustBulkCrypto,
+        projection,
+        &caller_keys,
+        &tearleads_core::canonical::StringMap::new(),
+    )
+    .map_err(|e| ("crypto_error", e.to_string()))
+}
+
 /// Pure-local command: unwraps all accessible current and historical container
 /// KEKs along a verified `ContainerWriterProjectionResponse`.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub(crate) fn cmd_unwrap_container_keks(
     params: &Value,
@@ -433,14 +460,7 @@ pub(crate) fn cmd_unwrap_container_keks(
             crate::cmd_errors::err_msg("invalid_params", "missing 'projection' object")
         })?;
     let parsed_keys = crate::commands_remote_containers_parse::parse_caller_keys(params)?;
-    let caller_keys = merge_caller_keys(&parsed_keys, fallback_keys);
-    let unwrapped = unwrap_container_kek_path_for_mutation(
-        &PureRustBulkCrypto,
-        projection,
-        &caller_keys,
-        &tearleads_core::canonical::StringMap::new(),
-    )
-    .map_err(|e| ("crypto_error", e.to_string()))?;
+    let unwrapped = unwrap_container_keks_core(projection, &parsed_keys, fallback_keys)?;
     let mut keys_map = serde_json::Map::with_capacity(unwrapped.len());
     for (epoch_id, kek) in &unwrapped {
         keys_map.insert(

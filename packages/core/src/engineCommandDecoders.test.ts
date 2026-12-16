@@ -9,7 +9,7 @@ import {
   decodeOrgReadModel,
   decodeOrgSyncPauses,
 } from "./engineCommandDecoders";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
+import { decodeSyncStatus } from "./engineWasmSyncDecoders";
 
 function baseSyncStatus(lastWorkflowResult: unknown): Record<string, unknown> {
   return {
@@ -29,7 +29,7 @@ function baseSyncStatus(lastWorkflowResult: unknown): Record<string, unknown> {
 
 describe("engineWasmSyncDecoders workflow results", () => {
   test("decodes documentPullPage success and error variants", () => {
-    const syncOk = createEngineWasmSyncMethods(() =>
+    const okStatus = decodeSyncStatus(
       baseSyncStatus({
         kind: "documentPullPage",
         ok: true,
@@ -50,7 +50,6 @@ describe("engineWasmSyncDecoders workflow results", () => {
         },
       }),
     );
-    const okStatus = syncOk.syncStatus();
     expect(okStatus.lastWorkflowResult).toEqual({
       kind: "documentPullPage",
       ok: true,
@@ -71,7 +70,7 @@ describe("engineWasmSyncDecoders workflow results", () => {
       },
     });
 
-    const syncErr = createEngineWasmSyncMethods(() =>
+    const errStatus = decodeSyncStatus(
       baseSyncStatus({
         error: "network failed",
         kind: "documentPullPage",
@@ -79,7 +78,7 @@ describe("engineWasmSyncDecoders workflow results", () => {
         requestId: 8,
       }),
     );
-    expect(syncErr.syncStatus().lastWorkflowResult).toEqual({
+    expect(errStatus.lastWorkflowResult).toEqual({
       error: "network failed",
       kind: "documentPullPage",
       ok: false,
@@ -88,7 +87,7 @@ describe("engineWasmSyncDecoders workflow results", () => {
   });
 
   test("decodes containerProjectionsQuery projection, failure, and error branches", () => {
-    const syncOk = createEngineWasmSyncMethods(() =>
+    const decoded = decodeSyncStatus(
       baseSyncStatus({
         kind: "containerProjectionsQuery",
         ok: true,
@@ -119,8 +118,7 @@ describe("engineWasmSyncDecoders workflow results", () => {
           },
         ],
       }),
-    );
-    const decoded = syncOk.syncStatus().lastWorkflowResult;
+    ).lastWorkflowResult;
     expect(decoded).toMatchObject({
       kind: "containerProjectionsQuery",
       ok: true,
@@ -139,25 +137,27 @@ describe("engineWasmSyncDecoders workflow results", () => {
       });
     }
 
-    const badItem = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({
-        kind: "containerProjectionsQuery",
-        ok: true,
-        requestId: 12,
-        results: [{ containerId: "ctr-1", kind: "bogus" }],
-      }),
-    );
-    expect(() => badItem.syncStatus()).toThrow(/projectionItem kind/);
+    expect(() =>
+      decodeSyncStatus(
+        baseSyncStatus({
+          kind: "containerProjectionsQuery",
+          ok: true,
+          requestId: 12,
+          results: [{ containerId: "ctr-1", kind: "bogus" }],
+        }),
+      ),
+    ).toThrow(/projectionItem kind/);
 
-    const errQuery = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({
-        error: "org paused",
-        kind: "containerProjectionsQuery",
-        ok: false,
-        requestId: 13,
-      }),
-    );
-    expect(errQuery.syncStatus().lastWorkflowResult).toEqual({
+    expect(
+      decodeSyncStatus(
+        baseSyncStatus({
+          error: "org paused",
+          kind: "containerProjectionsQuery",
+          ok: false,
+          requestId: 13,
+        }),
+      ).lastWorkflowResult,
+    ).toEqual({
       error: "org paused",
       kind: "containerProjectionsQuery",
       ok: false,
@@ -166,16 +166,17 @@ describe("engineWasmSyncDecoders workflow results", () => {
   });
 
   test("decodes documentAttachmentsList, purgeProofFetch errors, and rejects unknown kinds", () => {
-    const attOk = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({
-        attachments: [{ bindingId: "b-1", blobId: "blob-1" }],
-        documentId: "doc-9",
-        kind: "documentAttachmentsList",
-        ok: true,
-        requestId: 14,
-      }),
-    );
-    expect(attOk.syncStatus().lastWorkflowResult).toEqual({
+    expect(
+      decodeSyncStatus(
+        baseSyncStatus({
+          attachments: [{ bindingId: "b-1", blobId: "blob-1" }],
+          documentId: "doc-9",
+          kind: "documentAttachmentsList",
+          ok: true,
+          requestId: 14,
+        }),
+      ).lastWorkflowResult,
+    ).toEqual({
       attachments: [{ bindingId: "b-1", blobId: "blob-1" }],
       documentId: "doc-9",
       kind: "documentAttachmentsList",
@@ -183,16 +184,17 @@ describe("engineWasmSyncDecoders workflow results", () => {
       requestId: 14,
     });
 
-    const attErr = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({
-        documentId: "doc-9",
-        error: "timeout",
-        kind: "documentAttachmentsList",
-        ok: false,
-        requestId: 15,
-      }),
-    );
-    expect(attErr.syncStatus().lastWorkflowResult).toEqual({
+    expect(
+      decodeSyncStatus(
+        baseSyncStatus({
+          documentId: "doc-9",
+          error: "timeout",
+          kind: "documentAttachmentsList",
+          ok: false,
+          requestId: 15,
+        }),
+      ).lastWorkflowResult,
+    ).toEqual({
       documentId: "doc-9",
       error: "timeout",
       kind: "documentAttachmentsList",
@@ -200,16 +202,17 @@ describe("engineWasmSyncDecoders workflow results", () => {
       requestId: 15,
     });
 
-    const purgeErr = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({
-        documentId: "doc-9",
-        error: "404",
-        kind: "purgeProofFetch",
-        ok: false,
-        requestId: 16,
-      }),
-    );
-    expect(purgeErr.syncStatus().lastWorkflowResult).toEqual({
+    expect(
+      decodeSyncStatus(
+        baseSyncStatus({
+          documentId: "doc-9",
+          error: "404",
+          kind: "purgeProofFetch",
+          ok: false,
+          requestId: 16,
+        }),
+      ).lastWorkflowResult,
+    ).toEqual({
       documentId: "doc-9",
       error: "404",
       kind: "purgeProofFetch",
@@ -217,10 +220,11 @@ describe("engineWasmSyncDecoders workflow results", () => {
       requestId: 16,
     });
 
-    const unknown = createEngineWasmSyncMethods(() =>
-      baseSyncStatus({ kind: "futureKind", ok: true, requestId: 17 }),
-    );
-    expect(() => unknown.syncStatus()).toThrow(/Unknown engine-wasm workflow/);
+    expect(() =>
+      decodeSyncStatus(
+        baseSyncStatus({ kind: "futureKind", ok: true, requestId: 17 }),
+      ),
+    ).toThrow(/Unknown engine-wasm workflow/);
   });
 });
 

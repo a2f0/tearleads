@@ -16,59 +16,31 @@ import {
 } from "./engineMutationDecoders";
 import type { EngineMutationMethods } from "./engineMutationTypes";
 
-type SyncCallJson = (
-  method: string,
-  params: Record<string, unknown>,
-) => Record<string, unknown>;
-
 type AsyncCallJson = (
   method: string,
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 
-type ModeMutationMethods<Async extends boolean> = {
+type AsyncMutationMethods = {
   readonly [K in keyof EngineMutationMethods]: (
     ...args: Parameters<EngineMutationMethods[K]>
-  ) => Async extends true
-    ? Promise<ReturnType<EngineMutationMethods[K]>>
-    : ReturnType<EngineMutationMethods[K]>;
+  ) => Promise<ReturnType<EngineMutationMethods[K]>>;
 };
 
-type MethodAdapter<Async extends boolean> = <T>(
+type AsyncMethodAdapter = <T>(
   method: string,
   params: Record<string, unknown>,
   decode: (raw: Record<string, unknown>) => T,
-) => Async extends true ? Promise<T> : T;
+) => Promise<T>;
 
-type ProtoMigratedMutationMethod =
-  | "cancelContainerMove"
-  | "createChildContainer"
-  | "deleteContainer"
-  | "discardBlockedContainerCreate"
-  | "emptyTrash"
-  | "ensureSystemContainer"
-  | "moveContainer"
-  | "purgeContainer"
-  | "purgeDocument"
-  | "relinkDocument"
-  | "renameContainer"
-  | "restoreDocumentContent"
-  | "setContainerIcon";
+type SeedMutationMethod =
+  | "seedLocalContinuity"
+  | "seedLocalSyncRefusals"
+  | "seedVerifyLocal";
 
-type EngineSyncJsonMutationMethods = Omit<
-  EngineMutationMethods,
-  ProtoMigratedMutationMethod
->;
-
-function buildSeedMutationMethods<Async extends boolean>(
-  invoke: MethodAdapter<Async>,
-): {
-  readonly [K in keyof EngineSyncJsonMutationMethods]: (
-    ...args: Parameters<EngineSyncJsonMutationMethods[K]>
-  ) => Async extends true
-    ? Promise<ReturnType<EngineSyncJsonMutationMethods[K]>>
-    : ReturnType<EngineSyncJsonMutationMethods[K]>;
-} {
+function buildSeedMutationMethods(
+  invoke: AsyncMethodAdapter,
+): Pick<AsyncMutationMethods, SeedMutationMethod> {
   return {
     seedLocalContinuity: (params) =>
       invoke("seedLocalContinuity", { ...params }, decodeSeedLocalContinuity),
@@ -83,16 +55,10 @@ function buildSeedMutationMethods<Async extends boolean>(
   };
 }
 
-function buildProtoMigratedMutationMethods<Async extends boolean>(
-  invoke: MethodAdapter<Async>,
+function buildCoreMutationMethods(
+  invoke: AsyncMethodAdapter,
   runtimePeerSeed: string,
-): {
-  readonly [K in ProtoMigratedMutationMethod]: (
-    ...args: Parameters<EngineMutationMethods[K]>
-  ) => Async extends true
-    ? Promise<ReturnType<EngineMutationMethods[K]>>
-    : ReturnType<EngineMutationMethods[K]>;
-} {
+): Omit<AsyncMutationMethods, SeedMutationMethod> {
   const withSeed = <P extends { readonly runtimePeerSeed?: string }>(
     params: P,
   ): Record<string, unknown> => ({
@@ -168,22 +134,14 @@ function buildProtoMigratedMutationMethods<Async extends boolean>(
   };
 }
 
-export function createEngineMutationMethods(
-  callJson: SyncCallJson,
-): EngineSyncJsonMutationMethods {
-  return buildSeedMutationMethods<false>((method, params, decode) =>
-    decode(callJson(method, params)),
-  );
-}
-
 export function createAsyncMutationMethods(
   callJson: AsyncCallJson,
   runtimePeerSeed: string,
-): ModeMutationMethods<true> {
-  const invoke: MethodAdapter<true> = async (method, params, decode) =>
+): AsyncMutationMethods {
+  const invoke: AsyncMethodAdapter = async (method, params, decode) =>
     decode(await callJson(method, params));
   return {
-    ...buildProtoMigratedMutationMethods<true>(invoke, runtimePeerSeed),
-    ...buildSeedMutationMethods<true>(invoke),
+    ...buildCoreMutationMethods(invoke, runtimePeerSeed),
+    ...buildSeedMutationMethods(invoke),
   };
 }

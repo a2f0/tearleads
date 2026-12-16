@@ -2,11 +2,6 @@
   "approvedStarExports": {
     "packages/api-shared/src/schema.ts": ["./schema/index"],
     "packages/api/src/worker/loro/index.ts": ["loro-crdt/web"],
-    "packages/client-sdk/src/data/documents/index.ts": [
-      "./documentSummary",
-      "./documentConstants",
-      "./documentContent"
-    ],
     "packages/crypto/src/keying/index.ts": [
       "./access/accessEvent",
       "./access/accessEventTypes",
@@ -49,17 +44,9 @@
       "lines": 534,
       "bytes": 16474
     },
-    "docs/developer/client-sdk/public-api.md": {
-      "lines": 860,
-      "bytes": 64131
-    },
     "docs/limits-hard.md": {
       "lines": 313,
       "bytes": 52242
-    },
-    "docs/subsystems.md": {
-      "lines": 154,
-      "bytes": 42023
     },
     "formal/tla/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -80,14 +67,6 @@
     "formal/tla/document-sync/VoidUpdateProgress.tla": {
       "lines": 621,
       "bytes": 31883
-    },
-    "packages/client-sdk/src/index.ts": {
-      "lines": 650,
-      "bytes": 19927
-    },
-    "packages/client-sdk/src/workflows/README.md": {
-      "lines": 612,
-      "bytes": 42636
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,
@@ -128,9 +107,6 @@
       "biomeIgnore": 1
     },
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
-      "biomeIgnore": 1
-    },
-    "packages/client-sdk/src/workflows/containers/child/revoke.ts": {
       "biomeIgnore": 1
     }
   }

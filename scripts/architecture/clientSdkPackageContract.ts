@@ -57,10 +57,6 @@ const clientSdkSupportedPackageExports = {
     default: "./dist/sqlite/index.js",
     types: "./dist/sqlite/index.d.ts",
   },
-  "./testing": {
-    default: "./dist/data/trustedUserIdentity/testFixtures.js",
-    types: "./dist/data/trustedUserIdentity/testFixtures.d.ts",
-  },
 } as const;
 // The SQLite worker files a host serves, exported by path.
 const clientSdkSupportedAssetExports = {
@@ -73,10 +69,8 @@ const clientSdkSupportedAssetExports = {
 export const clientSdkRootWorkflowFacadeReExports = [
   "./workflows/blobs",
   "./workflows/container-contents",
-  "./workflows/containers",
   "./workflows/documents",
   "./workflows/organizations",
-  "./workflows/principals",
   "./workflows/registration",
   "./workflows/root",
 ] as const;

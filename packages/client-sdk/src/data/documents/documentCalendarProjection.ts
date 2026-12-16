@@ -1,7 +1,5 @@
 import { getRustPersistenceClient } from "../shared/rustClient";
-import type { DocumentRowSummary } from "./documentRowList";
-
-export const DOCUMENT_CALENDAR_INDEX_VERSION = 1;
+import type { DocumentRowSummary } from "./documentRowTypes";
 
 export const DOCUMENT_CALENDAR_CATEGORIES = [
   "event",
@@ -94,7 +92,6 @@ export interface NormalizedDocumentCalendarProjection {
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CLOCK_TIME_PATTERN = /^(\d{2}):(\d{2})$/;
-const CATEGORY_SET: ReadonlySet<string> = new Set(DOCUMENT_CALENDAR_CATEGORIES);
 const RECURRENCE_SET: ReadonlySet<string> = new Set(
   DOCUMENT_CALENDAR_RECURRENCES,
 );
@@ -147,35 +144,10 @@ export function isValidCalendarClockTime(value: string): boolean {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
 }
 
-export function isDocumentCalendarCategory(
-  value: string,
-): value is DocumentCalendarCategory {
-  return CATEGORY_SET.has(value);
-}
-
 export function isDocumentCalendarRecurrence(
   value: string,
 ): value is DocumentCalendarRecurrence {
   return RECURRENCE_SET.has(value);
-}
-
-export function serializeCalendarExdates(
-  exdates: ReadonlyArray<string>,
-): string {
-  return getRustPersistenceClient()
-    .normalizeCalendarExdates({ exdates: [...exdates] })
-    .exdates.join(",");
-}
-
-export function parseCalendarExdates(serialized: string): string[] {
-  if (serialized.trim().length === 0) {
-    return [];
-  }
-  return [
-    ...getRustPersistenceClient().normalizeCalendarExdates({
-      exdates: serialized.split(","),
-    }).exdates,
-  ];
 }
 
 function optString(value: string | null | undefined): string | undefined {

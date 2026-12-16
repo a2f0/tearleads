@@ -30,43 +30,18 @@ use crate::sync_state::DriverEvent;
 fn require_sync(
     state: &mut WasmEngineState,
 ) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
-    state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })
+    state.require_sync_mut()
 }
 
 fn resolve_now_iso(params: &Value, now_ms: u64) -> Result<String, (&'static str, String)> {
     Ok(opt_str(params, "nowIso")?.map_or_else(|| format_epoch_ms_iso(now_ms), str::to_owned))
 }
 
-fn start_tape_cmd<H: EngineHostCallbacks>(
+pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
-    spec: RemoteTapeSpec,
-    requires_session: bool,
-) -> Result<Value, (&'static str, String)> {
-    let now_ms = host.now_ms();
-    let now_iso = resolve_now_iso(params, now_ms)?;
-    let claim_token_digest = parse_claim_token_for_spec(&spec, params)?;
-    require_sync(state)?.start_remote_tape(
-        host,
-        spec,
-        requires_session,
-        now_ms,
-        now_iso,
-        claim_token_digest,
-    )
-}
-
-pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     match opt_str(params, "operation")? {
         Some("verifyDocumentHistory") => {
             return require_sync(state)?.start_verify_document_history(host, params);
@@ -92,17 +67,17 @@ pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
         _ => {}
     }
     let spec = RemoteTapeSpec::ContainerMutation(Box::new(parse_container_mutation_spec(params)?));
-    start_tape_cmd(host, state, params, spec, true)
+    start_tape_cmd_raw(host, state, params, spec, true)
 }
 
-pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
+pub(crate) fn start_remote_auth_workflow_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
-) -> Result<Value, (&'static str, String)> {
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let parsed = parse_auth_workflow_spec(params)?;
     let req_sess = parsed.requires_session();
-    start_tape_cmd(
+    start_tape_cmd_raw(
         host,
         state,
         params,
@@ -111,35 +86,110 @@ pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
     )
 }
 
+pub(crate) fn start_remote_org_workflow_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    let operation = req_str(params, "operation")?;
+    if operation == "syncReadModel" {
+        let now_iso = resolve_now_iso(params, host.now_ms())?;
+        let org_id = req_str(params, "organizationId")?.to_owned();
+        let effects = require_sync(state)?.start_org_read_model_sync(
+            host,
+            org_id,
+            req_str(params, "requesterUserId")?,
+            now_iso,
+        )?;
+        return Ok((effects, None));
+    }
+    let parsed = parse_org_workflow_spec(operation, params)?;
+    let req_sess = parsed.requires_session();
+    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parsed));
+    start_tape_cmd_raw(host, state, params, spec, req_sess)
+}
+
+pub(crate) fn start_remote_root_admin_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    let spec = RemoteTapeSpec::RootAdmin(Box::new(parse_root_admin_spec(params)?));
+    start_tape_cmd_raw(host, state, params, spec, true)
+}
+
+fn start_tape_cmd_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+    spec: RemoteTapeSpec,
+    requires_session: bool,
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    let now_ms = host.now_ms();
+    let now_iso = resolve_now_iso(params, now_ms)?;
+    let claim_token_digest = parse_claim_token_for_spec(&spec, params)?;
+    require_sync(state)?.start_remote_tape_raw(
+        host,
+        spec,
+        requires_session,
+        now_ms,
+        now_iso,
+        claim_token_digest,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_raw_status(
+    state: &WasmEngineState,
+    (effects, workflow): RemoteTapeRawOutput,
+) -> Result<Value, (&'static str, String)> {
+    let rt = state.sync.as_ref().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            "sync runtime is not initialized; call syncInit first".to_owned(),
+        )
+    })?;
+    Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let raw = start_remote_container_mutation_raw(host, state, params)?;
+    encode_raw_status(state, raw)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let raw = start_remote_auth_workflow_raw(host, state, params)?;
+    encode_raw_status(state, raw)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let operation = req_str(params, "operation")?;
-    if operation == "syncReadModel" {
-        let now_iso = resolve_now_iso(params, host.now_ms())?;
-        let org_id = req_str(params, "organizationId")?.to_owned();
-        return require_sync(state)?.start_org_read_model_sync(
-            host,
-            org_id,
-            req_str(params, "requesterUserId")?,
-            now_iso,
-        );
-    }
-    let parsed = parse_org_workflow_spec(operation, params)?;
-    let req_sess = parsed.requires_session();
-    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parsed));
-    start_tape_cmd(host, state, params, spec, req_sess)
+    let raw = start_remote_org_workflow_raw(host, state, params)?;
+    encode_raw_status(state, raw)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let spec = RemoteTapeSpec::RootAdmin(Box::new(parse_root_admin_spec(params)?));
-    start_tape_cmd(host, state, params, spec, true)
+    let raw = start_remote_root_admin_raw(host, state, params)?;
+    encode_raw_status(state, raw)
 }
 
 pub(crate) type RemoteTapeRawOutput = (Vec<HostEffect>, Option<Value>);
@@ -264,26 +314,6 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn start_remote_tape<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        spec: RemoteTapeSpec,
-        requires_session: bool,
-        now_ms: u64,
-        now_iso: String,
-        claim_token_digest: Option<[u8; 32]>,
-    ) -> Result<Value, (&'static str, String)> {
-        let (effects, workflow) = self.start_remote_tape_raw(
-            host,
-            spec,
-            requires_session,
-            now_ms,
-            now_iso,
-            claim_token_digest,
-        )?;
-        Ok(self.status_json_with_workflow(&effects, workflow.as_ref()))
-    }
-
     pub(crate) fn schedule_remote_http(
         &mut self,
         op: RemoteWorkflowOpState,
@@ -299,16 +329,6 @@ impl WasmSyncRuntime {
             request_id,
             request,
         });
-    }
-
-    pub(crate) fn emit_remote_http(
-        &mut self,
-        op: RemoteWorkflowOpState,
-        request: HttpRequest,
-    ) -> Value {
-        let mut effects = Vec::new();
-        self.schedule_remote_http(op, request, &mut effects);
-        self.status_json(&effects)
     }
 
     /// Resumes an in-flight remote workflow with one delivered HTTP response/error.

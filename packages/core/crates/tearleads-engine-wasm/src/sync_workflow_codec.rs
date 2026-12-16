@@ -2,14 +2,19 @@
 
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::sync::attachments::BlobAttachmentSummaryWire;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire;
 use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
-use crate::sync_effects::{PendingHttpOp, encode_host_effects};
+use crate::sync_effects::PendingHttpOp;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sync_effects::encode_host_effects;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Value> {
@@ -155,10 +160,12 @@ pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Va
 }
 
 impl WasmSyncRuntime {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
         self.status_json_with_workflow(effects, None)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn status_json_with_workflow(
         &self,
         effects: &[HostEffect],
@@ -291,7 +298,7 @@ impl WasmSyncRuntime {
         }))
     }
 
-    pub(crate) fn try_cached_container_projections_status(
+    pub(crate) fn try_cached_container_projections_raw(
         &mut self,
         container_ids: &[String],
     ) -> Option<Value> {
@@ -317,13 +324,12 @@ impl WasmSyncRuntime {
             })
             .collect();
         let request_id = self.driver.alloc_request_id();
-        let wf_result = json!({
+        Some(json!({
             "kind": "containerProjectionsQuery",
             "requestId": request_id,
             "ok": true,
             "results": results,
-        });
-        Some(self.status_json_with_workflow(&[], Some(&wf_result)))
+        }))
     }
 
     pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(

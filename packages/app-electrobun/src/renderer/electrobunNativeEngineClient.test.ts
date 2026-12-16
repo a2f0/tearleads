@@ -17,6 +17,9 @@ const STUB_VERSION_RPC_RESPONSE = new Uint8Array([
   0x22, 0x04, 0x6e, 0x6f, 0x74, 0x65,
 ]);
 
+// Encoded RpcResponse { payload: TakeRemoteWorkflowResultResponse { found: false, workflow_id: 1 } }.
+const STUB_CLAIM_RPC_RESPONSE = new Uint8Array([0x0a, 0x02, 0x10, 0x01]);
+
 function makeStubBridge(
   postJson: ElectrobunNativeBridgeClient["postJson"],
   postBinary: ElectrobunNativeBridgeClient["postBinary"] = async () =>
@@ -85,9 +88,10 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls).toEqual(["open"]);
   });
 
-  test("forwards proto, call, and close RPCs through the bridge", async () => {
+  test("forwards proto and close RPCs through the bridge with zero JSON call RPCs", async () => {
     const seenMethods: string[] = [];
     let openedConnectionId = "";
+    let protoIndex = 0;
     const bridge = makeStubBridge(
       async (_path, payload) => {
         if (typeof payload !== "object" || payload === null) {
@@ -101,15 +105,6 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
           return { ok: true };
         }
         expect(connectionId).toBe(openedConnectionId);
-        if (method === "call") {
-          return {
-            ok: true,
-            responseJson: JSON.stringify({
-              ok: true,
-              result: { found: false, workflowId: 1 },
-            }),
-          };
-        }
         return { ok: true };
       },
       async (path, body, headers) => {
@@ -119,7 +114,10 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
         );
         expect(body.byteLength).toBeGreaterThan(0);
         seenMethods.push("proto");
-        return STUB_VERSION_RPC_RESPONSE.slice();
+        protoIndex += 1;
+        return protoIndex === 1
+          ? STUB_VERSION_RPC_RESPONSE.slice()
+          : STUB_CLAIM_RPC_RESPONSE.slice();
       },
     );
 
@@ -149,7 +147,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       result: { found: false, workflowId: 1 },
     });
     await client.close();
-    expect(seenMethods).toEqual(["open", "proto", "call", "close"]);
+    expect(seenMethods).toEqual(["open", "proto", "proto", "close"]);
   });
 
   test("routes client.deleteDatabase() and deleteElectrobunNativeEngineDatabase() through /__electrobun/native/engine", async () => {

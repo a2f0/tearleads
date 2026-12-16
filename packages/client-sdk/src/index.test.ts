@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import * as rootEntrypoint from "./index";
 import {
-  type AttachmentRemovalMarkerSettlement,
   type BlobInfoInput,
   blobByteSourceInputLength,
   type ContainerDocumentObjectSyncState,
@@ -10,6 +9,7 @@ import {
   createContainerDocumentObjectSyncState,
   createDocumentProjectorRegistry,
   createEncryptedBlobStore,
+  createEngineRuntimeShell,
   createIndexedDbWrappingKeyKeystore,
   createLocalKeyring,
   createLocalStorageLocalKeyringManifestStore,
@@ -22,33 +22,10 @@ import {
   createWebViewLocalKeyring,
   DEFAULT_DOCUMENT_KIND,
   type DocumentAttachmentUpload,
-  getDocumentClientProjectionTables,
   isPinCodeWrappedLocalSecretEnvelope,
   readBlobByteSource,
-  type SettleAttachmentRemovalMarkerInput,
   syncedContainerDocumentObjectSyncState,
 } from "./index";
-
-test("root entrypoint names the removal-marker settle contract", () => {
-  const dropped: AttachmentRemovalMarkerSettlement = {
-    marker: { status: "dropped" },
-    pending: null,
-    row: null,
-    write: "delete",
-  };
-  const input: SettleAttachmentRemovalMarkerInput = {
-    localId: "document-1",
-    settle: ({ committed, row }) =>
-      committed === undefined && row === null
-        ? { ...dropped, marker: { status: "superseded" }, write: "none" }
-        : dropped,
-    slotId: "slot-1",
-    stillCurrent: () => true,
-  };
-
-  expect(input.settle({ committed: undefined, row: null }).write).toBe("none");
-  expect(input.stillCurrent()).toBe(true);
-});
 
 test("root entrypoint exposes public facade symbols", () => {
   const upload: DocumentAttachmentUpload = {
@@ -67,6 +44,7 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(blobInfoInput.query).toBe("blob-1");
   expect(DEFAULT_DOCUMENT_KIND).toBe("note");
   expect(createDocumentProjectorRegistry).toBeFunction();
+  expect(createEngineRuntimeShell).toBeFunction();
   expect(createBlobByteSource).toBeFunction();
   expect(createEncryptedBlobStore).toBeFunction();
   expect(createBrowserLocalKeyring).toBeFunction();
@@ -81,48 +59,28 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(createWebViewLocalKeyring).toBeFunction();
   expect(isPinCodeWrappedLocalSecretEnvelope).toBeFunction();
   expect(readBlobByteSource).toBeFunction();
-  expect(getDocumentClientProjectionTables).toBeFunction();
   expect(createMemoryBlobStore).toBeFunction();
   expect(syncState.status).toBe("pending");
   expect(syncedContainerDocumentObjectSyncState.status).toBe("synced");
 });
 
-// The deliberate public runtime (value) surface of the root entry point. The
-// architecture lint guarantees the root barrel only re-exports from approved
-// facade modules, and knip treats this file as a package entry, so neither
-// catches a NEW symbol added to an already-approved facade barrel silently
-// widening the public API. This inventory does: any added/removed value export
-// fails here, forcing a reviewed, intentional contract change. When you mean to
-// change the public surface, update this list in the same PR.
+// The deliberate public runtime (value) surface of the root entry point. Any
+// added or removed value export fails here, forcing an intentional contract
+// review.
 const EXPECTED_ROOT_VALUE_EXPORTS = [
   "ApiRequestMetrics",
   "BACKUP_HEADER_SIZE",
   "BACKUP_MIME_TYPE",
   "BLOB_BIND_TRACE_FRAGMENT",
-  "BLOB_BIND_TRACE_PATTERN",
   "BLOB_THUMBNAIL_EDGES",
   "BackupRestoreConflictError",
-  "BlobAttachmentService",
   "Blobs",
-  "ContainerAuthorAccessError",
-  "ContainerCarriedRekeyLimitError",
-  "ContainerKekRepairInaccessibleError",
-  "ContainerKekRepairRequiredError",
-  "ContainerKeyringOverrideStaleError",
-  "ContainerMutationService",
   "ContainerPathTooDeepError",
-  "DEFAULT_DOCUMENT_ACCESS_EPOCH",
   "DEFAULT_DOCUMENT_ID",
   "DEFAULT_DOCUMENT_KIND",
   "DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME",
   "DOCUMENTS_APP_KIND",
   "DOCUMENT_CALENDAR_CATEGORIES",
-  "DOCUMENT_CALENDAR_RECURRENCES",
-  "DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS",
-  "DOCUMENT_SEARCH_MAX_BODY_CHARS",
-  "DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS",
-  "DOCUMENT_SEARCH_MAX_TITLE_CHARS",
-  "DOCUMENT_SEARCH_MAX_TYPE_CHARS",
   "DOCUMENT_SYNC_TRACE_FRAGMENT",
   "Database",
   "DirectCheckoutUnavailableError",
@@ -135,7 +93,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "ENV_FILE_VARIABLE_VALUE_FIELD",
   "Events",
   "GroupShareNameMismatchError",
-  "HistoricalWrapUnavailableError",
   "IDENTITY_KEY_PACKAGE_FORMAT",
   "LEGAL_DOCUMENT_URLS",
   "LEGAL_TERMS_VERSION",
@@ -147,7 +104,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME",
   "PendingPrincipalMutationError",
   "PrincipalMutationOutcomeUnknownError",
-  "PrincipalPolicyHistoryReadError",
   "PurchaseAbortedError",
   "PurchaseAlreadyOwnedError",
   "PurchaseCancelledError",
@@ -163,22 +119,12 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "UnreadablePrincipalMutationError",
   "UnverifiedUserIdentityError",
   "WRAPPED_LOCAL_SECRET_FORMAT",
-  "addDocumentAttachments",
-  "backfillDocumentCalendarIndex",
-  "backfillDocumentSearchIndex",
   "backupFileRequiresPassword",
   "blobByteSourceInputLength",
   "blobThumbnailNamespace",
   "buildInitialGroupPolicyRequest",
-  "buildMaterializedContainerRekeyPlan",
-  "buildMaterializedDocumentCreatePlan",
   "buildOrganizationProfileDocumentPatch",
-  "buildRootContainerCreatePlan",
   "buildRosterProfileDocumentPatch",
-  "cacheReferencedPrincipalPolicies",
-  "captureAcknowledgedPrincipalPredecessor",
-  "classifyContainerWriteRefusal",
-  "containerWriterProjectionFromRekeyPlan",
   "createBlobByteSource",
   "createBlobStore",
   "createBrowserLocalKeyring",
@@ -188,7 +134,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createCoLocatedRustBlobStore",
   "createContainerDocumentObjectSyncState",
   "createDirectEngineTransport",
-  "createDocumentProjectionUserKeyResolver",
   "createDocumentProjectorRegistry",
   "createDocumentSignerDeviceId",
   "createDomainScope",
@@ -214,9 +159,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createWebViewLocalKeyring",
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
-  "defaultDocumentProjectorRegistry",
-  "defaultDocumentsPersistence",
-  "deletePersistedDocument",
   "deriveContainerSystemSlot",
   "deriveOrganizationMetadataContainerSystemSlot",
   "deriveOrganizationRosterProfileContainerSystemSlot",
@@ -224,25 +166,14 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "deriveRemoteEngineBlobKey",
   "deriveStableDocumentId",
   "deriveStoredDocumentTitle",
-  "documentReadPersistence",
   "encodeLocalKeyringSqliteKey",
-  "ensureDocumentAttachmentStructure",
-  "ensureDocumentCalendarSchema",
-  "ensureDocumentSearchSchema",
-  "extractStoredDocumentCalendarProjection",
-  "extractStoredDocumentSearchProjection",
-  "fetchContainerKekLog",
-  "getDocumentAttachments",
-  "getDocumentClientProjectionTables",
   "getOrganizationProfileDocumentLocalId",
   "getRosterProfileDocumentLocalId",
   "getRuntimePeerSeed",
   "getStoredDocumentTypeLabel",
   "getUntitledDocumentTitle",
-  "initializeStoredDocumentKind",
   "isBlobThumbnailSourceType",
   "isDatabaseUnavailableError",
-  "isDocumentCalendarCategory",
   "isDocumentCalendarRecurrence",
   "isEmptyDocumentHistoryChange",
   "isPinCodeWrappedLocalSecretEnvelope",
@@ -250,57 +181,21 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "isValidCalendarClockTime",
   "isValidEnvFileVariableName",
   "isValidIsoCalendarDate",
-  "joinDocumentSearchParts",
-  "liftRootIdentitySuspension",
-  "listRootAuditEvents",
-  "listRootDataUsageReport",
-  "listRootIdentities",
-  "listRootIdentityOrganizations",
-  "listRootJobRuns",
-  "listRootJobs",
-  "listRootOrganizationIdentities",
-  "listRootOrganizationRevenuecatEvents",
-  "listRootOrganizations",
-  "listRootRevenuecatEventsReport",
-  "loadRootIdentity",
-  "loadRootJobRun",
-  "loadRootOpsHealthReport",
-  "loadRootOrganization",
-  "loadRootOrganizationDataUsage",
   "localKeyringScopeKey",
-  "normalizeDocumentCalendarProjection",
-  "normalizeDocumentSearchText",
   "normalizeLocalKeyringScope",
   "parseEnvFileText",
   "parseIdentityKeyPackage",
   "parseLocalKeyringManifest",
-  "persistedDocumentCreateStateFromResponse",
   "projectStoredDocumentState",
   "purgeOpfsBlobStore",
   "readBackupFileHeader",
   "readBlobByteSource",
   "readOrganizationProfileName",
-  "readStoredDocumentState",
-  "readStringDocumentField",
-  "rebuildKeyringEntriesFromLog",
-  "recoverKeyringEntryFromWraps",
-  "recoverPrincipalPolicyHistory",
-  "recoverProjectionPolicyHistory",
-  "recoverScopedPrincipalPolicyHistory",
-  "resolveDocumentCreateAuthor",
-  "resolveOpIdAttribution",
   "resolveOrganizationBillingView",
-  "rootContainerWriterProjectionFromCreatePlan",
   "rotateRuntimePeerSeed",
-  "sameDocumentAttachments",
   "serializeLocalKeyringManifest",
-  "summarizeDocumentContributors",
-  "suspendRootIdentity",
   "syncedContainerDocumentObjectSyncState",
-  "unwrapContainerKekPath",
-  "unwrapDocumentContentKeyTarget",
   "wrapEncryptedBlobStore",
-  "writeStoredDocumentFields",
   "writerByPeerId",
 ] as const;
 

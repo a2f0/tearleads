@@ -24,7 +24,9 @@ import {
   type SyncWorkflowResult,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 
-function mapSyncLifecycle(value: SyncLifecycle): EngineWasmSyncLifecycle {
+export function mapSyncLifecycle(
+  value: SyncLifecycle,
+): EngineWasmSyncLifecycle {
   switch (value) {
     case SyncLifecycle.ACTIVE:
       return "active";
@@ -35,7 +37,9 @@ function mapSyncLifecycle(value: SyncLifecycle): EngineWasmSyncLifecycle {
   }
 }
 
-function mapRealtimeState(value: RealtimeState): EngineWasmRealtimeState {
+export function mapRealtimeState(
+  value: RealtimeState,
+): EngineWasmRealtimeState {
   switch (value) {
     case RealtimeState.DISCONNECTED:
       return "disconnected";
@@ -73,7 +77,7 @@ function mapSyncHttpMethod(
   }
 }
 
-function mapRemoteWorkflowKind(
+export function mapRemoteWorkflowKind(
   value: RemoteWorkflowKind,
 ): EngineWasmRemoteWorkflowKind {
   switch (value) {
@@ -92,7 +96,7 @@ function mapRemoteWorkflowKind(
   }
 }
 
-function parseJsonRecord(
+export function parseJsonRecord(
   raw: string,
   label: string,
 ): Readonly<Record<string, unknown>> {

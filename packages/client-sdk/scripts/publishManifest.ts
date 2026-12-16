@@ -96,8 +96,8 @@ function declaredVersion(
 
 // Compatibility holds must survive installation outside the workspace. Keep
 // versions in the declaring catalog; see docs/dependency-upgrades.md before
-// removing a hold. Other dependencies retain deduplicatable caret ranges.
-const exactDependencyHolds = new Set(["loro-crdt"]);
+// adding or removing a hold. Other dependencies retain deduplicatable caret ranges.
+const exactDependencyHolds = new Set<string>();
 
 // Every package the output imports outside itself.
 function externalDependencies(
@@ -146,7 +146,7 @@ export function publishManifest(
     name: sdk.manifest.name,
     version: sdk.manifest.version,
     description:
-      "React-free Tearleads client runtime: local SQLite persistence, keys, sync, encrypted blobs, and domain workflows.",
+      "React-free Tearleads client facade over the Rust engine: worker/native transports, workflows, local keyrings, encrypted blobs, and billing.",
     license: "UNLICENSED",
     // npm rejects a provenance-signed publish unless this names the repository
     // the publishing workflow ran in.

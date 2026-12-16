@@ -14,10 +14,7 @@ import {
   hasOpenRawSqlTransaction,
   invalidateAllSqlTableReadCaches,
 } from "./readCache/sqlTableReadCache";
-import {
-  broadcastSchemaMemoReset,
-  registerSchemaMemoConnection,
-} from "./schemaMemo/schemaMemoReset";
+import { registerSchemaMemoConnection } from "./schemaMemo/schemaMemoReset";
 
 export type SqlRowValue = string | number | null;
 export type SqlRow = Record<string, SqlRowValue>;
@@ -72,7 +69,7 @@ const clientExecSqls = new WeakMap<ExecSqlClientLike, ExecSql>();
 // wrapper a caller holds.
 const serializedSqlExecCanonicals = new WeakMap<ExecSql, ExecSql>();
 
-export function resolveCanonicalExecSql(execSql: ExecSql): ExecSql {
+function resolveCanonicalExecSql(execSql: ExecSql): ExecSql {
   return serializedSqlExecCanonicals.get(execSql) ?? execSql;
 }
 
@@ -113,132 +110,13 @@ function connectionOf(execSql: ExecSql): ExecSql {
   return scopedExecutors.get(canonical)?.connection ?? canonical;
 }
 
-/** Identity only: coordination spanning sign-ins must share one physical lock. */
-export function sqlConnectionIdentity(execSql: ExecSql): object {
-  return connectionOf(execSql);
-}
-
-// Completed once-per-connection keys (schema ensures).
-// Only COMPLETED runs are recorded — never in-flight promises — so two lock
-// contexts racing the same key both run the (idempotent) work instead of one
-// awaiting a promise that can only settle after the lock the other context is
-// already holding.
-const completedConnectionOnceKeys = new WeakMap<object, Set<string>>();
-
-// Keys first completed inside each open transaction scope on a connection,
-// innermost scope last. A rolled-back scope undid that schema work, so it
-// forgets exactly its own keys; a committed savepoint hands its keys to the
-// enclosing scope, whose rollback would undo them too.
-const transactionSchemaMemoScopes = new WeakMap<ExecSql, Set<string>[]>();
-
-export function hasCompletedConnectionOnce(
-  execSql: ExecSql,
-  key: string,
-): boolean {
-  return (
-    completedConnectionOnceKeys.get(connectionOf(execSql))?.has(key) ?? false
-  );
-}
-
-export function markCompletedConnectionOnce(
-  execSql: ExecSql,
-  key: string,
-): void {
-  const canonical = connectionOf(execSql);
-  registerSchemaMemoConnection(canonical, resetSingleConnectionSchemaMemo);
-  const keys = completedConnectionOnceKeys.get(canonical) ?? new Set<string>();
-  if (keys.has(key)) return;
-  keys.add(key);
-  completedConnectionOnceKeys.set(canonical, keys);
-  transactionSchemaMemoScopes.get(canonical)?.at(-1)?.add(key);
-}
-
-/**
- * Start recording the once-per-connection keys completed inside a transaction
- * scope (a transaction or one of its savepoints). Every open must be paired
- * with exactly one `closeTransactionSchemaMemoScope`.
- */
-export function openTransactionSchemaMemoScope(execSql: ExecSql): void {
-  const canonical = connectionOf(execSql);
-  const scopes = transactionSchemaMemoScopes.get(canonical) ?? [];
-  scopes.push(new Set<string>());
-  transactionSchemaMemoScopes.set(canonical, scopes);
-}
-
-/**
- * Close the innermost transaction scope. A rollback forgets only the keys
- * completed inside it, so the next query re-ensures exactly the schema the
- * rollback undid; a commit keeps them, handing them to the enclosing scope.
- */
-export function closeTransactionSchemaMemoScope(
-  execSql: ExecSql,
-  committed: boolean,
-): void {
-  const canonical = connectionOf(execSql);
-  const scopes = transactionSchemaMemoScopes.get(canonical);
-  const scopeKeys = scopes?.pop();
-  if (!scopes || !scopeKeys) {
-    throw new Error("No open transaction schema memo scope to close");
-  }
-  if (scopes.length === 0) transactionSchemaMemoScopes.delete(canonical);
-  if (committed) {
-    const parent = scopes.at(-1);
-    for (const key of scopeKeys) parent?.add(key);
-    return;
-  }
-  const completed = completedConnectionOnceKeys.get(canonical);
-  for (const key of scopeKeys) completed?.delete(key);
-}
-
-// Completion is recorded as soon as `run` resolves. Inside a runtime
-// transaction the key joins the open schema memo scope, so a later ROLLBACK
-// forgets it; an explicit transaction outside the runtime must instead call
-// `resetConnectionSchemaMemo` after rolling back.
-export async function runOncePerConnection(
-  execSql: ExecSql,
-  key: string,
-  run: () => Promise<void>,
-): Promise<void> {
-  if (hasCompletedConnectionOnce(execSql, key)) {
-    return;
-  }
-  await run();
-  markCompletedConnectionOnce(execSql, key);
-}
-
-// Connections created by `createExecSql`, whose statements all pass through
-// `recordSqlTableMutation` and raw transaction depth tracking.
-const trackedSqlConnections = new WeakSet<ExecSql>();
-
-export function isSqlTableCacheTracked(execSql: ExecSql): boolean {
-  return trackedSqlConnections.has(connectionOf(execSql));
-}
-
 /** Whether this physical SQLite connection currently has an open transaction. */
-export function isInOpenSqlTransaction(execSql: ExecSql): boolean {
-  const connection = connectionOf(execSql);
-  return (
-    (transactionSchemaMemoScopes.get(connection)?.length ?? 0) > 0 ||
-    hasOpenRawSqlTransaction(connection)
-  );
+function isInOpenSqlTransaction(execSql: ExecSql): boolean {
+  return hasOpenRawSqlTransaction(connectionOf(execSql));
 }
 
-/**
- * Forget every completed once-per-connection key and SQL table read-cache
- * epoch for this connection, sibling connections in this realm, and sibling
- * tabs listening on the schema-reset channel. Required after an operation that
- * rebuilds the schema out from under the runtime (such as a local backup
- * restore) so subsequent queries re-run their schema ensures.
- */
 function resetSingleConnectionSchemaMemo(connection: object): void {
-  completedConnectionOnceKeys.delete(connection);
   invalidateAllSqlTableReadCaches(connection);
-}
-
-export function resetConnectionSchemaMemo(execSql: ExecSql): void {
-  const connection = connectionOf(execSql);
-  resetSingleConnectionSchemaMemo(connection);
-  broadcastSchemaMemoReset(resetSingleConnectionSchemaMemo);
 }
 
 function defineExecSql(
@@ -361,7 +239,6 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
     }
   });
 
-  trackedSqlConnections.add(execSql);
   registerSchemaMemoConnection(execSql, resetSingleConnectionSchemaMemo);
   clientExecSqls.set(client, execSql);
   return execSql;
@@ -391,22 +268,6 @@ function createSerializedSqlExec(execSql: ExecSql): ExecSql {
     resolveCanonicalExecSql(execSql),
   );
   return serializedExecSql;
-}
-
-/** Unwind an open savepoint even after its owning sign-in expired. Only
- * release it after rollback succeeded: a standalone RELEASE would commit. */
-export async function rollbackSqlSavepoint(
-  locked: ExecSql,
-  name:
-    | "local_schema_migration"
-    | "sql_table_schema_migrate"
-    | `runtime_transaction_sp_${number}`,
-): Promise<void> {
-  if (!isSerializedSqlExec(locked))
-    throw new Error("Savepoint requires the mutation lock");
-  const connection = connectionOf(locked);
-  await connection(`ROLLBACK TO SAVEPOINT ${name}`);
-  await connection(`RELEASE SAVEPOINT ${name}`);
 }
 
 // SQLite transactions are scoped to the shared connection, so we must hold a

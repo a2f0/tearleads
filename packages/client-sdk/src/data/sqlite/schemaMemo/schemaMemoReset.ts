@@ -132,19 +132,3 @@ export function registerSchemaMemoConnection(
   }
   ensureSchemaResetChannel();
 }
-
-export function broadcastSchemaMemoReset(
-  resetConnection: ResetConnectionFn,
-): void {
-  ensureModuleResetter(resetConnection);
-  resetAllLocalRealms();
-  const channel = ensureSchemaResetChannel();
-  if (!channel) {
-    return;
-  }
-  try {
-    channel.postMessage({ type: SCHEMA_RESET_MESSAGE_TYPE });
-  } catch {
-    // Best effort: every live connection in this realm was already reset above.
-  }
-}

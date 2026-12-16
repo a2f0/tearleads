@@ -7,11 +7,10 @@ import type {
 export type { BlobByteSourceInput };
 
 import type { BlobThumbnailRuntime } from "../../data/blobs/blobThumbnails";
-import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
+import type { DocumentProjectorRegistry } from "../../data/documents/documentKindTypes";
 import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
-import type { UnwrapSecretKey } from "../../data/shared/unwrapSecretKeys";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
+import type { ExecSql } from "../../data/sqlite/sqlExec";
 
 export type WorkflowRuntimeDatabaseStatus =
   | "idle"
@@ -54,27 +53,6 @@ export interface WorkflowRuntimeCryptoInput {
    * client manages device keys; omitted in bare test harnesses.
    */
   readonly userEncryptionSecretKeys?: readonly Uint8Array[] | undefined;
-}
-
-/**
- * The secret key(s) a workflow uses to unwrap user-addressed envelopes.
- * Real clients always supply `userEncryptionSecretKeys` from the local
- * device's `user_device_enrollments` row (so removed or unenrolled installs
- * never fall back to the root recovery key); bare test harnesses without
- * `userEncryptionSecretKeys` fall back to `encapsulationKeyPair.secretKey`.
- */
-export function unwrapSecretKeysFromRuntimeCrypto(
-  crypto: Pick<
-    WorkflowRuntimeCryptoInput,
-    "encapsulationKeyPair" | "userEncryptionSecretKeys"
-  >,
-): UnwrapSecretKey | null {
-  if (crypto.userEncryptionSecretKeys !== undefined) {
-    return crypto.userEncryptionSecretKeys.length > 0
-      ? crypto.userEncryptionSecretKeys
-      : null;
-  }
-  return crypto.encapsulationKeyPair?.secretKey ?? null;
 }
 
 export interface WorkflowRuntimeStateInput {

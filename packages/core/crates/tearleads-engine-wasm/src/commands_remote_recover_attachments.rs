@@ -119,7 +119,7 @@ impl WasmSyncRuntime {
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_slot(true)?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(
@@ -152,10 +152,15 @@ impl WasmSyncRuntime {
         };
         let now_ms = host.now_ms();
         match self.step_recover_detached(host, blob_encryption, now_ms, &mut st.machine, None) {
-            Ok(SyncStepProgress::NeedHttp(request)) => Ok(self.emit_remote_http(
-                RemoteWorkflowOpState::RecoverDetachedAttachments(Box::new(st)),
-                request,
-            )),
+            Ok(SyncStepProgress::NeedHttp(request)) => {
+                let mut effects = Vec::new();
+                self.schedule_remote_http(
+                    RemoteWorkflowOpState::RecoverDetachedAttachments(Box::new(st)),
+                    request,
+                    &mut effects,
+                );
+                Ok((effects, None))
+            }
             Ok(SyncStepProgress::Done(res)) => {
                 let mut effects = Vec::new();
                 if !res.recovered.is_empty() {
@@ -169,7 +174,7 @@ impl WasmSyncRuntime {
                     true,
                     encode_recover_result(&res),
                 );
-                Ok(self.status_json_with_workflow(&effects, Some(&wf)))
+                Ok((effects, Some(wf)))
             }
             Err(err) => {
                 let wf = encode_remote_workflow_result(
@@ -179,7 +184,7 @@ impl WasmSyncRuntime {
                     false,
                     encode_sync_error_payload(&err, false),
                 );
-                Ok(self.status_json_with_workflow(&[], Some(&wf)))
+                Ok((Vec::new(), Some(wf)))
             }
         }
     }

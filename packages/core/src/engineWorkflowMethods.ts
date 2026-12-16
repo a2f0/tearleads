@@ -26,11 +26,6 @@ import {
 } from "./engineWorkflowDecoders";
 import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
 
-type SyncCallJson = (
-  method: string,
-  params: Record<string, unknown>,
-) => Record<string, unknown>;
-
 type AsyncCallJson = (
   method: string,
   params: Record<string, unknown>,
@@ -45,48 +40,11 @@ type BackupStreamMethodKey =
   | "finishBackupRestore"
   | "readBackupExportChunk";
 
-type SyncProtoWorkflowMethodKey =
-  | BackupStreamMethodKey
-  | "abandonPolicyJournal"
-  | "clearDownloadHistory"
-  | "discardRecoveryFolder"
-  | "discardUnreadablePolicyJournal"
-  | "getPolicyJournalStatus"
-  | "inspectDocumentBlame"
-  | "listBlobInfo"
-  | "listDownloadHistory"
-  | "listPendingDownloads"
-  | "listRecoveryFolders"
-  | "measureOrgDeviceDataUsage"
-  | "setContainerPrimaryDocument";
-
 type AsyncWorkflowMethods = {
   readonly [K in keyof EngineWorkflowMethods]: (
     ...args: Parameters<EngineWorkflowMethods[K]>
   ) => Promise<ReturnType<EngineWorkflowMethods[K]>>;
 };
-
-export function createEngineWorkflowMethods(
-  callJson: SyncCallJson,
-): Omit<EngineWorkflowMethods, SyncProtoWorkflowMethodKey> {
-  return {
-    clearRemoteSyncState(params) {
-      return decodeClearRemoteSyncState(
-        callJson("clearRemoteSyncState", { ...params }),
-      );
-    },
-    takeRemoteWorkflowResult(workflowId, claimToken) {
-      return decodeTakeRemoteWorkflowResult(
-        callJson("takeRemoteWorkflowResult", { claimToken, workflowId }),
-      );
-    },
-    unwrapContainerKeks(params) {
-      return decodeUnwrapContainerKeks(
-        callJson("unwrapContainerKeks", { ...params }),
-      );
-    },
-  };
-}
 
 function createAsyncBackupStreamMethods(
   callJson: AsyncCallJson,

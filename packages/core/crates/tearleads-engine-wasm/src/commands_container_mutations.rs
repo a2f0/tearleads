@@ -6,9 +6,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
 
-use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,6 +32,7 @@ use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_docume
 use crate::commands_documents::derive_record_peer_id;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_projection::encode_projection_container_node;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_seed::{
     cmd_seed_local_continuity, cmd_seed_local_sync_refusals, cmd_seed_verify_local,
 };
@@ -45,6 +45,7 @@ use crate::session_state::WasmEngineState;
 
 /// Dispatches device-first container/document mutation and local seed commands,
 /// returning `None` for methods owned by other dispatchers.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
