@@ -322,7 +322,7 @@ impl WasmEngineState {
                     .to_owned(),
             )
         })?;
-        let (key, ns) = decode_raw_blob_key(raw_key, namespace)?;
+        let (key, ns) = decode_raw_blob_key(raw_key, namespace, "blobKey")?;
         Ok(InstalledBlobEncryption::new(key, ns))
     }
 }
@@ -332,6 +332,7 @@ pub(crate) type DecodedBlobKey = (Zeroizing<[u8; 32]>, String);
 pub(crate) fn decode_raw_blob_key(
     raw_key: &[u8],
     namespace: &str,
+    key_field: &str,
 ) -> Result<DecodedBlobKey, (&'static str, String)> {
     if namespace.is_empty() {
         return Err((
@@ -342,7 +343,10 @@ pub(crate) fn decode_raw_blob_key(
     let key_arr: [u8; 32] = raw_key.try_into().map_err(|_| {
         (
             "invalid_params",
-            format!("blobKey must be exactly 32 bytes (got {})", raw_key.len()),
+            format!(
+                "{key_field} must be exactly 32 bytes (got {})",
+                raw_key.len()
+            ),
         )
     })?;
     Ok((Zeroizing::new(key_arr), namespace.to_owned()))
@@ -359,7 +363,7 @@ pub(crate) fn decode_blob_key_params(
             "blobKeyBase64 must be canonical base64".to_owned(),
         )
     })?;
-    let res = decode_raw_blob_key(&decoded, namespace);
+    let res = decode_raw_blob_key(&decoded, namespace, "blobKeyBase64");
     decoded.zeroize();
     res
 }

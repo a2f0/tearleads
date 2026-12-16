@@ -13,6 +13,11 @@ import {
   ResolveBillingViewRequestSchema,
   ResolveBillingViewResponseSchema,
 } from "./generated/tearleads/engine/billing/v1/billing_pb";
+import { createEngineBackupServiceClient } from "./generated/tearleads/engine/v1/backup_client";
+import {
+  ExportBackupRequestSchema,
+  ExportBackupResponseSchema,
+} from "./generated/tearleads/engine/v1/backup_pb";
 import { createEngineBlobServiceClient } from "./generated/tearleads/engine/v1/blobs_client";
 import {
   BlobInfoAttachmentKind,
@@ -190,6 +195,23 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
               ),
             );
           }
+          case "tearleads.engine.v1.EngineBackupService/ExportBackup": {
+            const parsed = fromBinary(ExportBackupRequestSchema, req.payload);
+            expect(parsed.password).toBe("pw-1");
+            return encodeOkResponse(
+              toBinary(
+                ExportBackupResponseSchema,
+                create(ExportBackupResponseSchema, {
+                  archive: new Uint8Array([0x54, 0x42, 0x55]),
+                  blobBytes: 0n,
+                  blobCount: 0n,
+                  fileName: "test.tbu",
+                  rowCount: 2n,
+                  tableCount: 1n,
+                }),
+              ),
+            );
+          }
           default:
             return toBinary(
               RpcResponseSchema,
@@ -212,6 +234,7 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     const thumbnails = createEngineThumbnailServiceClient(transport);
     const slices = createEngineSliceServiceClient(transport);
     const billing = createEngineBillingServiceClient(transport);
+    const backup = createEngineBackupServiceClient(transport);
 
     const ver = system.getVersion({});
     expect(ver.tableCount).toBe(76);
@@ -279,8 +302,15 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     expect(billingView.canSync).toBe(true);
     expect(billingView.seatCount).toBe(5n);
 
+    const backupRes = backup.exportBackup({
+      allowUnencrypted: false,
+      password: "pw-1",
+    });
+    expect(backupRes.archive).toEqual(new Uint8Array([0x54, 0x42, 0x55]));
+    expect(backupRes.archive.buffer.byteLength).toBe(3);
+
     expect(() => system.clearSession({})).toThrow(TearleadsCoreError);
-    expect(calls).toHaveLength(9);
+    expect(calls).toHaveLength(10);
 
     // Lone UTF-16 surrogates are rejected client-side before Protobuf encoding.
     const loneSurrogate = "bad-\uD800-key";
@@ -327,6 +357,28 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
         },
       }),
     ).toThrow(TearleadsCoreError);
-    expect(calls).toHaveLength(9);
+    expect(() =>
+      backup.exportBackup({
+        allowUnencrypted: false,
+        password: loneSurrogate,
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      backup.restoreBackup({
+        allowUnencrypted: false,
+        archive: new Uint8Array([1]),
+        trustDomain: loneSurrogate,
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      backup.abortBackupSession({ sessionId: loneSurrogate }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      backup.beginBackupExport({
+        allowUnencrypted: true,
+        encryption: badEncryption,
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(calls).toHaveLength(10);
   });
 });

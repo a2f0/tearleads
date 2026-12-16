@@ -27,7 +27,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 
-fn override_ref(encryption: Option<&BlobEncryptionOverride>) -> Option<(&[u8], &str)> {
+pub(crate) fn override_ref(encryption: Option<&BlobEncryptionOverride>) -> Option<(&[u8], &str)> {
     encryption.map(|enc| (enc.blob_key.as_slice(), enc.blob_namespace.as_str()))
 }
 

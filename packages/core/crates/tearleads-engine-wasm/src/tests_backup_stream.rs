@@ -1,36 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::hex_lower;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
+};
 
 fn revision_map(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Vec<(String, u64)> {
     let res = call_ok(host, state, "listSliceRevisions", &json!({}));

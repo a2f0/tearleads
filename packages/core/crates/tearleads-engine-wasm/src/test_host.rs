@@ -9,8 +9,9 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::commands::dispatch_engine_command;
+use crate::commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 use crate::host_bridge::EngineHostCallbacks;
+use crate::session_state::WasmEngineState;
 use crate::sql_codec::{decode_sql_value, encode_sql_value};
 
 pub(crate) struct NativeCallbackHost {
@@ -170,6 +171,29 @@ pub(crate) fn call_cmd_raw(host: &NativeCallbackHost, method: &str, params: &Val
         .unwrap_or_else(|_| b"{}".to_vec());
     let resp_bytes = dispatch_engine_command(host, &req);
     serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+}
+
+pub(crate) fn call_state_raw(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Value {
+    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
+        .unwrap_or_else(|_| b"{}".to_vec());
+    let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
+    serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+}
+
+pub(crate) fn call_state_ok(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Value {
+    let val = call_state_raw(host, state, method, params);
+    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
+    val
 }
 
 pub(crate) fn call_cmd(

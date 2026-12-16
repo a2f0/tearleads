@@ -8,8 +8,8 @@
 #[cfg(feature = "billing")]
 use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
-    dispatch_engine_blob_service, dispatch_engine_slice_service, dispatch_engine_system_service,
-    dispatch_engine_thumbnail_service,
+    dispatch_engine_backup_service, dispatch_engine_blob_service, dispatch_engine_slice_service,
+    dispatch_engine_system_service, dispatch_engine_thumbnail_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::{DecodeError, Message as _};
@@ -52,8 +52,8 @@ impl EngineProtoError {
             "invalid_params" | "local_seeding_disabled" | "unsaved_session_edits" => {
                 ErrorCode::InvalidArgument
             }
-            "not_found" => ErrorCode::NotFound,
-            "resource_exhausted" => ErrorCode::ResourceExhausted,
+            "not_found" | "backup_session_not_found" => ErrorCode::NotFound,
+            "resource_exhausted" | "backup_session_limit" => ErrorCode::ResourceExhausted,
             _ => ErrorCode::Internal,
         };
         Self { code, message }
@@ -65,6 +65,11 @@ impl EngineProtoError {
 pub(crate) struct EngineDispatchCtx<'a, H: EngineHostCallbacks> {
     pub(crate) host: &'a H,
     pub(crate) state: &'a mut WasmEngineState,
+}
+
+/// Converts a `usize` to `u32`, saturating at `u32::MAX`.
+pub(crate) fn usize_to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 /// Validates that a required Protobuf string field is non-empty.
@@ -158,6 +163,14 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
             })
             .or_else(|| {
                 dispatch_engine_slice_service(
+                    &mut ctx,
+                    method,
+                    payload,
+                    EngineProtoError::from_decode,
+                )
+            })
+            .or_else(|| {
+                dispatch_engine_backup_service(
                     &mut ctx,
                     method,
                     payload,

@@ -3,16 +3,16 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { createEngineDomainMethods } from "./engineCommands";
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import type { EngineSliceMethods } from "./engineSliceTypes";
-import { encodeBase64 } from "./engineWasmCodec";
 import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
-  MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
+  MAX_ENGINE_WASM_REQUEST_BYTES,
   resolveBlobEncryptionConfig,
 } from "./engineWasmState";
 import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type { EngineWasmBlobEncryption } from "./engineWasmTypes";
 import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
+import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -176,10 +176,7 @@ function defaultFillRandom(dest: Uint8Array): void {
 }
 
 function installInitialBlobKey(
-  callJson: (
-    method: string,
-    params?: Record<string, unknown>,
-  ) => Record<string, unknown>,
+  transport: CoreWasmTransport,
   close: () => void,
   options: NativeEngineOpenOptions,
 ): void {
@@ -188,11 +185,9 @@ function installInitialBlobKey(
     defaultFillRandom,
   );
   try {
-    callJson("installBlobKey", {
-      ...(options.allowLocalSeeding === true
-        ? { allowLocalSeeding: true }
-        : {}),
-      blobKeyBase64: encodeBase64(blobEnc.key),
+    createEngineSystemServiceClient(transport).installBlobKey({
+      allowLocalSeeding: options.allowLocalSeeding === true,
+      blobKey: blobEnc.key,
       blobNamespace: blobEnc.namespace,
     });
   } catch (error) {
@@ -213,10 +208,10 @@ function invokeNativeEngineSymbol(
   outPtr: BigUint64Array,
   outLen: BigUint64Array,
 ): Uint8Array {
-  if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+  if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
     throw new NativeEngineError(
       "invalid",
-      `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES} bytes.`,
+      `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES} bytes.`,
     );
   }
   outPtr[0] = 0n;
@@ -360,10 +355,11 @@ function wrapEngineHandle(
     }
   };
 
-  installInitialBlobKey(callJson, close, options);
+  const transport = protoTransport();
+  installInitialBlobKey(transport, close, options);
 
   return {
-    ...createEngineDomainMethods(callJson, runtimePeerSeed),
+    ...createEngineDomainMethods(callJson, runtimePeerSeed, transport),
     ...createEngineWasmSyncMethods(callJson, runtimePeerSeed),
     callRawJson,
     callRawProto,

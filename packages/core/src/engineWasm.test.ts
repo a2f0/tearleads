@@ -1,68 +1,18 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import {
   createEngineWasmHost,
-  type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "./engineWasm";
+import {
+  createBunSqliteAdapter,
+  createMemoryBlobStore,
+  ENGINE_WASM_PATH,
+} from "./engineWasm.testUtils";
 import { decodeUtf8, encodeUtf8, executeHostSqlJson } from "./engineWasmCodec";
-
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../pkg/engine/tearleads_engine_wasm.wasm",
-);
-
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
-  return {
-    exec(sql, options) {
-      const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        const rows = stmt.values(...rawBindings);
-        if (options?.resultRows) {
-          for (const row of rows) {
-            options.resultRows.push(row as unknown[]);
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...rawBindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
-      }
-    },
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
-  };
-}
-
-function createMemoryBlobStore(): EngineWasmBlobStore & {
-  readonly map: Map<string, Uint8Array>;
-} {
-  const map = new Map<string, Uint8Array>();
-  return {
-    map,
-    readBlob(key) {
-      return map.get(key) ?? null;
-    },
-    writeBlob(key, bytes) {
-      map.set(key, bytes.slice());
-    },
-    deleteBlob(key) {
-      map.delete(key);
-    },
-  };
-}
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { TearleadsCoreError } from "./rpc";
 
 function sha256Hex(bytes: Uint8Array): string {
   const hasher = new Bun.CryptoHasher("sha256");
@@ -214,11 +164,26 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       expect(host.searchDocuments("top_secret_pw_xyz987")).toEqual([]);
       expect(() => host.readDocument("does-not-exist")).toThrow("[not_found]");
       expect(() => host.listContainers("")).toThrow("[invalid_params]");
-      expect(() =>
-        host.exportBackup({ kdfIterations: 0, password: "pw" }),
-      ).toThrow("[invalid_params]");
-      expect(() => host.exportBackup({ password: "" })).toThrow(
-        "[invalid_params]",
+      let kdfErr: unknown;
+      try {
+        host.exportBackup({ kdfIterations: 0, password: "pw" });
+      } catch (err: unknown) {
+        kdfErr = err;
+      }
+      expect(kdfErr).toBeInstanceOf(TearleadsCoreError);
+      expect((kdfErr as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
+      );
+
+      let emptyPwErr: unknown;
+      try {
+        host.exportBackup({ password: "" });
+      } catch (err: unknown) {
+        emptyPwErr = err;
+      }
+      expect(emptyPwErr).toBeInstanceOf(TearleadsCoreError);
+      expect((emptyPwErr as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
       );
 
       // Calendar event projection + range query.
@@ -295,9 +260,14 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
         tampered[tampered.length - 1] =
           (tampered[tampered.length - 1] ?? 0) ^ 0xff;
         freshBlobs.writeBlob("blob-key-wasm-1", tampered);
-        expect(() => freshHost.readBlob("blob-key-wasm-1")).toThrow(
-          "[blob_error]",
-        );
+        let tamperErr: unknown;
+        try {
+          freshHost.readBlob("blob-key-wasm-1");
+        } catch (err: unknown) {
+          tamperErr = err;
+        }
+        expect(tamperErr).toBeInstanceOf(TearleadsCoreError);
+        expect((tamperErr as TearleadsCoreError).code).toBe(ErrorCode.INTERNAL);
       } finally {
         freshHost.dispose();
         freshDb.close();

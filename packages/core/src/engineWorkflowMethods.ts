@@ -5,6 +5,7 @@ import {
 } from "./engineDownloadHistoryDecoders";
 import { encodeBase64 } from "./engineWasmCodec";
 import { decodeBackupRestoreResult, reqBoolean } from "./engineWasmDecoders";
+import { assertStreamChunkBounds } from "./engineWasmState";
 import {
   decodeAbortBackupSession,
   decodeAppendBackupRestoreChunk,
@@ -24,8 +25,6 @@ import {
   decodeUnwrapContainerKeks,
 } from "./engineWorkflowDecoders";
 import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
-
-const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 
 type SyncCallJson = (
   method: string,
@@ -52,70 +51,11 @@ type AsyncWorkflowMethods = {
   ) => Promise<ReturnType<EngineWorkflowMethods[K]>>;
 };
 
-function assertStreamChunkBounds(bytes: Uint8Array): void {
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_STREAM_CHUNK_BYTES) {
-    throw new Error(
-      `Backup stream chunk byteLength (${bytes.byteLength}) must be in 1..=${MAX_STREAM_CHUNK_BYTES}.`,
-    );
-  }
-}
-
-function createBackupStreamMethods(
-  callJson: SyncCallJson,
-): Pick<EngineWorkflowMethods, BackupStreamMethodKey> {
-  return {
-    abortBackupSession(sessionId) {
-      return decodeAbortBackupSession(
-        callJson("abortBackupSession", { sessionId }),
-      );
-    },
-    appendBackupRestoreChunk(sessionId, bytes, chunkIndex) {
-      assertStreamChunkBounds(bytes);
-      return decodeAppendBackupRestoreChunk(
-        callJson("appendBackupRestoreChunk", {
-          dataBase64: encodeBase64(bytes),
-          sessionId,
-          ...(chunkIndex !== undefined ? { chunkIndex } : {}),
-        }),
-      );
-    },
-    beginBackupExport(options) {
-      return decodeBeginBackupExport(
-        callJson("beginBackupExport", { ...options }),
-      );
-    },
-    beginBackupRestore(options) {
-      return decodeBeginBackupRestore(
-        callJson("beginBackupRestore", options ? { ...options } : {}),
-      );
-    },
-    finishBackupExport(sessionId) {
-      return decodeFinishBackupExport(
-        callJson("finishBackupExport", { sessionId }),
-      );
-    },
-    finishBackupRestore(sessionId) {
-      return decodeBackupRestoreResult(
-        callJson("finishBackupRestore", { sessionId }),
-      );
-    },
-    readBackupExportChunk(sessionId, chunkIndex) {
-      return decodeReadBackupExportChunk(
-        callJson("readBackupExportChunk", {
-          sessionId,
-          ...(chunkIndex !== undefined ? { chunkIndex } : {}),
-        }),
-      );
-    },
-  };
-}
-
 export function createEngineWorkflowMethods(
   callJson: SyncCallJson,
   runtimePeerSeed: string,
-): EngineWorkflowMethods {
+): Omit<EngineWorkflowMethods, BackupStreamMethodKey | "listBlobInfo"> {
   return {
-    ...createBackupStreamMethods(callJson),
     abandonPolicyJournal(params) {
       const res = callJson("abandonPolicyJournal", { ...params });
       return {
@@ -149,11 +89,6 @@ export function createEngineWorkflowMethods(
     inspectDocumentBlame(params) {
       return decodeInspectDocumentBlame(
         callJson("inspectDocumentBlame", { ...params }),
-      );
-    },
-    listBlobInfo(input) {
-      return decodeBlobInfoList(
-        callJson("listBlobInfo", input ? { ...input } : {}),
       );
     },
     clearDownloadHistory() {

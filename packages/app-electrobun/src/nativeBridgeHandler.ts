@@ -18,7 +18,7 @@ import {
 import type { NativeKeystoreManager } from "./nativeKeystoreManager";
 
 // Bounds the outer HTTP JSON RPC envelope with headroom above
-// MAX_ENGINE_WASM_REQUEST_JSON_BYTES (360 MiB) for JSON string escaping.
+// MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for JSON string escaping.
 const MAX_ENGINE_JSON_REQUEST_BYTES = 368 * 1024 * 1024;
 const UTF8_DECODER = new TextDecoder();
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;

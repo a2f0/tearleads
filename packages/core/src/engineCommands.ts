@@ -15,40 +15,31 @@ import type {
   EngineRecordSecurityIncidentInput,
 } from "./engineCommandTypes";
 import { createEngineMutationMethods } from "./engineMutationMethods";
+import { createEngineProtoMethods } from "./engineProtoMethods";
 import { createEngineQueryMethods } from "./engineQueryMethods";
 import { createEngineSessionMethods } from "./engineSessionMethods";
-import {
-  decodeSliceRevisions,
-  decodeSliceSnapshot,
-} from "./engineSliceDecoders";
+import { decodeSliceSnapshot } from "./engineSliceDecoders";
 import type {
   EngineSliceId,
   EngineSliceMethods,
   EngineSliceParamsMap,
   EngineSliceSnapshot,
 } from "./engineSliceTypes";
-import { decodeBase64, encodeBase64 } from "./engineWasmCodec";
 import {
-  decodeBackupExportResult,
-  decodeBackupInspectResult,
-  decodeBackupRestoreResult,
   decodeCalendarItems,
   decodeContainerSummary,
   decodeContainers,
   decodeDocuments,
-  decodeMigrateResult,
   decodeReadDocumentResult,
   decodeSaveDocumentResult,
   decodeStringArray,
-  decodeVersionInfo,
-  optStringOrNull,
   prop,
   reqBoolean,
   reqNumber,
   reqString,
 } from "./engineWasmDecoders";
-import { assertBoundedPayload } from "./engineWasmState";
 import { createEngineWorkflowMethods } from "./engineWorkflowMethods";
+import type { CoreWasmTransport } from "./transport";
 
 type EngineCallJson = (
   method: string,
@@ -263,9 +254,6 @@ function createOrgAndRuntimeMethods(callJson: EngineCallJson) {
         }),
       );
     },
-    listSliceRevisions() {
-      return decodeSliceRevisions(callJson("listSliceRevisions", {}));
-    },
     getOrgReadModel(organizationId: string, requesterUserId?: string) {
       return decodeOrgReadModel(
         callJson("getOrgReadModel", {
@@ -299,9 +287,6 @@ function createOrgAndRuntimeMethods(callJson: EngineCallJson) {
         callJson("recordSecurityIncident", { ...input }),
       );
     },
-    migrateSchema() {
-      return decodeMigrateResult(callJson("migrateSchema", {}));
-    },
     setOrgSyncPause(
       organizationId: string,
       paused: boolean,
@@ -318,68 +303,15 @@ function createOrgAndRuntimeMethods(callJson: EngineCallJson) {
         pausedCount: reqNumber(res, "pausedCount", "setOrgSyncPause"),
       };
     },
-    version() {
-      return decodeVersionInfo(callJson("version", {}));
-    },
-  };
-}
-
-function createBlobAndBackupMethods(callJson: EngineCallJson) {
-  return {
-    deleteBlob(storageKey: string) {
-      callJson("deleteBlob", { storageKey });
-    },
-    exportBackup(
-      exportOpts: Parameters<EngineDomainMethods["exportBackup"]>[0],
-    ) {
-      return decodeBackupExportResult(
-        callJson("exportBackup", { ...exportOpts }),
-        decodeBase64,
-      );
-    },
-    inspectBackup(archiveBytes: Uint8Array, password?: string) {
-      assertBoundedPayload(archiveBytes, "backup archive");
-      return decodeBackupInspectResult(
-        callJson("inspectBackup", {
-          archiveBase64: encodeBase64(archiveBytes),
-          ...(password !== undefined ? { password } : {}),
-        }),
-      );
-    },
-    readBlob(storageKey: string) {
-      const res = callJson("readBlob", { storageKey });
-      const raw = optStringOrNull(res, "dataBase64", "readBlob");
-      return raw === null ? null : decodeBase64(raw);
-    },
-    restoreBackup(
-      archiveBytes: Uint8Array,
-      restoreOpts: Parameters<EngineDomainMethods["restoreBackup"]>[1] = {},
-    ) {
-      assertBoundedPayload(archiveBytes, "backup archive");
-      return decodeBackupRestoreResult(
-        callJson("restoreBackup", {
-          ...restoreOpts,
-          archiveBase64: encodeBase64(archiveBytes),
-        }),
-      );
-    },
-    writeBlob(storageKey: string, bytes: Uint8Array) {
-      assertBoundedPayload(bytes, "blob payload");
-      const res = callJson("writeBlob", {
-        dataBase64: encodeBase64(bytes),
-        storageKey,
-      });
-      return { byteLength: reqNumber(res, "byteLength", "writeBlob") };
-    },
   };
 }
 
 export function createEngineDomainMethods(
   callJson: EngineCallJson,
   runtimePeerSeed: string,
+  protoTransport: CoreWasmTransport,
 ): EngineDomainMethods & EngineSliceMethods {
   return {
-    ...createBlobAndBackupMethods(callJson),
     ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
     ...createEngineMutationMethods(callJson, runtimePeerSeed),
@@ -388,5 +320,6 @@ export function createEngineDomainMethods(
     ...createEngineWorkflowMethods(callJson, runtimePeerSeed),
     ...createOrgAndRuntimeMethods(callJson),
     ...createProjectionQueryMethods(callJson),
+    ...createEngineProtoMethods(protoTransport),
   };
 }

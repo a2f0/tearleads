@@ -109,6 +109,7 @@ async function buildSymbolizedWasm(
       "--converge",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
+      // Match buildEngineWasm.sh: name-prefix grouping improves gzip 32 KiB window locality (~86 KiB win).
       "--reorder-functions-by-name",
       "--strip-producers",
       "--debuginfo",

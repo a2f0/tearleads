@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { create, createFileRegistry, setExtension } from "@bufbuild/protobuf";
+import { resolve } from "node:path";
 import {
+  create,
+  createFileRegistry,
+  fromBinary,
+  setExtension,
+  toBinary,
+} from "@bufbuild/protobuf";
+import {
+  CodeGeneratorRequestSchema,
+  CodeGeneratorResponseSchema,
   DescriptorProtoSchema,
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
@@ -24,6 +33,7 @@ import {
   require_well_formed,
 } from "./generated/tearleads/core/v1/rpc_pb";
 import { file_tearleads_engine_billing_v1_billing } from "./generated/tearleads/engine/billing/v1/billing_pb";
+import { file_tearleads_engine_v1_backup } from "./generated/tearleads/engine/v1/backup_pb";
 import { file_tearleads_engine_v1_blobs } from "./generated/tearleads/engine/v1/blobs_pb";
 
 type FieldDesc = ReturnType<typeof create<typeof FieldDescriptorProtoSchema>>;
@@ -132,6 +142,7 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     const ext = findWellFormedExtension([
       file_tearleads_core_v1_rpc,
       file_tearleads_core_v1_identity,
+      file_tearleads_engine_v1_backup,
       file_tearleads_engine_v1_blobs,
       file_tearleads_engine_billing_v1_billing,
     ]);
@@ -139,6 +150,7 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     validateWellFormedAnnotations(
       [
         file_tearleads_core_v1_identity,
+        file_tearleads_engine_v1_backup,
         file_tearleads_engine_v1_blobs,
         file_tearleads_engine_billing_v1_billing,
       ],
@@ -423,5 +435,61 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     expect(() => collectFileGuards(recursive.file, recursive.ext)).toThrow(
       /Recursive message tearleads\.test\.v1\.TreeNode cannot use/,
     );
+  });
+
+  test("emits nested repeated guard loops (item / item1) through protocGenTearleads", () => {
+    const strField = FieldDescriptorProto_Type.STRING;
+    const msgField = FieldDescriptorProto_Type.MESSAGE;
+    const groupMsg = makeMessage("Group", [
+      makeField("labels", 1, strField, { repeated: true, wellFormed: true }),
+    ]);
+    const reqMsg = makeMessage(
+      "BatchRequest",
+      [
+        makeField("tags", 1, strField, { repeated: true, wellFormed: true }),
+        makeField("groups", 2, msgField, {
+          repeated: true,
+          typeName: ".tearleads.test.v1.BatchRequest.Group",
+        }),
+      ],
+      { nestedType: [groupMsg] },
+    );
+    const { file } = buildTestFile(
+      "tearleads/test/v1/repeated_emit.proto",
+      "BatchService",
+      "Apply",
+      ".tearleads.test.v1.BatchRequest",
+      ".tearleads.test.v1.BatchResponse",
+      [reqMsg, makeMessage("BatchResponse")],
+    );
+    const reqBytes = toBinary(
+      CodeGeneratorRequestSchema,
+      create(CodeGeneratorRequestSchema, {
+        fileToGenerate: [file.proto.name],
+        parameter: "target=ts,import_extension=none",
+        protoFile: [
+          file_google_protobuf_descriptor.proto,
+          file_tearleads_core_v1_rpc.proto,
+          file.proto,
+        ],
+      }),
+    );
+    const proc = Bun.spawnSync(
+      ["bun", resolve(import.meta.dir, "../scripts/protocGenTearleads.ts")],
+      { stderr: "pipe", stdin: reqBytes, stdout: "pipe" },
+    );
+    expect(proc.exitCode).toBe(0);
+    const resp = fromBinary(CodeGeneratorResponseSchema, proc.stdout);
+    expect(resp.error ?? "").toBe("");
+    const content = resp.file[0]?.content ?? "";
+    for (const line of [
+      "for (const item of request?.tags ?? []) {",
+      'assertWellFormedString("tags", item);',
+      "for (const item of request?.groups ?? []) {",
+      "for (const item1 of item?.labels ?? []) {",
+      'assertWellFormedString("groups.labels", item1);',
+    ]) {
+      expect(content).toContain(line);
+    }
   });
 });

@@ -68,17 +68,29 @@ export function resolveBlobEncryptionConfig(
 }
 
 const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_BACKUP_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 // Upper bound for raw attachment-sync blob responses across the WASM bridge
 // (Rust enforces 16 MiB for JSON lanes and 64 MiB for AttachmentSync blob GETs).
 const MAX_SYNC_HTTP_BODY_BYTES = 64 * 1024 * 1024;
 // Sized to fit a max 256 MiB base64 archive (~342 MiB) plus envelope metadata
-// while still bounding arbitrary JSON command payloads such as saveDocument.
-export const MAX_ENGINE_WASM_REQUEST_JSON_BYTES = 360 * 1024 * 1024;
+// while still bounding arbitrary command and Protobuf payloads.
+export const MAX_ENGINE_WASM_REQUEST_BYTES = 360 * 1024 * 1024;
 
 export function assertBoundedPayload(bytes: Uint8Array, label: string): void {
   if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
     throw new Error(
       `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
+    );
+  }
+}
+
+export function assertStreamChunkBounds(bytes: Uint8Array): void {
+  if (
+    bytes.byteLength === 0 ||
+    bytes.byteLength > MAX_BACKUP_STREAM_CHUNK_BYTES
+  ) {
+    throw new Error(
+      `Backup stream chunk byteLength (${bytes.byteLength}) must be in 1..=${MAX_BACKUP_STREAM_CHUNK_BYTES}.`,
     );
   }
 }

@@ -2,12 +2,13 @@
 //! and blob-write command handlers for `tearleads-engine-wasm`.
 
 use serde_json::{Value, json};
-use tearleads_client::backup::header::parse_backup_file_header;
+use tearleads_client::backup::header::{ParsedBackupFileHeader, parse_backup_file_header};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::backup::decoder::inspect_backup_manifest;
 use tearleads_engine::backup::pipeline::{export_local_backup, restore_local_backup};
 use tearleads_engine::backup::{
-    BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
+    BackupManifest, BackupSourceMetadata, ExportLocalBackupOptions, ExportLocalBackupResult,
+    RestoreLocalBackupOptions, RestoreLocalBackupResult,
 };
 use tearleads_engine::blobs::{BlobStorePort, EncryptedBlobStore, PureRustBulkCrypto};
 use zeroize::Zeroize as _;
@@ -18,14 +19,14 @@ use crate::host_bridge::{
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 
-/// Upper bound on backup archive size accepted or emitted through
+/// Upper bound on single-call backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (256 MiB).
 ///
-/// Note: archives currently cross the JSON+base64 command envelope in both
-/// directions, which expands peak WASM + JS memory to roughly 5× the archive
-/// byte length and retains grown WASM linear memory until `dispose()`. Keep
-/// browser Dedicated Worker backups well below this hard ceiling until binary
-/// chunked streaming lands in Stage 4B-2.
+/// Sync WASM and native hosts transfer archives and 4 MiB streaming chunks over
+/// binary Protobuf (`EngineBackupService`, zero base64); `AsyncEngineHost`
+/// bridges still use JSON+base64 until async Protobuf transport lands. Prefer
+/// the chunked streaming RPCs for large browser Dedicated Worker backups so
+/// WASM linear memory stays bounded.
 pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_BACKUP_BASE64_LEN: usize = MAX_BACKUP_ARCHIVE_BYTES.div_ceil(3) * 4;
 
@@ -151,6 +152,16 @@ pub(crate) fn delete_blob_with_encryption<H: EngineHostCallbacks>(
         .map_err(crate::cmd_errors::blob_err)
 }
 
+fn resolve_blob_key_and_enc<'a>(
+    state: &WasmEngineState,
+    params: &'a Value,
+) -> Result<(&'a str, InstalledBlobEncryption), (&'static str, String)> {
+    Ok((
+        req_str(params, "storageKey")?,
+        state.resolve_blob_encryption(params)?,
+    ))
+}
+
 pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
@@ -164,10 +175,7 @@ pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
         .and_then(|enc| write_blob_with_encryption(host, &enc, storage_key, &bytes));
     bytes.zeroize();
     res?;
-    Ok(json!({
-        "storageKey": storage_key,
-        "byteLength": byte_length,
-    }))
+    Ok(json!({ "storageKey": storage_key, "byteLength": byte_length }))
 }
 
 pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
@@ -175,8 +183,7 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let storage_key = req_str(params, "storageKey")?;
-    let enc = state.resolve_blob_encryption(params)?;
+    let (storage_key, enc) = resolve_blob_key_and_enc(state, params)?;
     let maybe_bytes =
         read_blob_with_encryption(host, &enc, storage_key).map_err(|(tag, msg)| {
             (
@@ -193,10 +200,7 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
         plain.zeroize();
         encoded
     });
-    Ok(json!({
-        "storageKey": storage_key,
-        "dataBase64": data_b64,
-    }))
+    Ok(json!({ "storageKey": storage_key, "dataBase64": data_b64 }))
 }
 
 pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
@@ -204,13 +208,177 @@ pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let storage_key = req_str(params, "storageKey")?;
-    let enc = state.resolve_blob_encryption(params)?;
+    let (storage_key, enc) = resolve_blob_key_and_enc(state, params)?;
     delete_blob_with_encryption(host, &enc, storage_key)?;
-    Ok(json!({
-        "storageKey": storage_key,
-        "deleted": true,
-    }))
+    Ok(json!({ "storageKey": storage_key, "deleted": true }))
+}
+
+pub(crate) struct BackupExportInput<'a> {
+    pub(crate) password: Option<&'a str>,
+    pub(crate) allow_unencrypted: bool,
+    pub(crate) include_blobs: bool,
+    pub(crate) kdf_iterations: Option<u32>,
+    pub(crate) database_id: Option<String>,
+    pub(crate) signing_fingerprint: Option<String>,
+    pub(crate) user_agent: Option<String>,
+}
+
+impl<'a> BackupExportInput<'a> {
+    pub(crate) fn into_options(
+        self,
+        kdf_iterations: Option<u32>,
+        created_at: &'a str,
+    ) -> ExportLocalBackupOptions<'a> {
+        ExportLocalBackupOptions {
+            password: self.password,
+            kdf_iterations,
+            include_blobs: self.include_blobs,
+            created_at,
+            source: BackupSourceMetadata {
+                database_id: self.database_id,
+                signing_fingerprint: self.signing_fingerprint,
+                user_agent: self.user_agent,
+            },
+        }
+    }
+}
+
+pub(crate) fn encode_restore_outcome_json(restored: &RestoreLocalBackupResult) -> Value {
+    json!({
+        "tableCount": restored.manifest.summary.table_count,
+        "rowCount": restored.manifest.summary.row_count,
+        "restoredBlobCount": restored.restored_blob_count,
+        "rebuiltFtsTables": restored.rebuilt_fts_tables,
+        "signingFingerprint": restored.manifest.source.signing_fingerprint,
+    })
+}
+
+fn validate_archive_bytes(archive_bytes: &[u8]) -> Result<(), (&'static str, String)> {
+    if archive_bytes.is_empty() {
+        return Err((
+            "invalid_params",
+            "backup archive must not be empty".to_owned(),
+        ));
+    }
+    if archive_bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
+        return Err((
+            "invalid_params",
+            format!(
+                "backup archive ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
+                archive_bytes.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_kdf_iterations(
+    kdf_iterations: Option<u32>,
+) -> Result<Option<u32>, (&'static str, String)> {
+    match kdf_iterations {
+        None => Ok(None),
+        Some(0) => Err((
+            "invalid_params",
+            "kdfIterations must be a positive 32-bit integer".to_owned(),
+        )),
+        Some(v) => Ok(Some(v)),
+    }
+}
+
+pub(crate) fn validate_export_encryption(
+    op_name: &str,
+    password: Option<&str>,
+    allow_unencrypted: bool,
+) -> Result<(), (&'static str, String)> {
+    if password.is_none() && !allow_unencrypted {
+        return Err((
+            "invalid_params",
+            format!("{op_name} requires a non-empty 'password' unless 'allowUnencrypted' is true"),
+        ));
+    }
+    if password.is_some() && allow_unencrypted {
+        return Err((
+            "invalid_params",
+            format!("{op_name} cannot combine 'password' with 'allowUnencrypted: true'"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn export_backup_core<H: EngineHostCallbacks>(
+    host: &H,
+    enc: &InstalledBlobEncryption,
+    input: BackupExportInput<'_>,
+) -> Result<ExportLocalBackupResult, (&'static str, String)> {
+    validate_export_encryption("exportBackup", input.password, input.allow_unencrypted)?;
+    let kdf_iterations = validate_kdf_iterations(input.kdf_iterations)?;
+    let mut storage = HostStoragePort::new(host);
+    let mut blobs = enc.open_store(host)?;
+    let mut rng = HostRng::new(host);
+    let crypto = PureRustBulkCrypto;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let opts = input.into_options(kdf_iterations, &now_iso);
+    let mut exported = export_local_backup(&mut storage, &mut blobs, &crypto, &mut rng, &opts)
+        .map_err(crate::cmd_errors::backup_err)?;
+
+    if exported.bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
+        let size = exported.bytes.len();
+        exported.bytes.zeroize();
+        return Err((
+            "backup_error",
+            format!("exported backup ({size} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"),
+        ));
+    }
+    Ok(exported)
+}
+
+pub(crate) fn inspect_backup_core(
+    archive_bytes: &[u8],
+    password: Option<&str>,
+) -> Result<(ParsedBackupFileHeader, BackupManifest), (&'static str, String)> {
+    validate_archive_bytes(archive_bytes)?;
+    let crypto = PureRustBulkCrypto;
+    inspect_backup_manifest(&crypto, archive_bytes, password).map_err(crate::cmd_errors::backup_err)
+}
+
+pub(crate) fn restore_backup_core<H: EngineHostCallbacks>(
+    host: &H,
+    enc: &InstalledBlobEncryption,
+    archive_bytes: &[u8],
+    password: Option<&str>,
+    allow_unencrypted: bool,
+    trust_domain: Option<&str>,
+) -> Result<RestoreLocalBackupResult, (&'static str, String)> {
+    validate_archive_bytes(archive_bytes)?;
+    let hdr =
+        parse_backup_file_header(archive_bytes).map_err(|e| ("backup_error", e.to_string()))?;
+    if !hdr.encrypted && !allow_unencrypted {
+        return Err((
+            "invalid_params",
+            "restoreBackup requires 'allowUnencrypted: true' to restore an unencrypted archive"
+                .to_owned(),
+        ));
+    }
+    let now_ms = host.now_ms();
+    let now_iso = format_epoch_ms_iso(now_ms);
+    let mut storage = HostStoragePort::new(host);
+    let mut blobs = enc.open_store(host)?;
+    let crypto = PureRustBulkCrypto;
+    let clock = FixedClock(now_ms);
+    restore_local_backup(
+        &mut storage,
+        &mut blobs,
+        &crypto,
+        &clock,
+        archive_bytes,
+        &RestoreLocalBackupOptions {
+            password,
+            trust_domain,
+            now_iso: &now_iso,
+        },
+    )
+    .map_err(crate::cmd_errors::backup_err)
 }
 
 pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
@@ -231,52 +399,26 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
         },
     };
     let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
-    if password.is_none() && !allow_unencrypted {
-        return Err((
-            "invalid_params",
-            "exportBackup requires a non-empty 'password' unless 'allowUnencrypted' is true"
-                .to_owned(),
-        ));
-    }
     let include_blobs = parse_optional_bool(params, "includeBlobs", true)?;
     let kdf_iterations = parse_optional_kdf_iterations(params)?;
     let database_id = opt_str(params, "databaseId")?.map(str::to_owned);
     let signing_fingerprint = opt_str(params, "signingFingerprint")?.map(str::to_owned);
     let user_agent = opt_str(params, "userAgent")?.map(str::to_owned);
+    let enc = state.resolve_blob_encryption(params)?;
 
-    let mut storage = HostStoragePort::new(host);
-    let mut blobs = state.open_encrypted_blob_store(host, params)?;
-    let mut rng = HostRng::new(host);
-    let crypto = PureRustBulkCrypto;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-
-    let mut exported = export_local_backup(
-        &mut storage,
-        &mut blobs,
-        &crypto,
-        &mut rng,
-        &ExportLocalBackupOptions {
+    let mut exported = export_backup_core(
+        host,
+        &enc,
+        BackupExportInput {
             password,
-            kdf_iterations,
+            allow_unencrypted,
             include_blobs,
-            created_at: &now_iso,
-            source: BackupSourceMetadata {
-                database_id,
-                signing_fingerprint,
-                user_agent,
-            },
+            kdf_iterations,
+            database_id,
+            signing_fingerprint,
+            user_agent,
         },
-    )
-    .map_err(crate::cmd_errors::backup_err)?;
-
-    if exported.bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
-        let size = exported.bytes.len();
-        exported.bytes.zeroize();
-        return Err((
-            "backup_error",
-            format!("exported backup ({size} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"),
-        ));
-    }
+    )?;
     let archive_b64 = encode_canonical_base64(&exported.bytes);
     exported.bytes.zeroize();
 
@@ -293,10 +435,9 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
 pub(crate) fn cmd_inspect_backup(params: &Value) -> Result<Value, (&'static str, String)> {
     let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
     let password = opt_str(params, "password")?;
-    let crypto = PureRustBulkCrypto;
-    let inspected = inspect_backup_manifest(&crypto, &archive_bytes, password);
+    let inspected = inspect_backup_core(&archive_bytes, password);
     archive_bytes.zeroize();
-    let (hdr, manifest) = inspected.map_err(crate::cmd_errors::backup_err)?;
+    let (hdr, manifest) = inspected?;
     Ok(json!({
         "format": manifest.format,
         "version": manifest.version,
@@ -319,55 +460,17 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
     let password = opt_str(params, "password")?;
     let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
     let trust_domain = opt_str(params, "trustDomain")?;
-    let now_ms = host.now_ms();
-    let now_iso = format_epoch_ms_iso(now_ms);
-
-    let crypto = PureRustBulkCrypto;
-    let hdr = match parse_backup_file_header(&archive_bytes) {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            archive_bytes.zeroize();
-            return Err(("backup_error", e.to_string()));
-        }
-    };
-    if !hdr.encrypted && !allow_unencrypted {
-        archive_bytes.zeroize();
-        return Err((
-            "invalid_params",
-            "restoreBackup requires 'allowUnencrypted: true' to restore an unencrypted archive"
-                .to_owned(),
-        ));
-    }
-
-    let mut storage = HostStoragePort::new(host);
-    let mut blobs = match state.open_encrypted_blob_store(host, params) {
-        Ok(store) => store,
-        Err(err) => {
-            archive_bytes.zeroize();
-            return Err(err);
-        }
-    };
-    let clock = FixedClock(now_ms);
-    let outcome = restore_local_backup(
-        &mut storage,
-        &mut blobs,
-        &crypto,
-        &clock,
-        &archive_bytes,
-        &RestoreLocalBackupOptions {
+    let outcome = state.resolve_blob_encryption(params).and_then(|enc| {
+        restore_backup_core(
+            host,
+            &enc,
+            &archive_bytes,
             password,
+            allow_unencrypted,
             trust_domain,
-            now_iso: &now_iso,
-        },
-    );
+        )
+    });
     archive_bytes.zeroize();
-    let restored = outcome.map_err(crate::cmd_errors::backup_err)?;
-
-    Ok(json!({
-        "tableCount": restored.manifest.summary.table_count,
-        "rowCount": restored.manifest.summary.row_count,
-        "restoredBlobCount": restored.restored_blob_count,
-        "rebuiltFtsTables": restored.rebuilt_fts_tables,
-        "signingFingerprint": restored.manifest.source.signing_fingerprint,
-    }))
+    let restored = outcome?;
+    Ok(encode_restore_outcome_json(&restored))
 }
