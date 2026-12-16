@@ -394,6 +394,7 @@ export class EngineShellSession implements Session {
       this.dependencies.api.setAuthToken(next.authToken, {
         verifiedTicket,
         boundary,
+        renewed: kind === "renewal",
       });
     }
     lifetime.lastRenewal = kind === "renewal" ? next : null;

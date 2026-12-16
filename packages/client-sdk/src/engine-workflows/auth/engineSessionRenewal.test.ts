@@ -248,6 +248,31 @@ describe("bindEngineSessionRenewal", () => {
     tab.dispose();
   });
 
+  test("signs in again after an unsettled attempt and for a later session", async () => {
+    const engine = createRenewedEngine();
+    const renewedAs = (authToken: string) => ({
+      context: { authToken, userId: "user-1" },
+      status: "renewed" as const,
+    });
+    const outcomes: EngineShellSessionRenewalResult[] = [
+      { status: "pending" },
+      renewedAs("second-token"),
+      renewedAs("third-token"),
+    ];
+    const tab = signIn(
+      "stale-token",
+      engine.client,
+      async () => outcomes.shift() ?? null,
+    );
+    bindEngineSessionRenewal(engine.client, tab);
+    for (const token of ["stale-token", "second-token", "third-token"]) {
+      engine.emit({ sessionStanding: "sign_in_required" });
+      await Bun.sleep(5);
+      expect(tab.session.authToken).toBe(token);
+    }
+    tab.dispose();
+  });
+
   test("runs the host sign-in once when the engine asks for it", async () => {
     const engine = createRenewedEngine();
     let renewals = 0;
