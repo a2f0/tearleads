@@ -3,6 +3,7 @@ import { toOptionalBigInt } from "./engineProtoBackupMethods";
 import {
   encodeAttributionIntervals,
   encodeNullableStringMap,
+  encodeWellFormedStringMap,
   mapBlameReport,
   mapDocumentAttachmentInfo,
   mapDocumentRowData,
@@ -37,7 +38,7 @@ import {
   type InspectDocumentHistoryResponse,
   TextSpliceEncoding,
 } from "./generated/tearleads/engine/v1/sessions_pb";
-import { TearleadsCoreError } from "./rpc";
+import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
 function decodeBase64Param(value: string, field: string): Uint8Array {
   if (value.length === 0) return new Uint8Array(0);
@@ -77,20 +78,40 @@ function encodeCommitMode(
   if (mode === "deferRemoteSync") {
     return DocumentSessionCommitMode.DEFER_REMOTE_SYNC;
   }
-  return DocumentSessionCommitMode.STAGE_ONLY;
+  if (mode === "stageOnly") {
+    return DocumentSessionCommitMode.STAGE_ONLY;
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INVALID_ARGUMENT,
+    `unknown commitMode '${String(mode)}'`,
+  );
 }
 
 function encodeSessionAction(
   action: "flush" | "settleDeferredInitialUpdate" | "markRelinkedElsewhere",
 ): DocumentSessionAction {
-  if (action === "flush") return DocumentSessionAction.FLUSH;
-  if (action === "settleDeferredInitialUpdate") {
-    return DocumentSessionAction.SETTLE_DEFERRED_INITIAL_UPDATE;
+  switch (action) {
+    case "flush":
+      return DocumentSessionAction.FLUSH;
+    case "settleDeferredInitialUpdate":
+      return DocumentSessionAction.SETTLE_DEFERRED_INITIAL_UPDATE;
+    case "markRelinkedElsewhere":
+      return DocumentSessionAction.MARK_RELINKED_ELSEWHERE;
+    default:
+      throw new TearleadsCoreError(
+        ErrorCode.INVALID_ARGUMENT,
+        `unknown session action '${String(action)}'`,
+      );
   }
-  return DocumentSessionAction.MARK_RELINKED_ELSEWHERE;
 }
 
 function encodeAttachmentEditInput(att: EngineDocumentSessionAttachmentInput) {
+  assertWellFormedString("attachment.slotId", att.slotId);
+  assertWellFormedString("attachment.name", att.name);
+  assertWellFormedString("attachment.contentSha256", att.contentSha256);
+  assertWellFormedString("attachment.storageKey", att.storageKey);
+  assertWellFormedString("attachment.blobId", optNonNull(att.blobId));
+  assertWellFormedString("attachment.mimeType", optNonNull(att.mimeType));
   return {
     ...(att.blobId !== undefined && att.blobId !== null
       ? { blobId: att.blobId }
@@ -104,13 +125,37 @@ function encodeAttachmentEditInput(att: EngineDocumentSessionAttachmentInput) {
   };
 }
 
+function encodeUpsertRowEdit(
+  edit: Extract<EngineDocumentSessionEdit, { readonly kind: "upsertRow" }>,
+) {
+  assertWellFormedString("upsertRow.rowId", edit.rowId);
+  assertWellFormedString("upsertRow.userId", edit.userId);
+  assertWellFormedString("upsertRow.at", edit.at);
+  return {
+    ...(edit.at !== undefined ? { at: edit.at } : {}),
+    fields: encodeWellFormedStringMap(edit.fields, "upsertRow.fields"),
+    replaceAllFields: edit.replaceAllFields === true,
+    rowId: edit.rowId,
+    ...(edit.userId !== undefined ? { userId: edit.userId } : {}),
+  };
+}
+
+function encodeRemoveAttachmentsEdit(slotIds: ReadonlyArray<string>) {
+  for (const id of slotIds) {
+    assertWellFormedString("removeAttachments.slotIds", id);
+  }
+  return { slotIds: [...slotIds] };
+}
+
 function encodeSessionEdit(
   edit: EngineDocumentSessionEdit,
 ): MessageInitShape<typeof DocumentSessionEditSchema> {
   switch (edit.kind) {
     case "setText":
+      assertWellFormedString("setText.text", edit.text);
       return { edit: { case: "setText", value: { text: edit.text } } };
     case "spliceText":
+      assertWellFormedString("spliceText.insert", edit.insert);
       return {
         edit: {
           case: "spliceText",
@@ -126,6 +171,8 @@ function encodeSessionEdit(
         },
       };
     case "setField":
+      assertWellFormedString("setField.key", edit.key);
+      assertWellFormedString("setField.value", optNonNull(edit.value));
       return {
         edit: {
           case: "setField",
@@ -139,10 +186,11 @@ function encodeSessionEdit(
       return {
         edit: {
           case: "patchFields",
-          value: { patch: encodeNullableStringMap(edit.patch) },
+          value: { patch: encodeNullableStringMap(edit.patch, "patchFields") },
         },
       };
     case "setIcon":
+      assertWellFormedString("setIcon.icon", optNonNull(edit.icon));
       return {
         edit: {
           case: "setIcon",
@@ -150,19 +198,9 @@ function encodeSessionEdit(
         },
       };
     case "upsertRow":
-      return {
-        edit: {
-          case: "upsertRow",
-          value: {
-            ...(edit.at !== undefined ? { at: edit.at } : {}),
-            fields: { ...edit.fields },
-            replaceAllFields: edit.replaceAllFields === true,
-            rowId: edit.rowId,
-            ...(edit.userId !== undefined ? { userId: edit.userId } : {}),
-          },
-        },
-      };
+      return { edit: { case: "upsertRow", value: encodeUpsertRowEdit(edit) } };
     case "deleteRow":
+      assertWellFormedString("deleteRow.rowId", edit.rowId);
       return { edit: { case: "deleteRow", value: { rowId: edit.rowId } } };
     case "addAttachments":
       return {
@@ -190,7 +228,7 @@ function encodeSessionEdit(
       return {
         edit: {
           case: "removeAttachments",
-          value: { slotIds: [...edit.slotIds] },
+          value: encodeRemoveAttachmentsEdit(edit.slotIds),
         },
       };
     case "batch":
@@ -219,7 +257,9 @@ export function buildOpenDocumentSessionRequest(
     documentId: optNonNull(params.documentId),
     documentKind: params.documentKind,
     effectiveAccessLevel: params.effectiveAccessLevel,
-    initialFields: params.initialFields ? { ...params.initialFields } : {},
+    initialFields: params.initialFields
+      ? encodeWellFormedStringMap(params.initialFields, "initialFields")
+      : {},
     initialIcon: optNonNull(params.initialIcon),
     initialSeedTag: optNonNull(params.initialSeedTag),
     initialText: params.initialText,
@@ -233,7 +273,7 @@ export function buildOpenDocumentSessionRequest(
 export function buildApplyDocumentSessionEditRequest(
   params: EngineApplyDocumentSessionEditInput,
 ) {
-  if ("action" in params) {
+  if ("action" in params && params.action !== undefined) {
     return {
       localId: params.localId,
       operation: {
@@ -242,6 +282,13 @@ export function buildApplyDocumentSessionEditRequest(
       },
     };
   }
+  if (!("edit" in params) || params.edit === undefined) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      "applyDocumentSessionEdit requires either 'action' or 'edit'",
+    );
+  }
+  assertWellFormedString("userId", params.userId);
   const hasEncryption =
     params.blobKeyBase64 !== undefined || params.blobNamespace !== undefined;
   return {

@@ -4,15 +4,20 @@
 
 use std::collections::HashMap;
 
+use tearleads_client::ports::BulkCryptoPort as _;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
-    ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse, ApplySessionEditOperation,
-    BatchSessionEdit, CloseDocumentSessionRequest, CloseDocumentSessionResponse,
+    AddAttachmentsSessionEdit, ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse,
+    ApplySessionEditOperation, BatchSessionEdit, BlobEncryptionOverride,
+    CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentAttachmentEditInput,
     DocumentSessionAction, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionWriteAccess, InspectDocumentHistoryRequest, InspectDocumentHistoryResponse,
     NullableStringValue, OpenDocumentSessionRequest, OpenDocumentSessionResponse,
-    PatchFieldsSessionEdit, SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit,
-    SetTextSessionEdit, SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit,
-    apply_document_session_edit_request, document_session_edit,
+    PatchFieldsSessionEdit, RemoveAttachmentsSessionEdit, ReplaceAttachmentSessionEdit,
+    SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit, SetTextSessionEdit,
+    SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit, WriteBlobRequest,
+    WriteBlobResponse, apply_document_session_edit_request, document_session_edit,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -313,5 +318,160 @@ fn proto_sessions_batch_edits_and_history_inspection() -> TestRes {
         h.call(&sess_rpc("InspectDocumentHistory"), &empty_req)?;
     assert_eq!(empty_snapshot.stop_count, 0);
     assert!(empty_snapshot.founding_update.is_none());
+    Ok(())
+}
+
+fn make_blob_override() -> BlobEncryptionOverride {
+    let mut ov = BlobEncryptionOverride::default();
+    ov.blob_key = vec![0x7a_u8; 32];
+    ov.blob_namespace = "override-ns".to_owned();
+    ov
+}
+
+fn edit_req(
+    local_id: &str,
+    edit: document_session_edit::Edit,
+    encryption: Option<BlobEncryptionOverride>,
+) -> ApplyDocumentSessionEditRequest {
+    ApplyDocumentSessionEditRequest {
+        local_id: local_id.to_owned(),
+        operation: Some(
+            apply_document_session_edit_request::Operation::EditOperation(
+                ApplySessionEditOperation {
+                    edit: Some(DocumentSessionEdit { edit: Some(edit) }),
+                    commit_mode: DocumentSessionCommitMode::Immediate.into(),
+                    user_id: Some("u-1".to_owned()),
+                },
+            ),
+        ),
+        encryption,
+    }
+}
+
+fn make_att(
+    slot_id: &str,
+    key: &str,
+    name: &str,
+    bytes: &[u8],
+    sha: String,
+) -> DocumentAttachmentEditInput {
+    DocumentAttachmentEditInput {
+        slot_id: slot_id.to_owned(),
+        storage_key: Some(key.to_owned()),
+        blob_id: None,
+        name: name.to_owned(),
+        mime_type: Some("application/octet-stream".to_owned()),
+        byte_length: u64::try_from(bytes.len()).unwrap_or(0),
+        content_sha256: sha,
+    }
+}
+
+#[test]
+fn proto_sessions_attachments_override_and_batch_depth() -> TestRes {
+    let mut h = ProtoHarness::open_migrated()?;
+    let _ = boot_root(&mut h, "root-s3", "org-sess")?;
+    let _ = create_child(&mut h, "root-s3", "org-sess", "ctr-s3", "Files", true)?;
+    let _ = open_doc_session(&mut h, "sess-att", "ctr-s3", "note", "seed-s3", "body")?;
+
+    let bytes1 = b"attachment-payload-v1".to_vec();
+    let sha1 = hex_lower(&PureRustBulkCrypto.sha256(&bytes1));
+    let mut write1 = WriteBlobRequest::default();
+    write1.storage_key = "att/sess-att/s1".to_owned();
+    write1.data = bytes1.clone();
+    write1.encryption = Some(make_blob_override());
+    let _: WriteBlobResponse =
+        h.call("tearleads.engine.v1.EngineBlobService/WriteBlob", &write1)?;
+
+    let bad_att = make_att("s1", "att/sess-att/s1", "v1.bin", &bytes1, "00".repeat(32));
+    let bad_err = h.expect_err_message(
+        &sess_rpc("ApplyDocumentSessionEdit"),
+        &edit_req(
+            "sess-att",
+            document_session_edit::Edit::AddAttachments(AddAttachmentsSessionEdit {
+                attachments: vec![bad_att],
+                settle_deferred_initial_update: false,
+            }),
+            Some(make_blob_override()),
+        ),
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(bad_err.contains("integrity_error"), "got: {bad_err}");
+
+    let good_att = make_att("s1", "att/sess-att/s1", "v1.bin", &bytes1, sha1);
+    let added: ApplyDocumentSessionEditResponse = h.call(
+        &sess_rpc("ApplyDocumentSessionEdit"),
+        &edit_req(
+            "sess-att",
+            document_session_edit::Edit::AddAttachments(AddAttachmentsSessionEdit {
+                attachments: vec![good_att],
+                settle_deferred_initial_update: false,
+            }),
+            Some(make_blob_override()),
+        ),
+    )?;
+    assert_eq!(added.snapshot.ok_or("missing")?.attachments.len(), 1);
+
+    let bytes2 = b"attachment-payload-v2-longer".to_vec();
+    let sha2 = hex_lower(&PureRustBulkCrypto.sha256(&bytes2));
+    let mut write2 = WriteBlobRequest::default();
+    write2.storage_key = "att/sess-att/s1-v2".to_owned();
+    write2.data = bytes2.clone();
+    write2.encryption = Some(make_blob_override());
+    let _: WriteBlobResponse =
+        h.call("tearleads.engine.v1.EngineBlobService/WriteBlob", &write2)?;
+
+    let rep_att = make_att("s1", "att/sess-att/s1-v2", "v2.bin", &bytes2, sha2);
+    let replaced: ApplyDocumentSessionEditResponse = h.call(
+        &sess_rpc("ApplyDocumentSessionEdit"),
+        &edit_req(
+            "sess-att",
+            document_session_edit::Edit::ReplaceAttachment(ReplaceAttachmentSessionEdit {
+                attachment: Some(rep_att),
+                settle_deferred_initial_update: false,
+            }),
+            Some(make_blob_override()),
+        ),
+    )?;
+    assert_eq!(
+        replaced.snapshot.ok_or("missing")?.attachments[0].name,
+        "v2.bin"
+    );
+
+    let removed: ApplyDocumentSessionEditResponse = h.call(
+        &sess_rpc("ApplyDocumentSessionEdit"),
+        &edit_req(
+            "sess-att",
+            document_session_edit::Edit::RemoveAttachments(RemoveAttachmentsSessionEdit {
+                slot_ids: vec!["s1".to_owned()],
+            }),
+            None,
+        ),
+    )?;
+    assert_eq!(removed.snapshot.ok_or("missing")?.attachments.len(), 0);
+
+    let mut nested = DocumentSessionEdit {
+        edit: Some(document_session_edit::Edit::SetText(SetTextSessionEdit {
+            text: "leaf".to_owned(),
+        })),
+    };
+    for _ in 0..34 {
+        nested = DocumentSessionEdit {
+            edit: Some(document_session_edit::Edit::Batch(BatchSessionEdit {
+                edits: vec![nested],
+            })),
+        };
+    }
+    let depth_err = h.expect_err_message(
+        &sess_rpc("ApplyDocumentSessionEdit"),
+        &edit_req(
+            "sess-att",
+            document_session_edit::Edit::Batch(BatchSessionEdit {
+                edits: vec![nested],
+            }),
+            None,
+        ),
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(depth_err.contains("depth"), "got: {depth_err}");
     Ok(())
 }

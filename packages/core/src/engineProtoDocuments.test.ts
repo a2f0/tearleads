@@ -4,7 +4,10 @@ import {
   buildRestoreDocumentContentRequest,
   buildSaveDocumentRequest,
 } from "./engineProtoDocumentMappers";
-import { buildOpenDocumentSessionRequest } from "./engineProtoSessionMappers";
+import {
+  buildApplyDocumentSessionEditRequest,
+  buildOpenDocumentSessionRequest,
+} from "./engineProtoSessionMappers";
 import { createEngineProtoClients } from "./engineWasm";
 import {
   captureCoreErrorCode,
@@ -282,5 +285,117 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
         hostSeed,
       ).runtimePeerSeed,
     ).toBe(hostSeed);
+  });
+
+  test("rejects lone UTF-16 surrogates in map/oneof document & session payloads and validates action/commitMode", () => {
+    const bad = "bad\uD800val";
+    const checks: ReadonlyArray<() => unknown> = [
+      () =>
+        buildSaveDocumentRequest(
+          { fields: { title: bad }, localId: "d1" },
+          "seed",
+        ),
+      () =>
+        buildSaveDocumentRequest(
+          { fields: { [bad]: "ok" }, localId: "d1" },
+          "seed",
+        ),
+      () =>
+        buildSaveDocumentRequest(
+          { localId: "d1", rows: [{ fields: { a: bad }, id: "r1" }] },
+          "seed",
+        ),
+      () =>
+        buildOpenDocumentSessionRequest(
+          { initialFields: { a: bad }, localId: "d1" },
+          "seed",
+        ),
+      () =>
+        buildRestoreDocumentContentRequest(
+          { content: { text: bad }, localId: "d1" },
+          "seed",
+        ),
+      () =>
+        buildRestoreDocumentContentRequest(
+          {
+            content: { structuredFields: { k: bad }, text: "ok" },
+            localId: "d1",
+          },
+          "seed",
+        ),
+      () =>
+        buildApplyDocumentSessionEditRequest({
+          edit: { kind: "setText", text: bad },
+          localId: "d1",
+        }),
+      () =>
+        buildApplyDocumentSessionEditRequest({
+          edit: { deleteLen: 0, insert: bad, kind: "spliceText", pos: 0 },
+          localId: "d1",
+        }),
+      () =>
+        buildApplyDocumentSessionEditRequest({
+          edit: { kind: "patchFields", patch: { k: bad } },
+          localId: "d1",
+        }),
+      () =>
+        buildApplyDocumentSessionEditRequest({
+          edit: { kind: "patchFields", patch: { [bad]: "ok" } },
+          localId: "d1",
+        }),
+      () =>
+        buildApplyDocumentSessionEditRequest({
+          edit: {
+            kind: "upsertRow",
+            fields: { col: bad },
+            rowId: "r1",
+          },
+          localId: "d1",
+        }),
+    ];
+    for (const run of checks) {
+      expect(captureCoreErrorCode(run)).toBe(ErrorCode.INVALID_ARGUMENT);
+    }
+
+    // `{ action: undefined, edit }` routes to the edit branch instead of misinterpreting `action`.
+    const editWithUndefinedAction = buildApplyDocumentSessionEditRequest(
+      JSON.parse(
+        JSON.stringify({
+          edit: { kind: "setText", text: "ok" },
+          localId: "d1",
+        }),
+      ),
+    );
+    expect(editWithUndefinedAction.operation.case).toBe("editOperation");
+    const explicitUndefinedAction = Object.assign(
+      { action: undefined },
+      { edit: { kind: "setText" as const, text: "ok" }, localId: "d1" },
+    );
+    expect(
+      buildApplyDocumentSessionEditRequest(explicitUndefinedAction).operation
+        .case,
+    ).toBe("editOperation");
+
+    // Unknown action or commitMode must fail closed instead of falling through.
+    const badCommitMode = JSON.parse(
+      JSON.stringify({
+        commitMode: "bogus",
+        edit: { kind: "setText", text: "ok" },
+        localId: "d1",
+      }),
+    );
+    expect(
+      captureCoreErrorCode(() =>
+        buildApplyDocumentSessionEditRequest(badCommitMode),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+    const badAction = JSON.parse(
+      JSON.stringify({ action: "bogus", localId: "d1" }),
+    );
+    expect(
+      captureCoreErrorCode(() =>
+        buildApplyDocumentSessionEditRequest(badAction),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
   });
 });

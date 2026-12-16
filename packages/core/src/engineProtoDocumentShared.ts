@@ -17,7 +17,7 @@ import type {
   DocumentSummary,
   DocumentValidationIssue,
 } from "./generated/tearleads/engine/v1/documents_pb";
-import { TearleadsCoreError } from "./rpc";
+import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
 export function toRequiredBigInt(
   value: number,
@@ -44,11 +44,29 @@ function toInt32(value: number, field: string): number {
   return value;
 }
 
+export function encodeWellFormedStringMap(
+  record: Readonly<Record<string, string>>,
+  label: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(record)) {
+    assertWellFormedString(`${label} key`, key);
+    assertWellFormedString(`${label}.${key}`, value);
+    out[key] = value;
+  }
+  return out;
+}
+
 export function encodeNullableStringMap(
   record: Readonly<Record<string, string | null>>,
+  label: string,
 ): Record<string, { readonly value?: string }> {
   const out: Record<string, { readonly value?: string }> = {};
   for (const [key, value] of Object.entries(record)) {
+    assertWellFormedString(`${label} key`, key);
+    if (value !== null) {
+      assertWellFormedString(`${label}.${key}`, value);
+    }
     out[key] = value === null ? {} : { value };
   }
   return out;

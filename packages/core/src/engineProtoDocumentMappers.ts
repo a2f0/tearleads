@@ -13,6 +13,7 @@ import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import {
   encodeAttributionIntervals,
   encodeNullableStringMap,
+  encodeWellFormedStringMap,
   mapBlameReport,
   toRequiredBigInt,
 } from "./engineProtoDocumentShared";
@@ -40,7 +41,7 @@ import type {
   RunIndexBackfillBatchResponse,
   SaveDocumentResponse,
 } from "./generated/tearleads/engine/v1/documents_pb";
-import { TearleadsCoreError } from "./rpc";
+import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
 export function buildSaveDocumentRequest(
   params: EngineWasmSaveDocumentInput,
@@ -68,14 +69,16 @@ export function buildSaveDocumentRequest(
     ...(params.effectiveAccessLevel !== undefined
       ? { effectiveAccessLevel: params.effectiveAccessLevel }
       : {}),
-    fields: params.fields ? encodeNullableStringMap(params.fields) : {},
+    fields: params.fields
+      ? encodeNullableStringMap(params.fields, "fields")
+      : {},
     ...(params.icon !== undefined ? { icon: params.icon } : {}),
     localId: params.localId,
     ...(params.organizationId !== undefined
       ? { organizationId: params.organizationId }
       : {}),
     rows: (params.rows ?? []).map((row) => ({
-      fields: { ...row.fields },
+      fields: encodeWellFormedStringMap(row.fields, "rows.fields"),
       id: row.id,
     })),
     runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
@@ -237,22 +240,37 @@ function encodeRestoreAttachments(
   >,
 ) {
   return {
-    attachments: attachments.map((att) => ({
-      byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
-      contentSha256: att.contentSha256,
-      ...(att.mimeType !== undefined && att.mimeType !== null
-        ? { mimeType: att.mimeType }
-        : {}),
-      name: att.name,
-      slotId: att.slotId,
-    })),
+    attachments: attachments.map((att) => {
+      assertWellFormedString("content.attachments.slotId", att.slotId);
+      assertWellFormedString("content.attachments.name", att.name);
+      assertWellFormedString(
+        "content.attachments.contentSha256",
+        att.contentSha256,
+      );
+      if (att.mimeType !== undefined && att.mimeType !== null) {
+        assertWellFormedString("content.attachments.mimeType", att.mimeType);
+      }
+      return {
+        byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
+        contentSha256: att.contentSha256,
+        ...(att.mimeType !== undefined && att.mimeType !== null
+          ? { mimeType: att.mimeType }
+          : {}),
+        name: att.name,
+        slotId: att.slotId,
+      };
+    }),
   };
 }
 
 function encodeRestoreContentPayload(
   content: NonNullable<EngineRestoreDocumentContentInput["content"]>,
 ) {
+  assertWellFormedString("content.text", content.text);
   const hasIcon = "icon" in content && content.icon !== undefined;
+  if (hasIcon && content.icon !== null) {
+    assertWellFormedString("content.icon", content.icon);
+  }
   return {
     ...(content.attachments !== undefined
       ? { attachmentsList: encodeRestoreAttachments(content.attachments) }
@@ -260,12 +278,18 @@ function encodeRestoreContentPayload(
     ...(hasIcon
       ? { iconUpdate: content.icon === null ? {} : { icon: content.icon } }
       : {}),
-    rows: (content.rows ?? []).map((row) => ({
-      fields: { ...row.fields },
-      id: row.id,
-    })),
+    rows: (content.rows ?? []).map((row) => {
+      assertWellFormedString("content.rows.id", row.id);
+      return {
+        fields: encodeWellFormedStringMap(row.fields, "content.rows.fields"),
+        id: row.id,
+      };
+    }),
     structuredFields: content.structuredFields
-      ? { ...content.structuredFields }
+      ? encodeWellFormedStringMap(
+          content.structuredFields,
+          "content.structuredFields",
+        )
       : {},
     text: content.text,
   };
