@@ -94,6 +94,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     state: &'a mut WasmEngineState,
     parent_id: Option<String>,
     container_id: Option<String>,
+    reset_backoff: bool,
 ) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     if parent_id.is_some() && container_id.is_some() {
         return Err(crate::cmd_errors::err_msg(
@@ -105,17 +106,18 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
-        if let Some(pid) = parent_id.as_deref() {
-            runtime
-                .engine
-                .scheduler_mut()
-                .clear_backoff(&format!("struct:parent:{pid}"));
-        } else {
+        if reset_backoff && parent_id.is_none() {
             runtime.engine.scheduler_mut().retry_failed_lanes_first();
             runtime.engine.realtime_mut().clear_reconnect_backoff();
             runtime
                 .session_renewal
                 .apply(crate::session_renewal::SessionEvent::RetryNow);
+        } else {
+            let key = match parent_id.as_deref() {
+                None => "struct:parent:root".to_owned(),
+                Some(pid) => format!("struct:parent:{pid}"),
+            };
+            runtime.engine.scheduler_mut().clear_backoff(&key);
         }
         runtime.request_container_crawl(parent_id);
     }

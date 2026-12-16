@@ -382,7 +382,9 @@ export function ExplorerOutgoingPanel({
     completedUploadIdsRef.current = completedUploadIds;
   }, [completedUploadIds]);
   const handleRefresh = useCallback(() => {
-    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+    void engineClient
+      ?.dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
   }, [engineClient]);
   const handleClearCompleted = useCallback(() => {
     const ids = completedUploadIdsRef.current;

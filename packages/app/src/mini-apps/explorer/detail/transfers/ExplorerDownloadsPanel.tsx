@@ -334,7 +334,9 @@ export function ExplorerDownloadsPanel(params: {
     (entry) => entry.status === "complete",
   );
   const handleRefresh = useCallback(() => {
-    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+    void engineClient
+      ?.dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
     retryPendingFileDownloads(entries.slice(0, limit), (input) =>
       documents.retryDownload(input),
     );

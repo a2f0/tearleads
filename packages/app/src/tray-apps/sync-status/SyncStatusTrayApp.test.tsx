@@ -96,7 +96,7 @@ test("renders offline and reconnecting states calmly without danger styling", ()
     {
       selector: ".sync-glyph--dot.sync-glyph--reconnecting",
       status: "reconnecting" as const,
-      title: "Can't reach server — retrying automatically",
+      title: "Trouble syncing — retrying automatically",
       withoutSelector: "svg",
     },
   ];

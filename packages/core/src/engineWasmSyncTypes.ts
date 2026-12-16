@@ -309,6 +309,7 @@ export interface EngineWasmSyncMethods {
   syncRequestCrawl(options?: {
     readonly parentId?: string;
     readonly containerId?: string;
+    readonly resetBackoff?: boolean;
   }): EngineWasmSyncStatus;
   /**
    * Requests a root parent-lane refresh and tracks settlement via

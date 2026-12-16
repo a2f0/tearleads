@@ -399,11 +399,13 @@ function isEngineStructuralSyncActive(
   status: EngineWasmSyncStatus | null,
 ): boolean {
   if (status === null) return true;
+  const hasLaneErrors = Object.keys(status.lastLaneErrors ?? {}).length > 0;
   if (
     status.lifecycle !== "active" ||
     !status.authenticated ||
     status.primaryAttention !== null ||
-    isEngineSyncRetrying(status)
+    status.sessionStanding === "sign_in_required" ||
+    hasLaneErrors
   ) {
     return false;
   }

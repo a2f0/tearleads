@@ -265,6 +265,7 @@ fn sync_service_lifecycle_credentials_events_and_reset() -> TestRes<()> {
         &SyncRequestCrawlRequest {
             parent_id: None,
             container_id: None,
+            reset_backoff: false,
         },
     )?;
     let _: SyncRefreshRootLaneResponse = h.call(

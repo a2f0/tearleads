@@ -40,11 +40,11 @@ function mountRuntime(input: {
   online: boolean;
 }) {
   const domainScope = createDomainScope();
-  const syncNow = mock(() => undefined);
+  const syncNow = mock((_command: unknown) => undefined);
   const mockEngine = createMockEngineClient({
     dispatch: (command) => {
       if (command.method === "syncNow") {
-        syncNow();
+        syncNow(command);
         return { kind: "ok" };
       }
       return undefined;
@@ -89,6 +89,10 @@ test("Sync now dispatches syncNow on the engine client, and links open their vie
 
   fireEvent.click(view.getByRole("button", { name: "Sync now" }));
   await waitFor(() => expect(syncNow).toHaveBeenCalledTimes(1));
+  expect(syncNow).toHaveBeenCalledWith({
+    method: "syncNow",
+    resetBackoff: true,
+  });
   expect(close).toHaveBeenCalledTimes(1);
 
   fireEvent.click(view.getByRole("button", { name: "Open Outgoing" }));

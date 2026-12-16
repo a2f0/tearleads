@@ -58,6 +58,14 @@ test("sync is retrying while a lane fails without a refusal", () => {
       }),
     ),
   ).toBe(false);
+  expect(
+    isEngineSyncRetrying(
+      syncStatus({
+        lastLaneErrors: UNREACHABLE,
+        sessionStanding: "sign_in_required",
+      }),
+    ),
+  ).toBe(false);
 });
 
 test("a document without a server id is not settled while its creation is retried", () => {

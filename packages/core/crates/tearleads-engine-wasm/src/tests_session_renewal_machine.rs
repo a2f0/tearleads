@@ -123,3 +123,50 @@ fn retry_now_clears_due_renewal_wait_keeping_attempt() {
         SessionStanding::HostSignInRequired
     );
 }
+
+#[test]
+fn captive_portal_html_and_redirects_classify_as_temporary_renewal_failures() {
+    use crate::session_renewal::classify_renewal_failure;
+    use tearleads_client::ports::{HttpHeader, HttpResponse};
+
+    let portal = HttpResponse {
+        status: 200,
+        headers: vec![HttpHeader {
+            name: "Content-Type".to_owned(),
+            value: "text/html; charset=utf-8".to_owned(),
+        }],
+        body: b"<html>Sign in to Wi-Fi</html>".to_vec(),
+    };
+    assert_eq!(
+        classify_renewal_failure(&Ok(portal)),
+        RenewalFailure::Temporary
+    );
+
+    let redirect = HttpResponse {
+        status: 302,
+        headers: vec![],
+        body: Vec::new(),
+    };
+    assert_eq!(
+        classify_renewal_failure(&Ok(redirect)),
+        RenewalFailure::Temporary
+    );
+
+    // Even repeated portal failures past MAX_UNCLEAR_ATTEMPTS stay Due (Temporary),
+    // never escalating to HostSignInRequired.
+    let mut state = transition_session_standing(
+        SessionStanding::Usable { last_renewal: None },
+        SessionEvent::Refused { now_ms: 10 },
+    );
+    for tick in 0..5_u64 {
+        state = transition_session_standing(state, SessionEvent::RetryNow);
+        state = transition_session_standing(
+            state,
+            SessionEvent::Failed {
+                failure: RenewalFailure::Temporary,
+                now_ms: 10 + tick,
+            },
+        );
+        assert!(matches!(state, SessionStanding::Due { .. }), "{state:?}");
+    }
+}

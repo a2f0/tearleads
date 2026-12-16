@@ -57,15 +57,15 @@ test("describeSyncStatus uses calm offline/reconnecting copy and humanizes refus
     ],
     [
       { pendingWriteCount: 0, status: "reconnecting" },
-      "Can't reach server — retrying automatically",
+      "Trouble syncing — retrying automatically",
     ],
     [
       { pendingWriteCount: 1, status: "reconnecting" },
-      "Can't reach server — 1 change waiting",
+      "Trouble syncing — 1 change waiting",
     ],
     [
       { pendingWriteCount: 3, status: "reconnecting" },
-      "Can't reach server — 3 changes waiting",
+      "Trouble syncing — 3 changes waiting",
     ],
     [
       {

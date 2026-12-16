@@ -10,6 +10,7 @@ export function isEngineSyncRetrying(status: EngineWasmSyncStatus): boolean {
     status.lifecycle === "active" &&
     status.authenticated &&
     status.primaryAttention === null &&
+    status.sessionStanding !== "sign_in_required" &&
     (Object.keys(status.lastLaneErrors ?? {}).length > 0 ||
       status.sessionStanding === "renewing")
   );

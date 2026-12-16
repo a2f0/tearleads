@@ -160,13 +160,18 @@ fn response_code(response: &HttpResponse) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn classify_renewal_failure(response: &Result<HttpResponse, PortError>) -> RenewalFailure {
+pub(crate) fn classify_renewal_failure(
+    response: &Result<HttpResponse, PortError>,
+) -> RenewalFailure {
     let response = match response {
         Ok(response) => response,
         Err(PortError::Network(_)) => return RenewalFailure::Temporary,
         // The host rejected the answer, as it would on every retry.
         Err(_) => return RenewalFailure::Unclear,
     };
+    if tearleads_engine::sync::error::is_captive_portal_http_response(response) {
+        return RenewalFailure::Temporary;
+    }
     let second_factor =
         || response_code(response).is_some_and(|code| code.starts_with("two_factor_"));
     match response.status {

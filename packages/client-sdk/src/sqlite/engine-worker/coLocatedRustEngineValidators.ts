@@ -372,10 +372,12 @@ export function hasValidMethodPayload(
     case "syncNow": {
       const parentId = prop(obj, "parentId");
       const containerId = prop(obj, "containerId");
+      const resetBackoff = prop(obj, "resetBackoff");
       return (
         !(parentId !== undefined && containerId !== undefined) &&
         isOptionalNonEmptyString(parentId) &&
-        isOptionalNonEmptyString(containerId)
+        isOptionalNonEmptyString(containerId) &&
+        (resetBackoff === undefined || typeof resetBackoff === "boolean")
       );
     }
     case "delete": {

@@ -29,7 +29,7 @@ export function useWriteQueueActions(
         .catch(() => undefined)
         .finally(() => {
           void engineClient
-            ?.dispatch({ method: "syncNow" })
+            ?.dispatch({ method: "syncNow", resetBackoff: true })
             .catch(() => undefined);
         });
     },
@@ -64,7 +64,7 @@ export function useWriteQueueActions(
         })
         .finally(() => {
           void engineClient
-            ?.dispatch({ method: "syncNow" })
+            ?.dispatch({ method: "syncNow", resetBackoff: true })
             .catch(() => undefined);
         });
     },

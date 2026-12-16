@@ -195,11 +195,11 @@ test("reconnecting shows Retry now and Sync tasks: retrying, and clicking trigge
       pendingWriteCount: 2,
       reconnecting: true,
       status: "reconnecting",
-      title: "Can't reach server — 2 changes waiting",
+      title: "Trouble syncing — 2 changes waiting",
     },
   });
 
-  expect(view.getByText("Can't reach server — 2 changes waiting")).toBeTruthy();
+  expect(view.getByText("Trouble syncing — 2 changes waiting")).toBeTruthy();
   expect(view.getByText("Sync tasks: retrying")).toBeTruthy();
   expect(view.queryByRole("button", { name: "Sync now" })).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Retry now" }));

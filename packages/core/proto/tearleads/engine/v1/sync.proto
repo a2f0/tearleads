@@ -125,6 +125,7 @@ message SyncInstallCredentialsResponse {
 message SyncRequestCrawlRequest {
   optional string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bool reset_backoff = 3;
 }
 
 message SyncRequestCrawlResponse {

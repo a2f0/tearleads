@@ -213,4 +213,24 @@ test("an unreachable server shows as sync still working, without an error or a b
     mockEngine.emitSyncStatus({ lastLaneErrors: {}, treeReady: true });
   });
   expect(structuralLane()?.status).toBe("complete");
+
+  // Silent session renewal before treeReady keeps structural sync active so
+  // Explorer stays on "Syncing folders", whereas host sign-in required settles it.
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      lastLaneErrors: {},
+      sessionStanding: "renewing",
+      treeReady: false,
+    });
+  });
+  expect(view.result.current.structuralActive).toBe(true);
+
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      lastLaneErrors: {},
+      sessionStanding: "sign_in_required",
+      treeReady: false,
+    });
+  });
+  expect(view.result.current.structuralActive).toBe(false);
 });

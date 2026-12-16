@@ -144,14 +144,19 @@ export function dispatchRustSyncCommand(
       return { kind: "syncStatus", status };
     }
     case "syncNow": {
-      engine.syncRequestCrawl({
-        ...(request.parentId !== undefined
-          ? { parentId: request.parentId }
-          : {}),
-        ...(request.containerId !== undefined
-          ? { containerId: request.containerId }
-          : {}),
-      });
+      const options: {
+        containerId?: string;
+        parentId?: string;
+        resetBackoff?: boolean;
+      } = {};
+      if (request.parentId !== undefined) options.parentId = request.parentId;
+      if (request.containerId !== undefined) {
+        options.containerId = request.containerId;
+      }
+      if (request.resetBackoff !== undefined) {
+        options.resetBackoff = request.resetBackoff;
+      }
+      engine.syncRequestCrawl(options);
       const status = engine.syncStep();
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };

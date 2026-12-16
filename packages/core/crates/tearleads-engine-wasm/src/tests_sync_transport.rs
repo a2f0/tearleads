@@ -310,9 +310,27 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
         "both ws and failed lanes should remain in backoff before syncNow: {idle}"
     );
 
-    // Calling syncRequestCrawl with no parentId/containerId (syncNow) must clear
-    // both WS reconnect backoff and all failed lane backoffs immediately.
-    let crawl = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    // Automated syncRequestCrawl (resetBackoff omitted / false) must NOT defeat
+    // WS reconnect or unrelated failed-lane backoffs (such as struct:intents).
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let after_auto = call_ok(&host, &mut state, "syncStep", &json!({}));
+    if let Some((_, _, url, _)) = find_http_effect(&after_auto) {
+        assert!(
+            !url.ends_with("/auth/ws-ticket")
+                && !url.contains("/containers/writer-projections/query"),
+            "default syncRequestCrawl should not clear WS or intent backoff, got {url}"
+        );
+        let _ = fail_transport(&host, &mut state, &after_auto);
+    }
+
+    // Calling syncRequestCrawl with resetBackoff: true (explicit user retry)
+    // must clear WS reconnect backoff and all failed lane backoffs immediately.
+    let crawl = call_ok(
+        &host,
+        &mut state,
+        "syncRequestCrawl",
+        &json!({ "resetBackoff": true }),
+    );
     let woken = if find_http_effect(&crawl).is_some() {
         crawl
     } else {

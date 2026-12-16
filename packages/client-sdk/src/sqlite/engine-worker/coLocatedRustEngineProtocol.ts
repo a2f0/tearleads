@@ -146,6 +146,7 @@ export type CoLocatedRustEngineRequest =
       readonly method: "syncNow";
       readonly parentId?: string;
       readonly containerId?: string;
+      readonly resetBackoff?: boolean;
     }
   | { readonly id: number; readonly method: "syncStatus" }
   | {

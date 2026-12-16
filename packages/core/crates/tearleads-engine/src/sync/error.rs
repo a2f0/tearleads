@@ -159,14 +159,6 @@ impl SyncError {
         matches!(self, Self::Port(PortError::Network(_)))
     }
 
-    /// Returns `true` when the server returned HTTP `401` for an expired or
-    /// unverified session token (two-factor `401` challenges map to
-    /// [`Self::TwoFactorRequired`], not [`Self::HttpStatus`]).
-    #[must_use]
-    pub const fn is_session_unauthorized(&self) -> bool {
-        matches!(self, Self::HttpStatus { status: 401, .. })
-    }
-
     /// Returns `true` when the failure is temporary (unreachable server,
     /// timeout, rate limit, `5xx` server/gateway outage, `202` preparation
     /// pending, or expired session awaiting renewal), so the engine retries it
@@ -283,6 +275,15 @@ fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {
         return None;
     }
     Some(media_type)
+}
+
+/// Returns `true` when an HTTP response looks like a captive portal or proxy
+/// interception (`3xx` redirect, or a non-JSON `Content-Type` whose body is not
+/// valid JSON).
+#[must_use]
+pub fn is_captive_portal_http_response(resp: &HttpResponse) -> bool {
+    (300..400).contains(&resp.status)
+        || (non_json_content_type(&resp.headers).is_some() && parse_json_body(&resp.body).is_err())
 }
 
 /// Parses a JSON HTTP response body. When parsing fails on a response carrying
@@ -420,15 +421,14 @@ mod tests {
             Some("application/json"),
             br#"{"error":"expired token"}"#,
         ));
-        assert!(expired.is_session_unauthorized());
         assert!(expired.is_transient_failure());
+        assert!(matches!(expired, SyncError::HttpStatus { status: 401, .. }));
 
         let two_factor = classify_http_error(&resp(
             401,
             Some("application/json"),
             br#"{"code":"two_factor_required","error":"2FA code needed"}"#,
         ));
-        assert!(!two_factor.is_session_unauthorized());
         assert!(!two_factor.is_transient_failure());
         assert!(matches!(two_factor, SyncError::TwoFactorRequired { .. }));
     }
