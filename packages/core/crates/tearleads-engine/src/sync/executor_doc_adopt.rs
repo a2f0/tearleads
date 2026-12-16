@@ -381,12 +381,15 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
         .and_then(|proj| proj.container_id)
         .filter(|cid| !cid.is_empty());
     let desired_cid = live_cid.as_deref().unwrap_or(container_id);
-    let moved_from_prior_target = prior_targets.iter().any(|prior| {
-        prior != desired_cid
+    // Treat index 0 (the first attempted create target) as the likely birth
+    // folder so returning the document to its original folder after a retry
+    // does not override a peer's move into a later attempted target.
+    let moved_from_prior_target = prior_targets.first().is_some_and(|birth| {
+        birth != desired_cid
             && item
                 .linked_container_ids
                 .iter()
-                .any(|linked| linked == prior)
+                .any(|linked| linked == birth)
     });
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;

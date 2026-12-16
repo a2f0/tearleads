@@ -15,20 +15,21 @@ CONSTANTS Containers, Target, Unreadable, Signers, Self,
           ReportRefusedRead,   \* a refused read reaches the write queue
           KeepDeferredListing, \* a pending create's listing stays staged
           RecordCreateTargets, \* prior POST /documents targets survive local moves
-          ReplayLocalMove      \* adopting after a local move enqueues its replay
+          ReplayLocalMove,     \* adopting after a local move enqueues its replay
+          ReconcileParkedMove  \* a refused move reconciles placement from the head
 ASSUME /\ IsFiniteSet(Containers) /\ Target \in Containers
        /\ Unreadable \subseteq Containers /\ Target \notin Unreadable
        /\ IsFiniteSet(Signers) /\ Self \in Signers
        /\ MaxPeerChanges \in Nat /\ MaxLocalMoves \in Nat
        /\ {AdoptByBirth, CheckCreateSigner, AcceptStaleBundle,
            ReportRefusedRead, KeepDeferredListing, RecordCreateTargets,
-           ReplayLocalMove} \subseteq BOOLEAN
+           ReplayLocalMove, ReconcileParkedMove} \subseteq BOOLEAN
 
-VARIABLES signer, birth, links, stale, changes,
+VARIABLES signer, birth, links, stale, targetDenied, changes,
           pending, outcome, accessLost, adopted,
           desired, createTargets, localMoves, moveOwed,
           listingOwed, deferred, placed
-serverVars == <<signer, birth, links, stale, changes>>
+serverVars == <<signer, birth, links, stale, targetDenied, changes>>
 deviceVars == <<pending, outcome, accessLost, adopted,
                 desired, createTargets, localMoves, moveOwed>>
 laneVars == <<listingOwed, deferred, placed>>
@@ -41,7 +42,7 @@ vars == <<serverVars, deviceVars, laneVars>>
 (* has not listed the document's lanes yet.                                *)
 Init ==
   /\ signer \in Signers /\ birth \in Containers /\ links = {birth}
-  /\ stale = FALSE /\ changes = 0
+  /\ stale = FALSE /\ targetDenied = FALSE /\ changes = 0
   /\ pending = TRUE /\ outcome = "none" /\ accessLost = FALSE
   /\ adopted = "none"
   /\ desired = Target /\ createTargets = {Target} /\ localMoves = 0
@@ -55,7 +56,7 @@ InDesired == links = {desired}
 PeerChange(next) ==
   /\ changes < MaxPeerChanges /\ next # links /\ next # {}
   /\ links' = next /\ changes' = changes + 1 /\ listingOwed' = TRUE
-  /\ UNCHANGED <<signer, birth, stale, deferred, placed>>
+  /\ UNCHANGED <<signer, birth, stale, targetDenied, deferred, placed>>
   /\ UNCHANGED deviceVars
 
 (* A move replaces the link set; a delete is a move to Trash. *)
@@ -68,7 +69,16 @@ PeerUnlink(c) == c \in links /\ PeerChange(links \ {c})
 PeerRekeyFolder ==
   /\ changes < MaxPeerChanges /\ ~stale
   /\ stale' = TRUE /\ changes' = changes + 1
-  /\ UNCHANGED <<signer, birth, links>>
+  /\ UNCHANGED <<signer, birth, links, targetDenied>>
+  /\ UNCHANGED deviceVars
+  /\ UNCHANGED laneVars
+
+(* A peer revokes write access to, or deletes, the folder this device's    *)
+(* queued move targets while the document itself remains readable.         *)
+PeerDenyMoveTarget ==
+  /\ changes < MaxPeerChanges /\ ~targetDenied
+  /\ targetDenied' = TRUE /\ changes' = changes + 1
+  /\ UNCHANGED <<signer, birth, links, stale>>
   /\ UNCHANGED deviceVars
   /\ UNCHANGED laneVars
 
@@ -135,7 +145,9 @@ Retry ==
 
 (* Replays the document.placement move queued when adoption recognized a   *)
 (* prior create target after an own-device move. If a peer moved the       *)
-(* document out of reach meanwhile, the placement intent parks as denied.  *)
+(* document out of reach or denied/deleted the target folder meanwhile,    *)
+(* the placement intent parks as denied; when the document itself is still *)
+(* readable, reconciling from its verified head restores server placement. *)
 ReplayMove ==
   /\ ~pending /\ moveOwed
   /\ moveOwed' = FALSE
@@ -143,11 +155,16 @@ ReplayMove ==
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
             /\ UNCHANGED <<links, listingOwed, placed>>
-       ELSE /\ links' = {desired}
-            /\ placed' = {desired}
-            /\ listingOwed' = TRUE
-            /\ UNCHANGED <<outcome, accessLost>>
-  /\ UNCHANGED <<signer, birth, stale, changes,
+       ELSE IF targetDenied
+         THEN /\ outcome' = "denied"
+              /\ accessLost' = (accessLost \/ ReportRefusedRead)
+              /\ placed' = IF ReconcileParkedMove THEN links ELSE placed
+              /\ UNCHANGED <<links, listingOwed>>
+         ELSE /\ links' = {desired}
+              /\ placed' = {desired}
+              /\ listingOwed' = TRUE
+              /\ UNCHANGED <<outcome, accessLost>>
+  /\ UNCHANGED <<signer, birth, stale, targetDenied, changes,
                  pending, adopted, desired, createTargets, localMoves,
                  deferred>>
 
@@ -169,7 +186,7 @@ ListLanes ==
   /\ UNCHANGED deviceVars
 
 Next == \/ \E c \in Containers : PeerMove(c) \/ PeerLink(c) \/ PeerUnlink(c) \/ LocalMove(c)
-        \/ PeerRekeyFolder \/ Retry \/ ReplayMove \/ ListLanes
+        \/ PeerRekeyFolder \/ PeerDenyMoveTarget \/ Retry \/ ReplayMove \/ ListLanes
         \/ UNCHANGED vars
 (* Peers and user moves get no fairness: nothing the device does waits on them. *)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Retry) /\ WF_vars(ReplayMove)
@@ -182,7 +199,7 @@ TypeOK ==
   /\ createTargets \in SUBSET (Containers \ Unreadable) /\ createTargets # {}
   /\ changes \in 0..MaxPeerChanges
   /\ localMoves \in 0..MaxLocalMoves
-  /\ {stale, pending, accessLost, moveOwed, listingOwed, deferred} \subseteq BOOLEAN
+  /\ {stale, targetDenied, pending, accessLost, moveOwed, listingOwed, deferred} \subseteq BOOLEAN
   /\ outcome \in {"none", "denied", "refused", "adopted"}
   /\ adopted \in {"none", "own", "foreign"}
 (* Another user's create, or one in a folder the device neither targeted   *)

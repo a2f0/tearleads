@@ -16,6 +16,7 @@ and its own move must not be lost.
 | `Init` / `signer` / `birth` | [`derive_stable_document_id`](../../../packages/core/crates/tearleads-engine/src/auth/mod.rs) gives the retry the id the lost create committed under; the API answers `document_manifest_already_exists`, which [`promote_local_document_in_container`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs) routes to [`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) |
 | `PeerMove` / `PeerLink` / `PeerUnlink` / `links` | another device's [`mutate_document_link_set`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs) commits `DocumentLinkSetOp.Link` and `DocumentLinkSetOp.Unlink` events, which become the document's head |
 | `PeerRekeyFolder` / `stale` | a folder move or revoke rotates the folder key; [`is_content_key_bundle_stale`](../../../packages/core/crates/tearleads-engine/src/sync/document_stale_heal.rs) detects the stale content-key bundle on the document's writer projection |
+| `PeerDenyMoveTarget` / `targetDenied` / `ReconcileParkedMove` | a peer revokes write access to or deletes the target folder while the document remains readable; [`replay_document_placement_intent`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) reconciles local links from [`fetch_and_verify_document_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) before parking so listings skipped while the move was pending cannot strand local placement |
 | `LocalMove` / `createTargets` / `RecordCreateTargets` | [`record_document_create_target`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) durably appends each `POST /documents` target container into `documents.create_target_container_ids` before dispatch ([`sync_intent_lanes.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) and [`executor_doc_promote.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)), so moving the local-only document via [`relink_document`](../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) preserves the prior target until adoption or promotion calls [`clear_document_create_targets`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) |
 | `Retry` / `OwnCreate` / `AdoptByBirth` / `InDesired` | `adopt_conflicted_document_manifest` verifies the served projection via [`fetch_and_verify_document_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs), then [`classify_birth_manifest_match`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs) walks the verified manifest history back to its birth entry and compares the current and birth organization and birth container against the pending create's current and recorded prior targets |
 | `ReplayMove` / `moveOwed` / `ReplayLocalMove` | when adoption recognizes a prior create target (or an in-flight local move), [`apply_adopted_links_and_optional_move`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs) keeps the local placement at `desired` and queues a non-replace `document.placement` (`document.move`) intent with explicit `Link`/`Unlink` targets, which [`replay_document_placement_intent`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) replays on the server |
@@ -49,12 +50,13 @@ It checks five safety properties and one liveness property:
   either adopted (with any queued move finished), or waiting for access it lost
   with that recorded. It is never left refused on every pass.
 
-Seven negative controls restore the current-placement check, refuse a stale
+Eight negative controls restore the current-placement check, refuse a stale
 bundle, and forget prior create targets on local move (all three break
 `OwnCreateSettles`), adopt any signer's create (`AdoptedCreateIsOwn`), drop the
 refused read (`UnreadableCreateIsReported`), acknowledge a pending create's
-listing (`PlacementFollowsHead`), and adopt after a local move without
-replaying the move (`OwnMoveReachesServer`). The deferred-listing control shows
+listing or park a refused move without reconciling from the verified head (both
+break `PlacementFollowsHead`), and adopt after a local move without replaying
+the move (`OwnMoveReachesServer`). The deferred-listing control shows
 what placement rests on. Discovery cannot bind a pending create to a listed
 document, and the lane's watermark passes it. The adopted record's queued row
 cannot be relied on to have the lanes list the document again: a create whose

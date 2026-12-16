@@ -13,14 +13,8 @@ use tearleads_client::repos::documents::{
     update_document_projection_container, upsert_document,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::verdicts::get_document_sync_progress;
-use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
-    save_container_sync_watermark, settle_document_lane_revalidation,
-    touch_container_sync_watermark_checked_at,
-};
+use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
@@ -33,6 +27,9 @@ use super::containers_wire::{
     ContainerDocumentLaneRequest, ContainerDocumentLaneResult, ContainerDocumentSummaryWire,
     ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
     MAX_CONTAINER_READ_BATCH_LIMIT, SyncWatermarkWire, query_container_document_lanes,
+};
+use super::executor_doc_adopt_move::{
+    finish_document_lane_page_state, has_replayable_placement_intent,
 };
 use super::http::SyncHttpClient;
 
@@ -229,8 +226,9 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
     tombstones: &[ContainerDocumentTombstoneWire],
     item_updated_at_by_id: &StringMap<&str>,
     now_iso: &str,
-) -> Result<Vec<String>, RepoError> {
+) -> Result<(Vec<String>, bool), RepoError> {
     let mut unlinked = Vec::new();
+    let mut skipped_for_placement = false;
     // Commit-ordered unlink tombstones on the requested lane keep live items
     // on earlier or equal normalized UTC instants (`documentDiscoveryInputs.ts`).
     for tomb in tombstones {
@@ -238,6 +236,10 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
             .get(tomb.document_id.as_str())
             .is_some_and(|&item_ts| !iso_timestamp_is_strictly_newer(&tomb.updated_at, item_ts))
         {
+            continue;
+        }
+        if has_replayable_placement_intent(tx, &tomb.document_id)? {
+            skipped_for_placement = true;
             continue;
         }
         if let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
@@ -256,7 +258,7 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
         let doc_refs: Vec<&str> = unlinked.iter().map(String::as_str).collect();
         let _ = recompute_documents_effective_access_for_server_ids(tx, &doc_refs)?;
     }
-    Ok(unlinked)
+    Ok((unlinked, skipped_for_placement))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -286,6 +288,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         if get_container_tombstone(tx, container_id)?.is_some_and(|t| !t.cleared) {
             return Ok(false);
         }
+        let mut skipped_for_placement = false;
         for item in items {
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
@@ -303,15 +306,9 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             };
             let _ = upsert_document(tx, &record)?;
             if update_links {
-                let has_pending_placement =
-                    get_local_intent(tx, LocalIntentLane::DocumentPlacement, &item.id)?
-                        .is_some_and(|intent| {
-                            matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
-                                || (matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
-                                    && intent.failure_code.is_none()
-                                    && intent.last_error.is_none())
-                        });
-                if !has_pending_placement {
+                if has_replayable_placement_intent(tx, &item.id)? {
+                    skipped_for_placement = true;
+                } else {
                     let link_refs: Vec<&str> = item
                         .linked_container_ids
                         .iter()
@@ -338,31 +335,24 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                 }
             }
         }
-        page_unlinked.extend(apply_document_lane_tombstones(
+        let (tomb_unlinked, tomb_skipped) = apply_document_lane_tombstones(
             tx,
             app_kind,
             tombstones,
             &item_updated_at_by_id,
             now_iso,
-        )?);
-
-        if let Some(wm) = next_watermark {
-            let _ = save_container_sync_watermark(
-                tx,
-                lane_key,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: wm.updated_at.clone(),
-                    watermark_id: wm.id.clone(),
-                    updated_at: now_iso.to_owned(),
-                },
-                Some(now_iso),
-            )?;
-        } else {
-            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
-        }
-        if let Some(rev) = settle_revision {
-            settled = settle_document_lane_revalidation(tx, container_id, rev)?;
-        }
+        )?;
+        page_unlinked.extend(tomb_unlinked);
+        skipped_for_placement |= tomb_skipped;
+        settled = finish_document_lane_page_state(
+            tx,
+            container_id,
+            lane_key,
+            next_watermark,
+            settle_revision,
+            skipped_for_placement,
+            now_iso,
+        )?;
         Ok(true)
     })?;
 

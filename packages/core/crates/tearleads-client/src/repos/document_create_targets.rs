@@ -106,6 +106,9 @@ pub fn record_document_create_target<S: StoragePort + ?Sized>(
     if targets.iter().any(|existing| existing == container_id) {
         return Ok(());
     }
+    // Index 0 is the first attempted `POST /documents` target — the most likely
+    // birth container if the initial create committed before a lost response —
+    // so when the cap is reached we keep index 0 and evict the oldest follow-up.
     while targets.len() >= MAX_RECORDED_CREATE_TARGETS {
         let _ = targets.remove(1);
     }

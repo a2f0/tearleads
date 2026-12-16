@@ -60,4 +60,12 @@ export const DOCUMENT_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "OwnMoveReachesServer" },
     why: "Adopting a create born in a prior target without queueing a placement move silently discards the user's local move and leaves the server holding the document in the old folder.",
   },
+  {
+    id: "document-adoption-drops-listing-on-parked-move",
+    module: MODULE,
+    config: CONFIG,
+    constants: { ReconcileParkedMove: "FALSE" },
+    expect: { kind: "invariant", name: "PlacementFollowsHead" },
+    why: "When a listing was skipped while a placement move was pending and the move is later refused on a still-readable document, parking without reconciling from the verified head leaves the document stranded in the optimistic folder.",
+  },
 ];

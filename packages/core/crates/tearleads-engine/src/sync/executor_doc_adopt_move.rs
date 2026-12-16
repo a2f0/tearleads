@@ -11,7 +11,12 @@ use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document, get_document_projection, list_document_create_targets,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
+    request_document_lane_revalidations, save_container_sync_watermark,
+    settle_document_lane_revalidation, touch_container_sync_watermark_checked_at,
+};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::auth::derive_stable_document_id;
@@ -19,6 +24,7 @@ use crate::editing::document_relink_intent::{
     DocumentPlacementIntentWrite, write_document_placement_intent,
 };
 
+use super::containers_wire::SyncWatermarkWire;
 use super::executor_doc_adopt::update_local_document_projection_and_links;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::projections_citations::complete_served_access_manifest_bundle;
@@ -153,8 +159,10 @@ pub(super) struct AdoptedLinksSpec<'a> {
 /// Applies local document links inside a promotion/adoption savepoint. When
 /// `local_move_target` names a same-org local folder that differs from the
 /// server's current link set, preserves the local placement and queues a
-/// `document.placement` (`document.move`, `replace_linked_containers = true`)
-/// intent so the user's move converges on the server.
+/// non-replace `document.placement` (`document.move`,
+/// `replace_linked_containers = false`) intent with explicit `Link`/`Unlink`
+/// targets so the user's move converges on the server and canceling it
+/// coalesces to empty.
 pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
     tx: &mut S,
     spec: &AdoptedLinksSpec<'_>,
@@ -302,6 +310,65 @@ pub(super) fn extract_adopted_manifest_meta(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     (current_linked, access_epoch, access_hash)
+}
+
+/// Returns `true` when `document_id` has an active, replayable
+/// `document.placement` intent (`Pending`, or `Blocked` solely on a local
+/// parent without a recorded refusal or error).
+pub(super) fn has_replayable_placement_intent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    Ok(
+        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?.is_some_and(
+            |intent| {
+                matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
+                    || (matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
+                        && intent.failure_code.is_none()
+                        && intent.last_error.is_none())
+            },
+        ),
+    )
+}
+
+pub(super) fn finish_document_lane_page_state<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    lane_key: &ContainerSyncLane,
+    next_watermark: Option<&SyncWatermarkWire>,
+    settle_revision: Option<&str>,
+    skipped_for_placement: bool,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    if !skipped_for_placement && let Some(wm) = next_watermark {
+        let _ = save_container_sync_watermark(
+            tx,
+            lane_key,
+            &ContainerSyncWatermark {
+                watermark_updated_at: wm.updated_at.clone(),
+                watermark_id: wm.id.clone(),
+                updated_at: now_iso.to_owned(),
+            },
+            Some(now_iso),
+        )?;
+    } else {
+        let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
+    }
+    let settled = match settle_revision {
+        Some(rev) => settle_document_lane_revalidation(tx, container_id, rev)?,
+        None => false,
+    };
+    if skipped_for_placement {
+        request_document_lane_revalidations(
+            tx,
+            &[DocumentLaneRevalidation {
+                container_id: container_id.to_owned(),
+                revision: format!("placement-skip:{now_iso}"),
+                requested_at: now_iso.to_owned(),
+            }],
+        )?;
+    }
+    Ok(settled)
 }
 
 /// Returns `true` when `local_id` is a discovery shell (`local_id == document_id`)

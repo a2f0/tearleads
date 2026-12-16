@@ -12,7 +12,8 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, replace_document_container_links, upsert_document,
+    find_document_by_server_id, get_document_projection, replace_document_container_links,
+    update_document_projection_container, upsert_document,
 };
 use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
@@ -25,8 +26,11 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::http::SyncHttpClient;
-use super::mutations::wire_types::park_or_propagate_intent_http_error;
+use super::mutations::wire_types::{
+    is_parkable_intent_http_error, park_or_propagate_intent_http_error,
+};
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -349,7 +353,9 @@ where
             now_iso,
         ) {
             Ok(out) => latest_linked = Some(out.linked_container_ids),
-            Err(err) => return settle_or_propagate_placement_error(storage, intent, err, now_iso),
+            Err(err) => {
+                return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
+            }
         }
     }
     if intent.replace_linked_containers
@@ -377,7 +383,7 @@ where
             DocumentLinkSetOp::Unlink,
             now_iso,
         ) {
-            return settle_or_propagate_placement_error(storage, intent, err, now_iso);
+            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
         }
     }
 
@@ -398,11 +404,26 @@ where
 }
 
 fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     intent: &LocalIntentRecord,
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
+    if !is_parkable_intent_http_error(&err) {
+        return Err(err);
+    }
+    // Reconcile local placement from the last verified server head held by this
+    // replay turn (with zero extra HTTP calls), while any lane skipped during
+    // pending placement stays queued in `document_lane_revalidations` for follow-up.
+    let server_linked = exec
+        .get_verified_doc_projection(&intent.subject_id)
+        .and_then(|proj| {
+            let (links, _, _) = extract_adopted_manifest_meta(proj, "");
+            let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
+            (!non_empty.is_empty()).then_some(non_empty)
+        });
+    let app_kind = exec.default_app_kind.as_str();
     let _ = park_or_propagate_intent_http_error(
         storage,
         LocalIntentLane::DocumentPlacement,
@@ -411,5 +432,32 @@ fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         "write_access_denied",
         now_iso,
     )?;
+    if let Some(links) = server_linked {
+        run_in_savepoint(storage, "reconcile_parked_doc_placement", |tx| {
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
+            let local_id = match intent.local_id.as_deref() {
+                Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
+                _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
+                    .map(|doc| doc.local_id),
+            };
+            if let Some(lid) = local_id
+                && let Some(proj) = get_document_projection(tx, &lid)?
+                && !proj
+                    .container_id
+                    .as_deref()
+                    .is_some_and(|cid| links.iter().any(|l| l == cid))
+            {
+                update_document_projection_container(
+                    tx,
+                    &lid,
+                    links.first().map(String::as_str),
+                    now_iso,
+                )?;
+            }
+            let _ = recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
+            Ok(())
+        })?;
+    }
     Ok(false)
 }

@@ -10,6 +10,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
+use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
 
@@ -282,6 +283,17 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     Ok(waiting_parent.map_or(SelectedIntent::None, |parent_id| {
         SelectedIntent::WaitParentListing { parent_id }
     }))
+}
+
+pub(crate) fn enqueue_owed_document_lanes<S: StoragePort + ?Sized>(
+    engine: &mut SyncEngine,
+    storage: &mut S,
+) {
+    if let Ok(owed) = list_owed_document_lane_containers(storage) {
+        for cid in owed {
+            engine.request_document_lane_crawl(cid);
+        }
+    }
 }
 
 pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(

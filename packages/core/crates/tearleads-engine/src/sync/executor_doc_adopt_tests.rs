@@ -24,7 +24,7 @@ use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::materializer::DocumentMaterializationInput;
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
-use crate::sync::containers_wire::ContainerDocumentSummaryWire;
+use crate::sync::containers_wire::{ContainerDocumentSummaryWire, SyncWatermarkWire};
 use crate::sync::document_pull::{
     ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
 };
@@ -37,9 +37,9 @@ use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
-const NOW: &str = "2026-06-01T00:00:00.000Z";
+pub(super) const NOW: &str = "2026-06-01T00:00:00.000Z";
 
-fn seed_projection(
+pub(super) fn seed_projection(
     conn: &mut NativeSqliteConnection,
     local_id: &str,
     doc_id: Option<&str>,
@@ -59,7 +59,11 @@ fn seed_projection(
     .unwrap();
 }
 
-fn setup_adopted_move(local_id: &str, doc_id: &str, intent_id: &str) -> NativeSqliteConnection {
+pub(super) fn setup_adopted_move(
+    local_id: &str,
+    doc_id: &str,
+    intent_id: &str,
+) -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, 1_000).unwrap();
     for cid in ["drafts", "archive", "other"] {
@@ -83,12 +87,14 @@ fn setup_adopted_move(local_id: &str, doc_id: &str, intent_id: &str) -> NativeSq
     conn
 }
 
-fn apply_single_listed_doc(
+pub(super) fn apply_single_listed_doc_with_wm(
     conn: &mut NativeSqliteConnection,
     lane_cid: &str,
     doc_id: &str,
     links: &[&str],
-) {
+    next_wm: Option<&SyncWatermarkWire>,
+    settle_rev: Option<&str>,
+) -> DocumentLaneCrawlOutcome {
     let mut outcome = DocumentLaneCrawlOutcome::default();
     let item = ContainerDocumentSummaryWire {
         id: doc_id.to_owned(),
@@ -107,16 +113,26 @@ fn apply_single_listed_doc(
         "documents",
         &[item],
         &[],
-        None,
-        None,
+        next_wm,
+        settle_rev,
         NOW,
         &mut outcome,
     )
     .unwrap();
     assert!(applied);
+    outcome
 }
 
-fn setup_unsent_moved_doc(
+pub(super) fn apply_single_listed_doc(
+    conn: &mut NativeSqliteConnection,
+    lane_cid: &str,
+    doc_id: &str,
+    links: &[&str],
+) {
+    let _ = apply_single_listed_doc_with_wm(conn, lane_cid, doc_id, links, None, None);
+}
+
+pub(super) fn setup_unsent_moved_doc(
     local_id: &str,
     prior_targets: &[&str],
 ) -> (NativeSqliteConnection, String) {

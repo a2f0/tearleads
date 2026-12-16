@@ -52,24 +52,52 @@ test("a create retried after a peer revoked a member of its folder settles witho
   await expectRetryConverged(world, alice, lost, device, [drafts]);
 }, 240_000);
 
+async function setupSharedPair(
+  firstName: string,
+  secondName: string,
+  shareSecond: boolean,
+) {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const root = world.root(alice);
+  const first = await world.createFolder(alice, root, firstName);
+  const second = await world.createFolder(alice, root, secondName);
+  await world.shareWithUser(alice, first, bob);
+  if (shareSecond) await world.shareWithUser(alice, second, bob);
+  const [owner] = alice.devices;
+  const [member] = bob.devices;
+  if (!owner || !member) throw new Error("Expected original devices");
+  await member.holdFolder(first.id);
+  if (shareSecond) await member.holdFolder(second.id);
+  return { alice, bob, first, member, owner, second };
+}
+
+async function expectLinkedIds(
+  device: Awaited<ReturnType<typeof lostCreateInDrafts>>["lost"]["device"],
+  documentId: string,
+  expected: string[],
+): Promise<void> {
+  const linked = await device.sdk.containerContents
+    .documentQueries()
+    .listLinkedContainerIdsByDocumentIds([documentId]);
+  expect([...(linked.get(documentId) ?? [])]).toEqual(expected);
+}
+
 // A member creates a document in a folder shared with him, and the owner
 // moves it somewhere he cannot read before his device retries. His device
 // cannot adopt a document it may not read: the queued create says access was
 // lost, as a held document's queued edit would, and it is no failed lane.
 // When the owner moves the document back, the same create settles.
 test("a create retried after its document left the author's reach waits for access and then settles", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const root = world.root(alice);
-  const shared = await world.createFolder(alice, root, "Shared");
-  const kept = await world.createFolder(alice, root, "Kept");
-  await world.shareWithUser(alice, shared, bob);
-  const [owner] = alice.devices;
-  const [member] = bob.devices;
-  if (!owner || !member) throw new Error("Expected original devices");
-  await member.holdFolder(shared.id);
+  const {
+    bob,
+    first: shared,
+    owner,
+    second: kept,
+  } = await setupSharedPair("Shared", "Kept", false);
+  if (!world) throw new Error("Expected world");
   const lost = await loseCommittedCreate(world, bob, shared);
   await moveDocument(world, owner, lost.document, shared, kept);
 
@@ -191,10 +219,7 @@ test("moving an unsent document while its create is in flight settles in the new
     matchingRows.map((row) => ({ containerId: row.containerId, id: row.id })),
   ).toEqual([{ containerId: archive.id, id: localId }]);
   expect(device.failedLanes()).toEqual([]);
-  const linked = await device.sdk.containerContents
-    .documentQueries()
-    .listLinkedContainerIdsByDocumentIds([documentId]);
-  expect([...(linked.get(documentId) ?? [])]).toEqual([archive.id]);
+  await expectLinkedIds(device, documentId, [archive.id]);
   const fresh = await world.newDevice(alice);
   await fresh.holdFolder(archive.id);
   const [inArchive, inDrafts] = await Promise.all([
@@ -203,4 +228,53 @@ test("moving an unsent document while its create is in flight settles in the new
   ]);
   expect(inArchive?.some((row) => row.documentId === documentId)).toBe(true);
   expect(inDrafts?.some((row) => row.documentId === documentId)).toBe(false);
+}, 240_000);
+
+// If a document-lane listing was skipped while a document.placement move was
+// pending and the move is later refused on a still-readable document, parking
+// the intent reconciles local placement from the verified server head instead
+// of stranding the document in the optimistic destination folder.
+test("a refused placement move reconciles local placement after a skipped listing", async () => {
+  const {
+    alice,
+    bob,
+    first: drafts,
+    member: bobDevice,
+    second: archive,
+  } = await setupSharedPair("Drafts", "Archive", true);
+  if (!world) throw new Error("Expected world");
+
+  const localId = crypto.randomUUID();
+  const store = bobDevice.sdk.documents.open({
+    containerId: drafts.id,
+    localId,
+  });
+  await store.setText("move refused after listing skipped");
+  await bobDevice.idle();
+  const documentId = (await bobDevice.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  )?.documentId;
+  if (!documentId) throw new Error("Expected synced documentId");
+
+  const linkHold = bobDevice.transport.hold(
+    "before-request",
+    (req) =>
+      req.method === "POST" && req.path === `/documents/${documentId}/link`,
+  );
+  await moveUnsentDocTo(bobDevice, localId, archive.id);
+  await linkHold.wait();
+
+  // Listing Drafts while the move to Archive is pending skips overwriting the
+  // optimistic Archive placement; revoking Archive then makes replay return 403.
+  await bobDevice.sdk.containerContents.discoverContainerDocuments(drafts.id);
+  await world.revoke(alice, archive, bob);
+  linkHold.release();
+  await bobDevice.idle();
+
+  expect(bobDevice.failedLanes()).toEqual([]);
+  const after = (await bobDevice.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  expect(after?.containerId).toBe(drafts.id);
+  await expectLinkedIds(bobDevice, documentId, [drafts.id]);
 }, 240_000);

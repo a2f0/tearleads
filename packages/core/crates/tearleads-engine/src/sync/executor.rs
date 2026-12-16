@@ -40,7 +40,7 @@ use super::mutations::wraps::CallerUnwrapKeys;
 pub struct DefaultSyncLaneExecutor {
     pub(super) author: ContainerMutationAuthor,
     pub(super) caller_keys: CallerUnwrapKeys,
-    default_app_kind: String,
+    pub(super) default_app_kind: String,
     peer_id: u64,
     runtime_peer_seed: Option<Zeroizing<String>>,
     pub(super) signer_public_keys: super::WriterKeyMap,
