@@ -19,6 +19,7 @@ mod commands_backup_stream;
 mod commands_blob_info;
 mod commands_bootstrap;
 mod commands_calendar_queries;
+mod commands_contacts;
 mod commands_container_delete_purge;
 mod commands_container_mutations;
 mod commands_containers;
@@ -28,6 +29,7 @@ mod commands_doc_mutations;
 mod commands_doc_relink_restore;
 mod commands_documents;
 mod commands_org;
+mod commands_org_read_model;
 mod commands_params;
 mod commands_pending_writes;
 mod commands_projection;
@@ -91,6 +93,10 @@ pub mod proto_dispatch;
 mod proto_documents;
 mod proto_documents_encode;
 mod proto_documents_mutations;
+mod proto_org;
+mod proto_org_encode;
+mod proto_queries;
+mod proto_queries_encode;
 mod proto_sessions;
 mod proto_sync_status;
 mod proto_system;
@@ -170,6 +176,10 @@ mod tests_proto_containers_delete;
 mod tests_proto_dispatch;
 #[cfg(test)]
 mod tests_proto_documents;
+#[cfg(test)]
+mod tests_proto_org;
+#[cfg(test)]
+mod tests_proto_queries;
 #[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]

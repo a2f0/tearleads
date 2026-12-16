@@ -1,0 +1,312 @@
+//! Shared Protobuf encoders and decoders for `EngineOrgService`.
+
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_client::repos::incidents::SecurityIncidentRecord;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalSyncNoticeRecord};
+use tearleads_client::repos::org_read_model::OrgContainerGrantSubject;
+use tearleads_engine::admin::org_usage::OrganizationDocumentUsageCategory;
+use tearleads_engine::admin::policy_journal::{
+    AuthoredPrincipalMutation, DeviceSignerScope, PrincipalMutationJournalScope,
+    UnreadableJournalReason,
+};
+use tearleads_proto::engine::v1::{
+    AuthoredPrincipalMutation as ProtoAuthoredPrincipalMutation,
+    AuthoredPrincipalMutationKind as ProtoMutationKind,
+    IdentityPinProvenance as ProtoPinProvenance, LocalIntentSummary, LocalSyncNoticeSummary,
+    OrgContainerGrantSummary, OrgDataUsageSummary, OrgDeviceDocumentUsageCategory,
+    OrgDirectoryUserSummary, OrgGroupMemberSummary, OrgGroupSummary, OrgReadModel, OrgStateSummary,
+    PolicyJournalScope as ProtoPolicyJournalScope, SecurityIncidentSummary,
+    UnreadablePolicyJournalReason,
+};
+
+use crate::commands_org_read_model::OrgReadModelCore;
+use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+
+pub(crate) fn decode_pin_provenance(raw: i32) -> Result<IdentityPinProvenance, EngineProtoError> {
+    match ProtoPinProvenance::try_from(raw) {
+        Ok(ProtoPinProvenance::Unspecified | ProtoPinProvenance::Self_) => {
+            Ok(IdentityPinProvenance::SelfPin)
+        }
+        Ok(ProtoPinProvenance::Observed) => Ok(IdentityPinProvenance::Observed),
+        Ok(ProtoPinProvenance::Link) => Ok(IdentityPinProvenance::Link),
+        Err(_) => Err(EngineProtoError::invalid_argument(format!(
+            "unsupported identity pin provenance '{raw}'"
+        ))),
+    }
+}
+
+pub(crate) fn encode_pin_provenance(prov: IdentityPinProvenance) -> i32 {
+    match prov {
+        IdentityPinProvenance::Observed => ProtoPinProvenance::Observed.into(),
+        IdentityPinProvenance::Link => ProtoPinProvenance::Link.into(),
+        IdentityPinProvenance::SelfPin => ProtoPinProvenance::Self_.into(),
+    }
+}
+
+pub(crate) fn encode_usage_category(cat: OrganizationDocumentUsageCategory) -> i32 {
+    match cat {
+        OrganizationDocumentUsageCategory::ContainerMetadata => {
+            OrgDeviceDocumentUsageCategory::ContainerMetadata.into()
+        }
+        OrganizationDocumentUsageCategory::RosterProfiles => {
+            OrgDeviceDocumentUsageCategory::RosterProfiles.into()
+        }
+        OrganizationDocumentUsageCategory::OrganizationMetadata => {
+            OrgDeviceDocumentUsageCategory::OrganizationMetadata.into()
+        }
+        OrganizationDocumentUsageCategory::User => OrgDeviceDocumentUsageCategory::User.into(),
+    }
+}
+
+pub(crate) fn encode_local_intent_proto(r: LocalIntentRecord) -> LocalIntentSummary {
+    let (hold_kind, hold_since) = match r.hold {
+        LocalIntentHold::None => (None, None),
+        LocalIntentHold::Held { kind, since } => (Some(kind), Some(since)),
+    };
+    LocalIntentSummary {
+        id: r.id,
+        lane: r.lane.as_str().to_owned(),
+        intent_type: r.intent_type,
+        subject_id: r.subject_id,
+        local_id: r.local_id,
+        target_container_id: r.target_container_id,
+        source_container_id: r.source_container_id,
+        sync_status: r.sync_status.as_str().to_owned(),
+        hold_kind,
+        hold_since,
+        failure_code: r.failure_code,
+        last_error: r.last_error,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+    }
+}
+
+pub(crate) fn encode_local_sync_notice_proto(n: LocalSyncNoticeRecord) -> LocalSyncNoticeSummary {
+    LocalSyncNoticeSummary {
+        id: n.id,
+        kind: n.kind,
+        organization_id: n.organization_id,
+        object_id: n.object_id,
+        refusal_code: n.refusal_code,
+        message: n.message,
+        created_at: n.created_at,
+    }
+}
+
+pub(crate) fn encode_security_incident_proto(
+    i: &SecurityIncidentRecord,
+) -> SecurityIncidentSummary {
+    SecurityIncidentSummary {
+        id: i.id.clone(),
+        trust_domain: i.trust_domain.clone(),
+        code: i.code.clone(),
+        operation: i.operation.clone(),
+        object_kind: i.object_kind.clone(),
+        object_id: i.object_id.clone(),
+        organization_id: i.organization_id.clone(),
+        evidence_hashes_json: i.evidence_hashes_json.clone(),
+        detected_at: i.detected_at.clone(),
+        last_detected_at: i.last_detected_at.clone(),
+        occurrence_count: i.occurrence_count,
+    }
+}
+
+fn encode_org_directory_user_proto(
+    u: tearleads_client::repos::org_read_model::OrgDirectoryUserRow,
+) -> OrgDirectoryUserSummary {
+    OrgDirectoryUserSummary {
+        user_id: u.user_id,
+        sort_order: u.sort_order,
+        signing_key_fingerprint: Some(u.signing_key_fingerprint),
+        encapsulation_key_fingerprint: Some(u.encapsulation_key_fingerprint),
+        is_personal_organization_owner: u.is_personal_organization_owner,
+        status: u.status.as_str().to_owned(),
+        profile_document_id: u.profile_document_id,
+        joined_at: Some(u.joined_at),
+        updated_at: u.updated_at,
+        disabled_at: u.disabled_at,
+        disabled_by_user_id: u.disabled_by_user_id,
+        leave_request: u.leave_request,
+        two_factor_required: u.two_factor_required,
+    }
+}
+
+fn encode_org_grant_proto(
+    g: tearleads_client::repos::org_read_model::OrgContainerGrantRow,
+) -> OrgContainerGrantSummary {
+    let signing_key_fingerprint = match &g.subject {
+        OrgContainerGrantSubject::User {
+            signing_key_fingerprint,
+            ..
+        } => signing_key_fingerprint.clone(),
+        OrgContainerGrantSubject::Group { .. } => None,
+    };
+    OrgContainerGrantSummary {
+        container_id: g.container_id,
+        subject_type: g.subject.subject_type().to_owned(),
+        subject_id: g.subject.subject_id().to_owned(),
+        signing_key_fingerprint,
+        access_level: g.access_level,
+        depth: g.depth,
+        is_builtin: g.is_builtin,
+        parent_id: g.parent_id,
+        updated_at: g.updated_at,
+    }
+}
+
+pub(crate) fn encode_org_read_model_proto(rm: OrgReadModelCore) -> OrgReadModel {
+    let state = rm.state.map(|s| OrgStateSummary {
+        organization_id: s.organization_id,
+        cursor: Some(s.cursor),
+        profile_document_id: s.profile_document_id,
+        member_group_id: Some(s.member_group_id),
+        member_group_state_hash: Some(s.member_group_state_hash),
+        organization_state_hash: Some(s.organization_state_hash),
+        organization_state_version: Some(s.organization_state_version),
+        organization_key_epoch: Some(s.organization_key_epoch),
+        organization_key_fingerprint: Some(s.organization_key_fingerprint),
+        organization_member_count: Some(s.organization_member_count),
+        updated_at: s.updated_at,
+    });
+    let directory_users = rm
+        .directory_users
+        .into_iter()
+        .map(encode_org_directory_user_proto)
+        .collect();
+    let groups = rm
+        .groups
+        .into_iter()
+        .map(|g| OrgGroupSummary {
+            group_id: g.group_id,
+            sort_order: g.sort_order,
+            name: g.name,
+            is_builtin: g.is_builtin,
+            state_hash: g.verified_state.as_ref().map(|v| v.state_hash.clone()),
+            state_version: g.verified_state.as_ref().map(|v| v.state_version),
+            key_epoch: g.verified_state.as_ref().map(|v| v.key_epoch),
+            key_fingerprint: g.verified_state.as_ref().map(|v| v.key_fingerprint.clone()),
+            member_count: g.verified_state.as_ref().map(|v| v.member_count),
+            members_state_hash: g.members_state_hash,
+        })
+        .collect();
+    let group_members = rm
+        .group_members
+        .into_iter()
+        .map(|m| OrgGroupMemberSummary {
+            group_id: m.group_id,
+            user_id: m.user_id,
+            sort_order: m.sort_order,
+            state_hash: Some(m.state_hash),
+            role: m.role.as_str().to_owned(),
+        })
+        .collect();
+    let grants = rm.grants.into_iter().map(encode_org_grant_proto).collect();
+    let data_usage = rm.data_usage.map(|u| OrgDataUsageSummary {
+        projection_version: u.projection_version,
+        blob_count: u.blob_count,
+        blob_byte_length: u.blob_byte_length,
+        document_byte_length: u.document_byte_length,
+        document_count: u.document_count,
+        document_update_count: u.document_update_count,
+        total_byte_length: u.total_byte_length,
+        category_breakdown_json: u.category_breakdown_json,
+        refreshed_at: u.refreshed_at,
+    });
+    OrgReadModel {
+        organization_id: rm.organization_id,
+        paused: rm.paused,
+        applied_cursor: rm.applied_cursor,
+        state,
+        directory_users,
+        groups,
+        group_members,
+        grants,
+        data_usage,
+    }
+}
+
+pub(crate) fn decode_journal_scope_proto(
+    scope: Option<&ProtoPolicyJournalScope>,
+) -> Result<PrincipalMutationJournalScope, EngineProtoError> {
+    let s = scope
+        .ok_or_else(|| EngineProtoError::invalid_argument("missing required 'scope' object"))?;
+    let device_signer = match &s.device_signer {
+        None => None,
+        Some(ds) => Some(DeviceSignerScope {
+            device_id: require_non_empty(&ds.device_id, "deviceId")?.to_owned(),
+            fingerprint: require_non_empty(&ds.fingerprint, "fingerprint")?.to_owned(),
+        }),
+    };
+    Ok(PrincipalMutationJournalScope {
+        identity_trust_domain: require_non_empty(&s.identity_trust_domain, "identityTrustDomain")?
+            .to_owned(),
+        organization_id: require_non_empty(&s.organization_id, "organizationId")?.to_owned(),
+        user_id: require_non_empty(&s.user_id, "userId")?.to_owned(),
+        signing_fingerprint: require_non_empty(&s.signing_fingerprint, "signingFingerprint")?
+            .to_owned(),
+        device_signer,
+    })
+}
+
+pub(crate) fn decode_authored_mutation_proto(
+    raw: Option<&ProtoAuthoredPrincipalMutation>,
+) -> Result<AuthoredPrincipalMutation, EngineProtoError> {
+    let m =
+        raw.ok_or_else(|| EngineProtoError::invalid_argument("missing 'expectedMutation' object"))?;
+    let group_id = require_non_empty(&m.group_id, "groupId")?.to_owned();
+    let request: serde_json::Value = serde_json::from_str(&m.request_json).map_err(|err| {
+        EngineProtoError::invalid_argument(format!("invalid 'requestJson': {err}"))
+    })?;
+    if !request.is_object() {
+        return Err(EngineProtoError::invalid_argument(
+            "'request' must be a JSON object",
+        ));
+    }
+    match ProtoMutationKind::try_from(m.kind) {
+        Ok(ProtoMutationKind::Compound) => {
+            Ok(AuthoredPrincipalMutation::Compound { group_id, request })
+        }
+        Ok(ProtoMutationKind::GroupCreate) => {
+            Ok(AuthoredPrincipalMutation::GroupCreate { group_id, request })
+        }
+        Ok(ProtoMutationKind::GroupDelete) => {
+            Ok(AuthoredPrincipalMutation::GroupDelete { group_id, request })
+        }
+        _ => Err(EngineProtoError::invalid_argument(format!(
+            "unknown authored principal mutation kind '{}'",
+            m.kind
+        ))),
+    }
+}
+
+pub(crate) fn encode_authored_mutation_proto(
+    mutation: &AuthoredPrincipalMutation,
+) -> Result<ProtoAuthoredPrincipalMutation, EngineProtoError> {
+    let (kind, group_id, request) = match mutation {
+        AuthoredPrincipalMutation::Compound { group_id, request } => {
+            (ProtoMutationKind::Compound, group_id, request)
+        }
+        AuthoredPrincipalMutation::GroupCreate { group_id, request } => {
+            (ProtoMutationKind::GroupCreate, group_id, request)
+        }
+        AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
+            (ProtoMutationKind::GroupDelete, group_id, request)
+        }
+    };
+    let request_json = serde_json::to_string(request)
+        .map_err(|err| EngineProtoError::from_cmd_err(("policy_journal_error", err.to_string())))?;
+    Ok(ProtoAuthoredPrincipalMutation {
+        kind: kind.into(),
+        group_id: group_id.clone(),
+        request_json,
+    })
+}
+
+pub(crate) fn encode_unreadable_reason_proto(reason: UnreadableJournalReason) -> i32 {
+    match reason {
+        UnreadableJournalReason::Authentication => {
+            UnreadablePolicyJournalReason::Authentication.into()
+        }
+        UnreadableJournalReason::Format => UnreadablePolicyJournalReason::Format.into(),
+    }
+}

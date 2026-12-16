@@ -22,11 +22,6 @@ import {
   reqString,
 } from "./engineWasmDecoders";
 
-type SyncCallJson = (
-  method: string,
-  params: Record<string, unknown>,
-) => Record<string, unknown>;
-
 type AsyncCallJson = (
   method: string,
   params: Record<string, unknown>,
@@ -158,45 +153,22 @@ const QUERY_RPC_SPECS: QueryRpcTable = {
   },
 };
 
-type CallMode = "sync" | "async";
-type ModeValue<M extends CallMode, T> = M extends "async" ? Promise<T> : T;
-type CallJsonForMode<M extends CallMode> = (
-  method: string,
-  params: Record<string, unknown>,
-) => ModeValue<M, Record<string, unknown>>;
-type RpcFinisher<M extends CallMode> = <R>(
-  raw: ModeValue<M, Record<string, unknown>>,
-  decode: (value: Record<string, unknown>) => R,
-) => ModeValue<M, R>;
-
-const finishSyncRpc: RpcFinisher<"sync"> = (raw, decode) => decode(raw);
-const finishAsyncRpc: RpcFinisher<"async"> = async (raw, decode) =>
-  decode(await raw);
-
-function bindQuerySpec<M extends CallMode, A extends readonly unknown[], R>(
+function bindAsyncQuerySpec<A extends readonly unknown[], R>(
   spec: QueryRpcSpec<A, R>,
-  callJson: CallJsonForMode<M>,
-  finish: RpcFinisher<M>,
-): (...args: A) => ModeValue<M, R> {
-  return (...args: A) => {
+  callJson: AsyncCallJson,
+): (...args: A) => Promise<R> {
+  return async (...args: A) => {
     const [method, params] = spec.call(...args);
-    return finish(callJson(method, params), spec.decode);
+    return spec.decode(await callJson(method, params));
   };
 }
 
-type QueryMethodsForMode<M extends CallMode> = {
-  readonly [K in keyof EngineQueryMethods]: (
-    ...args: Parameters<EngineQueryMethods[K]>
-  ) => ModeValue<M, ReturnType<EngineQueryMethods[K]>>;
-};
-
-function buildQueryMethods<M extends CallMode>(
-  callJson: CallJsonForMode<M>,
-  finish: RpcFinisher<M>,
-): QueryMethodsForMode<M> {
+export function createAsyncQueryMethods(
+  callJson: AsyncCallJson,
+): Asyncify<EngineQueryMethods> {
   const s = QUERY_RPC_SPECS;
   const b = <A extends readonly unknown[], R>(spec: QueryRpcSpec<A, R>) =>
-    bindQuerySpec(spec, callJson, finish);
+    bindAsyncQuerySpec(spec, callJson);
   return {
     bootstrapLocalRootContainer: b(s.bootstrapLocalRootContainer),
     deleteBlobThumbnail: b(s.deleteBlobThumbnail),
@@ -216,39 +188,4 @@ function buildQueryMethods<M extends CallMode>(
     searchDocumentsDetailed: b(s.searchDocumentsDetailed),
     setIdentityAccountBinding: b(s.setIdentityAccountBinding),
   };
-}
-
-type SyncProtoQueryMethodKey =
-  | "bootstrapLocalRootContainer"
-  | "deleteBlobThumbnail"
-  | "getBlobThumbnail"
-  | "getDatabaseCharacteristics"
-  | "listBlobsNeedingThumbnails"
-  | "recordBlobThumbnail";
-
-export function createEngineQueryMethods(
-  callJson: SyncCallJson,
-): Omit<EngineQueryMethods, SyncProtoQueryMethodKey> {
-  const s = QUERY_RPC_SPECS;
-  const b = <A extends readonly unknown[], R>(spec: QueryRpcSpec<A, R>) =>
-    bindQuerySpec(spec, callJson, finishSyncRpc);
-  return {
-    dismissLocalSyncNotice: b(s.dismissLocalSyncNotice),
-    getBoundUserId: b(s.getBoundUserId),
-    listAllDocuments: b(s.listAllDocuments),
-    listCalendarSources: b(s.listCalendarSources),
-    listContactIdentityCandidates: b(s.listContactIdentityCandidates),
-    listLocalOrganizations: b(s.listLocalOrganizations),
-    listPendingWrites: b(s.listPendingWrites),
-    loadDocumentSummary: b(s.loadDocumentSummary),
-    queryCalendarDetailed: b(s.queryCalendarDetailed),
-    searchDocumentsDetailed: b(s.searchDocumentsDetailed),
-    setIdentityAccountBinding: b(s.setIdentityAccountBinding),
-  };
-}
-
-export function createAsyncQueryMethods(
-  callJson: AsyncCallJson,
-): Asyncify<EngineQueryMethods> {
-  return buildQueryMethods<"async">(callJson, finishAsyncRpc);
 }

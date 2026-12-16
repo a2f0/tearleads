@@ -163,14 +163,14 @@ pub(crate) struct ScopeFilter {
     pub(crate) all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
 }
 
-struct ParsedScopeParams<'a> {
-    scope_kind: Option<&'a str>,
-    folder_cid: Option<&'a str>,
-    include_subfolders: bool,
-    include_trash: bool,
-    trash_ids_list: Option<Vec<String>>,
-    org_id: Option<&'a str>,
-    visible_slots: Option<Vec<String>>,
+pub(crate) struct ParsedScopeParams<'a> {
+    pub(crate) scope_kind: Option<&'a str>,
+    pub(crate) folder_cid: Option<&'a str>,
+    pub(crate) include_subfolders: bool,
+    pub(crate) include_trash: bool,
+    pub(crate) trash_ids_list: Option<Vec<String>>,
+    pub(crate) org_id: Option<&'a str>,
+    pub(crate) visible_slots: Option<Vec<String>>,
 }
 
 fn opt_scope_bool(
@@ -187,7 +187,9 @@ fn opt_scope_bool(
 }
 
 #[inline(never)]
-fn parse_scope_params(params: &Value) -> Result<ParsedScopeParams<'_>, (&'static str, String)> {
+pub(crate) fn parse_scope_params(
+    params: &Value,
+) -> Result<ParsedScopeParams<'_>, (&'static str, String)> {
     let scope_obj = match params.get("scope") {
         None | Some(Value::Null) => None,
         Some(v) if v.is_object() => Some(v),
@@ -244,15 +246,14 @@ fn parse_scope_params(params: &Value) -> Result<ParsedScopeParams<'_>, (&'static
 /// parameters. Returns `allowed_container_ids: None` when no scope filters were
 /// supplied (preserving legacy unscoped behavior).
 #[inline(never)]
-pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
+pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
     storage: &mut S,
-    params: &Value,
+    parsed: &ParsedScopeParams<'_>,
 ) -> Result<ScopeFilter, (&'static str, String)> {
     let all_vec = list_all_containers(storage).map_err(crate::cmd_errors::repo_err)?;
     let all_containers = tearleads_core::canonical::StringMap::from_pairs(
         all_vec.iter().map(|c| (c.id.clone(), c.clone())),
     );
-    let parsed = parse_scope_params(params)?;
     if parsed.scope_kind == Some("folder") && parsed.folder_cid.is_none() {
         return Err(crate::cmd_errors::err_msg(
             "invalid_params",
@@ -272,21 +273,15 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
         });
     }
 
-    let trash_roots: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(parsed.trash_ids_list.unwrap_or_default());
+    let trash_roots: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        parsed.trash_ids_list.iter().flatten().cloned(),
+    );
     let visible_slot_set: Option<BTreeSet<String>> = parsed
         .visible_slots
-        .map(tearleads_core::canonical::collect_btree_set);
+        .as_ref()
+        .map(|slots| tearleads_core::canonical::collect_btree_set(slots.iter().cloned()));
 
-    let mut children_by_parent: tearleads_core::canonical::StringMap<Vec<String>> =
-        tearleads_core::canonical::StringMap::new();
-    for c in &all_vec {
-        if let Some(ref pid) = c.parent_id
-            && let Some(kids) = children_by_parent.get_or_insert_with(pid, Vec::new)
-        {
-            kids.push(c.id.clone());
-        }
-    }
+    let children_by_parent = build_children_by_parent(&all_vec);
 
     let excluded_containers = build_excluded_containers(
         &all_vec,
@@ -353,6 +348,21 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
         allowed_search_container_ids: Some(allowed_search_containers),
         all_containers,
     })
+}
+
+fn build_children_by_parent(
+    all_vec: &[ContainerRecord],
+) -> tearleads_core::canonical::StringMap<Vec<String>> {
+    let mut map: tearleads_core::canonical::StringMap<Vec<String>> =
+        tearleads_core::canonical::StringMap::new();
+    for c in all_vec {
+        if let Some(ref pid) = c.parent_id
+            && let Some(kids) = map.get_or_insert_with(pid, Vec::new)
+        {
+            kids.push(c.id.clone());
+        }
+    }
+    map
 }
 
 fn build_excluded_containers(

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow, RawFieldValue};
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentBlameReport, DocumentFoundingUpdate,
@@ -26,6 +27,54 @@ use tearleads_proto::engine::v1::{
 
 use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, validate_opt_non_empty};
+
+pub(crate) struct RawAttachmentInput<'a> {
+    pub(crate) slot_id: &'a str,
+    pub(crate) storage_key: Option<&'a str>,
+    pub(crate) blob_id: Option<&'a str>,
+    pub(crate) name: &'a str,
+    pub(crate) mime_type: Option<&'a str>,
+    pub(crate) byte_length: u64,
+    pub(crate) content_sha256: &'a str,
+}
+
+pub(crate) fn decode_attachment_input_parts(
+    local_id: &str,
+    att: &RawAttachmentInput<'_>,
+    now_iso: &str,
+) -> Result<(DocumentAttachment, Option<AttachmentBlobProjectionRecord>), EngineProtoError> {
+    let slot_id = require_non_empty(att.slot_id, "slotId")?.to_owned();
+    let name = require_non_empty(att.name, "name")?.to_owned();
+    let content_sha256 = require_non_empty(att.content_sha256, "contentSha256")?.to_owned();
+    let mime_type = validate_opt_non_empty(att.mime_type, "mimeType")?.map(str::to_owned);
+    let projection =
+        if let Some(storage_key) = validate_opt_non_empty(att.storage_key, "storageKey")? {
+            let blob_id = validate_opt_non_empty(att.blob_id, "blobId")?.map(str::to_owned);
+            Some(AttachmentBlobProjectionRecord {
+                local_id: local_id.to_owned(),
+                slot_id: slot_id.clone(),
+                blob_id,
+                storage_key: storage_key.to_owned(),
+                mime_type: mime_type.clone(),
+                byte_length: i64::try_from(att.byte_length).unwrap_or(i64::MAX),
+                content_sha256: content_sha256.clone(),
+                updated_at: now_iso.to_owned(),
+                detached_at: None,
+            })
+        } else {
+            None
+        };
+    Ok((
+        DocumentAttachment {
+            slot_id,
+            name,
+            mime_type,
+            byte_length: att.byte_length,
+            content_sha256,
+        },
+        projection,
+    ))
+}
 
 pub(crate) fn extract_blob_override(enc: Option<&BlobEncryptionOverride>) -> Option<(&[u8], &str)> {
     enc.map(|ov| (ov.blob_key.as_slice(), ov.blob_namespace.as_str()))
