@@ -1,10 +1,3 @@
-export {
-  deleteContainerDocumentTombstoneHoldRowsForLinks,
-  deleteContainerDocumentTombstoneHoldsForContainers,
-  deleteContainerDocumentTombstoneHoldsForDocuments,
-  placementPairsMatch,
-} from "./internal/containerDocumentTombstoneHolds";
-
 /**
  * Retry backoff for a held tombstone: fifteen minutes after the first failed
  * verification, doubling on every further failure up to 32 hours. An

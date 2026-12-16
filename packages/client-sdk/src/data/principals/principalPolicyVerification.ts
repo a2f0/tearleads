@@ -267,19 +267,3 @@ export function publishVerifiedPrincipalPolicy(input: {
         : undefined),
   );
 }
-
-/** Pin one recovery's just-verified current state, within its lifetime. */
-export function publishVerifiedCurrent(
-  options: { readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver },
-  current: Pick<
-    PrincipalPolicyBundleResponse,
-    "currentState" | "currentProjection"
-  >,
-  stillCurrent: () => boolean,
-): Promise<void> {
-  return publishVerifiedPrincipalPolicy({
-    bundle: { ...current, previousStates: [] },
-    resolveTrustedUserIdentity: options.resolveTrustedUserIdentity,
-    assertCurrent: () => assertProjectionVerificationCurrent(stillCurrent),
-  });
-}

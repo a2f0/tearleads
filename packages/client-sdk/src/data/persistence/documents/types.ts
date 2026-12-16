@@ -83,16 +83,6 @@ export interface RelinkPersistedDocumentInput {
   localId: string;
 }
 
-export interface ContainerDocumentTombstoneInput {
-  containerId: string;
-  documentId: string;
-  /** Epoch of the verified head; apply refuses a head below local state. */
-  accessEpoch: number;
-  /** Verified head link set (omits `containerId`); apply needs signed evidence. */
-  linkedContainerIds: ReadonlyArray<string>;
-  updatedAt: string;
-}
-
 export type DocumentSummarySortDirection = "asc" | "desc";
 export type DocumentSummarySortKey = "kind" | "title" | "updated";
 

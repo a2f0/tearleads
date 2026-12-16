@@ -1,7 +1,7 @@
 import { buildInitialGroupPolicyRequest as buildGroup } from "../../../src/data/principals/principalPolicyRequest";
 import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
-export function testGroupMetadataKey(organizationId = "organization-1") {
+function testGroupMetadataKey(organizationId = "organization-1") {
   return {
     organizationId,
     containerId: "test-metadata-container",

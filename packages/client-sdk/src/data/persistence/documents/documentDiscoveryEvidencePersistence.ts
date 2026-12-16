@@ -33,7 +33,7 @@ import { isDocumentDiscoveryGenerationCurrent } from "./documentDiscoveryReset";
 import { placementPairsMatch } from "./internal/containerDocumentTombstoneHolds";
 
 export type { DiscoveredDocumentCandidate } from "./documentDiscoveryCandidate";
-export { clearDocumentDiscoveryEvidenceOnRemoteReset } from "./documentDiscoveryReset";
+
 export interface CachedDiscoveryHead {
   readonly organizationId: string | null;
   readonly accessEpoch: number;

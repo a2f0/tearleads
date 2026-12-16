@@ -22,12 +22,5 @@ export type {
   QueuedPendingUpdateRecord,
 } from "./documentPersistenceTypes";
 export type { QueuedUpdateReplacement } from "./documentQueuedUpdateReplacement";
-export {
-  documentRecordSelection,
-  mapSelectedDocumentRecord,
-} from "./documentRecordPersistence";
+
 export { DocumentRecordRepository } from "./documentRecordRepository";
-export {
-  type DocumentPeerRebaseInstall,
-  installDocumentPeerRebase,
-} from "./peerRebaseInstall";

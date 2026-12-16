@@ -465,44 +465,15 @@ export {
   wrapEncryptedBlobStore,
 } from "./workflows/blobs";
 export type {
-  ContainerContentsRootAdopter,
-  ContainerContentsRootAdoptionInput,
-  ContainerContentsStoreWorkflowRuntime,
-  ContainerContentsWorkflowRuntime,
-  // Distinct from the canonical `ContainerDocumentLinkInput` (./client); the
-  // documentQueries variant has a different shape, so it keeps a disambiguating
-  // alias on the public surface.
-  ContainerDocumentLinkInput as ContainerDocumentQueriesLinkInput,
-  ContainerDocumentListingRecord,
-  ContainerSystemSlotDefinition,
   PendingDownloadQueueItem,
-  PendingWriteQueueItemStatus,
   RecoveryFolder,
-  RecoveryOrganizationQueryInput,
   RecoverySummary,
-} from "./workflows/container-contents";
+} from "./workflows/container-contents/documentQueries/types";
+export type { PendingWriteQueueItemStatus } from "./workflows/container-contents/pendingWrites/pendingWritesTypes";
 export {
-  ContainerSyncWatermarkRepository,
-  createContainerContentsDocumentsRuntime,
-  createContainerContentsProjectionUserKeyResolver,
-  createContainerContentsSyncLane,
-  createContainerParentSyncLane,
-  createDocumentHeadLinkSetLoader,
-  createInitializedContainerMetadataDocument,
-  DocumentContainerProjectionRepository,
-  defaultContainerContentsPersistence,
+  type ContainerSystemSlotDefinition,
   deriveContainerSystemSlot,
-  ensureContainerSearchSchema,
-  listBlobInfo,
-  listLocalCalendarSources,
-  loadContainerInfo,
-  loadDocumentAttributionRanges,
-  loadDocumentInfo,
-  queryLocalCalendarItems,
-  searchLocalCalendarItems,
-  searchLocalDocuments,
-  syncContainerSearchIndex,
-} from "./workflows/container-contents";
+} from "./workflows/container-contents/systemSlot";
 export type {
   AggregatedContainerKekLog,
   ContainerMutationAuthor,

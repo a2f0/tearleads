@@ -1,7 +1,7 @@
 import type {
   DocumentCalendarCategory,
   DocumentCalendarRecurrence,
-} from "../../../data/documents";
+} from "../../../data/documents/documentCalendarProjection";
 import type {
   DocumentSearchScope,
   DocumentSearchSnippetSegment,
