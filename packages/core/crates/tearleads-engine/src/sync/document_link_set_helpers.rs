@@ -22,7 +22,9 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
-use crate::editing::document_relink_intent::mark_parked_placement_reconciled;
+use crate::editing::document_relink_intent::{
+    mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
+};
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
@@ -443,33 +445,38 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 now_iso,
             },
         )?;
-        if parked && let Some(links) = server_linked {
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
-            // Local links now match the verified server head: mark the parked
-            // intent reconciled (clearing targets + replace flag + setting
-            // `hold_kind = 'placement_reconciled'`) before recomputing access.
-            mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
-            let local_id = match intent.local_id.as_deref() {
-                Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
-                _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
-                    .map(|doc| doc.local_id),
-            };
-            if let Some(lid) = local_id
-                && let Some(proj) = get_document_projection(tx, &lid)?
-                && !proj
-                    .container_id
-                    .as_deref()
-                    .is_some_and(|cid| links.iter().any(|l| l == cid))
-            {
-                update_document_projection_container(
-                    tx,
-                    &lid,
-                    links.first().map(String::as_str),
-                    now_iso,
-                )?;
+        if parked {
+            if let Some(links) = server_linked {
+                let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+                replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
+                // Local links now match the verified server head: mark the parked
+                // intent reconciled (clearing targets + replace flag + setting
+                // `hold_kind = 'placement_reconciled'`) before recomputing access.
+                mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
+                let local_id = match intent.local_id.as_deref() {
+                    Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
+                    _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
+                        .map(|doc| doc.local_id),
+                };
+                if let Some(lid) = local_id
+                    && let Some(proj) = get_document_projection(tx, &lid)?
+                    && !proj
+                        .container_id
+                        .as_deref()
+                        .is_some_and(|cid| links.iter().any(|l| l == cid))
+                {
+                    update_document_projection_container(
+                        tx,
+                        &lid,
+                        links.first().map(String::as_str),
+                        now_iso,
+                    )?;
+                }
+                let _ =
+                    recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
+            } else {
+                request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
             }
-            let _ = recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
         }
         Ok(())
     })?;

@@ -7,13 +7,9 @@ use serde_json::Value;
 
 use super::document_sync_types::DocumentSyncResponseWire;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_cache_eviction::EvictionReplayBatch;
+pub(super) use super::executor_cache_eviction::ProjectionCacheState;
 use super::executor_chains::register_local_self_enrolled_device_chain;
-
-#[derive(Clone, Default)]
-pub(super) struct ProjectionCacheState {
-    pub(super) eviction_epoch: u64,
-    pub(super) evicted_reconcile_doc_ids: BTreeSet<String>,
-}
 
 impl DefaultSyncLaneExecutor {
     /// Returns `true` when a verified `DocumentWriterProjection` is already
@@ -77,14 +73,15 @@ impl DefaultSyncLaneExecutor {
         &self,
         document_id: &str,
     ) -> Option<&Value> {
-        if self
-            .projection_cache_state
-            .evicted_reconcile_doc_ids
-            .contains(document_id)
+        let proj = self.verified_doc_projections.get(document_id)?;
+        if let Some(since) = self.projection_cache_state.replay_eviction_since
+            && self
+                .projection_cache_state
+                .was_doc_projection_evicted_since(since, document_id, proj)
         {
             return None;
         }
-        self.verified_doc_projections.get(document_id)
+        Some(proj)
     }
 
     /// Returns a monotonic counter incremented on every projection cache eviction.
@@ -93,14 +90,10 @@ impl DefaultSyncLaneExecutor {
         self.projection_cache_state.eviction_epoch
     }
 
-    /// Marks `document_id` so parked-move reconciliation during this replay turn
-    /// will not trust a cached or taped document projection fetched before a
-    /// concurrent realtime eviction.
-    pub fn mark_replay_doc_projection_evicted(&mut self, document_id: String) {
-        let _ = self
-            .projection_cache_state
-            .evicted_reconcile_doc_ids
-            .insert(document_id);
+    /// Scopes refusal-reconciliation freshness checks for an active intent
+    /// replay turn to evictions recorded after `since_epoch`.
+    pub fn set_replay_eviction_since(&mut self, since_epoch: Option<u64>) {
+        self.projection_cache_state.replay_eviction_since = since_epoch;
     }
 
     /// Restores a verified document projection snapshot into `verified_doc_projections`
@@ -114,11 +107,25 @@ impl DefaultSyncLaneExecutor {
         self.insert_verified_doc_projection(document_id, projection);
     }
 
-    /// Clears transient per-replay reconcile eviction guards before committing caches.
-    pub fn clear_evicted_reconcile_doc_ids(&mut self) {
-        self.projection_cache_state
-            .evicted_reconcile_doc_ids
-            .clear();
+    /// Re-applies projection cache evictions recorded after `since_epoch` onto
+    /// a committed replay scratch executor so tape replay never restores entries
+    /// evicted concurrently.
+    pub fn replay_evictions_since(&mut self, since_epoch: u64) {
+        match self.projection_cache_state.evictions_since(since_epoch) {
+            EvictionReplayBatch::None => {}
+            EvictionReplayBatch::ClearAll => self.clear_caches_without_recording(),
+            EvictionReplayBatch::Selective {
+                containers,
+                documents,
+            } => {
+                if !containers.is_empty() {
+                    self.evict_containers_without_recording(&containers);
+                }
+                if !documents.is_empty() {
+                    self.evict_documents_without_recording(&documents);
+                }
+            }
+        }
     }
 
     pub(super) fn insert_verified_doc_projection(
@@ -199,26 +206,14 @@ impl DefaultSyncLaneExecutor {
         let _ = self.verified_container_projections.remove(container_id);
     }
 
-    /// Clears unconsumed prefetched document projections and pulls (for example,
-    /// after a realtime container invalidation event).
-    pub fn clear_prefetched_doc_caches(&mut self) {
-        self.projection_cache_state.eviction_epoch =
-            self.projection_cache_state.eviction_epoch.wrapping_add(1);
+    fn clear_caches_without_recording(&mut self) {
         self.prefetched_doc_projections.clear();
         self.verified_doc_projections.clear();
         self.verified_container_projections.clear();
         self.prefetched_doc_pulls.clear();
     }
 
-    /// Surgically evicts cached container writer projections for `container_ids`
-    /// (and any cached descendant whose `path` traverses an evicted container)
-    /// along with document projection caches that may depend on those paths.
-    pub fn evict_container_projections(&mut self, container_ids: &BTreeSet<String>) {
-        if container_ids.is_empty() {
-            return;
-        }
-        self.projection_cache_state.eviction_epoch =
-            self.projection_cache_state.eviction_epoch.wrapping_add(1);
+    fn evict_containers_without_recording(&mut self, container_ids: &BTreeSet<String>) {
         self.verified_container_projections.retain(|cid, proj| {
             if container_ids.contains(cid) {
                 return false;
@@ -242,18 +237,39 @@ impl DefaultSyncLaneExecutor {
         self.prefetched_doc_pulls.clear();
     }
 
-    /// Evicts cached document projections and pulls for `document_ids`.
-    pub fn evict_document_projections(&mut self, document_ids: &BTreeSet<String>) {
-        if document_ids.is_empty() {
-            return;
-        }
-        self.projection_cache_state.eviction_epoch =
-            self.projection_cache_state.eviction_epoch.wrapping_add(1);
+    fn evict_documents_without_recording(&mut self, document_ids: &BTreeSet<String>) {
         for did in document_ids {
             let _ = self.prefetched_doc_projections.remove(did);
             let _ = self.verified_doc_projections.remove(did);
             let _ = self.prefetched_doc_pulls.remove(did);
         }
+    }
+
+    /// Clears unconsumed prefetched document projections and pulls (for example,
+    /// after a realtime container invalidation event).
+    pub fn clear_prefetched_doc_caches(&mut self) {
+        self.projection_cache_state.record_global();
+        self.clear_caches_without_recording();
+    }
+
+    /// Surgically evicts cached container writer projections for `container_ids`
+    /// (and any cached descendant whose `path` traverses an evicted container)
+    /// along with document projection caches that may depend on those paths.
+    pub fn evict_container_projections(&mut self, container_ids: &BTreeSet<String>) {
+        if container_ids.is_empty() {
+            return;
+        }
+        self.projection_cache_state.record_containers(container_ids);
+        self.evict_containers_without_recording(container_ids);
+    }
+
+    /// Evicts cached document projections and pulls for `document_ids`.
+    pub fn evict_document_projections(&mut self, document_ids: &BTreeSet<String>) {
+        if document_ids.is_empty() {
+            return;
+        }
+        self.projection_cache_state.record_documents(document_ids);
+        self.evict_documents_without_recording(document_ids);
     }
 
     /// Registers the caller's own locally enrolled device chain snapshot when

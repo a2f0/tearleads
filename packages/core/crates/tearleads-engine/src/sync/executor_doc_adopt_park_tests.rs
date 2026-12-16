@@ -4,9 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::checkpoints::{
+    DocumentPurgeCheckpoint, record_document_purge_checkpoint,
+};
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
-use tearleads_client::repos::documents::{get_document, list_document_container_links};
+use tearleads_client::repos::documents::{
+    get_document, list_document_container_links, list_document_create_targets,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND,
@@ -14,13 +19,14 @@ use tearleads_client::repos::intents::{
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::editing::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
+use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, relink_document};
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
 use crate::sync::executor_doc_adopt_tests::{
-    NOW, apply_single_listed_doc, park_move_as_denied, setup_adopted_move,
-    setup_adopted_move_with_links, sorted_intent_targets,
+    NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
+    setup_adopted_move, setup_adopted_move_with_links, setup_unsent_moved_doc,
+    sorted_intent_targets,
 };
 use crate::test_support::TestRng;
 
@@ -293,5 +299,117 @@ fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_st
         )
         .unwrap(),
         None
+    );
+}
+
+fn pure_cancel_relink_result(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+) -> Result<RelinkDocumentResult, EditingError> {
+    let mut rng = TestRng(13);
+    relink_document(
+        conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some(local_id),
+            document_id: Some(doc_id),
+            target_container_id: None,
+            source_container_id: None,
+            add_container_ids: &[],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:03:00.000Z",
+        },
+    )
+}
+
+#[test]
+fn pure_cancel_validates_missing_container_and_purge_checkpoint_except_when_reconciled() {
+    // 1. Deleted/quarantined source folder rejects unreconciled cancel with ContainerNotFound.
+    let mut conn = setup_adopted_move("local-missing-src", "doc-missing-src", "intent-ms");
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let err =
+        pure_cancel_relink_result(&mut conn, "local-missing-src", "doc-missing-src").unwrap_err();
+    assert!(matches!(err, EditingError::ContainerNotFound(ref c) if c == "drafts"));
+    assert!(
+        get_local_intent(
+            &mut conn,
+            LocalIntentLane::DocumentPlacement,
+            "doc-missing-src"
+        )
+        .unwrap()
+        .is_some()
+    );
+
+    // 2. Remotely purged document rejects unreconciled cancel with RemotelyPurged.
+    let mut conn2 = setup_adopted_move("local-purged-src", "doc-purged-src", "intent-ps");
+    let _ = record_document_purge_checkpoint(
+        &mut conn2,
+        &DocumentPurgeCheckpoint {
+            document_id: "doc-purged-src".to_owned(),
+            organization_id: "org-1".to_owned(),
+            document_manifest_hash: "dmh-1".to_owned(),
+            purge_event_hash: "peh-1".to_owned(),
+            updated_at: NOW.to_owned(),
+        },
+    )
+    .unwrap();
+    let err2 =
+        pure_cancel_relink_result(&mut conn2, "local-purged-src", "doc-purged-src").unwrap_err();
+    assert!(matches!(err2, EditingError::RemotelyPurged(ref d) if d == "doc-purged-src"));
+
+    // 3. Reconciled parked move dismissal STILL succeeds even after old source folder is deleted.
+    let mut conn3 = setup_adopted_move("local-rec-del", "doc-rec-del", "intent-rd");
+    park_move_as_denied(&mut conn3, "doc-rec-del");
+    apply_single_listed_doc(&mut conn3, "other", "doc-rec-del", &["other"]);
+    let _ = conn3
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let dismissed = pure_cancel_relink_result(&mut conn3, "local-rec-del", "doc-rec-del").unwrap();
+    assert!(dismissed.changed);
+    assert_eq!(dismissed.linked_container_ids, vec!["other".to_owned()]);
+    assert_eq!(
+        get_local_intent(
+            &mut conn3,
+            LocalIntentLane::DocumentPlacement,
+            "doc-rec-del"
+        )
+        .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn discovery_defers_when_moved_from_prior_target_and_listed_container_row_missing() {
+    let local_id = "local-missing-listed-ctr";
+    let (mut conn, srv_id) = setup_unsent_moved_doc(local_id, &["drafts"]);
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let out =
+        apply_single_listed_doc_with_wm(&mut conn, "drafts", &srv_id, &["drafts"], None, None);
+    assert!(out.wake_local_intents);
+    assert_eq!(
+        get_document(&mut conn, "documents", local_id)
+            .unwrap()
+            .unwrap()
+            .document_id,
+        None
+    );
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", local_id).unwrap(),
+        vec!["drafts".to_owned()]
     );
 }

@@ -358,7 +358,7 @@ pub(crate) fn snapshot_placement_doc_projection<S: StoragePort + ?Sized>(
 pub(crate) fn apply_placement_doc_projection_snapshot(
     exec: &mut DefaultSyncLaneExecutor,
     snapshot: Option<&(String, Option<Value>)>,
-    evicted_mid_replay: bool,
+    initial_cache_eviction_epoch: u64,
 ) {
     if let Some((doc_id, proj)) = snapshot {
         match proj {
@@ -367,9 +367,7 @@ pub(crate) fn apply_placement_doc_projection_snapshot(
             }
             None => exec.remove_verified_doc_projection(doc_id),
         }
-        if evicted_mid_replay {
-            exec.mark_replay_doc_projection_evicted(doc_id.clone());
-        }
+        exec.set_replay_eviction_since(Some(initial_cache_eviction_epoch));
     }
 }
 

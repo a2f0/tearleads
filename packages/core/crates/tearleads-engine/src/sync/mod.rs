@@ -84,6 +84,7 @@ pub mod executor;
 mod executor_attach;
 mod executor_attach_detach;
 mod executor_authz;
+mod executor_cache_eviction;
 mod executor_caches;
 #[cfg(test)]
 mod executor_chain_tests;

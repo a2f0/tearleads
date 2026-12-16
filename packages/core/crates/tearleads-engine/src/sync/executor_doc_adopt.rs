@@ -407,6 +407,14 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
         }
         _ => return defer_retry(tx),
     };
+    let move_org_id = if moved_from_prior_target {
+        let Some(listed_ctr) = get_container(tx, container_id)? else {
+            return defer_retry(tx);
+        };
+        Some(listed_ctr.organization_id)
+    } else {
+        None
+    };
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;
     doc.access_state_hash = Some(item.current_access_state_hash.clone());
@@ -414,7 +422,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
         .clone_from(&item.effective_access_level);
     now_iso.clone_into(&mut doc.updated_at);
     clear_document_create_targets(tx, app_kind, &local_id)?;
-    if moved_from_prior_target && let Some(listed_ctr) = get_container(tx, container_id)? {
+    if let Some(org_id) = move_org_id {
         let move_intent_id =
             derive_stable_document_id(&format!("adopt-move:{}:{desired_cid}:{now_iso}", item.id));
         apply_adopted_links_and_optional_move(
@@ -422,7 +430,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
             &AdoptedLinksSpec {
                 local_id: &local_id,
                 document_id: &item.id,
-                org_id: &listed_ctr.organization_id,
+                org_id: &org_id,
                 birth_linked: &prior_targets,
                 server_linked: &item.linked_container_ids,
                 local_move_target: Some(desired_cid),

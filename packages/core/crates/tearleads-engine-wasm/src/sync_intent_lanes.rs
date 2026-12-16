@@ -370,12 +370,10 @@ impl WasmSyncRuntime {
                 invalidate_slices: Vec::new(),
             };
         };
-        let evicted_mid_replay =
-            scratch_exec.cache_eviction_epoch() != initial_cache_eviction_epoch;
         apply_placement_doc_projection_snapshot(
             &mut scratch_exec,
             initial_doc_projection_cache,
-            evicted_mid_replay,
+            initial_cache_eviction_epoch,
         );
         let mut http = StepHttpPort::tape(completed_in);
         let mut rng = HostRng::with_tape(host, rng_tape);
@@ -450,10 +448,8 @@ impl WasmSyncRuntime {
         }
         if let Some(new_held) = committed_held {
             *self.engine.held_citations_mut() = new_held;
-            scratch_exec.clear_evicted_reconcile_doc_ids();
-            if evicted_mid_replay {
-                scratch_exec.clear_prefetched_doc_caches();
-            }
+            scratch_exec.set_replay_eviction_since(None);
+            scratch_exec.replay_evictions_since(initial_cache_eviction_epoch);
             self.executor = Some(scratch_exec);
         }
         outcome

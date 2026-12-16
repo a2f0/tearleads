@@ -114,9 +114,14 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
     );
 
     // 403 on document projection means the document is unreadable: park Denied WITHOUT
-    // reconciling local placement to the evicted stale F1 cache, and preserve intent targets.
+    // reconciling local placement to the evicted stale F1 cache, preserve intent targets,
+    // and request recovery lane revalidation instead of stranding placement.
     let s2 = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
-    assert!(s2["pendingHttpRequestId"].is_null());
+    let (_, _, reval_url, _) = find_http_effect(&s2).expect("recovery revalidation crawl");
+    assert!(
+        reval_url.contains("/containers/documents/query"),
+        "expected recovery revalidation crawl, got {reval_url}"
+    );
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
     assert!(
         !placement_intent_targets(&host, MOVE_DOC_ID).is_empty(),
@@ -349,4 +354,117 @@ fn seedless_discovery_adoption_move_wakes_local_intents_replay() {
         url2.contains("/documents/writer-projections/query"),
         "expected placement move replay doc projection fetch, got {url2}"
     );
+}
+
+fn deliver_ws_during_move_403(
+    meta_id: &str,
+    ws_event: &serde_json::Value,
+    expected_container: &str,
+) -> (NativeCallbackHost, WasmEngineState, serde_json::Value) {
+    let (host, mut state, _, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncOnWsFrame",
+        &json!({ "text": serde_json::to_string(ws_event).unwrap() }),
+    );
+    let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
+    assert_doc_placed_in(
+        &host,
+        MOVE_DOC_ID,
+        expected_container,
+        LocalIntentSyncStatus::Denied,
+    );
+    (host, state, park_res)
+}
+
+#[test]
+fn unrelated_doc_and_target_revoke_events_mid_replay_still_reconcile_immediately() {
+    // 1. Target-folder revoke (`container_mutation_created` on F2) mid-replay with NO
+    //    prior skipped listing must NOT suppress immediate head reconciliation to F1.
+    let _ = deliver_ws_during_move_403(
+        "30000000-0000-4000-8000-000000000076",
+        &json!({
+            "type": "container_mutation_created",
+            "containerId": MOVE_F2,
+            "eventType": "container.access.revoke",
+            "parentId": ROOT_ID,
+            "updatedAt": "2026-06-01T00:00:02.000Z",
+        }),
+        MOVE_F1,
+    );
+
+    // 2. Unrelated `document_update_created` mid-replay with NO prior skipped listing
+    //    must likewise allow immediate head reconciliation to F1.
+    let _ = deliver_ws_during_move_403(
+        "30000000-0000-4000-8000-000000000077",
+        &json!({
+            "type": "document_update_created",
+            "documentId": "unrelated-doc-id",
+            "containerIds": [MOVE_F3],
+        }),
+        MOVE_F1,
+    );
+}
+
+#[test]
+fn own_doc_eviction_mid_replay_requests_revalidation_and_recovers_placement() {
+    // Mid-replay `document_update_created` for MOVE_DOC_ID itself (with NO prior skipped
+    // listing and NO container crawl in the WS frame) evicts MOVE_DOC_ID's projection.
+    // When F2 returns 403, stale reconcile is skipped AND durable revalidation for F1
+    // must be scheduled immediately so MOVE_DOC_ID is never stranded in F2.
+    let (host, mut state, park_res) = deliver_ws_during_move_403(
+        "30000000-0000-4000-8000-000000000078",
+        &json!({
+            "type": "document_update_created",
+            "documentId": MOVE_DOC_ID,
+            "containerIds": [MOVE_F1],
+        }),
+        MOVE_F2,
+    );
+
+    let (reval_rid, _, reval_url, _) = find_http_effect(&park_res)
+        .unwrap_or_else(|| panic!("expected immediate owed revalidation crawl: {park_res}"));
+    assert!(
+        reval_url.contains("/containers/documents/query"),
+        "expected document lane revalidation, got {reval_url}"
+    );
+    let reval_body = first_http_body_utf8(&park_res);
+    assert!(
+        reval_body.contains(MOVE_F1),
+        "expected source folder {MOVE_F1} in revalidation query, got {reval_body}"
+    );
+    let _ = deliver_http_json(
+        &host,
+        &mut state,
+        reval_rid,
+        200,
+        &json!({
+            "results": [
+                {
+                    "laneId": format!("docs:{MOVE_F1}"),
+                    "page": {
+                        "items": [{
+                            "id": MOVE_DOC_ID,
+                            "linkedContainerIds": [MOVE_F1],
+                            "currentAccessEpoch": 1,
+                            "currentAccessStateHash": "mh-recovered",
+                            "effectiveAccessLevel": "admin",
+                            "updateCount": 1,
+                            "createdAt": "2026-06-01T00:00:01.000Z",
+                            "updatedAt": "2026-06-01T00:00:02.000Z"
+                        }],
+                        "tombstones": [],
+                        "hasMore": false,
+                        "nextWatermark": { "updatedAt": "2026-06-01T00:00:02.000Z", "id": MOVE_DOC_ID }
+                    }
+                },
+                {
+                    "laneId": format!("docs:{MOVE_F2}"),
+                    "failure": { "status": 403, "code": "forbidden", "error": "denied" }
+                }
+            ]
+        }),
+    );
+    assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
 }

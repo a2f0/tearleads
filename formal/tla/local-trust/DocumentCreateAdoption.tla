@@ -162,8 +162,11 @@ ReplayMove ==
        ELSE IF targetDenied
          THEN /\ outcome' = "denied"
               /\ accessLost' = (accessLost \/ ReportRefusedRead)
-              /\ placed' = IF ReconcileParkedMove THEN links ELSE placed
-              /\ UNCHANGED <<links, listingOwed>>
+              /\ IF ReconcileParkedMove
+                   THEN \/ (placed' = links /\ UNCHANGED listingOwed)
+                        \/ (UNCHANGED placed /\ listingOwed' = TRUE)
+                   ELSE UNCHANGED <<placed, listingOwed>>
+              /\ UNCHANGED links
          ELSE /\ links' = MovedLinks
               /\ placed' = MovedLinks
               /\ listingOwed' = TRUE
