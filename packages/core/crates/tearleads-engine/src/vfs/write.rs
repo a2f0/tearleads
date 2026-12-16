@@ -22,10 +22,9 @@ use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
-    encode_base64, encode_encoded_version_vector, encode_version_vector, export_updates_since,
-    merge_version_vectors, satisfies_version_vector,
+    encode_base64, encode_version_vector, export_updates_since, satisfies_version_vector,
 };
-use crate::editing::read_stored_document_icon;
+use crate::editing::{read_stored_document_icon, resolve_export_base_version};
 use crate::materializer::{
     DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
 };
@@ -175,7 +174,7 @@ where
 
     let doc =
         reconstruct_document_from_storage(storage, "documents", &resolved.local_id, peer_id)?.doc;
-    let export_from = compute_export_base_version(&resolved.doc_row, &doc)?;
+    let export_from = resolve_export_base_version(&resolved.doc_row, &doc)?;
     set_document_text(&doc, content_utf8)?;
     let current_vv = encode_version_vector(&doc);
     let has_unexported_ops =
@@ -289,25 +288,6 @@ fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     })
 }
 
-fn compute_export_base_version(
-    existing: &DocumentRecord,
-    doc: &loro::LoroDoc,
-) -> Result<String, VfsError> {
-    let pending_base = existing
-        .pending_base_version
-        .as_deref()
-        .filter(|s| !s.is_empty());
-    let committed = existing
-        .committed_version
-        .as_deref()
-        .filter(|s| !s.is_empty());
-    match (pending_base, committed) {
-        (Some(pb), Some(cv)) => Ok(merge_version_vectors(&[pb, cv])?),
-        (Some(pb), None) => Ok(pb.to_owned()),
-        (None, _) => Ok(encode_encoded_version_vector(&doc.oplog_vv())),
-    }
-}
-
 struct ResolvedServerNote {
     local_id: String,
     server_doc_id: String,
@@ -351,6 +331,11 @@ fn resolve_existing_server_note<S: StoragePort + ?Sized>(
             if !is_writable_access(&doc_row.effective_access_level) {
                 return Err(VfsError::ReadOnly(format!(
                     "document '{name}' is read-only"
+                )));
+            }
+            if doc_row.snapshot_end_version.is_empty() {
+                return Err(VfsError::ReadOnly(format!(
+                    "document '{name}' has not been downloaded locally yet"
                 )));
             }
             let server_doc_id = doc_row

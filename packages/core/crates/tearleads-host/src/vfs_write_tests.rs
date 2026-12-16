@@ -336,3 +336,56 @@ fn vfs_update_note_refuses_unbound_readonly_and_neutralizes_hostile_ids()
     assert!(vfs_update_note(db, "/Dup", &unbound_name, "Blocked", 88, NOW).is_err());
     Ok(())
 }
+
+#[test]
+fn vfs_update_note_refuses_undownloaded_placeholder() -> Result<(), Box<dyn std::error::Error>> {
+    let mut acct =
+        NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
+    seed_container(&mut acct, "ctr-work", None, "Work", "admin")?;
+    // Seed an undownloaded remote placeholder: server document_id present,
+    // writable access, note projection present, but snapshot_end_version == "".
+    overwrite_doc_meta(acct.db_mut(), "placeholder-1", Some("srv-ph-1"), "write")?;
+    tearleads_client::repos::documents::upsert_document_projection(
+        acct.db_mut(),
+        &tearleads_client::repos::documents::DocumentProjectionRecord {
+            local_id: "placeholder-1".to_owned(),
+            document_id: Some("srv-ph-1".to_owned()),
+            container_id: Some("ctr-work".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            document_kind: "note".to_owned(),
+            title: String::new(),
+            icon: None,
+            updated_at: NOW.to_owned(),
+        },
+        "",
+        None,
+    )?;
+
+    let entries = vfs_readdir(acct.db_mut(), "/Work")?;
+    assert_eq!(entries.len(), 1);
+    let entry = entries.first().ok_or("missing placeholder entry")?;
+    assert!(!entry.attr.writable);
+    assert!(!vfs_stat(acct.db_mut(), &format!("/Work/{}", entry.name))?.writable);
+
+    let err = vfs_update_note(
+        acct.db_mut(),
+        "/Work",
+        &entry.name,
+        "Overwritten before download",
+        88,
+        NOW,
+    )
+    .expect_err("undownloaded placeholder must refuse VFS writes");
+    assert!(err.to_string().contains("downloaded"), "got: {err}");
+    assert_eq!(
+        list_queued_history_updates(acct.db_mut(), "documents", "placeholder-1")?.len(),
+        0
+    );
+    assert_eq!(
+        get_document(acct.db_mut(), "documents", "placeholder-1")?
+            .ok_or("missing placeholder row")?
+            .snapshot_end_version,
+        ""
+    );
+    Ok(())
+}

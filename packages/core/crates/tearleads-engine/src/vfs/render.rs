@@ -327,6 +327,7 @@ pub(super) fn attr_for_node<S: StoragePort + ?Sized>(
             let doc_writable =
                 get_document(storage, "documents", &doc.local_id)?.is_some_and(|row| {
                     row.document_id.as_deref().is_some_and(|id| !id.is_empty())
+                        && !row.snapshot_end_version.is_empty()
                         && is_writable_access(&row.effective_access_level)
                         && !matches!(row.sync_failure, DocumentSyncFailure::RemotelyPurged { .. })
                 });
