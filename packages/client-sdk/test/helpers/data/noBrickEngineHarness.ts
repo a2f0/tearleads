@@ -43,15 +43,31 @@ const ENGINE_WASM_PATH = resolve(
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
 
+function toSqliteBinding(
+  value: unknown,
+): string | number | bigint | Uint8Array | null {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "bigint" ||
+    value instanceof Uint8Array
+  ) {
+    return value ?? null;
+  }
+  throw new TypeError(
+    `Unsupported SQLite binding value of type ${typeof value}`,
+  );
+}
+
 function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
   let lastChanges = 0;
   let totalChanges = 0;
   return {
     exec(sql, options) {
       const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
+      const rawBindings = (options?.bind ?? []).map(toSqliteBinding);
       if (stmt.columnNames.length > 0) {
         if (options?.columnNames) {
           options.columnNames.push(...stmt.columnNames);
@@ -59,7 +75,7 @@ function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
         const rows = stmt.values(...rawBindings);
         if (options?.resultRows) {
           for (const row of rows) {
-            options.resultRows.push(row as unknown[]);
+            options.resultRows.push(Array.from(row));
           }
         }
         lastChanges = 0;
@@ -299,7 +315,8 @@ export function createNoBrickEngineDevice(input: {
       );
       let status: EngineWasmSyncStatus = host.syncStep();
       let reachedPull = false;
-      for (let turn = 0; turn < 12; turn += 1) {
+      const maxHttpTurns = 16;
+      for (let turn = 0; turn < maxHttpTurns; turn += 1) {
         const httpReq = status.effects.find((e) => e.type === "sendHttp");
         if (httpReq?.type !== "sendHttp") break;
         if (httpReq.url.includes("/documents/writer-projections/query")) {
@@ -360,6 +377,12 @@ export function createNoBrickEngineDevice(input: {
             `unexpected sync HTTP request: ${httpReq.method} ${httpReq.url}`,
           );
         }
+      }
+      const leftoverHttp = status.effects.find((e) => e.type === "sendHttp");
+      if (leftoverHttp?.type === "sendHttp") {
+        throw new Error(
+          `noBrickEngineHarness exceeded ${maxHttpTurns} HTTP turns with pending ${leftoverHttp.method} ${leftoverHttp.url}`,
+        );
       }
       nowMs += 10;
       const checkpointsAfter = readCheckpoints() as ReadonlyArray<{

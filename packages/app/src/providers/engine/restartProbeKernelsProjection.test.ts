@@ -21,7 +21,7 @@ import {
   initRestartProbeSession,
   openRestartProbeEngineHost,
   RESTART_PROBE_CONTAINER_ID,
-} from "./restartProbeHost.testUtils";
+} from "../../../test/helpers/restartProbeHost";
 
 /**
  * Projects runs of the Rust client sync lane / connect-attempt wait kernels

@@ -13,7 +13,7 @@ import {
   initRestartProbeSession,
   openRestartProbeEngineHost,
   RESTART_PROBE_CONTAINER_ID,
-} from "./restartProbeHost.testUtils";
+} from "../../../test/helpers/restartProbeHost";
 
 /**
  * Projects a fault-injected run of the Rust engine's real interest-barrier
