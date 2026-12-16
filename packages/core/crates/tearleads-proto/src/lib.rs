@@ -154,15 +154,86 @@ zeroize_on_drop! {
     engine::v1::RemoteWorkflowResult => [data_json],
     engine::v1::SaveDocumentRequest => [runtime_peer_seed, text],
     engine::v1::ReadDocumentResponse => [text],
+    engine::v1::NullableStringValue => [value],
+    engine::v1::DocumentHistoryItem => [update_data],
+    engine::v1::DocumentSummary => [title],
     engine::v1::RestoreDocumentContentRequest => [runtime_peer_seed],
-    engine::v1::RestoreDocumentPayload => [text],
     engine::v1::TextBlameRange => [text],
-    engine::v1::OpenDocumentSessionRequest => [runtime_peer_seed, initial_text],
-    engine::v1::DocumentSessionSnapshot => [text],
     engine::v1::SetTextSessionEdit => [text],
     engine::v1::SpliceTextSessionEdit => [insert],
+    engine::v1::SetFieldSessionEdit => [value],
     engine::v1::DocumentHistoryView => [text],
     engine::v1::InspectDocumentHistoryRequest => [snapshot_bytes],
+    engine::v1::AuthoredPrincipalMutation => [request_json],
+    engine::v1::CalendarItem => [title, location, notes],
+    engine::v1::CalendarSourceSummary => [title, description],
+    engine::v1::ContactSummary => [first_name, last_name, nickname, birthday],
+    engine::v1::ContactIdentityCandidate => [first_name, last_name, nickname],
+    engine::v1::PendingQueuedUpdateItem => [title],
+    engine::v1::PendingAttachmentUploadItem => [name, title],
+}
+
+fn zeroize_string_map<S>(map: &mut std::collections::HashMap<String, String, S>) {
+    for value in map.values_mut() {
+        value.zeroize();
+    }
+}
+
+impl Drop for engine::v1::DocumentRawFieldValue {
+    fn drop(&mut self) {
+        if let Some(engine::v1::document_raw_field_value::Value::StringValue(value)) =
+            &mut self.value
+        {
+            value.zeroize();
+        }
+    }
+}
+
+impl Drop for engine::v1::DocumentRowInput {
+    fn drop(&mut self) {
+        zeroize_string_map(&mut self.fields);
+    }
+}
+
+impl Drop for engine::v1::DocumentRowData {
+    fn drop(&mut self) {
+        zeroize_string_map(&mut self.fields);
+    }
+}
+
+impl Drop for engine::v1::RestoreDocumentRowInput {
+    fn drop(&mut self) {
+        zeroize_string_map(&mut self.fields);
+    }
+}
+
+impl Drop for engine::v1::UpsertRowSessionEdit {
+    fn drop(&mut self) {
+        zeroize_string_map(&mut self.fields);
+    }
+}
+
+impl Drop for engine::v1::RestoreDocumentPayload {
+    fn drop(&mut self) {
+        self.text.zeroize();
+        zeroize_string_map(&mut self.structured_fields);
+    }
+}
+
+impl Drop for engine::v1::OpenDocumentSessionRequest {
+    fn drop(&mut self) {
+        self.runtime_peer_seed.zeroize();
+        self.initial_text.zeroize();
+        zeroize_string_map(&mut self.initial_fields);
+    }
+}
+
+impl Drop for engine::v1::DocumentSessionSnapshot {
+    fn drop(&mut self) {
+        self.title.zeroize();
+        self.text.zeroize();
+        zeroize_string_map(&mut self.structured_fields);
+    }
 }
 
 impl Drop for v1::RpcResponse {

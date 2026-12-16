@@ -48,28 +48,31 @@ export function encodeWellFormedStringMap(
   record: Readonly<Record<string, string>>,
   label: string,
 ): Record<string, string> {
-  const out: Record<string, string> = {};
+  const entries: Array<[string, string]> = [];
   for (const [key, value] of Object.entries(record)) {
     assertWellFormedString(`${label} key`, key);
     assertWellFormedString(`${label}.${key}`, value);
-    out[key] = value;
+    entries.push([key, value]);
   }
-  return out;
+  return Object.fromEntries(entries);
 }
 
 export function encodeNullableStringMap(
-  record: Readonly<Record<string, string | null>>,
+  record: Readonly<Record<string, string | null | undefined>>,
   label: string,
 ): Record<string, { readonly value?: string }> {
-  const out: Record<string, { readonly value?: string }> = {};
+  const entries: Array<[string, { readonly value?: string }]> = [];
   for (const [key, value] of Object.entries(record)) {
+    if (value === undefined) {
+      continue;
+    }
     assertWellFormedString(`${label} key`, key);
     if (value !== null) {
       assertWellFormedString(`${label}.${key}`, value);
     }
-    out[key] = value === null ? {} : { value };
+    entries.push([key, value === null ? {} : { value }]);
   }
-  return out;
+  return Object.fromEntries(entries);
 }
 
 export function encodeAttributionIntervals(

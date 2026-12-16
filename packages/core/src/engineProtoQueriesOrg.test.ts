@@ -1,0 +1,312 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import type { EngineDomainMethods } from "./engineCommandTypes";
+import { buildSetIdentityAccountBindingRequest } from "./engineProtoOrgMappers";
+import {
+  buildListAllDocumentsRequest,
+  buildSearchDocumentsRequest,
+} from "./engineProtoQueryMappers";
+import { createEngineProtoClients } from "./engineWasm";
+import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
+import { encodeBase64 } from "./engineWasmCodec";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { openNativeMemoryEngine } from "./native";
+import { createNativeCoreTransport } from "./nativeCore";
+import { createPqcClient } from "./pqcClient";
+import { TearleadsCoreError } from "./rpc";
+
+function captureCoreErrorCode(fn: () => unknown): ErrorCode | null {
+  try {
+    fn();
+    return null;
+  } catch (err) {
+    if (err instanceof TearleadsCoreError) {
+      return err.code;
+    }
+    throw err;
+  }
+}
+
+function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
+  engine.migrateSchema();
+  const root = engine.bootstrapLocalRootContainer({
+    containerId: "root-qo",
+    organizationId: "org-qo",
+  }).containerId;
+  const sub = engine.createChildContainer({
+    name: "Projects",
+    parentId: root,
+  }).container.id;
+
+  engine.saveDocument({
+    containerId: root,
+    documentKind: "note",
+    localId: "doc-alpha",
+    organizationId: "org-qo",
+    text: "Alpha Design\nQuery proto coverage",
+  });
+  engine.saveDocument({
+    containerId: sub,
+    documentKind: "note",
+    localId: "doc-beta",
+    organizationId: "org-qo",
+    text: "Beta Spec\nQuery proto coverage",
+  });
+  engine.saveDocument({
+    containerId: root,
+    documentKind: "calendar",
+    fields: { color: "#112233", name: "Engineering" },
+    localId: "doc-cal",
+    organizationId: "org-qo",
+    rows: [
+      {
+        fields: {
+          allDay: "true",
+          endDate: "2026-08-15",
+          startDate: "2026-08-15",
+          title: "Release Freeze",
+        },
+        id: "row-cal-1",
+      },
+    ],
+  });
+  engine.saveDocument({
+    containerId: root,
+    documentKind: "contact",
+    fields: {
+      firstName: "Grace",
+      lastName: "Hopper",
+      userId: "user-grace",
+    },
+    localId: "doc-contact",
+    organizationId: "org-qo",
+  });
+
+  // EngineQueryService coverage.
+  const listed = engine.listAllDocuments({
+    documentKind: "note",
+    organizationId: "org-qo",
+    sort: "title_asc",
+  });
+  expect(listed.totalCount).toBe(2);
+  expect(listed.documents.map((d) => d.localId)).toEqual([
+    "doc-alpha",
+    "doc-beta",
+  ]);
+  expect(engine.loadDocumentSummary("doc-alpha")?.title).toBe("Alpha Design");
+  expect(engine.loadDocumentSummary("missing-id")).toBeNull();
+
+  expect(engine.searchDocuments("Query proto coverage")).toEqual(
+    expect.arrayContaining(["doc-alpha", "doc-beta"]),
+  );
+  const folderSearch = engine.searchDocumentsDetailed({
+    allowEmptyQuery: true,
+    includeSubfolders: false,
+    query: "",
+    scope: { containerId: root, kind: "folder", organizationId: "org-qo" },
+    sort: { direction: "asc", key: "name" },
+  });
+  expect(folderSearch.localIds).not.toContain("doc-beta");
+  expect(
+    folderSearch.items.some(
+      (item) => item.itemKind === "container" && item.id === sub,
+    ),
+  ).toBe(true);
+
+  const calSimple = engine.queryCalendar("2026-08-01", "2026-08-31");
+  expect(calSimple.map((it) => it.title)).toEqual(["Release Freeze"]);
+  const calDetailed = engine.queryCalendarDetailed({
+    endDate: "2026-08-31",
+    organizationId: "org-qo",
+    startDate: "2026-08-01",
+  });
+  expect(calDetailed.sources.map((s) => s.localId)).toEqual(["doc-cal"]);
+  expect(engine.listCalendarSources().sources).toHaveLength(1);
+
+  expect(engine.listContacts(root).map((c) => c.firstName)).toEqual(["Grace"]);
+  expect(
+    engine.listContactIdentityCandidates({ alias: "hopper" })[0]?.userId,
+  ).toBe("user-grace");
+  expect(engine.listContactIdentityCandidates({ localIds: [] })).toEqual([]);
+
+  const pendingWrites = engine.listPendingWrites({ limit: 100 });
+  expect(pendingWrites.totalCount).toBeGreaterThanOrEqual(4);
+  expect(engine.listPendingDownloads()).toEqual([]);
+  expect(engine.listDownloadHistory()).toEqual([]);
+  expect(engine.clearDownloadHistory()).toEqual({ cleared: false });
+  expect(engine.dismissLocalSyncNotice("missing-notice")).toEqual({
+    dismissed: false,
+    id: "missing-notice",
+  });
+
+  // EngineOrgService coverage.
+  const pqc = createPqcClient(createNativeCoreTransport());
+  const dsa = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(0x51) });
+  const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(0x52) });
+  const bound = engine.setIdentityAccountBinding({
+    encapsulationPublicKeyBase64: encodeBase64(kem.publicKey),
+    identityTrustDomain: "api.example",
+    provenance: "self",
+    signingPublicKeyBase64: encodeBase64(dsa.publicKey),
+    userId: "user-grace",
+  });
+  expect(
+    engine.getBoundUserId("api.example", bound.signingKeyFingerprint),
+  ).toBe("user-grace");
+
+  const localOrgs = engine.listLocalOrganizations("user-grace");
+  expect(localOrgs.map((o) => o.organizationId)).toEqual(["org-qo"]);
+  expect(engine.getOrgReadModel("org-qo", "user-grace").organizationId).toBe(
+    "org-qo",
+  );
+
+  expect(engine.setOrgSyncPause("org-qo", true)).toEqual({
+    organizationId: "org-qo",
+    paused: true,
+    pausedCount: 1,
+  });
+  expect(engine.listOrgSyncPauses().pausedOrganizationIds).toEqual(["org-qo"]);
+  expect(engine.setOrgSyncPause("org-qo", false, "nonce-1")).toEqual({
+    organizationId: "org-qo",
+    paused: false,
+    pausedCount: 0,
+  });
+  expect(engine.listOrgSyncPauses().resumeResets).toMatchObject({
+    "org-qo": "nonce-1",
+  });
+
+  const intents = engine.listLocalIntents();
+  expect(intents).toHaveLength(1);
+  const firstIntent = intents[0];
+  expect(firstIntent).toBeDefined();
+  if (firstIntent) {
+    expect(
+      engine.listLocalIntents({
+        lane: firstIntent.lane,
+        status: firstIntent.syncStatus,
+      }),
+    ).toHaveLength(1);
+  }
+  expect(engine.listLocalSyncNotices()).toEqual([]);
+
+  const recorded = engine.recordSecurityIncident({
+    code: "test_incident",
+    evidenceHashes: { digest: "sha256:1234" },
+    objectId: "doc-alpha",
+    objectKind: "document",
+    operation: "verify",
+    organizationId: "org-qo",
+    trustDomain: "api.example",
+  });
+  expect(recorded?.code).toBe("test_incident");
+  expect(engine.listSecurityIncidents(10)).toHaveLength(1);
+  expect(engine.getDeviceEnrollment("api.example", "user-grace")).toBeNull();
+
+  const usage = engine.measureOrgDeviceDataUsage("org-qo");
+  expect(usage.organizationId).toBe("org-qo");
+  expect(usage.documents.documentCount).toBeGreaterThanOrEqual(4);
+
+  const pjPub = new Uint8Array(32).fill(0x77);
+  const pjScope = {
+    identityTrustDomain: "api.example",
+    organizationId: "org-qo",
+    signingFingerprint: createHash("sha256").update(pjPub).digest("hex"),
+    userId: "user-grace",
+  };
+  const pjB64 = encodeBase64(pjPub);
+  expect(engine.getPolicyJournalStatus(pjScope, pjB64)).toEqual({
+    status: "empty",
+  });
+  expect(
+    engine.abandonPolicyJournal({
+      acknowledgeUnknownOutcome: true,
+      expectedMutation: { groupId: "g-1", kind: "group-create", request: {} },
+      scope: pjScope,
+      signingPublicKeyBase64: pjB64,
+    }),
+  ).toEqual({ abandoned: false });
+  expect(
+    engine.discardUnreadablePolicyJournal({
+      acknowledgeUnknownOutcome: true,
+      expectedRecordId: "rec-1",
+      scope: pjScope,
+      signingPublicKeyBase64: pjB64,
+    }),
+  ).toEqual({ discarded: false });
+}
+
+describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
+  test("passes full query + org suite on tearleads-engine-wasm (WASM)", async () => {
+    const { close, host } = await openMemoryEngineWasmHost({
+      runtimePeerSeed: "wasm-qo-seed",
+    });
+    try {
+      runQueryAndOrgSuite(host);
+    } finally {
+      close();
+    }
+  });
+
+  test("passes full query + org suite on tearleads-native and exposes typed clients", () => {
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "native-qo-seed",
+    });
+    try {
+      runQueryAndOrgSuite(engine);
+      const clients = createEngineProtoClients(engine.protoTransport());
+      expect(clients.queries.listContacts({}).contacts).toHaveLength(1);
+      expect(clients.org.listLocalOrganizations({}).organizations).toHaveLength(
+        1,
+      );
+    } finally {
+      engine.close();
+    }
+  });
+
+  test("rejects malformed enum, base64, and lone surrogate inputs fail-closed", () => {
+    const badSort = JSON.parse(JSON.stringify({ sort: "bogus" }));
+    expect(
+      captureCoreErrorCode(() => buildListAllDocumentsRequest(badSort)),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+
+    const badSearchItemKind = JSON.parse(
+      JSON.stringify({ itemKinds: ["bogus"], query: "x" }),
+    );
+    expect(
+      captureCoreErrorCode(() =>
+        buildSearchDocumentsRequest(badSearchItemKind),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+
+    const badBase64 = {
+      encapsulationPublicKeyBase64: "not valid base64!!",
+      identityTrustDomain: "api.example",
+      signingPublicKeyBase64: "AAAA",
+      userId: "u-1",
+    };
+    expect(
+      captureCoreErrorCode(() =>
+        buildSetIdentityAccountBindingRequest(badBase64),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "surrogate-qo-seed",
+    });
+    try {
+      engine.migrateSchema();
+      expect(
+        captureCoreErrorCode(() =>
+          engine.recordSecurityIncident({
+            code: "c",
+            evidenceHashes: { bad: "lone\uD800surrogate" },
+            objectKind: "document",
+            operation: "op",
+          }),
+        ),
+      ).toBe(ErrorCode.INVALID_ARGUMENT);
+    } finally {
+      engine.close();
+    }
+  });
+});

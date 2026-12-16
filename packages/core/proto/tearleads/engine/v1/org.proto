@@ -1,0 +1,415 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Stateful local organization read-model, identity pin binding, sync-pause,
+// local intent/notice, security incident, device enrollment, local org data
+// usage, and policy-journal commands.
+service EngineOrgService {
+  rpc GetBoundUserId(GetBoundUserIdRequest) returns (GetBoundUserIdResponse);
+  rpc SetIdentityAccountBinding(SetIdentityAccountBindingRequest) returns (SetIdentityAccountBindingResponse);
+  rpc ListLocalOrganizations(ListLocalOrganizationsRequest) returns (ListLocalOrganizationsResponse);
+  rpc GetOrgReadModel(GetOrgReadModelRequest) returns (GetOrgReadModelResponse);
+  rpc ListOrgSyncPauses(ListOrgSyncPausesRequest) returns (ListOrgSyncPausesResponse);
+  rpc SetOrgSyncPause(SetOrgSyncPauseRequest) returns (SetOrgSyncPauseResponse);
+  rpc ListLocalIntents(ListLocalIntentsRequest) returns (ListLocalIntentsResponse);
+  rpc ListLocalSyncNotices(ListLocalSyncNoticesRequest) returns (ListLocalSyncNoticesResponse);
+  rpc ListSecurityIncidents(ListSecurityIncidentsRequest) returns (ListSecurityIncidentsResponse);
+  rpc RecordSecurityIncident(RecordSecurityIncidentRequest) returns (RecordSecurityIncidentResponse);
+  rpc GetDeviceEnrollment(GetDeviceEnrollmentRequest) returns (GetDeviceEnrollmentResponse);
+  rpc MeasureOrgDeviceDataUsage(MeasureOrgDeviceDataUsageRequest) returns (MeasureOrgDeviceDataUsageResponse);
+  rpc GetPolicyJournalStatus(GetPolicyJournalStatusRequest) returns (GetPolicyJournalStatusResponse);
+  rpc AbandonPolicyJournal(AbandonPolicyJournalRequest) returns (AbandonPolicyJournalResponse);
+  rpc DiscardUnreadablePolicyJournal(DiscardUnreadablePolicyJournalRequest) returns (DiscardUnreadablePolicyJournalResponse);
+}
+
+enum IdentityPinProvenance {
+  IDENTITY_PIN_PROVENANCE_UNSPECIFIED = 0;
+  IDENTITY_PIN_PROVENANCE_OBSERVED = 1;
+  IDENTITY_PIN_PROVENANCE_LINK = 2;
+  IDENTITY_PIN_PROVENANCE_SELF = 3;
+}
+
+enum OrgDeviceDocumentUsageCategory {
+  ORG_DEVICE_DOCUMENT_USAGE_CATEGORY_UNSPECIFIED = 0;
+  ORG_DEVICE_DOCUMENT_USAGE_CATEGORY_CONTAINER_METADATA = 1;
+  ORG_DEVICE_DOCUMENT_USAGE_CATEGORY_ROSTER_PROFILES = 2;
+  ORG_DEVICE_DOCUMENT_USAGE_CATEGORY_ORGANIZATION_METADATA = 3;
+  ORG_DEVICE_DOCUMENT_USAGE_CATEGORY_USER = 4;
+}
+
+enum AuthoredPrincipalMutationKind {
+  AUTHORED_PRINCIPAL_MUTATION_KIND_UNSPECIFIED = 0;
+  AUTHORED_PRINCIPAL_MUTATION_KIND_COMPOUND = 1;
+  AUTHORED_PRINCIPAL_MUTATION_KIND_GROUP_CREATE = 2;
+  AUTHORED_PRINCIPAL_MUTATION_KIND_GROUP_DELETE = 3;
+}
+
+enum UnreadablePolicyJournalReason {
+  UNREADABLE_POLICY_JOURNAL_REASON_UNSPECIFIED = 0;
+  UNREADABLE_POLICY_JOURNAL_REASON_AUTHENTICATION = 1;
+  UNREADABLE_POLICY_JOURNAL_REASON_FORMAT = 2;
+}
+
+message GetBoundUserIdRequest {
+  string identity_trust_domain = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string signing_key_fingerprint = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message GetBoundUserIdResponse {
+  optional string user_id = 1;
+}
+
+message SetIdentityAccountBindingRequest {
+  string identity_trust_domain = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_public_key = 3;
+  bytes encapsulation_public_key = 4;
+  IdentityPinProvenance provenance = 5;
+  optional string first_seen_at = 6 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SetIdentityAccountBindingResponse {
+  string identity_trust_domain = 1;
+  string user_id = 2;
+  string signing_key_fingerprint = 3;
+  string encapsulation_key_fingerprint = 4;
+  IdentityPinProvenance provenance = 5;
+  string first_seen_at = 6;
+}
+
+message ListLocalOrganizationsRequest {
+  optional string requester_user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message LocalOrganizationSummary {
+  string organization_id = 1;
+  bool paused = 2;
+  optional string profile_document_id = 3;
+  optional string member_group_id = 4;
+  optional int64 organization_state_version = 5;
+  optional int64 organization_key_epoch = 6;
+  optional int64 organization_member_count = 7;
+  uint64 container_count = 8;
+  optional string applied_cursor = 9;
+  optional string updated_at = 10;
+}
+
+message ListLocalOrganizationsResponse {
+  repeated LocalOrganizationSummary organizations = 1;
+}
+
+message GetOrgReadModelRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string requester_user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message OrgStateSummary {
+  string organization_id = 1;
+  optional string cursor = 2;
+  optional string profile_document_id = 3;
+  optional string member_group_id = 4;
+  optional string member_group_state_hash = 5;
+  optional string organization_state_hash = 6;
+  optional int64 organization_state_version = 7;
+  optional int64 organization_key_epoch = 8;
+  optional string organization_key_fingerprint = 9;
+  optional int64 organization_member_count = 10;
+  string updated_at = 11;
+}
+
+message OrgDirectoryUserSummary {
+  string user_id = 1;
+  int64 sort_order = 2;
+  optional string signing_key_fingerprint = 3;
+  optional string encapsulation_key_fingerprint = 4;
+  bool is_personal_organization_owner = 5;
+  string status = 6;
+  optional string profile_document_id = 7;
+  optional string joined_at = 8;
+  string updated_at = 9;
+  optional string disabled_at = 10;
+  optional string disabled_by_user_id = 11;
+  optional string leave_request = 12;
+  bool two_factor_required = 13;
+}
+
+message OrgGroupSummary {
+  string group_id = 1;
+  int64 sort_order = 2;
+  string name = 3;
+  bool is_builtin = 4;
+  optional string state_hash = 5;
+  optional int64 state_version = 6;
+  optional int64 key_epoch = 7;
+  optional string key_fingerprint = 8;
+  optional int64 member_count = 9;
+  optional string members_state_hash = 10;
+}
+
+message OrgGroupMemberSummary {
+  string group_id = 1;
+  string user_id = 2;
+  int64 sort_order = 3;
+  optional string state_hash = 4;
+  string role = 5;
+}
+
+message OrgContainerGrantSummary {
+  string container_id = 1;
+  string subject_type = 2;
+  string subject_id = 3;
+  optional string signing_key_fingerprint = 4;
+  string access_level = 5;
+  int64 depth = 6;
+  bool is_builtin = 7;
+  optional string parent_id = 8;
+  string updated_at = 9;
+}
+
+message OrgDataUsageSummary {
+  int64 projection_version = 1;
+  int64 blob_count = 2;
+  int64 blob_byte_length = 3;
+  int64 document_byte_length = 4;
+  int64 document_count = 5;
+  int64 document_update_count = 6;
+  int64 total_byte_length = 7;
+  string category_breakdown_json = 8;
+  string refreshed_at = 9;
+}
+
+message OrgReadModel {
+  string organization_id = 1;
+  bool paused = 2;
+  optional string applied_cursor = 3;
+  optional OrgStateSummary state = 4;
+  repeated OrgDirectoryUserSummary directory_users = 5;
+  repeated OrgGroupSummary groups = 6;
+  repeated OrgGroupMemberSummary group_members = 7;
+  repeated OrgContainerGrantSummary grants = 8;
+  optional OrgDataUsageSummary data_usage = 9;
+}
+
+message GetOrgReadModelResponse {
+  OrgReadModel read_model = 1;
+}
+
+message ListOrgSyncPausesRequest {}
+
+message ListOrgSyncPausesResponse {
+  repeated string paused_organization_ids = 1;
+  map<string, string> resume_resets = 2;
+}
+
+message SetOrgSyncPauseRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool paused = 2;
+  optional string resume_nonce = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SetOrgSyncPauseResponse {
+  string organization_id = 1;
+  bool paused = 2;
+  uint64 paused_count = 3;
+}
+
+message LocalIntentSummary {
+  string id = 1;
+  string lane = 2;
+  string intent_type = 3;
+  string subject_id = 4;
+  optional string local_id = 5;
+  string target_container_id = 6;
+  optional string source_container_id = 7;
+  string sync_status = 8;
+  optional string hold_kind = 9;
+  optional string hold_since = 10;
+  optional string failure_code = 11;
+  optional string last_error = 12;
+  string created_at = 13;
+  string updated_at = 14;
+}
+
+message ListLocalIntentsRequest {
+  optional string lane = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string status = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 3;
+}
+
+message ListLocalIntentsResponse {
+  repeated LocalIntentSummary intents = 1;
+}
+
+message LocalSyncNoticeSummary {
+  string id = 1;
+  string kind = 2;
+  optional string organization_id = 3;
+  string object_id = 4;
+  string refusal_code = 5;
+  string message = 6;
+  string created_at = 7;
+}
+
+message ListLocalSyncNoticesRequest {}
+
+message ListLocalSyncNoticesResponse {
+  repeated LocalSyncNoticeSummary notices = 1;
+}
+
+message SecurityIncidentSummary {
+  string id = 1;
+  optional string trust_domain = 2;
+  string code = 3;
+  string operation = 4;
+  string object_kind = 5;
+  optional string object_id = 6;
+  optional string organization_id = 7;
+  string evidence_hashes_json = 8;
+  string detected_at = 9;
+  string last_detected_at = 10;
+  int64 occurrence_count = 11;
+}
+
+message ListSecurityIncidentsRequest {
+  optional uint32 limit = 1;
+}
+
+message ListSecurityIncidentsResponse {
+  repeated SecurityIncidentSummary incidents = 1;
+}
+
+message RecordSecurityIncidentRequest {
+  string code = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string operation = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string object_kind = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string object_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string trust_domain = 6 [(tearleads.core.v1.require_well_formed) = true];
+  map<string, string> evidence_hashes = 7;
+  optional string detected_at = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional string last_detected_at = 9 [(tearleads.core.v1.require_well_formed) = true];
+  optional sint64 occurrence_count = 10;
+}
+
+message RecordSecurityIncidentResponse {
+  optional SecurityIncidentSummary incident = 1;
+}
+
+message GetDeviceEnrollmentRequest {
+  string identity_trust_domain = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DeviceEnrollmentSummary {
+  string identity_trust_domain = 1;
+  string user_id = 2;
+  string status = 3;
+  string device_id = 4;
+  string signing_public_key = 5;
+  string encapsulation_public_key = 6;
+  int64 chain_version = 7;
+  string chain_state_hash = 8;
+  uint64 key_epoch_count = 9;
+  optional string contacts_system_slot_v2 = 10;
+  string updated_at = 11;
+}
+
+message GetDeviceEnrollmentResponse {
+  optional DeviceEnrollmentSummary enrollment = 1;
+}
+
+message MeasureOrgDeviceDataUsageRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message OrgDeviceDocumentUsageBreakdown {
+  OrgDeviceDocumentUsageCategory category = 1;
+  uint64 byte_length = 2;
+  uint64 document_count = 3;
+}
+
+message OrgDeviceDocumentsUsage {
+  repeated OrgDeviceDocumentUsageBreakdown breakdown = 1;
+  uint64 byte_length = 2;
+  uint64 document_count = 3;
+}
+
+message OrgDeviceBlobsUsage {
+  uint64 blob_count = 1;
+  uint64 byte_length = 2;
+}
+
+message MeasureOrgDeviceDataUsageResponse {
+  string organization_id = 1;
+  OrgDeviceDocumentsUsage documents = 2;
+  OrgDeviceBlobsUsage blobs = 3;
+  uint64 total_byte_length = 4;
+}
+
+message PolicyJournalDeviceSignerScope {
+  string device_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string fingerprint = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message PolicyJournalScope {
+  string identity_trust_domain = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string signing_fingerprint = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional PolicyJournalDeviceSignerScope device_signer = 5;
+}
+
+message AuthoredPrincipalMutation {
+  AuthoredPrincipalMutationKind kind = 1;
+  string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string request_json = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message PolicyJournalEmpty {}
+
+message PolicyJournalPending {
+  AuthoredPrincipalMutation mutation = 1;
+}
+
+message PolicyJournalUnreadable {
+  string record_id = 1;
+  UnreadablePolicyJournalReason reason = 2;
+}
+
+message GetPolicyJournalStatusRequest {
+  PolicyJournalScope scope = 1;
+  bytes signing_public_key = 2;
+}
+
+message GetPolicyJournalStatusResponse {
+  oneof outcome {
+    PolicyJournalEmpty empty = 1;
+    PolicyJournalPending pending = 2;
+    PolicyJournalUnreadable unreadable = 3;
+  }
+}
+
+message AbandonPolicyJournalRequest {
+  PolicyJournalScope scope = 1;
+  bytes signing_public_key = 2;
+  AuthoredPrincipalMutation expected_mutation = 3;
+  bool acknowledge_unknown_outcome = 4;
+}
+
+message AbandonPolicyJournalResponse {
+  bool abandoned = 1;
+}
+
+message DiscardUnreadablePolicyJournalRequest {
+  PolicyJournalScope scope = 1;
+  bytes signing_public_key = 2;
+  string expected_record_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bool acknowledge_unknown_outcome = 4;
+}
+
+message DiscardUnreadablePolicyJournalResponse {
+  bool discarded = 1;
+}

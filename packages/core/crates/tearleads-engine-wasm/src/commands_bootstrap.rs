@@ -1,11 +1,10 @@
 //! Local vault bootstrap (`bootstrapLocalRootContainer`), durable identity
-//! account bindings (`getBoundUserId`, `setIdentityAccountBinding`), SQLite
-//! diagnostics (`getDatabaseCharacteristics`), and local organization listing
-//! (`listLocalOrganizations`) for `tearleads-engine-wasm`.
+//! account bindings (`getBoundUserId`, `setIdentityAccountBinding`), and SQLite
+//! diagnostics (`getDatabaseCharacteristics`) for `tearleads-engine-wasm`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
@@ -14,15 +13,13 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_bound_user_id_for_signing_key,
-    upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
-use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::upsert_container_search_entry;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{
@@ -37,9 +34,10 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_str, req_str};
-use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::remote_tape::req_b64_bytes;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -246,6 +244,7 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
 }
 
 /// Reads the pinned `userId` bound to `(identityTrustDomain, signingKeyFingerprint)`.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub(crate) fn cmd_get_bound_user_id<H: EngineHostCallbacks>(
     host: &H,
@@ -263,6 +262,51 @@ pub(crate) fn cmd_get_bound_user_id<H: EngineHostCallbacks>(
 /// identity-account binding in `trusted_user_identity_pins`, rejecting key or
 /// reverse-binding equivocation.
 #[inline(never)]
+pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
+    host: &H,
+    trust_domain: &str,
+    user_id: &str,
+    signing_pk: &[u8],
+    enc_pk: &[u8],
+    provenance: IdentityPinProvenance,
+    first_seen_at: Option<&str>,
+) -> Result<TrustedUserIdentityPin, (&'static str, String)> {
+    if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
+        return Err((
+            "invalid_params",
+            format!("signingPublicKeyBase64 must decode to {ML_DSA87_PUBLIC_KEY_BYTES} bytes"),
+        ));
+    }
+    if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(enc_pk) {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "encapsulationPublicKeyBase64 is not a valid ML-KEM-1024 public key",
+        ));
+    }
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let first_seen = first_seen_at.unwrap_or(&now_iso);
+    let pin = TrustedUserIdentityPin {
+        identity_trust_domain: trust_domain.to_owned(),
+        user_id: user_id.to_owned(),
+        format_version: 1,
+        signing_suite: "ML-DSA-87".to_owned(),
+        signing_public_key: encode_canonical_base64(signing_pk),
+        signing_key_fingerprint: hex_lower(&sha256_bytes(signing_pk)),
+        encapsulation_suite: "ML-KEM-1024".to_owned(),
+        encapsulation_public_key: encode_canonical_base64(enc_pk),
+        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(enc_pk)),
+        first_seen_at: first_seen.to_owned(),
+        provenance,
+    };
+    let mut storage = HostStoragePort::new(host);
+    upsert_trusted_user_identity_pin(&mut storage, &pin).map_err(|e| match e {
+        RepoError::EquivocationDetected { .. } => ("equivocation_detected", e.to_string()),
+        other => ("repo_error", other.to_string()),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
 pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -270,19 +314,7 @@ pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
     let trust_domain = req_str(params, "identityTrustDomain")?;
     let user_id = req_str(params, "userId")?;
     let signing_pk = req_b64_bytes(params, "signingPublicKeyBase64")?;
-    if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
-        return Err((
-            "invalid_params",
-            format!("signingPublicKeyBase64 must decode to {ML_DSA87_PUBLIC_KEY_BYTES} bytes"),
-        ));
-    }
     let enc_pk = req_b64_bytes(params, "encapsulationPublicKeyBase64")?;
-    if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "encapsulationPublicKeyBase64 is not a valid ML-KEM-1024 public key",
-        ));
-    }
     let provenance_raw = opt_str(params, "provenance")?.unwrap_or("self");
     let provenance = IdentityPinProvenance::parse(provenance_raw).ok_or_else(|| {
         (
@@ -290,26 +322,15 @@ pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
             format!("unsupported identity pin provenance '{provenance_raw}'"),
         )
     })?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let first_seen_at = opt_str(params, "firstSeenAt")?.unwrap_or(&now_iso);
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: trust_domain.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(&signing_pk),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(&signing_pk)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&enc_pk),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&enc_pk)),
-        first_seen_at: first_seen_at.to_owned(),
+    let saved = set_identity_account_binding_core(
+        host,
+        trust_domain,
+        user_id,
+        &signing_pk,
+        &enc_pk,
         provenance,
-    };
-    let mut storage = HostStoragePort::new(host);
-    let saved = upsert_trusted_user_identity_pin(&mut storage, &pin).map_err(|e| match e {
-        RepoError::EquivocationDetected { .. } => ("equivocation_detected", e.to_string()),
-        other => ("repo_error", other.to_string()),
-    })?;
+        opt_str(params, "firstSeenAt")?,
+    )?;
     Ok(json!({
         "identityTrustDomain": saved.identity_trust_domain,
         "userId": saved.user_id,
@@ -318,116 +339,4 @@ pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
         "provenance": saved.provenance.as_str(),
         "firstSeenAt": saved.first_seen_at,
     }))
-}
-
-#[derive(Default)]
-struct LocalOrgEntry {
-    profile_document_id: Option<String>,
-    member_group_id: Option<String>,
-    organization_state_version: Option<i64>,
-    organization_key_epoch: Option<i64>,
-    organization_member_count: Option<i64>,
-    updated_at: Option<String>,
-    container_count: u64,
-}
-
-/// Lists all organizations visible in local SQLite (`organization_read_model_state`,
-/// `containers`, `organization_founders`, `organization_sync_pauses`).
-#[inline(never)]
-pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let requester_user_id = opt_str(params, "requesterUserId")?;
-    let mut storage = HostStoragePort::new(host);
-    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    let mut orgs: StringMap<LocalOrgEntry> = StringMap::new();
-
-    let rm_rows = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT organization_id, profile_document_id, member_group_id,
-                           organization_state_version, organization_key_epoch,
-                           organization_member_count, updated_at
-                    FROM "organization_read_model_state""#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &rm_rows.rows {
-        let Some(org_id) = sql_str(row, "organization_id") else {
-            continue;
-        };
-        let get_i = |k: &str| match row.columns.get(k) {
-            Some(SqlValue::Integer(n)) => Some(*n),
-            _ => None,
-        };
-        if let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default) {
-            entry.profile_document_id = sql_str(row, "profile_document_id");
-            entry.member_group_id = sql_str(row, "member_group_id");
-            entry.organization_state_version = get_i("organization_state_version");
-            entry.organization_key_epoch = get_i("organization_key_epoch");
-            entry.organization_member_count = get_i("organization_member_count");
-            entry.updated_at = sql_str(row, "updated_at");
-        }
-    }
-
-    let ctr_rows = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT organization_id, COUNT(*) AS cnt
-                    FROM "containers"
-                    WHERE organization_id <> ''
-                    GROUP BY organization_id"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &ctr_rows.rows {
-        if let Some(org_id) = sql_str(row, "organization_id")
-            && let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default)
-        {
-            entry.container_count = sql_u64(row, "cnt");
-        }
-    }
-
-    let founder_rows = storage
-        .exec(&SqlQuery {
-            sql:
-                r#"SELECT organization_id FROM "organization_founders" WHERE organization_id <> ''"#
-                    .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &founder_rows.rows {
-        if let Some(org_id) = sql_str(row, "organization_id") {
-            let _ = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default);
-        }
-    }
-    for paused_org in &pauses.paused {
-        if !paused_org.is_empty() {
-            let _ = orgs.get_or_insert_with(paused_org, LocalOrgEntry::default);
-        }
-    }
-
-    let mut out = Vec::with_capacity(orgs.len());
-    for (org_id, entry) in orgs.into_sorted_vec() {
-        let applied_cursor = if let Some(uid) = requester_user_id {
-            load_applied_org_read_model_cursor(&mut storage, &org_id, uid)
-                .map_err(crate::cmd_errors::repo_err)?
-        } else {
-            None
-        };
-        out.push(json!({
-            "organizationId": org_id,
-            "paused": pauses.paused.contains(&org_id),
-            "profileDocumentId": entry.profile_document_id,
-            "memberGroupId": entry.member_group_id,
-            "organizationStateVersion": entry.organization_state_version,
-            "organizationKeyEpoch": entry.organization_key_epoch,
-            "organizationMemberCount": entry.organization_member_count,
-            "containerCount": entry.container_count,
-            "appliedCursor": applied_cursor,
-            "updatedAt": entry.updated_at,
-        }));
-    }
-    Ok(json!({ "organizations": out }))
 }

@@ -27,6 +27,16 @@ import {
   type EngineProtoDocumentMethodKey,
 } from "./engineProtoDocumentMethods";
 import {
+  createAsyncOrgProtoMethods,
+  createOrgProtoMethods,
+  type EngineProtoOrgMethodKey,
+} from "./engineProtoOrgMethods";
+import {
+  createAsyncQueryProtoMethods,
+  createQueryProtoMethods,
+  type EngineProtoQueryMethodKey,
+} from "./engineProtoQueryMethods";
+import {
   createAsyncSessionProtoMethods,
   createSessionProtoMethods,
   type EngineProtoSessionMethodKey,
@@ -72,6 +82,8 @@ export type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
   | EngineProtoContainerMethodKey
   | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
   | EngineProtoSessionMethodKey
   | "version"
   | "migrateSchema"
@@ -281,6 +293,8 @@ function createCoreProtoMethods(
   | EngineProtoBackupMethodKey
   | EngineProtoContainerMethodKey
   | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
   | EngineProtoSessionMethodKey
 > {
   return {
@@ -348,6 +362,8 @@ function createAsyncCoreProtoMethods(
   | EngineProtoBackupMethodKey
   | EngineProtoContainerMethodKey
   | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
   | EngineProtoSessionMethodKey
 > {
   return {
@@ -424,6 +440,8 @@ export function createEngineProtoMethods(
     ...createContainerProtoMethods(clients, runtimePeerSeed),
     ...createCoreProtoMethods(clients),
     ...createDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createOrgProtoMethods(clients),
+    ...createQueryProtoMethods(clients),
     ...createSessionProtoMethods(clients, runtimePeerSeed),
   };
 }
@@ -443,6 +461,8 @@ export function createAsyncEngineProtoMethods(
     ...createAsyncContainerProtoMethods(clients, runtimePeerSeed),
     ...createAsyncCoreProtoMethods(clients),
     ...createAsyncDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createAsyncOrgProtoMethods(clients),
+    ...createAsyncQueryProtoMethods(clients),
     ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
   };
 }

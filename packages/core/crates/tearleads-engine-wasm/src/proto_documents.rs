@@ -3,7 +3,7 @@
 use tearleads_client::repos::documents::{
     list_document_container_links, list_document_projections_in_container,
 };
-use tearleads_client::repos::history::{HistoryUpdateState, list_history_tail_updates_bounded};
+use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
 };
@@ -181,22 +181,8 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         let updates = rows
             .into_iter()
             .map(|u| {
-                let (status, origin, update_id, rekey_count) = match u.state {
-                    HistoryUpdateState::QueuedLocal {
-                        update_id,
-                        rekey_count,
-                        ..
-                    } => ("queued_local", Some("local"), Some(update_id), rekey_count),
-                    HistoryUpdateState::Outbox {
-                        update_id,
-                        rekey_count,
-                        ..
-                    } => ("outbox", Some("outbox"), Some(update_id), rekey_count),
-                    HistoryUpdateState::SettledTail {
-                        origin,
-                        rekey_count,
-                    } => ("settled", Some(origin.as_str()), None, rekey_count),
-                };
+                let (status, origin, update_id, rekey_count) =
+                    crate::commands_doc_lifecycle::history_update_state_parts(u.state);
                 DocumentHistoryItem {
                     id: u.id,
                     status: status.to_owned(),

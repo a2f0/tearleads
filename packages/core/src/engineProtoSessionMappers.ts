@@ -147,6 +147,21 @@ function encodeRemoveAttachmentsEdit(slotIds: ReadonlyArray<string>) {
   return { slotIds: [...slotIds] };
 }
 
+function encodeSpliceEncoding(
+  encoding: "unicode" | "utf16" | undefined,
+): TextSpliceEncoding {
+  if (encoding === undefined || encoding === "unicode") {
+    return TextSpliceEncoding.UNICODE;
+  }
+  if (encoding === "utf16") {
+    return TextSpliceEncoding.UTF16;
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INVALID_ARGUMENT,
+    `unsupported splice encoding '${String(encoding)}'`,
+  );
+}
+
 function encodeSessionEdit(
   edit: EngineDocumentSessionEdit,
 ): MessageInitShape<typeof DocumentSessionEditSchema> {
@@ -161,10 +176,7 @@ function encodeSessionEdit(
           case: "spliceText",
           value: {
             deleteLen: toRequiredBigInt(edit.deleteLen, "deleteLen", true),
-            encoding:
-              edit.encoding === "utf16"
-                ? TextSpliceEncoding.UTF16
-                : TextSpliceEncoding.UNICODE,
+            encoding: encodeSpliceEncoding(edit.encoding),
             insert: edit.insert,
             pos: toRequiredBigInt(edit.pos, "pos", true),
           },

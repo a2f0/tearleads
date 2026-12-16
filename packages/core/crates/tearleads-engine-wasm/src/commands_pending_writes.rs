@@ -1,15 +1,57 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
+use tearleads_client::repos::intents::LocalIntentRecord;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_limit, req_str};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+
+pub(crate) struct QueuedUpdateRow {
+    pub(crate) app_kind: String,
+    pub(crate) local_id: String,
+    pub(crate) document_id: Option<String>,
+    pub(crate) container_id: Option<String>,
+    pub(crate) document_kind: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) update_count: u64,
+    pub(crate) oldest_created_at: Option<String>,
+    pub(crate) newest_created_at: Option<String>,
+    pub(crate) sync_failure_code: Option<String>,
+    pub(crate) sync_failure_message: Option<String>,
+}
+
+pub(crate) struct PendingAttachmentRow {
+    pub(crate) local_id: String,
+    pub(crate) slot_id: String,
+    pub(crate) name: String,
+    pub(crate) mime_type: Option<String>,
+    pub(crate) byte_length: u64,
+    pub(crate) created_at: String,
+    pub(crate) requeued: bool,
+    pub(crate) document_id: Option<String>,
+    pub(crate) container_id: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
+pub(crate) struct PendingWritesCoreResult {
+    pub(crate) queued_updates: Vec<QueuedUpdateRow>,
+    pub(crate) pending_attachments: Vec<PendingAttachmentRow>,
+    pub(crate) local_intents: Vec<LocalIntentRecord>,
+    pub(crate) orphaned_document_count: usize,
+    pub(crate) orphaned_document_ids: Vec<String>,
+    pub(crate) retained_recovery_folder_count: usize,
+    pub(crate) retained_recovery_folder_ids: Vec<String>,
+    pub(crate) total_count: usize,
+}
 
 fn count_sql_rows<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -60,15 +102,12 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
     Ok(count)
 }
 
-/// Lists identity-wide pending local writes: queued Loro document updates,
-/// pending attachment uploads, local structural intents, orphaned documents,
-/// and retained recovery folders.
+/// Core pending-writes query shared between Protobuf and JSON dispatchers.
 #[inline(never)]
-pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
+pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let limit = opt_limit(params, "limit", 500, 2000)?;
+    limit: usize,
+) -> Result<PendingWritesCoreResult, (&'static str, String)> {
     let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut storage = HostStoragePort::new(host);
 
@@ -86,7 +125,12 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "document_pending_attachments""#,
     )?;
-    let (local_intents, local_intents_total) = query_local_intents_json(&mut storage, limit)?;
+    let local_intents_total = count_sql_rows(
+        &mut storage,
+        r#"SELECT COUNT(*) AS cnt FROM "local_intents" WHERE sync_status <> 'synced'"#,
+    )?;
+    let local_intents =
+        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
     let orphaned_document_ids = query_orphaned_document_ids(&mut storage, lim_i64)?;
     let orphaned_document_count = count_orphaned_documents(host)?;
     let retained_recovery_folder_ids = query_recovery_folder_ids(&mut storage, lim_i64)?;
@@ -99,115 +143,68 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         + orphaned_document_count
         + retained_recovery_folder_count;
 
-    Ok(json!({
-        "queuedUpdates": queued_updates,
-        "pendingAttachments": pending_attachments,
-        "localIntents": local_intents,
-        "orphanedDocumentCount": orphaned_document_count,
-        "orphanedDocumentIds": orphaned_document_ids,
-        "retainedRecoveryFolderCount": retained_recovery_folder_count,
-        "retainedRecoveryFolderIds": retained_recovery_folder_ids,
-        "totalCount": total_count,
-    }))
+    Ok(PendingWritesCoreResult {
+        queued_updates,
+        pending_attachments,
+        local_intents,
+        orphaned_document_count,
+        orphaned_document_ids,
+        retained_recovery_folder_count,
+        retained_recovery_folder_ids,
+        total_count,
+    })
 }
 
+/// Lists identity-wide pending local writes: queued Loro document updates,
+/// pending attachment uploads, local structural intents, orphaned documents,
+/// and retained recovery folders.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
-fn query_queued_updates<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    lim_i64: i64,
-) -> Result<Vec<Value>, (&'static str, String)> {
-    let upd_res = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT
-                      u.app_kind, u.local_id, COUNT(*) AS update_count,
-                      MIN(u.created_at) AS oldest_created_at,
-                      MAX(u.created_at) AS newest_created_at,
-                      d.document_id, d.sync_failure_code, d.sync_failure_message,
-                      p.container_id, p.document_kind, p.title
-                    FROM "document_history_updates" u
-                    LEFT JOIN "documents" d
-                      ON d.app_kind = u.app_kind AND d.local_id = u.local_id
-                    LEFT JOIN "document_projection" p
-                      ON u.app_kind = 'documents' AND p.local_id = u.local_id
-                    WHERE u.update_id IS NOT NULL
-                    GROUP BY u.app_kind, u.local_id
-                    ORDER BY oldest_created_at ASC, u.local_id ASC
-                    LIMIT ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Integer(lim_i64)],
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    Ok(upd_res
-        .rows
-        .iter()
-        .map(|row| {
+pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let limit = opt_limit(params, "limit", 500, 2000)?;
+    let res = list_pending_writes_core(host, limit)?;
+    let queued_updates: Vec<Value> = res
+        .queued_updates
+        .into_iter()
+        .map(|u| {
             json!({
-                "appKind": sql_str(row, "app_kind").unwrap_or_default(),
-                "localId": sql_str(row, "local_id").unwrap_or_default(),
-                "documentId": sql_str(row, "document_id"),
-                "containerId": sql_str(row, "container_id"),
-                "documentKind": sql_str(row, "document_kind"),
-                "title": sql_str(row, "title"),
-                "updateCount": sql_u64(row, "update_count"),
-                "oldestCreatedAt": sql_str(row, "oldest_created_at"),
-                "newestCreatedAt": sql_str(row, "newest_created_at"),
-                "syncFailureCode": sql_str(row, "sync_failure_code"),
-                "syncFailureMessage": sql_str(row, "sync_failure_message"),
+                "appKind": u.app_kind,
+                "localId": u.local_id,
+                "documentId": u.document_id,
+                "containerId": u.container_id,
+                "documentKind": u.document_kind,
+                "title": u.title,
+                "updateCount": u.update_count,
+                "oldestCreatedAt": u.oldest_created_at,
+                "newestCreatedAt": u.newest_created_at,
+                "syncFailureCode": u.sync_failure_code,
+                "syncFailureMessage": u.sync_failure_message,
             })
         })
-        .collect())
-}
-
-#[inline(never)]
-fn query_pending_attachments<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    lim_i64: i64,
-) -> Result<Vec<Value>, (&'static str, String)> {
-    let att_res = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT
-                      a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
-                      a.created_at, a.requeued, p.document_id, p.container_id, p.title
-                    FROM "document_pending_attachments" a
-                    LEFT JOIN "document_projection" p ON p.local_id = a.local_id
-                    ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
-                    LIMIT ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Integer(lim_i64)],
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    Ok(att_res
-        .rows
-        .iter()
-        .map(|row| {
+        .collect();
+    let pending_attachments: Vec<Value> = res
+        .pending_attachments
+        .into_iter()
+        .map(|a| {
             json!({
-                "localId": sql_str(row, "local_id").unwrap_or_default(),
-                "slotId": sql_str(row, "slot_id").unwrap_or_default(),
-                "name": sql_str(row, "name").unwrap_or_default(),
-                "mimeType": sql_str(row, "mime_type"),
-                "byteLength": sql_u64(row, "byte_length"),
-                "createdAt": sql_str(row, "created_at").unwrap_or_default(),
-                "requeued": sql_u64(row, "requeued") != 0,
-                "documentId": sql_str(row, "document_id"),
-                "containerId": sql_str(row, "container_id"),
-                "title": sql_str(row, "title"),
+                "localId": a.local_id,
+                "slotId": a.slot_id,
+                "name": a.name,
+                "mimeType": a.mime_type,
+                "byteLength": a.byte_length,
+                "createdAt": a.created_at,
+                "requeued": a.requeued,
+                "documentId": a.document_id,
+                "containerId": a.container_id,
+                "title": a.title,
             })
         })
-        .collect())
-}
-
-#[inline(never)]
-fn query_local_intents_json<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    limit: usize,
-) -> Result<(Vec<Value>, usize), (&'static str, String)> {
-    let total = count_sql_rows(
-        storage,
-        r#"SELECT COUNT(*) AS cnt FROM "local_intents" WHERE sync_status <> 'synced'"#,
-    )?;
-    let intents =
-        list_unsynced_local_intents(storage, limit).map_err(crate::cmd_errors::repo_err)?;
-    let rows = intents
+        .collect();
+    let local_intents: Vec<Value> = res
+        .local_intents
         .into_iter()
         .map(|r| {
             let (hold_kind, hold_since) = match r.hold {
@@ -232,7 +229,98 @@ fn query_local_intents_json<H: EngineHostCallbacks>(
             })
         })
         .collect();
-    Ok((rows, total))
+
+    Ok(json!({
+        "queuedUpdates": queued_updates,
+        "pendingAttachments": pending_attachments,
+        "localIntents": local_intents,
+        "orphanedDocumentCount": res.orphaned_document_count,
+        "orphanedDocumentIds": res.orphaned_document_ids,
+        "retainedRecoveryFolderCount": res.retained_recovery_folder_count,
+        "retainedRecoveryFolderIds": res.retained_recovery_folder_ids,
+        "totalCount": res.total_count,
+    }))
+}
+
+#[inline(never)]
+fn query_queued_updates<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    lim_i64: i64,
+) -> Result<Vec<QueuedUpdateRow>, (&'static str, String)> {
+    let upd_res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT
+                      u.app_kind, u.local_id, COUNT(*) AS update_count,
+                      MIN(u.created_at) AS oldest_created_at,
+                      MAX(u.created_at) AS newest_created_at,
+                      d.document_id, d.sync_failure_code, d.sync_failure_message,
+                      p.container_id, p.document_kind, p.title
+                    FROM "document_history_updates" u
+                    LEFT JOIN "documents" d
+                      ON d.app_kind = u.app_kind AND d.local_id = u.local_id
+                    LEFT JOIN "document_projection" p
+                      ON u.app_kind = 'documents' AND p.local_id = u.local_id
+                    WHERE u.update_id IS NOT NULL
+                    GROUP BY u.app_kind, u.local_id
+                    ORDER BY oldest_created_at ASC, u.local_id ASC
+                    LIMIT ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Integer(lim_i64)],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(upd_res
+        .rows
+        .iter()
+        .map(|row| QueuedUpdateRow {
+            app_kind: sql_str(row, "app_kind").unwrap_or_default(),
+            local_id: sql_str(row, "local_id").unwrap_or_default(),
+            document_id: sql_str(row, "document_id"),
+            container_id: sql_str(row, "container_id"),
+            document_kind: sql_str(row, "document_kind"),
+            title: sql_str(row, "title"),
+            update_count: sql_u64(row, "update_count"),
+            oldest_created_at: sql_str(row, "oldest_created_at"),
+            newest_created_at: sql_str(row, "newest_created_at"),
+            sync_failure_code: sql_str(row, "sync_failure_code"),
+            sync_failure_message: sql_str(row, "sync_failure_message"),
+        })
+        .collect())
+}
+
+#[inline(never)]
+fn query_pending_attachments<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    lim_i64: i64,
+) -> Result<Vec<PendingAttachmentRow>, (&'static str, String)> {
+    let att_res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT
+                      a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
+                      a.created_at, a.requeued, p.document_id, p.container_id, p.title
+                    FROM "document_pending_attachments" a
+                    LEFT JOIN "document_projection" p ON p.local_id = a.local_id
+                    ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
+                    LIMIT ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Integer(lim_i64)],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(att_res
+        .rows
+        .iter()
+        .map(|row| PendingAttachmentRow {
+            local_id: sql_str(row, "local_id").unwrap_or_default(),
+            slot_id: sql_str(row, "slot_id").unwrap_or_default(),
+            name: sql_str(row, "name").unwrap_or_default(),
+            mime_type: sql_str(row, "mime_type"),
+            byte_length: sql_u64(row, "byte_length"),
+            created_at: sql_str(row, "created_at").unwrap_or_default(),
+            requeued: sql_u64(row, "requeued") != 0,
+            document_id: sql_str(row, "document_id"),
+            container_id: sql_str(row, "container_id"),
+            title: sql_str(row, "title"),
+        })
+        .collect())
 }
 
 #[inline(never)]
@@ -283,6 +371,7 @@ fn query_recovery_folder_ids<H: EngineHostCallbacks>(
 }
 
 /// Deletes/dismisses a local sync notice by id.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub(crate) fn cmd_dismiss_local_sync_notice<H: EngineHostCallbacks>(
     host: &H,

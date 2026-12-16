@@ -467,7 +467,15 @@ describe.if(hasNative)(
         expect(protoCalls).toBeGreaterThanOrEqual(5);
 
         await client.dispatch({ method: "listContacts" });
-        expect(jsonMethods).toEqual(["listContacts"]);
+        expect(jsonMethods).toEqual([]);
+        expect(protoCalls).toBeGreaterThanOrEqual(6);
+
+        await client.dispatch({
+          claimToken: "claim-token-00000001",
+          method: "takeRemoteWorkflowResult",
+          workflowId: 1,
+        });
+        expect(jsonMethods).toEqual(["takeRemoteWorkflowResult"]);
       } finally {
         await client.close();
       }

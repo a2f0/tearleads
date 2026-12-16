@@ -1,0 +1,399 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/documents.proto";
+import "tearleads/engine/v1/org.proto";
+
+// Stateful local read/query commands: cross-container document listings,
+// hybrid search, calendar & source queries, contact & identity candidate
+// lookups, pending local writes, pending/completed download queues, and sync
+// notice dismissal.
+service EngineQueryService {
+  rpc ListAllDocuments(ListAllDocumentsRequest) returns (ListAllDocumentsResponse);
+  rpc LoadDocumentSummary(LoadDocumentSummaryRequest) returns (LoadDocumentSummaryResponse);
+  rpc SearchDocuments(SearchDocumentsRequest) returns (SearchDocumentsResponse);
+  rpc QueryCalendar(QueryCalendarRequest) returns (QueryCalendarResponse);
+  rpc ListCalendarSources(ListCalendarSourcesRequest) returns (ListCalendarSourcesResponse);
+  rpc ListContacts(ListContactsRequest) returns (ListContactsResponse);
+  rpc ListContactIdentityCandidates(ListContactIdentityCandidatesRequest) returns (ListContactIdentityCandidatesResponse);
+  rpc ListPendingWrites(ListPendingWritesRequest) returns (ListPendingWritesResponse);
+  rpc ListPendingDownloads(ListPendingDownloadsRequest) returns (ListPendingDownloadsResponse);
+  rpc ListDownloadHistory(ListDownloadHistoryRequest) returns (ListDownloadHistoryResponse);
+  rpc ClearDownloadHistory(ClearDownloadHistoryRequest) returns (ClearDownloadHistoryResponse);
+  rpc DismissLocalSyncNotice(DismissLocalSyncNoticeRequest) returns (DismissLocalSyncNoticeResponse);
+}
+
+// Preserves the distinction between an omitted list filter and an explicit empty list.
+message StringListFilter {
+  repeated string values = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+enum ListAllDocumentsSort {
+  LIST_ALL_DOCUMENTS_SORT_UNSPECIFIED = 0;
+  LIST_ALL_DOCUMENTS_SORT_UPDATED_DESC = 1;
+  LIST_ALL_DOCUMENTS_SORT_UPDATED_ASC = 2;
+  LIST_ALL_DOCUMENTS_SORT_TITLE_ASC = 3;
+  LIST_ALL_DOCUMENTS_SORT_TITLE_DESC = 4;
+  LIST_ALL_DOCUMENTS_SORT_KIND_ASC = 5;
+}
+
+enum QueryScopeKind {
+  QUERY_SCOPE_KIND_UNSPECIFIED = 0;
+  QUERY_SCOPE_KIND_GLOBAL = 1;
+  QUERY_SCOPE_KIND_FOLDER = 2;
+}
+
+enum SearchItemKind {
+  SEARCH_ITEM_KIND_UNSPECIFIED = 0;
+  SEARCH_ITEM_KIND_DOCUMENT = 1;
+  SEARCH_ITEM_KIND_CONTAINER = 2;
+}
+
+enum SearchSortKey {
+  SEARCH_SORT_KEY_UNSPECIFIED = 0;
+  SEARCH_SORT_KEY_RELEVANCE = 1;
+  SEARCH_SORT_KEY_MODIFIED = 2;
+  SEARCH_SORT_KEY_NAME = 3;
+  SEARCH_SORT_KEY_TYPE = 4;
+}
+
+enum SearchSortDirection {
+  SEARCH_SORT_DIRECTION_UNSPECIFIED = 0;
+  SEARCH_SORT_DIRECTION_ASC = 1;
+  SEARCH_SORT_DIRECTION_DESC = 2;
+}
+
+enum PendingDownloadObjectKind {
+  PENDING_DOWNLOAD_OBJECT_KIND_UNSPECIFIED = 0;
+  PENDING_DOWNLOAD_OBJECT_KIND_DOCUMENT = 1;
+  PENDING_DOWNLOAD_OBJECT_KIND_CONTAINER = 2;
+}
+
+enum PendingDownloadReason {
+  PENDING_DOWNLOAD_REASON_UNSPECIFIED = 0;
+  PENDING_DOWNLOAD_REASON_INITIAL = 1;
+  PENDING_DOWNLOAD_REASON_CONTINUATION = 2;
+}
+
+message QueryScopeFilter {
+  QueryScopeKind kind = 1;
+  optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional bool include_subfolders = 3;
+  bool include_trash = 4;
+  optional StringListFilter trash_container_ids = 5;
+  optional string organization_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional StringListFilter visible_system_slots = 7;
+}
+
+message SearchItemKindFilter {
+  repeated SearchItemKind values = 1;
+}
+
+message SearchSortOption {
+  SearchSortKey key = 1;
+  SearchSortDirection direction = 2;
+}
+
+message ListAllDocumentsRequest {
+  optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bool require_hydrated = 4;
+  ListAllDocumentsSort sort = 5;
+  optional uint64 offset = 6;
+  optional uint32 limit = 7;
+}
+
+message ListAllDocumentsResponse {
+  repeated DocumentSummary documents = 1;
+  uint64 total_count = 2;
+}
+
+message LoadDocumentSummaryRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool require_hydrated = 2;
+}
+
+message LoadDocumentSummaryResponse {
+  optional DocumentSummary document = 1;
+}
+
+message SearchDocumentsRequest {
+  string query = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 2;
+  optional uint64 offset = 3;
+  bool allow_empty_query = 4;
+  optional StringListFilter document_kinds = 5;
+  optional SearchItemKindFilter item_kinds = 6;
+  optional SearchSortOption sort = 7;
+  optional QueryScopeFilter scope = 8;
+}
+
+message ContainerSearchItem {
+  string id = 1;
+  optional string parent_id = 2;
+  string organization_id = 3;
+  string title = 4;
+  optional string icon = 5;
+  string updated_at = 6;
+}
+
+message SearchResultItem {
+  oneof item {
+    DocumentSummary document = 1;
+    ContainerSearchItem container = 2;
+  }
+}
+
+message SearchDocumentsResponse {
+  repeated string local_ids = 1;
+  repeated SearchResultItem items = 2;
+  uint64 total_count = 3;
+  uint64 unhydrated_document_count = 4;
+}
+
+message CalendarItem {
+  string local_id = 1;
+  string item_key = 2;
+  string category = 3;
+  string title = 4;
+  bool all_day = 5;
+  string start_date = 6;
+  optional string start_time = 7;
+  string end_date = 8;
+  optional string end_time = 9;
+  string location = 10;
+  optional string container_id = 11;
+  optional string document_id = 12;
+  optional string row_id = 13;
+  bool can_write = 14;
+  string notes = 15;
+  optional string time_zone = 16;
+  string repeat = 17;
+  optional string repeat_rule = 18;
+  int64 repeat_interval = 19;
+  optional string repeat_until = 20;
+  repeated string exdates = 21;
+  optional string calendar_color = 22;
+  optional string document_kind = 23;
+  optional string document_title = 24;
+  optional string updated_at = 25;
+}
+
+message CalendarSourceSummary {
+  string local_id = 1;
+  optional string document_id = 2;
+  optional string container_id = 3;
+  string container_name = 4;
+  string organization_id = 5;
+  string title = 6;
+  optional string color = 7;
+  optional string description = 8;
+  optional string time_zone = 9;
+  bool can_write = 10;
+  uint64 linked_container_count = 11;
+  string updated_at = 12;
+}
+
+message QueryCalendarRequest {
+  string start_date = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string end_date = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional StringListFilter document_kinds = 3;
+  optional StringListFilter categories = 4;
+  optional StringListFilter source_local_ids = 5;
+  optional StringListFilter excluded_source_local_ids = 6;
+  optional QueryScopeFilter scope = 7;
+}
+
+message QueryCalendarResponse {
+  repeated CalendarItem items = 1;
+  repeated CalendarSourceSummary sources = 2;
+  uint64 unhydrated_document_count = 3;
+}
+
+message ListCalendarSourcesRequest {
+  optional StringListFilter document_kinds = 1;
+  optional QueryScopeFilter scope = 2;
+}
+
+message ListCalendarSourcesResponse {
+  repeated CalendarSourceSummary sources = 1;
+  uint64 unhydrated_document_count = 2;
+}
+
+message ListContactsRequest {
+  optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 2;
+}
+
+message ContactSummary {
+  string local_id = 1;
+  optional string document_id = 2;
+  optional string container_id = 3;
+  string first_name = 4;
+  string last_name = 5;
+  string nickname = 6;
+  string birthday = 7;
+  optional string user_id = 8;
+  optional string encapsulation_public_key = 9;
+  bool is_self = 10;
+  string updated_at = 11;
+}
+
+message ListContactsResponse {
+  repeated ContactSummary contacts = 1;
+}
+
+message ListContactIdentityCandidatesRequest {
+  optional string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string alias = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional StringListFilter local_ids = 4;
+  optional uint32 limit = 5;
+}
+
+message ContactIdentityCandidate {
+  string local_id = 1;
+  optional string document_id = 2;
+  optional string container_id = 3;
+  optional string recovery_document_id = 4;
+  optional string user_id = 5;
+  optional string first_name = 6;
+  optional string last_name = 7;
+  optional string nickname = 8;
+  optional string encapsulation_public_key = 9;
+  bool is_self = 10;
+  optional string updated_at = 11;
+}
+
+message ListContactIdentityCandidatesResponse {
+  repeated ContactIdentityCandidate candidates = 1;
+}
+
+message ListPendingWritesRequest {
+  optional uint32 limit = 1;
+}
+
+message PendingQueuedUpdateItem {
+  string app_kind = 1;
+  string local_id = 2;
+  optional string document_id = 3;
+  optional string container_id = 4;
+  optional string document_kind = 5;
+  optional string title = 6;
+  uint64 update_count = 7;
+  optional string oldest_created_at = 8;
+  optional string newest_created_at = 9;
+  optional string sync_failure_code = 10;
+  optional string sync_failure_message = 11;
+}
+
+message PendingAttachmentUploadItem {
+  string local_id = 1;
+  string slot_id = 2;
+  string name = 3;
+  optional string mime_type = 4;
+  uint64 byte_length = 5;
+  string created_at = 6;
+  bool requeued = 7;
+  optional string document_id = 8;
+  optional string container_id = 9;
+  optional string title = 10;
+}
+
+message ListPendingWritesResponse {
+  repeated PendingQueuedUpdateItem queued_updates = 1;
+  repeated PendingAttachmentUploadItem pending_attachments = 2;
+  repeated LocalIntentSummary local_intents = 3;
+  uint64 orphaned_document_count = 4;
+  repeated string orphaned_document_ids = 5;
+  uint64 retained_recovery_folder_count = 6;
+  repeated string retained_recovery_folder_ids = 7;
+  uint64 total_count = 8;
+}
+
+message ListPendingDownloadsRequest {}
+
+message PendingContentDownloadItem {
+  string local_id = 1;
+  string document_id = 2;
+  PendingDownloadObjectKind object_kind = 3;
+  optional string title = 4;
+  PendingDownloadReason reason = 5;
+  optional string last_error = 6;
+}
+
+message PendingAttachmentDownloadItem {
+  string local_id = 1;
+  string document_id = 2;
+  optional string title = 3;
+  optional string last_error = 4;
+  string slot_id = 5;
+  string file_name = 6;
+}
+
+message PendingDownloadItem {
+  oneof item {
+    PendingContentDownloadItem content = 1;
+    PendingAttachmentDownloadItem attachment = 2;
+  }
+}
+
+message ListPendingDownloadsResponse {
+  repeated PendingDownloadItem items = 1;
+}
+
+message ListDownloadHistoryRequest {}
+
+message CompletedDocumentDownloadItem {
+  string local_id = 1;
+  string document_id = 2;
+  optional string title = 3;
+  optional string container_id = 4;
+}
+
+message CompletedContainerDownloadItem {
+  string local_id = 1;
+  string document_id = 2;
+  optional string title = 3;
+}
+
+message CompletedAttachmentDownloadItem {
+  string local_id = 1;
+  string document_id = 2;
+  string slot_id = 3;
+  string file_name = 4;
+  string title = 5;
+  optional string container_id = 6;
+  string storage_key = 7;
+  optional string blob_id = 8;
+}
+
+message CompletedDownloadItem {
+  oneof item {
+    CompletedDocumentDownloadItem document = 1;
+    CompletedContainerDownloadItem container = 2;
+    CompletedAttachmentDownloadItem attachment = 3;
+  }
+}
+
+message ListDownloadHistoryResponse {
+  repeated CompletedDownloadItem items = 1;
+}
+
+message ClearDownloadHistoryRequest {}
+
+message ClearDownloadHistoryResponse {
+  bool cleared = 1;
+}
+
+message DismissLocalSyncNoticeRequest {
+  string id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DismissLocalSyncNoticeResponse {
+  string id = 1;
+  bool dismissed = 2;
+}
