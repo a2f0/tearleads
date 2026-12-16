@@ -11,8 +11,8 @@ use tearleads_client::repos::intent_ops::{
     wake_hydrated_container_creates_in_tx, wake_hydrated_parked_container_creates_on_startup,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    list_local_sync_notices, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_local_sync_notices,
+    upsert_local_intent,
 };
 
 use crate::repo_containers_tests::{open_migrated_db, sample_container};
@@ -25,30 +25,86 @@ fn seed_create(
     failure_code: Option<&str>,
     now: &str,
 ) {
+    let base = new_container_move_intent(
+        format!("i-{id}"),
+        id,
+        parent,
+        String::new(),
+        false,
+        now.to_owned(),
+        now,
+    );
     upsert_local_intent(
         db,
         &LocalIntentRecord {
-            id: format!("i-{id}"),
             lane: LocalIntentLane::ContainerCreate,
             intent_type: "container.create".to_owned(),
-            subject_id: id.to_owned(),
-            local_id: None,
-            target_container_id: parent.to_owned(),
             source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
             sync_status,
-            hold: LocalIntentHold::None,
             failure_code: failure_code.map(str::to_owned),
             last_error: failure_code.map(|_| "err".to_owned()),
-            last_attempted_at: None,
-            created_at: now.to_owned(),
-            updated_at: now.to_owned(),
+            ..base
         },
     )
     .unwrap();
+}
+
+fn create_status(db: &mut crate::NativeSqliteConnection, id: &str) -> LocalIntentSyncStatus {
+    get_local_intent(db, LocalIntentLane::ContainerCreate, id)
+        .unwrap()
+        .unwrap()
+        .sync_status
+}
+
+fn settle_adopted(
+    conn: &mut crate::NativeSqliteConnection,
+    cid: &str,
+    remote_parent: &str,
+    now: &str,
+) -> Result<bool, RepoError> {
+    settle_container_create_intent_cas(
+        conn,
+        &SettleContainerCreateInput {
+            container_id: cid,
+            expected_id: &format!("i-{cid}"),
+            expected_updated_at: now,
+            remote_container_id: cid,
+            remote_metadata_document_id: "meta-f",
+            remote_metadata_access_state_hash: "hash-f",
+            server_timestamp: now,
+            now_iso: now,
+            adoption_placement: Some(AdoptionPlacementInput {
+                birth_parent_id: "root-1",
+                remote_parent_id: remote_parent,
+                desired_parent_id: "root-1",
+                owed_move_intent_id: None,
+            }),
+        },
+    )
+}
+
+fn assert_cycle_broken_for_archive(conn: &mut crate::NativeSqliteConnection) {
+    assert_eq!(
+        get_container(conn, "folder-f")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("archive")
+    );
+    assert_eq!(
+        get_container(conn, "archive")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("root-1")
+    );
+    assert!(list_local_sync_notices(conn).unwrap().iter().any(|n| {
+        n.kind == "container_move_reverted"
+            && n.object_id == "archive"
+            && n.refusal_code == "container_cycle"
+    }));
 }
 
 #[test]
@@ -60,7 +116,6 @@ fn adopted_create_settlement_breaks_conflicting_local_move_cycle_and_records_not
     pending_f.metadata_document_id = None;
     pending_f.server_created_at = None;
     upsert_container(&mut conn, &pending_f).unwrap();
-    // Local move Archive -> pending F collides with peer move F -> Archive.
     upsert_container(
         &mut conn,
         &sample_container("archive", Some("folder-f"), "admin", false),
@@ -85,55 +140,13 @@ fn adopted_create_settlement_breaks_conflicting_local_move_cycle_and_records_not
         now,
     );
 
-    let settled = settle_container_create_intent_cas(
-        &mut conn,
-        &SettleContainerCreateInput {
-            container_id: "folder-f",
-            expected_id: "i-folder-f",
-            expected_updated_at: now,
-            remote_container_id: "folder-f",
-            remote_metadata_document_id: "meta-f",
-            remote_metadata_access_state_hash: "hash-f",
-            server_timestamp: now,
-            now_iso: now,
-            adoption_placement: Some(AdoptionPlacementInput {
-                birth_parent_id: "root-1",
-                remote_parent_id: "archive",
-                desired_parent_id: "root-1",
-                owed_move_intent_id: None,
-            }),
-        },
-    )
-    .unwrap();
-    assert!(settled);
-    assert_eq!(
-        get_container(&mut conn, "folder-f")
-            .unwrap()
-            .unwrap()
-            .parent_id
-            .as_deref(),
-        Some("archive")
-    );
-    assert_eq!(
-        get_container(&mut conn, "archive")
-            .unwrap()
-            .unwrap()
-            .parent_id
-            .as_deref(),
-        Some("root-1")
-    );
+    assert!(settle_adopted(&mut conn, "folder-f", "archive", now).unwrap());
+    assert_cycle_broken_for_archive(&mut conn);
     assert!(
         get_local_intent(&mut conn, LocalIntentLane::ContainerMove, "archive")
             .unwrap()
-            .is_none(),
-        "conflicting move intent must be abandoned cleanly"
+            .is_none()
     );
-    let notices = list_local_sync_notices(&mut conn).unwrap();
-    assert!(notices.iter().any(|n| {
-        n.kind == "container_move_reverted"
-            && n.object_id == "archive"
-            && n.refusal_code == "container_cycle"
-    }));
 }
 
 #[test]
@@ -180,17 +193,11 @@ fn startup_and_parent_hydration_wake_non_foreign_creates() {
         2
     );
     assert_eq!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "hyd-parked")
-            .unwrap()
-            .unwrap()
-            .sync_status,
+        create_status(&mut db, "hyd-parked"),
         LocalIntentSyncStatus::Pending
     );
     assert_eq!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "hyd-foreign")
-            .unwrap()
-            .unwrap()
-            .sync_status,
+        create_status(&mut db, "hyd-foreign"),
         LocalIntentSyncStatus::Blocked
     );
 
@@ -207,10 +214,7 @@ fn startup_and_parent_hydration_wake_non_foreign_creates() {
             .unwrap()
     );
     assert_eq!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "orphan-child")
-            .unwrap()
-            .unwrap()
-            .sync_status,
+        create_status(&mut db, "orphan-child"),
         LocalIntentSyncStatus::Pending
     );
 }
@@ -238,32 +242,48 @@ fn adopted_create_rejects_unbreakable_cycle_and_rolls_back_savepoint() {
         None,
         now,
     );
-    let err = settle_container_create_intent_cas(
-        &mut db,
-        &SettleContainerCreateInput {
-            container_id: "hyd-parked",
-            expected_id: "i-hyd-parked",
-            expected_updated_at: now,
-            remote_container_id: "hyd-parked",
-            remote_metadata_document_id: "m",
-            remote_metadata_access_state_hash: "h",
-            server_timestamp: now,
-            now_iso: now,
-            adoption_placement: Some(AdoptionPlacementInput {
-                birth_parent_id: "root-1",
-                remote_parent_id: "stuck-child",
-                desired_parent_id: "root-1",
-                owed_move_intent_id: None,
-            }),
-        },
-    )
-    .unwrap_err();
+    let err = settle_adopted(&mut db, "hyd-parked", "stuck-child", now).unwrap_err();
     assert!(matches!(err, RepoError::InvalidInput(_)));
     assert_eq!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "hyd-parked")
-            .unwrap()
-            .unwrap()
-            .sync_status,
+        create_status(&mut db, "hyd-parked"),
         LocalIntentSyncStatus::Pending
     );
+}
+
+#[test]
+fn adopted_create_settlement_breaks_retargeted_create_intent_cycle() {
+    let mut conn = open_migrated_db();
+    let now = "2026-04-07T00:07:00.000Z";
+    upsert_container(&mut conn, &sample_container("root-1", None, "admin", true)).unwrap();
+    for (id, parent) in [("folder-f", "root-1"), ("archive", "folder-f")] {
+        let mut ctr = sample_container(id, Some(parent), "admin", false);
+        ctr.metadata_document_id = None;
+        ctr.server_created_at = None;
+        upsert_container(&mut conn, &ctr).unwrap();
+    }
+    seed_create(
+        &mut conn,
+        "folder-f",
+        "root-1",
+        LocalIntentSyncStatus::Pending,
+        None,
+        now,
+    );
+    let mut archive_create =
+        get_local_intent(&mut conn, LocalIntentLane::ContainerCreate, "folder-f")
+            .unwrap()
+            .unwrap();
+    archive_create.id = "i-archive".to_owned();
+    archive_create.subject_id = "archive".to_owned();
+    archive_create.target_container_id = "folder-f".to_owned();
+    archive_create.source_container_id = Some("root-1".to_owned());
+    upsert_local_intent(&mut conn, &archive_create).unwrap();
+
+    assert!(settle_adopted(&mut conn, "folder-f", "archive", now).unwrap());
+    assert_cycle_broken_for_archive(&mut conn);
+    let retargeted = get_local_intent(&mut conn, LocalIntentLane::ContainerCreate, "archive")
+        .unwrap()
+        .unwrap();
+    assert_eq!(retargeted.target_container_id, "root-1");
+    assert_eq!(retargeted.source_container_id, None);
 }

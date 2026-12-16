@@ -146,6 +146,8 @@ mod tests;
 #[cfg(test)]
 mod tests_backup_stream;
 #[cfg(test)]
+mod tests_child_projection_fixtures;
+#[cfg(test)]
 mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_create_adoption_recovery;

@@ -311,7 +311,7 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
     } else {
         verified.server_created_at.as_str()
     };
-    let settled = settle_container_create_intent_cas(
+    let settled = match settle_container_create_intent_cas(
         storage,
         &SettleContainerCreateInput {
             container_id,
@@ -329,7 +329,24 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
                 owed_move_intent_id: owed_move_id.as_deref(),
             }),
         },
-    )?;
+    ) {
+        Ok(settled) => settled,
+        Err(tearleads_client::repos::RepoError::InvalidInput(msg))
+            if msg == tearleads_client::repos::container_hierarchy::ADOPTED_PLACEMENT_CYCLE_ERR =>
+        {
+            park_create_intent_cas(
+                storage,
+                intent,
+                LocalIntentSyncStatus::Pending,
+                "container_cycle",
+                &msg,
+                None,
+                now_iso,
+            )?;
+            return Ok(ContainerCreateReplayOutcome::RetryWithBackoff);
+        }
+        Err(err) => return Err(err.into()),
+    };
     if settled {
         Ok(ContainerCreateReplayOutcome::Settled {
             container_id: container_id.to_owned(),

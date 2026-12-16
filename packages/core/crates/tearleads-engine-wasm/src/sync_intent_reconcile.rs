@@ -238,4 +238,96 @@ mod widening_tests {
             vec!["archive", "root-1", "trash"]
         );
     }
+
+    #[test]
+    fn unbreakable_adoption_cycle_defers_create_and_drains_sibling_write() {
+        use serde_json::json;
+        use tearleads_client::repos::containers::get_container;
+        use tearleads_client::repos::intent_ops::get_local_intent;
+        use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+
+        use crate::tests_child_projection_fixtures::build_adopted_child_projection_batch;
+        use crate::tests_intent_replay_extra::{
+            OTHER_ROOT, assert_other_org_runs_and_parks, first_http_body_utf8, hydrated_child,
+            upsert_other_org_root, upsert_synced_ctr,
+        };
+        use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
+        use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+        use crate::tests_mutations::ROOT_ID;
+
+        const STUCK_CHILD: &str = "20000000-0000-4000-8000-000000000099";
+        let (host, mut state, actor) = setup_authed_engine(true);
+        upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+        upsert_other_org_root(&host, &mut state);
+        let folder_f = hydrated_child(&host, &mut state, "CyclicFolder");
+        upsert_synced_ctr(
+            &host,
+            &mut state,
+            STUCK_CHILD,
+            Some(&folder_f),
+            "StuckChild",
+            None,
+        );
+        // Set folder_f's create intent target to STUCK_CHILD (matching remote head) while local
+        // containers keep folder_f -> ROOT_ID and STUCK_CHILD -> folder_f (unbreakable cycle).
+        {
+            let mut storage = HostStoragePort::new(&host);
+            let mut intent =
+                get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &folder_f)
+                    .unwrap()
+                    .unwrap();
+            intent.target_container_id = STUCK_CHILD.to_owned();
+            upsert_local_intent(&mut storage, &intent).unwrap();
+        }
+        host.advance_ms(10);
+        let sibling_id = call_ok(
+            &host,
+            &mut state,
+            "createChildContainer",
+            &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "SiblingStillDrains", "runtimePeerSeed": "peer-sib-cyc" }),
+        )["container"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let (ctr_batch, doc_batch) =
+            build_adopted_child_projection_batch(&host, ORG_ID, STUCK_CHILD, &folder_f, &actor);
+        let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let (req1, _, url1, _) = find_http_effect(&s1).expect("folder_f container query");
+        assert!(
+            url1.contains("/containers/writer-projections/query")
+                && first_http_body_utf8(&s1).contains(&folder_f)
+        );
+        let s2 = deliver_http_json(&host, &mut state, req1, 200, &ctr_batch);
+        let (req2, _, url2, _) = find_http_effect(&s2).expect("folder_f metadata doc query");
+        assert!(url2.contains("/documents/writer-projections/query"));
+        let after_cycle = deliver_http_json(&host, &mut state, req2, 200, &doc_batch);
+
+        let mut storage = HostStoragePort::new(&host);
+        let f_intent = get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &folder_f)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            f_intent.failure_code.as_deref(),
+            Some("container_cycle"),
+            "after_cycle={after_cycle} intent={f_intent:?}"
+        );
+        assert_eq!(f_intent.sync_status, LocalIntentSyncStatus::Pending);
+        assert_other_org_runs_and_parks(&host, &mut state, &after_cycle, &folder_f);
+        assert_eq!(
+            get_container(&mut storage, &folder_f)
+                .unwrap()
+                .unwrap()
+                .parent_id
+                .as_deref(),
+            Some(ROOT_ID)
+        );
+        assert_eq!(
+            get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &sibling_id)
+                .unwrap()
+                .unwrap()
+                .sync_status,
+            LocalIntentSyncStatus::Denied
+        );
+    }
 }

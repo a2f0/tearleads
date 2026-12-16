@@ -316,15 +316,28 @@ fn step_and_refuse_create(
     delivered
 }
 
-fn hydrated_child(host: &NativeCallbackHost, state: &mut WasmEngineState, name: &str) -> String {
+pub(crate) fn hydrated_child(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    name: &str,
+) -> String {
     let cid = crate::tests_create_adoption_recovery::create_child_id(host, state, ROOT_ID, name);
     upsert_synced_ctr(host, state, &cid, Some(ROOT_ID), name, None);
     cid
 }
 
-const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
+pub(crate) const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
 
-fn assert_other_org_runs_and_parks(
+pub(crate) fn upsert_other_org_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = call_ok(
+        host,
+        state,
+        "upsertContainer",
+        &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
+    );
+}
+
+pub(crate) fn assert_other_org_runs_and_parks(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     step: &Value,
@@ -357,12 +370,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
 
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
-    );
+    upsert_other_org_root(&host, &mut state);
     let child_id = hydrated_child(&host, &mut state, "Hydrated2faRecover");
     host.advance_ms(10);
     let sibling_id = call_ok(

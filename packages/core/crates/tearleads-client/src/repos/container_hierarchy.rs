@@ -11,8 +11,15 @@ use super::containers::{ContainerRecord, list_all_containers};
 use super::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, get_local_intent,
 };
-use super::intents::{LocalIntentLane, LocalIntentSyncStatus, LocalSyncNoticeRecord};
+use super::intents::{
+    LocalIntentLane, LocalIntentSyncStatus, LocalSyncNoticeRecord, record_local_sync_notice,
+    upsert_local_intent,
+};
 use super::{RepoError, exec_sql};
+
+/// Error message returned when adopted placement forms an unbreakable local cycle.
+pub const ADOPTED_PLACEMENT_CYCLE_ERR: &str =
+    "adopted container placement forms a cycle with no revertible local move";
 
 /// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH` in `@tearleads/validators`).
 pub const MAX_CONTAINER_PATH_LENGTH: usize = 100;
@@ -282,13 +289,88 @@ fn set_container_parent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn cycle_revert_notice(
+    by_id: &StringMap<ContainerRecord>,
+    intent_id: &str,
+    node_id: &str,
+    now_iso: &str,
+) -> LocalSyncNoticeRecord {
+    LocalSyncNoticeRecord {
+        id: ["adopt-cycle-", intent_id].concat(),
+        kind: "container_move_reverted".to_owned(),
+        organization_id: by_id
+            .get(node_id)
+            .map(|c| c.organization_id.clone())
+            .filter(|s| !s.is_empty()),
+        object_id: node_id.to_owned(),
+        refusal_code: "container_cycle".to_owned(),
+        message:
+            "Folder move was reverted because moving this folder would create a hierarchy cycle."
+                .to_owned(),
+        created_at: now_iso.to_owned(),
+    }
+}
+
+fn try_break_adoption_cycle_edge<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    by_id: &StringMap<ContainerRecord>,
+    container_id: &str,
+    node_id: &str,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    if let Some(mv) = get_local_intent(tx, LocalIntentLane::ContainerMove, node_id)?
+        .filter(|m| !matches!(m.sync_status, LocalIntentSyncStatus::Synced))
+        && let Some(ref prev_parent) = mv.source_container_id
+        && !prev_parent.is_empty()
+        && !is_ancestor_or_self(by_id, container_id, prev_parent)
+    {
+        let notice = cycle_revert_notice(by_id, &mv.id, node_id, now_iso);
+        match abandon_container_move_intent_cas(
+            tx,
+            &AbandonContainerMoveInput {
+                container_id: node_id,
+                expected_id: Some(&mv.id),
+                expected_updated_at: Some(&mv.updated_at),
+                previous_parent_id: prev_parent,
+                notice: Some(&notice),
+                now_iso,
+            },
+        ) {
+            Ok(true) => return Ok(true),
+            Ok(false) | Err(RepoError::InvalidInput(_)) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    if let Some(mut cr) = get_local_intent(tx, LocalIntentLane::ContainerCreate, node_id)?
+        .filter(|c| !matches!(c.sync_status, LocalIntentSyncStatus::Synced))
+        && let Some(prev_parent) = cr.source_container_id.take()
+        && !prev_parent.is_empty()
+        && !is_ancestor_or_self(by_id, container_id, &prev_parent)
+    {
+        match validate_container_reparent(tx, node_id, &prev_parent) {
+            Ok(()) => {
+                set_container_parent(tx, node_id, &prev_parent, now_iso)?;
+                let notice = cycle_revert_notice(by_id, &cr.id, node_id, now_iso);
+                cr.target_container_id = prev_parent;
+                now_iso.clone_into(&mut cr.updated_at);
+                upsert_local_intent(tx, &cr)?;
+                record_local_sync_notice(tx, &notice)?;
+                return Ok(true);
+            }
+            Err(RepoError::InvalidInput(_)) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(false)
+}
+
 /// Updates `container_id`'s parent to `parent_id` during create adoption. If
 /// `container_id` is locally an ancestor of `parent_id` (e.g. a local move of
 /// `Archive` into pending `F` collided with a peer move of `F` into `Archive`),
-/// abandons the conflicting local move (restoring its prior parent and writing
-/// a `container_move_reverted` notice with `container_cycle`) first so the
-/// local tree stays acyclic. Returns `InvalidInput` if no move can break the
-/// cycle so the caller's savepoint rolls back instead of diverging.
+/// reverts the conflicting local move (whether stored in `container.move` or
+/// retargeted on `container.create`, recording a `container_move_reverted`
+/// notice with `container_cycle`) first so the local tree stays acyclic.
+/// Returns `ADOPTED_PLACEMENT_CYCLE_ERR` if no edge can break the cycle.
 pub(super) fn set_adopted_container_parent<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
@@ -311,49 +393,14 @@ pub(super) fn set_adopted_container_parent<S: StoragePort + ?Sized>(
         }
         let mut broke = false;
         for &node_id in chain.iter().rev() {
-            if let Some(mv) = get_local_intent(tx, LocalIntentLane::ContainerMove, node_id)?
-                .filter(|m| !matches!(m.sync_status, LocalIntentSyncStatus::Synced))
-                && let Some(ref prev_parent) = mv.source_container_id
-                && !prev_parent.is_empty()
-                && !is_ancestor_or_self(&by_id, container_id, prev_parent)
-            {
-                let org_id = by_id
-                    .get(node_id)
-                    .map(|c| c.organization_id.clone())
-                    .filter(|s| !s.is_empty());
-                let notice = LocalSyncNoticeRecord {
-                    id: ["adopt-cycle-", &mv.id].concat(),
-                    kind: "container_move_reverted".to_owned(),
-                    organization_id: org_id,
-                    object_id: node_id.to_owned(),
-                    refusal_code: "container_cycle".to_owned(),
-                    message: "Folder move was reverted because moving this folder would create a hierarchy cycle.".to_owned(),
-                    created_at: now_iso.to_owned(),
-                };
-                match abandon_container_move_intent_cas(
-                    tx,
-                    &AbandonContainerMoveInput {
-                        container_id: node_id,
-                        expected_id: Some(&mv.id),
-                        expected_updated_at: Some(&mv.updated_at),
-                        previous_parent_id: prev_parent,
-                        notice: Some(&notice),
-                        now_iso,
-                    },
-                ) {
-                    Ok(true) => {
-                        broke = true;
-                        break;
-                    }
-                    Ok(false) | Err(RepoError::InvalidInput(_)) => {}
-                    Err(other) => return Err(other),
-                }
+            if try_break_adoption_cycle_edge(tx, &by_id, container_id, node_id, now_iso)? {
+                broke = true;
+                break;
             }
         }
         if !broke {
             return Err(RepoError::InvalidInput(
-                "adopted container placement forms a cycle with no revertible local move"
-                    .to_owned(),
+                ADOPTED_PLACEMENT_CYCLE_ERR.to_owned(),
             ));
         }
     }

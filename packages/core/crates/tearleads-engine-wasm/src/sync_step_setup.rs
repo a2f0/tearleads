@@ -86,10 +86,17 @@ impl WasmSyncRuntime {
         }
         if cold_start {
             let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
-            let _ = tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
-                &mut storage,
-                &now_iso,
-            );
+            if let Err(err) =
+                tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
+                    &mut storage,
+                    &now_iso,
+                )
+            {
+                self.engine.record_lane_failure(
+                    "local_intents:startup_wake",
+                    &tearleads_engine::sync::SyncError::from(err),
+                );
+            }
         }
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
         if self.online

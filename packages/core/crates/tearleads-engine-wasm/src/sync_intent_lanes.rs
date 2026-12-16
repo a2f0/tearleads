@@ -33,6 +33,13 @@ use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplayFollowup {
+    Normal,
+    AwaitDocCrawl,
+    AdoptionRefused,
+}
+
 /// Work item executed on the structural `LocalIntents` replay lane.
 #[derive(Debug)]
 pub(crate) enum ReplayWorkItem {
@@ -278,7 +285,7 @@ impl WasmSyncRuntime {
             if let ReplayWorkItem::Intent(ref intent) = op.work {
                 let _ = self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
             }
-            self.finish_intent_replay_lane(host, op, false, true);
+            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
             return;
         }
         if let ReplayWorkItem::Intent(ref intent) = op.work
@@ -341,12 +348,12 @@ impl WasmSyncRuntime {
                 self.engine.request_container_crawl(Some(pid.to_owned()));
             }
         }
-        self.finish_intent_replay_lane(
-            host,
-            op,
-            payload.get("crawlDocumentContainerId").is_some(),
-            false,
-        );
+        let followup = if payload.get("crawlDocumentContainerId").is_some() {
+            ReplayFollowup::AwaitDocCrawl
+        } else {
+            ReplayFollowup::Normal
+        };
+        self.finish_intent_replay_lane(host, op, followup);
     }
 
     #[inline(never)]
@@ -354,14 +361,13 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         op: &IntentReplayOpState,
-        skip_immediate_run: bool,
-        just_refused_adoption: bool,
+        followup: ReplayFollowup,
     ) {
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         let now_ms = host.now_ms();
         match select_next_eligible_intent(self, host) {
-            Ok(SelectedIntent::Run(next)) if !skip_immediate_run => {
-                if !(just_refused_adoption
+            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
+                if !(followup == ReplayFollowup::AdoptionRefused
                     && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
                 {
                     self.engine.request_local_intents_replay();
@@ -370,7 +376,7 @@ impl WasmSyncRuntime {
             Ok(SelectedIntent::RetryCooldown { retry_at_ms }) => {
                 self.engine.request_local_intents_replay_after(retry_at_ms);
             }
-            _ if just_refused_adoption => {
+            _ if followup == ReplayFollowup::AdoptionRefused => {
                 let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
             }
             _ => {}
