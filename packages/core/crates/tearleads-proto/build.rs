@@ -71,23 +71,24 @@ impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
         );
         let _ = writeln!(buf, "    match short_method {{");
         for method in &service.methods {
-            let _ = writeln!(buf, "        \"{}\" => Some(", method.proto_name);
+            let _ = writeln!(buf, "        \"{}\" => Some({{", method.proto_name);
             let _ = writeln!(
                 buf,
-                "            <{input} as prost::Message>::decode(payload)",
+                "            let mut req = <{input} as Default>::default();",
                 input = method.input_type
             );
+            let _ = writeln!(buf, "            prost::Message::merge(&mut req, payload)");
             let _ = writeln!(buf, "                .map_err(on_decode_error)");
             let _ = writeln!(
                 buf,
-                "                .and_then(|req| handler.{name}(req))",
+                "                .and_then(|()| handler.{name}(req))",
                 name = method.name
             );
             let _ = writeln!(
                 buf,
-                "                .map(|resp| prost::Message::encode_to_vec(&resp)),"
+                "                .map(|resp| prost::Message::encode_to_vec(&resp))"
             );
-            let _ = writeln!(buf, "        ),");
+            let _ = writeln!(buf, "        }}),");
         }
         let _ = writeln!(buf, "        _ => None,");
         let _ = writeln!(buf, "    }}");

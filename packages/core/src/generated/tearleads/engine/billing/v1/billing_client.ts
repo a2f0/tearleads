@@ -6,7 +6,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ResolveBillingViewResponse } from "./billing_pb";
 import { ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema } from "./billing_pb";
 import type { CoreWasmTransport } from "../../../../../transport";
-import { callCoreRpc } from "../../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../../rpc";
 
 /**
  * Optional commercial billing service for hosted builds, gated behind the
@@ -22,6 +22,7 @@ export interface EngineBillingServiceClient {
 export function createEngineBillingServiceClient(transport: CoreWasmTransport): EngineBillingServiceClient {
   return {
     resolveBillingView(request) {
+      assertWellFormedString("billing.organization id", request?.billing?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView", ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema, request);
     },
   };

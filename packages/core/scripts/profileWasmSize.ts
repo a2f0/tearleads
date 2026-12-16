@@ -109,7 +109,7 @@ async function buildSymbolizedWasm(
       "--converge",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
-      "--reorder-functions",
+      "--reorder-functions-by-name",
       "--strip-producers",
       "--debuginfo",
       "--strip-dwarf",

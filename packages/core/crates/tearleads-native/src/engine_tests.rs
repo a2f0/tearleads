@@ -13,8 +13,11 @@ use crate::{
     tearleads_native_free,
 };
 
+#[path = "engine_proto_tests.rs"]
+mod engine_proto_tests;
+
 #[allow(unsafe_code)]
-fn take_bytes(ptr: u64, len: u64) -> Vec<u8> {
+pub(super) fn take_bytes(ptr: u64, len: u64) -> Vec<u8> {
     if ptr == 0 || len == 0 {
         return Vec::new();
     }

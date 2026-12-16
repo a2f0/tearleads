@@ -83,6 +83,7 @@ pub(crate) struct BlobInfoPage {
     pub(crate) rows: Vec<(SqlRow, Vec<SqlRow>)>,
 }
 
+#[inline(never)]
 pub(crate) fn opt_text(row: &SqlRow, col: &str) -> Option<String> {
     match row.columns.get(col) {
         Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
@@ -90,6 +91,7 @@ pub(crate) fn opt_text(row: &SqlRow, col: &str) -> Option<String> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn col_i64(row: &SqlRow, col: &str) -> i64 {
     match row.columns.get(col) {
         Some(SqlValue::Integer(n)) => *n,

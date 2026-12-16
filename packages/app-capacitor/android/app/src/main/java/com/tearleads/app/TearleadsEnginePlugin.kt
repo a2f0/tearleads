@@ -12,7 +12,7 @@ import java.util.concurrent.RejectedExecutionException
 
 /**
  * First-party Capacitor engine and keystore plugin backed by
- * `libtearleads_native.so` + `libtearleads_native_jni.so` (ABI v4) and
+ * `libtearleads_native.so` + `libtearleads_native_jni.so` and
  * Android Keystore.
  */
 @CapacitorPlugin(name = "TearleadsEngine")

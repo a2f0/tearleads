@@ -12,6 +12,7 @@ use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort a
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine_wasm::{
     EngineHostCallbacks, WasmEngineState, dispatch_engine_command_with_state,
+    dispatch_engine_proto_with_state,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
@@ -334,25 +335,18 @@ pub unsafe extern "C" fn tearleads_native_engine_open_persistent(
     }
 }
 
-/// Dispatches one JSON engine command envelope (`{"method": "...", "params": ...}`)
-/// against an open native engine handle and writes the UTF-8 JSON response.
-///
-/// Mirrors `EngineWasmHost`'s fail-closed trap lifecycle: if a command panics,
-/// `ffi_guard` catches the unwind before crossing FFI and the instance mutex
-/// remains poisoned until the caller closes and reopens the handle.
-///
-/// # Safety
-/// `req_ptr`/`req_len` must reference readable memory; `out_ptr` and `out_len`
-/// must be valid writable pointers.
 #[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tearleads_native_engine_call(
+unsafe fn run_native_engine_call<F>(
     handle: u64,
     req_ptr: *const u8,
     req_len: u64,
     out_ptr: *mut u64,
     out_len: *mut u64,
-) -> i32 {
+    dispatch: F,
+) -> i32
+where
+    F: FnOnce(&NativeEngineHost, &mut WasmEngineState, &[u8]) -> Vec<u8>,
+{
     // SAFETY: Guarded FFI entry point reading request bytes and writing output buffer.
     unsafe {
         ffi_guard(out_ptr, out_len, || {
@@ -381,10 +375,71 @@ pub unsafe extern "C" fn tearleads_native_engine_call(
                 return STATUS_ERROR;
             };
             let NativeEngineInstance { host, state } = &mut *inst;
-            let resp = dispatch_engine_command_with_state(host, state, req);
+            let resp = dispatch(host, state, req);
             write_output_buffer(resp, out_ptr, out_len);
             STATUS_OK
         })
+    }
+}
+
+/// Dispatches one JSON engine command envelope (`{"method": "...", "params": ...}`)
+/// against an open native engine handle and writes the UTF-8 JSON response.
+///
+/// Mirrors `EngineWasmHost`'s fail-closed trap lifecycle: if a command panics,
+/// `ffi_guard` catches the unwind before crossing FFI and the instance mutex
+/// remains poisoned until the caller closes and reopens the handle.
+///
+/// # Safety
+/// `req_ptr`/`req_len` must reference readable memory; `out_ptr` and `out_len`
+/// must be valid writable pointers.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tearleads_native_engine_call(
+    handle: u64,
+    req_ptr: *const u8,
+    req_len: u64,
+    out_ptr: *mut u64,
+    out_len: *mut u64,
+) -> i32 {
+    // SAFETY: Delegates directly to `run_native_engine_call` under the same contract.
+    unsafe {
+        run_native_engine_call(
+            handle,
+            req_ptr,
+            req_len,
+            out_ptr,
+            out_len,
+            dispatch_engine_command_with_state,
+        )
+    }
+}
+
+/// Dispatches one binary Protobuf `tearleads.core.v1.RpcRequest` targeting
+/// stateful `tearleads.engine.*` services against an open native engine handle
+/// and writes the encoded `tearleads.core.v1.RpcResponse` bytes.
+///
+/// # Safety
+/// `req_ptr`/`req_len` must reference readable memory; `out_ptr` and `out_len`
+/// must be valid writable pointers.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tearleads_native_engine_proto_call(
+    handle: u64,
+    req_ptr: *const u8,
+    req_len: u64,
+    out_ptr: *mut u64,
+    out_len: *mut u64,
+) -> i32 {
+    // SAFETY: Delegates directly to `run_native_engine_call` under the same contract.
+    unsafe {
+        run_native_engine_call(
+            handle,
+            req_ptr,
+            req_len,
+            out_ptr,
+            out_len,
+            dispatch_engine_proto_with_state,
+        )
     }
 }
 

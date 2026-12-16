@@ -213,7 +213,7 @@ function createNativeStorageManagers(
 
 /**
  * Greenfield desktop storage host: boots Electrobun unconditionally onto the
- * native Rust Tearleads engine (`libtearleads_native` ABI v4: SQLite3MultipleCiphers,
+ * native Rust Tearleads engine (`libtearleads_native`: SQLite3MultipleCiphers,
  * HMAC-named disk blobs, Loro CRDTs, FTS5, and ViewModels) and OS Keychain /
  * Credential Manager wrapping keys under `Utils.paths.userData`. Any native
  * library load failure aborts startup instead of falling back to WebView OPFS.

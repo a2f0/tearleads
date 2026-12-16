@@ -100,9 +100,9 @@
   <text x="220" y="352" class="name">engine-wasm</text>
   <text x="220" y="370" class="mono">wasm32-wasip1</text>
   <text x="220" y="388" class="meta">5 tearleads_host</text>
-  <text x="220" y="404" class="meta">imports, ≤ 1.35 MB gz</text>
-  <text x="220" y="424" class="meta">6 tearleads_engine_*</text>
-  <text x="220" y="440" class="meta">exports (JSON cmds)</text>
+  <text x="220" y="404" class="meta">imports, ≤ 2.42 MB gz</text>
+  <text x="220" y="424" class="meta">7 tearleads_engine_*</text>
+  <text x="220" y="440" class="meta">exports (JSON + Proto)</text>
   <text x="220" y="464" class="klabel">Opt-in browser</text>
   <text x="220" y="480" class="klabel">/engine-worker.js</text>
 

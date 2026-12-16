@@ -18,7 +18,7 @@ message BlobEncryptionOverride {
   // Raw 32-byte AES-256-GCM blob encryption key.
   bytes blob_key = 1;
   // Non-empty storage namespace bound into per-blob AAD.
-  string blob_namespace = 2;
+  string blob_namespace = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message WriteBlobRequest {

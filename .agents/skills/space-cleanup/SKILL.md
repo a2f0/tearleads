@@ -22,6 +22,14 @@ dry run until `--apply`.
   `agent-tool space [checkout...] [flags]`. With no names it covers the
   workspace and every checkout in `checkouts/`; names are checkout names or
   `owner/name`.
+- Across sibling clones and worktrees: add `--siblings` to include matching
+  clones beside the repository or workspace (matched by `origin` remote,
+  `matrix.json` `repos`, and `matrix-artifacts` rename aliases), matching
+  checkouts in sibling matrix workspaces, and linked Git worktrees.
+- For scheduled or overnight runs (for example a nightly Hermes cron): combine
+  `--siblings --builds --min-age 8h --apply` so repositories active within 8
+  hours are skipped while stale build outputs under long-idle agent windows
+  (no active worker children, no `--deps`) are still reclaimed.
 - If the pinned agent-tool predates the command, run
   `bunx --bun @a2f0/agent-tool@latest space`.
 
@@ -80,9 +88,12 @@ The command enforces these; keep them when cleaning by hand:
   delete `.env*`, `.secrets`, `.wrangler/state`, local databases, or anything
   under `../matrix-secrets`.
 - Skip a repository another process is working in (a dev server, a test run,
-  another agent session). Idle shells and the session running the command do
-  not count. When processes cannot be listed, the command stops instead of
-  guessing.
+  another agent session, a live `agent-tool proc` record, or an active Git lock
+  or rebase/merge). Idle shells and the session running the command do
+  not count; with `--min-age <duration>` and without `--deps`, an agent harness
+  running longer than `<duration>` with no active non-MCP worker children also
+  counts as idle once the repository has been quiet for `<duration>`. When
+  processes cannot be listed, the command stops instead of guessing.
 - Never delete clones, worktrees, branches, stashes, Docker data, Gradle
   caches, simulator devices (unavailable ones included: they keep app data),
   or iOS DeviceSupport on your own: the `--machine`

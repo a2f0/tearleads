@@ -1,3 +1,14 @@
+export {
+  BlobInfoAttachmentKind,
+  BlobInfoSortDirection,
+  BlobInfoSortKey,
+  BlobThumbnailStatus,
+  createEngineProtoClients,
+  type EngineProtoClients,
+  OrganizationBillingPhaseKind,
+  OrganizationBillingStatus,
+  OrganizationBillingSubscriptionSource,
+} from "./engineProtoClients";
 export type {
   EngineSliceId,
   EngineSliceParamsMap,

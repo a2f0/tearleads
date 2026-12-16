@@ -151,7 +151,11 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "installBlobKey" => cmd_install_blob_key(state, params),
         "clearSession" => Ok(cmd_clear_session(host, state)),
         "migrateSchema" => {
-            cmd_migrate_schema(host).inspect(|_| state.backup_sessions.sweep_orphaned_chunks(host))
+            migrate_schema_core(host, state)?;
+            Ok(json!({
+                "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
+                "tableCount": all_tables().len(),
+            }))
         }
         "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container(host, params),
         "getBoundUserId" => cmd_get_bound_user_id(host, params),
@@ -367,13 +371,14 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     }
 }
 
-fn cmd_migrate_schema<H: EngineHostCallbacks>(host: &H) -> Result<Value, (&'static str, String)> {
+pub(crate) fn migrate_schema_core<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Result<(), (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let now_ms = i64::try_from(host.now_ms()).unwrap_or(i64::MAX);
     ensure_full_database_schema(&mut storage, now_ms)
         .map_err(|err| ("schema_error", err.to_string()))?;
-    Ok(json!({
-        "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
-        "tableCount": all_tables().len(),
-    }))
+    state.backup_sessions.sweep_orphaned_chunks(host);
+    Ok(())
 }

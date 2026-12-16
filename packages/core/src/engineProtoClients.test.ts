@@ -300,6 +300,33 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     expect(() =>
       thumbnails.getBlobThumbnail({ storageKey: loneSurrogate }),
     ).toThrow(TearleadsCoreError);
+    // Nested message fields carrying [(require_well_formed) = true] also fail
+    // closed before encoding.
+    const badEncryption = {
+      blobKey: new Uint8Array(32).fill(7),
+      blobNamespace: loneSurrogate,
+    };
+    expect(() =>
+      blobs.writeBlob({
+        data: new Uint8Array([1]),
+        encryption: badEncryption,
+        storageKey: "valid-key",
+      }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      blobs.readBlob({ encryption: badEncryption, storageKey: "valid-key" }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      blobs.deleteBlob({ encryption: badEncryption, storageKey: "valid-key" }),
+    ).toThrow(TearleadsCoreError);
+    expect(() =>
+      billing.resolveBillingView({
+        billing: {
+          organizationId: loneSurrogate,
+          status: OrganizationBillingStatus.ACTIVE,
+        },
+      }),
+    ).toThrow(TearleadsCoreError);
     expect(calls).toHaveLength(9);
   });
 });

@@ -43,7 +43,7 @@ wasm-opt -Oz \
   --converge \
   --one-caller-inline-max-function-size=10 \
   --merge-similar-functions \
-  --reorder-functions \
+  --reorder-functions-by-name \
   --strip-producers \
   --enable-bulk-memory \
   --enable-bulk-memory-opt \

@@ -2,7 +2,7 @@ import Capacitor
 import Foundation
 
 /// First-party Capacitor engine and keystore plugin backed by
-/// `TearleadsNative.xcframework` (`libtearleads_native` ABI v4) and iOS Keychain.
+/// `TearleadsNative.xcframework` (`libtearleads_native`) and iOS Keychain.
 @objc(TearleadsEnginePlugin)
 final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "TearleadsEnginePlugin"
