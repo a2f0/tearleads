@@ -2,11 +2,6 @@
   "approvedStarExports": {
     "packages/api-shared/src/schema.ts": ["./schema/index"],
     "packages/api/src/worker/loro/index.ts": ["loro-crdt/web"],
-    "packages/client-sdk/src/data/documents/index.ts": [
-      "./documentSummary",
-      "./documentConstants",
-      "./documentContent"
-    ],
     "packages/crypto/src/keying/index.ts": [
       "./access/accessEvent",
       "./access/accessEventTypes",
@@ -49,10 +44,6 @@
       "lines": 534,
       "bytes": 16474
     },
-    "docs/developer/client-sdk/public-api.md": {
-      "lines": 814,
-      "bytes": 59717
-    },
     "docs/limits-hard.md": {
       "lines": 313,
       "bytes": 52242
@@ -76,14 +67,6 @@
     "formal/tla/document-sync/VoidUpdateProgress.tla": {
       "lines": 621,
       "bytes": 31883
-    },
-    "packages/client-sdk/src/index.ts": {
-      "lines": 553,
-      "bytes": 17301
-    },
-    "packages/client-sdk/src/workflows/README.md": {
-      "lines": 564,
-      "bytes": 37238
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

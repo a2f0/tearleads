@@ -49,24 +49,12 @@ test("the published manifest is consumable outside the workspace", () => {
     "./sqlite/sqlite3-licenses.md": "./sqlite/sqlite3-licenses.md",
     "./sqlite/tearleads_engine_wasm.wasm":
       "./sqlite/tearleads_engine_wasm.wasm",
-    "./testing": {
-      types: "./data/trustedUserIdentity/testFixtures.d.ts",
-      default: "./data/trustedUserIdentity/testFixtures.js",
-    },
   });
-  const { catalog }: { catalog: Record<string, string> } = JSON.parse(
-    readFileSync(join(import.meta.dir, "../../../package.json"), "utf8"),
-  );
-  expect(manifest.dependencies["loro-crdt"]).toBe(catalog["loro-crdt"]);
-  for (const [name, range] of Object.entries(manifest.dependencies)) {
-    if (name !== "loro-crdt") {
-      expect(range).toMatch(/^\^\d+\.\d+\.\d+$/);
-    }
+  for (const range of Object.values(manifest.dependencies)) {
+    expect(range).toMatch(/^\^\d+\.\d+\.\d+$/);
   }
   expect(Object.keys(manifest.dependencies)).toEqual([
     "@bufbuild/protobuf",
-    "drizzle-orm",
-    "loro-crdt",
     "zod",
   ]);
 });
@@ -176,12 +164,11 @@ test("the published README's relative links resolve inside the package", () => {
   }
 });
 
-test("the build ships the README and no tests besides the ./testing entry", () => {
+test("the build ships the README and no test modules", () => {
   expect(files).toContain("README.md");
   expect(
     files.filter((file) =>
       /\.(test|testFixtures|testUtils)\.(js|d\.ts)(\.map)?$/.test(file),
     ),
   ).toEqual([]);
-  expect(files).toContain("data/trustedUserIdentity/testFixtures.js");
 });

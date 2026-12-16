@@ -11,44 +11,6 @@ export {
   retryWhileDatabaseBusy,
 } from "../data/sqlite/availability/databaseBusyRetry";
 export { isDatabaseTransactionBusyError } from "../data/sqlite/availability/databaseUnavailable";
-export { clientSQLiteSchema } from "../data/sqlite/schema";
-export {
-  type ClientSQLiteDatabase as SQLiteDatabase,
-  type ClientSQLitePersistenceRuntime as SQLitePersistenceRuntime,
-  type ClientSQLiteTransactionScope as SQLiteTransaction,
-  getClientSQLitePersistenceRuntime as getSQLitePersistenceRuntime,
-} from "../data/sqlite/sqlitePersistenceRuntime";
-export {
-  assertRestorableLocalSchemaLedger,
-  type ClientSqlMutationObserver,
-  type ClientSqlStatementObserver,
-  createExecSql,
-  defineSqlTableSchema,
-  type ExecSql,
-  type ExecSqlClientLike,
-  ensureLocalSchemaMigrated,
-  ensureSqlTables,
-  isLocalSchemaMigrationLockTimeoutError,
-  LOCAL_SCHEMA_MIGRATION_LOCK_TIMEOUT_MESSAGE,
-  LOCAL_SCHEMA_MIGRATION_LOCK_TIMEOUT_MS,
-  LOCAL_SCHEMA_MIGRATIONS_TABLE,
-  LocalSchemaMigrationLockTimeoutError,
-  migrateLocalSchema,
-  type ObservedClientSqlMutation,
-  type ObservedClientSqlStatement,
-  observeClientSqlMutations,
-  observeClientSqlStatements,
-  resetConnectionSchemaMemo,
-  runSerializedSqlMutation,
-  type SqlArrayRow,
-  type SqlBind,
-  type SqlRow,
-  type SqlRowMode,
-  type SqlRowValue,
-  type SqlTableSchema,
-  unavailableExecSql,
-  withLocalSchemaMigrationLock,
-} from "../data/sqlite/sqlSchema";
 export {
   EPHEMERAL_STORAGE_POLICY,
   isPersistentStorageSupported,

@@ -7,10 +7,10 @@ import type {
 export type { BlobByteSourceInput };
 
 import type { BlobThumbnailRuntime } from "../../data/blobs/blobThumbnails";
-import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
+import type { DocumentProjectorRegistry } from "../../data/documents/documentKindTypes";
 import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
+import type { ExecSql } from "../../data/sqlite/sqlExec";
 
 export type WorkflowRuntimeDatabaseStatus =
   | "idle"

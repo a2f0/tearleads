@@ -6,21 +6,22 @@ const sdk = packageSourcePath.clientSdk;
 
 export const documentStoreClientSurface = [`${sdk}/client/documents/index.ts`];
 
-// Public stable document ID derivation helpers.
 export const documentProjectionContractsSurface = [
   `${sdk}/data/documents/shared/stableDocumentId.ts`,
 ];
 
 export const documentStoreSurface = [
-  `${sdk}/data/documents/index.ts`,
+  `${sdk}/data/documents/documentAttachment.ts`,
   `${sdk}/data/documents/documentCalendarProjection.ts`,
   `${sdk}/data/documents/documentConstants.ts`,
   `${sdk}/data/documents/documentKindRegistry.ts`,
-  `${sdk}/data/documents/documentKinds.ts`,
   `${sdk}/data/documents/documentKindTypes.ts`,
   `${sdk}/data/documents/documentRestore.ts`,
+  `${sdk}/data/documents/documentRowTypes.ts`,
+  `${sdk}/data/documents/documentSearchProjection.ts`,
   `${sdk}/data/documents/documentSummary.ts`,
   `${sdk}/data/documents/editAttribution.ts`,
+  `${sdk}/data/documents/envFile.ts`,
   `${sdk}/stores/documents/types.ts`,
   `${sdk}/workflows/documents/attachments/thumbnailDrawLog.ts`,
   `${sdk}/workflows/documents/history/documentHistoryChange.ts`,
@@ -34,14 +35,14 @@ export const containerContentsClientSurface = [
 ];
 
 export const containerContentsSurface = [
-  `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
   `${sdk}/stores/container-contents/types.ts`,
+  `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
   `${sdk}/workflows/container-contents/documentQueries/types.ts`,
   `${sdk}/workflows/container-contents/info/blobInfoTypes.ts`,
   `${sdk}/workflows/container-contents/info/containerInfo.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoRemote.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
+  `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
   `${sdk}/workflows/container-contents/search/searchTypes.ts`,
   `${sdk}/workflows/container-contents/syncState.ts`,
   `${sdk}/workflows/container-contents/systemSlot.ts`,
@@ -110,7 +111,6 @@ export const syncCoordinationSurface = [
 
 export const identitySurface = [
   `${sdk}/data/trustedUserIdentity/admission.ts`,
-  `${sdk}/data/trustedUserIdentity/index.ts`,
   `${sdk}/data/trustedUserIdentity/identityLink.ts`,
   `${sdk}/data/trustedUserIdentity/trustDomain.ts`,
   `${sdk}/data/trustedUserIdentity/validation.ts`,
@@ -118,16 +118,16 @@ export const identitySurface = [
 
 export const identitySessionClientSurface = [
   `${sdk}/client/identity/index.ts`,
-  `${sdk}/client/session/engineShellSession.ts`,
-  `${sdk}/client/session/sessionLifetime.ts`,
-  `${sdk}/client/twoFactor/index.ts`,
-  `${sdk}/client/twoFactor/twoFactorTypes.ts`,
   `${sdk}/client/identity/keyPackage.ts`,
   `${sdk}/client/identity/userIdentities.ts`,
+  `${sdk}/client/session/engineShellSession.ts`,
   `${sdk}/client/session/installDevice.ts`,
+  `${sdk}/client/session/sessionLifetime.ts`,
   `${sdk}/client/session/sessionRecoveryErrors.ts`,
   `${sdk}/client/session/sessionRootAuthority.ts`,
   `${sdk}/client/session/sessionTypes.ts`,
+  `${sdk}/client/twoFactor/index.ts`,
+  `${sdk}/client/twoFactor/twoFactorTypes.ts`,
 ];
 
 export const localKeyringSurface = [

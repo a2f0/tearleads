@@ -9,6 +9,7 @@ import {
   createContainerDocumentObjectSyncState,
   createDocumentProjectorRegistry,
   createEncryptedBlobStore,
+  createEngineRuntimeShell,
   createIndexedDbWrappingKeyKeystore,
   createLocalKeyring,
   createLocalStorageLocalKeyringManifestStore,
@@ -21,7 +22,6 @@ import {
   createWebViewLocalKeyring,
   DEFAULT_DOCUMENT_KIND,
   type DocumentAttachmentUpload,
-  getDocumentClientProjectionTables,
   isPinCodeWrappedLocalSecretEnvelope,
   readBlobByteSource,
   syncedContainerDocumentObjectSyncState,
@@ -44,6 +44,7 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(blobInfoInput.query).toBe("blob-1");
   expect(DEFAULT_DOCUMENT_KIND).toBe("note");
   expect(createDocumentProjectorRegistry).toBeFunction();
+  expect(createEngineRuntimeShell).toBeFunction();
   expect(createBlobByteSource).toBeFunction();
   expect(createEncryptedBlobStore).toBeFunction();
   expect(createBrowserLocalKeyring).toBeFunction();
@@ -58,19 +59,14 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(createWebViewLocalKeyring).toBeFunction();
   expect(isPinCodeWrappedLocalSecretEnvelope).toBeFunction();
   expect(readBlobByteSource).toBeFunction();
-  expect(getDocumentClientProjectionTables).toBeFunction();
   expect(createMemoryBlobStore).toBeFunction();
   expect(syncState.status).toBe("pending");
   expect(syncedContainerDocumentObjectSyncState.status).toBe("synced");
 });
 
-// The deliberate public runtime (value) surface of the root entry point. The
-// architecture lint guarantees the root barrel only re-exports from approved
-// facade modules, and knip treats this file as a package entry, so neither
-// catches a NEW symbol added to an already-approved facade barrel silently
-// widening the public API. This inventory does: any added/removed value export
-// fails here, forcing a reviewed, intentional contract change. When you mean to
-// change the public surface, update this list in the same PR.
+// The deliberate public runtime (value) surface of the root entry point. Any
+// added or removed value export fails here, forcing an intentional contract
+// review.
 const EXPECTED_ROOT_VALUE_EXPORTS = [
   "ApiRequestMetrics",
   "BACKUP_HEADER_SIZE",
@@ -80,18 +76,11 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "BackupRestoreConflictError",
   "Blobs",
   "ContainerPathTooDeepError",
-  "DEFAULT_DOCUMENT_ACCESS_EPOCH",
   "DEFAULT_DOCUMENT_ID",
   "DEFAULT_DOCUMENT_KIND",
   "DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME",
   "DOCUMENTS_APP_KIND",
   "DOCUMENT_CALENDAR_CATEGORIES",
-  "DOCUMENT_CALENDAR_RECURRENCES",
-  "DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS",
-  "DOCUMENT_SEARCH_MAX_BODY_CHARS",
-  "DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS",
-  "DOCUMENT_SEARCH_MAX_TITLE_CHARS",
-  "DOCUMENT_SEARCH_MAX_TYPE_CHARS",
   "DOCUMENT_SYNC_TRACE_FRAGMENT",
   "Database",
   "DirectCheckoutUnavailableError",
@@ -130,7 +119,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "UnreadablePrincipalMutationError",
   "UnverifiedUserIdentityError",
   "WRAPPED_LOCAL_SECRET_FORMAT",
-  "addDocumentAttachments",
   "backupFileRequiresPassword",
   "blobByteSourceInputLength",
   "blobThumbnailNamespace",
@@ -171,7 +159,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createWebViewLocalKeyring",
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
-  "defaultDocumentProjectorRegistry",
   "deriveContainerSystemSlot",
   "deriveOrganizationMetadataContainerSystemSlot",
   "deriveOrganizationRosterProfileContainerSystemSlot",
@@ -180,20 +167,13 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "deriveStableDocumentId",
   "deriveStoredDocumentTitle",
   "encodeLocalKeyringSqliteKey",
-  "ensureDocumentAttachmentStructure",
-  "extractStoredDocumentCalendarProjection",
-  "extractStoredDocumentSearchProjection",
-  "getDocumentAttachments",
-  "getDocumentClientProjectionTables",
   "getOrganizationProfileDocumentLocalId",
   "getRosterProfileDocumentLocalId",
   "getRuntimePeerSeed",
   "getStoredDocumentTypeLabel",
   "getUntitledDocumentTitle",
-  "initializeStoredDocumentKind",
   "isBlobThumbnailSourceType",
   "isDatabaseUnavailableError",
-  "isDocumentCalendarCategory",
   "isDocumentCalendarRecurrence",
   "isEmptyDocumentHistoryChange",
   "isPinCodeWrappedLocalSecretEnvelope",
@@ -201,26 +181,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "isValidCalendarClockTime",
   "isValidEnvFileVariableName",
   "isValidIsoCalendarDate",
-  "joinDocumentSearchParts",
-  "liftRootIdentitySuspension",
-  "listRootAuditEvents",
-  "listRootDataUsageReport",
-  "listRootIdentities",
-  "listRootIdentityOrganizations",
-  "listRootJobRuns",
-  "listRootJobs",
-  "listRootOrganizationIdentities",
-  "listRootOrganizationRevenuecatEvents",
-  "listRootOrganizations",
-  "listRootRevenuecatEventsReport",
-  "loadRootIdentity",
-  "loadRootJobRun",
-  "loadRootOpsHealthReport",
-  "loadRootOrganization",
-  "loadRootOrganizationDataUsage",
   "localKeyringScopeKey",
-  "normalizeDocumentCalendarProjection",
-  "normalizeDocumentSearchText",
   "normalizeLocalKeyringScope",
   "parseEnvFileText",
   "parseIdentityKeyPackage",
@@ -230,18 +191,11 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "readBackupFileHeader",
   "readBlobByteSource",
   "readOrganizationProfileName",
-  "readStoredDocumentState",
-  "readStringDocumentField",
-  "resolveOpIdAttribution",
   "resolveOrganizationBillingView",
   "rotateRuntimePeerSeed",
-  "sameDocumentAttachments",
   "serializeLocalKeyringManifest",
-  "summarizeDocumentContributors",
-  "suspendRootIdentity",
   "syncedContainerDocumentObjectSyncState",
   "wrapEncryptedBlobStore",
-  "writeStoredDocumentFields",
   "writerByPeerId",
 ] as const;
 

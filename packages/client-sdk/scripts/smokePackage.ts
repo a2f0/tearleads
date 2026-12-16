@@ -42,28 +42,18 @@ import {
   createDocumentSignerDeviceId,
   createEngineRuntimeShell,
 } from "@tearleads/client-sdk";
+import { isPlainRecord } from "@tearleads/client-sdk/engine-workflows";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
-import { trustedUserIdentityFromResponse } from "@tearleads/client-sdk/testing";
 
 test("the published package creates an engine runtime shell", () => {
   const tearleads = createEngineRuntimeShell();
   expect(tearleads.apiVersion.current).toBeNull();
   expect(createDocumentSignerDeviceId("abc")).toBe("signing-key:abc");
+  expect(isPlainRecord({ ok: true })).toBe(true);
 });
 
 test("the published SQLite entry purges nothing without OPFS", async () => {
   await expect(purgeOpfsSqliteDatabase("smoke.db")).resolves.toBeUndefined();
-});
-
-test("the published testing entry decodes an identity response", () => {
-  const identity = trustedUserIdentityFromResponse({
-    encapsulationKeyFingerprint: "encapsulation",
-    encapsulationPublicKey: "AQI=",
-    signingKeyFingerprint: "signing",
-    signingPublicKey: "AwQ=",
-    userId: "user-1",
-  });
-  expect([...identity.signingPublicKey]).toEqual([3, 4]);
 });
 
 test("the bundled @tearleads/core WASM runs ML-DSA-87 and ML-KEM-1024", async () => {
@@ -118,8 +108,8 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 await import("@tearleads/client-sdk");
+await import("@tearleads/client-sdk/engine-workflows");
 await import("@tearleads/client-sdk/sqlite");
-await import("@tearleads/client-sdk/testing");
 for (const file of [
   "engine-worker.js",
   "sqlite3.wasm",
@@ -150,22 +140,19 @@ const typecheckSource = `import {
   createEngineRuntimeShell,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import { isPlainRecord } from "@tearleads/client-sdk/engine-workflows";
 import {
   type CoLocatedRustEngineCoordinator,
   createBrowserRustEngineCoordinator,
   type CreateBrowserRustEngineCoordinatorOptions,
 } from "@tearleads/client-sdk/sqlite";
-import { createTestTrustedUserIdentity } from "@tearleads/client-sdk/testing";
 
 export const tearleads: Tearleads = createEngineRuntimeShell();
 export const coordinator: (
   options: CreateBrowserRustEngineCoordinatorOptions,
 ) => CoLocatedRustEngineCoordinator = createBrowserRustEngineCoordinator;
-export const identity = createTestTrustedUserIdentity({
-  signingKeyFingerprint: "signing",
-  signingPublicKey: new Uint8Array(),
-  userId: "user-1",
-});
+export const checkRecord: (value: unknown) => value is Record<string, unknown> =
+  isPlainRecord;
 `;
 
 function consumerTsconfig(
@@ -235,10 +222,8 @@ function writeConsumer(projectDir: string, tarball: string) {
   }
 }
 
-// Consumers typecheck with skipLibCheck: drizzle-orm's and loro-crdt's own
-// declarations do not typecheck without it. That setting also skips the SDK's
-// declarations, so check them again under TypeScript's default, failing on
-// errors in the consumer or the SDK and ignoring the dependencies' own.
+// Typecheck the consumer and the SDK's published declarations strictly,
+// ignoring third-party dependency declaration quirks.
 function typecheckDeclarations(projectDir: string, tsconfig: string) {
   const result = spawnSync("bun", ["x", "tsc", "-p", tsconfig], {
     cwd: projectDir,

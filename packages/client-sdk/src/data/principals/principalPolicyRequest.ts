@@ -24,7 +24,14 @@ import type {
   PutPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
-import type { UserEncryptionKeyTarget } from "../trustedUserIdentity";
+
+export interface UserEncryptionKeyTarget {
+  readonly userId: string;
+  readonly userDeviceStateHash: string;
+  readonly userKeyEpoch: number;
+  readonly keyFingerprint: string;
+  readonly publicKey: Uint8Array;
+}
 
 async function createPrincipalProjectionMember(
   identity: {
