@@ -11,13 +11,8 @@ import {
   type DomainScope,
 } from "../../data/shared/domainScope";
 import { createListenerSet } from "../../data/shared/listenerSet";
-import { unavailableExecSql } from "../../data/sqlite/sqlSchema";
-import {
-  disposeDomainSyncCoordinator,
-  getOrCreateDomainSyncCoordinator,
-  requestAllDomainSyncLanes,
-} from "../../data/sync/syncCoordinator";
-import { resolveIdentityTrustDomain } from "../../data/trustedUserIdentity";
+import { unavailableExecSql } from "../../data/sqlite/sqlExec";
+import { resolveIdentityTrustDomain } from "../../data/trustedUserIdentity/trustDomain";
 import type { Tearleads } from "../../Tearleads";
 import type { TearleadsOptions } from "../../TearleadsOptions";
 import type {
@@ -26,6 +21,10 @@ import type {
   WorkflowRuntimeInfraInput,
   WorkflowRuntimeStateInput,
 } from "../../workflows/shared/runtimeInput";
+import type {
+  Runtime,
+  WorkflowRuntimeInput,
+} from "../../workflows/shared/shellRuntimeTypes";
 import { Blobs, Thumbnails } from "../blobs";
 import type { DeviceFirst } from "../deviceFirst";
 import { logErrorToConsole } from "../host/logger";
@@ -55,7 +54,6 @@ import { Network } from "./network";
 import { reuseIfShallowEqual } from "./runtimeInputReuse";
 import { createRuntimeSubscription } from "./runtimeSubscription";
 import { SyncBillingGate } from "./syncBillingGate";
-import type { Runtime, WorkflowRuntimeInput } from "./workflowRuntime";
 
 export interface EngineRuntimeShellOptions extends TearleadsOptions {
   /**
@@ -134,18 +132,14 @@ function createShellDomainScopeTracker(input: {
   const syncDomainScope = (): DomainScope => {
     const nextKey = currentKey();
     if (domainScopeKey !== nextKey) {
-      const previous = domainScopeValue;
       domainScopeKey = nextKey;
       domainScopeValue = createDomainScope();
-      disposeDomainSyncCoordinator(previous);
     }
     return domainScopeValue;
   };
   const rotateDomainScope = (): void => {
-    const previous = domainScopeValue;
     domainScopeKey = currentKey();
     domainScopeValue = createDomainScope();
-    disposeDomainSyncCoordinator(previous);
     events.clear();
   };
   database.subscribe(syncDomainScope);
@@ -388,8 +382,7 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
     runtime,
     twoFactor: createTwoFactor(core.apiClient, core.session, {
       identity: core.identity,
-      onSessionVerified: () =>
-        requestAllDomainSyncLanes(core.syncDomainScope()),
+      onSessionVerified: () => {},
     }),
     userIdentities: createShellUserIdentities({
       identity: core.identity,
@@ -416,7 +409,6 @@ export function createEngineRuntimeShell(
     database: core.database,
     dispose() {
       core.thumbnails.dispose();
-      getOrCreateDomainSyncCoordinator(core.syncDomainScope()).dispose();
       core.security.retireScope();
     },
     get domainScope(): DomainScope {

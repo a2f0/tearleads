@@ -1,12 +1,5 @@
-import {
-  createProvisionedContainerSeeder,
-  type ProvisionedContainerSeeder,
-} from "./provisionedContainerSeeds";
-import {
-  createProvisionedPrincipalHistoryPrimer,
-  type ProvisionedPrincipalHistoryPrimer,
-  type ProvisionedPrincipalHistoryRuntime,
-} from "./provisionedPrincipalHistory";
+import type { ProvisionedContainerSeeder } from "./provisionedContainerSeeds";
+import type { ProvisionedPrincipalHistoryPrimer } from "./provisionedPrincipalHistory";
 
 /**
  * Seeds what a committed provisioning bootstrap already proves: the
@@ -18,15 +11,3 @@ export type ProvisionedStatePrimer = (
   input: Parameters<ProvisionedContainerSeeder>[0] &
     Parameters<ProvisionedPrincipalHistoryPrimer>[0],
 ) => Promise<void>;
-
-export function createProvisionedStatePrimer(
-  runtime: ProvisionedPrincipalHistoryRuntime,
-): ProvisionedStatePrimer {
-  const seedContainers = createProvisionedContainerSeeder(runtime);
-  const primePrincipalHistory =
-    createProvisionedPrincipalHistoryPrimer(runtime);
-  return async (input) => {
-    await seedContainers(input);
-    await primePrincipalHistory(input);
-  };
-}

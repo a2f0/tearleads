@@ -81,7 +81,7 @@ export const userDeviceEnrollments = sqliteTable(
  *   rotated to, at least.
  * - `updatedAt`: When the target was last recorded.
  */
-export const pendingPersonalOrgRotations = sqliteTable(
+const pendingPersonalOrgRotations = sqliteTable(
   "pending_personal_org_rotations",
   {
     identityTrustDomain: text("identity_trust_domain").notNull(),

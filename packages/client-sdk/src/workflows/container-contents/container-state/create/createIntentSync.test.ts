@@ -6,6 +6,7 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { createContainerContentsWorkflowRuntime } from "../../../../../test/helpers/workflows/containerContentsWorkflowRuntime";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
@@ -17,7 +18,6 @@ import {
   buildMaterializedContainerCreatePlan,
   childContainerWriterProjectionFromCreatePlan,
 } from "../../../containers/child/create";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import {
   type ContainerCreateIntentRecord,
   defaultContainerContentsPersistence,

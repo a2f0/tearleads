@@ -7,16 +7,14 @@ import type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
 } from "../../client";
-import type {
-  DocumentRestoreContent,
-  DocumentSummary,
-} from "../../data/documents";
+import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
+import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type { EngineClient } from "../../engine";
 import type {
   DocumentRestoreOptions,
   DocumentSnapshot,
   DocumentStoreRelinkInput,
-} from "../../stores/documents";
+} from "../../stores/documents/types";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {

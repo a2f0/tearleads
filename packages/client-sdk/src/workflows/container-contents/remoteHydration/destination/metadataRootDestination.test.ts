@@ -7,12 +7,12 @@ import {
 } from "../../../../../test/helpers/data/containerFixtures";
 import { createTestGroupMetadataProjection } from "../../../../../test/helpers/data/groupMetadataProjection";
 import { createGroupNameDirectory } from "../../../../../test/helpers/data/groupNameDirectory";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import {
   repairPolicyPages,
   repairProtectionLease,
 } from "../../../../../test/helpers/workflows/principalPolicyRepair";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import { verifyRemoteContainerDestination } from "./verifiedDestination";
 

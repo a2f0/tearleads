@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createEngineRuntimeShell } from "../../../../client/runtime/engineRuntimeShell";
 import { DocumentSyncUpdateIsolationError } from "../../../../data/documents/shared/sync/documentSyncUpdateIsolation";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DocumentRecordRepository } from "../../../../data/persistence/documents/records";
 import { runSerializedSqlMutation } from "../../../../data/sqlite/sqlExec";
-import { Tearleads } from "../../../../Tearleads";
 import type { DocumentState, DocumentStoreState } from "../state";
 import { captureDocumentStoreSyncGeneration } from "./syncGeneration";
 import { documentIncomingUpdateIsolationFailureHandler } from "./syncShared";
@@ -33,7 +33,7 @@ for (const runtimeKind of ["documents", "container-contents"] as const) {
       const database = await createTestExecSql("quarantine-diagnostics");
       const records = new DocumentRecordRepository(database.execSql);
       const reported: unknown[] = [];
-      const sdk = new Tearleads({
+      const sdk = createEngineRuntimeShell({
         logger: {
           log: () => undefined,
           logError: (_message, error) => {

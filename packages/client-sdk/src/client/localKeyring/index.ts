@@ -17,16 +17,13 @@ export {
   assertWrappedLocalSecretEnvelope,
   readWrappedLocalSecretEnvelope,
 } from "./envelope";
-export type { IndexedDbWrappingKeyKeystoreOptions } from "./indexedDbKeystore";
 export { createIndexedDbWrappingKeyKeystore } from "./indexedDbKeystore";
-export type { IndexedDbLocalKeyringManifestStoreOptions } from "./indexedDbManifestStore";
 export { createIndexedDbLocalKeyringManifestStore } from "./indexedDbManifestStore";
 export {
   readObject,
   readString,
   readVersion1,
 } from "./jsonReaders";
-export type { LocalStorageLocalKeyringManifestStoreOptions } from "./localStorageManifestStore";
 export { createLocalStorageLocalKeyringManifestStore } from "./localStorageManifestStore";
 export {
   parseLocalKeyringManifest,
@@ -36,14 +33,7 @@ export {
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
 } from "./memory";
-export type {
-  LegacyWrappingKeyKeystoreFallback,
-  NativeBridgeKeystoreEnsureResult,
-  NativeBridgeKeystoreTransport,
-  NativeBridgeKeystoreUnwrapResult,
-  NativeBridgeKeystoreWrapResult,
-  NativeBridgeWrappingKeyKeystoreOptions,
-} from "./nativeBridgeKeystore";
+export type { NativeBridgeKeystoreTransport } from "./nativeBridgeKeystore";
 export { createNativeBridgeWrappingKeyKeystore } from "./nativeBridgeKeystore";
 export { assertNonEmptyString, copyBytes } from "./primitives";
 export {
@@ -60,18 +50,14 @@ export type {
   LocalKeyPurpose,
   LocalKeyring,
   LocalKeyringManifest,
-  LocalKeyringManifestFormat,
   LocalKeyringManifestStorage,
   LocalKeyringManifestStore,
-  LocalKeyringOptions,
   LocalKeyringScope,
   LocalKeyringSession,
   LocalSecretContext,
-  NormalizedLocalKeyringScope,
   UnwrapLocalSecretInput,
   WrapLocalSecretInput,
   WrappedLocalSecretEnvelope,
-  WrappedLocalSecretFormat,
   WrappingKeyHandle,
   WrappingKeyKeystore,
   WrappingKeyMaterialStorage,

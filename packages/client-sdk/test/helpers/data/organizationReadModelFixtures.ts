@@ -2,7 +2,6 @@ import type {
   ListOrganizationGroupsResponse,
   OrganizationContainerGrantsResponse,
   OrganizationDataUsageResponse,
-  OrganizationGroupContainersResponse,
   OrganizationUserDetailResponse,
   PrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
@@ -173,25 +172,6 @@ export const organizationPrincipalPolicy: PrincipalPolicyBundleResponse = {
       principalId: organizationId,
     },
   })),
-};
-
-export const containers: OrganizationGroupContainersResponse = {
-  organizationId,
-  groupId,
-  containers: [
-    {
-      accessLevel: "read",
-      containerId: "container-1",
-      createdAt: "2026-05-16T12:00:00.000Z",
-      depth: 0,
-      isBuiltin: false,
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: "metadata-state-hash",
-      metadataDocumentId: null,
-      parentId: null,
-      updatedAt: "2026-05-16T12:30:00.000Z",
-    },
-  ],
 };
 
 const grants: OrganizationContainerGrantsResponse = {

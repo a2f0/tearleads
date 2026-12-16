@@ -4,7 +4,6 @@ import { createBlobStore } from "../../data/blobs/createBlobStore";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { PreparedIdentityChange } from "../identity";
 
-export type { ThumbnailBackfillPhase } from "./thumbnailBackfillMachine";
 export { Thumbnails } from "./thumbnails";
 
 export type BlobStoreFactory = (namespace: string) => BlobStore;

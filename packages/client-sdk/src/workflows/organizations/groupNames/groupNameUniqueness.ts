@@ -152,7 +152,7 @@ export async function verifyDirectoryGroup(
  * walk isolates it rather than failing every name in the organization, but it
  * still records the incident: only a dishonest admin signs such a name.
  */
-export async function readDirectoryGroupName(
+async function readDirectoryGroupName(
   input: Pick<
     DirectoryGroupWalkInput,
     "readEncryptedName" | "reportSecurityIncident" | "organizationId"

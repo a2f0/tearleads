@@ -1,11 +1,11 @@
-import {
-  PurgedOrganizationRecoveryBillingRequiredError,
-  type SessionCreateOrganizationResult,
-  type SessionRecoverOrganizationResult,
-} from "../../client";
+import { PurgedOrganizationRecoveryBillingRequiredError } from "../../client/session/sessionRecoveryErrors";
+import type {
+  SessionCreateOrganizationResult,
+  SessionRecoverOrganizationResult,
+} from "../../client/session/sessionTypes";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { resolveOrganizationBillingView } from "../../workflows/organizations";
+import { resolveOrganizationBillingView } from "../../workflows/organizations/billing";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {

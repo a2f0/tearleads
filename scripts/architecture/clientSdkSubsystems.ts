@@ -357,10 +357,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     responsibility:
       "Durable, redacted detection records for terminal client trust-boundary verification failures.",
     seam: "data/shared/securityIncidents",
-    paths: [
-      `${sdk}/data/shared/securityIncidents.ts`,
-      `${sdk}/data/persistence/securityIncidentPersistence.ts`,
-    ],
+    paths: [`${sdk}/data/shared/securityIncidents.ts`],
     surface: securityIncidentSurface,
     tables: securityIncidentTables,
   },
@@ -407,10 +404,9 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     package: "client-sdk",
     responsibility:
       "The Tearleads facade that wires every SDK subsystem object, the runtime-snapshot projector, the SQLite database handle, the events/network/API-version state, logging, the platform I/O capability contracts (NetworkStatusSource, FileSaver), and the package root entry point.",
-    seam: "new Tearleads(options); the package root index",
+    seam: "createEngineRuntimeShell(options); the package root index",
     paths: [
       `${sdk}/Tearleads.ts`,
-      `${sdk}/TearleadsImpl.ts`,
       `${sdk}/TearleadsOptions.ts`,
       `${sdk}/client/index.ts`,
       `${sdk}/client/runtime/`,

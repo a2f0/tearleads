@@ -1,7 +1,7 @@
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createDomainScope } from "../../../../data/shared/domainScope";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import type { ContainerMoveIntentRecord } from "../../containerPersistence";
 import type { ContainerState } from "../../remoteHydration";
 import type { ContainerMoveIntentSyncState } from "../types";

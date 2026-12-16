@@ -6,25 +6,16 @@ import {
   listRetainedContainerMetadata,
 } from "../../../data/persistence/container-contents/containerRecoveryPersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import type {
+  RecoveryFolder,
+  RecoveryOrganizationQueryInput,
+} from "../documentQueries/types";
 import {
   createContainerMetadataDocument,
   readContainerMetadataValue,
 } from "../metadata/containerMetadataDocument";
 
-export interface RecoveryFolder {
-  containerId: string;
-  organizationId: string;
-  name: string;
-  icon: string | null;
-  pendingUpdateCount: number;
-  hasStructuralIntent: boolean;
-  revision: string;
-}
-
-export interface RecoveryOrganizationQueryInput {
-  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  currentOrganizationId: string | null;
-}
+export type { RecoveryFolder, RecoveryOrganizationQueryInput };
 
 export function createFolderRecoveryQueries(execSql: ExecSql) {
   return {

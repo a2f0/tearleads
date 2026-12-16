@@ -4,18 +4,24 @@ import type {
   UpdateOrganizationRosterEntryRequest,
 } from "@tearleads/validators/request";
 import type {
-  OrganizationContainerGrantResponse,
-  OrganizationContainerGrantsResponse,
-  OrganizationDirectoryResponse,
   OrganizationDirectoryUserResponse,
-  OrganizationGroupContainerResponse,
-  OrganizationGroupContainersResponse,
-  OrganizationGroupSummaryResponse,
   OrganizationProfileResponse,
-  OrganizationReadModelGroupMemberResponse,
-  OrganizationUserDetailResponse,
 } from "@tearleads/validators/response";
 import type { OrganizationGroupPolicyHistory } from "../policyHistory/policyHistoryReadModel";
+import type {
+  OrganizationContainerGrant,
+  OrganizationContainerGrants,
+  OrganizationDirectory,
+  OrganizationDirectoryAndGroups,
+  OrganizationDirectoryUser,
+  OrganizationGroupContainer,
+  OrganizationGroupContainers,
+  OrganizationGroupMember,
+  OrganizationGroupMembers,
+  OrganizationGroupSummary,
+  OrganizationProfile,
+  OrganizationUserDetail,
+} from "./types";
 
 export type {
   OrganizationGroupPolicyHistory,
@@ -33,55 +39,20 @@ export {
   buildOrganizationGroupPolicyHistory,
   buildOrganizationPolicyHistory,
 } from "../policyHistory/policyHistoryReadModel";
-
-export type OrganizationDirectory = OrganizationDirectoryResponse;
-export type OrganizationDirectoryUser = OrganizationDirectoryUserResponse;
-export type OrganizationProfile = OrganizationProfileResponse;
-export type OrganizationGroupContainer = OrganizationGroupContainerResponse & {
-  readonly containerDisplayName: string | null;
+export type {
+  OrganizationContainerGrant,
+  OrganizationContainerGrants,
+  OrganizationDirectory,
+  OrganizationDirectoryAndGroups,
+  OrganizationDirectoryUser,
+  OrganizationGroupContainer,
+  OrganizationGroupContainers,
+  OrganizationGroupMember,
+  OrganizationGroupMembers,
+  OrganizationGroupSummary,
+  OrganizationProfile,
+  OrganizationUserDetail,
 };
-export type OrganizationContainerGrant = OrganizationContainerGrantResponse & {
-  readonly groupName: string | null;
-  readonly containerDisplayName: string | null;
-};
-export interface OrganizationGroupContainers
-  extends Omit<OrganizationGroupContainersResponse, "containers"> {
-  readonly containers: OrganizationGroupContainer[];
-}
-export interface OrganizationContainerGrants
-  extends Omit<OrganizationContainerGrantsResponse, "grants"> {
-  readonly grants: OrganizationContainerGrant[];
-}
-export interface OrganizationUserDetail
-  extends Omit<OrganizationUserDetailResponse, "grants" | "groups"> {
-  readonly groups: OrganizationGroupSummary[];
-  readonly grants: {
-    readonly directGrants: OrganizationContainerGrant[];
-    readonly groupGrants: OrganizationContainerGrant[];
-  };
-}
-/** A projected group member: public keys live in the directory lane only. */
-export type OrganizationGroupMember = OrganizationReadModelGroupMemberResponse;
-export interface OrganizationGroupMembers {
-  readonly groupId: string;
-  readonly members: OrganizationGroupMember[];
-  readonly organizationId: string;
-}
-export type OrganizationGroupSummary = OrganizationGroupSummaryResponse & {
-  readonly name: string;
-  /**
-   * The group's signed name does not open under the metadata key this member
-   * holds; only a dishonest admin signs such a name. `name` is then empty, and
-   * the group must not be offered for selection by name.
-   */
-  readonly nameUnreadable: boolean;
-};
-export interface OrganizationDirectoryAndGroups {
-  readonly directory: OrganizationDirectory;
-  readonly groups: ReadonlyArray<OrganizationGroupSummary>;
-  readonly memberGroupId: string;
-  readonly readModelCursor: string;
-}
 
 export interface OrganizationGroupDetails {
   readonly members: OrganizationGroupMembers | null;

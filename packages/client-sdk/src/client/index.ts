@@ -3,7 +3,11 @@ export {
   createDomainScope,
   type DomainScope,
 } from "../data/shared/domainScope";
-export { createContainerDocumentObjectSyncState } from "../workflows/container-contents/syncState";
+export {
+  createContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../workflows/container-contents/syncState";
+export type { ContainerContentsStoreRuntime } from "../workflows/shared/shellRuntimeTypes";
 export {
   createUnavailableDirectCheckout,
   type DirectCheckoutAppearance,
@@ -25,24 +29,20 @@ export {
   type RevenueCatBackend,
   type RevenueCatCustomerInfo,
   type RevenueCatPackage,
-  type RevenueCatPurchasesConfig,
   type SyncPurchaseResult,
   type SyncSubscriptionOption,
 } from "./billing/purchases";
 export {
   type BlobStoreFactory,
   Blobs,
-  type ThumbnailBackfillPhase,
   Thumbnails,
 } from "./blobs";
 export type {
   BlobInfo,
-  BlobInfoAttachmentKind,
   BlobInfoDocumentReference,
   BlobInfoInput,
   BlobInfoList,
   BlobInfoSort,
-  BlobInfoSortDirection,
   BlobInfoSortKey,
   CalendarItemRow,
   CalendarQueryScope,
@@ -53,18 +53,14 @@ export type {
   ContainerContents,
   ContainerContentsContextValue,
   ContainerContentsStore,
-  ContainerContentsStoreOptions,
-  ContainerDocumentLinkInput,
   ContainerDocumentLinks,
   ContainerDocumentObjectSyncState,
   ContainerDocumentObjectSyncStatus,
   ContainerDocumentQueries,
   ContainerDocumentSidebarRow,
   ContainerInfo,
-  ContainerInfoInput,
   ContainerItemRow,
   ContainerItemSort,
-  ContainerItemSortDirection,
   ContainerItemSortKey,
   ContainerNode,
   ContainerShareAccessLevel,
@@ -72,48 +68,26 @@ export type {
   CopyDocumentToContainerResult,
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
-  DocumentCalendarBackfillProgress,
-  DocumentCalendarBackfillStatus,
   DocumentInfo,
-  DocumentInfoInput,
   DocumentSearchBackfillProgress,
-  DocumentSearchBackfillStatus,
   DocumentSearchContainerRow,
   DocumentSearchDocumentRow,
   DocumentSearchInput,
   DocumentSearchItemKind,
-  DocumentSearchMatchField,
   DocumentSearchResult,
   DocumentSearchResultRow,
   DocumentSearchScope,
-  DocumentSearchSnippet,
   DocumentSearchSnippetSegment,
   DocumentSearchSort,
-  DocumentSearchSortDirection,
   DocumentSearchSortKey,
-  EnsureDocumentCalendarIndexOptions,
-  EnsureDocumentSearchIndexOptions,
-  LinkDocumentToContainerInput,
-  ListCalendarSourcesInput,
-  ListCalendarSourcesResult,
   MergeDocumentSummary,
   MoveDocumentToContainerInput,
   OpenContainerDocumentInput,
   PendingWriteQueueItem,
-  PendingWriteQueueItemStatus,
-  PendingWriteQueueObjectKind,
   PendingWriteQueueOperation,
-  PendingWriteQueueOperationKind,
-  PendingWriteQueueOperationStatus,
-  PurgeDocumentInput,
   PurgeDocumentResult,
-  QueryCalendarItemsInput,
-  QueryCalendarItemsResult,
-  SearchCalendarItemsInput,
   SearchCalendarItemsResult,
-  SetActiveDocumentContainerInput,
   SetLinkedContainerIdsForDocument,
-  UnlinkDocumentFromContainerInput,
 } from "./containerContents";
 export type {
   DeviceFirst,
@@ -131,12 +105,9 @@ export type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
   DocumentContextValue,
-  DocumentFoundingUpdate,
   DocumentHistory,
   DocumentHistoryChange,
-  DocumentHistoryRowChange,
   DocumentHistoryStop,
-  DocumentHistoryTextChange,
   DocumentHistoryVerification,
   DocumentHistoryVerificationOptions,
   DocumentHistoryVerificationProgress,
@@ -144,39 +115,22 @@ export type {
   DocumentHistoryVerificationUnavailable,
   DocumentHistoryVerifiedRange,
   DocumentHistoryVersion,
-  DocumentHistoryVersionEntry,
   DocumentHistoryView,
   DocumentList,
-  DocumentSort,
-  DocumentSortDirection,
-  DocumentSortKey,
   DocumentStore,
-  DocumentSubscriptionOptions,
   Documents,
   DocumentsRuntime,
-  ListDocumentsInput,
   OpenDocumentInput,
-  OpenDocumentOptions,
   PersistedDocumentListener,
   RetryDocumentDownloadInput,
-  SeededDocumentInput,
 } from "./documents";
 export type { FileSaver, SaveFileRequest } from "./host/fileSaver";
-export type { Logger } from "./host/logger";
-export type {
-  Identity,
-  IdentityGenerationResult,
-  IdentityListener,
-  IdentityOptions,
-  IdentitySnapshot,
-} from "./identity";
+export type { IdentitySnapshot } from "./identity";
 export {
   createIdentityKeyPackage,
-  type DeviceBackedIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
   parseIdentityKeyPackage,
-  type RootIdentityKeyPackage,
   type RootPublicIdentity,
 } from "./identity/keyPackage";
 export {
@@ -185,32 +139,15 @@ export {
   type UserIdentities,
 } from "./identity/userIdentities";
 export type {
-  BrowserLocalKeyringOptions,
-  IndexedDbLocalKeyringManifestStoreOptions,
-  IndexedDbWrappingKeyKeystoreOptions,
-  LegacyWrappingKeyKeystoreFallback,
   LocalKeyPurpose,
   LocalKeyring,
   LocalKeyringManifest,
-  LocalKeyringManifestFormat,
-  LocalKeyringManifestStorage,
   LocalKeyringManifestStore,
-  LocalKeyringOptions,
   LocalKeyringScope,
   LocalKeyringSession,
   LocalSecretContext,
-  LocalStorageLocalKeyringManifestStoreOptions,
-  NativeBridgeKeystoreEnsureResult,
   NativeBridgeKeystoreTransport,
-  NativeBridgeKeystoreUnwrapResult,
-  NativeBridgeKeystoreWrapResult,
-  NativeBridgeWrappingKeyKeystoreOptions,
-  NormalizedLocalKeyringScope,
-  UnwrapLocalSecretInput,
-  WrapLocalSecretInput,
   WrappedLocalSecretEnvelope,
-  WrappedLocalSecretFormat,
-  WrappingKeyHandle,
   WrappingKeyKeystore,
   WrappingKeyMaterialStorage,
 } from "./localKeyring";
@@ -234,20 +171,12 @@ export {
   serializeLocalKeyringManifest,
   WRAPPED_LOCAL_SECRET_FORMAT,
 } from "./localKeyring";
-export type {
-  LocalKeyringPinCode,
-  PinCodeBrowserLocalKeyringOptions,
-  PinCodeWrappingKeyKeystoreOptions,
-} from "./localKeyring/localKeyringPinCode";
 export {
   createPinCodeBrowserLocalKeyring,
   createPinCodeWrappingKeyKeystore,
   isPinCodeWrappedLocalSecretEnvelope,
 } from "./localKeyring/localKeyringPinCode";
 export type {
-  AbandonOrganizationPolicyMutationInput,
-  AddOrganizationGroupUserInput,
-  DiscardUnreadableOrganizationPolicyMutationInput,
   LocalOrganizationSummary,
   OrganizationBilling,
   OrganizationBillingHistory,
@@ -258,24 +187,19 @@ export type {
   OrganizationContainerGrants,
   OrganizationDataUsage,
   OrganizationDeviceDataUsage,
-  OrganizationDeviceDocumentUsageCategoryBreakdown,
   OrganizationDirectory,
   OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
-  OrganizationGrantRef,
   OrganizationGroupContainer,
   OrganizationGroupContainers,
-  OrganizationGroupDetails,
   OrganizationGroupMember,
   OrganizationGroupMembers,
-  OrganizationGroupMutationReceipt,
   OrganizationGroupMutationResult,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
   OrganizationLeaveRequestResult,
   OrganizationMembership,
   OrganizationMemberships,
-  OrganizationPolicyGrantChange,
   OrganizationPolicyGroupChange,
   OrganizationPolicyHistory,
   OrganizationPolicyHistoryEntry,
@@ -283,32 +207,17 @@ export type {
   OrganizationSyncPauseResult,
   Organizations,
   OrganizationUserDetail,
-  RemoveOrganizationGroupUserInput,
 } from "./organizations";
 export {
-  createContainerContentsStoreWorkflowRuntime,
-  createContainerContentsWorkflowRuntime,
-} from "./runtime/containerContentsRuntime";
-export {
   Database,
-  type DatabaseListener,
-  type DatabaseOptions,
   type DatabaseSnapshot,
   type DatabaseStatus,
 } from "./runtime/database";
 export {
-  createDocumentsWorkflowRuntime,
-  type DocumentsWorkflowRuntimeInput,
-} from "./runtime/documentsRuntime";
-export {
   createEngineRuntimeShell,
   type EngineRuntimeShellOptions,
 } from "./runtime/engineRuntimeShell";
-export {
-  Events,
-  type EventsListener,
-  type EventsSnapshot,
-} from "./runtime/events";
+export { Events } from "./runtime/events";
 export {
   createBrowserNetworkStatusSource,
   Network,
@@ -316,19 +225,10 @@ export {
   type NetworkMode,
   type NetworkStatusSource,
 } from "./runtime/network";
-export type {
-  PrincipalHistoryKeyProvider,
-  PrincipalHistoryKeyScope,
-} from "./runtime/principalHistoryProtection";
-export {
-  SyncBillingGate,
-  type SyncBillingGateListener,
-} from "./runtime/syncBillingGate";
+export { SyncBillingGate } from "./runtime/syncBillingGate";
 export type {
   SecurityIncident,
-  SecurityIncidentListener,
   SecurityIncidentObjectKind,
-  SecurityIncidents,
 } from "./securityIncidents";
 export type {
   EngineShellSessionRenewalResult,
@@ -349,20 +249,15 @@ export type {
   StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
-  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";
 export { PurgedOrganizationRecoveryBillingRequiredError } from "./session/sessionRecoveryErrors";
 export type {
-  CreateOrganizationOptions,
   Session,
   SessionContext,
   SessionCreateOrganizationResult,
-  SessionListener,
   SessionRecoverOrganizationResult,
-  SessionRegistrationRefusal,
-  SessionRegistrationResult,
   SessionSnapshot,
   SessionTwoFactorCode,
   UserSession,

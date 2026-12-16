@@ -387,27 +387,6 @@ export async function buildRemoveGroupUserPolicyRequest(
   });
 }
 
-export async function buildRotateGroupKeyPolicyRequest(
-  input: BuildGroupMembershipMutationInput & {
-    readonly currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;
-    readonly currentUsers: ReadonlyArray<TrustedUserIdentity>;
-  },
-): Promise<PutPrincipalPolicyRequest> {
-  input = {
-    ...input,
-    currentUserEncryptionKeys: structuredClone(input.currentUserEncryptionKeys),
-    currentUsers: structuredClone(input.currentUsers),
-  };
-  return withVerifiedGroupMutation(input, async (input) => {
-    return buildRotatedKeyGroupPolicyRequest(
-      input,
-      [...input.currentPolicy.currentProjection],
-      input.currentUsers,
-      input.currentUserEncryptionKeys,
-    );
-  });
-}
-
 export async function buildGroupAccessSetShrinkPolicyRequest(
   input: BuildGroupMembershipMutationInput & {
     readonly currentUserEncryptionKeys: ReadonlyArray<UserEncryptionKeyTarget>;

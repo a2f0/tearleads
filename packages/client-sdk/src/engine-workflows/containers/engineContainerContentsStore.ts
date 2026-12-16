@@ -3,12 +3,13 @@ import {
   type EngineWasmContainerSummary,
 } from "@tearleads/core/engine-wasm";
 
-import type { ContainerContentsStore, ContainerNode } from "../../client";
-import type { EngineClient } from "../../engine";
 import type {
-  ContainerContentsSnapshot,
+  ContainerContentsStore,
   ContainerContentsStoreRuntime,
-} from "../../stores/container-contents";
+  ContainerNode,
+} from "../../client";
+import type { EngineClient } from "../../engine";
+import type { ContainerContentsSnapshot } from "../../stores/container-contents/types";
 import {
   createEngineContainerStoreOperations,
   type EngineContainerOpsContext,

@@ -4,7 +4,7 @@ import type {
   ContainerContentsStoreOptions,
   ContainerNode,
 } from "../../stores/container-contents/types";
-import type { ContainerContentsStoreWorkflowRuntime } from "../../workflows/container-contents/runtime";
+import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
 
 export type DocumentIndexState =
   | { readonly status: "idle" }
@@ -53,7 +53,7 @@ export interface LocalProjectionView {
   getSnapshot: () => LocalProjectionSnapshot;
   subscribe: (listener: () => void) => () => void;
   setActiveContainer: (containerId: string | null) => void;
-  updateRuntime: (runtime: ContainerContentsStoreWorkflowRuntime) => void;
+  updateRuntime: (runtime: ContainerContentsStoreRuntime) => void;
 }
 
 export type ReconcilePriority = "active" | "idle";

@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createEngineRuntimeShell } from "../../../../client/runtime/engineRuntimeShell";
 import { defaultDocumentProjectorRegistry } from "../../../../data/documents/documentKinds";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DATABASE_BUSY_RUN_LIMIT } from "../../../../data/sqlite/availability/databaseBusyRetry";
-import { Tearleads } from "../../../../Tearleads";
-import type { DocumentsPersistence } from "../../../../workflows/documents";
+import {
+  createDocumentsWorkflowRuntime,
+  type DocumentsPersistence,
+} from "../../../../workflows/documents";
 import { openDocumentHistory } from "../../../../workflows/documents/history/documentHistory";
 import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
 import { setDocumentText } from "../mutations";
@@ -49,7 +52,7 @@ test("restoreDocumentStoreContent retries busy persist refusals as one history s
   const database = await createTestExecSql("restore-busy-retry");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -89,7 +92,11 @@ test("restoreDocumentStoreContent retries busy persist refusals as one history s
         return sqlDocumentsPersistence.commitDocumentMutation(...args);
       },
     };
-    const runtime = sdk.documents.workflowRuntime();
+    const runtime = createDocumentsWorkflowRuntime({
+      ...sdk.documents.workflowRuntime(),
+      deleteDocumentPlacements: async () => undefined,
+      resolveTrustedUserIdentity: async () => null,
+    });
     const coldState = createDocumentStoreState(
       "restore-busy",
       {
@@ -135,7 +142,7 @@ test("restoreDocumentStoreContent retries busy persist refusals as one history s
 test("restoreDocumentStoreContent retries busy refusals on a no-op restore", async () => {
   const database = await createTestExecSql("restore-busy-noop");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -163,7 +170,11 @@ test("restoreDocumentStoreContent retries busy refusals on a no-op restore", asy
         return sqlDocumentsPersistence.commitDocumentMutation(...args);
       },
     };
-    const runtime = sdk.documents.workflowRuntime();
+    const runtime = createDocumentsWorkflowRuntime({
+      ...sdk.documents.workflowRuntime(),
+      deleteDocumentPlacements: async () => undefined,
+      resolveTrustedUserIdentity: async () => null,
+    });
     const state = createDocumentStoreState(
       "restore-noop-busy",
       {
@@ -192,7 +203,7 @@ test("restoreDocumentStoreContent retries busy refusals on a no-op restore", asy
 test("restoreDocumentStoreContent returns false and reports when busy retries exhaust", async () => {
   const database = await createTestExecSql("restore-busy-exhausted");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -220,7 +231,11 @@ test("restoreDocumentStoreContent returns false and reports when busy retries ex
         throw busyRefusal();
       },
     };
-    const runtime = sdk.documents.workflowRuntime();
+    const runtime = createDocumentsWorkflowRuntime({
+      ...sdk.documents.workflowRuntime(),
+      deleteDocumentPlacements: async () => undefined,
+      resolveTrustedUserIdentity: async () => null,
+    });
     const state = createDocumentStoreState(
       "restore-exhausted",
       {

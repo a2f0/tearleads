@@ -60,7 +60,10 @@ function effectivePrimaryKeyColumns(table: {
  * Tables whose legacy TypeScript Drizzle schema has already been retired as
  * part of #3840 and are now owned exclusively by Rust (`packages/core`).
  */
-const RETIRED_LEGACY_TS_TABLES = new Set(["contact_projection"]);
+const RETIRED_LEGACY_TS_TABLES = new Set([
+  "contact_projection",
+  "pending_personal_org_rotations",
+]);
 
 /**
  * Keeps the remaining legacy TypeScript Drizzle SQLite schema in

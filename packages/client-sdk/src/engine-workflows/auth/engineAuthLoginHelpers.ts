@@ -5,10 +5,12 @@ import type {
   SessionContext,
   SessionSnapshot,
 } from "../../client";
-import { createDocumentSignerDeviceId } from "../../data/documents";
+import {
+  createDocumentSignerDeviceId,
+  DOCUMENTS_APP_KIND,
+} from "../../data/documents/documentConstants";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { DOCUMENTS_APP_KIND } from "../../workflows/documents";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,

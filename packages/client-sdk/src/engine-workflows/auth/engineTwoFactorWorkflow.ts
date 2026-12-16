@@ -4,7 +4,7 @@ import {
   TwoFactorRequestError,
   type TwoFactorSetup,
   type TwoFactorStatus,
-} from "../../client";
+} from "../../client/twoFactor/twoFactorTypes";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {

@@ -26,7 +26,7 @@ import { createSyntheticUserEncryptionKeyTarget } from "../../../../test/helpers
 import type {
   AddOrganizationGroupUserInput,
   RemoveOrganizationGroupUserInput,
-} from "../../../client/organizations";
+} from "../../../client/organizations/organizationsTypes";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { PrincipalPolicyBundleRepository } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import { buildInitialOrganizationPolicyRequest } from "../../../data/principals/organizationPolicyRequest";

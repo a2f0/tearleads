@@ -1,129 +1,19 @@
-import type { ApiClient } from "@tearleads/api-client";
-import type {
-  EncapsulationKeyPair,
-  SigningKeyPair,
-  UserDeviceChainProgress,
-  UserDeviceDescriptor,
-  UserDeviceStateCheckpoint,
-} from "@tearleads/crypto";
-import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
-import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
-import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
-import type { ProvisionedStatePrimer } from "../../workflows/registration/provisionedStatePrimer";
-import type { ClearRemoteSyncStateResult } from "../../workflows/sync";
-import type { Identity } from "../identity";
-import type { Database } from "../runtime/database";
-import type {
-  BoundUserIdLookup,
-  SessionRegistrationRefusal,
-  UserIdentityAvailable,
-} from "./sessionIdentityTrust";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
+import type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
 export type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
-export type DeviceEnroller = (input: {
-  readonly userId: string;
-  readonly rootIdentity: {
-    readonly rootRecoveryPublicKey: Uint8Array;
-    readonly rootSigningPublicKey: Uint8Array;
-  };
-  readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
-  readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
-  readonly isCurrent: () => boolean;
-  /** The chain head the sign-in's response reported, when it reported one. */
-  readonly signInHead?: UserDeviceStateCheckpoint | undefined;
-}) => Promise<void>;
-
-export type DeviceSignInKeyResolution =
-  | { readonly status: "enrolled"; readonly key: InstallDeviceKey }
-  | { readonly status: "not_enrolled" }
-  | { readonly status: "removed" }
-  | { readonly status: "unavailable" };
-
-/**
- * The key an enrolled install signs in with: its own device key (#3503),
- * `not_enrolled` when this install has a ready local store and has not yet
- * enrolled for the identity's user, `removed` when a prior enrollment was
- * removed from the chain, or `unavailable` when the local store or trust
- * domain is not ready (sign-in must fail closed without falling back to root).
- */
-export type DeviceSignInKeyLookup = (
-  rootSigningFingerprint: string,
-) => Promise<DeviceSignInKeyResolution>;
-
-/** This install's device signing key, and the name it signs artifacts under. */
-export interface InstallDeviceKey {
-  /**
-   * `device:<deviceId>:<stateHash>`, citing the chain state this install
-   * last verified, in which the device is active.
-   */
-  readonly deviceName: string;
-  readonly fingerprint: string;
-  readonly privateKey: Uint8Array;
-  readonly publicKey?: Uint8Array | undefined;
-}
-
-export interface SessionDependencies {
-  identityTrustDomain: string | null;
-  api: ApiClient;
-  database: Database;
-  documentProjectors?: DocumentProjectorRegistryInput | undefined;
-  identity: Identity;
-  log: (message: string) => void;
-  logError: (message: string | Error, cause?: unknown) => void;
-  /** The user this device's trust store already binds a signing key to. */
-  boundUserIdForSigningKey?: BoundUserIdLookup | undefined;
-  onUserDeviceChainSeeded?:
-    | ((input: {
-        readonly encapsulationKeyFingerprint: string;
-        readonly encapsulationPublicKey: Uint8Array;
-        readonly progress: UserDeviceChainProgress;
-        readonly signingFingerprint: string;
-        readonly signingPublicKey: Uint8Array;
-        readonly userId: string;
-      }) => void)
-    | undefined;
-  onUserIdentityAvailable?: UserIdentityAvailable | undefined;
-  /** Rotates cached per-scope stores after a remote sync reset commits. */
-  onRemoteSyncReset?: (() => void) | undefined;
-  /**
-   * Enrolls this install in the user's device chain after a sign-in. It never
-   * fails the sign-in; absent in bare test harnesses.
-   */
-  enrollDevice?: DeviceEnroller | undefined;
-  /** This install's device sign-in key; absent in bare test harnesses. */
-  deviceSignInKey?: DeviceSignInKeyLookup | undefined;
-  /**
-   * Told the key each committed sign-in used, for signing the install's
-   * artifacts in the session that sign-in opened.
-   */
-  deviceKeys?:
-    | {
-        adopt(
-          key: InstallDeviceKey | null,
-          session: { authToken: string; rootFingerprint: string },
-        ): void;
-        adoptUserEncryptionKeys?(
-          keys: readonly Uint8Array[],
-          scope: {
-            readonly databaseId: string | null;
-            readonly rootFingerprint: string | null;
-            readonly userId: string | null;
-          },
-        ): void;
-      }
-    | undefined;
-  /** Seeds what a new organization's committed bootstrap already proves. */
-  primeProvisionedState?: ProvisionedStatePrimer | undefined;
-  /** App-owned system containers provisioned with each new organization. */
-  provisionedSystemContainers?:
-    | ReadonlyArray<ProvisionedSystemContainerSpec>
-    | undefined;
-  /**
-   * Records a refused login (a different account than acknowledged) or a
-   * refused root acknowledgement; absent in bare test harnesses.
-   */
-  reportSecurityIncident?: SecurityIncidentReporter | undefined;
+export interface ClearRemoteSyncStateResult {
+  readonly clearedContainerCreateIntentCount: number;
+  readonly clearedContainerMoveIntentCount: number;
+  readonly clearedDocumentMoveIntentCount: number;
+  readonly clearedPrincipalPolicyCount: number;
+  readonly clearedSyncCursorCount: number;
+  readonly queuedAttachmentUploadCount: number;
+  readonly queuedContainerCreateCount: number;
+  readonly queuedDocumentUpdateCount: number;
+  readonly resetContainerCount: number;
+  readonly resetDocumentCount: number;
 }
 
 export type SessionSignInRefusal = "device_removed" | null;

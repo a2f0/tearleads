@@ -44,7 +44,7 @@ function comparePrincipalMemberChanges(
   );
 }
 
-export function diffPrincipalProjectionMembers(input: {
+function diffPrincipalProjectionMembers(input: {
   readonly current: ReadonlyArray<PrincipalProjectionMemberResponse>;
   readonly previous: ReadonlyArray<PrincipalProjectionMemberResponse>;
 }): OrganizationPrincipalMemberChange[] {

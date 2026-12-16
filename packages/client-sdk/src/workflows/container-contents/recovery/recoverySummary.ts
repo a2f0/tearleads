@@ -16,20 +16,12 @@ import {
   normalizeAccessibleOrganizationIds,
 } from "../documentQueries/orphanedDocumentSql";
 import { getOrphanedDocumentExistsSql } from "../documentQueries/sql";
-import type { RecoveryOrganizationQueryInput } from "./folderRecovery";
+import type {
+  RecoveryOrganizationQueryInput,
+  RecoverySummary,
+} from "../documentQueries/types";
 
-export interface RecoverySummary {
-  /** Recovery items and notices attributed to the active org or unattributed local state. */
-  readonly activeOrgItemCount: number;
-  /** Recovery items and notices attributed to organizations no longer in `accessibleOrganizationIds`. */
-  readonly detachedOrgItemCount: number;
-  readonly noticeCount: number;
-  readonly orphanedDocumentCount: number;
-  /** Queued folder moves whose target parent container is missing locally. */
-  readonly pendingFolderMoveCount: number;
-  readonly retainedFolderCount: number;
-  readonly totalCount: number;
-}
+export type { RecoverySummary };
 
 function classifyOrgBucket(
   organizationId: string | null,

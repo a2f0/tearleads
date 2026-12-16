@@ -12,6 +12,7 @@ import type {
   DocumentsWorkflowRuntime,
   RelinkPersistedDocumentInput,
 } from "../../workflows/documents";
+import type { DocumentsRuntime as ShellDocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
 
 export { DEFAULT_DOCUMENT_ID } from "../../data/documents/documentConstants";
 
@@ -255,7 +256,7 @@ export interface DocumentStore {
   setText: (value: string) => Promise<void>;
   subscribe: (listener: () => void) => () => void;
   updateRowFields: UpdateDocumentRowFields;
-  updateRuntime: (runtime: DocumentsRuntime) => void;
+  updateRuntime(runtime: ShellDocumentsRuntime): void;
 }
 
 export interface DocumentStoreFacade extends DocumentStore {
@@ -276,4 +277,16 @@ export interface DocumentStoreRelinkInput extends RelinkPersistedDocumentInput {
   documentKekTargets?: string | null | undefined;
   documentManifestBundle?: string | null | undefined;
   stillCurrent?: (() => boolean) | undefined;
+}
+
+export interface SeededDocumentInput {
+  readonly attachments?: ReadonlyArray<DocumentAttachmentUpload> | undefined;
+  readonly containerId: string;
+  readonly documentId?: string | undefined;
+  readonly documentKind: StoredDocumentKind;
+  readonly icon?: string | null | undefined;
+  readonly localId: string;
+  readonly rows?: ReadonlyArray<Readonly<Record<string, string>>> | undefined;
+  readonly structuredFields?: DocumentStructuredFieldPatch | undefined;
+  readonly text?: string | undefined;
 }

@@ -215,13 +215,6 @@ export function requestAllDomainSyncLanes(domainScope: DomainScope): void {
   coordinatorsByScope.get(domainScope)?.requestAllLanes();
 }
 
-export function requestDomainSyncLane(
-  domainScope: DomainScope,
-  key: string,
-): void {
-  coordinatorsByScope.get(domainScope)?.requestLane(key);
-}
-
 // Stop admitting work and remove this scope's coordinator. Active callbacks
 // drain under their existing watchdogs; getOrCreate builds a fresh coordinator.
 export function disposeDomainSyncCoordinator(domainScope: DomainScope): void {

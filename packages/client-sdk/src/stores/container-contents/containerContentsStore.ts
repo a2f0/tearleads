@@ -402,7 +402,7 @@ function createContainerContentsStoreEntry(
       getSnapshot: () => state.snapshot,
       subscribe: (listener) =>
         subscribeToContainerContentsStore(state, listener),
-      updateRuntime: (runtime) =>
+      updateRuntime: (runtime: ContainerContentsStoreRuntime) =>
         updateContainerContentsStoreRuntime(state, runtime, syncAgent),
     },
     updateOptions: (nextOptions) =>
