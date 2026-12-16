@@ -55,8 +55,7 @@ export async function claimEngineRenewedSession(
 ): Promise<SessionContext | null> {
   if (!previous.authToken) return null;
   try {
-    const current =
-      status ?? (await readEngineSyncStatus(client.dispatch.bind(client)));
+    const current = status ?? (await readEngineSyncStatus(client));
     const workflowId = current?.renewedSessionWorkflowId ?? null;
     if (workflowId === null) return null;
     const claimed = await client.dispatch({
@@ -74,9 +73,9 @@ export async function claimEngineRenewedSession(
 }
 
 async function readEngineSyncStatus(
-  dispatch: EngineClient["dispatch"],
+  client: EngineClient,
 ): Promise<EngineWasmSyncStatus | null> {
-  const result = await dispatch({ method: "syncStatus" });
+  const result = await client.dispatch({ method: "syncStatus" });
   return result.kind === "syncStatus" ? result.status : null;
 }
 
@@ -89,8 +88,10 @@ export function bindEngineSessionRenewal(
   client: EngineClient,
   tearleads: Tearleads,
 ): () => void {
+  let active = true;
   let handled: string | null = null;
-  return client.onSyncStatus((status) => {
+  const follow = (status: EngineWasmSyncStatus) => {
+    if (!active) return;
     const { snapshot } = tearleads.session;
     const workflowId = status.renewedSessionWorkflowId ?? null;
     const signInRequired = status.sessionSignInRequired === true;
@@ -106,10 +107,21 @@ export function bindEngineSessionRenewal(
       return;
     }
     void claimEngineRenewedSession(client, snapshot, status).then((renewed) =>
-      // A sign-in that finished meanwhile already replaced the refused session.
-      renewed && tearleads.session.authToken === snapshot.authToken
+      // Meanwhile the host may have stopped following this engine, or a
+      // finished sign-in may already have replaced the refused session.
+      active && renewed && tearleads.session.authToken === snapshot.authToken
         ? tearleads.session.renewExpired()
         : false,
     );
-  });
+  };
+  const unsubscribe = client.onSyncStatus(follow);
+  // Status is not replayed, so a host that binds late has to ask for it.
+  void readEngineSyncStatus(client).then(
+    (status) => status && follow(status),
+    () => undefined,
+  );
+  return () => {
+    active = false;
+    unsubscribe();
+  };
 }

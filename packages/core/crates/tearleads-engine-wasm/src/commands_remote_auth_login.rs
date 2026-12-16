@@ -261,13 +261,10 @@ fn exec_login<H: EngineHostCallbacks>(
         ));
     }
     if install_session.unwrap_or(true) {
-        scratch.session_transition =
-            AuthSessionTransition::Install(Box::new(authed.session.clone()));
-        scratch.two_factor_device_token = authed
-            .two_factor_device_token
-            .clone()
-            .map(Zeroizing::new)
-            .or_else(|| two_factor_device_token.clone());
+        scratch.session_transition = AuthSessionTransition::install(
+            &authed,
+            two_factor_device_token.as_deref().map(String::as_str),
+        );
     }
     let ws_ticket = authed
         .session
@@ -359,8 +356,10 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                 ));
             }
             if install_session.unwrap_or(true) {
-                scratch.session_transition =
-                    AuthSessionTransition::Install(Box::new(rec.authenticated.session.clone()));
+                scratch.session_transition = AuthSessionTransition::install(
+                    &rec.authenticated,
+                    two_factor_device_token.as_deref().map(String::as_str),
+                );
             }
             let ws_ticket = rec
                 .authenticated

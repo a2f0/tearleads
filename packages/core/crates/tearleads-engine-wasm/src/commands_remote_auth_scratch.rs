@@ -4,6 +4,7 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
+use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::http::SessionContext;
 use zeroize::Zeroizing;
@@ -17,8 +18,27 @@ pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
 /// unrepresentable).
 pub(crate) enum AuthSessionTransition {
     Unchanged,
-    Install(Box<SessionContext>),
+    Install {
+        session: Box<SessionContext>,
+        /// Lets the engine renew this session without a two-factor code.
+        two_factor_device_token: Option<Zeroizing<String>>,
+    },
     Clear,
+}
+
+impl AuthSessionTransition {
+    /// Installs a finished sign-in, keeping the trusted-device token the server
+    /// issued or else the one the sign-in `presented`.
+    pub(crate) fn install(authed: &AuthenticatedSession, presented: Option<&str>) -> Self {
+        Self::Install {
+            session: Box::new(authed.session.clone()),
+            two_factor_device_token: authed
+                .two_factor_device_token
+                .as_deref()
+                .or(presented)
+                .map(|token| Zeroizing::new(token.to_owned())),
+        }
+    }
 }
 
 /// Transactional scratch copy of in-memory auth runtime state mutated during
@@ -36,7 +56,6 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
     pub(crate) inspected_pairings: StringMap<DevicePairingCandidate>,
     pub(crate) session_transition: AuthSessionTransition,
-    pub(crate) two_factor_device_token: Option<Zeroizing<String>>,
     pub(crate) mutated_pairings: bool,
     pub(crate) authenticated_root: Option<(String, String, String)>,
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
@@ -84,7 +103,6 @@ impl AuthRuntimeScratch {
                 StringMap::new()
             },
             session_transition: AuthSessionTransition::Unchanged,
-            two_factor_device_token: None,
             mutated_pairings: false,
             authenticated_root: None,
             primed_bootstrap: None,
@@ -108,7 +126,10 @@ impl AuthRuntimeScratch {
             rt.primed_bootstrap = Some(primed);
         }
         match self.session_transition {
-            AuthSessionTransition::Install(session) => {
+            AuthSessionTransition::Install {
+                session,
+                two_factor_device_token,
+            } => {
                 if rt.engine.lifecycle() != SyncEngineLifecycle::Active {
                     return SessionInstallOutcome::Skipped {
                         reason: "sync_engine_not_active",
@@ -124,7 +145,7 @@ impl AuthRuntimeScratch {
                 }
                 let _ = rt.set_session(*session);
                 rt.session_renewal
-                    .set_two_factor_device_token(self.two_factor_device_token);
+                    .set_two_factor_device_token(two_factor_device_token);
                 SessionInstallOutcome::Installed
             }
             AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {

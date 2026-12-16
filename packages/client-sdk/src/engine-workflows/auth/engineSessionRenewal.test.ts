@@ -122,7 +122,8 @@ describe("bindEngineSessionRenewal", () => {
     const tab = signIn("other-token", engine.client);
     const unsubscribe = bindEngineSessionRenewal(engine.client, tab);
     engine.emit({});
-    expect(engine.methods).toEqual([]);
+    await Bun.sleep(5);
+    expect(engine.claimTokens).toEqual([]);
 
     engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
     await Bun.sleep(5);
@@ -132,6 +133,28 @@ describe("bindEngineSessionRenewal", () => {
     unsubscribe();
     engine.emit({ sessionSignInRequired: true });
     await Bun.sleep(5);
+    expect(tab.session.isAuthenticated).toBe(true);
+    tab.dispose();
+  });
+
+  test("a host that binds after the renewal still takes it", async () => {
+    const engine = createRenewedEngine();
+    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    const tab = signIn("stale-token", engine.client);
+    bindEngineSessionRenewal(engine.client, tab);
+    await Bun.sleep(5);
+    expect(tab.session.authToken).toBe("renewed-token");
+    tab.dispose();
+  });
+
+  test("a host that stopped following mid-claim is left signed in", async () => {
+    const engine = createRenewedEngine();
+    const tab = signIn("stale-token", engine.client);
+    const unsubscribe = bindEngineSessionRenewal(engine.client, tab);
+    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    unsubscribe();
+    await Bun.sleep(5);
+    expect(tab.session.authToken).toBe("stale-token");
     expect(tab.session.isAuthenticated).toBe(true);
     tab.dispose();
   });

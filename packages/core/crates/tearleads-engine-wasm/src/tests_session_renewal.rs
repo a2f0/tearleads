@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_engine::sync::auth::AuthenticatedSession;
+use tearleads_engine::sync::http::SessionContext;
 
+use crate::commands_remote_auth_scratch::AuthSessionTransition;
 use crate::session_renewal::{
     CompletedRenewal, RenewalFailure, SessionEvent, SessionStanding, transition_session_standing,
 };
@@ -286,13 +289,17 @@ fn user_workflows_wait_for_a_due_renewal_but_logout_does_not() {
     let (challenge_id, _, _, _) = first_http(&challenge);
     sync.deliver(challenge_id, 503, &json!({ "error": "unavailable" }));
 
-    let waiting = call_raw(
-        &sync.host,
-        &mut sync.state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
-    );
-    assert_eq!(waiting["code"], "sync_http_busy", "{waiting}");
+    for (method, params) in [
+        ("remoteAuthWorkflow", json!({ "operation": "listSessions" })),
+        (
+            "syncQueryContainerProjections",
+            json!({ "containerIds": ["ctr-1"] }),
+        ),
+        ("syncFetchPurgeProof", json!({ "documentId": "doc-1" })),
+    ] {
+        let waiting = call_raw(&sync.host, &mut sync.state, method, &params);
+        assert_eq!(waiting["code"], "sync_http_busy", "{method}: {waiting}");
+    }
     let logout = sync.call("remoteAuthWorkflow", &json!({ "operation": "logout" }));
     assert!(first_http(&logout).2.ends_with("/auth/logout"));
 }
@@ -372,4 +379,37 @@ fn repeated_refusals_back_off_and_unclear_failures_are_bounded() {
     }
     assert_eq!(attempts, 3);
     assert_eq!(transition_session_standing(state, refused(5)), state);
+}
+
+#[test]
+fn every_installed_sign_in_keeps_its_trusted_device_token() {
+    let kept = |issued: Option<&str>, presented: Option<&str>| {
+        let authed = AuthenticatedSession {
+            session: SessionContext {
+                user_id: "u-1".to_owned(),
+                token: NEW_TOKEN.to_owned(),
+                issued_at_ms: 1,
+                login_ws_ticket: None,
+            },
+            organization_id: None,
+            root_container_id: None,
+            is_root: false,
+            two_factor_device_token: issued.map(str::to_owned),
+            user_device_head_version: None,
+            user_device_head_state_hash: None,
+        };
+        match AuthSessionTransition::install(&authed, presented) {
+            AuthSessionTransition::Install {
+                two_factor_device_token,
+                ..
+            } => two_factor_device_token.map(|token| token.to_string()),
+            _ => unreachable!("install always installs"),
+        }
+    };
+    assert_eq!(
+        kept(Some("issued"), Some("presented")).as_deref(),
+        Some("issued")
+    );
+    assert_eq!(kept(None, Some("presented")).as_deref(), Some("presented"));
+    assert_eq!(kept(None, None), None);
 }
