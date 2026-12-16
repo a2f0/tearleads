@@ -2,22 +2,22 @@ import Foundation
 import XCTest
 @testable import TearleadsEngineState
 
-final class TearleadsEngineProtoWireTests: XCTestCase {
-    private func decodeProtoRpcMethod(_ requestData: Data) -> String? {
-        var cursor = ProtoWireCursor(requestData)
-        while cursor.hasMore {
-            guard let tag = try? cursor.readVarint() else { return nil }
-            let fieldNumber = tag >> 3
-            let wireType = tag & 0x07
-            if fieldNumber == 1 && wireType == 2 {
-                guard let bytes = try? cursor.readLengthDelimited() else { return nil }
-                return String(bytes: bytes, encoding: .utf8)
-            }
-            guard (try? cursor.skipField(wireType: wireType)) != nil else { return nil }
+internal func decodeProtoRpcMethod(_ requestData: Data) -> String? {
+    var cursor = ProtoWireCursor(requestData)
+    while cursor.hasMore {
+        guard let tag = try? cursor.readVarint() else { return nil }
+        let fieldNumber = tag >> 3
+        let wireType = tag & 0x07
+        if fieldNumber == 1 && wireType == 2 {
+            guard let bytes = try? cursor.readLengthDelimited() else { return nil }
+            return String(bytes: bytes, encoding: .utf8)
         }
-        return nil
+        guard (try? cursor.skipField(wireType: wireType)) != nil else { return nil }
     }
+    return nil
+}
 
+final class TearleadsEngineProtoWireTests: XCTestCase {
     func testProtoWireEncodesInstallBlobKeyExactBytesAndRejectsMalformedResponses() throws {
         let key = [UInt8](repeating: 0x11, count: 32)
         let encoded = encodeInstallBlobKeyRpcRequest(blobKeyBytes: key, blobNamespace: "ns")

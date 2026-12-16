@@ -5,8 +5,18 @@ import java.io.ByteArrayOutputStream
 internal const val INSTALL_BLOB_KEY_PROTO_METHOD =
     "tearleads.engine.v1.EngineSystemService/InstallBlobKey"
 
-private class ZeroizingByteArrayOutputStream(initialCapacity: Int) :
-    ByteArrayOutputStream(initialCapacity) {
+private class ZeroizingByteArrayOutputStream(private val maxCapacity: Int) :
+    ByteArrayOutputStream(maxCapacity) {
+    override fun write(b: Int) {
+        check(count + 1 <= maxCapacity) { "Zeroizing buffer capacity exceeded." }
+        super.write(b)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        check(count + len <= maxCapacity) { "Zeroizing buffer capacity exceeded." }
+        super.write(b, off, len)
+    }
+
     fun zeroize() {
         buf.fill(0)
         count = 0
