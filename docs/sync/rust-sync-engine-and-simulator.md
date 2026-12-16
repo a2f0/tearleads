@@ -28,6 +28,16 @@ compose the shared Rust lane admission primitives from
 - **Exponential lane backoff:** failed lanes back off locally starting at
   `DEFAULT_LANE_BACKOFF_MS = 2,000 ms` up to `MAX_LANE_BACKOFF_MS = 60,000 ms`
   without stalling unrelated lanes.
+- **Transport failures are not refusals:** a request that gets no answer
+  (`PortError::Network`) backs its lane off without a
+  [refusal code](./edge-cases/model-and-statuses.md#typed-sync-refusal-taxonomy),
+  so an outage shows as sync still working rather than as an error. A refusal
+  recorded earlier on the same lane stays until the lane next succeeds. A
+  response the host discards for breaking its size limit is not a transport
+  failure: it needs attention, because every retry would end the same way.
+- **Reconnect retries failures first:** going offline releases the requests in
+  flight without counting them as failures. Coming back online clears every
+  backoff and runs the failed lanes ahead of others of their phase and priority.
 - **Organization sync pauses and citations:** honors fail-closed per-organization
   sync pause rules (requesting a root crawl upon resume), tracks held
   `knownCitations`, runs the paired unwatermarked `idsOnly: true`

@@ -177,6 +177,7 @@ export {
   buildLiveSyncTarget,
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
+  type EngineLiveSyncSessionTarget,
   type ExplicitSyncInstallCredentialsPayload,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
@@ -226,6 +227,7 @@ export {
   waitForHttpSlotFree,
 } from "./engineRemoteWorkflowMatch";
 export { subscribeEngineSliceUpdates } from "./engineSliceUpdates";
+export { isEngineSyncRetrying } from "./engineSyncStatus";
 export {
   type ContainerDeletePurgeOperation,
   runEngineContainerDeletePurge,

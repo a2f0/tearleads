@@ -152,6 +152,13 @@ impl From<KeyingRefusal> for SyncError {
 }
 
 impl SyncError {
+    /// Returns `true` when the request got no answer from the server, so the
+    /// failure is neither a refusal nor a local fault and a retry may succeed.
+    #[must_use]
+    pub const fn is_transport_failure(&self) -> bool {
+        matches!(self, Self::Port(PortError::Network(_)))
+    }
+
     /// Returns `true` only when the server returned HTTP `404` WITH the exact
     /// typed error `code` (e.g. `"document_not_found"` or `"container_not_found"`).
     /// Bare `404` responses without the authoritative code never authorize

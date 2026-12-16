@@ -3,7 +3,7 @@ import {
   buildLiveSyncTarget,
   computeCredentialsFingerprint,
   DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
-  type EngineLiveSyncEvent,
+  type EngineLiveSyncSessionTarget,
   type EngineLiveSyncState,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   type LiveSyncSigner,
@@ -14,12 +14,13 @@ import {
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useRef } from "react";
+import type { SubscribeHostConnectionFn } from "../../host/AppHostConfig";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
+  applyLiveSyncInputs,
   clearPendingRetryTimer,
+  handleHostConnectionEvent,
   type LiveSyncRunnerRefs,
-  runLiveSyncConnectionRefresh,
-  runLiveSyncEffect,
 } from "./engineLiveSyncEffects";
 import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
@@ -37,9 +38,7 @@ export interface UseEngineLiveSyncInput {
   readonly organizationId: string | null;
   readonly signingFingerprint: string | null;
   readonly startRetryBaseDelayMs?: number | undefined;
-  readonly subscribeConnectionRefresh?:
-    | ((listener: () => void) => () => void)
-    | undefined;
+  readonly subscribeHostConnection?: SubscribeHostConnectionFn | undefined;
   readonly syncEnabled: boolean;
   readonly userId: string | null;
 }
@@ -144,6 +143,8 @@ function useLiveSyncRunnerRefs(input: {
   signerRef.current = input.signer;
   const encryptionKeysRef = useRef(input.encryptionKeys);
   encryptionKeysRef.current = input.encryptionKeys;
+  const sessionTargetRef = useRef<EngineLiveSyncSessionTarget | null>(null);
+  const suspendedRef = useRef(false);
   const logErrorRef = useRef(input.logError);
   logErrorRef.current = input.logError;
   return useMemo<LiveSyncRunnerRefs>(
@@ -155,8 +156,10 @@ function useLiveSyncRunnerRefs(input: {
       queueRef,
       retryBaseDelayMsRef,
       retryTimerRef,
+      sessionTargetRef,
       signerRef,
       stateRef,
+      suspendedRef,
       syncStartedClientRef,
     }),
     [],
@@ -169,7 +172,7 @@ function useLiveSyncRunnerRefs(input: {
  * events to `logError` when running in `"rust-engine"` mode.
  */
 export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
-  const { enabled, engineClient, logError } = input;
+  const { enabled, engineClient, logError, subscribeHostConnection } = input;
   const { encryptionKeys, signer, target } = useDerivedLiveSyncInputs(input);
   const runnerRefs = useLiveSyncRunnerRefs({
     encryptionKeys,
@@ -186,18 +189,16 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   }, [enabled, engineClient, runnerRefs]);
 
   useEffect(() => {
-    const subscribe = input.subscribeConnectionRefresh;
-    if (!enabled || !engineClient || !subscribe) return undefined;
-    return subscribe(() => {
-      const op = runnerRefs.queueRef.current.then(() =>
-        runLiveSyncConnectionRefresh(engineClient, runnerRefs),
-      );
-      runnerRefs.queueRef.current = op.then(
-        () => undefined,
-        () => undefined,
-      );
-    });
-  }, [enabled, engineClient, input.subscribeConnectionRefresh, runnerRefs]);
+    // Subscribed even while sync is off, so a resume is never missed.
+    if (!subscribeHostConnection) return undefined;
+    const unsubscribe = subscribeHostConnection((event) =>
+      handleHostConnectionEvent(runnerRefs, event),
+    );
+    return () => {
+      unsubscribe();
+      runnerRefs.suspendedRef.current = false;
+    };
+  }, [subscribeHostConnection, runnerRefs]);
 
   useEffect(() => {
     runnerRefs.mountedRef.current = true;
@@ -223,29 +224,6 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   }, [runnerRefs]);
 
   useEffect(() => {
-    const dispatchAndRun = (
-      client: EngineClient,
-      event: EngineLiveSyncEvent,
-    ): void => {
-      const next = transitionEngineLiveSyncState(
-        runnerRefs.stateRef.current,
-        event,
-      );
-      if (next.state.status !== "retrying") {
-        clearPendingRetryTimer(runnerRefs);
-      }
-      runnerRefs.stateRef.current = next.state;
-      for (const effect of next.effects) {
-        const op = runnerRefs.queueRef.current.then(() =>
-          runLiveSyncEffect(client, effect, runnerRefs, dispatchAndRun),
-        );
-        runnerRefs.queueRef.current = op.then(
-          () => undefined,
-          () => undefined,
-        );
-      }
-    };
-
     if (runnerRefs.activeClientRef.current !== engineClient) {
       clearPendingRetryTimer(runnerRefs);
       runnerRefs.activeClientRef.current = engineClient;
@@ -255,8 +233,7 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
         { type: "client-changed" },
       ).state;
     }
-    if (engineClient) {
-      dispatchAndRun(engineClient, { target, type: "inputs-changed" });
-    }
+    runnerRefs.sessionTargetRef.current = target;
+    applyLiveSyncInputs(runnerRefs);
   }, [engineClient, runnerRefs, target]);
 }

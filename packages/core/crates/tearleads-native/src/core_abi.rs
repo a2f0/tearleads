@@ -15,7 +15,7 @@ unsafe fn write_port_error(err: &PortError, out_ptr: *mut u64, out_len: *mut u64
         PortError::CryptoFailed(_) => "crypto",
         PortError::Busy(_) => "busy",
         PortError::Unavailable(_) => "unavailable",
-        PortError::Io(_) => "io",
+        PortError::Io(_) | PortError::Network(_) => "io",
     };
     // SAFETY: Caller supplies valid output pointers (or null).
     unsafe {

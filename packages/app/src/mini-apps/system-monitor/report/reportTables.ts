@@ -1,4 +1,5 @@
 import type { RecoverySummary } from "@tearleads/client-sdk";
+import { parseSyncRefusalCode } from "@tearleads/client-sdk/engine-workflows";
 
 export type SystemMonitorRecoveryReport =
   | { readonly status: "unavailable" }
@@ -39,6 +40,14 @@ export function formatMetadataValue(value: string | null): string {
 
 export function formatRedactedPresence(value: string | null): string {
   return hasText(value) ? "[redacted]" : "-";
+}
+
+/**
+ * A lane's error, readable when it is one of the engine's fixed refusal codes.
+ * Any other text may quote a document, so it stays redacted.
+ */
+export function formatSyncLaneError(value: string | null): string {
+  return parseSyncRefusalCode(value) ?? formatRedactedPresence(value);
 }
 
 const OPAQUE_UUID_PATTERN =

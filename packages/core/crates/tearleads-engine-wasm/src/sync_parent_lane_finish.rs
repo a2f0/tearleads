@@ -167,7 +167,7 @@ impl WasmSyncRuntime {
             {
                 self.engine
                     .scheduler_mut()
-                    .settle_success(&admitted_key, admitted_token);
+                    .settle_interrupted(&admitted_key, admitted_token);
                 self.engine.request_container_crawl(lane.entry.parent_id);
             }
         }
@@ -195,7 +195,7 @@ impl WasmSyncRuntime {
                 {
                     self.engine
                         .scheduler_mut()
-                        .settle_success(&admitted_key, admitted_token);
+                        .settle_interrupted(&admitted_key, admitted_token);
                     self.engine
                         .request_container_crawl(root_lane.entry.parent_id);
                 }
@@ -429,7 +429,7 @@ impl WasmSyncRuntime {
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
         match interest_res {
-            Ok(()) => self.engine.record_lane_refusal("realtime:interest", None),
+            Ok(()) => self.engine.clear_lane_failure("realtime:interest"),
             Err(err) => self.engine.record_interest_sync_error(&err),
         }
         let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
@@ -438,10 +438,7 @@ impl WasmSyncRuntime {
         }
         effects.push(HostEffect::InvalidateSlices { slice_keys });
         self.on_parent_lane_completed(host, lane, now_ms);
-        self.engine
-            .scheduler_mut()
-            .settle_success(admitted_key, *admitted_token);
-        self.engine.record_lane_refusal(admitted_key, None);
+        self.engine.settle_lane(admitted_key, *admitted_token);
         if lane.started_refresh_epoch < self.root_refresh_epoch
             && self.root_listing_refresh.is_refresh_in_progress()
         {

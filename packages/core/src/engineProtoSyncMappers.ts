@@ -302,6 +302,18 @@ export function buildSyncDeliverHttpResponseRequest(
   };
 }
 
+export function buildSyncDeliverHttpErrorRequest(
+  requestId: number,
+  message: string,
+  responseRejected = false,
+) {
+  return {
+    message,
+    requestId: toRequiredBigInt(requestId, "requestId", true),
+    responseRejected,
+  };
+}
+
 export function buildClearRemoteSyncStateRequest(
   params: EngineClearRemoteSyncStateInput,
 ) {

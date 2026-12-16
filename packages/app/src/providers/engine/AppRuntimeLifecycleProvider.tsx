@@ -169,7 +169,7 @@ function useAppEngineLiveSyncBridge(input: {
       runtimeSnapshot?.auth.defaultOrganizationId ??
       null,
     signingFingerprint: input.signingFingerprint,
-    subscribeConnectionRefresh: hostConfig.subscribeConnectionRefresh,
+    subscribeHostConnection: hostConfig.subscribeHostConnection,
     syncEnabled: syncMode?.syncEnabled ?? true,
     userId: cryptoSession.userId ?? runtimeSnapshot?.auth.userId ?? null,
   });

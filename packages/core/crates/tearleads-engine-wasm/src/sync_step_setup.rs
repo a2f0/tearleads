@@ -115,9 +115,7 @@ impl WasmSyncRuntime {
         {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_some() {
@@ -138,9 +136,7 @@ impl WasmSyncRuntime {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["sync-queues".to_owned()],
         });
-        self.engine
-            .scheduler_mut()
-            .settle_success(&admitted.key, admitted.token);
+        self.engine.settle_lane(&admitted.key, admitted.token);
         Ok(LaneStartOutcome::Settled)
     }
 

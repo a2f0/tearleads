@@ -83,7 +83,7 @@ impl WebSocketPort for SimWebSocketPort {
             .lock()
             .map_err(|_| PortError::Io("sim server lock poisoned".to_owned()))?;
         if srv.faults.partitioned_devices.contains(&self.device_id) {
-            return Err(PortError::Io(
+            return Err(PortError::Network(
                 "simulated network partition on ws.connect".to_owned(),
             ));
         }

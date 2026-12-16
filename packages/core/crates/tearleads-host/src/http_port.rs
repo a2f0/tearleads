@@ -180,7 +180,7 @@ impl HttpPort for NativeHttpPort {
                 builder.send(request.body.as_slice())
             }
         }
-        .map_err(|err| PortError::Io(format!("HTTP transport failed: {err}")))?;
+        .map_err(|err| PortError::Network(format!("HTTP transport failed: {err}")))?;
 
         let status = response.status().as_u16();
         let headers: Vec<HttpHeader> = response
@@ -202,7 +202,7 @@ impl HttpPort for NativeHttpPort {
         let mut body = Vec::new();
         reader
             .read_to_end(&mut body)
-            .map_err(|err| PortError::Io(format!("HTTP body read failed: {err}")))?;
+            .map_err(|err| PortError::Network(format!("HTTP body read failed: {err}")))?;
         if body.len() > self.max_response_bytes {
             return Err(PortError::Io(format!(
                 "HTTP response body exceeded max size of {} bytes",

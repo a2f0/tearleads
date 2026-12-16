@@ -255,6 +255,8 @@ mod tests_slices;
 #[cfg(test)]
 mod tests_sync;
 #[cfg(test)]
+mod tests_sync_transport;
+#[cfg(test)]
 mod tests_sync_workflows;
 #[cfg(test)]
 mod tests_wave8b_runtime;

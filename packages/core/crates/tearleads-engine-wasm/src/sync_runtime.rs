@@ -66,8 +66,6 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) memberships: OrganizationMembershipsState,
     /// Session-scoped bounded history of completed content and attachment downloads.
     pub(crate) download_history: CompletedDownloadHistory,
-    /// Last error string recorded per failing sync lane key (cleared on lane success).
-    pub(crate) last_lane_errors: StringMap<String>,
 }
 
 impl WasmSyncRuntime {
@@ -95,7 +93,6 @@ impl WasmSyncRuntime {
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
             download_history: CompletedDownloadHistory::default(),
-            last_lane_errors: StringMap::new(),
         }
     }
 
@@ -130,7 +127,6 @@ impl WasmSyncRuntime {
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
-            self.last_lane_errors.clear();
             self.engine
                 .realtime_mut()
                 .set_applied_memberships_revision(None);

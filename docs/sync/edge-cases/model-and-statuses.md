@@ -96,6 +96,11 @@ and surfaced in TypeScript via
 | `Waiting` (3) | `waiting` | `awaiting_parent_listing`, `slot_taken`, `parent_not_synced`, `billing_paused`, `two_factor_required` |
 | `Lifecycle` (4 — lowest) | `lifecycle` | Informational lifecycle state (not emitted by `SyncRefusalCode::category`) |
 
+A code always means that something refused the work. A request that never got an
+answer has no code: the
+[engine](../rust-sync-engine-and-simulator.md#tearleads-enginesyncsyncengine)
+retries it and reports no attention.
+
 When an item or organization holds multiple refusals, the lowest numeric
 precedence rank wins (`SyncProblem < AccessLost < LimitExceeded < Waiting <
 Lifecycle`), preserving first-seen order on ties.

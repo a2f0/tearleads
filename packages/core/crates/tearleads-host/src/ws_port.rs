@@ -9,6 +9,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tungstenite::error::ProtocolError;
+use tungstenite::handshake::HandshakeError;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
@@ -222,10 +224,10 @@ fn connect_tcp_with_timeout(
 ) -> Result<TcpStream, PortError> {
     let addrs: Vec<_> = (host, port)
         .to_socket_addrs()
-        .map_err(|err| PortError::Io(format!("WebSocket DNS resolution failed: {err}")))?
+        .map_err(|err| PortError::Network(format!("WebSocket DNS resolution failed: {err}")))?
         .collect();
     if addrs.is_empty() {
-        return Err(PortError::Io(
+        return Err(PortError::Network(
             "WebSocket DNS resolution returned no addresses".to_owned(),
         ));
     }
@@ -244,10 +246,26 @@ fn connect_tcp_with_timeout(
             Err(err) => last_err = Some(err),
         }
     }
-    Err(PortError::Io(format!(
+    Err(PortError::Network(format!(
         "WebSocket TCP connect failed: {}",
         last_err.map_or_else(|| "unknown error".to_owned(), |e| e.to_string())
     )))
+}
+
+/// Types a socket failure. A connection that dropped or closed says nothing about
+/// what the server would answer; any other error is a refused or invalid exchange.
+const fn socket_error(err: &tungstenite::Error, message: String) -> PortError {
+    match err {
+        tungstenite::Error::Io(_)
+        | tungstenite::Error::ConnectionClosed
+        | tungstenite::Error::AlreadyClosed
+        | tungstenite::Error::Protocol(
+            ProtocolError::HandshakeIncomplete
+            | ProtocolError::ResetWithoutClosingHandshake
+            | ProtocolError::SendAfterClosing,
+        ) => PortError::Network(message),
+        _ => PortError::Io(message),
+    }
 }
 
 fn configure_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Result<(), PortError> {
@@ -281,8 +299,13 @@ impl WebSocketPort for NativeWebSocketPort {
         let parsed = parse_and_validate_ws_url(url)?;
         self.close(None, None);
         let tcp = connect_tcp_with_timeout(&parsed.dial_host, parsed.port, self.connect_timeout)?;
-        let (mut socket, _response) = tungstenite::client_tls(url, tcp)
-            .map_err(|err| PortError::Io(format!("WebSocket handshake failed: {err}")))?;
+        let (mut socket, _response) = tungstenite::client_tls(url, tcp).map_err(|err| {
+            let message = format!("WebSocket handshake failed: {err}");
+            match err {
+                HandshakeError::Interrupted(_) => PortError::Network(message),
+                HandshakeError::Failure(err) => socket_error(&err, message),
+            }
+        })?;
         configure_stream_nonblocking(socket.get_mut())?;
         self.connection = Some(ActiveWebSocket {
             socket,
@@ -309,7 +332,7 @@ impl WebSocketPort for NativeWebSocketPort {
             )),
             Err(err) => {
                 self.connection = None;
-                Err(PortError::Io(format!("WebSocket send failed: {err}")))
+                Err(socket_error(&err, format!("WebSocket send failed: {err}")))
             }
         }
     }

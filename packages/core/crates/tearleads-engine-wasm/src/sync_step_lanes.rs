@@ -235,8 +235,7 @@ impl WasmSyncRuntime {
     ) -> LaneStartOutcome {
         if op.cancelled() {
             self.engine
-                .scheduler_mut()
-                .settle_success(op.admitted_key(), op.admitted_token());
+                .settle_lane(op.admitted_key(), op.admitted_token());
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
@@ -256,9 +255,7 @@ impl WasmSyncRuntime {
             Ok(SyncStepProgress::Done(())) => {
                 effects.push(live_sync_invalidation_effect());
                 self.engine
-                    .scheduler_mut()
-                    .settle_success(op.admitted_key(), op.admitted_token());
-                self.engine.record_lane_refusal(op.admitted_key(), None);
+                    .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
                     LiveSyncOp::Document(ref doc_op) => {
                         let mut storage = HostStoragePort::new(host);

@@ -481,3 +481,14 @@ pub(crate) fn decode_http_response(
         body,
     })
 }
+
+/// Types a request the host could not complete. A response the host received but
+/// rejected (over its size limit) fails the same way on every retry, so it is
+/// not a transport failure.
+pub(crate) const fn host_http_error(message: String, response_rejected: bool) -> PortError {
+    if response_rejected {
+        PortError::Io(message)
+    } else {
+        PortError::Network(message)
+    }
+}

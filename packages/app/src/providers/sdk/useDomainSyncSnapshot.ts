@@ -7,6 +7,7 @@ import type {
   SyncLaneSnapshot,
   SyncLaneStatus,
 } from "@tearleads/client-sdk";
+import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useState } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
@@ -112,7 +113,8 @@ function buildEngineStructuralLane(
     active &&
     (status.rootRefreshInProgress === true ||
       status.pendingHttpRequestId !== null ||
-      (status.authenticated && !status.treeReady));
+      (status.authenticated && !status.treeReady) ||
+      isEngineSyncRetrying(status));
   const requested =
     active && status.authenticated && !status.credentialsInstalled;
   const lastError = status?.primaryAttention ?? null;
@@ -373,7 +375,8 @@ function isEngineStructuralSyncActive(
   if (
     status.lifecycle !== "active" ||
     !status.authenticated ||
-    status.primaryAttention !== null
+    status.primaryAttention !== null ||
+    isEngineSyncRetrying(status)
   ) {
     return false;
   }
