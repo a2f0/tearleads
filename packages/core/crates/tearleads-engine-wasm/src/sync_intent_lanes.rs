@@ -111,8 +111,7 @@ impl WasmSyncRuntime {
         let initial_create_adopt_hydrated = match &work {
             ReplayWorkItem::Intent(intent) if intent.lane == LocalIntentLane::ContainerCreate => {
                 get_container(&mut storage, &intent.subject_id)
-                    .ok()
-                    .flatten()
+                    .map_err(crate::cmd_errors::repo_err)?
                     .is_some_and(|ctr| ctr.server_created_at.is_some())
             }
             _ => false,
@@ -269,6 +268,19 @@ impl WasmSyncRuntime {
             effects.push(HostEffect::InvalidateSlices {
                 slice_keys: invalidate_slices.iter().map(|&s| s.to_owned()).collect(),
             });
+        }
+        if payload.get("outcome").and_then(Value::as_str) == Some("retry_backoff") {
+            let msg = payload
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("container create adoption refused; will retry");
+            self.fail_live_lane(
+                &op.admitted_key,
+                op.admitted_token,
+                host.now_ms(),
+                &SyncError::Protocol(msg.to_owned()),
+            );
+            return;
         }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),

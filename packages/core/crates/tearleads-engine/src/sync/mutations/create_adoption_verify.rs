@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::intent_ops::{
     AdoptionPlacementInput, RecordIntentErrorCas, SettleContainerCreateInput,
     record_local_intent_error_cas, settle_container_create_intent_cas,
@@ -25,8 +25,8 @@ use super::super::local_root_reconcile::{
 use super::super::projections_citations::HeldProjectionCitations;
 use super::create_adoption::ContainerCreateReplayOutcome;
 use super::wire_types::{
-    is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
-    park_or_propagate_intent_http_error,
+    classify_parkable_intent_http_error, is_already_deleted_container_error,
+    is_already_purged_or_missing_doc_error, park_or_propagate_intent_http_error,
 };
 
 /// Verified remote container identity and lineage facts extracted from a
@@ -236,6 +236,7 @@ pub(super) fn park_path_too_deep_create<S: StoragePort + ?Sized>(
 fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
+    org_id: &str,
     err: &SyncError,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
@@ -249,16 +250,50 @@ fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
         now_iso,
     )?;
     let mut parent_container_ids = vec![intent.target_container_id.clone()];
-    if let Some(ref sources) = intent.source_container_id {
-        for src in sources.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            if !parent_container_ids.iter().any(|existing| existing == src) {
-                parent_container_ids.push(src.to_owned());
+    if let Some(ref src) = intent.source_container_id
+        && !src.is_empty()
+        && !parent_container_ids.iter().any(|existing| existing == src)
+    {
+        parent_container_ids.push(src.clone());
+    }
+    if !org_id.is_empty() {
+        for ctr in list_all_containers(storage)? {
+            if ctr.server_created_at.is_some()
+                && ctr.organization_id == org_id
+                && ctr.id != intent.subject_id
+                && !parent_container_ids
+                    .iter()
+                    .any(|existing| existing == &ctr.id)
+            {
+                parent_container_ids.push(ctr.id);
             }
         }
     }
     Ok(ContainerCreateReplayOutcome::ParentCrawlNeeded {
         parent_container_ids,
     })
+}
+
+fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    err: SyncError,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    if let Some((_, code)) = classify_parkable_intent_http_error(&err, "write_access_denied") {
+        let msg = err.to_string();
+        park_create_intent_cas(
+            storage,
+            intent,
+            LocalIntentSyncStatus::Pending,
+            code,
+            &msg,
+            None,
+            now_iso,
+        )?;
+        return Ok(ContainerCreateReplayOutcome::RetryWithBackoff { error: msg });
+    }
+    Err(err)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -331,6 +366,13 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let expected_org_id = if container.organization_id.is_empty() {
+        get_container(storage, &intent.target_container_id)?
+            .map(|p| p.organization_id)
+            .unwrap_or_default()
+    } else {
+        container.organization_id.clone()
+    };
     let mut remote_proj = match fetch_and_verify_container_projection(
         exec,
         storage,
@@ -341,18 +383,17 @@ where
     ) {
         Ok(proj) => proj,
         Err(err) if is_already_deleted_container_error(&err) => {
-            return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
+            return park_deleted_create_for_parent_crawl(
+                storage,
+                intent,
+                &expected_org_id,
+                &err,
+                now_iso,
+            );
         }
-        Err(err) => return park_or_propagate_create_error(storage, intent, err, now_iso),
+        Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
     };
     let signer_uid = exec.author().signer_user_id.clone();
-    let expected_org_id = if container.organization_id.is_empty() {
-        get_container(storage, &intent.target_container_id)?
-            .map(|p| p.organization_id)
-            .unwrap_or_default()
-    } else {
-        container.organization_id.clone()
-    };
     if remote_proj.get("metadataDocument").is_none()
         && let Ok((meta_doc_id, _, _)) = verify_adoptable_container_identity(
             &remote_proj,
@@ -375,9 +416,15 @@ where
                 if is_already_deleted_container_error(&err)
                     || is_already_purged_or_missing_doc_error(&err) =>
             {
-                return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
+                return park_deleted_create_for_parent_crawl(
+                    storage,
+                    intent,
+                    &expected_org_id,
+                    &err,
+                    now_iso,
+                );
             }
-            Err(err) => return park_or_propagate_create_error(storage, intent, err, now_iso),
+            Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
         };
         if let Some(obj) = remote_proj.as_object_mut() {
             obj.insert("metadataDocument".to_owned(), doc_proj);

@@ -153,6 +153,10 @@ where
                         "outcome": "parked",
                         "crawlParentContainerIds": parent_container_ids,
                     }),
+                    ContainerCreateReplayOutcome::RetryWithBackoff { error } => json!({
+                        "outcome": "retry_backoff",
+                        "error": error,
+                    }),
                     ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
                     ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),
                 })

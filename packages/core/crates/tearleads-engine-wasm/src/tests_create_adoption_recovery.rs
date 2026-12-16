@@ -26,7 +26,7 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::ROOT_ID;
 
-fn create_child_id(
+pub(crate) fn create_child_id(
     host: &crate::test_host::NativeCallbackHost,
     state: &mut crate::session_state::WasmEngineState,
     parent_id: &str,
@@ -198,22 +198,10 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
         &mut state,
         req4,
         200,
-        &json!({
-            "results": [{
-                "laneId": format!("parent:{ROOT_ID}"),
-                "page": {
-                    "items": [],
-                    "tombstones": [{
-                        "containerId": child_id,
-                        "parentId": ROOT_ID,
-                        "reason": "deleted",
-                        "updatedAt": "2026-04-07T00:00:10.000Z"
-                    }],
-                    "hasMore": false,
-                    "nextWatermark": null
-                }
-            }]
-        }),
+        &json!({ "results": [{ "laneId": format!("parent:{ROOT_ID}"), "page": {
+            "items": [], "hasMore": false, "nextWatermark": null,
+            "tombstones": [{ "containerId": child_id, "parentId": ROOT_ID, "reason": "deleted", "updatedAt": "2026-04-07T00:00:10.000Z" }]
+        }}] }),
     );
     assert!(s5["pendingHttpRequestId"].is_null());
 
@@ -424,7 +412,17 @@ fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot(
     assert_eq!(hydrated.system_slot, None);
     assert_eq!(hydrated.organization_id, "org-1");
 
-    // Hydrated foreign_container_create can still be discarded cleanly.
+    // Hydrated foreign_container_create discards cleanly even with a queued move on itself.
+    let mv = new_container_move_intent(
+        "mv-foreign".to_owned(),
+        "stay-foreign",
+        "root-1",
+        "parent-1".to_owned(),
+        false,
+        now.to_owned(),
+        now,
+    );
+    upsert_local_intent(&mut storage, &mv).unwrap();
     assert!(discard_blocked_local_container_create(&mut storage, "stay-foreign").unwrap());
     assert!(
         get_container(&mut storage, "stay-foreign")
@@ -432,6 +430,11 @@ fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot(
             .is_none()
     );
     assert!(create_intent(&mut storage, "stay-foreign").is_none());
+    assert!(
+        get_local_intent(&mut storage, LocalIntentLane::ContainerMove, "stay-foreign")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -474,7 +477,7 @@ fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_rec
     let dormant = list_dormant_container_metadata_by_org(&mut storage, ORG_ID).unwrap();
     assert!(dormant.iter().any(|d| d.container_id == cid));
 
-    // 2. Chained local moves across remote parents record every attempted remote parent.
+    // 2. Chained local moves keep source_container_id as a single remote parent ID (no CSV).
     let mv_cid = create_child_id(&host, &mut state, "drafts", "Hop");
     for target in ["work", "home"] {
         let _ = call_ok(
@@ -488,5 +491,5 @@ fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_rec
         .unwrap()
         .unwrap();
     assert_eq!(intent.target_container_id, "home");
-    assert_eq!(intent.source_container_id.as_deref(), Some("drafts,work"));
+    assert_eq!(intent.source_container_id.as_deref(), Some("drafts"));
 }

@@ -49,11 +49,18 @@ pub enum ContainerCreateReplayOutcome {
     },
     /// Conflicted create returned `404 container_not_found` during adoption;
     /// intent is parked as unavailable and parent-lane discovery should crawl
-    /// to observe either a deletion tombstone or live re-hydration.
+    /// target, source, and cached synced org parents to observe a tombstone or
+    /// live re-hydration.
     ParentCrawlNeeded {
-        /// Parent container ids whose child listings should crawl (target parent
-        /// plus original remote birth parent after a local pre-hydration move).
+        /// Parent container ids whose child listings should crawl.
         parent_container_ids: Vec<String>,
+    },
+    /// Recoverable read/policy refusal during adoption (e.g. 403/2FA, uncoded
+    /// 404, 409 projection error); diagnostic refusal code is recorded while
+    /// keeping `sync_status = Pending`, and the lane backs off cleanly.
+    RetryWithBackoff {
+        /// Diagnostic error string passed to the lane failure/backoff handler.
+        error: String,
     },
     /// Permanent 4xx / foreign-create refusal parked in `local_intents`.
     Parked,

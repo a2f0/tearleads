@@ -442,7 +442,9 @@ impl WasmSyncRuntime {
         if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
             slice_keys.push("documents".to_owned());
         }
-        if !lane.entry.outcome.tombstoned_container_ids.is_empty() {
+        if !lane.entry.outcome.tombstoned_container_ids.is_empty()
+            || lane.entry.outcome.woken_create_intents
+        {
             slice_keys.push("sync-queues".to_owned());
         }
         effects.push(HostEffect::InvalidateSlices { slice_keys });

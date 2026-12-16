@@ -370,8 +370,8 @@ test("a peer delete after an extra offline metadata edit retains the folder for 
 
 // Quadrant 8: Alice moves the uncommitted folder locally (Drafts -> Work)
 // while offline, and a peer permanently deletes it from Drafts; retry runs
-// BEFORE discovery, hits 409 -> 404, crawls BOTH Work and the recorded birth
-// parent Drafts, and settles cleanly when parent:Drafts returns the tombstone.
+// BEFORE discovery, hits 409 -> 404, crawls org parent lanes (including Drafts
+// and Work), and settles cleanly when parent:Drafts returns the tombstone.
 test("a locally moved folder create retried before discovery after peer permanent delete crawls its birth parent and settles", async () => {
   await assertRetryBeforeDiscoveryPurged(
     {
@@ -382,4 +382,71 @@ test("a locally moved folder create retried before discovery after peer permanen
     },
     "retry-first 404 after local move to park as destination_deleted",
   );
+}, 240_000);
+
+// Quadrant 9: Peer moves the folder (Drafts -> Archive) and then permanently
+// deletes it from Archive; Alice retries BEFORE discovery, hits 409 -> 404,
+// crawls cached synced org parent lanes (including Archive), and settles once
+// parent:Archive delivers the deletion tombstone.
+test("a folder create retried before discovery after peer move then permanent delete crawls org parents and settles", async () => {
+  await assertRetryBeforeDiscoveryPurged(
+    {
+      folderNames: ["Drafts", "Archive"],
+      lostName: "MovedThenPurgedRetryFirst",
+      peerAction: { moveTo: "Archive", purge: true },
+    },
+    "retry-first 404 after peer move-then-delete to park as destination_deleted",
+  );
+}, 240_000);
+
+// Quadrant 10: Hydrated create whose adoption projection fetch first hits 403
+// (2FA required) and then 409 (projection stale) stays pending with backoff
+// and settles cleanly once the server returns the verified projection.
+test("a hydrated folder create whose adoption gets 403 then 409 stays pending and settles on recovery", async () => {
+  const ctx = await setupLostCreateWithPeer({
+    folderNames: ["Drafts", "Archive"],
+    lostName: "HydratedRecover403",
+    peerAction: { moveTo: "Archive" },
+  });
+  ctx.lost.reconnect();
+  const restarted = await ctx.activeWorld.restartDevice(
+    ctx.alice,
+    ctx.lost.device,
+    false,
+  );
+  let failuresLeft = 2;
+  restarted.transport.overrideResponses(
+    (req) =>
+      failuresLeft > 0 &&
+      req.method === "POST" &&
+      req.path === "/containers/writer-projections/query",
+    () => {
+      failuresLeft -= 1;
+      return failuresLeft === 1
+        ? new Response(
+            JSON.stringify({
+              code: "organization_two_factor_required",
+              error: "2FA required",
+            }),
+            { status: 403, headers: { "content-type": "application/json" } },
+          )
+        : new Response(
+            JSON.stringify({
+              code: "container_projection_state_invalid",
+              error: "projection stale",
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          );
+    },
+  );
+  restarted.setOnline(true);
+  await until(() => failuresLeft === 0, "adoption to observe 403 and 409");
+  (await restarted.tree()).requestSync();
+  await restarted.idle();
+  await assertContainerSettled(
+    restarted,
+    ctx.lost.folderId,
+    requireFolder(ctx.folders, "Archive").id,
+  );
+  expectNoSecurityIncidents(ctx.activeWorld);
 }, 240_000);

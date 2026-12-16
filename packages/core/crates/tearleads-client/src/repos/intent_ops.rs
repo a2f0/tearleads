@@ -302,7 +302,21 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
 fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
+    allow_own_move: bool,
 ) -> Result<(), RepoError> {
+    let intent_check = if allow_own_move {
+        r#"SELECT 1 FROM "local_intents"
+           WHERE NOT (lane IN ('container.create', 'container.move') AND subject_id = ?1)
+             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)
+           UNION ALL SELECT 1 FROM "document_intent_link_targets" WHERE container_id = ?1
+           LIMIT 1"#
+    } else {
+        r#"SELECT 1 FROM "local_intents"
+           WHERE NOT (lane = 'container.create' AND subject_id = ?1)
+             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)
+           UNION ALL SELECT 1 FROM "document_intent_link_targets" WHERE container_id = ?1
+           LIMIT 1"#
+    };
     let checks: [(&str, &str); 3] = [
         (
             r#"SELECT 1 FROM "containers" WHERE parent_id = ?1 LIMIT 1"#,
@@ -314,14 +328,7 @@ fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
                LIMIT 1"#,
             "contains documents",
         ),
-        (
-            r#"SELECT 1 FROM "local_intents"
-               WHERE NOT (lane = 'container.create' AND subject_id = ?1)
-                 AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)
-               UNION ALL SELECT 1 FROM "document_intent_link_targets" WHERE container_id = ?1
-               LIMIT 1"#,
-            "is referenced by other local intents",
-        ),
+        (intent_check, "is referenced by other local intents"),
     ];
     for (sql, reason) in checks {
         if !exec_sql(tx, sql, vec![SqlValue::Text(container_id.to_owned())])?
@@ -384,12 +391,17 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
                 "container '{container_id}' create intent is not blocked or errored"
             )));
         }
-        ensure_blocked_create_unreferenced(tx, container_id)?;
+        ensure_blocked_create_unreferenced(tx, container_id, is_foreign_create)?;
+        let delete_intents_sql = if is_foreign_create {
+            r#"DELETE FROM "local_intents" WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#
+        } else {
+            r#"DELETE FROM "local_intents" WHERE lane = 'container.create' AND subject_id = ?1"#
+        };
         for sql in [
             r#"DELETE FROM "document_history_updates" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "documents" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
-            r#"DELETE FROM "local_intents" WHERE lane = 'container.create' AND subject_id = ?1"#,
+            delete_intents_sql,
             r#"DELETE FROM "containers" WHERE id = ?1"#,
         ] {
             let _ = exec_sql(tx, sql, vec![SqlValue::Text(container_id.to_owned())])?;

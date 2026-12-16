@@ -280,3 +280,58 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
         assert_eq!(cur["rootRefreshInProgress"], false);
     }
 }
+
+#[test]
+fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backoff() {
+    use crate::host_bridge::HostStoragePort;
+    use crate::tests_create_adoption_recovery::create_child_id;
+    use tearleads_client::repos::intent_ops::get_local_intent;
+    use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let child_id = create_child_id(&host, &mut state, ROOT_ID, "Hydrated2faRecover");
+    upsert_synced_ctr(
+        &host,
+        &mut state,
+        &child_id,
+        Some(ROOT_ID),
+        "Hydrated2faRecover",
+        None,
+    );
+
+    let mut storage = HostStoragePort::new(&host);
+    for (status, api_code, expected_code) in [
+        (
+            403,
+            "organization_two_factor_required",
+            "two_factor_required",
+        ),
+        (409, "container_projection_state_invalid", "server_rejected"),
+    ] {
+        let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let (req, _, url, _) = find_http_effect(&step).expect("projection query");
+        assert!(url.contains("/containers/writer-projections/query"));
+        let delivered = deliver_http_json(
+            &host,
+            &mut state,
+            req,
+            status,
+            &json!({ "code": api_code, "error": api_code }),
+        );
+        assert!(
+            delivered["pendingHttpRequestId"].is_null(),
+            "must back off instead of hot-looping"
+        );
+        let intent = get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &child_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+        assert_eq!(intent.failure_code.as_deref(), Some(expected_code));
+        host.advance_ms(60_000);
+    }
+
+    let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
+    assert!(url3.contains("/containers/writer-projections/query"));
+}
