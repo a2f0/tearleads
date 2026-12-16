@@ -238,6 +238,18 @@ describe("bindEngineSessionRenewal", () => {
     tab.dispose();
   });
 
+  test("finishes a claim while the engine renews yet again", async () => {
+    const { engine, tab } = followEngine("stale-token");
+    engine.whileAnswering("takeRemoteWorkflowResult", () =>
+      engine.emit({ sessionStanding: "renewing" }),
+    );
+    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    await Bun.sleep(5);
+    // The next result is only handed to a holder of this token.
+    expect(tab.session.authToken).toBe("renewed-token");
+    tab.dispose();
+  });
+
   test("drops a claim once the engine asks for a sign-in instead", async () => {
     const engine = createRenewedEngine();
     const tab = signIn("stale-token", engine.client, async () => {
@@ -377,6 +389,8 @@ describe("a request refused while the engine is renewing", () => {
         authToken: "renewed-token",
         userId: "user-1",
       });
+      // Other changes to the session do not make the token less of a renewal.
+      tab.session.setOrganizationId("org-2");
       signInEnds.resolve();
       expect(await renewed).toBe(true);
       expect(tab.session.authToken).toBe(liveToken);

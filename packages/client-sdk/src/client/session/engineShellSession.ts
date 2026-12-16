@@ -397,8 +397,8 @@ export class EngineShellSession implements Session {
         boundary,
         renewed: kind === "renewal",
       });
+      lifetime.lastRenewal = kind === "renewal" ? next : null;
     }
-    lifetime.lastRenewal = kind === "renewal" ? next : null;
     if (!retired && sessionSnapshotsEqual(previous, next)) {
       return;
     }

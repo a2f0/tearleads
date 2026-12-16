@@ -54,6 +54,8 @@ function onStatusPushed(
   state: EngineRenewalFollowerState,
   need: EngineRenewalNeed | null,
 ): EngineRenewalFollowerState {
+  // A claim under way goes on even when the engine renews again: the token it
+  // brings is this host's proof for collecting the next session.
   if (!need) return state.status === "reading" ? IDLE : state;
   const known = "need" in state && sameNeed(state.need, need);
   return known ? state : { need, status: "settling" };

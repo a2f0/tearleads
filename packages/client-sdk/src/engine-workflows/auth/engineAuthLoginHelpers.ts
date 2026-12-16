@@ -276,6 +276,8 @@ export async function renewSessionViaEngine(
       status: "refused",
     };
   }
+  // The engine may still renew before this sign-in gets its turn. Both work:
+  // the later one replaces the other, at the cost of one more sign-in.
   const login = await runEngineRenewalLogin({
     apiBaseUrl,
     client,

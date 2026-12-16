@@ -89,7 +89,10 @@ async function readEngineSyncStatus(
   return result.kind === "syncStatus" ? result.status : null;
 }
 
-/** Watches for any status in which no renewal is under way. */
+/**
+ * Watches for any status in which no renewal is under way. A logout does not
+ * end the wait early, since the caller ignores its result by then.
+ */
 function watchForSettledRenewal(client: EngineClient, waitMs: number) {
   const settled = Promise.withResolvers<"settled" | "timed-out">();
   const unsubscribe = client.onSyncStatus((status) => {
