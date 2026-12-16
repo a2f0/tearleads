@@ -50,6 +50,23 @@ pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
         ));
     };
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let mut merged_signers = signers.clone();
+    if let Some(exec) = executor.as_deref() {
+        for (id, pk) in exec.signer_public_keys() {
+            if !merged_signers.iter().any(|s| {
+                s.user_id == id.writer_user_id
+                    && s.signing_key_fingerprint == id.writer_key_fingerprint
+            }) {
+                merged_signers.push(
+                    tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey {
+                        user_id: id.writer_user_id.clone(),
+                        signing_key_fingerprint: id.writer_key_fingerprint.clone(),
+                        signing_public_key: pk.clone(),
+                    },
+                );
+            }
+        }
+    }
     let summary = if let Some(grant_token) = grant.as_deref() {
         fetch_and_verify_projection_policy_history(
             storage,
@@ -60,7 +77,7 @@ pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
                 principal_id,
                 grant: grant_token,
                 known_current_state: known_current_state.as_ref(),
-                signers,
+                signers: &merged_signers,
                 external_authority: external_authority.as_ref(),
                 expected_references,
                 now_iso,
@@ -76,7 +93,7 @@ pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
                 principal_type,
                 principal_id,
                 pinned_state_hash: pinned_state_hash.as_deref(),
-                signers,
+                signers: &merged_signers,
                 external_authority: external_authority.as_ref(),
                 expected_references,
                 now_iso,

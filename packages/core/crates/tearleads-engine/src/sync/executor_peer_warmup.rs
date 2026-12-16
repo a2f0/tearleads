@@ -55,6 +55,7 @@ enum PeerWarmupPhase {
 /// device chains on demand into [`DefaultSyncLaneExecutor`].
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
+    device_chain_users: Option<BTreeSet<String>>,
     phase: PeerWarmupPhase,
 }
 
@@ -84,8 +85,15 @@ impl PeerChainWarmupStep {
         }
         Self {
             remaining,
+            device_chain_users: None,
             phase: PeerWarmupPhase::NextUser,
         }
+    }
+
+    #[must_use]
+    pub(super) fn with_device_chain_filter(mut self, users: BTreeSet<String>) -> Self {
+        self.device_chain_users = Some(users);
+        self
     }
 
     #[must_use]
@@ -142,6 +150,15 @@ impl PeerChainWarmupStep {
                         deps.env.now_iso,
                     )?;
                     let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
+                    register_root_signer_keys(deps.exec, &user_id, &root_sig)?;
+                    if self
+                        .device_chain_users
+                        .as_ref()
+                        .is_some_and(|needed| !needed.contains(&user_id))
+                    {
+                        let _ = attempted_users.remove(&user_id);
+                        continue;
+                    }
                     let req = self.begin_device_chain_fetch(deps, user_id, root_sig, root_rec)?;
                     return Ok(SyncStepProgress::NeedHttp(req));
                 }

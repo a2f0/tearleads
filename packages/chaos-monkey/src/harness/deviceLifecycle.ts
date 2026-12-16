@@ -1,9 +1,5 @@
 import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import type { User, World } from "@tearleads/bob-and-alice/harness/world";
-import {
-  exportLocalBackupBytes,
-  restoreLocalBackupBytes,
-} from "@tearleads/client-sdk";
 
 /**
  * Pairs a fresh blank install under `user` approved by `approver`, yielding a
@@ -73,40 +69,19 @@ export async function heldDocumentSummary(device: Device, documentId: string) {
   return note;
 }
 
-/** Exports `device`'s local `.tbu` v19 backup bytes using the public SDK API. */
+/** Exports `device`'s local `.tbu` v19 backup bytes via the Rust engine. */
 export async function exportDeviceBackup(
   device: Device,
   password?: string,
 ): Promise<Uint8Array> {
-  const execSql = device.sdk.database.execSql;
-  if (!execSql) throw device.failure("database is not ready for backup export");
-  const exported = await exportLocalBackupBytes({
-    blobStore: device.sdk.blobs.store,
-    databaseId: device.sdk.database.id,
-    execSql,
-    includeBlobs: true,
-    kdfIterations: password ? 10_000 : undefined,
-    password,
-    signingFingerprint: device.sdk.identity.signingFingerprint,
-  });
-  return exported.bytes;
+  return device.exportBackup(password);
 }
 
-/** Restores `.tbu` v19 backup bytes onto `device` using the public SDK API. */
+/** Restores `.tbu` v19 backup bytes onto `device` via the Rust engine. */
 export async function restoreDeviceBackup(
   device: Device,
   bytes: Uint8Array,
   password?: string,
 ): Promise<void> {
-  const execSql = device.sdk.database.execSql;
-  if (!execSql) {
-    throw device.failure("database is not ready for backup restore");
-  }
-  await restoreLocalBackupBytes({
-    blobStore: device.sdk.blobs.store,
-    bytes,
-    execSql,
-    password,
-    securityIncidents: device.sdk.securityIncidents,
-  });
+  await device.restoreBackup(bytes, password);
 }

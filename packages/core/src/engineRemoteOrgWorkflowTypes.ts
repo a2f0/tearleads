@@ -338,6 +338,7 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly rootRecoveryPublicKeyBase64: string;
       readonly actor?: EngineRemoteDeviceActorInput;
       readonly currentKeyEpoch?: number;
+      readonly includeAllMembers?: boolean;
       readonly nowIso?: string;
     }
 );

@@ -321,6 +321,31 @@ impl SyncLaneScheduler {
         })
     }
 
+    /// Clears any local backoff timer on `key` when an explicit caller trigger
+    /// (such as a fresh local edit or manual sync retry) requests an immediate run.
+    pub fn clear_backoff(&mut self, key: &str) {
+        if let Some(lane) = self.lanes.get_mut(key)
+            && let SyncLaneRun::BackingOff { token } = lane.run
+        {
+            lane.run =
+                transition_sync_lane_run(lane.run, SyncLaneRunEvent::BackoffExpire { token });
+            lane.backoff_until_ms = None;
+        }
+    }
+
+    /// Clears backoff timers on all lanes (e.g. after installing a fresh auth session).
+    pub fn clear_all_backoff(&mut self) {
+        let keys: Vec<String> = self
+            .lanes
+            .iter()
+            .filter(|(_, lane)| matches!(lane.run, SyncLaneRun::BackingOff { .. }))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in keys {
+            self.clear_backoff(&key);
+        }
+    }
+
     /// Settles a running lane as succeeded, clearing failure backoff count.
     pub fn settle_success(&mut self, key: &str, token: u64) {
         let Some(lane) = self.lanes.get_mut(key) else {

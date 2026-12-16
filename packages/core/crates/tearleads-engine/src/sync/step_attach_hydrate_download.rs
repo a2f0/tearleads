@@ -2,7 +2,7 @@
 //! and ciphertext verification for [`super::step_attach_hydrate::HydrateAttachmentsStep`].
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
@@ -274,7 +274,7 @@ fn validate_downloaded_ciphertext(
     }
     let actual_ct_sha = hex_lower(&sha256_bytes(ciphertext));
     if actual_ct_sha != desc.sha256 {
-        return Err(SyncError::Crypto(format!(
+        return Err(SyncError::Protocol(format!(
             "downloaded blob {} sha256 mismatch",
             binding.blob_id
         )));
@@ -285,8 +285,11 @@ fn validate_downloaded_ciphertext(
         .and_then(Value::as_str)
         != Some(actual_ct_sha.as_str())
     {
-        return Err(SyncError::crypto(
-            "attachment writeHeader ciphertextHash does not match downloaded blob",
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::HashMismatch,
+                "attachment writeHeader ciphertextHash does not match downloaded blob",
+            ),
         ));
     }
     Ok(())
@@ -369,4 +372,44 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         let _ = blob_store.delete_blob(old_storage_key);
     }
     Ok(Some((storage_key, binding.blob_id.clone())))
+}
+
+pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    doc_projection: &Value,
+    organization_id: &str,
+    slot: &DocumentAttachmentSlotIntent,
+    binding: &BlobAttachmentSummaryWire,
+) -> Result<HttpRequest, SyncError> {
+    let binding_doc_auth = super::executor_authz::build_attachment_document_authorization(
+        doc_projection,
+        &binding.document_manifest_hash,
+        deps.exec.group_policies(),
+    )?;
+    let _verified = super::attachments::verify_attachment_binding_and_write_header(
+        &super::attachments::AttachmentBindingVerifyInput {
+            binding_id: &binding.binding_id,
+            blob_id: &binding.blob_id,
+            document_id,
+            slot_id: &slot.slot_id,
+            previous_binding_id: binding.previous_binding_id.as_deref(),
+            document_manifest_hash: &binding.document_manifest_hash,
+            organization_id,
+            binding_event_bundle: &binding.binding_event,
+            write_header: &binding.write_header,
+            content_key_epoch: binding.content_key_epoch,
+            blob_kek_targets: &binding.blob_kek_targets,
+            write_authorization: &binding.write_authorization,
+            document_authorization: &binding_doc_auth,
+            signer_public_keys: deps.exec.signer_public_keys(),
+        },
+    )?;
+    super::validate_path_segment(&binding.blob_id, "blobId")?;
+    deps.env.build_json_request(
+        HttpMethod::Get,
+        &format!("/blobs/{}/download", binding.blob_id),
+        None,
+        true,
+    )
 }

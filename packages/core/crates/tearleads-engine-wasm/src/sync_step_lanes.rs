@@ -5,6 +5,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
@@ -125,10 +126,13 @@ impl WasmSyncRuntime {
             self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
         let was_queued_for_download = {
             let mut storage = HostStoragePort::new(host);
-            get_document(&mut storage, &app_kind, local_id)
+            match get_document(&mut storage, &app_kind, local_id)
                 .ok()
                 .flatten()
-                .is_some_and(|rec| is_content_queued_for_download(&rec))
+            {
+                Some(rec) => is_content_queued_for_download(&rec),
+                None => app_kind == CONTAINER_METADATA_APP_KIND,
+            }
         };
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
@@ -258,22 +262,29 @@ impl WasmSyncRuntime {
                 match op {
                     LiveSyncOp::Document(ref doc_op) => {
                         let mut storage = HostStoragePort::new(host);
-                        let app_kind = doc_op.machine.app_kind().to_owned();
-                        record_completed_content_download(
-                            &mut self.download_history,
-                            &mut storage,
-                            &app_kind,
-                            &doc_op.local_id,
-                            doc_op.was_queued_for_download,
-                            doc_op.machine.pulled_multiple_pages(),
-                        );
-                        if app_kind != CONTAINER_METADATA_APP_KIND {
-                            self.enqueue_unhydrated_attachments_for_doc(
+                        let is_purged =
+                            get_document_purge_checkpoint(&mut storage, &doc_op.document_id)
+                                .ok()
+                                .flatten()
+                                .is_some();
+                        if !is_purged {
+                            let app_kind = doc_op.machine.app_kind().to_owned();
+                            record_completed_content_download(
+                                &mut self.download_history,
                                 &mut storage,
                                 &app_kind,
                                 &doc_op.local_id,
-                                &doc_op.document_id,
+                                doc_op.was_queued_for_download,
+                                doc_op.machine.pulled_multiple_pages(),
                             );
+                            if app_kind != CONTAINER_METADATA_APP_KIND {
+                                self.enqueue_unhydrated_attachments_for_doc(
+                                    &mut storage,
+                                    &app_kind,
+                                    &doc_op.local_id,
+                                    &doc_op.document_id,
+                                );
+                            }
                         }
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
@@ -293,6 +304,9 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
             Err(err) => {
+                if matches!(err, SyncError::Keying(_)) {
+                    self.record_live_lane_keying_incident(host, &op, now_ms, &err);
+                }
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }
@@ -355,5 +369,48 @@ impl WasmSyncRuntime {
             LiveSyncOp::Document(doc_op) => doc_op.machine.step(&mut deps, incoming),
             LiveSyncOp::Attachment(att_op) => att_op.machine.step(&mut deps, incoming),
         }
+    }
+
+    fn record_live_lane_keying_incident<H: EngineHostCallbacks>(
+        &self,
+        host: &H,
+        op: &LiveSyncOp,
+        now_ms: u64,
+        err: &SyncError,
+    ) {
+        let mut storage = HostStoragePort::new(host);
+        let api_origin = self.engine.config().api_origin.clone();
+        let now_iso = format_epoch_ms_iso(now_ms);
+        let (operation, obj_kind, obj_id) = match op {
+            LiveSyncOp::Document(doc_op)
+                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND =>
+            {
+                (
+                    "container.destination.verify",
+                    "container",
+                    Some(doc_op.local_id.as_str()),
+                )
+            }
+            LiveSyncOp::Document(doc_op) => (
+                "document.sync",
+                "document",
+                Some(doc_op.document_id.as_str()),
+            ),
+            LiveSyncOp::Attachment(att_op) => (
+                "hydrate_attachment",
+                "blob",
+                Some(att_op.document_id.as_str()),
+            ),
+        };
+        tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+            &mut storage,
+            Some(&api_origin),
+            operation,
+            obj_kind,
+            obj_id,
+            None,
+            err,
+            &now_iso,
+        );
     }
 }

@@ -101,7 +101,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             "expected ProvisionOrganization spec".to_owned(),
         ));
     };
-    let provisioned = provision_organization(
+    let provisioned = match provision_organization(
         storage,
         client,
         &PureRustBulkCrypto,
@@ -114,7 +114,38 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             replaces_organization_id: replaces_organization_id.as_deref(),
             now_iso,
         },
-    )?;
+    ) {
+        Ok(provisioned) => provisioned,
+        // Return `Ok` with `outcome: "failed"` on HTTP or transport failure so
+        // `run_in_remote_savepoint` commits the durable `organization_provisioning_attempts`
+        // row for deterministic retry.
+        Err(SyncError::HttpStatus {
+            status,
+            code,
+            message,
+            ..
+        }) => {
+            return Ok((
+                json!({
+                    "outcome": "failed",
+                    "status": status,
+                    "code": code,
+                    "error": message,
+                }),
+                Vec::new(),
+            ));
+        }
+        Err(SyncError::Port(err)) => {
+            return Ok((
+                json!({
+                    "outcome": "failed",
+                    "error": err.to_string(),
+                }),
+                Vec::new(),
+            ));
+        }
+        Err(err) => return Err(err),
+    };
     if !provisioned.adopted_replacement
         && let Some(exec) = executor
     {

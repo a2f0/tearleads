@@ -3,12 +3,14 @@
 //! `container_sync_watermarks`, `document_lane_revalidations`, `documents`).
 //!
 //! Enforces:
-//! - `ContainerTombstoneRecovery.tla`: unsigned listing tombstones and unsigned
-//!   `404 container_not_found` responses quarantine the root and every cached
-//!   descendant with `AccessRevoked` fences while strictly preserving
-//!   `local_intents`, `documents` metadata, and `container_restoration` receipts;
-//!   explicit `Deleted` tombstones never resurrect; `AccessRevoked` fences clear
-//!   via generation-checked `clear_container_tombstone_if_generation` when an
+//! - `ContainerTombstoneRecovery.tla`: unsigned parent-lane listing tombstones
+//!   quarantine the root and every cached descendant with `AccessRevoked`
+//!   fences while strictly preserving `local_intents`, `documents` metadata,
+//!   and `container_restoration` receipts; explicit `Deleted` tombstones never
+//!   resurrect; standalone `404 container_not_found` lane failures never tear
+//!   down local containers without an explicit parent-lane tombstone (matching
+//!   TS discovery semantics so billing-purged local folders survive until
+//!   replacement recovery); `AccessRevoked` fences clear via generation-checked `clear_container_tombstone_if_generation` when an
 //!   item carries a `restorationId` distinct from its last applied receipt, or
 //!   when a pure descendant's single-use generation-bound `QuarantineParent`
 //!   marker matches a now-cleared parent quarantine generation.
@@ -23,9 +25,7 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::containers::{
-    get_container_tombstone, quarantine_containers_discovery,
-};
+use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use super::SyncError;
@@ -58,15 +58,6 @@ pub use super::containers_wire::{
     query_container_document_lanes, query_container_parent_lanes,
 };
 use super::http::SyncHttpClient;
-
-pub(super) fn quarantine_authoritative_404<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    let _ = quarantine_containers_discovery(storage, &[(container_id, now_iso)])?;
-    Ok(())
-}
 
 /// Single-page outcome returned by [`step_container_parent_lane_page`] and
 /// [`step_container_document_lane_page`] for step-driven async hosts (`wasm32`).
@@ -129,11 +120,6 @@ where
                 return Err(SyncError::Protocol(format!(
                     "parent-lane response laneId {resp_lane} != requested {lane_id}"
                 )));
-            }
-            if failure.is_authoritative_not_found()
-                && let Some(pid) = parent_id
-            {
-                quarantine_authoritative_404(storage, pid, now_iso)?;
             }
             outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
@@ -345,11 +331,6 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
-            if failure.is_authoritative_not_found()
-                && let Some(ref pid) = entry.parent_id
-            {
-                quarantine_authoritative_404(storage, pid, now_iso)?;
-            }
             entry.outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
                 applied: false,

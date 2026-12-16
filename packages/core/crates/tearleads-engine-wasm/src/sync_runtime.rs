@@ -66,6 +66,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) memberships: OrganizationMembershipsState,
     /// Session-scoped bounded history of completed content and attachment downloads.
     pub(crate) download_history: CompletedDownloadHistory,
+    /// Last error string recorded per failing sync lane key (cleared on lane success).
+    pub(crate) last_lane_errors: StringMap<String>,
 }
 
 impl WasmSyncRuntime {
@@ -93,6 +95,7 @@ impl WasmSyncRuntime {
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
             download_history: CompletedDownloadHistory::default(),
+            last_lane_errors: StringMap::new(),
         }
     }
 
@@ -127,6 +130,7 @@ impl WasmSyncRuntime {
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
+            self.last_lane_errors.clear();
             self.engine
                 .realtime_mut()
                 .set_applied_memberships_revision(None);
@@ -160,6 +164,9 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("doc:{document_id}"));
         self.engine.request_document_sync(local_id, document_id);
     }
 
@@ -278,7 +285,7 @@ impl WasmSyncRuntime {
                 Some(self.finish_purge_proof_fetch(host, &op, response))
             }
             PendingHttpOp::ContainerProjectionsQuery(op) => {
-                Some(self.finish_container_projections_query(host, &op, response))
+                self.finish_container_projections_query(host, &op, response, &mut effects)
             }
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
@@ -368,6 +375,8 @@ impl WasmSyncRuntime {
                     self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
                 }
             }
+        } else if self.driver.has_only_intent_replay_in_flight() {
+            self.try_admit_discovery_lane(host, now_ms, effects);
         }
         self.reconcile_wakeup_timer(now_ms, effects);
     }

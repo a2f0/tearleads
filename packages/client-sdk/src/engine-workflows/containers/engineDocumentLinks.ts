@@ -326,15 +326,23 @@ function createEngineDocumentLinkMutations(
       return note;
     },
     async moveDocumentToContainer(input) {
+      const sourceContainerId =
+        input.sourceContainerId ??
+        (input.replaceLinkedContainers === undefined
+          ? (input.note.containerId ?? undefined)
+          : undefined);
+      const replaceLinkedContainers =
+        input.replaceLinkedContainers ??
+        (input.note.documentId === null ? true : undefined);
       const { linksChanged, note } = await applyEngineDocumentRelink(client, {
         documentId: input.note.documentId,
         expandNode: input.expandNode,
         localId: input.note.id,
         mergeDocumentSummary: input.mergeDocumentSummary,
-        replaceLinkedContainers: input.replaceLinkedContainers,
+        replaceLinkedContainers,
         setLinkedContainerIdsForDocument:
           input.setLinkedContainerIdsForDocument,
-        sourceContainerId: input.sourceContainerId,
+        sourceContainerId,
         targetContainerId: input.targetContainerId,
       });
       return { linksChanged, note };

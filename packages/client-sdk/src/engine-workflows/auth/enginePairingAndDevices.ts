@@ -1,4 +1,7 @@
-import type { UserDeviceDescriptor } from "@tearleads/crypto";
+import {
+  generateIdentityKeyPairsFromSeedPhrase,
+  type UserDeviceDescriptor,
+} from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type {
   ApproveDevicePairingOptions,
@@ -36,6 +39,7 @@ import {
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDevicesAndTwoFactor";
+import { runRustEngineSeedPhraseRecoveryWith } from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
   readonly client: EngineClient;
@@ -395,9 +399,31 @@ export async function recoverEngineWithSeedPhrase(
     readRecordField(data, "status") !== "recovered" ||
     !deviceId ||
     !userId ||
-    !signingFingerprint ||
-    !applyAuthenticatedEngineSession(tearleads, data)
+    !signingFingerprint
   ) {
+    return {
+      reason: "Could not recover account with seed phrase.",
+      status: "unavailable",
+    };
+  }
+  if (
+    (tearleads.identity.signingFingerprint !== signingFingerprint ||
+      tearleads.identity.signingKeyPair !== null) &&
+    seedPhrase.trim().split(/\s+/u).length === 24
+  ) {
+    const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+    const signingPublicKey = derived.signingKeyPair.signingPublicKey.slice();
+    const encapsulationPublicKey =
+      derived.encapsulationKeyPair.publicKey.slice();
+    derived.signingKeyPair.signingPrivateKey.fill(0);
+    derived.encapsulationKeyPair.secretKey.fill(0);
+    await tearleads.identity.setDeviceBackedIdentity({
+      encapsulationPublicKey,
+      signingFingerprint,
+      signingPublicKey,
+    });
+  }
+  if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
       reason: "Could not recover account with seed phrase.",
       status: "unavailable",
@@ -414,14 +440,7 @@ export async function recoverEngineWithSeedPhrase(
   };
 }
 
-/**
- * Orchestrates seed-phrase recovery in `rust-engine` mode: installs the
- * derived device-backed public identity so `AppRuntimeLifecycleProvider` opens
- * the target fingerprint's engine database, waits for schema readiness, runs
- * `recoverEngineWithSeedPhrase` without ever falling back to legacy SQLite,
- * and rolls back fresh-install identity state on any refusal or error.
- */
-export async function runRustEngineSeedPhraseRecovery(input: {
+export function runRustEngineSeedPhraseRecovery(input: {
   readonly clearDatabase?: (() => void) | undefined;
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,
@@ -434,52 +453,8 @@ export async function runRustEngineSeedPhraseRecovery(input: {
   readonly seedPhrase: string;
   readonly tearleads: Tearleads;
 }): Promise<RecoverWithSeedPhraseOutcome> {
-  const {
-    clearDatabase,
-    ensureIdentityDatabaseReady,
-    getEngineClient,
-    options,
-    rootIdentity,
-    seedPhrase,
-    tearleads,
-  } = input;
-  const { signingFingerprint } = rootIdentity;
-  const hadExistingIdentity = tearleads.identity.signingFingerprint !== null;
-  const rollbackFreshIdentity = () => {
-    if (!hadExistingIdentity) {
-      tearleads.identity.destroy();
-      clearDatabase?.();
-    }
-  };
-  try {
-    if (!hadExistingIdentity) {
-      await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
-    }
-    await ensureIdentityDatabaseReady(signingFingerprint);
-    const activeEngineClient = getEngineClient?.(signingFingerprint) ?? null;
-    if (!activeEngineClient) {
-      rollbackFreshIdentity();
-      return {
-        reason: "Local database engine is not ready for seed-phrase recovery.",
-        status: "unavailable",
-      };
-    }
-    const outcome = await recoverEngineWithSeedPhrase(
-      activeEngineClient,
-      tearleads,
-      seedPhrase,
-      options,
-    );
-    if (outcome.status !== "recovered") {
-      rollbackFreshIdentity();
-      return outcome;
-    }
-    if (hadExistingIdentity && tearleads.identity.signingKeyPair !== null) {
-      await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
-    }
-    return outcome;
-  } catch (error: unknown) {
-    rollbackFreshIdentity();
-    throw error;
-  }
+  return runRustEngineSeedPhraseRecoveryWith(
+    recoverEngineWithSeedPhrase,
+    input,
+  );
 }

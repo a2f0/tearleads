@@ -7,7 +7,10 @@ import {
   type RecoverySummary,
   syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents";
-import type { LocalSyncNotice } from "../../workflows/sync";
+import {
+  classifySyncRefusalCode,
+  type LocalSyncNotice,
+} from "../../workflows/sync";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
@@ -171,11 +174,32 @@ async function loadEngineDocumentSyncState(
     (entry) => entry.localId === localId,
   );
   if (!update && attachments.length === 0) {
+    if (pending.result.orphanedDocumentIds.includes(localId)) {
+      const readError = await client
+        .dispatch({ localId, method: "readDocument" })
+        .then(
+          () => null,
+          (error: unknown) =>
+            error instanceof Error ? error.message : String(error),
+        );
+      if (readError?.includes("document_remotely_purged")) {
+        return {
+          category: classifySyncRefusalCode("remotely_purged"),
+          lastError: "Document was terminally purged on the server",
+          pendingAttachmentBytes: 0,
+          pendingAttachmentCount: 0,
+          pendingUpdateCount: 0,
+          refusalCode: "remotely_purged" as const,
+          status: "blocked" as const,
+        };
+      }
+    }
     return syncedContainerDocumentObjectSyncState;
   }
   const refusalCode = parseSyncRefusalCode(update?.syncFailureCode);
   return {
-    category: null,
+    category:
+      refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
     lastError: update?.syncFailureMessage ?? null,
     pendingAttachmentBytes: attachments.reduce(
       (sum, att) => sum + att.byteLength,

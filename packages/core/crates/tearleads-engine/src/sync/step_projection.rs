@@ -10,7 +10,9 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 
 use super::SyncError;
-use super::executor_peer_collect::collect_missing_projection_signer_users;
+use super::executor_peer_collect::{
+    collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
+};
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::executor_trust::{
@@ -24,6 +26,11 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::step_policy_warmup::GroupPolicyWarmupStep;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+use super::step_projection_checkpoints::{
+    enforce_and_advance_projection_checkpoints, record_keying_security_incident,
+};
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
 };
@@ -83,6 +90,18 @@ impl fmt::Debug for FetchVerifiedProjectionStep {
             .field("attempt", &self.attempt)
             .finish_non_exhaustive()
     }
+}
+
+fn is_checkpoint_conflict(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::Keying(KeyingRefusal {
+            kind: tearleads_core::keying::KeyingRefusalKind::Verification(
+                KeyingVerificationCode::Rollback | KeyingVerificationCode::Equivocation
+            ),
+            ..
+        })
+    )
 }
 
 impl FetchVerifiedProjectionStep {
@@ -157,6 +176,40 @@ impl FetchVerifiedProjectionStep {
         }
     }
 
+    fn record_projection_verification_incident<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        err: &SyncError,
+    ) {
+        let (op, obj_kind, obj_id) = match &self.target {
+            ProjectionTarget::Container(cid)
+            | ProjectionTarget::ContainerBatch {
+                primary_id: cid, ..
+            }
+            | ProjectionTarget::ContainerMetadata {
+                container_id: cid, ..
+            } => (
+                "container.destination.verify",
+                "container",
+                Some(cid.as_str()),
+            ),
+            ProjectionTarget::Document(did)
+            | ProjectionTarget::DocumentBatch {
+                primary_id: did, ..
+            } => ("document.sync", "document", Some(did.as_str())),
+        };
+        record_keying_security_incident(
+            deps.storage,
+            Some(deps.env.api_origin),
+            op,
+            obj_kind,
+            obj_id,
+            None,
+            err,
+            deps.env.now_iso,
+        );
+    }
+
     #[inline(never)]
     pub(super) fn step<P: StepPorts>(
         &mut self,
@@ -224,15 +277,19 @@ impl FetchVerifiedProjectionStep {
                     Ok(SyncStepProgress::Done(staged)) => {
                         match self.verify_and_commit(deps, &projection, extras, staged) {
                             Ok(()) => return Ok(SyncStepProgress::Done(projection)),
-                            Err(_)
+                            Err(err)
                                 if self.attempt == 0
-                                    && used_citations_non_empty(&used_citations) =>
+                                    && used_citations_non_empty(&used_citations)
+                                    && !is_checkpoint_conflict(&err) =>
                             {
                                 deps.held_citations.evict_used(&used_citations);
                                 self.attempt = 1;
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
-                            Err(err) => return Err(err),
+                            Err(err) => {
+                                self.record_projection_verification_incident(deps, &err);
+                                return Err(err);
+                            }
                         }
                     }
                     Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
@@ -301,7 +358,18 @@ impl FetchVerifiedProjectionStep {
                         ));
                     }
                 }
-                let warmup = PeerChainWarmupStep::new(missing, warmed_users);
+                let mut device_users = collect_missing_projection_device_chain_users(
+                    &projection,
+                    deps.exec.signer_public_keys(),
+                );
+                for (_, extra_proj) in &extras {
+                    device_users.extend(collect_missing_projection_device_chain_users(
+                        extra_proj,
+                        deps.exec.signer_public_keys(),
+                    ));
+                }
+                let warmup = PeerChainWarmupStep::new(missing, warmed_users)
+                    .with_device_chain_filter(device_users);
                 if warmup.is_empty() {
                     self.enter_policy_warmup(deps, projection, extras, used_citations);
                 } else {
@@ -340,6 +408,14 @@ impl FetchVerifiedProjectionStep {
                     is_decode_retry: true,
                 };
                 Ok(Some(req))
+            }
+            Err(_) if matches!(self.target, ProjectionTarget::DocumentBatch { .. }) => {
+                if let ProjectionTarget::DocumentBatch { primary_id, .. } =
+                    std::mem::replace(&mut self.target, ProjectionTarget::Document(String::new()))
+                {
+                    self.target = ProjectionTarget::Document(primary_id);
+                }
+                Ok(Some(self.start_query_request(deps)?))
             }
             Err(err) => Err(err),
         }
@@ -384,6 +460,12 @@ impl FetchVerifiedProjectionStep {
             groups,
         )?;
         commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        enforce_and_advance_projection_checkpoints(
+            deps.storage,
+            &self.target,
+            projection,
+            deps.env.now_iso,
+        )?;
         match &self.target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

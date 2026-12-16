@@ -4,10 +4,6 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import { computeUserIdentityBundleFingerprint } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
-import {
-  type PrincipalPolicyBundleResponse,
-  PrincipalPolicyBundleResponseSchema,
-} from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
@@ -17,6 +13,14 @@ import {
   runEngineRemoteAuthWorkflow,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+
+export type { EngineVerifiedGroupHistoricalHead } from "./enginePolicyHistoryHelpers";
+export {
+  extractEngineExternalAuthorityHistoricalHeads,
+  getEngineBundleHistoricalHeads,
+  loadEnginePrincipalPolicyBundle,
+  loadEnginePrincipalPolicyHistory,
+} from "./enginePolicyHistoryHelpers";
 
 export type {
   EngineOrgAuthorityDescriptor,
@@ -216,10 +220,16 @@ export async function resolveEngineUserEncryptionTarget(input: {
   return resolved;
 }
 
+export interface EngineCollectedPolicySigner
+  extends EngineRemotePolicyHistorySignerInput {
+  readonly deviceId?: string | undefined;
+}
+
 type PushPolicySigner = (
   userId: string,
   signingKeyFingerprint: string,
   signingPublicKeyBase64: string,
+  deviceId?: string | undefined,
 ) => void;
 
 function addResolvedTargetSigners(
@@ -232,12 +242,14 @@ function addResolvedTargetSigners(
       target.userId,
       target.signingKeyFingerprint,
       target.signingPublicKeyBase64,
+      "root",
     );
     for (const dev of target.deviceSigners) {
       push(
         target.userId,
         dev.signingKeyFingerprint,
         dev.signingPublicKeyBase64,
+        dev.deviceId,
       );
     }
   }
@@ -249,11 +261,12 @@ async function importCandidatePolicySigner(
     readonly signingKeyFingerprint: string | null;
     readonly userId: string;
   },
-  seen: ReadonlySet<string>,
+  loadedDevices: Set<string>,
   push: PushPolicySigner,
 ): Promise<void> {
   const expectedFp = readNonEmptyString(user.signingKeyFingerprint);
-  if (!expectedFp || seen.has(`${user.userId}:${expectedFp}`)) return;
+  if (!expectedFp || loadedDevices.has(user.userId)) return;
+  loadedDevices.add(user.userId);
   const imported = await runEngineRemoteOrgWorkflow(client, {
     expectedSigningKeyFingerprint: expectedFp,
     operation: "importVerifiedUser",
@@ -268,9 +281,10 @@ async function importCandidatePolicySigner(
   const verifiedFp = readNonEmptyString(
     readRecordField(imported, "signingKeyFingerprint"),
   );
-  if (signingPublicKeyBase64 && verifiedFp === expectedFp) {
-    push(user.userId, verifiedFp, signingPublicKeyBase64);
+  if (!signingPublicKeyBase64 || verifiedFp !== expectedFp) {
+    return;
   }
+  push(user.userId, verifiedFp, signingPublicKeyBase64, "root");
 }
 
 export async function collectEnginePolicySigners(input: {
@@ -295,24 +309,39 @@ export async function collectEnginePolicySigners(input: {
   readonly resolvedTargets?:
     | ReadonlyMap<string, EngineResolvedUserTarget>
     | undefined;
-}): Promise<ReadonlyArray<EngineRemotePolicyHistorySignerInput>> {
-  const seen = new Set<string>();
-  const signers: EngineRemotePolicyHistorySignerInput[] = [];
+}): Promise<ReadonlyArray<EngineCollectedPolicySigner>> {
+  const indexByKey = new Map<string, number>();
+  const loadedDevices = new Set<string>(input.resolvedTargets?.keys() ?? []);
+  const signers: EngineCollectedPolicySigner[] = [];
   const push: PushPolicySigner = (
     userId,
     signingKeyFingerprint,
     signingPublicKeyBase64,
+    deviceId,
   ) => {
     const key = `${userId}:${signingKeyFingerprint}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    signers.push({ signingKeyFingerprint, signingPublicKeyBase64, userId });
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx !== undefined) {
+      const existing = signers[existingIdx];
+      if (existing && !existing.deviceId && deviceId) {
+        signers[existingIdx] = { ...existing, deviceId };
+      }
+      return;
+    }
+    indexByKey.set(key, signers.length);
+    signers.push({
+      ...(deviceId ? { deviceId } : {}),
+      signingKeyFingerprint,
+      signingPublicKeyBase64,
+      userId,
+    });
   };
   if (input.callerRootSigner.signingPublicKeyBase64) {
     push(
       input.callerRootSigner.userId,
       input.callerRootSigner.signingKeyFingerprint,
       input.callerRootSigner.signingPublicKeyBase64,
+      "root",
     );
   }
   if (input.callerDeviceSigner) {
@@ -327,156 +356,14 @@ export async function collectEnginePolicySigners(input: {
     readonly signingKeyFingerprint: string | null;
     readonly userId: string;
   }> = [
-    ...(input.callerRootSigner.signingPublicKeyBase64
-      ? []
-      : [
-          {
-            signingKeyFingerprint: input.callerRootSigner.signingKeyFingerprint,
-            userId: input.callerRootSigner.userId,
-          },
-        ]),
+    {
+      signingKeyFingerprint: input.callerRootSigner.signingKeyFingerprint,
+      userId: input.callerRootSigner.userId,
+    },
     ...input.directoryUsers,
   ];
   for (const user of candidates) {
-    await importCandidatePolicySigner(input.client, user, seen, push);
+    await importCandidatePolicySigner(input.client, user, loadedDevices, push);
   }
   return signers;
-}
-
-export interface EngineVerifiedGroupHistoricalHead {
-  readonly keyEpoch: number;
-  readonly keyFingerprint: string;
-  readonly memberUserIds: ReadonlyArray<string>;
-  readonly stateHash: string;
-  readonly version: number;
-}
-
-const historicalHeadsByBundle = new WeakMap<
-  PrincipalPolicyBundleResponse,
-  ReadonlyArray<EngineVerifiedGroupHistoricalHead>
->();
-
-export function getEngineBundleHistoricalHeads(
-  bundle: PrincipalPolicyBundleResponse,
-): ReadonlyArray<EngineVerifiedGroupHistoricalHead> {
-  return historicalHeadsByBundle.get(bundle) ?? [];
-}
-
-function extractProjectionUserIds(
-  projection: ReadonlyArray<unknown>,
-): string[] {
-  const memberUserIds: string[] = [];
-  for (const member of projection) {
-    const uid = isPlainRecord(member)
-      ? readNonEmptyString(readRecordField(member, "userId"))
-      : null;
-    if (uid) memberUserIds.push(uid);
-  }
-  return memberUserIds;
-}
-
-function parseHistoricalHeadEntry(
-  entry: unknown,
-): EngineVerifiedGroupHistoricalHead | null {
-  if (!isPlainRecord(entry)) return null;
-  const head = readRecordField(entry, "head");
-  const projection = readRecordField(entry, "projection");
-  if (!isPlainRecord(head) || !Array.isArray(projection)) return null;
-  const version = readRecordField(head, "version");
-  const keyEpoch = readRecordField(head, "keyEpoch");
-  const stateHash = readNonEmptyString(readRecordField(head, "stateHash"));
-  const keyFingerprint = readNonEmptyString(
-    readRecordField(head, "keyFingerprint"),
-  );
-  if (
-    typeof version !== "number" ||
-    typeof keyEpoch !== "number" ||
-    !stateHash ||
-    !keyFingerprint
-  ) {
-    return null;
-  }
-  return {
-    keyEpoch,
-    keyFingerprint,
-    memberUserIds: extractProjectionUserIds(projection),
-    stateHash,
-    version,
-  };
-}
-
-export function extractEngineExternalAuthorityHistoricalHeads(
-  rawAuthority: unknown,
-): ReadonlyArray<EngineVerifiedGroupHistoricalHead> {
-  if (!isPlainRecord(rawAuthority)) return [];
-  const rawStates = readRecordField(rawAuthority, "states");
-  if (!Array.isArray(rawStates)) return [];
-  const seen = new Set<string>();
-  const out: EngineVerifiedGroupHistoricalHead[] = [];
-  for (const entry of rawStates) {
-    const parsed = parseHistoricalHeadEntry(entry);
-    if (!parsed || seen.has(parsed.stateHash)) continue;
-    seen.add(parsed.stateHash);
-    out.push(parsed);
-  }
-  return out;
-}
-
-export async function loadEnginePrincipalPolicyHistory(input: {
-  readonly client: EngineClient;
-  readonly externalAuthority?: Readonly<Record<string, unknown>> | undefined;
-  readonly organizationId: string;
-  readonly pinnedStateHash?: string | undefined;
-  readonly principalId: string;
-  readonly principalType: "group" | "organization";
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-}): Promise<{
-  readonly bundle: PrincipalPolicyBundleResponse;
-  readonly externalAuthority: Readonly<Record<string, unknown>> | undefined;
-}> {
-  const history = await runEngineRemoteOrgWorkflow(input.client, {
-    ...(input.externalAuthority
-      ? { externalAuthority: input.externalAuthority }
-      : {}),
-    operation: "loadPolicyHistory",
-    organizationId: input.organizationId,
-    ...(input.pinnedStateHash
-      ? { pinnedStateHash: input.pinnedStateHash }
-      : {}),
-    principalId: input.principalId,
-    principalType: input.principalType,
-    signers: input.signers,
-  });
-  const rawBundle = readRecordField(history, "currentBundle");
-  if (!isPlainRecord(rawBundle)) {
-    throw new Error(
-      `Policy history for ${input.principalType}:${input.principalId} omitted currentBundle`,
-    );
-  }
-  const rawAuthority = readRecordField(history, "externalAuthority");
-  const bundle = PrincipalPolicyBundleResponseSchema.parse({
-    ...rawBundle,
-    previousStates: [],
-  });
-  const historicalHeads =
-    extractEngineExternalAuthorityHistoricalHeads(rawAuthority);
-  if (historicalHeads.length > 0) {
-    historicalHeadsByBundle.set(bundle, historicalHeads);
-  }
-  return {
-    bundle,
-    externalAuthority: isPlainRecord(rawAuthority) ? rawAuthority : undefined,
-  };
-}
-
-export async function loadEnginePrincipalPolicyBundle(input: {
-  readonly client: EngineClient;
-  readonly externalAuthority?: Readonly<Record<string, unknown>> | undefined;
-  readonly organizationId: string;
-  readonly pinnedStateHash?: string | undefined;
-  readonly principalId: string;
-  readonly principalType: "group" | "organization";
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-}): Promise<PrincipalPolicyBundleResponse> {
-  return (await loadEnginePrincipalPolicyHistory(input)).bundle;
 }

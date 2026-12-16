@@ -11,17 +11,18 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::history::DocumentHistoryUpdate;
+use tearleads_client::repos::history::{DocumentHistoryUpdate, list_queued_history_updates};
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
+use super::document_push::SentUpdateMeta;
 use super::document_stale_heal_support::{
     collect_document_container_keks, try_recover_inline_dek_history,
 };
 use super::document_sync_wire::DocumentPullFrontier;
-use super::executor_doc_purge::record_sync_failure;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
     PendingPushMeta, StaleHealDekFetchState, build_stale_heal_push_request,
 };
@@ -39,11 +40,15 @@ pub(super) struct PushLoopBudget {
     pub(super) conflict_retries: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum PullFinishAction {
     ContinuePass,
     FinalizeSync,
     RecordPeerRefusalAndFail(PeerRefusalKind),
+    SettleOrRekeyConflict {
+        sent_meta: Vec<SentUpdateMeta>,
+        total_queued: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,6 +100,7 @@ pub(super) enum DocSyncPhase {
         sub: Box<DrainPullPagesStep>,
         after: PullFinishAction,
     },
+    RecoverPurge(Box<RecoverDocumentPurgeStep>),
     Done,
 }
 
@@ -200,15 +206,27 @@ impl DocumentSyncStepMachine {
             match std::mem::replace(&mut self.phase, DocSyncPhase::Done) {
                 DocSyncPhase::Init => self.step_init(deps)?,
                 DocSyncPhase::FetchInitialProjection(mut sub) => {
-                    match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
+                    match sub.step(deps, incoming.take(), &mut self.warmed_users) {
+                        Ok(SyncStepProgress::NeedHttp(req)) => {
                             self.phase = DocSyncPhase::FetchInitialProjection(sub);
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
-                        SyncStepProgress::Done(proj) => {
+                        Ok(SyncStepProgress::Done(proj)) => {
+                            super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+                                deps.storage,
+                                &self.app_kind,
+                                &self.local_id,
+                                &self.document_id,
+                                &proj,
+                                deps.env.now_iso,
+                            )?;
                             self.doc_projection = Some(proj);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
+                        Err(err) if is_authoritative_doc_not_found(&err) => {
+                            self.enter_purge_recovery();
+                        }
+                        Err(err) => return Err(err),
                     }
                 }
                 DocSyncPhase::StartPass(entry) => {
@@ -263,6 +281,15 @@ impl DocumentSyncStepMachine {
                         return Ok(progress);
                     }
                 }
+                DocSyncPhase::RecoverPurge(mut sub) => {
+                    match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
+                        SyncStepProgress::NeedHttp(req) => {
+                            self.phase = DocSyncPhase::RecoverPurge(sub);
+                            return Ok(SyncStepProgress::NeedHttp(req));
+                        }
+                        SyncStepProgress::Done(()) => return Ok(SyncStepProgress::Done(())),
+                    }
+                }
                 DocSyncPhase::Done => return Ok(SyncStepProgress::Done(())),
             }
         }
@@ -278,7 +305,29 @@ impl DocumentSyncStepMachine {
                 self.document_id
             )));
         }
-        if let Some(proj) = deps.exec.take_prefetched_doc_projection(&self.document_id) {
+        let has_queued_local =
+            !list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?.is_empty();
+        if let Some(proj) = deps
+            .exec
+            .take_prefetched_doc_projection(&self.document_id)
+            .or_else(|| {
+                has_queued_local
+                    .then(|| {
+                        deps.exec
+                            .get_verified_doc_projection(&self.document_id)
+                            .cloned()
+                    })
+                    .flatten()
+            })
+        {
+            super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                &proj,
+                deps.env.now_iso,
+            )?;
             self.doc_projection = Some(proj);
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
@@ -395,50 +444,12 @@ impl DocumentSyncStepMachine {
         }
     }
 
-    fn step_drain_pull<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut sub: Box<DrainPullPagesStep>,
-        after: PullFinishAction,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        match sub.step(deps, incoming, &mut self.warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::DrainPull { sub, after };
-                Ok(Some(SyncStepProgress::NeedHttp(req)))
-            }
-            SyncStepProgress::Done(updated_proj) => {
-                if sub.pulled_multiple_pages {
-                    self.pulled_multiple_pages = true;
-                }
-                self.doc_projection = Some(updated_proj);
-                match after {
-                    PullFinishAction::ContinuePass => {
-                        self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
-                        Ok(None)
-                    }
-                    PullFinishAction::FinalizeSync => {
-                        self.finalize_sync(deps)?;
-                        Ok(Some(SyncStepProgress::Done(())))
-                    }
-                    PullFinishAction::RecordPeerRefusalAndFail(kind) => {
-                        let msg = format!(
-                            "document {} peer refusal ({kind:?}) unresolved; queued edits remain unsent",
-                            self.document_id
-                        );
-                        record_sync_failure(
-                            deps.storage,
-                            &self.app_kind,
-                            &self.local_id,
-                            "peer_refusal",
-                            &msg,
-                            deps.env.now_iso,
-                        )?;
-                        Err(SyncError::Protocol(msg))
-                    }
-                }
-            }
-        }
+    pub(super) fn enter_purge_recovery(&mut self) {
+        self.phase = DocSyncPhase::RecoverPurge(Box::new(RecoverDocumentPurgeStep::new(
+            self.app_kind.clone(),
+            self.local_id.clone(),
+            self.document_id.clone(),
+        )));
     }
 
     pub(super) fn current_projection(&self) -> Result<&Value, SyncError> {

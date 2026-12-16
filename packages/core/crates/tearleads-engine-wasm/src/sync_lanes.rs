@@ -67,6 +67,44 @@ impl WasmSyncRuntime {
         }
     }
 
+    #[inline(never)]
+    pub(crate) fn try_admit_discovery_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if let Some(admitted) = self
+            .engine
+            .scheduler_mut()
+            .admit_ready_container_documents(now_ms, 1)
+            .into_iter()
+            .next()
+        {
+            if let SyncLaneKind::ContainerDocuments { container_id } = admitted.kind.clone()
+                && let Err((code, msg)) =
+                    self.start_document_lane(host, now_ms, &admitted, &container_id, effects)
+            {
+                let err = SyncError::Protocol(format!("{code}: {msg}"));
+                self.fail_admitted_lane(&admitted, now_ms, &err);
+            }
+            return;
+        }
+        if let Some(admitted) = self
+            .engine
+            .scheduler_mut()
+            .admit_ready_container_parents(now_ms, 1)
+            .into_iter()
+            .next()
+            && let SyncLaneKind::ContainerParent { parent_id } = admitted.kind.clone()
+            && let Err((code, msg)) =
+                self.start_parent_lane(host, now_ms, &admitted, parent_id.as_deref(), effects)
+        {
+            let err = SyncError::Protocol(format!("{code}: {msg}"));
+            self.fail_admitted_lane(&admitted, now_ms, &err);
+        }
+    }
+
     pub(crate) fn fail_live_lane(
         &mut self,
         admitted_key: &str,
@@ -74,6 +112,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
+        let _ = self
+            .last_lane_errors
+            .insert(admitted_key.to_owned(), err.to_string());
         self.engine
             .record_lane_refusal(admitted_key, Some(classify_sync_error(err)));
         self.engine

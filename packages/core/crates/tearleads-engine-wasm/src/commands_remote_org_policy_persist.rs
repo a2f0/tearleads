@@ -15,7 +15,6 @@ struct CommittedGroupPolicyFields<'a> {
     pid: &'a str,
     version: u64,
     version_i64: i64,
-    key_epoch: u64,
     state_hash: &'a str,
     ciphertext: &'a str,
     projection: &'a Value,
@@ -35,7 +34,7 @@ fn extract_committed_group_policy_fields<'a>(
     }
     let pid = state_val.get("principalId").and_then(Value::as_str)?;
     let version = state_val.get("version").and_then(Value::as_u64)?;
-    let key_epoch = state_val.get("keyEpoch").and_then(Value::as_u64)?;
+    let _ = state_val.get("keyEpoch").and_then(Value::as_u64)?;
     let version_i64 = i64::try_from(version).ok()?;
     let state_hash = resp_pol
         .get("head")
@@ -79,7 +78,6 @@ fn extract_committed_group_policy_fields<'a>(
         pid,
         version,
         version_i64,
-        key_epoch,
         state_hash,
         ciphertext,
         projection,
@@ -142,13 +140,6 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         "stateHash": fields.state_hash,
         "ciphertext": fields.ciphertext,
     });
-    let envelopes_val = json!({
-        "principalType": "group",
-        "principalId": fields.pid,
-        "epoch": fields.key_epoch,
-        "stateHash": fields.state_hash,
-        "envelopes": fields.member_envelopes,
-    });
     let (
         Ok(current_state_json),
         Ok(current_payload_json),
@@ -161,7 +152,7 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         serde_json::to_string(&payload_val),
         serde_json::to_string(fields.projection),
         serde_json::to_string(&fields.grants),
-        serde_json::to_string(&envelopes_val),
+        serde_json::to_string(&fields.member_envelopes),
         serde_json::to_string(&previous_states),
     )
     else {

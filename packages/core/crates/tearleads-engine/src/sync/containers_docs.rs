@@ -22,7 +22,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
-use super::containers::{ContainerLanePageStep, quarantine_authoritative_404};
+use super::containers::ContainerLanePageStep;
 use super::containers_apply::frontier_covers_through_version;
 use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, iso_timestamp_is_strictly_newer,
@@ -60,9 +60,6 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized>(
     let lane_key = ContainerSyncLane::Documents(entry.container_id.clone());
     match res {
         ContainerDocumentLaneResult::Failure { failure, .. } => {
-            if failure.is_authoritative_not_found() {
-                quarantine_authoritative_404(storage, &entry.container_id, now_iso)?;
-            }
             entry.outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
                 applied: false,

@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
@@ -13,6 +14,7 @@ use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
 };
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
+use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_collect::collect_missing_update_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::projections_logs::RecoveredDocumentDeks;
@@ -35,7 +37,18 @@ impl DrainPullPagesStep {
         page_count: u32,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<(), SyncError> {
-        let resp_val = decode_step_json_response(raw)?;
+        let resp_val = match decode_step_json_response(raw) {
+            Ok(val) => val,
+            Err(SyncError::HttpStatus {
+                status: 409,
+                code: Some(ref code),
+                ..
+            }) if code == "document_sync_state_stale" => {
+                self.phase = PullPhase::StartFirstPull { stale_attempt: 1 };
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        };
         let response = parse_document_sync_response(
             &resp_val,
             &next_frontier.document_id,
@@ -123,7 +136,14 @@ impl DrainPullPagesStep {
             self.phase = PullPhase::WarmPagePeers { page, warmup };
             return Ok(None);
         }
-        let need = begin_dek_recovery(deps, &self.document_id, &self.doc_projection, *page)?;
+        let need = begin_dek_recovery(
+            deps,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            &self.doc_projection,
+            *page,
+        )?;
         self.dispatch_dek_need(deps, need)
     }
 
@@ -145,6 +165,8 @@ impl DrainPullPagesStep {
         state.hydrated_kek_logs = true;
         let need = continue_dek_after_current_kek_logs(
             deps,
+            &self.app_kind,
+            &self.local_id,
             &self.document_id,
             &self.doc_projection,
             *state,
@@ -366,4 +388,53 @@ pub(super) fn decode_batch_pull_results(
         }
     }
     Ok((primary, extras))
+}
+
+#[allow(clippy::type_complexity)]
+pub(super) fn build_batch_pull_http_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    primary_document_id: &str,
+    frontier: &DocumentPullFrontier,
+    extra_targets: Vec<(String, String, String)>,
+) -> Result<Option<(HttpRequest, StringMap<(Option<String>, u32)>)>, SyncError> {
+    let mut batch_frontiers = vec![frontier.clone()];
+    let mut expected_extras = StringMap::new();
+    for (ak, lid, did) in extra_targets {
+        if batch_frontiers.len() >= MAX_DOCUMENT_PULL_BATCH_ITEMS {
+            break;
+        }
+        if did == primary_document_id
+            || expected_extras.contains_key(&did)
+            || deps.exec.has_prefetched_doc_pull(&did)
+        {
+            continue;
+        }
+        let Some(extra_proj) = deps.exec.get_prefetched_doc_projection(&did).cloned() else {
+            continue;
+        };
+        if !list_queued_history_updates(deps.storage, &ak, &lid).is_ok_and(|q| q.is_empty()) {
+            continue;
+        }
+        let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
+            continue;
+        };
+        let Ok((extra_frontier, extra_cursor)) =
+            build_current_frontier(deps.storage, &ak, &lid, &did, &extra_proj, extra_peer_id)
+        else {
+            continue;
+        };
+        let _ = expected_extras.insert(did, (extra_cursor, extra_frontier.content_key_epoch));
+        batch_frontiers.push(extra_frontier);
+    }
+    if expected_extras.is_empty() {
+        return Ok(None);
+    }
+    let body = build_batch_pull_body(&batch_frontiers)?;
+    let req = deps.env.build_json_request(
+        HttpMethod::Post,
+        "/documents/pulls/query",
+        Some(&body),
+        true,
+    )?;
+    Ok(Some((req, expected_extras)))
 }

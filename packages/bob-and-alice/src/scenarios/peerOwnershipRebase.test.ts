@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  listVersionVectorSpans,
-  type VersionVectorSpan,
-} from "@tearleads/loro";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
+import {
+  listVersionVectorSpans,
+  type VersionVectorSpan,
+} from "../harness/versionVectors";
 import { World } from "../harness/world";
 
 let world: World | null = null;

@@ -7,7 +7,7 @@ use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
@@ -19,6 +19,7 @@ use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
 };
+use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_bool, opt_str, req_str};
@@ -27,7 +28,8 @@ use crate::commands_remote_containers_parse::{
     parse_known_keks, parse_signer_public_keys, parse_user_targets,
 };
 use crate::commands_remote_org_parse::OwnedRetirementPin;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng};
+use crate::commands_remote_org_remat_targets::{GrantTargetOp, expand_and_sort_grant_targets};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
 /// Optional container-grant rematerialization spec attached to a pre-authored
@@ -52,6 +54,7 @@ pub(crate) struct GroupCommitRematSpec {
 pub(crate) struct RematBatchState {
     pub(crate) projections_by_id: BTreeMap<String, Value>,
     pub(crate) authored_paths: Vec<Value>,
+    pub(crate) rotated_container_ids: BTreeSet<String>,
     pub(crate) temp_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
@@ -67,10 +70,33 @@ pub(crate) struct PlannedGroupBatch {
     pub(crate) requests: Vec<Value>,
 }
 
-pub(crate) struct RematClientPorts<'a, 'c, 'r, H: EngineHostCallbacks> {
+pub(crate) struct RematMutationInputs<'a> {
+    pub(crate) caller_keys: &'a CallerUnwrapKeys,
+    pub(crate) group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub(crate) remat: &'a GroupCommitRematSpec,
+    pub(crate) now_iso: &'a str,
+}
+
+impl RematMutationInputs<'_> {
+    pub(crate) fn as_ctx<'b>(&'b self, signers: &'b WriterKeyMap) -> ContainerMutationContext<'b> {
+        ContainerMutationContext {
+            author: &self.remat.author,
+            caller_keys: self.caller_keys,
+            user_targets: &self.remat.user_targets,
+            group_policies: self.group_policies,
+            signer_public_keys: signers,
+            now_iso: self.now_iso,
+        }
+    }
+}
+
+pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(crate) storage: &'a mut HostStoragePort<'s, H>,
     pub(crate) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
     pub(crate) rng: &'a mut HostRng<'r, H>,
     pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) signers: &'a mut WriterKeyMap,
+    pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
 fn parse_grant_list(
@@ -128,33 +154,30 @@ pub(crate) fn parse_opt_group_remat(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(crate) fn fetch_verified_projections_batch(
+pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    ctx: &ContainerMutationContext<'_>,
+    signers: &mut WriterKeyMap,
+    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
     let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
-    let mut out = BTreeMap::new();
+    let mut raw_projs = Vec::new();
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
                 container_id,
                 projection,
                 ..
-            } => {
-                verify_container_writer_projection(
-                    &projection,
-                    &[],
-                    ctx.signer_public_keys,
-                    ctx.group_policies,
-                )?;
-                let _ = out.insert(container_id, projection);
-            }
+            } => raw_projs.push((container_id, projection)),
             DecodedContainerProjectionItem::Failure { failure, .. } => {
                 return Err(SyncError::HttpStatus {
                     status: failure.status,
@@ -165,6 +188,20 @@ pub(crate) fn fetch_verified_projections_batch(
                 });
             }
         }
+    }
+    let proj_refs: Vec<&Value> = raw_projs.iter().map(|(_, p)| p).collect();
+    warm_missing_projection_device_signers(
+        storage,
+        client.as_sync_client_mut(),
+        &proj_refs,
+        signers,
+        warmed_chains,
+        now_iso,
+    )?;
+    let mut out = BTreeMap::new();
+    for (container_id, projection) in raw_projs {
+        verify_container_writer_projection(&projection, &[], signers, group_policies)?;
+        let _ = out.insert(container_id, projection);
     }
     for id in ids {
         if !out.contains_key(id) {
@@ -214,30 +251,6 @@ fn speculative_share_projection(
     Ok(spec)
 }
 
-fn sort_grant_targets<'a>(
-    grants: &'a [PrincipalGrantEntry],
-    projections_by_id: &BTreeMap<String, Value>,
-) -> Result<Vec<(usize, &'a str, &'a str)>, SyncError> {
-    let mut targets: Vec<(usize, &'a str, &'a str)> = Vec::with_capacity(grants.len());
-    for g in grants {
-        let proj = projections_by_id.get(&g.container_id).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "missing projection for granted container '{}'",
-                g.container_id
-            ))
-        })?;
-        let depth = proj
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        targets.push((depth, g.container_id.as_str(), g.access_level.as_str()));
-    }
-    tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
-        a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1))
-    });
-    Ok(targets)
-}
-
 #[inline(never)]
 pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
@@ -257,18 +270,21 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             target.group_id
         ))
     })?;
-    let targets = sort_grant_targets(target.grants, &state.projections_by_id)?;
+    let targets = expand_and_sort_grant_targets(target, state)?;
 
     let crypto = &PureRustBulkCrypto;
     let mut heads = Vec::with_capacity(targets.len());
     let mut requests = Vec::with_capacity(targets.len());
-    for (_, cid, access_level) in targets {
-        let base_proj = state.projections_by_id.get(cid).cloned().ok_or_else(|| {
+    for (_, cid, op) in targets {
+        let base_proj = state.projections_by_id.get(&cid).cloned().ok_or_else(|| {
             SyncError::Protocol(format!("missing projection for container '{cid}'"))
         })?;
         let proj =
             rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
-        if target.revoked_container_id == Some(cid) || target.key_rotated {
+        let is_revoked = target.revoked_container_id == Some(cid.as_str());
+        let should_rotate =
+            matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated;
+        if should_rotate {
             let rot_input = ContainerRotationPlanInput {
                 projection: &proj,
                 keyring_entries_override: None,
@@ -279,7 +295,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 known_keks: &state.temp_keks,
                 signed_at: ctx.now_iso,
             };
-            let plan = if target.revoked_container_id == Some(cid) {
+            let plan = if is_revoked {
                 build_container_revoke_plan(crypto, rng, &rot_input, "group", target.group_id)?
             } else {
                 build_container_rekey_plan(crypto, rng, &rot_input)?
@@ -287,13 +303,14 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             let _ = state
                 .temp_keks
                 .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
+            let _ = state.rotated_container_ids.insert(cid.clone());
             let _ = state
                 .projections_by_id
-                .insert(cid.to_owned(), plan.writer_projection.clone());
+                .insert(cid, plan.writer_projection.clone());
             state.authored_paths.push(plan.writer_projection);
             requests.push(plan.request);
             heads.push(plan.head);
-        } else {
+        } else if let GrantTargetOp::Grant(access_level) = op {
             let plan = build_container_share_plan(
                 crypto,
                 rng,
@@ -309,9 +326,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 ctx.now_iso,
             )?;
             let spec_proj = speculative_share_projection(&proj, &plan.head)?;
-            let _ = state
-                .projections_by_id
-                .insert(cid.to_owned(), spec_proj.clone());
+            let _ = state.projections_by_id.insert(cid, spec_proj.clone());
             state.authored_paths.push(spec_proj);
             requests.push(plan.request);
             heads.push(plan.head);
@@ -396,8 +411,8 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
 
 #[inline(never)]
 pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
-    ports: &mut RematClientPorts<'_, '_, '_, H>,
-    ctx: &ContainerMutationContext<'_>,
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
     state: &mut RematBatchState,
     required_ids: &[String],
     batch: &mut PlannedGroupBatch,
@@ -424,7 +439,16 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             "server requested carried descendant rekeys that are already present".to_owned(),
         ));
     }
-    let fetched = fetch_verified_projections_batch(ports.client, ports.held, &to_fetch, ctx)?;
+    let fetched = fetch_verified_projections_batch(
+        ports.storage,
+        ports.client,
+        ports.held,
+        &to_fetch,
+        ports.signers,
+        ports.warmed_chains,
+        inputs.group_policies,
+        inputs.now_iso,
+    )?;
     let crypto = &PureRustBulkCrypto;
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {
@@ -442,12 +466,12 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             &ContainerRotationPlanInput {
                 projection: &rebased,
                 keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
+                author: &inputs.remat.author,
+                caller_keys: inputs.caller_keys,
+                user_targets: &inputs.remat.user_targets,
+                group_policies: inputs.group_policies,
                 known_keks: &state.temp_keks,
-                signed_at: ctx.now_iso,
+                signed_at: inputs.now_iso,
             },
         )?;
         let _ = state

@@ -449,6 +449,6 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         verify_container_writer_projection(
             &bad_wraps, &[], ctx.signer_public_keys, ctx.group_policies
         ),
-        Err(SyncError::Crypto(msg)) if msg.contains("keyTargetHash")
+        Err(SyncError::Keying(refusal)) if refusal.message.contains("keyTargetHash")
     ));
 }

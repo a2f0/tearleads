@@ -64,7 +64,7 @@ async function finalizeEngineLogin(
   isRootMode: boolean,
   isCurrent: () => boolean,
 ): Promise<boolean> {
-  if (isRootMode) {
+  if (isRootMode || tearleads.identity.signingKeyPair !== null) {
     await ensureRootLoginDeviceEnrolled({
       apiBaseUrl,
       client,
@@ -325,7 +325,7 @@ async function applyRegisteredEngineOutcome(
 
 interface EngineRegisterInput {
   readonly acceptedLegalTermsVersion: string;
-  readonly deviceDescriptor: UserDeviceDescriptor;
+  readonly deviceDescriptor?: UserDeviceDescriptor | null | undefined;
   readonly organizationProfileName?: string | undefined;
   readonly rosterProfileNickname?: string | undefined;
   readonly systemContainers?:

@@ -315,3 +315,160 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
     runtime.install_credentials(host, executor, &mut effects);
     Ok(runtime.status_json(&effects))
 }
+
+/// Refreshes the live sync executor's enrolled user encryption keys, self
+/// encryption target, and device signer identity from SQLite after a device
+/// chain mutation (pairing, removal, key-epoch rotation, or cold recovery).
+pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
+    host: &H,
+    runtime: &mut crate::sync_runtime::WasmSyncRuntime,
+) {
+    let cfg = runtime.engine.config().clone();
+    let Some(executor) = runtime.executor.as_mut() else {
+        return;
+    };
+    let mut storage = HostStoragePort::new(host);
+    let enrolled = match get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id) {
+        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
+            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+        }
+        _ => None,
+    };
+    let Some((row, keys)) = enrolled else {
+        return;
+    };
+    let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
+        .ok()
+        .flatten();
+    let _ = storage;
+
+    let epoch_secrets = decode_key_epoch_secrets(&row.key_epoch_secrets).unwrap_or_default();
+    let mut latest_epoch: Option<(u32, Vec<u8>, String)> = None;
+    for (idx, secret) in epoch_secrets.iter().enumerate() {
+        if let Ok(pair) = derive_user_encryption_key_pair(secret) {
+            let fp = hex_lower(&sha256_bytes(&pair.public_key));
+            let _ = executor
+                .caller_keys_mut()
+                .user_secret_keys_by_fingerprint
+                .insert(fp.clone(), pair.secret_key);
+            if let Ok(epoch) = u32::try_from(idx + 1) {
+                latest_epoch = Some((epoch, pair.public_key, fp));
+            }
+        }
+    }
+    if let Some((epoch, pk, fp)) = latest_epoch
+        && !row.chain_state_hash.is_empty()
+    {
+        executor.register_user_target(UserEncryptionTarget {
+            user_id: cfg.user_id.clone(),
+            user_device_state_hash: row.chain_state_hash.clone(),
+            user_key_epoch: epoch,
+            public_key: pk,
+            key_fingerprint: fp,
+        });
+    }
+    let dev_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
+    if let Some(canonical_dev_signer) = device_signer_name(&keys.device_id, &row.chain_state_hash) {
+        let _ = executor.register_trusted_signer_key(
+            WriterKeyIdentity::new(&cfg.user_id, &canonical_dev_signer, &dev_fp),
+            keys.signing_public_key.clone(),
+        );
+        let device_prefix = format!("device:{}:", keys.device_id);
+        if executor
+            .author()
+            .signer_device_id
+            .starts_with(&device_prefix)
+        {
+            executor.set_author_signer_device_id(canonical_dev_signer);
+        }
+    }
+    let _ = executor.register_trusted_signer_key(
+        WriterKeyIdentity::new(&cfg.user_id, &keys.device_id, &dev_fp),
+        keys.signing_public_key.clone(),
+    );
+    if !row.chain_state_hash.is_empty()
+        && let Some(pin) = root_pin.as_ref()
+        && let Some(root_pk) = decode_canonical_base64(&pin.signing_public_key)
+            .filter(|b| b.len() == ML_DSA87_PUBLIC_KEY_BYTES)
+    {
+        executor.seed_local_self_enrolled_device_chain(
+            &cfg.user_id,
+            &root_pk,
+            &keys.device_id,
+            u64::try_from(row.chain_version).unwrap_or(1).max(1),
+            &row.chain_state_hash,
+            &keys.signing_public_key,
+        );
+    }
+}
+
+pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut crate::session_state::WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = crate::commands_params::req_str(params, "documentId")?.to_owned();
+    let checkpoint_manifest_hash =
+        crate::commands_params::opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
+    state
+        .sync
+        .as_mut()
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+        })?
+        .start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)
+}
+
+pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut crate::session_state::WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing required 'containerIds' array",
+        ));
+    };
+    if arr.is_empty() {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "'containerIds' must not be empty",
+        ));
+    }
+    let mut container_ids = Vec::with_capacity(arr.len());
+    for raw in arr {
+        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "every entry in 'containerIds' must be a non-empty string",
+            ));
+        };
+        container_ids.push(cid.to_owned());
+    }
+    let include_metadata =
+        crate::commands_params::opt_bool(params, "includeMetadataDocument", false)?;
+    let bypass_cache = crate::commands_params::opt_bool(params, "bypassCache", false)?;
+    state
+        .sync
+        .as_mut()
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+        })?
+        .start_container_projections_query(host, container_ids, include_metadata, bypass_cache)
+}
+
+pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut crate::session_state::WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = crate::commands_params::req_str(params, "documentId")?.to_owned();
+    state
+        .sync
+        .as_mut()
+        .ok_or_else(|| {
+            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
+        })?
+        .start_document_attachments_list(host, document_id)
+}

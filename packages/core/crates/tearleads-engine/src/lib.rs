@@ -180,6 +180,8 @@ mod sync_document_guards_tests;
 #[cfg(test)]
 mod sync_document_recovery_tests;
 #[cfg(test)]
+mod sync_document_stale_heal_keyring_helpers;
+#[cfg(test)]
 mod sync_document_stale_heal_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;

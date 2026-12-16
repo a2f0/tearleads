@@ -238,15 +238,24 @@ impl DocumentSession {
         let Some(refreshed) = refresh_session_from_storage(
             storage,
             &self.doc,
+            self.peer_id,
+            self.record.peer_salt.as_deref(),
             &self.app_kind,
             &self.local_id,
             &self.last_durable_version,
             &self.pending_base_version,
             self.lifecycle.is_deferred_birth(),
+            self.lifecycle.unsaved_local_edits(),
         )?
         else {
             return Ok(false);
         };
+        if let Some(next_doc) = refreshed.replaced_doc {
+            self.doc = next_doc;
+        }
+        if let Some(next_peer) = refreshed.updated_peer_id {
+            self.peer_id = next_peer;
+        }
         self.record = refreshed.record;
         self.container_id = refreshed.container_id;
         self.organization_id = refreshed.organization_id;

@@ -199,6 +199,29 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
     ))
 }
 
+fn collect_keks_for_link_set<C: BulkCryptoPort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    crypto: &C,
+    doc_proj: &Value,
+    target_proj: &Value,
+) -> Result<tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>, SyncError> {
+    let mut collected = collect_document_container_keks(
+        crypto,
+        doc_proj,
+        exec.caller_keys(),
+        exec.known_container_keks(),
+    )?;
+    if let Ok(target_keks) = unwrap_container_kek_path_for_mutation(
+        crypto,
+        target_proj,
+        exec.caller_keys(),
+        exec.known_container_keks(),
+    ) {
+        collected.extend(target_keks);
+    }
+    Ok(collected)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prepare_link_set_submission<S, H, K, C, R>(
     exec: &DefaultSyncLaneExecutor,
@@ -237,28 +260,17 @@ where
         compare_canonical_strings(&a.id, &b.id)
     });
     let next_linked_ids: Vec<String> = next_targets.iter().map(|t| t.id.clone()).collect();
-
-    let mut collected_keks = collect_document_container_keks(
-        crypto,
-        doc_proj,
-        exec.caller_keys(),
-        exec.known_container_keks(),
-    )?;
-    if let Ok(target_keks) = unwrap_container_kek_path_for_mutation(
-        crypto,
-        target_proj,
-        exec.caller_keys(),
-        exec.known_container_keks(),
-    ) {
-        collected_keks.extend(target_keks);
-    }
+    let mut collected_keks = collect_keks_for_link_set(exec, crypto, doc_proj, target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
         storage,
         client,
+        crypto,
         rng,
+        exec.caller_keys(),
+        doc_proj,
         document_id,
         &next_targets,
-        &collected_keks,
+        &mut collected_keks,
         force_list_attachments,
     )?;
     let (auth_path_refs, auth_hashes) =

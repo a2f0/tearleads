@@ -2,7 +2,7 @@
 //! helpers for [`super::step_doc_pull::DrainPullPagesStep`].
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{HttpMethod, HttpRequest};
+use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, StoragePort};
 use zeroize::Zeroizing;
 
 use crate::materializer::DocumentMaterializationInput;
@@ -50,8 +50,129 @@ pub(super) enum DekRecoveryNeed {
     },
 }
 
+fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Option<Value> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT content_key_bundle FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        })
+        .ok()?;
+    let SqlValue::Text(raw) = res.rows.first()?.columns.get("content_key_bundle")? else {
+        return None;
+    };
+    serde_json::from_str::<Value>(raw).ok()
+}
+
+fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    bundle: &Value,
+) {
+    let Some(new_epoch) = bundle.get("contentKeyEpoch").and_then(Value::as_u64) else {
+        return;
+    };
+    if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)
+        && existing
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .is_some_and(|e| e >= new_epoch)
+    {
+        return;
+    }
+    if let Ok(raw) = serde_json::to_string(bundle) {
+        let _ = storage.exec(&SqlQuery {
+            sql: r#"UPDATE "documents" SET content_key_bundle = ?3 WHERE app_kind = ?1 AND local_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(raw),
+            ],
+        });
+    }
+}
+
+fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    server_bundle: &Value,
+    current_epoch: u32,
+    server_comm: &str,
+) -> (Value, String) {
+    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)
+        && stored.get("contentKeyEpoch").and_then(Value::as_u64) == Some(u64::from(current_epoch))
+        && let Some(stored_comm) = stored
+            .get("contentKeyCommitment")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        && stored_comm != server_comm
+    {
+        return (stored, stored_comm);
+    }
+    (server_bundle.clone(), server_comm.to_owned())
+}
+
+pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        return Ok(());
+    }
+    if tearleads_client::repos::documents::get_document_projection(storage, local_id)?.is_some() {
+        return Ok(());
+    }
+    let container_id = doc_projection
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            tearleads_client::repos::documents::list_document_container_links(storage, document_id)
+                .ok()
+                .and_then(|links| links.into_iter().next())
+        });
+    let organization_id = doc_projection
+        .pointer("/documentManifest/state/organizationId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    tearleads_client::repos::documents::upsert_document_projection(
+        storage,
+        &tearleads_client::repos::documents::DocumentProjectionRecord {
+            local_id: local_id.to_owned(),
+            document_id: Some(document_id.to_owned()),
+            container_id,
+            organization_id,
+            document_kind: "note".to_owned(),
+            icon: None,
+            title: String::new(),
+            updated_at: now_iso.to_owned(),
+        },
+        "",
+        None,
+    )?;
+    Ok(())
+}
+
 pub(super) fn begin_dek_recovery<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
     document_id: &str,
     doc_projection: &Value,
     page: PullPageContext,
@@ -65,23 +186,31 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     for (k, v) in collected {
         let _ = deps.exec.known_container_keks_mut().insert(k, v);
     }
-    let bundle = doc_projection
+    let server_bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let current_epoch = u32::try_from(
-        bundle
+        server_bundle
             .get("contentKeyEpoch")
             .and_then(Value::as_u64)
             .filter(|&e| e >= 1)
             .ok_or_else(|| SyncError::protocol("bundle missing contentKeyEpoch"))?,
     )
     .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
-    let current_comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?.to_owned();
+    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let (effective_bundle, current_comm) = resolve_effective_pull_bundle(
+        deps.storage,
+        app_kind,
+        local_id,
+        server_bundle,
+        current_epoch,
+        server_comm,
+    );
     let current_dek = unwrap_document_dek_from_targets(
         document_id,
         current_epoch,
         &current_comm,
-        bundle.get("targets").and_then(Value::as_array),
+        effective_bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?;
     let state = DekRecoveryState {
@@ -96,23 +225,34 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     if state.current_dek.is_none() {
         return Ok(DekRecoveryNeed::NeedCurrentKekLogs(Box::new(state)));
     }
-    finish_inline_dek_check(deps, document_id, doc_projection, state)
+    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
 }
 
 pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
     document_id: &str,
     doc_projection: &Value,
     mut state: DekRecoveryState,
 ) -> Result<DekRecoveryNeed, SyncError> {
-    let bundle = doc_projection
+    let server_bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let (effective_bundle, _) = resolve_effective_pull_bundle(
+        deps.storage,
+        app_kind,
+        local_id,
+        server_bundle,
+        state.current_epoch,
+        server_comm,
+    );
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
         &state.current_comm,
-        bundle.get("targets").and_then(Value::as_array),
+        effective_bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?;
     if state.current_dek.is_none() {
@@ -124,13 +264,13 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
             state.current_epoch
         )));
     }
-    finish_inline_dek_check(deps, document_id, doc_projection, state)
+    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
 }
 
 fn finish_inline_dek_check<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &Value,
+    bundle: &Value,
     mut state: DekRecoveryState,
 ) -> Result<DekRecoveryNeed, SyncError> {
     let current_dek = state.current_dek.clone().ok_or_else(|| {
@@ -139,9 +279,6 @@ fn finish_inline_dek_check<P: StepPorts>(
             state.current_epoch
         ))
     })?;
-    let bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let _ = state
         .by_epoch
         .insert(state.current_epoch, current_dek.clone());
@@ -153,13 +290,13 @@ fn finish_inline_dek_check<P: StepPorts>(
         &state.current_comm,
         &current_dek,
         &mut state.by_epoch,
-    )?;
+    );
     if state
         .page
         .response
         .updates
         .iter()
-        .any(|u| !state.by_epoch.contains_key(&u.access_epoch))
+        .any(|u| !state.by_epoch.contains_key(&u.content_key_epoch()))
     {
         if !state.hydrated_kek_logs {
             return Ok(DekRecoveryNeed::NeedHistoricalKekLogs(Box::new(state)));
@@ -273,6 +410,11 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             now_iso: deps.env.now_iso,
         },
     )?;
+    if !applied.accepted_update_ids.is_empty()
+        && let Some(bundle) = doc_projection.get("contentKeyBundle")
+    {
+        persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle);
+    }
     deps.exec.stats_mut().incr_pull_page();
     if !applied.has_more {
         return Ok(None);
@@ -291,6 +433,25 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     next_frontier.processed_through_update_id = None;
     next_frontier.pull_cursor = Some(next_cursor);
     Ok(Some((page.base_frontier, next_frontier, next_page_count)))
+}
+
+pub(super) fn apply_recovery_frontier_override(
+    frontier: &mut DocumentPullFrontier,
+    sent_cursor: &mut Option<String>,
+    recovery_start_vvs: &[String],
+) -> Result<(), SyncError> {
+    if let Some(ref local_vv) = frontier.local_version_vector {
+        let mut all_vvs: Vec<&str> = Vec::with_capacity(1 + recovery_start_vvs.len());
+        all_vvs.push(local_vv.as_str());
+        for vv in recovery_start_vvs {
+            all_vvs.push(vv.as_str());
+        }
+        let lowered = crate::crdt::minimum_version_vectors(&all_vvs)?;
+        frontier.local_version_vector = Some(lowered);
+    }
+    frontier.processed_through_update_id = None;
+    *sent_cursor = None;
+    Ok(())
 }
 
 pub(super) fn build_pull_page_request<P: StepPorts>(

@@ -418,6 +418,21 @@ export function decodeSyncStatus(
       prop(obj, "rootListingConfirmedGeneration") === undefined
         ? 0
         : reqNumber(obj, "rootListingConfirmedGeneration", "syncStatus"),
+    discoveryHttpInFlight:
+      prop(obj, "discoveryHttpInFlight") === undefined
+        ? false
+        : reqBoolean(obj, "discoveryHttpInFlight", "syncStatus"),
+    lastLaneErrors: (() => {
+      const raw = prop(obj, "lastLaneErrors");
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return {};
+      }
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === "string") out[k] = v;
+      }
+      return out;
+    })(),
     rootRefreshInProgress:
       prop(obj, "rootRefreshInProgress") === undefined
         ? false

@@ -143,6 +143,7 @@ function createOpsContext(
     isDeferredBirth: () => state.config.deferInitialUpdate,
     isLatestOptimisticText: (seq) => state.textWriteSeq === seq,
     localId,
+    refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
       state.storageKeysBySlot = nextKeys;

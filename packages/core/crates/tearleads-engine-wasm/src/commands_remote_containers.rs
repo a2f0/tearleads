@@ -15,6 +15,7 @@ use tearleads_engine::sync::mutations::{
     share_container, unwrap_container_kek_path_for_mutation,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::warm_missing_projection_device_signers;
 
 pub(crate) use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient, parse_container_mutation_spec,
@@ -148,6 +149,27 @@ fn path_container_ids(projection: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn input_projections_for_op(op: &ContainerMutationOp) -> Vec<&Value> {
+    match op {
+        ContainerMutationOp::Create {
+            parent_projection, ..
+        } => vec![parent_projection],
+        ContainerMutationOp::Share {
+            initial_projection, ..
+        } => vec![initial_projection],
+        ContainerMutationOp::Rekey { projection, .. }
+        | ContainerMutationOp::Revoke { projection, .. } => vec![projection],
+        ContainerMutationOp::Move {
+            source_projection,
+            dest_projection,
+            ..
+        } => source_projection
+            .iter()
+            .chain(dest_projection.iter())
+            .collect(),
+    }
+}
+
 /// Executes a tape-driven container mutation against concrete ports.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
@@ -171,12 +193,22 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::group_policies),
     );
-    let merged_signers = merge_signer_public_keys(
+    let mut merged_signers = merge_signer_public_keys(
         &spec.signer_public_keys,
         executor
             .as_deref()
             .map(DefaultSyncLaneExecutor::signer_public_keys),
     );
+    let mut warmed_chains = Vec::new();
+    let input_projs = input_projections_for_op(&spec.op);
+    warm_missing_projection_device_signers(
+        storage,
+        client,
+        &input_projs,
+        &mut merged_signers,
+        &mut warmed_chains,
+        now_iso,
+    )?;
     let ctx = ContainerMutationContext {
         author: &spec.author,
         caller_keys: &merged_keys,
@@ -211,6 +243,9 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         }
     };
     if let Some(exec) = executor {
+        for (root_sig, synced) in &warmed_chains {
+            let _ = exec.register_synced_user_chain(root_sig, synced);
+        }
         for (ep, kek) in &known_keks {
             let _ = exec
                 .known_container_keks_mut()

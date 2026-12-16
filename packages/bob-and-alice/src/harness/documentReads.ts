@@ -1,5 +1,6 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
 import type { Device } from "./device";
+import { flushEngineSyncControl } from "./engineDeviceHost";
 
 interface DocumentRef {
   readonly documentId: string;
@@ -13,6 +14,8 @@ async function discover(
 ): Promise<{ containerId: string; localId: string } | null> {
   const tree = await device.tree();
   await tree.refresh().catch(() => false);
+  await device.idle().catch(() => undefined);
+  await tree.refreshLocalContainers().catch(() => undefined);
   // Start from folders this device discovered, never a folder id supplied by
   // the reference model. Otherwise a broken shared tree can pass cold reads.
   for (const { id: containerId } of tree.getSnapshot().nodes) {
@@ -45,6 +48,7 @@ export async function readDocument(
   device: Device,
   document: DocumentRef,
 ): Promise<DocumentStore | null> {
+  await flushEngineSyncControl(device.engine);
   const localId = await device.sdk.documents.findLocalIdByDocumentId(
     document.documentId,
   );
@@ -68,6 +72,7 @@ export async function readDocument(
     },
     { remoteSyncMode: "on-demand" },
   );
+  await store.ensureInitialized();
   await store
     .requestRemoteSyncAndWait(new AbortController().signal)
     .catch(() => false);

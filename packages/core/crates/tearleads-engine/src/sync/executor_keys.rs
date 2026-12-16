@@ -170,7 +170,7 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
     current_comm: &str,
     current_dek: &[u8; 32],
     by_epoch: &mut super::device_keys::EpochSecretMap,
-) -> Result<(), SyncError> {
+) {
     if current_epoch > 1
         && let Some(kr) = bundle.get("sealedKeyring").filter(|v| !v.is_null())
         && let (Some(iv), Some(sealed)) = (
@@ -178,7 +178,10 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
             kr.get("sealed").and_then(Value::as_str),
         )
     {
-        let opened = open_document_dek_keyring(
+        // A compromised authorized writer may poison `sealedKeyring` while still
+        // validly signing the bundle; fall back to WrapBackstop (`/dek-log`)
+        // instead of blocking readers from decrypting current or backstop epochs.
+        let Ok(opened) = open_document_dek_keyring(
             crypto,
             document_id,
             current_epoch,
@@ -186,22 +189,27 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
             iv,
             sealed,
             current_dek,
-        )?;
+        ) else {
+            return;
+        };
+        let mut verified = Vec::with_capacity(opened.len());
         for entry in opened {
-            let expected = derive_document_content_key_commitment(
+            let Ok(expected) = derive_document_content_key_commitment(
                 document_id,
                 entry.content_key_epoch,
                 &entry.key_material,
-            )?;
+            ) else {
+                return;
+            };
             if expected != entry.content_key_commitment {
-                return Err(SyncError::crypto(
-                    "document DEK keyring commitment mismatch",
-                ));
+                return;
             }
-            let _ = by_epoch.insert(entry.content_key_epoch, entry.key_material);
+            verified.push((entry.content_key_epoch, entry.key_material));
+        }
+        for (ep, km) in verified {
+            let _ = by_epoch.insert(ep, km);
         }
     }
-    Ok(())
 }
 
 fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(

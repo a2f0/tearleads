@@ -21,18 +21,31 @@ pub(super) fn collect_missing_projection_signer_users(
     signers: &super::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = BTreeSet::new();
-    collect_projection_signer_users_inner(projection, signers, &mut missing);
+    collect_projection_signer_users_inner(projection, signers, false, &mut missing);
     missing.into_iter().collect()
+}
+
+/// Subset of [`collect_missing_projection_signer_users`] whose missing signers
+/// require a non-root enrolled device key (and therefore need `/auth/device-states`).
+#[must_use]
+pub(super) fn collect_missing_projection_device_chain_users(
+    projection: &Value,
+    signers: &super::WriterKeyMap,
+) -> BTreeSet<String> {
+    let mut missing = BTreeSet::new();
+    collect_projection_signer_users_inner(projection, signers, true, &mut missing);
+    missing
 }
 
 fn collect_projection_signer_users_inner(
     projection: &Value,
     signers: &super::WriterKeyMap,
+    device_only: bool,
     out: &mut BTreeSet<String>,
 ) {
     let mut visit_array = |arr: Option<&Vec<Value>>| {
         for bundle in arr.into_iter().flatten() {
-            collect_bundle_event_signer(bundle, signers, out);
+            collect_bundle_event_signer(bundle, signers, device_only, out);
         }
     };
     for field in [
@@ -71,18 +84,19 @@ fn collect_projection_signer_users_inner(
         visit_array(p.as_array());
     }
     if let Some(m) = projection.get("documentManifest") {
-        collect_bundle_event_signer(m, signers, out);
+        collect_bundle_event_signer(m, signers, device_only, out);
     }
     if let Some(signed_bundle) = projection
         .get("contentKeyBundle")
         .and_then(|b| b.get("signedBundle"))
     {
-        record_missing_signer_triplet(
+        record_missing_signer_triplet_filtered(
             signed_bundle,
             "signerUserId",
             "signerDeviceId",
             "signerKeyFingerprint",
             signers,
+            device_only,
             out,
         );
     }
@@ -92,22 +106,24 @@ fn collect_projection_signer_users_inner(
         .into_iter()
         .flatten()
     {
-        collect_projection_signer_users_inner(p, signers, out);
+        collect_projection_signer_users_inner(p, signers, device_only, out);
     }
 }
 
 fn collect_bundle_event_signer(
     bundle: &Value,
     signers: &super::WriterKeyMap,
+    device_only: bool,
     out: &mut BTreeSet<String>,
 ) {
     if let Some(ev) = bundle.get("event").and_then(|e| e.get("event")) {
-        record_missing_signer_triplet(
+        record_missing_signer_triplet_filtered(
             ev,
             "signerUserId",
             "signerDeviceId",
             "signerKeyFingerprint",
             signers,
+            device_only,
             out,
         );
     }
@@ -242,6 +258,26 @@ fn record_missing_signer_triplet(
     signers: &super::WriterKeyMap,
     out: &mut BTreeSet<String>,
 ) {
+    record_missing_signer_triplet_filtered(
+        obj,
+        user_field,
+        device_field,
+        fp_field,
+        signers,
+        false,
+        out,
+    );
+}
+
+fn record_missing_signer_triplet_filtered(
+    obj: &Value,
+    user_field: &str,
+    device_field: &str,
+    fp_field: &str,
+    signers: &super::WriterKeyMap,
+    device_only: bool,
+    out: &mut BTreeSet<String>,
+) {
     let (Some(uid), Some(did), Some(fp)) = (
         obj.get(user_field).and_then(Value::as_str),
         obj.get(device_field).and_then(Value::as_str),
@@ -254,6 +290,9 @@ fn record_missing_signer_triplet(
         || fp.is_empty()
         || validate_path_segment(uid, "userId").is_err()
     {
+        return;
+    }
+    if device_only && matches!(parse_artifact_signer(did), ArtifactSigner::Root) {
         return;
     }
     if !signers.contains_key(&WriterKeyIdentity::new(uid, did, fp)) {

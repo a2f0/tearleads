@@ -317,6 +317,9 @@ function loadShellContainerInfo(
   apiClient: ApiClient,
   infoInput: Parameters<ContainerContents["loadContainerInfo"]>[0],
 ) {
+  if (infoInput.remoteInfoMode !== "never") {
+    apiClient.evictContainerWriterProjection(infoInput.containerId);
+  }
   return loadContainerInfo({
     apiClient,
     containerId: infoInput.containerId,

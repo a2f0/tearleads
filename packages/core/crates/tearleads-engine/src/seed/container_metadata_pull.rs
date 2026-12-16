@@ -104,7 +104,7 @@ where
         let missing_epoch = response
             .updates
             .iter()
-            .any(|u| !deks.by_epoch.contains_key(&u.access_epoch));
+            .any(|u| !deks.by_epoch.contains_key(&u.content_key_epoch()));
         ensure_deks_for_page(
             sync_client,
             crypto,

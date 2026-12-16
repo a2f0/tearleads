@@ -29,7 +29,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         })),
         PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
             "kind": "containerProjectionsQuery",
-            "requestId": p.request_id,
+            "requestId": p.workflow_request_id,
             "ok": false,
             "error": "sync logged out while request was in flight",
         })),
@@ -212,6 +212,11 @@ impl WasmSyncRuntime {
             .iter()
             .map(crate::sync_memberships::encode_organization_membership)
             .collect();
+        let last_lane_errors: serde_json::Map<String, Value> = self
+            .last_lane_errors
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
         json!({
             "lifecycle": lifecycle,
             "authenticated": self.engine.session().is_some(),
@@ -222,14 +227,193 @@ impl WasmSyncRuntime {
             "rootListingConfirmedGeneration": self.root_listing_refresh.confirmed_generation(),
             "rootListingConfirmedAt": self.root_listing_refresh.confirmed_at(),
             "rootRefreshInProgress": self.root_listing_refresh.is_refresh_in_progress(),
+            "discoveryHttpInFlight": self.driver.has_discovery_http_in_flight(),
             "organizationMembershipsRevision": self.engine.realtime().applied_memberships_revision(),
             "organizationMemberships": memberships_json,
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
+            "lastLaneErrors": Value::Object(last_lane_errors),
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,
             "lastWorkflowResult": workflow_result,
             "effects": encode_host_effects(effects),
         })
+    }
+
+    pub(crate) fn retry_container_projections_query(
+        &mut self,
+        op: &crate::sync_effects::ContainerProjectionsOpState,
+        clock: crate::host_bridge::FixedClock,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let mut retry_http = crate::sync_effects::StepHttpPort::capture();
+        let mut held_scratch = self.engine.held_citations_mut().clone();
+        let captured = self
+            .engine
+            .http_client(&mut retry_http, &clock)
+            .map(|mut client| {
+                let _ = tearleads_engine::sync::projections::query_container_writer_projections(
+                    &mut client,
+                    &op.container_ids,
+                    op.include_metadata_document,
+                    &mut held_scratch,
+                );
+            })
+            .ok()
+            .and_then(|()| retry_http.take_captured());
+        if let Some(request) = captured {
+            let next_request_id = self.driver.alloc_request_id();
+            self.driver.transition(
+                crate::sync_state::DriverEvent::StartHttp(
+                    crate::sync_effects::PendingHttpOp::ContainerProjectionsQuery(Box::new(
+                        crate::sync_effects::ContainerProjectionsOpState {
+                            request_id: next_request_id,
+                            workflow_request_id: op.workflow_request_id,
+                            container_ids: op.container_ids.clone(),
+                            include_metadata_document: op.include_metadata_document,
+                            attempt: op.attempt.saturating_add(1),
+                        },
+                    )),
+                ),
+                effects,
+            );
+            effects.push(HostEffect::SendHttp {
+                request_id: next_request_id,
+                request,
+            });
+            return None;
+        }
+        Some(json!({
+            "kind": "containerProjectionsQuery",
+            "requestId": op.workflow_request_id,
+            "ok": false,
+            "error": "principal history preparation retry failed to capture HTTP request",
+        }))
+    }
+
+    pub(crate) fn try_cached_container_projections_status(
+        &mut self,
+        container_ids: &[String],
+    ) -> Option<Value> {
+        let exec = self.executor.as_ref()?;
+        if !container_ids
+            .iter()
+            .all(|cid| exec.cached_verified_container_projection(cid).is_some())
+        {
+            return None;
+        }
+        let results: Vec<Value> = container_ids
+            .iter()
+            .filter_map(|cid| {
+                exec.cached_verified_container_projection(cid).map(|proj| {
+                    json!({
+                        "kind": "projection",
+                        "containerId": cid,
+                        "projection": proj,
+                        "metadataDocument": Value::Null,
+                        "metadataDocumentFailure": Value::Null,
+                    })
+                })
+            })
+            .collect();
+        let request_id = self.driver.alloc_request_id();
+        let wf_result = json!({
+            "kind": "containerProjectionsQuery",
+            "requestId": request_id,
+            "ok": true,
+            "results": results,
+        });
+        Some(self.status_json_with_workflow(&[], Some(&wf_result)))
+    }
+
+    pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        cid: String,
+    ) {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = self.engine.config().app_kind.clone();
+        let _ = tearleads_client::ports::StoragePort::exec(
+            &mut storage,
+            &tearleads_client::ports::SqlQuery {
+                sql: r#"UPDATE "documents"
+                        SET sync_failure_code = NULL,
+                            sync_failure_message = NULL,
+                            sync_failure_attempted_at = NULL
+                        WHERE app_kind = ?1
+                          AND document_id IS NULL
+                          AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
+                          AND EXISTS (
+                            SELECT 1 FROM "document_projection" p
+                            WHERE p.local_id = "documents".local_id AND p.container_id = ?2
+                          )"#
+                .to_owned(),
+                bindings: vec![
+                    tearleads_client::ports::SqlValue::Text(app_kind.clone()),
+                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                ],
+            },
+        );
+        if let Ok(Some(ctr)) =
+            tearleads_client::repos::containers::get_container(&mut storage, &cid)
+            && let Some(meta_id) = ctr.metadata_document_id.filter(|s| !s.is_empty())
+        {
+            let needs_meta_sync = match tearleads_client::repos::documents::get_document(
+                &mut storage,
+                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+                &cid,
+            ) {
+                Ok(Some(doc)) => {
+                    doc.snapshot_end_version.is_empty()
+                        || !matches!(
+                            doc.sync_failure,
+                            tearleads_client::repos::documents::DocumentSyncFailure::None
+                        )
+                }
+                _ => true,
+            };
+            if needs_meta_sync {
+                self.engine
+                    .scheduler_mut()
+                    .clear_backoff(&format!("meta:{meta_id}"));
+                self.engine
+                    .request_metadata_document_sync(cid.clone(), meta_id);
+            }
+        }
+        if let Ok(res) = tearleads_client::ports::StoragePort::exec(
+            &mut storage,
+            &tearleads_client::ports::SqlQuery {
+                sql: r#"SELECT d.local_id, d.document_id
+                        FROM "documents" d
+                        JOIN "document_container_projection" l ON l.document_id = d.document_id
+                        WHERE d.app_kind = ?1
+                          AND l.container_id = ?2
+                          AND d.document_id IS NOT NULL
+                          AND d.snapshot_end_version = ''"#
+                    .to_owned(),
+                bindings: vec![
+                    tearleads_client::ports::SqlValue::Text(app_kind),
+                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                ],
+            },
+        ) {
+            for row in res.rows {
+                if let (
+                    Some(tearleads_client::ports::SqlValue::Text(lid)),
+                    Some(tearleads_client::ports::SqlValue::Text(did)),
+                ) = (row.columns.get("local_id"), row.columns.get("document_id"))
+                {
+                    self.engine
+                        .scheduler_mut()
+                        .clear_backoff(&format!("doc:{did}"));
+                    self.engine.request_document_sync(lid.clone(), did.clone());
+                }
+            }
+        }
+        self.request_document_lane_crawl(cid);
+        self.engine.scheduler_mut().clear_backoff(
+            &tearleads_engine::sync::coordinator_lanes::SyncLaneKind::LocalIntents.key(),
+        );
+        self.request_local_intents_replay();
     }
 }

@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { getDomainDownloadHistorySnapshot } from "@tearleads/client-sdk";
 import {
   attachAndBind,
   bytesOf,
@@ -58,11 +57,7 @@ test("attachments decrypt across devices, stay confidential after revocation, an
   expect(
     await readAttachmentText(bobDevice, world, document, "before.txt"),
   ).toBe("before-revocation-secret");
-  expect(
-    getDomainDownloadHistorySnapshot(
-      bobDevice.sdk.runtime.input().state.domainScope,
-    ).completed,
-  ).toContainEqual(
+  expect(await bobDevice.completedDownloads()).toContainEqual(
     expect.objectContaining({
       documentId: document.documentId,
       fileName: "before.txt",

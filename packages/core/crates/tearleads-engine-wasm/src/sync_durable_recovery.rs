@@ -7,12 +7,11 @@ use tearleads_client::repos::document_discovery::find_document_listing_revalidat
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_container_links,
 };
-use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::sync::document_write::random_uuid_v4;
 
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -20,10 +19,8 @@ const RECOVERY_SCAN_LIMIT: i64 = 256;
 
 impl WasmSyncRuntime {
     /// Scans SQLite for durable incomplete sync work and enqueues the
-    /// corresponding lanes on the sync scheduler. On `cold_start`, queued
-    /// history updates for already-created server documents receive fresh
-    /// `update_id` values so a push that committed just before reload/crash
-    /// does not collide with `409 document_sync_update_id_conflict`.
+    /// corresponding lanes on the sync scheduler, preserving persisted
+    /// `update_id` values so retries after lost responses remain idempotent.
     pub(crate) fn enqueue_durable_pending_syncs<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -39,11 +36,11 @@ impl WasmSyncRuntime {
     pub(crate) fn enqueue_durable_outbound_syncs<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &mut self,
         storage: &mut S,
-        rng: &mut R,
-        cold_start: bool,
+        _rng: &mut R,
+        _cold_start: bool,
     ) {
         let app_kind = self.engine.config().app_kind.clone();
-        self.enqueue_queued_history_updates(storage, rng, &app_kind, cold_start);
+        self.enqueue_queued_history_updates(storage, &app_kind);
         self.enqueue_pending_attachments(storage, &app_kind);
     }
 
@@ -247,12 +244,10 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn enqueue_queued_history_updates<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    fn enqueue_queued_history_updates<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        rng: &mut R,
         app_kind: &str,
-        cold_start: bool,
     ) {
         let Ok(res) = storage.exec(&SqlQuery {
             sql: r#"SELECT DISTINCT u.app_kind, u.local_id,
@@ -293,34 +288,6 @@ impl WasmSyncRuntime {
             };
             if doc_id.is_empty() {
                 continue;
-            }
-            if cold_start
-                && let Ok(queued) = list_queued_history_updates(storage, row_kind, local_id)
-            {
-                for upd in queued {
-                    let old_id = match &upd.state {
-                        HistoryUpdateState::QueuedLocal { update_id, .. }
-                        | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
-                        HistoryUpdateState::SettledTail { .. } => None,
-                    };
-                    if let Some(old_id) = old_id
-                        && let Ok(fresh_id) = random_uuid_v4(rng)
-                    {
-                        let _ = storage.exec(&SqlQuery {
-                            sql: r#"UPDATE "document_history_updates"
-                                    SET update_id = ?4
-                                    WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3
-                                      AND origin IN ('local', 'outbox')"#
-                                .to_owned(),
-                            bindings: vec![
-                                SqlValue::Text(row_kind.clone()),
-                                SqlValue::Text(local_id.clone()),
-                                SqlValue::Text(old_id.to_owned()),
-                                SqlValue::Text(fresh_id),
-                            ],
-                        });
-                    }
-                }
             }
             if row_kind == CONTAINER_METADATA_APP_KIND {
                 self.engine

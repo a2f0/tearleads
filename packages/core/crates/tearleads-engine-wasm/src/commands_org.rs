@@ -447,7 +447,10 @@ pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let trust_domain = req_str(params, "identityTrustDomain")?;
-    let user_id = req_str(params, "userId")?;
+    let user_id = params
+        .get("userId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let mut storage = HostStoragePort::new(host);
     let row = get_user_device_enrollment(&mut storage, trust_domain, user_id)
         .map_err(crate::cmd_errors::repo_err)?;

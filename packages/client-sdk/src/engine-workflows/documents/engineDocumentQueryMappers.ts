@@ -17,6 +17,7 @@ import type {
   RecoveryFolder,
 } from "../../workflows/container-contents";
 import {
+  classifySyncRefusalCode,
   type LocalSyncNotice,
   SYNC_REFUSAL_CODES,
   type SyncRefusalCode,
@@ -221,9 +222,18 @@ function addQueuedUpdateToPendingWrites(
     },
   );
   const refusalCode = parseSyncRefusalCode(update.syncFailureCode);
-  const isBlocked = refusalCode !== null || update.syncFailureMessage !== null;
-  if (isBlocked) markEntryBlocked(entry, refusalCode);
-  const opStatus = isBlocked ? "blocked" : "pending";
+  const category =
+    refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null;
+  if (!entry.primaryRefusalCode && refusalCode) {
+    entry.primaryRefusalCode = refusalCode;
+  }
+  const hasError =
+    (update.syncFailureMessage !== null || refusalCode !== null) &&
+    category !== "waiting";
+  if (hasError && entry.status !== "blocked") {
+    entry.status = "error";
+  }
+  const opStatus = "pending" as const;
   if (
     objectKind === "document" &&
     update.documentId === null &&
@@ -231,7 +241,7 @@ function addQueuedUpdateToPendingWrites(
   ) {
     entry.operations.unshift({
       byteLength: 0,
-      category: null,
+      category,
       count: 1,
       createdAt: update.oldestCreatedAt,
       kind: "create",
@@ -245,7 +255,7 @@ function addQueuedUpdateToPendingWrites(
   }
   entry.operations.push({
     byteLength: 0,
-    category: null,
+    category,
     count: update.updateCount,
     createdAt: update.oldestCreatedAt,
     kind: "update",
@@ -350,7 +360,9 @@ export function mapEnginePendingWrites(
   }
   return Array.from(itemsByKey.values()).map((entry) => ({
     ...entry,
-    category: null,
+    category: entry.primaryRefusalCode
+      ? classifySyncRefusalCode(entry.primaryRefusalCode)
+      : null,
     organizationId: null,
   }));
 }

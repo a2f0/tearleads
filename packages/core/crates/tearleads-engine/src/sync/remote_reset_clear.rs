@@ -112,7 +112,7 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
         })?;
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "local_intents"
-                    WHERE "lane" IN ('container_create', 'container_move') AND "subject_id" = ?1"#
+                    WHERE "lane" IN ('container.create', 'container.move') AND "subject_id" = ?1"#
                 .to_owned(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
@@ -134,14 +134,14 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
             sql: r#"DELETE FROM "document_intent_link_targets"
                     WHERE "intent_id" IN (
                       SELECT "id" FROM "local_intents"
-                      WHERE "lane" = 'document_placement' AND "local_id" = ?1
+                      WHERE "lane" = 'document.placement' AND "local_id" = ?1
                     )"#
             .to_owned(),
             bindings: vec![SqlValue::Text(lid.clone())],
         })?;
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "local_intents"
-                    WHERE "lane" = 'document_placement' AND "local_id" = ?1"#
+                    WHERE "lane" = 'document.placement' AND "local_id" = ?1"#
                 .to_owned(),
             bindings: vec![SqlValue::Text(lid.clone())],
         })?;

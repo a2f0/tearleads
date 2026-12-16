@@ -289,6 +289,7 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
         engine.syncQueryContainerProjections(
           request.containerIds,
           request.includeMetadataDocument,
+          request.bypassCache,
         ),
         wrapStatus,
       );

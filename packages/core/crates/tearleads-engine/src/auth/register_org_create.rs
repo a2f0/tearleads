@@ -217,6 +217,28 @@ where
         let _ = req_map.insert("replacementAuthorization".to_owned(), signed_auth.to_json());
     }
     let request_body = Value::Object(req_map);
+    let creation_intent = input.replaces_organization_id.is_none().then(|| {
+        let sys_json: Vec<Value> = input
+            .system_containers
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "icon": c.icon,
+                    "name": c.name,
+                    "slotNamespace": c.slot_namespace,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "encapsulationPublicKey": root_pin.encapsulation_public_key,
+            "organizationProfileName": input.organization_profile_name,
+            "provisionedSystemContainers": sys_json,
+            "rosterProfileNickname": input.roster_profile_nickname,
+            "signingPublicKey": root_pin.signing_public_key,
+            "userId": input.user_id,
+        })
+        .to_string()
+    });
 
     let outcome = submit_organization_creation(
         storage,
@@ -226,7 +248,7 @@ where
             organization_id: organization_id.clone(),
             root_container_id: root_container_id.clone(),
             request_body,
-            creation_intent: None,
+            creation_intent,
             replaces_organization_id: input.replaces_organization_id.map(str::to_owned),
             #[cfg(feature = "billing")]
             native_subscription_restore: false,
@@ -264,7 +286,10 @@ where
         }
     };
 
-    if adopted_replacement {
+    if adopted_replacement
+        || response.organization_id != organization_id
+        || response.root_container_id != root_container_id
+    {
         return Ok(ProvisionedOrganization {
             organization_id: response.organization_id,
             user_id: response.user_id,
@@ -273,7 +298,7 @@ where
             organization_metadata_container_id: response.organization_metadata_container_id,
             roster_profile_container_id: String::new(),
             root_bundle_digest: response.root_bundle_digest,
-            adopted_replacement: true,
+            adopted_replacement,
             raw: response.raw,
             primed: PrimedBootstrapProjections::default(),
         });

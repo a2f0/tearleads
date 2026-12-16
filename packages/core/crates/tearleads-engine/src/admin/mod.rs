@@ -75,4 +75,6 @@ pub mod root_types;
 pub mod roster_vouching;
 mod roster_vouching_cache;
 mod roster_vouching_history;
+/// Shared-organization automatic stale group key-epoch rotation.
+pub mod shared_org_rotation;
 mod wire;

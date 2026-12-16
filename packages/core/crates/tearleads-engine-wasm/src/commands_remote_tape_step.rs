@@ -143,6 +143,7 @@ impl WasmSyncRuntime {
         });
 
         let mut executor_scratch = self.executor.clone();
+        let mut captured_keying_err: Option<tearleads_engine::sync::SyncError> = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
@@ -173,11 +174,17 @@ impl WasmSyncRuntime {
                         payload,
                         invalidate_slices,
                     },
-                    Err(err) => RemoteStepOutcome::Finished {
-                        ok: false,
-                        payload: encode_sync_error_payload(&err, may_have_committed),
-                        invalidate_slices: Vec::new(),
-                    },
+                    Err(err) => {
+                        let payload = encode_sync_error_payload(&err, may_have_committed);
+                        if matches!(err, tearleads_engine::sync::SyncError::Keying(_)) {
+                            captured_keying_err = Some(err);
+                        }
+                        RemoteStepOutcome::Finished {
+                            ok: false,
+                            payload,
+                            invalidate_slices: Vec::new(),
+                        }
+                    }
                 },
                 TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
                     message:
@@ -187,6 +194,26 @@ impl WasmSyncRuntime {
                 },
             }
         });
+        if let Some(ref err) = captured_keying_err {
+            let op_name = match input.spec.operation_name() {
+                "revokeGrant" | "revoke" => "principal.grant.revoke",
+                "createGrant" => "principal.grant.create",
+                "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => {
+                    "principal.policy.recover"
+                }
+                other => other,
+            };
+            tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+                &mut storage,
+                Some(&api_origin),
+                op_name,
+                "principal",
+                None,
+                None,
+                err,
+                input.now_iso,
+            );
+        }
 
         self.apply_tape_step_outcome(
             host,
@@ -243,6 +270,22 @@ impl WasmSyncRuntime {
                         )
                 ) {
                     self.on_list_user_organizations_committed(host, payload);
+                }
+                if matches!(
+                    input.spec,
+                    RemoteTapeSpec::AuthWorkflow(spec)
+                        if matches!(
+                            **spec,
+                            crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::RotateDeviceKeyEpoch { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::DeviceStateRead { .. }
+                        )
+                ) {
+                    crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                 }
             }
             RemoteStepOutcome::Finished {

@@ -19,23 +19,23 @@ use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
 
-fn build_link_bundle(
+fn build_doc_event_bundle(
     rng: &mut HostRng<'_, NativeCallbackHost>,
-    (org_id, document_id): (&str, &str),
+    (org_id, document_id, event_type): (&str, &str, &str),
     prev: Option<&str>,
     deps: &[String],
     linked: &[&str],
     (cid, cmh, epoch, ev_id, ts): (&str, &str, u64, &str, &str),
     actor: &LiveActor,
 ) -> (String, Value) {
-    let body = json!({ "blobRewraps": [], "eventType": "document.link", "containerId": cid, "containerManifestHash": cmh });
+    let body = json!({ "blobRewraps": [], "eventType": event_type, "containerId": cid, "containerManifestHash": cmh });
     let signed = sign_access_event(
         rng,
         &AccessEventSignInput {
             object_kind: "document",
             object_id: document_id,
             organization_id: org_id,
-            event_type: "document.link",
+            event_type,
             previous_manifest_hash: prev,
             dependency_manifest_hashes: deps,
             body: &body,
@@ -57,18 +57,18 @@ fn build_link_bundle(
     (derived.manifest_hash, bundle)
 }
 
-fn assemble_multi_ctr_projection(
+#[allow(clippy::too_many_arguments)]
+fn assemble_doc_projection(
     (org_id, document_id, commitment, target_hash): (&str, &str, &str, &str),
-    (mh1, mh2, doc_bundle_1, doc_bundle_2): (&str, &str, &Value, &Value),
-    (ctrs, ctr_mhs, target_refs, wraps): (
-        &[ContainerFixture],
-        &[String],
-        &[Value],
-        &[DocumentContentKeyTargetEnvelopeWire],
-    ),
+    head: (&str, &Value),
+    history: &[(&str, &Value)],
+    all_ctrs: &[&ContainerFixture],
+    active_ctrs: &[&ContainerFixture],
+    target_refs: &[Value],
+    wraps: &[DocumentContentKeyTargetEnvelopeWire],
     (signed_bundle, bundle_hash): (&Value, &str),
 ) -> Value {
-    let mut bundles_map: serde_json::Map<String, Value> = ctrs
+    let mut bundles_map: serde_json::Map<String, Value> = all_ctrs
         .iter()
         .map(|c| {
             (
@@ -77,29 +77,34 @@ fn assemble_multi_ctr_projection(
             )
         })
         .collect();
-    for (mh, b) in [(mh1, doc_bundle_1), (mh2, doc_bundle_2)] {
+    for &(mh, b) in history.iter().chain(std::iter::once(&head)) {
         bundles_map.insert(mh.to_owned(), to_served_access_manifest_bundle(b).unwrap());
     }
+    let active_mhs: Vec<String> = active_ctrs
+        .iter()
+        .map(|c| c.manifest_hash.clone())
+        .collect();
+    let hist_mhs: Vec<&str> = history.iter().map(|&(mh, _)| mh).collect();
     json!({
         "bundles": bundles_map, "omittedBundles": [],
         "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
         "results": [{
             "documentId": document_id,
             "projection": {
-                "documentId": document_id, "organizationId": org_id, "documentManifest": mh2,
-                "documentManifestHistory": [mh1], "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": ctr_mhs.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-                "authorizingContainerPaths": ctrs.iter().map(|c| c.proj_wire.clone()).collect::<Vec<_>>(),
+                "documentId": document_id, "organizationId": org_id, "documentManifest": head.0,
+                "documentManifestHistory": hist_mhs, "documentContainerManifestHistory": [],
+                "documentManifestContainerPaths": all_ctrs.iter().map(|c| json!([c.manifest_hash])).collect::<Vec<_>>(),
+                "authorizingContainerPaths": active_ctrs.iter().map(|c| c.proj_wire.clone()).collect::<Vec<_>>(),
                 "linkedContainerPublicPaths": [],
                 "documentKekTargets": {
-                    "documentId": document_id, "linkSetManifestHash": mh2,
-                    "documentKeyTargetHash": target_hash, "linkedContainerManifestHashes": ctr_mhs,
-                    "linkedContainerKeyEpochIds": ctrs.iter().map(|c| c.key_epoch_id.clone()).collect::<Vec<_>>(),
+                    "documentId": document_id, "linkSetManifestHash": head.0,
+                    "documentKeyTargetHash": target_hash, "linkedContainerManifestHashes": active_mhs,
+                    "linkedContainerKeyEpochIds": active_ctrs.iter().map(|c| c.key_epoch_id.clone()).collect::<Vec<_>>(),
                     "targets": target_refs,
                 },
                 "contentKeyBundle": {
                     "documentId": document_id, "contentKeyEpoch": 1, "contentKeyCommitment": commitment,
-                    "linkSetManifestHash": mh2, "targetHash": target_hash,
+                    "linkSetManifestHash": head.0, "targetHash": target_hash,
                     "signedBundle": signed_bundle, "bundleHash": bundle_hash,
                     "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
                     "targets": wraps.iter().map(DocumentContentKeyTargetEnvelopeWire::to_json).collect::<Vec<_>>(),
@@ -109,28 +114,27 @@ fn assemble_multi_ctr_projection(
     })
 }
 
-pub(crate) fn build_multi_ctr_doc_projection(
-    host: &NativeCallbackHost,
-    org_id: &str,
-    container_ids: &[&str],
+pub(crate) struct TrashPurgeProjections {
+    pub(crate) shared_proj: Value,
+    pub(crate) only_proj: Value,
+    pub(crate) shared_after: Value,
+}
+
+fn wrap_dek_for_ctrs(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
     document_id: &str,
-    actor: &LiveActor,
-) -> Value {
-    let mut rng = HostRng::new(host);
-    let mut sorted_ids = container_ids.to_vec();
-    sorted_ids.sort_by(|a, b| compare_canonical_strings(a, b));
-    let ctrs: Vec<_> = sorted_ids
+    dek: &[u8; 32],
+    ctrs: &[(&str, &ContainerFixture)],
+) -> (
+    Vec<DocumentContentKeyTargetEnvelopeWire>,
+    Vec<Value>,
+    String,
+) {
+    let wraps: Vec<_> = ctrs
         .iter()
-        .map(|cid| build_container_fixture(&mut rng, org_id, cid, actor))
-        .collect();
-    let dek = [0x9A_u8; 32];
-    let commitment = derive_document_content_key_commitment(document_id, 1, &dek).unwrap();
-    let wraps: Vec<_> = sorted_ids
-        .iter()
-        .zip(&ctrs)
-        .map(|(cid, ctr)| {
+        .map(|&(cid, ctr)| {
             wrap_document_dek_for_container(
-                &mut rng,
+                rng,
                 &DocumentDekWrapTarget {
                     document_id,
                     content_key_epoch: 1,
@@ -140,7 +144,7 @@ pub(crate) fn build_multi_ctr_doc_projection(
                     container_key_epoch: 1,
                     container_public_key_b64: &ctr.key_pk_b64,
                 },
-                &dek,
+                dek,
             )
             .unwrap()
         })
@@ -151,45 +155,73 @@ pub(crate) fn build_multi_ctr_doc_projection(
         .collect();
     let target_hash =
         compute_document_content_key_target_hash(&Value::Array(target_refs.clone())).unwrap();
-    let ctr_mhs: Vec<String> = ctrs.iter().map(|c| c.manifest_hash.clone()).collect();
-    let mut sorted_mhs = ctr_mhs.clone();
-    sorted_mhs.sort_by(|a, b| compare_canonical_strings(a, b));
-    let (mh1, doc_bundle_1) = build_link_bundle(
+    (wraps, target_refs, target_hash)
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn build_trash_purge_projections(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    (child_f, keep_f): (&str, &str),
+    (doc_shared, doc_only): (&str, &str),
+    actor: &LiveActor,
+) -> TrashPurgeProjections {
+    let mut rng = HostRng::new(host);
+    let mut ids = [child_f, keep_f];
+    ids.sort_by(|a, b| compare_canonical_strings(a, b));
+    let c0 = build_container_fixture(&mut rng, org_id, ids[0], actor);
+    let c1 = build_container_fixture(&mut rng, org_id, ids[1], actor);
+    let (child_ctr, keep_ctr) = if ids[0] == child_f {
+        (&c0, &c1)
+    } else {
+        (&c1, &c0)
+    };
+    let dek_shared = [0x9A_u8; 32];
+    let comm_shared = derive_document_content_key_commitment(doc_shared, 1, &dek_shared).unwrap();
+    let (wraps_s, refs_s, th_s) = wrap_dek_for_ctrs(
         &mut rng,
-        (org_id, document_id),
+        doc_shared,
+        &dek_shared,
+        &[(ids[0], &c0), (ids[1], &c1)],
+    );
+    let mut sorted_mhs = vec![c0.manifest_hash.clone(), c1.manifest_hash.clone()];
+    sorted_mhs.sort_by(|a, b| compare_canonical_strings(a, b));
+    let (mh1, b1) = build_doc_event_bundle(
+        &mut rng,
+        (org_id, doc_shared, "document.link"),
         None,
-        std::slice::from_ref(&ctr_mhs[0]),
-        &[sorted_ids[0]],
+        std::slice::from_ref(&c0.manifest_hash),
+        &[ids[0]],
         (
-            sorted_ids[0],
-            &ctr_mhs[0],
+            ids[0],
+            &c0.manifest_hash,
             1,
             "00000000-0000-4000-8000-000000000033",
             "2026-04-07T00:00:00.000Z",
         ),
         actor,
     );
-    let (mh2, doc_bundle_2) = build_link_bundle(
+    let (mh2, b2) = build_doc_event_bundle(
         &mut rng,
-        (org_id, document_id),
+        (org_id, doc_shared, "document.link"),
         Some(&mh1),
         &sorted_mhs,
-        &sorted_ids,
+        &ids,
         (
-            sorted_ids[1],
-            &ctr_mhs[1],
+            ids[1],
+            &c1.manifest_hash,
             2,
             "00000000-0000-4000-8000-000000000034",
             "2026-04-07T00:00:01.000Z",
         ),
         actor,
     );
-    let signed_bundle = sign_document_content_key_bundle(
+    let sb_s = sign_document_content_key_bundle(
         &mut rng,
         &json!({
-            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "version": 1, "documentId": doc_shared, "organizationId": org_id,
             "linkSetManifestHash": mh2, "openingContainerManifestHashes": sorted_mhs,
-            "authorizingManifestHashes": sorted_mhs, "contentKeyEpoch": 1, "contentKeyCommitment": commitment,
+            "authorizingManifestHashes": sorted_mhs, "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
             "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:01.000Z",
@@ -197,10 +229,101 @@ pub(crate) fn build_multi_ctr_doc_projection(
         &actor.author.signer_secret_key,
     )
     .unwrap();
-    assemble_multi_ctr_projection(
-        (org_id, document_id, &commitment, &target_hash),
-        (&mh1, &mh2, &doc_bundle_1, &doc_bundle_2),
-        (&ctrs, &ctr_mhs, &target_refs, &wraps),
-        (&signed_bundle.signed_bundle, &signed_bundle.bundle_hash),
+    let shared_proj = assemble_doc_projection(
+        (org_id, doc_shared, &comm_shared, &th_s),
+        (&mh2, &b2),
+        &[(&mh1, &b1)],
+        &[&c0, &c1],
+        &[&c0, &c1],
+        &refs_s,
+        &wraps_s,
+        (&sb_s.signed_bundle, &sb_s.bundle_hash),
+    );
+    let (mh3, b3) = build_doc_event_bundle(
+        &mut rng,
+        (org_id, doc_shared, "document.unlink"),
+        Some(&mh2),
+        &sorted_mhs,
+        &[keep_f],
+        (
+            child_f,
+            &child_ctr.manifest_hash,
+            3,
+            "00000000-0000-4000-8000-000000000035",
+            "2026-04-07T00:00:02.000Z",
+        ),
+        actor,
+    );
+    let (wraps_a, refs_a, th_a) =
+        wrap_dek_for_ctrs(&mut rng, doc_shared, &dek_shared, &[(keep_f, keep_ctr)]);
+    let sb_a = sign_document_content_key_bundle(
+        &mut rng,
+        &json!({
+            "version": 1, "documentId": doc_shared, "organizationId": org_id,
+            "linkSetManifestHash": mh3, "openingContainerManifestHashes": [keep_ctr.manifest_hash],
+            "authorizingManifestHashes": [keep_ctr.manifest_hash], "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
+            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:02.000Z",
+        }),
+        &actor.author.signer_secret_key,
     )
+    .unwrap();
+    let shared_after = assemble_doc_projection(
+        (org_id, doc_shared, &comm_shared, &th_a),
+        (&mh3, &b3),
+        &[(&mh1, &b1), (&mh2, &b2)],
+        &[&c0, &c1],
+        &[keep_ctr],
+        &refs_a,
+        &wraps_a,
+        (&sb_a.signed_bundle, &sb_a.bundle_hash),
+    );
+    let dek_only = [0x9B_u8; 32];
+    let comm_only = derive_document_content_key_commitment(doc_only, 1, &dek_only).unwrap();
+    let (wraps_o, refs_o, th_o) =
+        wrap_dek_for_ctrs(&mut rng, doc_only, &dek_only, &[(child_f, child_ctr)]);
+    let (mho, bo) = build_doc_event_bundle(
+        &mut rng,
+        (org_id, doc_only, "document.link"),
+        None,
+        std::slice::from_ref(&child_ctr.manifest_hash),
+        &[child_f],
+        (
+            child_f,
+            &child_ctr.manifest_hash,
+            1,
+            "00000000-0000-4000-8000-000000000036",
+            "2026-04-07T00:00:00.000Z",
+        ),
+        actor,
+    );
+    let sb_o = sign_document_content_key_bundle(
+        &mut rng,
+        &json!({
+            "version": 1, "documentId": doc_only, "organizationId": org_id,
+            "linkSetManifestHash": mho, "openingContainerManifestHashes": [child_ctr.manifest_hash],
+            "authorizingManifestHashes": [child_ctr.manifest_hash], "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
+            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
+        }),
+        &actor.author.signer_secret_key,
+    )
+    .unwrap();
+    let only_proj = assemble_doc_projection(
+        (org_id, doc_only, &comm_only, &th_o),
+        (&mho, &bo),
+        &[],
+        &[child_ctr],
+        &[child_ctr],
+        &refs_o,
+        &wraps_o,
+        (&sb_o.signed_bundle, &sb_o.bundle_hash),
+    );
+    TrashPurgeProjections {
+        shared_proj,
+        only_proj,
+        shared_after,
+    }
 }

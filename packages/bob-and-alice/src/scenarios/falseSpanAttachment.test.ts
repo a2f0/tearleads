@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  encodeVersionVectorCounters,
-  mergeVersionVectors,
-} from "@tearleads/loro";
 import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
+import {
+  encodeVersionVectorCounters,
+  mergeVersionVectors,
+} from "../harness/versionVectors";
 import { World } from "../harness/world";
 
 let world: World | null = null;

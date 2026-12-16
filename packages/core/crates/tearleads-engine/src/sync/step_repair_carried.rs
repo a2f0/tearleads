@@ -8,6 +8,8 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use zeroize::Zeroizing;
 
 use super::executor_peer_collect::collect_missing_projection_signer_users;
+use super::executor_peer_warmup::PeerChainWarmupStep;
+use super::mutations::UserEncryptionTarget;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
@@ -26,9 +28,11 @@ use super::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
+use super::step_repair::{
+    RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+};
 use super::{SyncError, validate_path_segment};
 
 #[derive(Clone, Copy)]
@@ -268,6 +272,35 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
     )
 }
 
+/// Collects user IDs with direct grants on `projection`'s leaf container whose
+/// encryption target is not yet registered in `user_targets`.
+pub(super) fn collect_missing_direct_grant_user_targets(
+    projection: &Value,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    let Some(grants) = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|b| b.get("state"))
+        .and_then(|s| s.get("directGrants"))
+        .and_then(Value::as_array)
+    else {
+        return missing;
+    };
+    for grant in grants {
+        if grant.get("subjectType").and_then(Value::as_str) == Some("user")
+            && let Some(uid) = grant.get("subjectId").and_then(Value::as_str)
+            && !uid.is_empty()
+            && !user_targets.contains_key(uid)
+        {
+            missing.push(uid.to_owned());
+        }
+    }
+    missing
+}
+
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     unique_ids: &[String],
@@ -289,6 +322,10 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                     &projection,
                     deps.exec.signer_public_keys(),
                 ));
+                missing_users.extend(collect_missing_direct_grant_user_targets(
+                    &projection,
+                    deps.exec.user_targets(),
+                ));
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -306,6 +343,37 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
 }
 
 impl RepairDocumentAncestorsStep {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_warm_rekey_target_users<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        target: Box<TargetRepairState>,
+        stale_level_id: String,
+        inaccessible_policy: InaccessiblePolicy,
+        stale_proj: Value,
+        mut warmup: PeerChainWarmupStep,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match warmup.step(deps, incoming, &mut self.warmed_target_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = RepairPhase::WarmRekeyTargetUsers {
+                    target,
+                    stale_level_id,
+                    inaccessible_policy,
+                    stale_proj,
+                    warmup,
+                };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(()) => self.submit_primary_rekey(
+                deps,
+                target,
+                stale_level_id,
+                inaccessible_policy,
+                &stale_proj,
+            ),
+        }
+    }
     pub(super) fn handle_rekey_post<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,

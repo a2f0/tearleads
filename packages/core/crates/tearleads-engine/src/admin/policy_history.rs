@@ -1,8 +1,13 @@
 //! Paged principal & projection policy history fetching and orchestration.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
@@ -146,6 +151,8 @@ where
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
     let mut active_pin = req.pinned_state_hash.map(str::to_owned);
+    let mut effective_signers: Vec<PrincipalPolicySignerKey> = req.signers.to_vec();
+    let mut warmed_device_users: BTreeSet<String> = BTreeSet::new();
 
     for _ in 0..MAX_HISTORY_PAGES {
         let mut path = format!(
@@ -159,13 +166,21 @@ where
         let body = client.get_json(&path, true)?;
         let slice = parse_policy_page(&body, after_version, None)?;
         assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
+        warm_missing_device_signers_for_entries(
+            storage,
+            client,
+            &slice.entries,
+            &mut effective_signers,
+            &mut warmed_device_users,
+            req.now_iso,
+        )?;
         walk_and_verify_page(
             &mut walk,
             &slice.entries,
             &WalkPageContext {
                 principal_type: req.principal_type,
                 principal_id: req.principal_id,
-                signers: req.signers,
+                signers: &effective_signers,
                 external_authority: req.external_authority,
                 expected_references: req.expected_references,
                 checkpoint_json: cp_json.as_ref(),
@@ -244,6 +259,8 @@ where
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
     let mut active_pin = known_hash.clone();
+    let mut effective_signers: Vec<PrincipalPolicySignerKey> = req.signers.to_vec();
+    let mut warmed_device_users: BTreeSet<String> = BTreeSet::new();
 
     for _ in 0..MAX_HISTORY_PAGES {
         let mut path = "/principals/history".to_owned();
@@ -255,13 +272,21 @@ where
         let body = client.get_json(&path, true)?;
         let slice = parse_policy_page(&body, after_version, req.known_current_state)?;
         assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
+        warm_missing_device_signers_for_entries(
+            storage,
+            client,
+            &slice.entries,
+            &mut effective_signers,
+            &mut warmed_device_users,
+            req.now_iso,
+        )?;
         walk_and_verify_page(
             &mut walk,
             &slice.entries,
             &WalkPageContext {
                 principal_type: req.principal_type,
                 principal_id: req.principal_id,
-                signers: req.signers,
+                signers: &effective_signers,
                 external_authority: req.external_authority,
                 expected_references: req.expected_references,
                 checkpoint_json: cp_json.as_ref(),
@@ -322,4 +347,83 @@ fn assert_or_pin_page_state_hash(
             Ok(())
         }
     }
+}
+
+fn warm_missing_device_signers_for_entries<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    entries: &[Value],
+    effective_signers: &mut Vec<PrincipalPolicySignerKey>,
+    warmed_users: &mut BTreeSet<String>,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut missing_users = BTreeSet::new();
+    for entry in entries {
+        let Some(state) = entry.get("state").and_then(Value::as_object) else {
+            continue;
+        };
+        let (Some(uid), Some(fp)) = (
+            state.get("signerUserId").and_then(Value::as_str),
+            state
+                .get("signerUserKeyFingerprint")
+                .and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if warmed_users.contains(uid)
+            || effective_signers
+                .iter()
+                .any(|s| s.user_id == uid && s.signing_key_fingerprint == fp)
+        {
+            continue;
+        }
+        let _ = missing_users.insert(uid.to_owned());
+    }
+    let api_origin = client.api_origin().to_owned();
+    for uid in missing_users {
+        let _ = warmed_users.insert(uid.clone());
+        let Ok(Some(pin)) = get_trusted_user_identity_pin(storage, &api_origin, &uid) else {
+            continue;
+        };
+        let (Some(root_sig), Some(root_rec)) = (
+            decode_canonical_base64(&pin.signing_public_key),
+            decode_canonical_base64(&pin.encapsulation_public_key),
+        ) else {
+            continue;
+        };
+        let synced = match crate::sync::device_chain::sync_user_device_chain(
+            storage,
+            client.as_sync_client_mut(),
+            crate::sync::device_chain::SyncUserDeviceChainParams {
+                user_id: &uid,
+                root_signing_public_key: &root_sig,
+                root_recovery_public_key: &root_rec,
+                starting_chain: None,
+                now_iso,
+            },
+        ) {
+            Ok(synced) => synced,
+            Err(err @ (SyncError::Port(_) | SyncError::Keying(_))) => return Err(err),
+            Err(_) => continue,
+        };
+        for dev in &synced.chain.devices {
+            if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key
+                && !effective_signers.iter().any(|s| {
+                    s.user_id == uid && s.signing_key_fingerprint == dev.signing_key_fingerprint
+                })
+            {
+                effective_signers.push(PrincipalPolicySignerKey {
+                    user_id: uid.clone(),
+                    signing_key_fingerprint: dev.signing_key_fingerprint.clone(),
+                    signing_public_key: pk.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }

@@ -1,10 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  createMemoryBlobStore,
-  Tearleads,
-  TwoFactorLoginError,
-} from "@tearleads/client-sdk";
-import { createTestExecSql } from "@tearleads/test-utils";
+import { TwoFactorLoginError } from "@tearleads/client-sdk";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { currentTotpCode } from "../harness/totp";
@@ -117,36 +112,10 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
 
   // A fresh install of Bob without a second factor is refused with
   // `TwoFactorLoginError`, and succeeds once given a recovery code.
-  const freshDb = await createTestExecSql(
-    `bob-2fa-fresh-${crypto.randomUUID()}`,
-  );
-  const freshIncidents: unknown[] = [];
-  const freshSdk = new Tearleads({
-    apiBaseUrl: restartedBob.apiOrigin,
-    identityTrustDomain: restartedBob.apiOrigin,
-    blobStore: createMemoryBlobStore(),
-    database: {
-      id: `bob-2fa-fresh-${crypto.randomUUID()}`,
-      client: {
-        async exec({ sql, bind, rowMode }) {
-          return {
-            rows: await freshDb.execSql(
-              sql,
-              bind,
-              rowMode ? { rowMode } : undefined,
-            ),
-          };
-        },
-      },
-    },
-    logger: { log: () => undefined, logError: () => undefined },
-    onSecurityIncident: (incident) => {
-      freshIncidents.push(incident);
-    },
-  });
+  const freshDevice = await world.openBlankDevice("bob-2fa-fresh");
   try {
-    await freshSdk.identity.setKeyPairs(bob.keys);
-    const refusal = await freshSdk.session
+    await freshDevice.sdk.identity.setKeyPairs(bob.keys);
+    const refusal = await freshDevice.sdk.session
       .login()
       .catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(TwoFactorLoginError);
@@ -155,20 +124,19 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
     const [recoveryCode] = recoveryCodes;
     if (!recoveryCode) throw new Error("Expected at least one recovery code");
     expect(
-      await freshSdk.session.login(undefined, {
+      await freshDevice.sdk.session.login(undefined, {
         code: recoveryCode,
         method: "recovery_code",
         rememberDevice: false,
       }),
     ).toBe(true);
-    const status = await freshSdk.twoFactor.status();
+    const status = await freshDevice.sdk.twoFactor.status();
     expect(status.enabled).toBe(true);
     expect(status.sessionVerified).toBe(true);
     expect(status.recoveryCodesRemaining).toBe(recoveryCodes.length - 1);
-    expect(freshIncidents).toEqual([]);
+    expect(freshDevice.incidents).toEqual([]);
   } finally {
-    freshSdk.dispose();
-    freshDb.close();
+    freshDevice.dispose();
   }
   expectNoSecurityIncidents(world);
 }, 240_000);

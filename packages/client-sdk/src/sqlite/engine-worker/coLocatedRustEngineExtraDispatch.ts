@@ -70,12 +70,19 @@ export function shouldKickSyncAfterSessionEdit(
   snapshot: ReturnType<EngineDomainMethods["applyDocumentSessionEdit"]>,
 ): boolean {
   const isDeferred =
-    "edit" in params && params.commitMode === "deferRemoteSync";
+    "edit" in params &&
+    (params.commitMode === "deferRemoteSync" ||
+      params.commitMode === "stageOnly");
   const isFlushAction =
     "action" in params &&
     (params.action === "flush" ||
       params.action === "settleDeferredInitialUpdate");
-  return (snapshot.persisted === true || isFlushAction) && !isDeferred;
+  return (
+    (snapshot.persisted === true ||
+      snapshot.documentId === null ||
+      isFlushAction) &&
+    !isDeferred
+  );
 }
 
 export function shouldKickSyncAfterSessionOpen(

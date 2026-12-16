@@ -12,10 +12,13 @@
   },
   "devDependencies": {
     "@tearleads/api": "workspace:*",
+    "@tearleads/api-client": "workspace:*",
     "@tearleads/client-sdk": "workspace:*",
+    "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",
-    "@tearleads/loro": "workspace:*",
+    "@tearleads/encoding": "workspace:*",
     "@tearleads/test-utils": "workspace:*",
+    "@tearleads/validators": "workspace:*",
     "@types/bun": "catalog:"
   }
 }

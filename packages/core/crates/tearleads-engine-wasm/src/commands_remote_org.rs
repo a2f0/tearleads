@@ -220,16 +220,28 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
             ),
             invalidate: &["org-manager", "explorer", "system-monitor"],
         },
-        Err(err) => OrgReadModelPageOutcome::Finished {
-            result: encode_remote_workflow_result(
-                "remoteOrgWorkflow",
-                "syncReadModel",
-                Some(st.workflow_id),
-                false,
-                encode_sync_error_payload(&err, false),
-            ),
-            invalidate: &[],
-        },
+        Err(err) => {
+            tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+                &mut storage,
+                None,
+                "principal.policy.recover",
+                "principal",
+                Some(&st.organization_id),
+                Some(&st.organization_id),
+                &err,
+                &st.now_iso,
+            );
+            OrgReadModelPageOutcome::Finished {
+                result: encode_remote_workflow_result(
+                    "remoteOrgWorkflow",
+                    "syncReadModel",
+                    Some(st.workflow_id),
+                    false,
+                    encode_sync_error_payload(&err, false),
+                ),
+                invalidate: &[],
+            }
+        }
     }
 }
 

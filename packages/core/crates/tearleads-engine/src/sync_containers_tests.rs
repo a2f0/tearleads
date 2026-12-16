@@ -269,7 +269,7 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
 }
 
 #[test]
-fn bare_404_never_tears_down_container_while_authoritative_404_container_not_found_does() {
+fn standalone_404_never_tears_down_container_without_parent_tombstone() {
     let dir = TempTestDir::new("sync-container-404");
     let mut db = open_chacha_db(&dir, "container-404.db", 0x33);
     let clock = FixedClock(1_765_000_000_000);
@@ -357,17 +357,19 @@ fn bare_404_never_tears_down_container_while_authoritative_404_container_not_fou
             .and_then(|f| f.code.as_deref()),
         Some("container_not_found")
     );
-    // Unsigned 404 container_not_found quarantines as AccessRevoked (never permanent Deleted!).
+    // Standalone `404 container_not_found` on a document lane must NOT tear down
+    // the local container without an explicit parent-lane tombstone (billing-purged
+    // org containers return 404 with tombstones deliberately omitted so local
+    // folders survive until replacement recovery).
     assert!(
-        get_container(&mut db, "ctr-target").unwrap().is_none(),
-        "authoritative 404 container_not_found must quarantine container"
+        get_container(&mut db, "ctr-target").unwrap().is_some(),
+        "standalone 404 container_not_found on document lane must preserve local container"
     );
-    assert_eq!(
+    assert!(
         get_container_tombstone(&mut db, "ctr-target")
             .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
+            .is_none(),
+        "standalone 404 container_not_found must not install a tombstone fence"
     );
 }
 
@@ -470,24 +472,10 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
         Err(SyncError::Protocol(_))
     ));
 
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:03Z",
-    )
-    .unwrap();
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:04Z",
-    )
-    .unwrap();
+    for ts in ["2026-04-01T00:00:03Z", "2026-04-01T00:00:04Z"] {
+        let _ = crawl_container_document_lane(&mut db, &mut client, "ctr-1", "notes", None, ts)
+            .unwrap();
+    }
     let doc = find_document_by_server_id(&mut db, "notes", "doc-ep")
         .unwrap()
         .unwrap();

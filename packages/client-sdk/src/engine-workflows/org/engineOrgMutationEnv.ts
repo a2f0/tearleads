@@ -4,7 +4,7 @@ import type {
   EngineRemoteGroupCommitRematInput,
   EngineRemoteJournalSubmissionInput,
 } from "@tearleads/core/engine-wasm";
-import { toFingerprint } from "@tearleads/crypto";
+import { parseArtifactSigner, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
@@ -25,6 +25,7 @@ import {
 } from "../engineRemoteWorkflow";
 import { hydrateEngineCustomGroupNames } from "./engineGroupNameHydration";
 import type { EnginePolicySigner } from "./engineOrgPolicyBuilders";
+import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import {
   type EngineResolvedUserTarget,
@@ -49,6 +50,62 @@ export interface OrgMutationEnv {
   readonly tearleads: Tearleads;
   readonly unwrapSecretKeys: ReadonlyArray<Uint8Array>;
   readonly userId: string;
+}
+
+async function loadOrSyncOrgReadModel(
+  client: EngineClient,
+  organizationId: string,
+  userId: string,
+  online: boolean,
+) {
+  let readModelRes = await client.dispatch({
+    method: "getOrgReadModel",
+    organizationId,
+    requesterUserId: userId,
+  });
+  if (
+    (readModelRes.kind !== "orgReadModel" || !readModelRes.readModel.state) &&
+    online
+  ) {
+    await syncEngineOrgReadModelOnce(client, organizationId, userId, {
+      onlyIfMissing: true,
+    }).catch(() => undefined);
+    readModelRes = await client.dispatch({
+      method: "getOrgReadModel",
+      organizationId,
+      requesterUserId: userId,
+    });
+  }
+  if (readModelRes.kind !== "orgReadModel" || !readModelRes.readModel.state) {
+    throw new Error("Organization read model is unavailable");
+  }
+  return readModelRes.readModel;
+}
+
+function resolveMutationDeviceSigner(
+  artifactSigner: ReturnType<
+    Tearleads["runtime"]["input"]
+  >["crypto"]["artifactSigner"],
+): {
+  readonly deviceId: string;
+  readonly journalDeviceSigner: {
+    readonly deviceId: string;
+    readonly fingerprint: string;
+  } | null;
+} {
+  const parsed = artifactSigner
+    ? parseArtifactSigner(artifactSigner.deviceName)
+    : null;
+  if (artifactSigner && parsed?.kind === "device") {
+    return {
+      deviceId: artifactSigner.deviceName,
+      journalDeviceSigner: {
+        deviceId: parsed.deviceId,
+        fingerprint: artifactSigner.fingerprint,
+      },
+    };
+  }
+  return { deviceId: "root", journalDeviceSigner: null };
 }
 
 export async function prepareOrgMutationEnv(
@@ -86,21 +143,15 @@ export async function prepareOrgMutationEnv(
     userId,
   });
   const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const deviceSigner = runtime.crypto.artifactSigner
-    ? {
-        deviceId: runtime.crypto.artifactSigner.deviceName,
-        fingerprint: runtime.crypto.artifactSigner.fingerprint,
-      }
-    : null;
-  const readModelRes = await client.dispatch({
-    method: "getOrgReadModel",
+  const { deviceId, journalDeviceSigner } = resolveMutationDeviceSigner(
+    runtime.crypto.artifactSigner,
+  );
+  const readModel = await loadOrSyncOrgReadModel(
+    client,
     organizationId,
-    requesterUserId: userId,
-  });
-  if (readModelRes.kind !== "orgReadModel" || !readModelRes.readModel.state) {
-    throw new Error("Organization read model is unavailable");
-  }
-  const readModel = readModelRes.readModel;
+    userId,
+    tearleads.network.online,
+  );
   const readModelCursor =
     readModel.state?.cursor ?? readModel.appliedCursor ?? undefined;
   return {
@@ -109,10 +160,10 @@ export async function prepareOrgMutationEnv(
     client,
     credentials,
     journalScope: {
-      ...(deviceSigner ? { deviceSigner } : {}),
+      ...(journalDeviceSigner ? { deviceSigner: journalDeviceSigner } : {}),
       identityTrustDomain,
       organizationId,
-      signingFingerprint: rootSigningFingerprint,
+      signingFingerprint: signerFingerprint,
       userId,
     },
     organizationId,
@@ -123,7 +174,7 @@ export async function prepareOrgMutationEnv(
       ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
       : null,
     signer: {
-      deviceId: deviceSigner ? deviceSigner.deviceId : "root",
+      deviceId,
       signingFingerprint: signerFingerprint,
       signingPrivateKey: liveSigner.secretKey,
       signingPublicKey: liveSigner.publicKey,

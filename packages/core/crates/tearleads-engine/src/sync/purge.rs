@@ -6,16 +6,20 @@
 //! (`PurgePinsNeverChange`, `CheckpointsNeverRegress`).
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::list_pending_attachments;
+use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
     record_document_purge_checkpoint,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, find_document_by_server_id, replace_document_container_links,
-    set_document_sync_failure,
+    DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
+    replace_document_container_links, set_document_sync_failure,
 };
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::search::delete_document_search_entry;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::container::access::{
     AccessEventBody, Cited, verify_signed_access_event,
@@ -154,6 +158,17 @@ fn extract_purge_proof<'a>(
     })
 }
 
+/// Local settlement policy when committing a verified document purge proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentPurgeLocalMode {
+    /// Marks any existing local row `RemotelyPurged` and deletes its materialized projections.
+    MarkRemotelyPurgedDeleteProjections,
+    /// Tears down clean local copies completely; preserves copies with unsynced
+    /// offline edits, pending attachments, or backup-restore markers as read-only
+    /// detached Recovery rows (`container_id = NULL`, `sync_failure = RemotelyPurged`).
+    AutoTeardownCleanOrDetachDirty,
+}
+
 /// Cryptographically verifies a `DocumentPurgeProof` (settling the purge event's
 /// ML-DSA-87 signature obligation BEFORE trusting any field), verifies admin
 /// authorization along the authorizing container path via
@@ -178,6 +193,105 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
     app_kind: &str,
     now_iso: &str,
 ) -> Result<CommittedDocumentPurge, SyncError> {
+    verify_and_commit_document_purge_proof_with_mode(
+        storage,
+        proof,
+        expected_document_id,
+        expected_organization_id,
+        purge_signer_public_key,
+        verified_authorizing_container_path,
+        principal_policies,
+        recreation_secret,
+        app_kind,
+        now_iso,
+        DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections,
+    )
+}
+
+/// Verifies and commits a signed document purge proof using `local_mode` to
+/// govern local row teardown vs read-only Recovery detachment.
+///
+/// # Errors
+fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+    local_mode: DocumentPurgeLocalMode,
+    now_iso: &str,
+) -> Result<(), tearleads_client::repos::RepoError> {
+    match local_mode {
+        DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections => {
+            let _ = set_document_sync_failure(
+                tx,
+                app_kind,
+                &doc_row.local_id,
+                &DocumentSyncFailure::RemotelyPurged {
+                    message: "Document was terminally purged on the server".to_owned(),
+                    attempted_at: now_iso.to_owned(),
+                },
+                now_iso,
+            )?;
+            delete_document_projections(tx, &doc_row.local_id)?;
+        }
+        DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty => {
+            let has_unsynced = doc_row.restored_from_backup
+                || !list_queued_history_updates(tx, app_kind, &doc_row.local_id)?.is_empty()
+                || !list_pending_attachments(tx, &doc_row.local_id)?.is_empty();
+            if has_unsynced {
+                let _ = delete_document_search_entry(tx, &doc_row.local_id)?;
+                delete_document_calendar(tx, &doc_row.local_id)?;
+                let _ = tx.exec(&SqlQuery {
+                    sql: r#"UPDATE "document_projection" SET container_id = NULL WHERE local_id = ?1"#
+                        .to_owned(),
+                    bindings: vec![SqlValue::Text(doc_row.local_id.clone())],
+                })?;
+                let _ = tx.exec(&SqlQuery {
+                    sql: r#"UPDATE "documents" SET restored_from_backup = 0 WHERE app_kind = ?1 AND local_id = ?2"#
+                        .to_owned(),
+                    bindings: vec![
+                        SqlValue::Text(app_kind.to_owned()),
+                        SqlValue::Text(doc_row.local_id.clone()),
+                    ],
+                })?;
+                let _ = set_document_sync_failure(
+                    tx,
+                    app_kind,
+                    &doc_row.local_id,
+                    &DocumentSyncFailure::RemotelyPurged {
+                        message: "Document was terminally purged on the server".to_owned(),
+                        attempted_at: now_iso.to_owned(),
+                    },
+                    now_iso,
+                )?;
+            } else {
+                let _ = delete_document_local_records(tx, app_kind, &doc_row.local_id)?;
+                delete_document_projections(tx, &doc_row.local_id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verifies a signed terminal `document.purge` proof and commits the local
+/// purge checkpoint and teardown/detachment state according to `local_mode`.
+///
+/// # Errors
+/// Returns [`SyncError`] on malformed proof, target/org mismatch, ML-DSA-87
+/// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    proof: &Value,
+    expected_document_id: &str,
+    expected_organization_id: &str,
+    purge_signer_public_key: &[u8],
+    verified_authorizing_container_path: &Value,
+    principal_policies: Option<&Value>,
+    recreation_secret: Option<&[u8]>,
+    app_kind: &str,
+    now_iso: &str,
+    local_mode: DocumentPurgeLocalMode,
+) -> Result<CommittedDocumentPurge, SyncError> {
     let extracted = extract_purge_proof(proof, expected_document_id, expected_organization_id)?;
 
     let purge_event_hash = verify_purge_proof_cryptography(
@@ -188,7 +302,7 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
         principal_policies,
     )?;
 
-    // 3. Atomically advance manifest checkpoint, record terminal purge pin, and tear down local state.
+    // 3. Atomically advance manifest checkpoint, record terminal purge pin, and settle local state.
     let pin = DocumentPurgeCheckpoint {
         document_id: expected_document_id.to_owned(),
         organization_id: expected_organization_id.to_owned(),
@@ -211,17 +325,7 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
         replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {
-            let _ = set_document_sync_failure(
-                tx,
-                app_kind,
-                &doc_row.local_id,
-                &DocumentSyncFailure::RemotelyPurged {
-                    message: "Document was terminally purged on the server".to_owned(),
-                    attempted_at: now_iso.to_owned(),
-                },
-                now_iso,
-            )?;
-            delete_document_projections(tx, &doc_row.local_id)?;
+            apply_local_document_purge_mode(tx, app_kind, &doc_row, local_mode, now_iso)?;
         }
         Ok(recorded)
     })?;

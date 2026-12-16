@@ -7,21 +7,20 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
-use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::step_doc_pull_apply::{
-    PrimaryBatchOutcome, build_batch_pull_body, decode_batch_pull_results,
+    PrimaryBatchOutcome, build_batch_pull_http_request, decode_batch_pull_results,
 };
 use super::step_doc_pull_dek::{
-    DekRecoveryState, PullPageContext, begin_dek_recovery, build_pull_page_request,
+    DekRecoveryState, PullPageContext, apply_recovery_frontier_override, begin_dek_recovery,
+    build_pull_page_request,
 };
 use super::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use super::step_http::{
@@ -81,6 +80,7 @@ pub(super) struct DrainPullPagesStep {
     pub(super) document_id: String,
     pub(super) doc_projection: Value,
     extra_pull_targets: Vec<(String, String, String)>,
+    recovery_start_vvs: Vec<String>,
     pub(super) verify: Option<Box<VerifyScratchState>>,
     pub(super) pulled_multiple_pages: bool,
     pub(super) phase: PullPhase,
@@ -111,10 +111,24 @@ impl DrainPullPagesStep {
             document_id,
             doc_projection,
             extra_pull_targets,
+            recovery_start_vvs: Vec::new(),
             verify,
             pulled_multiple_pages: false,
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
         }
+    }
+
+    #[must_use]
+    pub(super) fn recovery_pull(
+        app_kind: String,
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+        recovery_start_vvs: Vec<String>,
+    ) -> Self {
+        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
+        step.recovery_start_vvs = recovery_start_vvs;
+        step
     }
 
     #[must_use]
@@ -189,6 +203,7 @@ impl DrainPullPagesStep {
             document_id,
             doc_projection,
             extra_pull_targets: Vec::new(),
+            recovery_start_vvs: Vec::new(),
             verify: None,
             pulled_multiple_pages: false,
             phase: PullPhase::PreparePage(Box::new(PullPageContext {
@@ -289,6 +304,8 @@ impl DrainPullPagesStep {
                     SyncStepProgress::Done(()) => {
                         let need = begin_dek_recovery(
                             deps,
+                            &self.app_kind,
+                            &self.local_id,
                             &self.document_id,
                             &self.doc_projection,
                             *page,
@@ -322,12 +339,34 @@ impl DrainPullPagesStep {
         }
     }
 
+    fn build_batch_pull_request<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        stale_attempt: u32,
+        frontier: &DocumentPullFrontier,
+        sent_cursor: Option<String>,
+        extra_targets: Vec<(String, String, String)>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let Some((req, expected_extras)) =
+            build_batch_pull_http_request(deps, &self.document_id, frontier, extra_targets)?
+        else {
+            return Ok(None);
+        };
+        self.phase = PullPhase::AwaitBatchPull {
+            stale_attempt,
+            frontier: frontier.clone(),
+            sent_cursor,
+            expected_extras,
+        };
+        Ok(Some(req))
+    }
+
     fn start_first_pull<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (frontier, sent_cursor) = if self.verify.is_some() {
+        let (mut frontier, mut sent_cursor) = if self.verify.is_some() {
             (
                 build_raw_pull_frontier(&self.document_id, &self.doc_projection)?,
                 None,
@@ -345,7 +384,14 @@ impl DrainPullPagesStep {
                 doc_peer_id,
             )?
         };
-        if stale_attempt == 0 && self.verify.is_none() {
+        if !self.recovery_start_vvs.is_empty() {
+            apply_recovery_frontier_override(
+                &mut frontier,
+                &mut sent_cursor,
+                &self.recovery_start_vvs,
+            )?;
+        }
+        if stale_attempt == 0 && self.verify.is_none() && self.recovery_start_vvs.is_empty() {
             if let Some(cached) = deps.exec.take_prefetched_doc_pull(
                 &self.document_id,
                 sent_cursor.as_deref(),
@@ -361,62 +407,16 @@ impl DrainPullPagesStep {
                 return Ok(None);
             }
             let extra_targets = std::mem::take(&mut self.extra_pull_targets);
-            if !extra_targets.is_empty() {
-                let mut batch_frontiers = vec![frontier.clone()];
-                let mut expected_extras = StringMap::new();
-                for (ak, lid, did) in extra_targets {
-                    if batch_frontiers.len() >= MAX_DOCUMENT_PULL_BATCH_ITEMS {
-                        break;
-                    }
-                    if did == self.document_id
-                        || expected_extras.contains_key(&did)
-                        || deps.exec.has_prefetched_doc_pull(&did)
-                    {
-                        continue;
-                    }
-                    let Some(extra_proj) = deps.exec.get_prefetched_doc_projection(&did).cloned()
-                    else {
-                        continue;
-                    };
-                    if list_queued_history_updates(deps.storage, &ak, &lid)
-                        .map_or(true, |q| !q.is_empty())
-                    {
-                        continue;
-                    }
-                    let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid)
-                    else {
-                        continue;
-                    };
-                    let Ok((extra_frontier, extra_cursor)) = build_current_frontier(
-                        deps.storage,
-                        &ak,
-                        &lid,
-                        &did,
-                        &extra_proj,
-                        extra_peer_id,
-                    ) else {
-                        continue;
-                    };
-                    let _ = expected_extras
-                        .insert(did, (extra_cursor, extra_frontier.content_key_epoch));
-                    batch_frontiers.push(extra_frontier);
-                }
-                if !expected_extras.is_empty() {
-                    let body = build_batch_pull_body(&batch_frontiers)?;
-                    let req = deps.env.build_json_request(
-                        HttpMethod::Post,
-                        "/documents/pulls/query",
-                        Some(&body),
-                        true,
-                    )?;
-                    self.phase = PullPhase::AwaitBatchPull {
-                        stale_attempt,
-                        frontier,
-                        sent_cursor,
-                        expected_extras,
-                    };
-                    return Ok(Some(req));
-                }
+            if !extra_targets.is_empty()
+                && let Some(req) = self.build_batch_pull_request(
+                    deps,
+                    stale_attempt,
+                    &frontier,
+                    sent_cursor.clone(),
+                    extra_targets,
+                )?
+            {
+                return Ok(Some(req));
             }
         }
         let req = build_pull_page_request(deps, &frontier)?;

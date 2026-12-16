@@ -94,9 +94,9 @@ export function observedDocumentUpdateIds(
       addUpdateIdsFromSyncBody(exchange.responseBody, ids);
     }
     if (exchange.path === "/documents/pulls/query") {
-      const items = field(exchange.responseBody, "items");
-      if (!Array.isArray(items)) continue;
-      for (const item of items) {
+      const results = field(exchange.responseBody, "results");
+      if (!Array.isArray(results)) continue;
+      for (const item of results) {
         if (field(item, "documentId") === documentId) {
           addUpdateIdsFromSyncBody(field(item, "sync"), ids);
         }
@@ -147,10 +147,10 @@ export function omitUpdatesFromBatchPullResponse(
   allowedIds: ReadonlySet<string>,
   onWithheld: () => void,
 ): unknown {
-  const rawItems = field(body, "items");
-  if (!isObjectRecord(body) || !Array.isArray(rawItems)) return body;
+  const rawResults = field(body, "results");
+  if (!isObjectRecord(body) || !Array.isArray(rawResults)) return body;
   let changed = false;
-  const items = rawItems.map((item) => {
+  const results = rawResults.map((item) => {
     const sync = field(item, "sync");
     if (
       !isObjectRecord(item) ||
@@ -165,7 +165,7 @@ export function omitUpdatesFromBatchPullResponse(
     });
     return { ...item, sync: rewritten };
   });
-  return changed ? { ...body, items } : body;
+  return changed ? { ...body, results } : body;
 }
 
 function collectStrings(value: unknown, into: Set<string>): void {

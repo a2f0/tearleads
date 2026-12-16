@@ -331,6 +331,33 @@ function createSessionMachineDriver(input: {
   };
 }
 
+async function refreshOpenDocumentSnapshot(
+  client: EngineClient,
+  localId: string,
+  state: EngineDocumentStoreState,
+  applySessionSnapshot: (session: EngineDocumentSessionSnapshot) => void,
+): Promise<void> {
+  if (state.sessionState.status !== "open") return;
+  const activeSessionId = state.sessionState.sessionId;
+  const refreshSeq = ++state.sliceRefreshSeq;
+  try {
+    const res = await client.dispatch({
+      method: "openDocumentSession",
+      params: buildOpenSessionParams(localId, state, false),
+    });
+    if (
+      res.kind === "documentSessionSnapshot" &&
+      refreshSeq === state.sliceRefreshSeq &&
+      state.sessionState.status === "open" &&
+      state.sessionState.sessionId === activeSessionId
+    ) {
+      applySessionSnapshot(res.snapshot);
+    }
+  } catch {
+    // Ignore refresh failures if the session closed concurrently.
+  }
+}
+
 export function createDocumentStoreLifecycle(
   client: EngineClient,
   localId: string,
@@ -402,6 +429,9 @@ export function createDocumentStoreLifecycle(
     }
   };
 
+  const refreshOpenSnapshot = (): Promise<void> =>
+    refreshOpenDocumentSnapshot(client, localId, state, applySessionSnapshot);
+
   return {
     applySessionSnapshot,
     emit,
@@ -416,6 +446,7 @@ export function createDocumentStoreLifecycle(
       ),
     isRetained: () => state.retainCount > 0,
     isSessionOpen: () => state.sessionState.status === "open",
+    refreshOpenSnapshot,
     releaseSubscriptionsIfUnused,
     requestCloseIfUnretained,
     runExclusiveWhileClosed,

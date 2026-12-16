@@ -2,11 +2,13 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::org_read_model::{
     ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgGroupVerifiedState, OrgReadModelMode,
     OrgReadModelStateRow, apply_org_read_model_response, load_org_container_grants,
     load_org_directory_users, load_org_group_members, load_org_groups, load_org_read_model_state,
 };
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::org_read_model::{OrgReadModelSnapshot, ParsedOrgReadModelPage};
 use super::org_read_model_parse::parse_org_read_model_page;
@@ -74,6 +76,67 @@ pub fn load_org_read_model_snapshot<S: StoragePort + ?Sized>(
     })
 }
 
+fn check_principal_read_model_checkpoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    principal_type: &str,
+    principal_id: &str,
+    state_version: i64,
+    state_hash: &str,
+) -> Result<(), SyncError> {
+    let Some(cp) = get_principal_policy_checkpoint(storage, principal_type, principal_id)? else {
+        return Ok(());
+    };
+    if let PrincipalPolicyPin::Pinned {
+        version,
+        state_hash: pinned_hash,
+        ..
+    } = cp.pin
+    {
+        if state_version < version {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Rollback,
+                "Requested principal history predates the local checkpoint",
+            )));
+        }
+        if state_version == version && state_hash != pinned_hash {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Equivocation,
+                "Requested principal history conflicts with the local checkpoint",
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_page_principal_checkpoints<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    page: &ParsedOrgReadModelPage,
+) -> Result<(), SyncError> {
+    if let Some(ref org_pol) = page.organization_policy {
+        check_principal_read_model_checkpoint(
+            storage,
+            "organization",
+            &page.organization_id,
+            org_pol.state_version,
+            &org_pol.state_hash,
+        )?;
+    }
+    if let Some(ref groups) = page.groups {
+        for group in groups {
+            if let Some(ref verified) = group.verified_state {
+                check_principal_read_model_checkpoint(
+                    storage,
+                    "group",
+                    &group.group_id,
+                    verified.state_version,
+                    &verified.state_hash,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn build_apply_input<S: StoragePort + ?Sized>(
     storage: &mut S,
     page: &ParsedOrgReadModelPage,
@@ -81,6 +144,7 @@ pub(super) fn build_apply_input<S: StoragePort + ?Sized>(
     requested_cursor: Option<String>,
     now_iso: &str,
 ) -> Result<ApplyOrgReadModelInput, SyncError> {
+    check_page_principal_checkpoints(storage, page)?;
     let existing = load_org_read_model_state(storage, &page.organization_id)?;
     let profile_document_id = match &page.profile_document_id {
         Some(next) => next.clone(),

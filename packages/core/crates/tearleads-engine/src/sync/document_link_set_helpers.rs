@@ -17,16 +17,12 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
 
 use super::SyncError;
-use super::attachments::{
-    BlobAttachmentSummaryWire, BlobContentKeyTargetRef, list_document_attachments,
-    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
-};
+use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
@@ -126,19 +122,24 @@ pub(super) fn target_wrap_from_container_projection(
     })
 }
 
-pub(super) fn prepare_blob_rewraps<S, H, K, R>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_blob_rewraps<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
     rng: &mut R,
+    caller_keys: &super::mutations::wraps::CallerUnwrapKeys,
+    doc_proj: &Value,
     document_id: &str,
     next_targets: &[VerifiedDocWrapTarget],
-    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     force_list_attachments: bool,
 ) -> Result<Vec<Value>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: tearleads_client::ports::BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
     if !force_list_attachments
@@ -158,6 +159,7 @@ where
     }
     let mut by_blob: tearleads_core::canonical::StringMap<(u32, Vec<Value>)> =
         tearleads_core::canonical::StringMap::new();
+    let mut hydrated_history = false;
     for binding in &bindings {
         let mut target_envelopes = Vec::with_capacity(next_targets.len());
         let mut missing_targets = Vec::new();
@@ -169,47 +171,17 @@ where
             }
         }
         if !missing_targets.is_empty() {
-            let raw_targets = binding
-                .content_key_bundle
-                .get("targets")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice);
-            let blob_dek = unwrap_blob_content_key_from_targets(
-                &binding.blob_id,
-                binding.content_key_epoch,
-                &binding.binding_id,
-                document_id,
-                raw_targets,
-                collected_keks,
-            )?;
-            let mut target_refs = Vec::with_capacity(missing_targets.len());
-            let mut pk_map = tearleads_core::canonical::StringMap::new();
-            for t in missing_targets {
-                let pk_bytes = decode_canonical_base64(&t.key_public_key)
-                    .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES)
-                    .ok_or_else(|| {
-                        SyncError::Crypto(format!(
-                            "invalid containerKeyPublicKey for blob rewrap target {}",
-                            t.id
-                        ))
-                    })?;
-                let _ = pk_map.insert(t.id.clone(), pk_bytes);
-                target_refs.push(BlobContentKeyTargetRef {
-                    binding_id: binding.binding_id.clone(),
-                    document_id: document_id.to_owned(),
-                    container_id: t.id.clone(),
-                    container_manifest_hash: t.manifest_hash.clone(),
-                    container_key_epoch_id: t.key_epoch_id.clone(),
-                    container_key_epoch: t.key_epoch,
-                });
-            }
-            let wrapped = wrap_blob_content_key_targets(
+            let wrapped = wrap_missing_blob_targets(
+                client,
+                crypto,
                 rng,
-                &binding.blob_id,
-                binding.content_key_epoch,
-                &blob_dek,
-                &target_refs,
-                &pk_map,
+                caller_keys,
+                doc_proj,
+                document_id,
+                binding,
+                &missing_targets,
+                collected_keks,
+                &mut hydrated_history,
             )?;
             target_envelopes.extend(wrapped);
         }

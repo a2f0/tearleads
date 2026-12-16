@@ -3,6 +3,7 @@
 //! + `blobWriteHeaderVerification.ts` + `blobWriteAuthorizationAnchor.ts`).
 
 use serde_json::{Value, json};
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::document::access::{AttachmentEventInput, verify_attachment_event};
 use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -434,6 +435,12 @@ fn resolve_identity_pk<'a>(
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.2)))?;
     keys.get(&WriterKeyIdentity::new(uid, did, fp))
+        .or_else(|| match parse_artifact_signer(did) {
+            ArtifactSigner::Device { device_id, .. } => {
+                keys.get(&WriterKeyIdentity::new(uid, device_id, fp))
+            }
+            ArtifactSigner::Root => keys.get(&WriterKeyIdentity::new(uid, "root", fp)),
+        })
         .map(Vec::as_slice)
         .ok_or_else(|| {
             SyncError::Crypto(format!("missing trusted public key for {uid}/{did}/{fp}"))

@@ -12,6 +12,7 @@ import type {
 import {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,
+  requestEngineDocumentSyncAndWait,
   runEngineAttachFiles,
   runEngineCheckHeldAttachments,
   runEngineRelinkDocument,
@@ -312,7 +313,8 @@ export function createEngineDocumentStoreMethods(input: {
     requestRemoteSync() {
       void requestEngineDocumentSync(ctx, true, false);
     },
-    requestRemoteSyncAndWait: () => requestEngineDocumentSync(ctx, true, false),
+    requestRemoteSyncAndWait: (signal) =>
+      requestEngineDocumentSyncAndWait(ctx, signal),
     requestSync() {
       void requestEngineDocumentSync(ctx, false, true);
     },

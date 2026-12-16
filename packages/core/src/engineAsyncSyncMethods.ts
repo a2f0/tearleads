@@ -77,13 +77,18 @@ function createAsyncSyncQueryMethods(
         await callJson("syncPullDocumentPage", { ...frontier }),
       );
     },
-    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
+    async syncQueryContainerProjections(
+      containerIds,
+      includeMetadataDocument,
+      bypassCache,
+    ) {
       return decodeSyncStatus(
         await callJson("syncQueryContainerProjections", {
           containerIds: [...containerIds],
           ...(includeMetadataDocument !== undefined
             ? { includeMetadataDocument }
             : {}),
+          ...(bypassCache !== undefined ? { bypassCache } : {}),
         }),
       );
     },

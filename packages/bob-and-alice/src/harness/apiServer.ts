@@ -223,9 +223,14 @@ export function startApiServer(): Promise<string> {
         defaultRuntime.documentSyncCursorHmacKey = value;
       },
     };
-    const routeApp = createRouteApp({
-      runtime: liveRuntime,
-    });
+    const routeApp = createRouteApp(
+      {
+        runtime: liveRuntime,
+      },
+      {
+        publicOrigin: server.url.origin,
+      },
+    );
     return server.url.origin;
   })();
   return origin;

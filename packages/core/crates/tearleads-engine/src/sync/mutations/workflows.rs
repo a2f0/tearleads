@@ -308,6 +308,11 @@ where
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
+    super::super::step_projection_checkpoints::enforce_container_projection_checkpoint(
+        storage,
+        projection,
+        ctx.now_iso,
+    )?;
     let input = ctx.rotation_input(projection, None, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

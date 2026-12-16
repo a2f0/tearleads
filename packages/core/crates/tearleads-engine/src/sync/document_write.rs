@@ -339,6 +339,11 @@ fn assert_write_header_binds_update_record(
         &update.dependency_version_vector,
         &update.plaintext_hash,
     )?;
+    let header_epoch_valid = update
+        .write_header
+        .get("contentKeyEpoch")
+        .and_then(Value::as_u64)
+        .is_some_and(|e| e >= 1 && u32::try_from(e).is_ok());
     if update
         .write_header
         .get("ciphertextHash")
@@ -354,14 +359,13 @@ fn assert_write_header_binds_update_record(
             .get("contentRecordId")
             .and_then(Value::as_str)
             != Some(update.id.as_str())
-        || update
-            .write_header
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            != Some(u64::from(update.access_epoch))
+        || !header_epoch_valid
     {
-        return Err(SyncError::crypto(
-            "writeHeader does not bind update record hashes/epoch",
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+                "writeHeader does not bind update record hashes/epoch",
+            ),
         ));
     }
     Ok(())

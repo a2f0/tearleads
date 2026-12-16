@@ -77,9 +77,14 @@ async function resolveDeviceEnrollmentMode(
       return { mode: "refused", reason: "device_removed" };
     }
     if (enrolled.enrollment?.status === "enrolled") {
-      return { mode: "enrolled", userId };
+      return {
+        mode: "enrolled",
+        userId: enrolled.enrollment.userId || userId || null,
+      };
     }
-    return allowRootFallback ? { mode: "root", userId } : { mode: "refused" };
+    return allowRootFallback
+      ? { mode: "root", userId: userId || null }
+      : { mode: "refused" };
   } catch {
     return { mode: "refused" };
   }
@@ -114,11 +119,10 @@ export async function resolveEngineLoginKey(
   );
   if (!bound.ok) return { mode: "refused" };
   if (!signingKeyPair) {
-    if (!bound.userId) return { mode: "refused" };
     return resolveDeviceEnrollmentMode(
       client,
       identityTrustDomain,
-      bound.userId,
+      bound.userId ?? "",
       false,
     );
   }
@@ -367,20 +371,38 @@ export async function ensureRootLoginDeviceEnrolled(input: {
         userId,
       })
       .catch(() => null);
-    if (
+    const enrolled =
       existing?.kind === "deviceEnrollment" &&
       existing.enrollment?.status === "enrolled"
+        ? existing.enrollment
+        : null;
+    const serverHeadHash = readNonEmptyString(
+      readRecordField(input.data, "userDeviceHeadStateHash"),
+    );
+    const serverHeadVersion = readRecordField(
+      input.data,
+      "userDeviceHeadVersion",
+    );
+    if (
+      enrolled &&
+      (!serverHeadHash ||
+        (enrolled.chainStateHash === serverHeadHash &&
+          (typeof serverHeadVersion !== "number" ||
+            enrolled.chainVersion === serverHeadVersion)))
     ) {
       return;
     }
+    const enrolledDeviceId = enrolled?.deviceId ?? null;
     await enqueueClientWorkflow(input.client, async () => {
       await input.client.dispatch({
         config: {
           apiOrigin,
           appKind: DOCUMENTS_APP_KIND,
-          deviceId: input.signingFingerprint
-            ? createDocumentSignerDeviceId(input.signingFingerprint)
-            : "root-device",
+          deviceId:
+            enrolledDeviceId ??
+            (input.signingFingerprint
+              ? createDocumentSignerDeviceId(input.signingFingerprint)
+              : "root-device"),
           userId,
         },
         initialCrawl: false,
@@ -407,7 +429,9 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       keyEpochCount > 1
     ) {
       await flushEnginePersonalOrgRotation(input.client, input.tearleads, {
+        apiBaseUrl: input.apiBaseUrl,
         organizationId,
+        userId,
       }).catch(() => undefined);
     }
   })().finally(() => {

@@ -17,6 +17,7 @@ use tearleads_engine::admin::personal_org_rotation::{
 use tearleads_engine::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
 };
+use tearleads_engine::admin::shared_org_rotation::rotate_stale_shared_org_groups;
 use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -55,6 +56,7 @@ pub(crate) struct FlushPersonalOrgRotationSpec {
     pub(crate) root_recovery_public_key: Vec<u8>,
     pub(crate) actor: OwnedDeviceActor,
     pub(crate) explicit_current_key_epoch: Option<u64>,
+    pub(crate) include_all_members: bool,
 }
 
 #[inline(never)]
@@ -103,6 +105,7 @@ pub(crate) fn parse_flush_personal_org_rotation_spec(
             Some(epoch)
         }
     };
+    let include_all_members = crate::commands::opt_bool(params, "includeAllMembers", false)?;
     Ok(OrgWorkflowSpec::FlushPersonalOrgRotation(Box::new(
         FlushPersonalOrgRotationSpec {
             organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -111,6 +114,7 @@ pub(crate) fn parse_flush_personal_org_rotation_spec(
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
             actor,
             explicit_current_key_epoch,
+            include_all_members,
         },
     )))
 }
@@ -318,6 +322,43 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
         signer_signing_secret_key: &signer.signing_secret_key,
         user_secret_keys_by_fingerprint: signer.user_secret_keys_by_fingerprint.clone(),
     };
+    if spec.include_all_members {
+        let outcome = rotate_stale_shared_org_groups(
+            storage,
+            client,
+            &PureRustBulkCrypto,
+            rng,
+            held,
+            &actor,
+            &spec.organization_id,
+            now_ms,
+            now_iso,
+        )?;
+        if outcome.rotated_group_ids.is_empty() {
+            return Ok((
+                json!({
+                    "status": "none",
+                    "rotatedGroupIds": [],
+                }),
+                Vec::new(),
+            ));
+        }
+        apply_rotation_effects(
+            storage,
+            executor,
+            &spec.organization_id,
+            &signer.user_secret_keys_by_fingerprint,
+            &outcome.effects,
+            now_iso,
+        );
+        return Ok((
+            json!({
+                "status": "rotated",
+                "rotatedGroupIds": outcome.rotated_group_ids,
+            }),
+            vec!["org-manager", "explorer", "system-monitor"],
+        ));
+    }
     let outcome = flush_pending_personal_org_rotation(
         storage,
         client,

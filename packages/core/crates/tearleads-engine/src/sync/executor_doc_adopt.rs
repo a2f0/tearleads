@@ -4,8 +4,11 @@
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
-    get_document, list_document_container_links, replace_document_container_links, upsert_document,
+    get_document, get_document_projection, list_document_container_links,
+    replace_document_container_links, set_document_sync_failure,
+    update_document_projection_container, upsert_document,
 };
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
@@ -67,6 +70,20 @@ pub(super) fn update_local_document_projection_and_links<S: StoragePort + ?Sized
     }
     if !linked_container_ids.is_empty() {
         replace_document_container_links(tx, document_id, linked_container_ids, now_iso)?;
+        if let Some(proj) = get_document_projection(tx, local_id)? {
+            let still_linked = proj
+                .container_id
+                .as_deref()
+                .is_some_and(|cid| linked_container_ids.contains(&cid));
+            if !still_linked {
+                update_document_projection_container(
+                    tx,
+                    local_id,
+                    linked_container_ids.first().copied(),
+                    now_iso,
+                )?;
+            }
+        }
     }
     Ok(())
 }
@@ -135,6 +152,138 @@ pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Siz
     Ok(true)
 }
 
+fn is_birth_manifest(entry: &serde_json::Value) -> bool {
+    let is_create_event = entry
+        .get("event")
+        .and_then(|e| e.get("event").or(Some(e)))
+        .and_then(|ev| ev.get("eventType"))
+        .and_then(serde_json::Value::as_str)
+        == Some("document.create");
+    let is_epoch_1 = entry
+        .get("state")
+        .and_then(|s| s.get("epoch"))
+        .and_then(serde_json::Value::as_i64)
+        .or_else(|| entry.get("epoch").and_then(serde_json::Value::as_i64))
+        == Some(1);
+    is_create_event || is_epoch_1
+}
+
+#[inline(never)]
+fn birth_manifest_matches_create(
+    doc_proj: &serde_json::Value,
+    expected_org_id: &str,
+    container_id: &str,
+    author_user_id: &str,
+) -> bool {
+    let current = doc_proj.get("documentManifest");
+    let current_org = current
+        .and_then(|m| m.get("state"))
+        .and_then(|s| s.get("organizationId"))
+        .and_then(serde_json::Value::as_str);
+    if current_org != Some(expected_org_id) {
+        return false;
+    }
+    let birth = doc_proj
+        .get("documentManifestHistory")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
+        .or_else(|| current.filter(|m| is_birth_manifest(m)));
+    let Some(birth) = birth else {
+        return false;
+    };
+    let birth_state = birth.get("state");
+    let birth_org = birth_state
+        .and_then(|s| s.get("organizationId"))
+        .and_then(serde_json::Value::as_str);
+    let born_in_container = birth_state
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(container_id)));
+    let birth_signer = birth
+        .get("event")
+        .and_then(|e| e.get("event").or(Some(e)))
+        .and_then(|ev| ev.get("signerUserId"))
+        .and_then(serde_json::Value::as_str);
+    birth_org == Some(expected_org_id)
+        && born_in_container
+        && birth_signer.is_none_or(|uid| uid == author_user_id)
+}
+
+fn extract_adopted_manifest_meta(
+    doc_proj: &serde_json::Value,
+    fallback_container_id: &str,
+) -> (Vec<String>, i64, Option<String>) {
+    let manifest = doc_proj.get("documentManifest");
+    let state = manifest.and_then(|m| m.get("state"));
+    let current_linked: Vec<String> = state
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .filter(|ids: &Vec<String>| !ids.is_empty())
+        .unwrap_or_else(|| vec![fallback_container_id.to_owned()]);
+    let access_epoch = state
+        .and_then(|s| s.get("epoch"))
+        .and_then(serde_json::Value::as_i64)
+        .or_else(|| {
+            manifest
+                .and_then(|m| m.get("epoch"))
+                .and_then(serde_json::Value::as_i64)
+        })
+        .unwrap_or(1);
+    let access_hash = manifest
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    (current_linked, access_epoch, access_hash)
+}
+
+fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    container_id: &str,
+    document_id: &str,
+    current_linked: &[String],
+) -> Result<Option<LocalDocumentPromoteOutcome>, SyncError> {
+    let Some(existing_remote) = find_document_by_server_id(storage, app_kind, document_id)? else {
+        return Ok(None);
+    };
+    if existing_remote.local_id == local_id {
+        return Ok(None);
+    }
+    if discard_unedited_auto_self_contact_duplicate(
+        storage,
+        app_kind,
+        local_id,
+        &existing_remote,
+        container_id,
+    )? {
+        return Ok(Some(LocalDocumentPromoteOutcome::AlreadyAssigned {
+            local_id: existing_remote.local_id,
+            document_id: Some(document_id.to_owned()),
+        }));
+    }
+    let is_unedited_discovery_shell = existing_remote.local_id == document_id
+        && list_queued_history_updates(storage, app_kind, &existing_remote.local_id)?.is_empty();
+    if is_unedited_discovery_shell {
+        delete_document_projections(storage, &existing_remote.local_id)?;
+        let _ = delete_document_local_records(storage, app_kind, &existing_remote.local_id)?;
+        return Ok(None);
+    }
+    Ok(Some(LocalDocumentPromoteOutcome::AlreadyExists {
+        container_id: current_linked
+            .first()
+            .cloned()
+            .unwrap_or_else(|| container_id.to_owned()),
+        document_id: document_id.to_owned(),
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn adopt_conflicted_document_manifest<S, H, K>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -153,56 +302,63 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let doc_proj = fetch_and_verify_document_projection(
+    let doc_proj = match fetch_and_verify_document_projection(
         exec,
         storage,
         client,
         held_citations,
         document_id,
         now_iso,
-    )?;
-    let manifest = doc_proj.get("documentManifest");
-    let state = manifest.and_then(|m| m.get("state"));
-    let proj_org = state
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    let in_container = state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(container_id)));
-    if proj_org != Some(expected_org_id) || !in_container {
-        return Err(SyncError::protocol(
-            "Document create conflict belongs to another container or organization",
-        ));
-    }
-    let access_epoch = manifest
-        .and_then(|m| m.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(1);
-    let access_hash = manifest
-        .and_then(|m| m.get("manifestHash"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    if let Some(existing_remote) = find_document_by_server_id(storage, app_kind, document_id)?
-        && existing_remote.local_id != local_id
-    {
-        if discard_unedited_auto_self_contact_duplicate(
+    ) {
+        Ok(proj) => proj,
+        Err(SyncError::HttpStatus { status: 403, .. }) => {
+            let _ = set_document_sync_failure(
+                storage,
+                app_kind,
+                local_id,
+                &DocumentSyncFailure::Failed {
+                    code: Some("write_access_denied".to_owned()),
+                    message: "Write access to this document was lost".to_owned(),
+                    attempted_at: now_iso.to_owned(),
+                },
+                now_iso,
+            )?;
+            return Ok(LocalDocumentPromoteOutcome::AccessDenied {
+                local_id: local_id.to_owned(),
+                document_id: document_id.to_owned(),
+            });
+        }
+        Err(err) => return Err(err),
+    };
+    let author_user_id = exec.author().signer_user_id.clone();
+    if !birth_manifest_matches_create(&doc_proj, expected_org_id, container_id, &author_user_id) {
+        let msg = "Document create conflict belongs to another container or organization";
+        let _ = set_document_sync_failure(
             storage,
             app_kind,
             local_id,
-            &existing_remote,
-            container_id,
-        )? {
-            return Ok(LocalDocumentPromoteOutcome::AlreadyAssigned {
-                local_id: existing_remote.local_id,
-                document_id: Some(document_id.to_owned()),
-            });
-        }
-        return Ok(LocalDocumentPromoteOutcome::AlreadyExists {
-            container_id: container_id.to_owned(),
-            document_id: document_id.to_owned(),
-        });
+            &DocumentSyncFailure::Failed {
+                code: None,
+                message: msg.to_owned(),
+                attempted_at: now_iso.to_owned(),
+            },
+            now_iso,
+        )?;
+        return Err(SyncError::protocol(msg));
     }
+    let (current_linked, access_epoch, access_hash) =
+        extract_adopted_manifest_meta(&doc_proj, container_id);
+    if let Some(early) = resolve_existing_remote_conflict(
+        storage,
+        app_kind,
+        local_id,
+        container_id,
+        document_id,
+        &current_linked,
+    )? {
+        return Ok(early);
+    }
+    let link_refs: Vec<&str> = current_linked.iter().map(String::as_str).collect();
     run_in_savepoint(storage, "adopt_conflicted_local_doc", |tx| {
         let Some(mut live) = get_document(tx, app_kind, local_id)? else {
             return Ok(());
@@ -221,7 +377,7 @@ where
             local_id,
             document_id,
             Some(expected_org_id),
-            &[container_id],
+            &link_refs,
             now_iso,
         )
     })?;

@@ -153,10 +153,12 @@ pub(crate) fn cmd_sync_set_session(
         issued_at_ms,
         login_ws_ticket,
     })?;
+    runtime.engine.scheduler_mut().clear_all_backoff();
     Ok(runtime.status_json(&[]))
 }
 
-pub(crate) fn cmd_sync_request_crawl(
+pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
@@ -170,8 +172,13 @@ pub(crate) fn cmd_sync_request_crawl(
     }
     let runtime = require_sync(state)?;
     if let Some(cid) = container_id {
-        runtime.request_document_lane_crawl(cid);
+        runtime.request_container_document_crawl_recovery(host, cid);
     } else {
+        let key = match parent_id.as_deref() {
+            None => "struct:parent:root".to_owned(),
+            Some(pid) => format!("struct:parent:{pid}"),
+        };
+        runtime.engine.scheduler_mut().clear_backoff(&key);
         runtime.request_container_crawl(parent_id);
     }
     Ok(runtime.status_json(&[]))
@@ -394,52 +401,7 @@ pub(crate) fn cmd_sync_pull_document_page<H: EngineHostCallbacks>(
     require_sync(state)?.start_document_pull_page(host, frontier)
 }
 
-pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let checkpoint_manifest_hash = opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
-    require_sync(state)?.start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)
-}
-
-pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
-    };
-    if arr.is_empty() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'containerIds' must not be empty",
-        ));
-    }
-    let mut container_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every entry in 'containerIds' must be a non-empty string",
-            ));
-        };
-        container_ids.push(cid.to_owned());
-    }
-    let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
-    require_sync(state)?.start_container_projections_query(host, container_ids, include_metadata)
-}
-
-pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    require_sync(state)?.start_document_attachments_list(host, document_id)
-}
+pub(crate) use crate::commands_sync_creds::{
+    cmd_sync_fetch_purge_proof, cmd_sync_list_document_attachments,
+    cmd_sync_query_container_projections,
+};

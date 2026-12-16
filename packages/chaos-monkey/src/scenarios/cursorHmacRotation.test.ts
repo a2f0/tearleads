@@ -13,7 +13,11 @@ import {
   rotateDocumentSyncCursorHmacKey,
 } from "../harness/serverFaults";
 import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
-import { field } from "../harness/splitViewProxy";
+import {
+  field,
+  isBatchPullPath,
+  isObjectRecord,
+} from "../harness/splitViewProxy";
 
 let world: World | null = null;
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -53,6 +57,25 @@ test("rotating the document sync cursor HMAC key mid-pull recovers without a res
       return { ...body, maxPageUpdates: 1 };
     },
   );
+  fresh.transport.rewriteRequests(isBatchPullPath, (body) => {
+    if (!isObjectRecord(body)) return body;
+    const items = field(body, "items");
+    if (!Array.isArray(items)) return body;
+    let matched = false;
+    const nextItems = items.map((item) => {
+      if (
+        isObjectRecord(item) &&
+        field(item, "documentId") === document.documentId
+      ) {
+        matched = true;
+        return { ...item, maxPageUpdates: 1 };
+      }
+      return item;
+    });
+    if (!matched) return body;
+    syncCalls += 1;
+    return { ...body, items: nextItems };
+  });
   fresh.transport.rewriteResponses(
     ({ method, path }) =>
       method === "POST" && path === `/documents/${document.documentId}/sync`,
@@ -64,6 +87,20 @@ test("rotating the document sync cursor HMAC key mid-pull recovers without a res
       return body;
     },
   );
+  fresh.transport.rewriteResponses(isBatchPullPath, (body) => {
+    if (rotated || !isObjectRecord(body)) return body;
+    const items = field(body, "items");
+    if (!Array.isArray(items)) return body;
+    for (const item of items) {
+      if (field(item, "documentId") !== document.documentId) continue;
+      if (field(field(field(item, "sync"), "pullPage"), "hasMore") === true) {
+        rotated = true;
+        cleanups.push(rotateDocumentSyncCursorHmacKey());
+        break;
+      }
+    }
+    return body;
+  });
 
   // A single pull hits `409 document_sync_state_stale` on page 2 after
   // rotation, drops the stale cursor, restarts pagination under the new key,

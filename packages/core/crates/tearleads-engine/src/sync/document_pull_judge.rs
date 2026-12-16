@@ -42,6 +42,7 @@ pub(super) struct AcceptedRemoteUpdate {
     pub(super) id: String,
     pub(super) plaintext: Zeroizing<Vec<u8>>,
     pub(super) created_at: String,
+    pub(super) partial_start_vv: String,
     pub(super) partial_end_vv: String,
 }
 
@@ -146,6 +147,7 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
                     id: update.id.clone(),
                     plaintext,
                     created_at: update.created_at.clone(),
+                    partial_start_vv: update.partial_start_version_vector.clone(),
                     partial_end_vv: update.partial_end_version_vector.clone(),
                 });
             }
@@ -268,10 +270,11 @@ fn verify_and_decrypt_update<C: BulkCryptoPort + ?Sized>(
     update: &DocumentSyncUpdateWire,
     ctx: &JudgePageContext<'_>,
 ) -> Result<DecryptVerdict, SyncError> {
-    let dek = ctx.deks.by_epoch.get(&update.access_epoch).ok_or_else(|| {
+    let key_epoch = update.content_key_epoch();
+    let dek = ctx.deks.by_epoch.get(&key_epoch).ok_or_else(|| {
         SyncError::Crypto(format!(
-            "missing DEK for document {} epoch {}",
-            ctx.document_id, update.access_epoch
+            "missing DEK for document {} epoch {key_epoch}",
+            ctx.document_id
         ))
     })?;
     verify_update_write_header(
@@ -283,19 +286,20 @@ fn verify_and_decrypt_update<C: BulkCryptoPort + ?Sized>(
     // `decrypt_document_loro_update_typed` checks `contentKeyCommitment`
     // against `dek` before invoking AES-256-GCM and returns `Err(SyncError::Crypto)`
     // on mismatch (never voiding the update).
-    decrypt_committed_update(crypto, update, ctx.organization_id, dek)
+    decrypt_committed_update(crypto, update, ctx.organization_id, key_epoch, dek)
 }
 
 fn decrypt_committed_update<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
+    content_key_epoch: u32,
     dek: &[u8; 32],
 ) -> Result<DecryptVerdict, SyncError> {
     let meta = DocumentUpdateRecordMeta {
         organization_id,
         document_id: &update.document_id,
-        content_key_epoch: update.access_epoch,
+        content_key_epoch,
         update_id: &update.id,
         partial_start_vv: &update.partial_start_version_vector,
         partial_end_vv: &update.partial_end_version_vector,

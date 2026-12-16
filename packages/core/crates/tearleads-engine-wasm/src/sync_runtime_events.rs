@@ -282,57 +282,60 @@ impl WasmSyncRuntime {
         host: &H,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        let op = self.driver.take_any_http()?;
-        match op {
-            PendingHttpOp::ParentLanePage(page) => {
-                self.release_parent_lane_page_for_offline(host, *page, effects);
-                None
-            }
-            PendingHttpOp::DocumentLanePage(page) => {
-                for lane in page.lanes {
+        let mut cancelled_workflow: Option<Value> = None;
+        for op in self.driver.take_all_http() {
+            match op {
+                PendingHttpOp::ParentLanePage(page) => {
+                    self.release_parent_lane_page_for_offline(host, *page, effects);
+                }
+                PendingHttpOp::DocumentLanePage(page) => {
+                    for lane in page.lanes {
+                        self.engine
+                            .scheduler_mut()
+                            .settle_success(&lane.admitted_key, lane.admitted_token);
+                        self.engine
+                            .request_document_lane_crawl(lane.entry.container_id);
+                    }
+                }
+                PendingHttpOp::IntentReplay(op) => {
                     self.engine
                         .scheduler_mut()
-                        .settle_success(&lane.admitted_key, lane.admitted_token);
-                    self.engine
-                        .request_document_lane_crawl(lane.entry.container_id);
+                        .settle_success(&op.admitted_key, op.admitted_token);
+                    self.engine.request_local_intents_replay();
                 }
-                None
-            }
-            PendingHttpOp::IntentReplay(op) => {
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
-                self.engine.request_local_intents_replay();
-                None
-            }
-            PendingHttpOp::DocumentSync(op) => {
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
-                if op.machine.app_kind() == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND {
+                PendingHttpOp::DocumentSync(op) => {
                     self.engine
-                        .request_metadata_document_sync(op.local_id, op.document_id);
-                } else {
-                    self.engine
-                        .request_document_sync(op.local_id, op.document_id);
+                        .scheduler_mut()
+                        .settle_success(&op.admitted_key, op.admitted_token);
+                    if op.machine.app_kind()
+                        == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND
+                    {
+                        self.engine
+                            .request_metadata_document_sync(op.local_id, op.document_id);
+                    } else {
+                        self.engine
+                            .request_document_sync(op.local_id, op.document_id);
+                    }
                 }
-                None
+                PendingHttpOp::AttachmentSync(op) => {
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&op.admitted_key, op.admitted_token);
+                    self.engine
+                        .request_attachment_sync(op.local_id, op.document_id);
+                }
+                PendingHttpOp::RefreshOrganizationMemberships { .. } => {
+                    self.memberships.refresh_pending = true;
+                }
+                PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. } => {}
+                other => {
+                    if cancelled_workflow.is_none() {
+                        cancelled_workflow = encode_logout_cancelled_workflow(other);
+                    }
+                }
             }
-            PendingHttpOp::AttachmentSync(op) => {
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
-                self.engine
-                    .request_attachment_sync(op.local_id, op.document_id);
-                None
-            }
-            PendingHttpOp::RefreshOrganizationMemberships { .. } => {
-                self.memberships.refresh_pending = true;
-                None
-            }
-            PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. } => None,
-            other => encode_logout_cancelled_workflow(other),
         }
+        cancelled_workflow
     }
 
     pub(crate) fn logout_with_options<H: EngineHostCallbacks>(
@@ -345,8 +348,9 @@ impl WasmSyncRuntime {
         }
         let cancelled_workflow = self
             .driver
-            .take_any_http()
-            .and_then(encode_logout_cancelled_workflow);
+            .take_all_http()
+            .into_iter()
+            .find_map(encode_logout_cancelled_workflow);
         let mut effects = Vec::new();
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);

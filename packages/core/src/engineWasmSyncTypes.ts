@@ -266,6 +266,8 @@ export interface EngineWasmSyncStatus {
   readonly rootListingConfirmedGeneration?: number;
   readonly rootListingConfirmedAt?: string | null;
   readonly rootRefreshInProgress?: boolean;
+  readonly discoveryHttpInFlight?: boolean;
+  readonly lastLaneErrors?: Readonly<Record<string, string>>;
   readonly organizationMembershipsRevision?: string | null;
   readonly organizationMemberships?: ReadonlyArray<EngineWasmOrganizationMembership>;
   readonly pendingHttpRequestId: number | null;
@@ -330,6 +332,7 @@ export interface EngineWasmSyncMethods {
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
+    bypassCache?: boolean,
   ): EngineWasmSyncStatus;
   /**
    * Lists server attachments for a document over the shared single in-flight

@@ -1,4 +1,8 @@
-import type { ContainerContentsStore, ContainerNode } from "../../client";
+import {
+  type ContainerContentsStore,
+  type ContainerNode,
+  UnverifiedUserIdentityError,
+} from "../../client";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
 import {
   runEngineContainerDeletePurge,
@@ -327,6 +331,7 @@ function createEngineContainerDeleteAndShareOps(
           userId,
         });
       } catch (error) {
+        if (error instanceof UnverifiedUserIdentityError) throw error;
         ctx.logError("Failed to share container with user in engine", error);
         return false;
       }
