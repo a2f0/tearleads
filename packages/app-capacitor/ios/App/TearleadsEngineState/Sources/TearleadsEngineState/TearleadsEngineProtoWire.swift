@@ -152,21 +152,6 @@ func unwrapProtoRpcResponsePayload(_ responseData: Data, fallbackError: String) 
     return payload
 }
 
-func decodeProtoRpcMethod(_ requestData: Data) -> String? {
-    var cursor = ProtoWireCursor(requestData)
-    while cursor.hasMore {
-        guard let tag = try? cursor.readVarint() else { return nil }
-        let fieldNumber = tag >> 3
-        let wireType = tag & 0x07
-        if fieldNumber == 1 && wireType == 2 {
-            guard let bytes = try? cursor.readLengthDelimited() else { return nil }
-            return String(bytes: bytes, encoding: .utf8)
-        }
-        guard (try? cursor.skipField(wireType: wireType)) != nil else { return nil }
-    }
-    return nil
-}
-
 func assertInstallBlobKeyRpcResponse(_ responseData: Data) throws {
     let payload = try unwrapProtoRpcResponsePayload(
         responseData,
