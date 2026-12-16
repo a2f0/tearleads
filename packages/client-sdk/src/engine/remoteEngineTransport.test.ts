@@ -409,5 +409,64 @@ describe.if(hasNative)(
         await client.close();
       }
     });
+
+    test("routes migrated EngineClient RPCs over optional callRawProto with zero JSON calls", async () => {
+      const native = openNativeMemoryEngine();
+      const jsonMethods: string[] = [];
+      let protoCalls = 0;
+      const transport = createRemoteEngineTransport(
+        {
+          async callRawJson(requestJson) {
+            const parsed = JSON.parse(requestJson) as { method?: string };
+            jsonMethods.push(parsed.method ?? "unknown");
+            return native.callRawJson(requestJson);
+          },
+          async callRawProto(requestBytes) {
+            protoCalls += 1;
+            return native.callRawProto(requestBytes);
+          },
+          close() {
+            native.close();
+          },
+        },
+        { closeChannelOnClose: true, runtimePeerSeed: "remote-proto-seed" },
+      );
+      const client = createEngineClient(transport);
+
+      try {
+        await client.dispatch({ method: "migrateSchema" });
+        const payload = new TextEncoder().encode("remote-proto-binary-blob");
+        await client.dispatch({
+          bytes: payload,
+          method: "writeBlob",
+          storageKey: "remote/proto-1",
+        });
+        expect(
+          await client.dispatch({
+            method: "readBlob",
+            storageKey: "remote/proto-1",
+          }),
+        ).toEqual({ bytes: payload, kind: "blobRead" });
+        const exported = await client.dispatch({
+          method: "exportBackup",
+          options: { password: "remote-proto-password" },
+        });
+        expect(exported.kind).toBe("backupExported");
+        expect(jsonMethods).toEqual([]);
+        expect(protoCalls).toBeGreaterThanOrEqual(4);
+
+        await client.dispatch({
+          method: "upsertContainer",
+          params: {
+            displayName: "Proto Hybrid",
+            id: "c-proto-hybrid",
+            organizationId: "org-proto",
+          },
+        });
+        expect(jsonMethods).toEqual(["upsertContainer"]);
+      } finally {
+        await client.close();
+      }
+    });
   },
 );

@@ -14,6 +14,7 @@ mod cmd_errors;
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
 pub mod commands;
 mod commands_backup;
+#[cfg(not(target_arch = "wasm32"))]
 mod commands_backup_stream;
 mod commands_blob_info;
 mod commands_bootstrap;

@@ -15,7 +15,7 @@ import {
   schemaMayContainBytes,
   tryUnwrapRpcPayload,
 } from "./rpcWire";
-import type { CoreWasmTransport } from "./transport";
+import type { CoreAsyncTransport, CoreWasmTransport } from "./transport";
 
 export class TearleadsCoreError extends Error {
   readonly code: ErrorCode;
@@ -103,6 +103,21 @@ function unwrapRpcResponsePayload(
 
 const READ_OPTIONS = { readUnknownFields: false } as const;
 
+function decodeRpcResponse<Resp extends DescMessage>(
+  method: string,
+  responseSchema: Resp,
+  responseBytes: Uint8Array,
+): MessageShape<Resp> {
+  const responsePayload = unwrapRpcResponsePayload(method, responseBytes);
+  // Drop unknown fields so neither top-level nor nested messages can retain
+  // `$unknown[].data` subarray views into `responseBytes` after zeroization.
+  const decoded = fromBinary(responseSchema, responsePayload, READ_OPTIONS);
+  if (schemaMayContainBytes(responseSchema)) {
+    detachBytesFields(decoded);
+  }
+  return decoded;
+}
+
 /**
  * Executes a single unary Protobuf RPC synchronously across the WASM FFI
  * boundary, returning the decoded response message or throwing a structured
@@ -120,14 +135,36 @@ export function callCoreRpc<Req extends DescMessage, Resp extends DescMessage>(
   let responseBytes: Uint8Array | undefined;
   try {
     responseBytes = transport.dispatch(envelope);
-    const responsePayload = unwrapRpcResponsePayload(method, responseBytes);
-    // Drop unknown fields so neither top-level nor nested messages can retain
-    // `$unknown[].data` subarray views into `responseBytes` after zeroization.
-    const decoded = fromBinary(responseSchema, responsePayload, READ_OPTIONS);
-    if (schemaMayContainBytes(responseSchema)) {
-      detachBytesFields(decoded);
-    }
-    return decoded;
+    return decodeRpcResponse(method, responseSchema, responseBytes);
+  } finally {
+    payload.fill(0);
+    envelope.fill(0);
+    responseBytes?.fill(0);
+  }
+}
+
+/**
+ * Executes a single unary Protobuf RPC asynchronously across a remote engine
+ * bridge (Electrobun loopback HTTP, Capacitor native plugin, or other async
+ * host transport), returning the decoded response message or rejecting with a
+ * structured `TearleadsCoreError`.
+ */
+export async function callCoreRpcAsync<
+  Req extends DescMessage,
+  Resp extends DescMessage,
+>(
+  transport: CoreAsyncTransport,
+  method: string,
+  requestSchema: Req,
+  responseSchema: Resp,
+  request?: MessageInitShape<Req>,
+): Promise<MessageShape<Resp>> {
+  const payload = toBinary(requestSchema, create(requestSchema, request));
+  const envelope = encodeRpcRequestWire(method, payload);
+  let responseBytes: Uint8Array | undefined;
+  try {
+    responseBytes = await transport.dispatch(envelope);
+    return decodeRpcResponse(method, responseSchema, responseBytes);
   } finally {
     payload.fill(0);
     envelope.fill(0);

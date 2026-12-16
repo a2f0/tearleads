@@ -1,8 +1,10 @@
 export {
+  type AsyncEngineProtoClients,
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
   BlobThumbnailStatus,
+  createAsyncEngineProtoClients,
   createEngineProtoClients,
   type EngineProtoClients,
   OrganizationBillingPhaseKind,

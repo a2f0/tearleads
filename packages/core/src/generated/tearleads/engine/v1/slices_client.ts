@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ListSliceRevisionsResponse } from "./slices_pb";
 import { ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema } from "./slices_pb";
-import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
+import { callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
  * ViewModel slice revision tracking for the stateful client engine.
@@ -21,6 +21,23 @@ export function createEngineSliceServiceClient(transport: CoreWasmTransport): En
   return {
     listSliceRevisions(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSliceService/ListSliceRevisions", ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * ViewModel slice revision tracking for the stateful client engine.
+ *
+ * @generated from service tearleads.engine.v1.EngineSliceService
+ */
+export interface AsyncEngineSliceServiceClient {
+  readonly listSliceRevisions: (request?: MessageInitShape<typeof ListSliceRevisionsRequestSchema>) => Promise<ListSliceRevisionsResponse>;
+}
+
+export function createAsyncEngineSliceServiceClient(transport: CoreAsyncTransport): AsyncEngineSliceServiceClient {
+  return {
+    listSliceRevisions(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSliceService/ListSliceRevisions", ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema, request);
     },
   };
 }

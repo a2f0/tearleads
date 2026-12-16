@@ -19,6 +19,7 @@ pub(crate) const MAX_ACTIVE_BACKUP_SESSIONS: usize = 4;
 pub(crate) const DEFAULT_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
 pub(crate) const MIN_STREAM_CHUNK_BYTES: usize = 1024;
 pub(crate) const MAX_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_STREAM_CHUNK_BASE64_LEN: usize = MAX_STREAM_CHUNK_BYTES.div_ceil(3) * 4;
 pub(crate) const MAX_STREAM_TOTAL_CHUNKS: usize = 65_536;
 /// Hard cap on total bytes staged by a single streaming backup restore session (4 GiB).
@@ -33,6 +34,7 @@ pub(crate) fn restore_chunk_key(session_id: &str, chunk_index: usize) -> String 
     format!("tearleads-backup-stream:restore:{session_id}:{chunk_index}")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, String)> {
     let Some(raw) = params.get("chunkSizeBytes").filter(|v| !v.is_null()) else {
         return Ok(DEFAULT_STREAM_CHUNK_BYTES);
@@ -48,6 +50,7 @@ pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, S
     crate::backup_stream_ops::validate_chunk_size(Some(n))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_optional_chunk_index(
     params: &Value,
 ) -> Result<Option<usize>, (&'static str, String)> {

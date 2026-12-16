@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { DeleteBlobThumbnailResponse, GetBlobThumbnailResponse, ListBlobsNeedingThumbnailsResponse, RecordBlobThumbnailResponse } from "./thumbnails_pb";
 import { DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema } from "./thumbnails_pb";
-import type { CoreWasmTransport } from "../../../../transport";
-import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
+import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
  * Device-local attachment thumbnail outcome cache and candidate queries.
@@ -38,6 +38,40 @@ export function createEngineThumbnailServiceClient(transport: CoreWasmTransport)
     listBlobsNeedingThumbnails(request) {
       assertWellFormedString("after", request?.after);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/ListBlobsNeedingThumbnails", ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * Device-local attachment thumbnail outcome cache and candidate queries.
+ *
+ * @generated from service tearleads.engine.v1.EngineThumbnailService
+ */
+export interface AsyncEngineThumbnailServiceClient {
+  readonly getBlobThumbnail: (request?: MessageInitShape<typeof GetBlobThumbnailRequestSchema>) => Promise<GetBlobThumbnailResponse>;
+  readonly recordBlobThumbnail: (request?: MessageInitShape<typeof RecordBlobThumbnailRequestSchema>) => Promise<RecordBlobThumbnailResponse>;
+  readonly deleteBlobThumbnail: (request?: MessageInitShape<typeof DeleteBlobThumbnailRequestSchema>) => Promise<DeleteBlobThumbnailResponse>;
+  readonly listBlobsNeedingThumbnails: (request?: MessageInitShape<typeof ListBlobsNeedingThumbnailsRequestSchema>) => Promise<ListBlobsNeedingThumbnailsResponse>;
+}
+
+export function createAsyncEngineThumbnailServiceClient(transport: CoreAsyncTransport): AsyncEngineThumbnailServiceClient {
+  return {
+    async getBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/GetBlobThumbnail", GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, request);
+    },
+    async recordBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("mime type", request?.mimeType);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail", RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema, request);
+    },
+    async deleteBlobThumbnail(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail", DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, request);
+    },
+    async listBlobsNeedingThumbnails(request) {
+      assertWellFormedString("after", request?.after);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/ListBlobsNeedingThumbnails", ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, request);
     },
   };
 }

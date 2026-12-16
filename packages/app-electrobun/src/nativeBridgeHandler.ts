@@ -4,7 +4,9 @@ import {
 } from "./nativeBridgeAuth";
 import {
   ELECTROBUN_NATIVE_BRIDGE_PREFIX,
+  ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "./nativeBridgeProtocol";
 import type {
@@ -19,7 +21,10 @@ import type { NativeKeystoreManager } from "./nativeKeystoreManager";
 
 // Bounds the outer HTTP JSON RPC envelope with headroom above
 // MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for JSON string escaping.
-const MAX_ENGINE_JSON_REQUEST_BYTES = 368 * 1024 * 1024;
+export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
+// Matches MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for raw binary Protobuf
+// RpcRequest payloads sent to tearleads_native_engine_proto_call.
+const MAX_ENGINE_PROTO_REQUEST_BYTES = 360 * 1024 * 1024;
 const UTF8_DECODER = new TextDecoder();
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
@@ -133,7 +138,7 @@ async function handleEngineRequest(
   }
   let body: object | null;
   try {
-    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+    body = await readJsonObject(req, MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES);
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       return jsonNoStore({ message: error.message, ok: false }, 413);
@@ -160,6 +165,61 @@ async function handleEngineRequest(
   return jsonNoStore(result, 200);
 }
 
+async function handleEngineProtoRequest(
+  req: Request,
+  engineManager: NativeEngineManager | null,
+): Promise<Response> {
+  if (!engineManager) {
+    return textNoStore("Native Rust engine backend is unavailable.", 503);
+  }
+  const connectionId =
+    req.headers.get(ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER)?.trim() ?? "";
+  if (connectionId.length === 0) {
+    return textNoStore(
+      `Engine proto RPC requires ${ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER} header.`,
+      400,
+    );
+  }
+  let requestBytes: Uint8Array;
+  try {
+    requestBytes = await readBoundedBinaryBody(
+      req,
+      MAX_ENGINE_PROTO_REQUEST_BYTES,
+    );
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return textNoStore(error.message, 413);
+    }
+    throw error;
+  }
+  try {
+    const result = await engineManager.handleProtoCall(
+      connectionId,
+      requestBytes,
+    );
+    if (!result.ok) {
+      return textNoStore(result.message, result.status);
+    }
+    // Hand the owned ArrayBuffer directly to Response to avoid doubling memory
+    // on large backup archives (takeNativeOutputBytes returns an owned buffer).
+    const responseBody: BodyInit =
+      result.responseBytes.buffer instanceof ArrayBuffer &&
+      result.responseBytes.byteOffset === 0 &&
+      result.responseBytes.byteLength === result.responseBytes.buffer.byteLength
+        ? result.responseBytes.buffer
+        : new Uint8Array(result.responseBytes);
+    return new Response(responseBody, {
+      headers: {
+        ...NO_STORE_HEADERS,
+        "Content-Type": "application/octet-stream",
+      },
+      status: 200,
+    });
+  } finally {
+    requestBytes.fill(0);
+  }
+}
+
 async function handleStorageWipe(
   deps: NativeBridgeHandlerDependencies,
 ): Promise<Response> {
@@ -184,6 +244,9 @@ function dispatchNativeBridgeRoute(
 ): Promise<Response> {
   if (pathname === ELECTROBUN_NATIVE_ENGINE_PATH) {
     return handleEngineRequest(req, deps.engineManager);
+  }
+  if (pathname === ELECTROBUN_NATIVE_ENGINE_PROTO_PATH) {
+    return handleEngineProtoRequest(req, deps.engineManager);
   }
   if (isNativeKeystorePath(pathname)) {
     return handleNativeKeystoreRequest(

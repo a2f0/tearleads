@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { DeleteBlobResponse, ListBlobInfoResponse, ReadBlobResponse, WriteBlobResponse } from "./blobs_pb";
 import { DeleteBlobRequestSchema, DeleteBlobResponseSchema, ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, ReadBlobRequestSchema, ReadBlobResponseSchema, WriteBlobRequestSchema, WriteBlobResponseSchema } from "./blobs_pb";
-import type { CoreWasmTransport } from "../../../../transport";
-import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
+import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
  * Encrypted local blob I/O and grouped attachment blob inspection queries.
@@ -39,6 +39,41 @@ export function createEngineBlobServiceClient(transport: CoreWasmTransport): Eng
     },
     listBlobInfo(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/ListBlobInfo", ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * Encrypted local blob I/O and grouped attachment blob inspection queries.
+ *
+ * @generated from service tearleads.engine.v1.EngineBlobService
+ */
+export interface AsyncEngineBlobServiceClient {
+  readonly writeBlob: (request?: MessageInitShape<typeof WriteBlobRequestSchema>) => Promise<WriteBlobResponse>;
+  readonly readBlob: (request?: MessageInitShape<typeof ReadBlobRequestSchema>) => Promise<ReadBlobResponse>;
+  readonly deleteBlob: (request?: MessageInitShape<typeof DeleteBlobRequestSchema>) => Promise<DeleteBlobResponse>;
+  readonly listBlobInfo: (request?: MessageInitShape<typeof ListBlobInfoRequestSchema>) => Promise<ListBlobInfoResponse>;
+}
+
+export function createAsyncEngineBlobServiceClient(transport: CoreAsyncTransport): AsyncEngineBlobServiceClient {
+  return {
+    async writeBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/WriteBlob", WriteBlobRequestSchema, WriteBlobResponseSchema, request);
+    },
+    async readBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/ReadBlob", ReadBlobRequestSchema, ReadBlobResponseSchema, request);
+    },
+    async deleteBlob(request) {
+      assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/DeleteBlob", DeleteBlobRequestSchema, DeleteBlobResponseSchema, request);
+    },
+    listBlobInfo(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBlobService/ListBlobInfo", ListBlobInfoRequestSchema, ListBlobInfoResponseSchema, request);
     },
   };
 }

@@ -30,9 +30,10 @@ import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
 
 /**
- * Low-level async JSON-RPC channel bridging a WebView renderer (Electrobun or
- * Capacitor) to a native `tearleads_native_engine_call` handle in the host
- * process.
+ * Low-level async channel bridging a WebView renderer (Electrobun or
+ * Capacitor) to a native `libtearleads_native` engine handle in the host
+ * process (`tearleads_native_engine_call` and optional binary
+ * `tearleads_native_engine_proto_call`).
  */
 export interface RemoteEngineChannel {
   /**
@@ -41,6 +42,14 @@ export interface RemoteEngineChannel {
    * envelope (`{"ok":true,"result":{...}}` or `{"ok":false,"error":{...}}`).
    */
   callRawJson(requestJson: string): Promise<string>;
+  /**
+   * Optional binary Protobuf transport sending one encoded
+   * `tearleads.core.v1.RpcRequest` to `tearleads_native_engine_proto_call` and
+   * returning the encoded `tearleads.core.v1.RpcResponse` bytes. When present,
+   * all migrated `tearleads.engine.*` methods dispatch over binary Protobuf
+   * without JSON or base64 overhead.
+   */
+  callRawProto?(requestBytes: Uint8Array): Promise<Uint8Array>;
   close?(): Promise<void> | void;
 }
 
@@ -149,6 +158,23 @@ function resolveCloseTimeoutMs(raw: number | undefined): number {
     : DEFAULT_CLOSE_TIMEOUT_MS;
 }
 
+function createRemoteAsyncEngineHost(
+  channel: RemoteEngineChannel,
+  runtimePeerSeed: string | undefined,
+): AsyncEngineHost {
+  const callRawProto = channel.callRawProto?.bind(channel);
+  const protoTransport = callRawProto ? { dispatch: callRawProto } : undefined;
+  return createAsyncEngineHost(
+    async (method, params) => {
+      const raw = await channel.callRawJson(JSON.stringify({ method, params }));
+      const parsed: unknown = JSON.parse(raw);
+      return unwrapEngineResponseEnvelope(parsed);
+    },
+    runtimePeerSeed,
+    protoTransport,
+  );
+}
+
 /**
  * Wraps an async remote native engine JSON-RPC channel (Electrobun loopback
  * bridge or Capacitor Android/iOS plugin bridge) as an {@link EngineTransport}
@@ -165,11 +191,7 @@ export function createRemoteEngineTransport(
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
 
-  const engine = createAsyncEngineHost(async (method, params) => {
-    const raw = await channel.callRawJson(JSON.stringify({ method, params }));
-    const parsed: unknown = JSON.parse(raw);
-    return unwrapEngineResponseEnvelope(parsed);
-  }, options.runtimePeerSeed);
+  const engine = createRemoteAsyncEngineHost(channel, options.runtimePeerSeed);
 
   const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = queue.then(() => {

@@ -491,5 +491,6 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
     ]) {
       expect(content).toContain(line);
     }
+    expect(content).not.toContain("createAsyncBatchServiceClient");
   });
 });

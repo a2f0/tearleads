@@ -56,7 +56,8 @@ rules, see [Rust standards](rust-standards.md).
    exposing both low-level SQLite/AEAD/keychain symbols and the unified Rust
    engine handle bus (`openNativeMemoryEngine`, `openNativePersistentEngine`,
    `NativeEngineHost.callRawJson`, `NativeEngineHost.callRawProto`,
-   `createEngineProtoClients`, and `createAsyncEngineHost`).
+   `createEngineProtoClients`, `createAsyncEngineProtoClients`, and
+   `createAsyncEngineHost`).
    - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
      `tearleads_native.dll` in the Bun main process for native SQLite, atomic
      disk blobs, and native Rust engine handles

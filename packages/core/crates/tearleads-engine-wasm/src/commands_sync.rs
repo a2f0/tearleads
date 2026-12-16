@@ -4,7 +4,9 @@
 //! `syncDeliverHttpError`, `syncOnWsOpen`, `syncOnWsFrame`, `syncOnWsClose`,
 //! `syncOnTimer`, `syncLogout`, `syncStatus`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::json;
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
@@ -12,7 +14,9 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session_state::decode_blob_key_params;
+use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 use crate::sync_effects::{
     MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
 };
@@ -55,6 +59,7 @@ fn split_sync(
     Ok((runtime, blob_encryption.as_ref()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_install_blob_key(
     state: &mut WasmEngineState,
     params: &Value,
@@ -66,6 +71,7 @@ pub(crate) fn cmd_install_blob_key(
     Ok(json!({ "installed": true }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_clear_session<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

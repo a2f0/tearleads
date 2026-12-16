@@ -1,28 +1,28 @@
 import {
+  createAsyncEngineBillingServiceClient,
   createEngineBillingServiceClient,
-  type EngineBillingServiceClient,
 } from "./generated/tearleads/engine/billing/v1/billing_client";
 import {
+  createAsyncEngineBackupServiceClient,
   createEngineBackupServiceClient,
-  type EngineBackupServiceClient,
 } from "./generated/tearleads/engine/v1/backup_client";
 import {
+  createAsyncEngineBlobServiceClient,
   createEngineBlobServiceClient,
-  type EngineBlobServiceClient,
 } from "./generated/tearleads/engine/v1/blobs_client";
 import {
+  createAsyncEngineSliceServiceClient,
   createEngineSliceServiceClient,
-  type EngineSliceServiceClient,
 } from "./generated/tearleads/engine/v1/slices_client";
 import {
+  createAsyncEngineSystemServiceClient,
   createEngineSystemServiceClient,
-  type EngineSystemServiceClient,
 } from "./generated/tearleads/engine/v1/system_client";
 import {
+  createAsyncEngineThumbnailServiceClient,
   createEngineThumbnailServiceClient,
-  type EngineThumbnailServiceClient,
 } from "./generated/tearleads/engine/v1/thumbnails_client";
-import type { CoreWasmTransport } from "./transport";
+import type { CoreAsyncTransport, CoreWasmTransport } from "./transport";
 
 export {
   OrganizationBillingPhaseKind,
@@ -41,14 +41,7 @@ export { BlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_
  * stateful engine `CoreWasmTransport` (never the stateless `tearleads-wasm`
  * transport).
  */
-export function createEngineProtoClients(transport: CoreWasmTransport): {
-  readonly backup: EngineBackupServiceClient;
-  readonly billing: EngineBillingServiceClient;
-  readonly blobs: EngineBlobServiceClient;
-  readonly slices: EngineSliceServiceClient;
-  readonly system: EngineSystemServiceClient;
-  readonly thumbnails: EngineThumbnailServiceClient;
-} {
+export function createEngineProtoClients(transport: CoreWasmTransport) {
   return Object.freeze({
     backup: createEngineBackupServiceClient(transport),
     billing: createEngineBillingServiceClient(transport),
@@ -65,3 +58,24 @@ export function createEngineProtoClients(transport: CoreWasmTransport): {
  * or `NativeEngineHost.protoTransport()` (`tearleads-native`).
  */
 export type EngineProtoClients = ReturnType<typeof createEngineProtoClients>;
+
+/**
+ * Creates async stateful `tearleads.engine.*` Protobuf service clients over
+ * any remote {@link CoreAsyncTransport} (Electrobun loopback bridge, Capacitor
+ * native plugin bridge, or other out-of-process transport).
+ */
+export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
+  return Object.freeze({
+    backup: createAsyncEngineBackupServiceClient(transport),
+    billing: createAsyncEngineBillingServiceClient(transport),
+    blobs: createAsyncEngineBlobServiceClient(transport),
+    slices: createAsyncEngineSliceServiceClient(transport),
+    system: createAsyncEngineSystemServiceClient(transport),
+    thumbnails: createAsyncEngineThumbnailServiceClient(transport),
+  });
+}
+
+/** Async Protobuf client bundle for remote stateful `tearleads.engine.*` hosts. */
+export type AsyncEngineProtoClients = ReturnType<
+  typeof createAsyncEngineProtoClients
+>;

@@ -7,6 +7,11 @@ import {
 } from "../nativeBridgeProtocol";
 
 export interface ElectrobunNativeBridgeClient {
+  postBinary(
+    path: string,
+    body: Uint8Array,
+    headers?: Readonly<Record<string, string>>,
+  ): Promise<Uint8Array>;
   postEmpty(path: string): Promise<void>;
   postJson(
     path: string,
@@ -92,6 +97,27 @@ export function createElectrobunNativeBridgeClient(
   }
 
   return {
+    async postBinary(path, body, extraHeaders) {
+      const requestCopy = new Uint8Array(body);
+      try {
+        const response = await fetchImpl(path, {
+          body: requestCopy,
+          headers: authHeaders({
+            ...extraHeaders,
+            "content-type": "application/octet-stream",
+          }),
+          method: "POST",
+        });
+        if (!response.ok) {
+          throw new Error(
+            `Electrobun native bridge binary request to ${path} failed (${await readErrorDetail(response)}).`,
+          );
+        }
+        return new Uint8Array(await response.arrayBuffer());
+      } finally {
+        requestCopy.fill(0);
+      }
+    },
     postEmpty,
     async postJson(path, payload, options) {
       const response = await fetchImpl(path, {

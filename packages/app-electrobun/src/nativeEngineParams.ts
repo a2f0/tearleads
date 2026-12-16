@@ -1,0 +1,84 @@
+function readOptionalStringParam(
+  obj: object,
+  field: string,
+): string | undefined {
+  const value = Reflect.get(obj, field);
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Engine open ${field} must be a string.`);
+  }
+  return value;
+}
+
+function parsePersistenceMode(value: unknown): "memory" | "opfs-sahpool" {
+  if (value === undefined) {
+    return "memory";
+  }
+  if (value === "memory" || value === "opfs-sahpool") {
+    return value;
+  }
+  throw new Error("Engine open received an invalid persistence mode.");
+}
+
+export function parseOpenParams(value: unknown): {
+  readonly blobKeyBase64: string | undefined;
+  readonly blobNamespace: string | undefined;
+  readonly cipher: string;
+  readonly dbName: string;
+  readonly key: string;
+  readonly persistence: "memory" | "opfs-sahpool";
+  readonly runtimePeerSeed: string | undefined;
+} {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Engine open params must be an object.");
+  }
+  const dbName = Reflect.get(value, "dbName");
+  const cipher = Reflect.get(value, "cipher");
+  const key = Reflect.get(value, "key");
+  if (typeof dbName !== "string" || dbName.trim().length === 0) {
+    throw new Error("Engine open requires a non-empty dbName.");
+  }
+  if (typeof cipher !== "string" || cipher.length === 0) {
+    throw new Error("Engine open requires a cipher.");
+  }
+  if (typeof key !== "string") {
+    throw new Error("Engine open requires a string key.");
+  }
+  return {
+    blobKeyBase64: readOptionalStringParam(value, "blobKeyBase64"),
+    blobNamespace: readOptionalStringParam(value, "blobNamespace"),
+    cipher,
+    dbName,
+    key,
+    persistence: parsePersistenceMode(Reflect.get(value, "persistence")),
+    runtimePeerSeed: readOptionalStringParam(value, "runtimePeerSeed"),
+  };
+}
+
+export function parseCallParams(value: unknown): {
+  readonly requestJson: string;
+} {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Engine call params must be an object.");
+  }
+  const requestJson = Reflect.get(value, "requestJson");
+  if (typeof requestJson !== "string" || requestJson.length === 0) {
+    throw new Error("Engine call requires a non-empty requestJson string.");
+  }
+  return { requestJson };
+}
+
+export function parseDeleteDbName(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Engine delete params must be an object.");
+  }
+  const dbName = Reflect.get(value, "dbName");
+  if (dbName === undefined) return undefined;
+  if (typeof dbName !== "string" || dbName.trim().length === 0) {
+    throw new Error("Engine delete dbName must be a non-empty string.");
+  }
+  return dbName;
+}

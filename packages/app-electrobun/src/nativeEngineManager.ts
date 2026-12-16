@@ -10,20 +10,30 @@ import {
   openNativePersistentEngine,
 } from "@tearleads/core/native";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
+import {
+  parseCallParams,
+  parseDeleteDbName,
+  parseOpenParams,
+} from "./nativeEngineParams";
 
 const ENGINE_NOT_INITIALIZED_MESSAGE = "Native engine has not been opened.";
 const MAX_MEMORY_ENGINES = 16;
 
+type NativeEngineHandle = Pick<
+  NativeEngineHost,
+  "callRawJson" | "callRawProto" | "close"
+>;
+
 export interface NativeEngineBackend {
   readonly openMemory: (
     options?: NativeEngineOpenOptions,
-  ) => Pick<NativeEngineHost, "callRawJson" | "close">;
+  ) => NativeEngineHandle;
   readonly openPersistent: (
     databaseFile: string,
     key: Uint8Array,
     blobDirectory: string,
     options: NativePersistentEngineOptions,
-  ) => Pick<NativeEngineHost, "callRawJson" | "close">;
+  ) => NativeEngineHandle;
 }
 
 export interface NativeEngineManagerOptions {
@@ -50,13 +60,17 @@ export type NativeEngineRpcResponse =
   | { readonly ok: true; readonly responseJson: string }
   | { readonly message: string; readonly ok: false };
 
+export type NativeEngineProtoResponse =
+  | { readonly ok: true; readonly responseBytes: Uint8Array }
+  | { readonly message: string; readonly ok: false; readonly status: number };
+
 interface PersistentEngineTarget {
   readonly blobDir: string;
   readonly dbFile: string;
 }
 
 interface ActiveEngineConnection {
-  readonly engine: Pick<NativeEngineHost, "callRawJson" | "close">;
+  readonly engine: NativeEngineHandle;
   readonly target: PersistentEngineTarget | null;
 }
 
@@ -69,89 +83,6 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
-}
-
-function readOptionalStringParam(
-  obj: object,
-  field: string,
-): string | undefined {
-  const value = Reflect.get(obj, field);
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    throw new Error(`Engine open ${field} must be a string.`);
-  }
-  return value;
-}
-
-function parsePersistenceMode(value: unknown): "memory" | "opfs-sahpool" {
-  if (value === undefined) {
-    return "memory";
-  }
-  if (value === "memory" || value === "opfs-sahpool") {
-    return value;
-  }
-  throw new Error("Engine open received an invalid persistence mode.");
-}
-
-function parseOpenParams(value: unknown): {
-  readonly blobKeyBase64: string | undefined;
-  readonly blobNamespace: string | undefined;
-  readonly cipher: string;
-  readonly dbName: string;
-  readonly key: string;
-  readonly persistence: "memory" | "opfs-sahpool";
-  readonly runtimePeerSeed: string | undefined;
-} {
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Engine open params must be an object.");
-  }
-  const dbName = Reflect.get(value, "dbName");
-  const cipher = Reflect.get(value, "cipher");
-  const key = Reflect.get(value, "key");
-  if (typeof dbName !== "string" || dbName.trim().length === 0) {
-    throw new Error("Engine open requires a non-empty dbName.");
-  }
-  if (typeof cipher !== "string" || cipher.length === 0) {
-    throw new Error("Engine open requires a cipher.");
-  }
-  if (typeof key !== "string") {
-    throw new Error("Engine open requires a string key.");
-  }
-  return {
-    blobKeyBase64: readOptionalStringParam(value, "blobKeyBase64"),
-    blobNamespace: readOptionalStringParam(value, "blobNamespace"),
-    cipher,
-    dbName,
-    key,
-    persistence: parsePersistenceMode(Reflect.get(value, "persistence")),
-    runtimePeerSeed: readOptionalStringParam(value, "runtimePeerSeed"),
-  };
-}
-
-function parseCallParams(value: unknown): { readonly requestJson: string } {
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Engine call params must be an object.");
-  }
-  const requestJson = Reflect.get(value, "requestJson");
-  if (typeof requestJson !== "string" || requestJson.length === 0) {
-    throw new Error("Engine call requires a non-empty requestJson string.");
-  }
-  return { requestJson };
-}
-
-function parseDeleteDbName(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Engine delete params must be an object.");
-  }
-  const dbName = Reflect.get(value, "dbName");
-  if (dbName === undefined) return undefined;
-  if (typeof dbName !== "string" || dbName.trim().length === 0) {
-    throw new Error("Engine delete dbName must be a non-empty string.");
-  }
-  return dbName;
 }
 
 async function unlinkIfPresent(filePath: string): Promise<void> {
@@ -170,7 +101,7 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 
 /**
  * Manages full native Rust Tearleads engine handles (`libtearleads_native` ABI
- * v4) in the Electrobun Bun main process, co-locating encrypted SQLite,
+ * v5) in the Electrobun Bun main process, co-locating encrypted SQLite,
  * encrypted HMAC-named disk blobs, Loro CRDTs, FTS5, and ViewModel slices.
  */
 export class NativeEngineManager {
@@ -244,6 +175,34 @@ export class NativeEngineManager {
     return this.enqueue(async () => {
       this.closeAll();
       await rm(this.engineDir, { force: true, recursive: true });
+    });
+  }
+
+  handleProtoCall(
+    connectionId: string,
+    requestBytes: Uint8Array,
+  ): Promise<NativeEngineProtoResponse> {
+    return this.enqueue(async () => {
+      const active = this.connections.get(connectionId);
+      if (!active) {
+        return {
+          message: ENGINE_NOT_INITIALIZED_MESSAGE,
+          ok: false,
+          status: 400,
+        };
+      }
+      try {
+        return {
+          ok: true,
+          responseBytes: active.engine.callRawProto(requestBytes),
+        };
+      } catch (error) {
+        return {
+          message: errorMessage(error),
+          ok: false,
+          status: 500,
+        };
+      }
     });
   }
 

@@ -1,15 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { ELECTROBUN_NATIVE_ENGINE_PATH } from "../nativeBridgeProtocol";
+import {
+  ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+} from "../nativeBridgeProtocol";
 import {
   createElectrobunNativeEngineClient,
   deleteElectrobunNativeEngineDatabase,
 } from "./electrobunNativeEngineClient";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
+// Encoded RpcResponse { payload: GetVersionResponse { version: "0.1.0",
+// schema_version: 27, table_count: 76, registered_kinds: ["note"] } }.
+const STUB_VERSION_RPC_RESPONSE = new Uint8Array([
+  0x0a, 0x11, 0x0a, 0x05, 0x30, 0x2e, 0x31, 0x2e, 0x30, 0x10, 27, 0x18, 76,
+  0x22, 0x04, 0x6e, 0x6f, 0x74, 0x65,
+]);
+
 function makeStubBridge(
   postJson: ElectrobunNativeBridgeClient["postJson"],
+  postBinary: ElectrobunNativeBridgeClient["postBinary"] = async () =>
+    STUB_VERSION_RPC_RESPONSE.slice(),
 ): ElectrobunNativeBridgeClient {
   return {
+    postBinary,
     postEmpty: async () => undefined,
     postJson,
     postJsonNoContent: async () => undefined,
@@ -71,37 +85,43 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls).toEqual(["open"]);
   });
 
-  test("forwards call and close RPCs through the bridge", async () => {
+  test("forwards proto, call, and close RPCs through the bridge", async () => {
     const seenMethods: string[] = [];
     let openedConnectionId = "";
-    const bridge = makeStubBridge(async (_path, payload) => {
-      if (typeof payload !== "object" || payload === null) {
-        throw new Error("expected object payload");
-      }
-      const method = String(Reflect.get(payload, "method"));
-      const connectionId = String(Reflect.get(payload, "connectionId"));
-      seenMethods.push(method);
-      if (method === "open") {
-        openedConnectionId = connectionId;
-        return { ok: true };
-      }
-      expect(connectionId).toBe(openedConnectionId);
-      if (method === "call") {
-        return {
-          ok: true,
-          responseJson: JSON.stringify({
+    const bridge = makeStubBridge(
+      async (_path, payload) => {
+        if (typeof payload !== "object" || payload === null) {
+          throw new Error("expected object payload");
+        }
+        const method = String(Reflect.get(payload, "method"));
+        const connectionId = String(Reflect.get(payload, "connectionId"));
+        seenMethods.push(method);
+        if (method === "open") {
+          openedConnectionId = connectionId;
+          return { ok: true };
+        }
+        expect(connectionId).toBe(openedConnectionId);
+        if (method === "call") {
+          return {
             ok: true,
-            result: {
-              registeredKinds: ["note"],
-              schemaVersion: 25,
-              tableCount: 74,
-              version: "0.1.0",
-            },
-          }),
-        };
-      }
-      return { ok: true };
-    });
+            responseJson: JSON.stringify({
+              ok: true,
+              result: { containers: [] },
+            }),
+          };
+        }
+        return { ok: true };
+      },
+      async (path, body, headers) => {
+        expect(path).toBe(ELECTROBUN_NATIVE_ENGINE_PROTO_PATH);
+        expect(headers?.[ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]).toBe(
+          openedConnectionId,
+        );
+        expect(body.byteLength).toBeGreaterThan(0);
+        seenMethods.push("proto");
+        return STUB_VERSION_RPC_RESPONSE.slice();
+      },
+    );
 
     const client = await createElectrobunNativeEngineClient(bridge, {
       dbName: "stub-db",
@@ -109,10 +129,20 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       persistence: "memory",
       scopeKey: "scope-ok",
     });
-    const res = await client.dispatch({ method: "version" });
-    expect(res.kind).toBe("version");
+    const versionRes = await client.dispatch({ method: "version" });
+    expect(versionRes).toEqual({
+      kind: "version",
+      version: {
+        registeredKinds: ["note"],
+        schemaVersion: 27,
+        tableCount: 76,
+        version: "0.1.0",
+      },
+    });
+    const listRes = await client.dispatch({ method: "listContainers" });
+    expect(listRes).toEqual({ containers: [], kind: "containers" });
     await client.close();
-    expect(seenMethods).toEqual(["open", "call", "close"]);
+    expect(seenMethods).toEqual(["open", "proto", "call", "close"]);
   });
 
   test("routes client.deleteDatabase() and deleteElectrobunNativeEngineDatabase() through /__electrobun/native/engine", async () => {
