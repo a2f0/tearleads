@@ -279,8 +279,16 @@ impl WasmSyncRuntime {
             });
         }
         if payload.get("outcome").and_then(Value::as_str) == Some("retry_backoff") {
-            self.finish_intent_replay_lane(host, op, false, Some("adoption retry"));
+            if let ReplayWorkItem::Intent(ref intent) = op.work {
+                self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
+            }
+            self.finish_intent_replay_lane(host, op, false, true);
             return;
+        }
+        if let ReplayWorkItem::Intent(ref intent) = op.work
+            && intent.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
+        {
+            self.clear_adoption_retry_for(&intent.subject_id);
         }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),
@@ -341,7 +349,7 @@ impl WasmSyncRuntime {
             host,
             op,
             payload.get("crawlDocumentContainerId").is_some(),
-            None,
+            false,
         );
     }
 
@@ -351,16 +359,19 @@ impl WasmSyncRuntime {
         host: &H,
         op: &IntentReplayOpState,
         skip_immediate_run: bool,
-        fallback_backoff_error: Option<&str>,
+        just_refused_adoption: bool,
     ) {
         let backoff_err = match select_next_eligible_intent(self, host) {
-            Ok(SelectedIntent::Run(_)) if !skip_immediate_run => {
-                self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-                self.engine.request_local_intents_replay();
-                return;
+            Ok(SelectedIntent::Run(next)) if !skip_immediate_run => {
+                if !(just_refused_adoption && self.is_adoption_in_retry_backoff(&next)) {
+                    self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+                    self.engine.request_local_intents_replay();
+                    return;
+                }
+                Some("adoption retry".to_owned())
             }
             Ok(SelectedIntent::RetryCooldown { error }) => Some(error),
-            _ => fallback_backoff_error.map(str::to_owned),
+            _ => just_refused_adoption.then(|| "adoption retry".to_owned()),
         };
         if let Some(error) = backoff_err {
             self.fail_live_lane(

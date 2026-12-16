@@ -4,6 +4,7 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::container_access_docs::CONTAINER_METADATA_APP_KIND;
+use super::container_hierarchy::set_adopted_container_parent;
 use super::container_reconcile::{DormantContainerMetadata, retain_dormant_container_metadata};
 use super::containers::get_container;
 use super::documents::{delete_document_local_records, get_document};
@@ -91,26 +92,6 @@ pub fn new_container_move_intent(
     }
 }
 
-fn set_container_parent<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    container_id: &str,
-    parent_id: &str,
-    now_iso: &str,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        tx,
-        r#"UPDATE "containers"
-           SET parent_id = ?2, local_updated_at = ?3
-           WHERE id = ?1"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(parent_id.to_owned()),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
-    )?;
-    Ok(())
-}
-
 fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
     tx: &mut S,
     input: &SettleContainerCreateInput<'_>,
@@ -125,7 +106,7 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
                 LocalIntentLane::ContainerMove,
                 input.container_id,
             )?;
-            set_container_parent(
+            set_adopted_container_parent(
                 tx,
                 input.container_id,
                 placement.remote_parent_id,
@@ -152,7 +133,7 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
     if placement.desired_parent_id == placement.birth_parent_id
         || placement.desired_parent_id == placement.remote_parent_id
     {
-        set_container_parent(
+        set_adopted_container_parent(
             tx,
             input.container_id,
             placement.remote_parent_id,

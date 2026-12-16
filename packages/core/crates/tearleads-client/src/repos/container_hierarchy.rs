@@ -7,8 +7,10 @@ use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
-use super::RepoError;
 use super::containers::{ContainerRecord, list_all_containers};
+use super::intent_ops::{RecordIntentErrorCas, get_local_intent, record_local_intent_error_cas};
+use super::intents::{LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus};
+use super::{RepoError, exec_sql};
 
 /// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH` in `@tearleads/validators`).
 pub const MAX_CONTAINER_PATH_LENGTH: usize = 100;
@@ -256,4 +258,83 @@ pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
         })?;
     }
     Ok(())
+}
+
+fn set_container_parent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    parent_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        tx,
+        r#"UPDATE "containers"
+           SET parent_id = ?2, local_updated_at = ?3
+           WHERE id = ?1"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(parent_id.to_owned()),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Updates `container_id`'s parent to `parent_id` during create adoption. If
+/// `container_id` is locally an ancestor of `parent_id` (e.g. a local move of
+/// `Archive` into pending `F` collided with a peer move of `F` into `Archive`),
+/// reverts and parks the conflicting local move as `container_cycle` first so
+/// the local tree stays acyclic.
+pub(super) fn set_adopted_container_parent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    parent_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let mut by_id = StringMap::new();
+    for ctr in list_all_containers(tx)? {
+        by_id.insert(ctr.id.clone(), ctr);
+    }
+    if is_ancestor_or_self(&by_id, container_id, parent_id) {
+        let mut chain = Vec::new();
+        let mut cur = Some(parent_id);
+        while let Some(id) = cur {
+            if id == container_id || chain.len() >= MAX_CONTAINER_PATH_LENGTH {
+                break;
+            }
+            chain.push(id);
+            cur = by_id.get(id).and_then(|c| c.parent_id.as_deref());
+        }
+        let mut broke = false;
+        for &node_id in chain.iter().rev() {
+            if let Some(mv) = get_local_intent(tx, LocalIntentLane::ContainerMove, node_id)?
+                .filter(|m| !matches!(m.sync_status, LocalIntentSyncStatus::Synced))
+                && let Some(ref prev_parent) = mv.source_container_id
+                && !prev_parent.is_empty()
+                && !is_ancestor_or_self(&by_id, container_id, prev_parent)
+            {
+                set_container_parent(tx, node_id, prev_parent, now_iso)?;
+                let _ = record_local_intent_error_cas(
+                    tx,
+                    &RecordIntentErrorCas {
+                        lane: LocalIntentLane::ContainerMove,
+                        subject_id: node_id,
+                        expected_id: &mv.id,
+                        expected_updated_at: &mv.updated_at,
+                        sync_status: LocalIntentSyncStatus::Blocked,
+                        failure_code: Some("container_cycle"),
+                        last_error: "Folder move conflicts with a remote move and would create a hierarchy cycle.",
+                        hold: Some(&LocalIntentHold::None),
+                        now_iso,
+                    },
+                )?;
+                broke = true;
+                break;
+            }
+        }
+        if !broke {
+            return Ok(());
+        }
+    }
+    set_container_parent(tx, container_id, parent_id, now_iso)
 }

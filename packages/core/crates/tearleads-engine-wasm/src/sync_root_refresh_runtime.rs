@@ -106,6 +106,11 @@ impl WasmSyncRuntime {
                 self.engine.request_container_crawl(Some(root_id));
             }
         }
+        if lane.entry.outcome.woken_create_intents {
+            for cid in &lane.entry.outcome.hydrated_container_ids {
+                self.clear_adoption_retry_for(cid);
+            }
+        }
         let mut wake_intents = self.intent_replay_wait
             == crate::sync_state::IntentReplayWaitState::WaitingParentListing
             || lane.entry.outcome.woken_create_intents;

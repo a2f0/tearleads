@@ -408,3 +408,91 @@ fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
         MAX_LOCAL_SYNC_NOTICES
     );
 }
+
+#[test]
+fn adopted_create_settlement_breaks_conflicting_local_move_cycle() {
+    use tearleads_client::repos::intent_ops::{
+        AdoptionPlacementInput, SettleContainerCreateInput, get_local_intent,
+        new_container_move_intent, settle_container_create_intent_cas,
+    };
+
+    let mut conn = open_migrated_db();
+    let now = "2026-04-07T00:05:00.000Z";
+    upsert_container(&mut conn, &sample_container("root-1", None, "admin", true)).unwrap();
+    let mut pending_f = sample_container("folder-f", Some("root-1"), "admin", false);
+    pending_f.metadata_document_id = None;
+    pending_f.server_created_at = None;
+    upsert_container(&mut conn, &pending_f).unwrap();
+    // Local move Archive -> pending F collides with peer move F -> Archive.
+    upsert_container(
+        &mut conn,
+        &sample_container("archive", Some("folder-f"), "admin", false),
+    )
+    .unwrap();
+    let mv = new_container_move_intent(
+        "mv-archive".to_owned(),
+        "archive",
+        "folder-f",
+        "root-1".to_owned(),
+        false,
+        now.to_owned(),
+        now,
+    );
+    upsert_local_intent(&mut conn, &mv).unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &LocalIntentRecord {
+            id: "create-f".to_owned(),
+            lane: LocalIntentLane::ContainerCreate,
+            intent_type: "container.create".to_owned(),
+            subject_id: "folder-f".to_owned(),
+            target_container_id: "root-1".to_owned(),
+            source_container_id: None,
+            ..mv
+        },
+    )
+    .unwrap();
+
+    let settled = settle_container_create_intent_cas(
+        &mut conn,
+        &SettleContainerCreateInput {
+            container_id: "folder-f",
+            expected_id: "create-f",
+            expected_updated_at: now,
+            remote_container_id: "folder-f",
+            remote_metadata_document_id: "meta-f",
+            remote_metadata_access_state_hash: "hash-f",
+            server_timestamp: now,
+            now_iso: now,
+            adoption_placement: Some(AdoptionPlacementInput {
+                birth_parent_id: "root-1",
+                remote_parent_id: "archive",
+                desired_parent_id: "root-1",
+                owed_move_intent_id: None,
+            }),
+        },
+    )
+    .unwrap();
+    assert!(settled);
+    assert_eq!(
+        get_container(&mut conn, "folder-f")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("archive")
+    );
+    assert_eq!(
+        get_container(&mut conn, "archive")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("root-1")
+    );
+    let parked_mv = get_local_intent(&mut conn, LocalIntentLane::ContainerMove, "archive")
+        .unwrap()
+        .unwrap();
+    assert_eq!(parked_mv.sync_status, LocalIntentSyncStatus::Blocked);
+    assert_eq!(parked_mv.failure_code.as_deref(), Some("container_cycle"));
+}

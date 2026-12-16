@@ -298,6 +298,8 @@ fn step_and_refuse_create(
         url.contains("/containers/writer-projections/query")
             && first_http_body_utf8(&step).contains(child_id)
     );
+    // Simulate a slow >1s round trip so cooldown must be measured from completion time.
+    host.advance_ms(1_500);
     let delivered = deliver_http_json(
         host,
         state,
@@ -314,10 +316,15 @@ fn step_and_refuse_create(
     delivered
 }
 
+fn hydrated_child(host: &NativeCallbackHost, state: &mut WasmEngineState, name: &str) -> String {
+    let cid = crate::tests_create_adoption_recovery::create_child_id(host, state, ROOT_ID, name);
+    upsert_synced_ctr(host, state, &cid, Some(ROOT_ID), name, None);
+    cid
+}
+
 #[test]
 fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backoff() {
     use crate::host_bridge::HostStoragePort;
-    use crate::tests_create_adoption_recovery::create_child_id;
     use tearleads_client::repos::intent_ops::get_local_intent;
     use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
@@ -330,15 +337,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "upsertContainer",
         &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
     );
-    let child_id = create_child_id(&host, &mut state, ROOT_ID, "Hydrated2faRecover");
-    upsert_synced_ctr(
-        &host,
-        &mut state,
-        &child_id,
-        Some(ROOT_ID),
-        "Hydrated2faRecover",
-        None,
-    );
+    let child_id = hydrated_child(&host, &mut state, "Hydrated2faRecover");
     host.advance_ms(10);
     let sibling_id = call_ok(
         &host,
@@ -350,7 +349,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         .unwrap()
         .to_owned();
 
-    // 1. child_id hits 403 2FA -> enters per-intent cooldown; sibling_id runs immediately!
+    // 1. Slow 1.5s 403 2FA enters completion-time cooldown; sibling_id runs immediately.
     let after_403 = step_and_refuse_create(
         &host,
         &mut state,
@@ -365,10 +364,8 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     assert!(
         sib_url.contains("/containers/writer-projections/query")
             && sib_body.contains(OTHER_ROOT)
-            && !sib_body.contains(&child_id),
-        "got {sib_body}"
+            && !sib_body.contains(&child_id)
     );
-    // Once sibling parks, cooling-down child arms lane backoff instead of hot-looping.
     let after_sib = deliver_http_json(
         &host,
         &mut state,
@@ -386,7 +383,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         LocalIntentSyncStatus::Denied
     );
 
-    // 2. After backoff expires, child_id retries, handles 409 -> server_rejected, and retries again.
+    // 2. Slow 1.5s 409 backs off cleanly without hot-looping.
     host.advance_ms(60_000);
     let after_409 = step_and_refuse_create(
         &host,
@@ -397,6 +394,35 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "server_rejected",
     );
     assert!(after_409["pendingHttpRequestId"].is_null());
+
+    // 3. Two slow refused creates must back off even when 2nd pass outlasts 1st cooldown.
+    let child_b = hydrated_child(&host, &mut state, "Hydrated2faSecond");
+    host.advance_ms(60_000);
+    let after_a2 = step_and_refuse_create(
+        &host,
+        &mut state,
+        &child_id,
+        403,
+        "organization_two_factor_required",
+        "two_factor_required",
+    );
+    let (req_b, _, url_b, _) = find_http_effect(&after_a2).expect("second create runs immediately");
+    assert!(
+        url_b.contains("/containers/writer-projections/query")
+            && first_http_body_utf8(&after_a2).contains(&child_b)
+    );
+    host.advance_ms(10_000);
+    let after_b = deliver_http_json(
+        &host,
+        &mut state,
+        req_b,
+        403,
+        &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
+    );
+    assert!(
+        after_b["pendingHttpRequestId"].is_null(),
+        "two slow refused creates must back off"
+    );
 
     host.advance_ms(60_000);
     let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));

@@ -127,7 +127,7 @@ pub(crate) fn collect_widened_org_parents_for_deleted_creates<S: StoragePort + ?
         let mut rev = intent.id;
         rev.push(':');
         rev.push_str(&intent.updated_at);
-        if !already_widened.insert(rev) {
+        if already_widened.contains(&rev) {
             continue;
         }
         let all = if let Some(ref list) = all_containers {
@@ -160,6 +160,7 @@ pub(crate) fn collect_widened_org_parents_for_deleted_creates<S: StoragePort + ?
                 widened.insert(ctr.id.clone());
             }
         }
+        already_widened.insert(rev);
     }
     widened
 }

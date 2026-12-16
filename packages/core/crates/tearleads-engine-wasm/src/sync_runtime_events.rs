@@ -235,6 +235,7 @@ impl WasmSyncRuntime {
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
         self.widened_deleted_create_ids.clear();
+        self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
         self.pending_org_read_model_syncs.clear();
@@ -270,6 +271,7 @@ impl WasmSyncRuntime {
             effects.extend(ws_effects);
             return (effects, cancelled_workflow);
         }
+        self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.pump_effects(host, blob_encryption, &mut effects);
         (effects, None)

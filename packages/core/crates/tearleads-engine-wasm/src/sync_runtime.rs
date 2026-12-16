@@ -52,6 +52,9 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) rejected_reconcile_targets: BTreeSet<String>,
     /// Parked deleted-create intent revisions already widened to cached org parents.
     pub(crate) widened_deleted_create_ids: BTreeSet<String>,
+    /// Explicit per-intent completion-time backoff (`subject_id -> (shift << 56) | retry_until_ms`)
+    /// for recoverable adoption read refusals.
+    pub(crate) adoption_retry_state: StringMap<u64>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
     /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
@@ -89,6 +92,7 @@ impl WasmSyncRuntime {
             session_root_binding: None,
             rejected_reconcile_targets: BTreeSet::new(),
             widened_deleted_create_ids: BTreeSet::new(),
+            adoption_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
@@ -128,6 +132,7 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.widened_deleted_create_ids.clear();
+            self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
@@ -153,6 +158,44 @@ impl WasmSyncRuntime {
         self.driver
             .transition(DriverEvent::SessionUpdated, &mut ignored);
         Ok(())
+    }
+
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
+        self.adoption_retry_state.clear();
+    }
+
+    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
+        self.adoption_retry_state
+            .get(subject_id)
+            .map(|&packed| packed & ((1_u64 << 56) - 1))
+    }
+
+    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) {
+        let shift = self
+            .adoption_retry_state
+            .get(subject_id)
+            .map_or(0_u32, |&packed| u32::try_from(packed >> 56).unwrap_or(5));
+        let delay = (2_000_u64 << shift.min(5)).min(60_000);
+        let until = now_ms.saturating_add(delay) & ((1_u64 << 56) - 1);
+        let next_shift = u64::from(shift.saturating_add(1).min(5));
+        self.adoption_retry_state
+            .insert(subject_id.to_owned(), (next_shift << 56) | until);
+    }
+
+    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
+        self.adoption_retry_state.remove(subject_id);
+    }
+
+    pub(crate) fn is_adoption_in_retry_backoff(
+        &self,
+        work: &crate::sync_intent_lanes::ReplayWorkItem,
+    ) -> bool {
+        matches!(
+            work,
+            crate::sync_intent_lanes::ReplayWorkItem::Intent(i)
+                if i.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
+                    && self.adoption_retry_state.contains_key(&i.subject_id)
+        )
     }
 
     pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
