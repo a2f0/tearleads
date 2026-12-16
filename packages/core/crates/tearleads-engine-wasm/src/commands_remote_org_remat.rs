@@ -12,7 +12,7 @@ use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, JournalSubmitOutcome,
     submit_journaled_principal_mutation,
 };
-use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
@@ -20,13 +20,14 @@ use tearleads_engine::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::{SyncError, WriterKeyMap};
 
 use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
 use crate::commands_remote_org_groups_parse::JournalSubmissionSpec;
 use crate::commands_remote_org_remat_plan::{
-    GrantBatchTarget, PlannedGroupBatch, RematBatchState, RematClientPorts,
+    GrantBatchTarget, PlannedGroupBatch, RematBatchState, RematClientPorts, RematMutationInputs,
     append_carried_descendants, fetch_verified_projections_batch, plan_group_grants_batch,
     plan_member_policy_batch,
 };
@@ -103,6 +104,8 @@ struct RematExecPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
     rng: &'a mut HostRng<'r, H>,
     held: &'a mut HeldProjectionCitations,
+    signers: &'a mut WriterKeyMap,
+    warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
 struct CommittedGroupBatch<'a> {
@@ -121,11 +124,11 @@ struct PreparedRematBatches {
 
 fn prepare_remat_batches<H: EngineHostCallbacks>(
     ports: &mut RematExecPorts<'_, '_, '_, '_, H>,
-    ctx: &ContainerMutationContext<'_>,
+    inputs: &RematMutationInputs<'_>,
     journal_group_id: &str,
     request: &mut Value,
-    remat: &GroupCommitRematSpec,
 ) -> Result<PreparedRematBatches, SyncError> {
+    let remat = inputs.remat;
     let mut unique_ids = Vec::new();
     let mut seen_ids = BTreeSet::new();
     for g in remat.member_grants.iter().chain(remat.group_grants.iter()) {
@@ -133,8 +136,17 @@ fn prepare_remat_batches<H: EngineHostCallbacks>(
             unique_ids.push(g.container_id.clone());
         }
     }
-    let projections_by_id =
-        fetch_verified_projections_batch(ports.client, ports.held, &unique_ids, ctx)?;
+    let projections_by_id = fetch_verified_projections_batch(
+        ports.storage,
+        ports.client,
+        ports.held,
+        &unique_ids,
+        ports.signers,
+        ports.warmed_chains,
+        inputs.group_policies,
+        inputs.now_iso,
+    )?;
+    let ctx = inputs.as_ctx(ports.signers);
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),
@@ -143,7 +155,14 @@ fn prepare_remat_batches<H: EngineHostCallbacks>(
     };
     let has_member_policy = request.get("memberPolicy").is_some_and(Value::is_object);
     let member_batch = if has_member_policy {
-        plan_member_policy_batch(ports.rng, ctx, &mut state, journal_group_id, request, remat)?
+        plan_member_policy_batch(
+            ports.rng,
+            &ctx,
+            &mut state,
+            journal_group_id,
+            request,
+            remat,
+        )?
     } else {
         PlannedGroupBatch {
             heads: Vec::new(),
@@ -152,7 +171,7 @@ fn prepare_remat_batches<H: EngineHostCallbacks>(
     };
     let group_batch = plan_group_grants_batch(
         ports.rng,
-        ctx,
+        &ctx,
         &mut state,
         &GrantBatchTarget {
             group_id: journal_group_id,
@@ -180,7 +199,7 @@ fn prepare_remat_batches<H: EngineHostCallbacks>(
 
 fn submit_with_carried_retries<H: EngineHostCallbacks>(
     ports: &mut RematExecPorts<'_, '_, '_, '_, H>,
-    ctx: &ContainerMutationContext<'_>,
+    inputs: &RematMutationInputs<'_>,
     state: &mut RematBatchState,
     journal: &JournalSubmissionSpec,
     request: &mut Value,
@@ -220,11 +239,20 @@ fn submit_with_carried_retries<H: EngineHostCallbacks>(
             && let Ok(Some(required_ids)) = parse_descendant_rekeys_required(error)
         {
             let mut client_ports = RematClientPorts {
+                storage: ports.storage,
                 client: ports.client,
                 rng: ports.rng,
                 held: ports.held,
+                signers: ports.signers,
+                warmed_chains: ports.warmed_chains,
             };
-            append_carried_descendants(&mut client_ports, ctx, state, &required_ids, group_batch)?;
+            append_carried_descendants(
+                &mut client_ports,
+                inputs,
+                state,
+                &required_ids,
+                group_batch,
+            )?;
             round += 1;
             continue;
         }
@@ -318,6 +346,9 @@ fn finalize_committed_group_commit<H: EngineHostCallbacks>(
         ctx.now_iso,
     );
     if let Some(exec) = executor {
+        for (root_sig, synced) in ports.warmed_chains.iter() {
+            let _ = exec.register_synced_user_chain(root_sig, synced);
+        }
         for (ep, kek) in committed.temp_keks {
             let _ = exec
                 .known_container_keks_mut()
@@ -390,18 +421,17 @@ pub(crate) fn execute_rematerialized_group_commit<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::group_policies),
     );
-    let merged_signers = merge_signer_public_keys(
+    let mut merged_signers = merge_signer_public_keys(
         &remat.signer_public_keys,
         executor
             .as_deref()
             .map(DefaultSyncLaneExecutor::signer_public_keys),
     );
-    let ctx = ContainerMutationContext {
-        author: &remat.author,
+    let mut warmed_chains = Vec::new();
+    let inputs = RematMutationInputs {
         caller_keys: &merged_keys,
-        user_targets: &remat.user_targets,
         group_policies: &merged_policies,
-        signer_public_keys: &merged_signers,
+        remat,
         now_iso,
     };
     let mut ports = RematExecPorts {
@@ -409,12 +439,13 @@ pub(crate) fn execute_rematerialized_group_commit<H: EngineHostCallbacks>(
         client,
         rng,
         held,
+        signers: &mut merged_signers,
+        warmed_chains: &mut warmed_chains,
     };
-    let mut prepared =
-        prepare_remat_batches(&mut ports, &ctx, &journal.group_id, &mut request, remat)?;
+    let mut prepared = prepare_remat_batches(&mut ports, &inputs, &journal.group_id, &mut request)?;
     let outcome = submit_with_carried_retries(
         &mut ports,
-        &ctx,
+        &inputs,
         &mut prepared.state,
         journal,
         &mut request,
@@ -422,20 +453,24 @@ pub(crate) fn execute_rematerialized_group_commit<H: EngineHostCallbacks>(
     )?;
 
     match outcome {
-        JournalSubmitOutcome::Committed { response } => finalize_committed_group_commit(
-            &mut ports,
-            executor,
-            &ctx,
-            journal,
-            remat,
-            &CommittedGroupBatch {
-                member_heads: &prepared.member_heads,
-                group_heads: &prepared.group_batch.heads,
-                request: &request,
-                response,
-                temp_keks: &prepared.state.temp_keks,
-            },
-        ),
+        JournalSubmitOutcome::Committed { response } => {
+            let final_signers = ports.signers.clone();
+            let ctx = inputs.as_ctx(&final_signers);
+            finalize_committed_group_commit(
+                &mut ports,
+                executor,
+                &ctx,
+                journal,
+                remat,
+                &CommittedGroupBatch {
+                    member_heads: &prepared.member_heads,
+                    group_heads: &prepared.group_batch.heads,
+                    request: &request,
+                    response,
+                    temp_keks: &prepared.state.temp_keks,
+                },
+            )
+        }
         JournalSubmitOutcome::InitialRefusal { error } => Ok((
             encode_journal_error_outcome("initial_refusal", &journal.group_id, &error, false),
             Vec::new(),

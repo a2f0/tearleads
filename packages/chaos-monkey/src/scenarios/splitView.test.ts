@@ -245,9 +245,9 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
   );
   carolDevice.transport.rewriteResponses(isBatchPullPath, (body) => {
     if (!capturing) return body;
-    const items = field(body, "items");
-    if (!Array.isArray(items)) return body;
-    for (const item of items) {
+    const results = field(body, "results");
+    if (!Array.isArray(results)) return body;
+    for (const item of results) {
       if (field(item, "documentId") !== document.documentId) continue;
       const sync = field(item, "sync");
       const updates = field(sync, "updates");
@@ -309,10 +309,10 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
   );
   carolFresh.transport.rewriteResponses(isBatchPullPath, (body) => {
     if (!freshReplay.active || !isObjectRecord(body)) return body;
-    const items = field(body, "items");
-    if (!Array.isArray(items)) return body;
+    const results = field(body, "results");
+    if (!Array.isArray(results)) return body;
     let changed = false;
-    const nextItems = items.map((item) => {
+    const nextResults = results.map((item) => {
       if (
         isObjectRecord(item) &&
         field(item, "documentId") === document.documentId
@@ -322,7 +322,7 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
       }
       return item;
     });
-    return changed ? { ...body, items: nextItems } : body;
+    return changed ? { ...body, results: nextResults } : body;
   });
 
   expect(await readText(carolFresh, ref)).toBe("seed\n");

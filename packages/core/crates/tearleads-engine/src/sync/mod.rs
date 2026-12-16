@@ -53,6 +53,8 @@ pub mod crypto_records;
 pub mod device_chain;
 /// In-memory verified device-chain history (`ChainHistory`) and unpinned identity validation.
 pub mod device_chain_history;
+mod device_chain_warmup;
+pub use device_chain_warmup::warm_missing_projection_device_signers;
 mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
