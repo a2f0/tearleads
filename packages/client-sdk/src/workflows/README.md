@@ -75,7 +75,7 @@ without submitting unreadable work.
 | --- | --- | --- |
 | `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
 | `containers` | Platform runtime | Container mutation planning, remote operations via [`ContainerMutationService`](containers/containerMutationService.ts) (create/share/move/revoke/rekey; one per runtime snapshot), and KEK-history recovery: [`rebuildKeyringEntriesFromLog`](../data/documents/shared/containerKek/keyringLogWalk.ts) walks the kek-log bridge chain, [`recoverKeyringEntryFromWraps`](../data/documents/shared/containerKek/keyringRebuild.ts) recovers a severed epoch from a retained envelope, and `rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once ids match verified lineage (outdated overrides throw [`ContainerKeyringOverrideStaleError`](containers/child/rekey/keyringOverrideLineage.ts)). Principal rotations rematerialize group grants against the current head, wrapping only the current epoch (`principal-key-unreachable` for older epochs). Rotations refused with `container_descendant_rekeys_required` resubmit once carrying named descendant rekeys, signed parent-first; a share repairs a lazily stale chain first. [`classifyContainerWriteRefusal`](containers/writeRefusal.ts) separates retryable [`ContainerKekRepairRequiredError`](../data/documents/shared/containerKek/containerKekCurrency.ts) from [`ContainerKekRepairInaccessibleError`](../data/documents/shared/containerKek/containerKekCurrency.ts) and [`ContainerAuthorAccessError`](../data/containers/shared/authorAccess.ts). Local depth violations throw [`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts) (`container_path_too_deep`); server depth or [`ContainerCarriedRekeyLimitError`](../data/containers/shared/containerPathLimits.ts) (`container_carried_rekey_limit_reached`) refusals abandon queued container moves. |
-| `documents` | Platform runtime | Document creation, persistence, projection keys, document link-set helpers, local orphan/blob maintenance, history change and raw-history error contracts ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts), [`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), and the discard-to-shell escape hatch for documents whose queued writes can never sync. Remote document sync and raw history replay/verification live in the Rust client engine. |
+| `documents` | Platform document diagnostics | History change helpers ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts)), raw history unavailability error ([`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), thumbnail draw logging ([`thumbnailDrawLog.ts`](documents/attachments/thumbnailDrawLog.ts)), and history type contracts. |
 | `container-contents` | Platform container contracts | Container info formatting ([`containerInfo.ts`](container-contents/info/containerInfo.ts)), remote document info ([`documentInfoRemote.ts`](container-contents/info/documentInfoRemote.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. [Container-view contracts](../../../../docs/developer/client-sdk/container-views.md) and product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
 | `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
@@ -177,9 +177,8 @@ derives the first-creation ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` names the
 shared canonical prefix for personal "Me" contact local IDs. Persisted remote
 and recovery IDs take precedence. See
 [document identity](../../../../docs/developer/client-sdk/public-api.md#document-identity).
-[`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
-document for inspection. Document history replay, founding-update reads, and raw
-history verification run in the Rust client engine
+Document history replay, founding-update reads, and raw history verification run
+in the Rust client engine
 ([history](../../../../docs/developer/client-sdk/document-history.md)). Views
 displaced by a relink go read-only (`relinkedElsewhere`) until reopened.
 
@@ -218,17 +217,9 @@ both exported from the SDK root.
 
 ### Persistence adapters
 
-Custom [`DocumentsPersistence`](../data/persistence/documents/types.ts) adapters
-implement the atomic create, enqueue, queue-merge, commit, snapshot-load,
-hydration, removal-marker settle, and orphan-blob contract in
-[custom document persistence](../../../../docs/developer/client-sdk/custom-document-persistence.md).
-Create and commit store supplied `attachmentNames` with the document projection.
-Maintenance uses `orphanBlobs` to retain bytes until their last reference is
-removed;
-[`reclaimDocumentOrphanBlobs(runtime, persistence)`](documents/attachments/orphanBlobReclaims.ts)
-awaits the run. An adapter that implements the optional `installPeerRebase` lets
-the document store recover from a peer or dependency refusal by a rebase onto a
-fresh peer or a relay of lost operations; else the refusal is terminal.
+Local SQLite document persistence, orphan-blob retention, and peer-rebase
+installation run inside the Rust client engine
+([custom document persistence](../../../../docs/developer/client-sdk/custom-document-persistence.md)).
 
 ### Deferred initial update
 
@@ -240,8 +231,6 @@ and `remoteSyncMode` in the trailing
 [`DocumentStoreOpenOptions`](../stores/documents/types.ts). Seed within the
 active organization. A verified purge returns `"purged"`.
 `documents.createSeeded` commits fields, rows and attachment metadata together.
-Upload with [`resolveDocumentCreateAuthor(runtime)`](documents/author.ts) and a
-null expected binding to require a vacant slot at commit.
 
 ### Queued local writes
 

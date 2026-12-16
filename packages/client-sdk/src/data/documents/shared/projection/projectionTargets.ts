@@ -24,7 +24,6 @@ import {
   targetKey,
   uniqueSortedStrings,
 } from "../readers";
-import type { DocumentLinkSetMutationOperation } from "../types";
 
 /**
  * A verified content-key target together with its signed container wrapping
@@ -355,21 +354,4 @@ export function authorizingContainerPathRefs(
   return writerProjection.authorizingContainerPaths.map((projection) =>
     containerPathRefs(projection.path),
   );
-}
-
-export function authorizingContainerPathRefsForLinkSet(input: {
-  operation: DocumentLinkSetMutationOperation;
-  targetContainerId: string;
-  writerProjection: DocumentWriterProjectionResponse;
-}): ContainerManifestRef[][] {
-  const paths = input.writerProjection.authorizingContainerPaths.filter(
-    (projection) =>
-      input.operation === "link" ||
-      projectionLeafContainerId(projection) !== input.targetContainerId,
-  );
-  if (paths.length === 0) {
-    throw new Error("Document link-set authorizing paths are missing");
-  }
-
-  return paths.map((projection) => containerPathRefs(projection.path));
 }

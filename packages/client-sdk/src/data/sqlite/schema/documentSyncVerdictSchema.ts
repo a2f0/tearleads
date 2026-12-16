@@ -31,7 +31,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  *   of the pull in progress (`pullJudge` is null when none is). A pull
  *   advances the cursor only if every later page ran under the same two.
  */
-export const documentSyncProgress = sqliteTable(
+const documentSyncProgress = sqliteTable(
   "document_sync_progress",
   {
     appKind: text("app_kind").notNull(),
@@ -67,7 +67,7 @@ export const documentSyncProgress = sqliteTable(
  *   reader judges it under.
  * - `voidedAt`: When this device first voided it.
  */
-export const documentVoidUpdates = sqliteTable(
+const documentVoidUpdates = sqliteTable(
   "document_void_updates",
   {
     appKind: text("app_kind").notNull(),
@@ -100,7 +100,7 @@ export const documentVoidUpdates = sqliteTable(
  *   served write header said.
  * - `noticedAt`: When this device first voided it.
  */
-export const documentPeerPreemptions = sqliteTable(
+const documentPeerPreemptions = sqliteTable(
   "document_peer_preemptions",
   {
     appKind: text("app_kind").notNull(),

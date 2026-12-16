@@ -15,7 +15,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  *   the record had a server id is written once it gets one.
  * - `seenAt`: When this device first saw the slot recorded.
  */
-export const documentRecordedAttachmentSlots = sqliteTable(
+const documentRecordedAttachmentSlots = sqliteTable(
   "document_recorded_attachment_slots",
   {
     appKind: text("app_kind").notNull(),

@@ -12,14 +12,4 @@ export function ensureDocumentProjectionTables(
   return ensureSqlTables(execSql, documentProjectionTables);
 }
 
-export { MAX_PENDING_UPDATE_REKEYS } from "./documentPendingUpdatePersistence";
-export type {
-  DocumentRecord,
-  DocumentScope,
-  PendingUpdateFields,
-  PendingUpdateRecord,
-  QueuedPendingUpdateRecord,
-} from "./documentPersistenceTypes";
-export type { QueuedUpdateReplacement } from "./documentQueuedUpdateReplacement";
-
-export { DocumentRecordRepository } from "./documentRecordRepository";
+export type { DocumentRecord } from "./documentPersistenceTypes";

@@ -99,7 +99,7 @@ export type AttachmentBlobDecryptionInput = Omit<
 };
 
 /** Verifies metadata and authority; the caller must still authenticate ciphertext. */
-export async function prepareDocumentAttachmentBlobDecryption({
+async function prepareDocumentAttachmentBlobDecryption({
   binding,
   encrypted,
   expectedDocumentId,

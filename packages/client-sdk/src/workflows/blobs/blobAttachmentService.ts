@@ -29,18 +29,9 @@ import {
   type HydratedDocumentAttachmentBlob,
   hydrateDocumentAttachmentBlobs,
 } from "./hydration/hydrate";
-import {
-  type RecoverDetachedDocumentAttachmentBlobsRequest,
-  type RecoveredDetachedDocumentAttachmentBlob,
-  recoverDetachedDocumentAttachmentBlobs,
-} from "./hydration/recoverDetached";
 import { uploadPreparedDocumentAttachment } from "./upload";
 import { MAX_ACCESS_STATE_REFRESHES } from "./upload/bindAtDocumentVersion";
 import { resolveBlobMutationWriterProjection } from "./verification/writerProjection";
-
-let collaboratorsOf: (
-  service: BlobAttachmentService,
-) => BlobAttachmentCollaborators;
 
 async function buildSignedDetachRequest(
   blobs: BlobAttachmentCollaborators,
@@ -129,10 +120,6 @@ function handleDetachFailure(
 export class BlobAttachmentService {
   private readonly blobs: BlobAttachmentCollaborators;
   private readonly expectedDownloads: ExpectedDownloadSizes | undefined;
-
-  static {
-    collaboratorsOf = (service) => service.blobs;
-  }
 
   constructor(
     collaborators: BlobAttachmentCollaborators,
@@ -273,22 +260,4 @@ export class BlobAttachmentService {
       ),
     });
   }
-}
-
-/**
- * Recovers detached attachment bytes from the API's retention grace period
- * through a service's collaborators. Kept off the root-exported service class
- * because only `DocumentStore.restoreContent` orchestrates re-attachment.
- */
-export function recoverDetachedDocumentAttachmentBlobsFromService(
-  service: BlobAttachmentService,
-  request: RecoverDetachedDocumentAttachmentBlobsRequest,
-): Promise<RecoveredDetachedDocumentAttachmentBlob[]> {
-  if (!(service instanceof BlobAttachmentService)) {
-    return Promise.resolve([]);
-  }
-  return recoverDetachedDocumentAttachmentBlobs(
-    collaboratorsOf(service),
-    request,
-  );
 }

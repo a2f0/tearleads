@@ -71,58 +71,6 @@ export const documentSearchContent = sqliteTable(
   ],
 );
 
-export const DOCUMENT_SEARCH_CONTENT_TABLE = "document_search_content";
-export const DOCUMENT_SEARCH_FTS_WORD_TABLE = "document_search_fts_word";
-export const DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE = "document_search_fts_trigram";
-
-export const DOCUMENT_SEARCH_FTS_TABLES = [
-  DOCUMENT_SEARCH_FTS_WORD_TABLE,
-  DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
-] as const;
-
-/**
- * Word index over `document_search_content`: an external-content FTS5 table
- * keyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It
- * keeps no copy of the text. Search persistence writes it with each content
- * row and rebuilds it when it is created over existing rows, such as after a
- * local backup restore.
- *
- * Columns:
- * - `title` / `structured_text` / `attachment_text` / `body_text` /
- *   `type_text`: Word index of the same-named `document_search_content`
- *   column. A match reads the text back from that table's row.
- */
-export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" USING fts5(
-  title,
-  structured_text,
-  attachment_text,
-  body_text,
-  type_text,
-  content='${DOCUMENT_SEARCH_CONTENT_TABLE}',
-  content_rowid='search_rowid',
-  tokenize='unicode61 remove_diacritics 2'
-)`;
-
-/**
- * Substring index over `document_search_content`: the content columns with the
- * `trigram` tokenizer, so a query can match inside words. Excludes `type_text`
- * so short substrings never match unrelated document type names.
- *
- * Columns:
- * - `title` / `structured_text` / `attachment_text` / `body_text`: Trigram
- *   index of the same-named `document_search_content` column. A match reads
- *   the text back from that table's row.
- */
-export const DOCUMENT_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}" USING fts5(
-  title,
-  structured_text,
-  attachment_text,
-  body_text,
-  content='${DOCUMENT_SEARCH_CONTENT_TABLE}',
-  content_rowid='search_rowid',
-  tokenize='trigram remove_diacritics 1'
-)`;
-
 export const documentSearchTables: ReadonlyArray<SqlTableSchema> = [
   {
     ...defineSqlTableSchema(documentSearchContent),
