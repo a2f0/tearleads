@@ -58,6 +58,7 @@ const REFUSAL_TOOLTIP_LABELS: Readonly<
   billing_paused: "Sync paused for billing",
   destination_deleted: "Move destination unavailable",
   foreign_container_create: "Cannot create folder in shared space",
+  foreign_document_create: "Document identity belongs elsewhere",
   incoming_update_quarantined: "Incoming update quarantined",
   move_access_denied: "Move access denied",
   move_partially_applied: "Move needs attention",

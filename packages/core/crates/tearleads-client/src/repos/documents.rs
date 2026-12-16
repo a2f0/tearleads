@@ -23,14 +23,16 @@ pub use super::document_projections::{
 /// Terminal refusal code that cannot be overwritten or cleared by retries.
 pub const REMOTELY_PURGED_REFUSAL_CODE: &str = "remotely_purged";
 
-/// Closed sync-failure state persisted in the `sync_failure_*` columns of
-/// `documents`.
+/// Parked create-conflict refusal code; cleared only on relink or reset.
+pub const FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE: &str = "foreign_document_create";
+
+/// Sync-failure state stored in `documents.sync_failure_*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentSyncFailure {
-    /// No recorded sync failure (`sync_failure_*` columns are all `NULL`).
+    /// No recorded sync failure (`sync_failure_*` columns are `NULL`).
     None,
-    /// Non-terminal failure (`code` is never `"remotely_purged"`). Can be
-    /// overwritten or cleared by [`set_document_sync_failure`].
+    /// Non-purged failure (`code != "remotely_purged"`), including parked
+    /// `FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE` conflicts kept readable/movable.
     Failed {
         /// Optional closed `SyncRefusalCode` (never `"remotely_purged"`).
         code: Option<String>,

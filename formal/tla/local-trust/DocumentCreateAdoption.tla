@@ -16,22 +16,25 @@ CONSTANTS Containers, Target, Unreadable, Signers, Self,
           KeepDeferredListing, \* a pending create's listing stays staged
           RecordCreateTargets, \* prior POST /documents targets survive local moves
           ReplayLocalMove,     \* adopting after a local move enqueues its replay
-          ReconcileParkedMove  \* a refused move reconciles placement from the head
+          ReconcileParkedMove, \* a refused move reconciles placement from the head
+          ParkForeignCreate    \* a foreign create parks terminally without halting the lane
 ASSUME /\ IsFiniteSet(Containers) /\ Target \in Containers
        /\ Unreadable \subseteq Containers /\ Target \notin Unreadable
        /\ IsFiniteSet(Signers) /\ Self \in Signers
        /\ MaxPeerChanges \in Nat /\ MaxLocalMoves \in Nat
        /\ {AdoptByBirth, CheckCreateSigner, AcceptStaleBundle,
            ReportRefusedRead, KeepDeferredListing, RecordCreateTargets,
-           ReplayLocalMove, ReconcileParkedMove} \subseteq BOOLEAN
+           ReplayLocalMove, ReconcileParkedMove, ParkForeignCreate} \subseteq BOOLEAN
 
 VARIABLES signer, birth, links, stale, targetDenied, changes,
           pending, outcome, accessLost, adopted,
           desired, createTargets, localMoves, moveOwed,
+          parked, siblingSynced,
           listingOwed, deferred, placed
 serverVars == <<signer, birth, links, stale, targetDenied, changes>>
 deviceVars == <<pending, outcome, accessLost, adopted,
-                desired, createTargets, localMoves, moveOwed>>
+                desired, createTargets, localMoves, moveOwed,
+                parked, siblingSynced>>
 laneVars == <<listingOwed, deferred, placed>>
 vars == <<serverVars, deviceVars, laneVars>>
 
@@ -46,7 +49,7 @@ Init ==
   /\ pending = TRUE /\ outcome = "none" /\ accessLost = FALSE
   /\ adopted = "none"
   /\ desired = Target /\ createTargets = {Target} /\ localMoves = 0
-  /\ moveOwed = FALSE
+  /\ moveOwed = FALSE /\ parked = FALSE /\ siblingSynced = FALSE
   /\ listingOwed = TRUE /\ deferred = FALSE /\ placed = {Target}
 
 Readable == links \ Unreadable # {}
@@ -94,8 +97,9 @@ LocalMove(c) ==
   /\ placed' = {c}
   /\ createTargets' = IF RecordCreateTargets THEN createTargets ELSE {c}
   /\ localMoves' = localMoves + 1
+  /\ parked' = FALSE
   /\ UNCHANGED <<serverVars, pending, outcome, accessLost, adopted, moveOwed,
-                 listingOwed, deferred>>
+                 siblingSynced, listingOwed, deferred>>
 
 (* Targets recorded once Retry prepares its POST /documents for desired. *)
 AttemptedTargets ==
@@ -121,29 +125,37 @@ NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ MovedLinks # links
 
 (* The retry records desired before sending POST /documents, is refused as *)
 (* already existing, and reads the document. A read the server refuses     *)
-(* says the author lost access; a document that is not the device's own    *)
-(* create, or that it will not take, fails the pass. An adoption gives the *)
-(* record its id, makes a staged listing due, and when this device moved   *)
-(* the unsent document away from its birth folder queues a placement move  *)
-(* so the user's move reaches the server.                                  *)
+(* says the author lost access; a foreign create parks terminally so the   *)
+(* lane keeps draining sibling writes; a document that is this user's own  *)
+(* but not yet acceptable (stale bundle when unaccepted) fails the pass.   *)
+(* An adoption gives the record its id, makes a staged listing due, and    *)
+(* when this device moved the unsent document away from its birth folder   *)
+(* queues a placement move so the user's move reaches the server.          *)
 Retry ==
-  /\ pending
-  /\ createTargets' = AttemptedTargets
+  /\ pending /\ ~parked
   /\ IF ~Readable
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
-            /\ UNCHANGED <<pending, adopted, moveOwed, listingOwed, deferred, placed>>
+            /\ createTargets' = AttemptedTargets
+            /\ UNCHANGED <<pending, adopted, moveOwed, parked, siblingSynced,
+                            listingOwed, deferred, placed>>
        ELSE IF ~Adoptable
          THEN /\ outcome' = "refused"
+              /\ parked' = (ParkForeignCreate /\ ~OwnCreate)
+              /\ createTargets' = IF ParkForeignCreate /\ ~OwnCreate
+                                    THEN {}
+                                    ELSE AttemptedTargets
               /\ UNCHANGED <<pending, accessLost, adopted, moveOwed,
-                              listingOwed, deferred, placed>>
+                              siblingSynced, listingOwed, deferred, placed>>
          ELSE /\ pending' = FALSE /\ outcome' = "adopted"
               /\ accessLost' = FALSE
+              /\ createTargets' = AttemptedTargets
               /\ adopted' = IF Genuine THEN "own" ELSE "foreign"
               /\ moveOwed' = NeedsMoveReplay
               /\ placed' = IF NeedsMoveReplay THEN MovedLinks ELSE placed
               /\ listingOwed' = (listingOwed \/ deferred)
               /\ deferred' = FALSE
+              /\ UNCHANGED <<parked, siblingSynced>>
   /\ UNCHANGED <<desired, localMoves>>
   /\ UNCHANGED serverVars
 
@@ -173,7 +185,7 @@ ReplayMove ==
               /\ UNCHANGED <<outcome, accessLost>>
   /\ UNCHANGED <<signer, birth, stale, targetDenied, changes,
                  pending, adopted, desired, createTargets, localMoves,
-                 deferred>>
+                 parked, siblingSynced, deferred>>
 
 (* The device lists the document's lanes, and the lane's watermark passes  *)
 (* the document. Discovery cannot bind a pending create to it, so it keeps *)
@@ -192,21 +204,34 @@ ListLanes ==
   /\ UNCHANGED serverVars
   /\ UNCHANGED deviceVars
 
+(* A foreign create that was not parked fails the LocalIntents lane on     *)
+(* every pass and blocks later queued creates behind it; parking lets the  *)
+(* lane settle and drain sibling local writes.                             *)
+LaneHalted == pending /\ ~parked /\ Readable /\ ~OwnCreate
+SiblingSync ==
+  /\ ~siblingSynced /\ ~LaneHalted
+  /\ siblingSynced' = TRUE
+  /\ UNCHANGED <<serverVars, pending, outcome, accessLost, adopted,
+                 desired, createTargets, localMoves, moveOwed, parked,
+                 laneVars>>
+
 Next == \/ \E c \in Containers : PeerMove(c) \/ PeerLink(c) \/ PeerUnlink(c) \/ LocalMove(c)
         \/ PeerRekeyFolder \/ PeerDenyMoveTarget \/ Retry \/ ReplayMove \/ ListLanes
-        \/ UNCHANGED vars
+        \/ SiblingSync \/ UNCHANGED vars
 (* Peers and user moves get no fairness: nothing the device does waits on them. *)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Retry) /\ WF_vars(ReplayMove)
+          /\ SF_vars(SiblingSync)
 
 TypeOK ==
   /\ signer \in Signers /\ birth \in Containers
   /\ links \in SUBSET Containers /\ links # {}
   /\ placed \in SUBSET Containers
   /\ desired \in Containers \ Unreadable
-  /\ createTargets \in SUBSET (Containers \ Unreadable) /\ createTargets # {}
+  /\ createTargets \in SUBSET (Containers \ Unreadable)
   /\ changes \in 0..MaxPeerChanges
   /\ localMoves \in 0..MaxLocalMoves
-  /\ {stale, targetDenied, pending, accessLost, moveOwed, listingOwed, deferred} \subseteq BOOLEAN
+  /\ {stale, targetDenied, pending, accessLost, moveOwed, parked,
+      siblingSynced, listingOwed, deferred} \subseteq BOOLEAN
   /\ outcome \in {"none", "denied", "refused", "adopted"}
   /\ adopted \in {"none", "own", "foreign"}
 (* Another user's create, or one in a folder the device never targeted     *)
@@ -230,4 +255,7 @@ OwnMoveReachesServer ==
 (* does not fail every pass.                                               *)
 Settled == (~pending /\ ~moveOwed) \/ (~Readable /\ outcome = "denied")
 OwnCreateSettles == (signer = Self /\ birth = Target) => <>[]Settled
+(* A later local document create in the same LocalIntents lane eventually  *)
+(* syncs even when an earlier create collided with a foreign document.     *)
+SiblingEventuallySyncs == <>siblingSynced
 =============================================================================

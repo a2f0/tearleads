@@ -4,27 +4,24 @@
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, clear_document_create_targets,
-    delete_document_local_records, find_document_by_server_id, get_document,
-    get_document_projection, list_document_container_links, list_document_create_targets,
+    DocumentRecord, DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id,
+    get_document, get_document_projection, list_document_create_targets,
     replace_document_container_links, set_document_sync_failure,
     update_document_projection_container, upsert_document,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
-use crate::crdt::document_shape::{
-    RawFieldValue, list_document_attachments, list_document_rows, read_document_text,
-    read_raw_structured_fields,
-};
-use crate::materializer::delete_document_projections;
 
 use super::SyncError;
 use super::containers_types::build_discovered_document_record;
 use super::containers_wire::ContainerDocumentSummaryWire;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_cleanup::{
+    discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
+    is_foreign_document_create_failure, park_foreign_document_create,
+};
 use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
     classify_birth_manifest_match, extract_adopted_manifest_meta,
@@ -34,7 +31,6 @@ use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
-use super::tail_settlement::reconstruct_document_from_storage;
 
 pub(super) fn update_local_document_projection_and_links<S: StoragePort + ?Sized>(
     tx: &mut S,
@@ -94,90 +90,6 @@ pub(super) fn update_local_document_projection_and_links<S: StoragePort + ?Sized
         }
     }
     Ok(())
-}
-
-const SELF_CONTACT_LOCAL_ID_PREFIX: &str = "self_contact_v1_";
-
-pub(super) fn is_unedited_auto_self_contact_duplicate<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    existing_remote: &DocumentRecord,
-    container_id: &str,
-) -> Result<bool, SyncError> {
-    if app_kind != crate::editing::DOCUMENTS_APP_KIND
-        || !local_id.starts_with(SELF_CONTACT_LOCAL_ID_PREFIX)
-    {
-        return Ok(false);
-    }
-    let remote_links = list_document_container_links(
-        storage,
-        existing_remote
-            .document_id
-            .as_deref()
-            .unwrap_or(&existing_remote.local_id),
-    )?;
-    if !remote_links.iter().any(|cid| cid == container_id) {
-        return Ok(false);
-    }
-    let Ok(rec) = reconstruct_document_from_storage(storage, app_kind, local_id, 1) else {
-        return Ok(false);
-    };
-    if !read_document_text(&rec.doc).trim().is_empty()
-        || !list_document_rows(&rec.doc).is_empty()
-        || !list_document_attachments(&rec.doc).is_empty()
-    {
-        return Ok(false);
-    }
-    Ok(read_raw_structured_fields(&rec.doc)
-        .into_sorted_vec()
-        .into_iter()
-        .all(|(k, v)| {
-            matches!(k.as_str(), "isSelf" | "userId" | "encapsulationPublicKey")
-                || matches!(v, RawFieldValue::Null)
-                || matches!(v, RawFieldValue::String(ref s) if s.trim().is_empty())
-        }))
-}
-
-pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    existing_remote: &DocumentRecord,
-    container_id: &str,
-) -> Result<bool, SyncError> {
-    if !is_unedited_auto_self_contact_duplicate(
-        storage,
-        app_kind,
-        local_id,
-        existing_remote,
-        container_id,
-    )? {
-        return Ok(false);
-    }
-    delete_document_projections(storage, local_id)?;
-    let _ = delete_document_local_records(storage, app_kind, local_id)?;
-    Ok(true)
-}
-
-pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-) -> Result<bool, RepoError> {
-    let Some(existing_remote) = find_document_by_server_id(storage, app_kind, document_id)? else {
-        return Ok(false);
-    };
-    if existing_remote.local_id == local_id
-        || existing_remote.local_id != document_id
-        || !list_queued_history_updates(storage, app_kind, &existing_remote.local_id)?.is_empty()
-    {
-        return Ok(false);
-    }
-    delete_document_projections(storage, &existing_remote.local_id)?;
-    let _ = delete_document_local_records(storage, app_kind, &existing_remote.local_id)?;
-    Ok(true)
 }
 
 fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
@@ -273,9 +185,14 @@ where
         &author_user_id,
     ) {
         BirthManifestMatch::Foreign => {
-            let msg = "Document create conflict belongs to another container or organization";
-            record_adopt_failure(storage, app_kind, local_id, None, msg, now_iso)?;
-            return Err(SyncError::protocol(msg));
+            return park_foreign_document_create(
+                storage,
+                app_kind,
+                local_id,
+                container_id,
+                document_id,
+                now_iso,
+            );
         }
         BirthManifestMatch::CurrentTarget { birth_linked_ids } => (birth_linked_ids, false),
         BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => (birth_linked_ids, true),
@@ -362,7 +279,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     let Some(mut doc) = get_document(tx, app_kind, &local_id)? else {
         return Ok(DiscoveryAdoption::NoMatch);
     };
-    if doc.document_id.is_some() {
+    if doc.document_id.is_some() || is_foreign_document_create_failure(&doc.sync_failure) {
         return Ok(DiscoveryAdoption::NoMatch);
     }
     let prior_targets = list_document_create_targets(tx, app_kind, &local_id)?;

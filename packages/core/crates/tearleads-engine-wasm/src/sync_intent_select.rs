@@ -103,6 +103,9 @@ where
             LocalDocumentPromoteOutcome::AccessDenied { .. } => {
                 json!({ "outcome": "access_denied" })
             }
+            LocalDocumentPromoteOutcome::CreateConflict { .. } => {
+                json!({ "outcome": "create_conflict" })
+            }
         })
     }
 

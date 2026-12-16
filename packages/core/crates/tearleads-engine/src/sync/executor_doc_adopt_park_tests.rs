@@ -10,7 +10,8 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
-    get_document, list_document_container_links, list_document_create_targets,
+    DocumentSyncFailure, get_document, list_document_container_links, list_document_create_targets,
+    set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
@@ -435,4 +436,26 @@ fn discovery_defers_when_moved_from_prior_target_and_listed_container_row_missin
         list_document_create_targets(&mut conn, "documents", local_id).unwrap(),
         vec!["drafts".to_owned()]
     );
+}
+
+#[test]
+fn discovery_does_not_adopt_local_doc_parked_as_foreign_document_create() {
+    let local_id = "local-foreign-parked";
+    let (mut conn, srv_id) = setup_unsent_moved_doc(local_id, &[]);
+    let parked = DocumentSyncFailure::Failed {
+        code: Some("foreign_document_create".to_owned()),
+        message: "Document create conflict belongs to another container or organization".to_owned(),
+        attempted_at: NOW.to_owned(),
+    };
+    assert!(set_document_sync_failure(&mut conn, "documents", local_id, &parked, NOW).unwrap());
+    apply_single_listed_doc(&mut conn, "archive", &srv_id, &["archive"]);
+    let local_doc = get_document(&mut conn, "documents", local_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(local_doc.document_id, None);
+    assert_eq!(local_doc.sync_failure, parked);
+    let discovered = get_document(&mut conn, "documents", &srv_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(discovered.document_id.as_deref(), Some(srv_id.as_str()));
 }

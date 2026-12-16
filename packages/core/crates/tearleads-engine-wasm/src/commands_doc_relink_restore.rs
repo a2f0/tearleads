@@ -235,7 +235,7 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| map_editing_error(&e))?;
-    if res.intent_enqueued {
+    if res.intent_enqueued || (res.changed && res.document_id.is_none()) {
         auto_enqueue_local_intents(state);
     } else if res.changed
         && let Some(ref mut sync) = state.sync

@@ -349,6 +349,10 @@ impl WasmSyncRuntime {
                         WHERE app_kind = ?1
                           AND document_id IS NULL
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
+                          AND (
+                            sync_failure_code IS NULL
+                            OR sync_failure_code NOT IN (?3, ?4)
+                          )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p
                             WHERE p.local_id = "documents".local_id AND p.container_id = ?2
@@ -357,6 +361,13 @@ impl WasmSyncRuntime {
                 bindings: vec![
                     tearleads_client::ports::SqlValue::Text(app_kind.clone()),
                     tearleads_client::ports::SqlValue::Text(cid.clone()),
+                    tearleads_client::ports::SqlValue::Text(
+                        tearleads_client::repos::documents::FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
+                            .to_owned(),
+                    ),
+                    tearleads_client::ports::SqlValue::Text(
+                        tearleads_client::repos::documents::REMOTELY_PURGED_REFUSAL_CODE.to_owned(),
+                    ),
                 ],
             },
         );

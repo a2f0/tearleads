@@ -92,6 +92,7 @@ mod executor_chains;
 mod executor_chains_merge;
 mod executor_doc;
 mod executor_doc_adopt;
+mod executor_doc_adopt_cleanup;
 mod executor_doc_adopt_move;
 #[cfg(test)]
 mod executor_doc_adopt_park_tests;

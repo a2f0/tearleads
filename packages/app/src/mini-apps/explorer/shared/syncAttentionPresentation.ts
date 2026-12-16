@@ -41,6 +41,8 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
+  foreign_document_create:
+    EXPLORER_LABELS.writeQueueRefusalForeignDocumentCreate,
   incoming_update_quarantined:
     EXPLORER_LABELS.writeQueueRefusalIncomingUpdateQuarantined,
   key_epoch_limit: EXPLORER_LABELS.writeQueueRefusalKeyEpochLimit,
@@ -242,6 +244,24 @@ function resolvePolicyOrLimitBanner(
   };
 }
 
+function resolveForeignCreateBanner(
+  input: DocumentAttentionInput,
+  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
+  reason: string | null,
+): DocumentAttentionBanner | null {
+  if (input.syncState.refusalCode !== "foreign_document_create") return null;
+  return {
+    actions: [...saveCopyActions, "discard-local-copy", "inspect-outgoing"],
+    description:
+      reason ??
+      input.syncState.lastError ??
+      EXPLORER_LABELS.writeQueueRefusalForeignDocumentCreate,
+    readOnly: false,
+    title: "Cannot sync this copy",
+    tone: "error",
+  };
+}
+
 function resolveMoveOrProblemBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
@@ -305,6 +325,7 @@ export function resolveDocumentAttentionBanner(
     resolveOrphanedOrPurgedBanner(input, saveCopyActions) ??
     resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
     resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
+    resolveForeignCreateBanner(input, saveCopyActions, reason) ??
     resolveMoveOrProblemBanner(input, saveCopyActions, reason)
   );
 }
@@ -346,6 +367,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "foreign_document_create",
   "remotely_purged",
 ]);
 

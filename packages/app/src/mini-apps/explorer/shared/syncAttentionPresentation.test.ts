@@ -359,55 +359,53 @@ describe("resolveWriteQueueEntryCapabilities", () => {
   });
 
   test("does not offer Discard local copy for a normal pending document create in a folder", () => {
-    const pendingCreate = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: "documents-container",
-        operations: [operation({ kind: "create", status: "pending" })],
-        primaryRefusalCode: null,
-        remoteId: null,
-        status: "pending",
-      }),
-    });
+    const docCreateCapabilities = (
+      status: "pending" | "blocked" | "error",
+      opStatus: "pending" | "blocked",
+      refusalCode: SyncRefusalCode | null,
+      category: ContainerDocumentObjectSyncState["category"],
+    ) =>
+      resolveWriteQueueEntryCapabilities({
+        billingBlocked: false,
+        item: item({
+          containerId: "documents-container",
+          operations: [
+            operation({
+              category,
+              kind: "create",
+              refusalCode,
+              status: opStatus,
+            }),
+          ],
+          primaryRefusalCode: refusalCode,
+          remoteId: null,
+          status,
+        }),
+      });
+
+    const pendingCreate = docCreateCapabilities(
+      "pending",
+      "pending",
+      null,
+      null,
+    );
     expect(pendingCreate.canDiscardLocalCopy).toBe(false);
     expect(pendingCreate.canDiscardLocalEdits).toBe(false);
 
-    const waitingCreate = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: "documents-container",
-        operations: [
-          operation({
-            category: "waiting",
-            kind: "create",
-            refusalCode: "two_factor_required",
-            status: "blocked",
-          }),
-        ],
-        primaryRefusalCode: "two_factor_required",
-        remoteId: null,
-        status: "blocked",
-      }),
-    });
+    const waitingCreate = docCreateCapabilities(
+      "blocked",
+      "blocked",
+      "two_factor_required",
+      "waiting",
+    );
     expect(waitingCreate.canDiscardLocalCopy).toBe(false);
 
-    const refusedCreate = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: "documents-container",
-        operations: [
-          operation({
-            category: "access-lost",
-            kind: "create",
-            refusalCode: "write_access_denied",
-            status: "blocked",
-          }),
-        ],
-        primaryRefusalCode: "write_access_denied",
-        remoteId: null,
-        status: "error",
-      }),
-    });
+    const refusedCreate = docCreateCapabilities(
+      "error",
+      "blocked",
+      "write_access_denied",
+      "access-lost",
+    );
     expect(refusedCreate.canDiscardLocalCopy).toBe(true);
     expect(refusedCreate.canSaveCopy).toBe(true);
     expect(waitingCreate.canSaveCopy).toBe(true);
@@ -421,6 +419,47 @@ describe("resolveWriteQueueEntryCapabilities", () => {
       }),
     });
     expect(healthyPending.canSaveCopy).toBe(false);
+
+    const foreignDocCreate = docCreateCapabilities(
+      "error",
+      "pending",
+      "foreign_document_create",
+      "sync-problem",
+    );
+    expect(foreignDocCreate.canRetry).toBe(false);
+    expect(foreignDocCreate.canSaveCopy).toBe(true);
+    expect(foreignDocCreate.canDiscardLocalCopy).toBe(true);
+    const foreignState = syncStateWith({
+      category: "sync-problem",
+      pendingUpdateCount: 1,
+      refusalCode: "foreign_document_create",
+      status: "error",
+    });
+    expect(
+      resolveDocumentAttentionBanner(
+        attentionInput({
+          hasDiscardableLocalEdits: false,
+          syncState: foreignState,
+        }),
+      ),
+    ).toEqual({
+      actions: ["save-copy", "discard-local-copy", "inspect-outgoing"],
+      description: EXPLORER_LABELS.writeQueueRefusalForeignDocumentCreate,
+      readOnly: false,
+      title: "Cannot sync this copy",
+      tone: "error",
+    });
+    const orphanedForeign = resolveDocumentAttentionBanner(
+      attentionInput({ isOrphaned: true, syncState: foreignState }),
+    );
+    expect(orphanedForeign?.readOnly).toBe(true);
+    expect(orphanedForeign?.actions).toContain("move-to-folder");
+    const trashedForeign = resolveDocumentAttentionBanner(
+      attentionInput({ inTrash: true, syncState: foreignState }),
+    );
+    expect(trashedForeign?.readOnly).toBe(true);
+    expect(trashedForeign?.actions).toContain("restore");
+    expect(trashedForeign?.title).toBe("In Trash");
   });
 });
 
