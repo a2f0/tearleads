@@ -21,7 +21,11 @@ export type SheetMotionState =
       readonly raised: boolean;
       readonly status: "open";
     }
-  | { readonly layoutTop: number; readonly status: "closing" }
+  | {
+      readonly endY: number;
+      readonly layoutTop: number;
+      readonly status: "closing";
+    }
   | {
       readonly dragOffset: number;
       readonly layoutTop: number;
@@ -42,7 +46,6 @@ export interface SheetMotionSnapshot {
 
 export interface SheetMotionAnimation {
   readonly fromY: number;
-  readonly keepVisibleUntilEnd: boolean;
   readonly kind: "open" | "close";
   readonly toY: number;
 }
@@ -80,7 +83,6 @@ function buildOpenAnimationPlan(
   return {
     animation: {
       fromY,
-      keepVisibleUntilEnd: false,
       kind: "open",
       toY: 0,
     },
@@ -107,12 +109,11 @@ function buildCloseAnimationPlan(
   return {
     animation: {
       fromY,
-      keepVisibleUntilEnd: true,
       kind: "close",
       toY: endY,
     },
     cancelActiveAnimation,
-    nextState: { layoutTop, status: "closing" },
+    nextState: { endY, layoutTop, status: "closing" },
   };
 }
 
@@ -186,7 +187,14 @@ function planCloseSheetMotion(
   }
 
   if (previous.status === "closing") {
-    if (!hasLayoutShift(previous.layoutTop, snapshot.layoutTop)) {
+    const nextEndY = Math.max(
+      snapshot.sheetHeight,
+      snapshot.paneHeight - snapshot.layoutTop,
+    );
+    if (
+      !hasLayoutShift(previous.layoutTop, snapshot.layoutTop) &&
+      !hasLayoutShift(previous.endY, nextEndY)
+    ) {
       return {
         animation: null,
         cancelActiveAnimation: false,

@@ -292,7 +292,9 @@ export function RoutedPaneSheet({
     drawerOpen,
     keyboardAvailable: keyboardArea?.available ?? null,
     keyboardInset: keyboardArea?.inset ?? null,
+    matchCount: search.matches.length,
     raised,
+    searchQuery: search.query,
     sheetRef,
   });
 

@@ -34,7 +34,6 @@ test("opening from closed slides smoothly from the pane bottom and finishes open
   });
   expect(openPlan.animation).toEqual({
     fromY: 608,
-    keepVisibleUntilEnd: false,
     kind: "open",
     toY: 0,
   });
@@ -71,7 +70,6 @@ test("retargets an in-flight open animation without jumping when the keyboard ra
   // Visual start top: 16 + 777 = 793px (0px jump).
   expect(retarget.animation).toEqual({
     fromY: 777,
-    keepVisibleUntilEnd: false,
     kind: "open",
     toY: 0,
   });
@@ -105,7 +103,6 @@ test("animates raising a resting open sheet for the keyboard, but lowers immedia
   );
   expect(raisePlan.animation).toEqual({
     fromY: 220,
-    keepVisibleUntilEnd: false,
     kind: "open",
     toY: 0,
   });
@@ -135,11 +132,14 @@ test("closing from a keyboard-raised sheet preserves visual top and retargets if
   // Visual start top: 172 + (-104) = 68px (0px jump), sliding down to 172 + 444 = 616px.
   expect(closePlan.animation).toEqual({
     fromY: -104,
-    keepVisibleUntilEnd: true,
     kind: "close",
     toY: 444,
   });
-  expect(closePlan.nextState).toEqual({ layoutTop: 172, status: "closing" });
+  expect(closePlan.nextState).toEqual({
+    endY: 444,
+    layoutTop: 172,
+    status: "closing",
+  });
 
   // Mid-close, the WebView expands back from 616px to 952px (layoutTop: 172 -> 267).
   // Visual top was 172 + (-92) = 80px.
@@ -157,12 +157,36 @@ test("closing from a keyboard-raised sheet preserves visual top and retargets if
   expect(retargetClose.cancelActiveAnimation).toBe(true);
   expect(retargetClose.animation).toEqual({
     fromY: -187,
-    keepVisibleUntilEnd: true,
     kind: "close",
     toY: 685,
   });
   expect(finishSheetMotion(retargetClose.nextState)).toEqual({
     status: "closed",
+  });
+});
+
+test("retargets a close animation when pane height grows with unchanged layoutTop", () => {
+  const retarget = planSheetMotion(
+    { endY: 300, layoutTop: 300, status: "closing" },
+    makeSnapshot({
+      currentTranslateY: 80,
+      drawerOpen: false,
+      layoutTop: 300,
+      paneHeight: 900,
+      sheetHeight: 600,
+    }),
+  );
+
+  expect(retarget.cancelActiveAnimation).toBe(true);
+  expect(retarget.animation).toEqual({
+    fromY: 80,
+    kind: "close",
+    toY: 600,
+  });
+  expect(retarget.nextState).toEqual({
+    endY: 600,
+    layoutTop: 300,
+    status: "closing",
   });
 });
 
@@ -186,7 +210,6 @@ test("dragging cancels active motion and releases smoothly back to open or close
   );
   expect(snapBack.animation).toEqual({
     fromY: 45,
-    keepVisibleUntilEnd: false,
     kind: "open",
     toY: 0,
   });
@@ -203,7 +226,6 @@ test("dragging cancels active motion and releases smoothly back to open or close
   // Visual top at release was 68 + 110 = 178px -> 172 + 6 = 178px.
   expect(dismissDrag.animation).toEqual({
     fromY: 6,
-    keepVisibleUntilEnd: true,
     kind: "close",
     toY: 444,
   });
@@ -211,13 +233,12 @@ test("dragging cancels active motion and releases smoothly back to open or close
 
 test("interrupting a close animation re-opens from the current visual position", () => {
   const reopen = planSheetMotion(
-    { layoutTop: 236, status: "closing" },
+    { endY: 608, layoutTop: 236, status: "closing" },
     makeSnapshot({ currentTranslateY: 180 }),
   );
   expect(reopen.cancelActiveAnimation).toBe(true);
   expect(reopen.animation).toEqual({
     fromY: 180,
-    keepVisibleUntilEnd: false,
     kind: "open",
     toY: 0,
   });

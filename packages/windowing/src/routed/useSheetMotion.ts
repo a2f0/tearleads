@@ -20,8 +20,13 @@ interface SheetMotionProps {
   readonly raised: boolean;
 }
 
+interface ActiveSheetAnimation {
+  readonly animation: Animation;
+  readonly fromY: number;
+}
+
 interface SheetMotionRefs {
-  readonly animationRef: RefObject<Animation | null>;
+  readonly animationRef: RefObject<ActiveSheetAnimation | null>;
   readonly cleanupObserversRef: RefObject<(() => void) | null>;
   readonly latestPropsRef: RefObject<SheetMotionProps>;
   readonly stateRef: RefObject<SheetMotionState>;
@@ -35,32 +40,40 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-function readTranslateY(element: HTMLElement): number {
+function readActiveTranslateY(
+  element: HTMLElement,
+  active: ActiveSheetAnimation | null,
+): number {
+  if (!active) {
+    return 0;
+  }
   const transform = getComputedStyle(element).transform;
   if (!transform || transform === "none") {
-    return 0;
+    // A pending animation retargeted before its first frame (or a test stub)
+    // has not progressed past `fromY`.
+    return active.fromY;
   }
   if (typeof DOMMatrixReadOnly === "function") {
     const matrix = new DOMMatrixReadOnly(transform);
-    return Number.isFinite(matrix.m42) ? matrix.m42 : 0;
+    return Number.isFinite(matrix.m42) ? matrix.m42 : active.fromY;
   }
   const match = /^matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([^)]+)\)$/u.exec(
     transform,
   );
-  const parsed = match ? Number.parseFloat(match[1] ?? "0") : 0;
-  return Number.isFinite(parsed) ? parsed : 0;
+  const parsed = match ? Number.parseFloat(match[1] ?? "0") : active.fromY;
+  return Number.isFinite(parsed) ? parsed : active.fromY;
 }
 
 function stopAnimation(
-  animationRef: RefObject<Animation | null>,
+  animationRef: RefObject<ActiveSheetAnimation | null>,
   sheet: HTMLElement | null,
 ): void {
   const active = animationRef.current;
   if (active) {
     animationRef.current = null;
-    active.onfinish = null;
-    active.oncancel = null;
-    active.cancel();
+    active.animation.onfinish = null;
+    active.animation.oncancel = null;
+    active.animation.cancel();
   }
   sheet?.removeAttribute("data-animating");
 }
@@ -72,8 +85,9 @@ function disconnectObservers(
   cleanupObserversRef.current = null;
 }
 
-function ensurePaneObservers(
+function ensureLayoutObservers(
   pane: HTMLElement,
+  sheet: HTMLElement,
   cleanupObserversRef: RefObject<(() => void) | null>,
   onResize: () => void,
 ): void {
@@ -83,6 +97,7 @@ function ensurePaneObservers(
   const observer =
     typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
   observer?.observe(pane);
+  observer?.observe(sheet);
   window.addEventListener("resize", onResize);
   cleanupObserversRef.current = () => {
     observer?.disconnect();
@@ -134,9 +149,10 @@ function runSheetAnimation(
   }
   // Canceling a WAAPI animation rejects its `finished` promise with AbortError.
   void animation.finished?.catch(() => {});
-  refs.animationRef.current = animation;
+  const active: ActiveSheetAnimation = { animation, fromY: spec.fromY };
+  refs.animationRef.current = active;
   const clearIfCurrent = () => {
-    if (refs.animationRef.current !== animation) {
+    if (refs.animationRef.current !== active) {
       return;
     }
     refs.animationRef.current = null;
@@ -166,8 +182,8 @@ function syncSheetMotion(
   }
 
   // Read the live composited offset BEFORE cancelling any active animation.
-  const hadActiveAnimation = refs.animationRef.current !== null;
-  const currentTranslateY = hadActiveAnimation ? readTranslateY(sheet) : 0;
+  const activeAnimation = refs.animationRef.current;
+  const currentTranslateY = readActiveTranslateY(sheet, activeAnimation);
 
   const plan = planSheetMotion(refs.stateRef.current, {
     currentTranslateY,
@@ -185,11 +201,11 @@ function syncSheetMotion(
     stopAnimation(refs.animationRef, sheet);
   }
   if (plan.animation) {
-    runSheetAnimation(sheet, plan.animation, hadActiveAnimation, refs);
+    runSheetAnimation(sheet, plan.animation, activeAnimation !== null, refs);
   }
 
   if (current.drawerOpen || refs.animationRef.current !== null) {
-    ensurePaneObservers(pane, refs.cleanupObserversRef, () =>
+    ensureLayoutObservers(pane, sheet, refs.cleanupObserversRef, () =>
       syncSheetMotion(sheet, pane, refs),
     );
   } else {
@@ -210,7 +226,9 @@ export function useSheetMotion({
   drawerOpen,
   keyboardAvailable,
   keyboardInset,
+  matchCount,
   raised,
+  searchQuery,
   sheetRef,
 }: {
   dragOffset: number;
@@ -218,11 +236,13 @@ export function useSheetMotion({
   drawerOpen: boolean;
   keyboardAvailable: number | null;
   keyboardInset: number | null;
+  matchCount: number;
   raised: boolean;
+  searchQuery: string;
   sheetRef: RefObject<HTMLElement | null>;
 }): void {
   const stateRef = useRef<SheetMotionState>(INITIAL_SHEET_MOTION_STATE);
-  const animationRef = useRef<Animation | null>(null);
+  const animationRef = useRef<ActiveSheetAnimation | null>(null);
   const cleanupObserversRef = useRef<(() => void) | null>(null);
   const latestPropsRef = useRef<SheetMotionProps>({
     dragOffset,
@@ -250,7 +270,9 @@ export function useSheetMotion({
     drawerOpen,
     keyboardAvailable,
     keyboardInset,
+    matchCount,
     raised,
+    searchQuery,
     sheetRef,
   ]);
 

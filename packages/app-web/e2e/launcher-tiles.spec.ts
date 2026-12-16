@@ -198,20 +198,8 @@ test("iPhone SE launcher does not double keyboard spacing when layout resizes or
   expect(searchBox?.y ?? -1).toBeGreaterThan(0);
 });
 
-test("phone launcher animates continuously when the keyboard opens mid-slide and on close", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await installTestVisualViewport(page);
-
-  await page.goto("/app/explorer");
-  const sheet = page.locator(".routed-pane-sheet");
-  await expect(sheet).toHaveAttribute("data-open", "false");
-
-  // Trigger the keyboard mid-slide and sample the sheet's visual top on the
-  // exact frame the keyboard raises it: FLIP retargeting must keep the sheet's
-  // visual top continuous instead of jumping upward by the keyboard inset.
-  const midSlideJump = await page.evaluate(async () => {
+function measureMidSlideKeyboardJump(page: Page) {
+  return page.evaluate(async () => {
     const menu = document.querySelector<HTMLButtonElement>(
       ".routed-pane-taskbar-menu-button",
     );
@@ -226,35 +214,108 @@ test("phone launcher animates continuously when the keyboard opens mid-slide and
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
     const beforeTop = sheetEl.getBoundingClientRect().top;
+    const keyboardCommitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (sheetEl.getAttribute("data-keyboard") === "open") {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(sheetEl, {
+        attributeFilter: ["data-keyboard"],
+        attributes: true,
+      });
+    });
     setHeight(300);
-    const afterTop = sheetEl.getBoundingClientRect().top;
-    return { afterTop, beforeTop };
+    await keyboardCommitted;
+    return { afterTop: sheetEl.getBoundingClientRect().top, beforeTop };
   });
+}
 
+function measureSearchDismissClose(page: Page) {
+  return page.evaluate(async () => {
+    const sheetEl = document.querySelector<HTMLElement>(".routed-pane-sheet");
+    const handle = document.querySelector<HTMLButtonElement>(
+      ".routed-pane-sheet-handle",
+    );
+    const paneEl = sheetEl?.parentElement ?? null;
+    if (!sheetEl || !handle || !paneEl) {
+      throw new Error("Expected launcher sheet, pane, and handle.");
+    }
+
+    const openTop = sheetEl.getBoundingClientRect().top;
+    const closeCommitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (
+          sheetEl.getAttribute("data-open") === "false" &&
+          sheetEl.querySelectorAll(".routed-pane-sheet-tile").length > 1
+        ) {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(sheetEl, {
+        attributeFilter: ["data-open"],
+        attributes: true,
+        childList: true,
+        subtree: true,
+      });
+    });
+
+    handle.click();
+    await closeCommitted;
+    const activeAnimation = sheetEl.getAnimations()[0];
+    const lastKeyframe =
+      activeAnimation?.effect instanceof KeyframeEffect
+        ? activeAnimation.effect.getKeyframes().at(-1)
+        : undefined;
+    const endTransform = String(
+      lastKeyframe ? (Reflect.get(lastKeyframe, "transform") ?? "") : "",
+    );
+    const endMatch = /translateY\((-?[\d.]+)px\)/u.exec(endTransform);
+    const endY = endMatch ? Number.parseFloat(endMatch[1] ?? "0") : 0;
+    return {
+      afterClickTop: sheetEl.getBoundingClientRect().top,
+      endVisualTop: sheetEl.offsetTop + endY,
+      openTop,
+      paneHeight: paneEl.clientHeight,
+    };
+  });
+}
+
+test("phone launcher animates continuously when the keyboard opens mid-slide and on close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installTestVisualViewport(page);
+
+  await page.goto("/app/explorer");
+  const sheet = page.locator(".routed-pane-sheet");
+  await expect(sheet).toHaveAttribute("data-open", "false");
+
+  // Trigger the keyboard mid-slide and sample the sheet's visual top right
+  // after React commits `data-keyboard="open"`: FLIP retargeting must keep
+  // the visual top continuous instead of jumping upward by the keyboard inset.
+  const midSlideJump = await measureMidSlideKeyboardJump(page);
   expect(Math.abs(midSlideJump.afterTop - midSlideJump.beforeTop)).toBeLessThan(
     40,
   );
   await expect(sheet).toHaveAttribute("data-keyboard", "open");
   await expect(sheet).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
 
-  // Closing from the keyboard-raised resting position must start from the
-  // raised top (~16px) instead of snapping down to the unraised resting top.
-  const closeStartTop = await page.evaluate(() => {
-    const sheetEl = document.querySelector<HTMLElement>(".routed-pane-sheet");
-    const handle = document.querySelector<HTMLButtonElement>(
-      ".routed-pane-sheet-handle",
-    );
-    if (!sheetEl || !handle) {
-      throw new Error("Expected launcher sheet and handle.");
-    }
-    const openTop = sheetEl.getBoundingClientRect().top;
-    handle.click();
-    const afterClickTop = sheetEl.getBoundingClientRect().top;
-    return { afterClickTop, openTop };
-  });
+  // Type a search query to narrow the tile grid, then dismiss from the
+  // keyboard-raised resting position: closing must start continuously near the
+  // raised top (~16px) and animate completely past the pane bottom after the
+  // search clears and restores all tiles.
+  await sheet.getByRole("searchbox", { name: "Search apps" }).fill("explorer");
+  await expect(sheet.locator(".routed-pane-sheet-tile")).toHaveCount(1);
 
+  const closeMetrics = await measureSearchDismissClose(page);
   expect(
-    Math.abs(closeStartTop.afterClickTop - closeStartTop.openTop),
+    Math.abs(closeMetrics.afterClickTop - closeMetrics.openTop),
   ).toBeLessThan(20);
+  expect(closeMetrics.endVisualTop).toBeGreaterThanOrEqual(
+    closeMetrics.paneHeight - 1,
+  );
   await expect(sheet).toHaveAttribute("data-open", "false");
 });

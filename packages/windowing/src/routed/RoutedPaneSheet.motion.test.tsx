@@ -85,7 +85,7 @@ function setElementGeometry(
   }
 }
 
-test("useSheetMotion retargets open and close animations continuously across keyboard shifts", () => {
+function mountMobileMotionSheet() {
   cleanup.push(forceMobileRoutedTier());
   const keyboard = createKeyboardVisibilityStub();
   const view = renderRoutedPane({
@@ -99,7 +99,17 @@ test("useSheetMotion retargets open and close animations continuously across key
     throw new Error("Expected routed pane and launcher sheet.");
   }
 
-  const animations = stubSheetAnimate(sheet);
+  return {
+    animations: stubSheetAnimate(sheet),
+    keyboard,
+    pane,
+    sheet,
+    view,
+  };
+}
+
+test("useSheetMotion retargets open and close animations continuously across keyboard shifts", () => {
+  const { animations, keyboard, pane, sheet, view } = mountMobileMotionSheet();
   setElementGeometry(pane, { clientHeight: 952 });
   setElementGeometry(sheet, { offsetHeight: 685, offsetTop: 267 });
 
@@ -156,6 +166,59 @@ test("useSheetMotion retargets open and close animations continuously across key
 
   act(() => animations[2]?.finish());
   expect(sheet.hasAttribute("data-animating")).toBe(false);
+});
+
+test("dismissing with an active search query retargets close to the unfiltered sheet geometry", () => {
+  const { animations, keyboard, pane, sheet, view } = mountMobileMotionSheet();
+  setElementGeometry(pane, { clientHeight: 850 });
+  // Reflect real CSS layout: raised fills down from top 16; unraised heights
+  // shrink when tiles are filtered to 1 match and expand when the query clears.
+  const tileCount = () =>
+    sheet.querySelectorAll(".routed-pane-sheet-tile").length;
+  Object.defineProperty(sheet, "offsetHeight", {
+    configurable: true,
+    get: () => {
+      if (sheet.getAttribute("data-keyboard") === "open") {
+        return 534;
+      }
+      return tileCount() === 1 ? 250 : 608;
+    },
+  });
+  Object.defineProperty(sheet, "offsetTop", {
+    configurable: true,
+    get: () => {
+      if (sheet.getAttribute("data-keyboard") === "open") {
+        return 16;
+      }
+      return tileCount() === 1 ? 600 : 242;
+    },
+  });
+
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  act(() => animations.at(-1)?.finish());
+
+  act(() => keyboard.notify(true));
+  act(() => animations.at(-1)?.finish());
+
+  const search = view.getByRole("searchbox", { name: "Search apps" });
+  fireEvent.change(search, { target: { value: "no" } });
+  expect(sheet.querySelectorAll(".routed-pane-sheet-tile")).toHaveLength(1);
+
+  const countBeforeClose = animations.length;
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+
+  // Render 1 starts closing on the filtered geometry (offsetTop 600, height 250),
+  // then the synchronous query reset renders all tiles (offsetTop 242, height 608)
+  // and retargets before paint so the sheet starts at 242 + (-226) = 16 and exits
+  // completely past 242 + 608 = 850.
+  const closeAnimations = animations.slice(countBeforeClose);
+  expect(closeAnimations).toHaveLength(2);
+  expect(closeAnimations[0]?.cancelled).toBe(true);
+  expect(closeAnimations[1]?.cancelled).toBe(false);
+  expect(closeAnimations[1]?.keyframes).toEqual([
+    { transform: "translateY(-226px)" },
+    { transform: "translateY(608px)" },
+  ]);
 });
 
 test("opening and closing the launcher sheet does not re-render the active mini-app", () => {
