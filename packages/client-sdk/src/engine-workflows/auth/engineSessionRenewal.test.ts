@@ -24,13 +24,18 @@ function createRenewedEngine() {
   const claimTokens: string[] = [];
   let status = {} as EngineWasmSyncStatus;
   let lostClaims = 0;
-  let onStatusRead = () => {};
+  const whileAnswering = new Map<string, () => void>();
+  const interrupt = (method: string) => {
+    const listener = whileAnswering.get(method);
+    whileAnswering.delete(method);
+    listener?.();
+  };
   const client = {
     async dispatch(command: Parameters<EngineClient["dispatch"]>[0]) {
       methods.push(command.method);
       if (command.method === "syncStatus") {
         const read = { kind: "syncStatus", status };
-        onStatusRead();
+        interrupt(command.method);
         return read;
       }
       if (command.method !== "takeRemoteWorkflowResult") {
@@ -41,6 +46,7 @@ function createRenewedEngine() {
         lostClaims -= 1;
         throw new Error("worker unavailable");
       }
+      interrupt(command.method);
       const found = command.claimToken === "stale-token";
       return {
         kind: "remoteWorkflowResult",
@@ -68,12 +74,9 @@ function createRenewedEngine() {
     claimTokens,
     client,
     listeners,
-    /** Runs `listener` while a status read is on its way back. */
-    duringStatusRead(listener: () => void) {
-      onStatusRead = () => {
-        onStatusRead = () => {};
-        listener();
-      };
+    /** Runs `listener` while the next answer to `method` is on its way. */
+    whileAnswering(method: string, listener: () => void) {
+      whileAnswering.set(method, listener);
     },
     loseNextClaim() {
       lostClaims += 1;
@@ -227,11 +230,28 @@ describe("bindEngineSessionRenewal", () => {
       return { status: "refused" };
     });
     engine.setStatus({ sessionStanding: "sign_in_required" });
-    engine.duringStatusRead(() => overtake(engine, tab));
+    engine.whileAnswering("syncStatus", () => overtake(engine, tab));
     bindEngineSessionRenewal(engine.client, tab);
     await Bun.sleep(5);
     expect(renewals).toBe(0);
     expect(tab.session.isAuthenticated).toBe(true);
+    tab.dispose();
+  });
+
+  test("drops a claim once the engine asks for a sign-in instead", async () => {
+    const engine = createRenewedEngine();
+    const tab = signIn("stale-token", engine.client, async () => {
+      await Bun.sleep(1);
+      return { status: "refused" };
+    });
+    bindEngineSessionRenewal(engine.client, tab);
+    engine.whileAnswering("takeRemoteWorkflowResult", () =>
+      engine.emit({ sessionStanding: "sign_in_required" }),
+    );
+    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    await Bun.sleep(10);
+    expect(tab.session.authToken).toBeNull();
+    expect(tab.session.isAuthenticated).toBe(false);
     tab.dispose();
   });
 
@@ -299,7 +319,7 @@ describe("a request refused while the engine is renewing", () => {
     const tab = signIn("stale-token", engine.client);
     engine.emit({ sessionStanding: "renewing" });
     if (olderStatusArrives) {
-      engine.duringStatusRead(() => {
+      engine.whileAnswering("syncStatus", () => {
         engine.emit({ sessionStanding: "usable" });
         engine.setStatus({ sessionStanding: "renewing" });
       });
@@ -368,7 +388,7 @@ describe("a request refused while the engine is renewing", () => {
   test("does not sign in over a session adopted meanwhile", async () => {
     const engine = createRenewedEngine();
     const tab = signIn("stale-token", engine.client);
-    engine.duringStatusRead(() => {
+    engine.whileAnswering("syncStatus", () => {
       tab.session.adoptRenewal("stale-token", {
         authToken: "renewed-token",
         userId: "user-1",

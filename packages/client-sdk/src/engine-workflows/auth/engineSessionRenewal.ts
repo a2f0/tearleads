@@ -6,6 +6,13 @@ import type {
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
+import {
+  type EngineRenewalFollowerEvent,
+  type EngineRenewalFollowerState,
+  type EngineRenewalNeed,
+  isSettling,
+  transitionEngineRenewalFollower,
+} from "./engineRenewalFollowerMachine";
 
 export function buildRenewedSessionContext(
   previous: SessionSnapshot,
@@ -157,6 +164,17 @@ export async function settleEngineRenewal(
   }
 }
 
+function engineRenewalNeed(
+  status: EngineWasmSyncStatus,
+  token: string | null,
+): EngineRenewalNeed | null {
+  if (!token) return null;
+  if (status.sessionStanding === "sign_in_required")
+    return { kind: "sign-in", token };
+  const workflowId = status.renewedSessionWorkflowId ?? null;
+  return workflowId === null ? null : { kind: "collect", token, workflowId };
+}
+
 /**
  * Keeps the host session in step with the engine's: the engine decides when an
  * expired session is renewed, and this only collects the result or runs the
@@ -166,67 +184,55 @@ export function bindEngineSessionRenewal(
   client: EngineClient,
   tearleads: Tearleads,
 ): () => void {
-  let active = true;
-  let handled: string | null = null;
-  const outcomeKey = (workflowId: number | null) =>
-    `${tearleads.session.authToken}:${workflowId ?? "sign-in"}`;
-  /** Whether the engine's outcome needs nothing more from this host. */
-  const settle = async (
-    token: string,
-    workflowId: number | null,
-  ): Promise<boolean> => {
-    if (workflowId === null) return tearleads.session.renewExpired();
+  const { session } = tearleads;
+  let state: EngineRenewalFollowerState = {
+    status: "reading",
+    token: session.authToken,
+  };
+  const settle = async (need: EngineRenewalNeed): Promise<boolean> => {
+    if (need.kind === "sign-in") return session.renewExpired();
     const renewed = await claimRenewedSession(
       client,
       tearleads,
-      token,
-      workflowId,
+      need.token,
+      need.workflowId,
     );
-    // The host may have stopped following this engine meanwhile.
-    if (active && renewed) tearleads.session.adoptRenewal(token, renewed);
+    if (renewed && isSettling(state, need))
+      session.adoptRenewal(need.token, renewed);
     return true;
   };
-  const follow = (status: EngineWasmSyncStatus) => {
-    const token = tearleads.session.authToken;
-    const signInRequired = status.sessionStanding === "sign_in_required";
-    const workflowId = status.renewedSessionWorkflowId ?? null;
-    if (!active || !token || (workflowId === null && !signInRequired)) return;
-    // Status repeats on every sync step; act once per token and outcome.
-    const outcome = outcomeKey(workflowId);
-    if (handled === outcome) return;
-    handled = outcome;
-    void settle(token, workflowId)
+  const dispatch = (event: EngineRenewalFollowerEvent) => {
+    const previous = state;
+    state = transitionEngineRenewalFollower(previous, event);
+    if (state === previous || state.status !== "settling") return;
+    const { need } = state;
+    void settle(need)
       .catch(() => false)
-      .then((settled) => {
-        if (handled !== outcome) return;
-        // An unsettled outcome is tried again at the next status. A collected
-        // result stays in the status, so it is done for the new token as well.
-        if (!settled) handled = null;
-        else if (workflowId !== null) handled = outcomeKey(workflowId);
-      });
+      .then((settled) =>
+        dispatch(
+          settled
+            ? { need, token: session.authToken, type: "settled" }
+            : { need, type: "unsettled" },
+        ),
+      );
   };
-  let overtaken = false;
-  const unsubscribe = client.onSyncStatus((status) => {
-    overtaken = true;
-    follow(status);
-  });
-  // Status is not replayed, so a host that binds late has to ask for it. The
-  // answer says nothing once a newer status or another session has arrived.
-  const tokenAtStart = tearleads.session.authToken;
+  const unsubscribe = client.onSyncStatus((status) =>
+    dispatch({
+      need: engineRenewalNeed(status, session.authToken),
+      type: "status-pushed",
+    }),
+  );
+  // Status is not replayed, so a host that binds late has to ask for it.
   void readEngineSyncStatus(client).then(
     (status) => {
-      if (
-        status &&
-        !overtaken &&
-        tearleads.session.authToken === tokenAtStart
-      ) {
-        follow(status);
-      }
+      const token = session.authToken;
+      const need = status && engineRenewalNeed(status, token);
+      dispatch({ need, token, type: "status-read" });
     },
     () => undefined,
   );
   return () => {
-    active = false;
+    dispatch({ type: "stopped" });
     unsubscribe();
   };
 }

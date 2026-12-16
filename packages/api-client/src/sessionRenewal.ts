@@ -118,6 +118,7 @@ export class SessionRenewalTracker {
    * `from`, so whatever belonged to that sign-in still does.
    */
   tokenRenewed(from: string, to: string): void {
+    this.revision += 1;
     this.known = { from, to };
   }
 
@@ -168,8 +169,11 @@ export class SessionRenewalTracker {
     const to = this.readToken();
     // The trusted callback authenticates the same identity and installs one
     // replacement token. A second transition cannot borrow that renewal, unless
-    // it was a verified renewal itself, which leaves the revision alone.
-    if (renewed && to && from !== to && this.revision <= revision + 1) {
+    // every transition was a verified renewal itself.
+    const explained =
+      this.revision === revision + 1 ||
+      this.lastUnverifiedChange === previousUnverifiedChange;
+    if (renewed && to && from !== to && explained) {
       this.known = { from, to };
       // Requests keep their original ownership through consecutive verified
       // renewals without retaining a history of bearer tokens.

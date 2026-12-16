@@ -22,8 +22,9 @@ const MAX_BACKOFF_MS: u64 = 60_000;
 /// A refusal this soon after a renewal continues that renewal's backoff, so a
 /// server that refuses every new session is not signed in to in a tight loop.
 const REPEAT_WINDOW_MS: u64 = 60_000;
-/// Attempts allowed for a failure that is neither clearly temporary nor final,
-/// such as a challenge that expired between the two sign-in requests.
+/// The attempt, counted with temporary failures, from which one that is neither
+/// clearly temporary nor final goes to the host, such as a challenge that
+/// expired between the two sign-in requests.
 const MAX_UNCLEAR_ATTEMPTS: u32 = 3;
 
 /// The engine's last completed renewal.

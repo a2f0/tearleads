@@ -139,6 +139,25 @@ describe("createEngineRuntimeShell 401 session renewal", () => {
     }
   });
 
+  test("does not retry under a token that no renewal explains", async () => {
+    const { seenAuthHeaders, server } = startTicketServer();
+    const shell: Tearleads = createSignedInShell({
+      apiBaseUrl: server.url.origin,
+      onSessionExpired: async () => {
+        shell.session.setAuthToken("fresh-token");
+        return { status: "refused" };
+      },
+    });
+    try {
+      await expect(shell.requestWebSocketTicket()).resolves.toBeNull();
+      expect(seenAuthHeaders).toEqual(["Bearer stale-token"]);
+      expect(shell.session.authToken).toBe("fresh-token");
+    } finally {
+      shell.dispose();
+      await server.stop(true);
+    }
+  });
+
   test("coalesces concurrent 401 renewals into one host callback", async () => {
     const { server } = startTicketServer();
     let renewalCalls = 0;

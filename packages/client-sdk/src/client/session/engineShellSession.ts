@@ -289,8 +289,9 @@ export class EngineShellSession implements Session {
       return true;
     }
     if (this.authToken !== snapshotAtStart.authToken) {
-      // The outcome is about a session that was replaced meanwhile.
-      return this.isAuthenticated;
+      // The outcome is about a session that was replaced meanwhile. Only an
+      // adopted renewal continues it; any other token ends its requests.
+      return sessionLifetime(this).lastRenewal?.authToken === this.authToken;
     }
     if (outcome?.status !== "pending") {
       this.clearRenewalRefused(

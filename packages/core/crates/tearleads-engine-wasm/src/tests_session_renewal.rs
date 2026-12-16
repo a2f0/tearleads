@@ -246,6 +246,19 @@ fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
 }
 
 #[test]
+fn replaced_token_stays_out_while_its_successor_is_renewed() {
+    let mut sync = Sync::open(true, &json!({}));
+    let challenge = sync.refuse_first_request();
+    let done = sync.finish_renewal(&challenge);
+    let (ticket_id, _, _, _) = first_http(&done);
+    assert_eq!(sync.expire(ticket_id)["sessionStanding"], "renewing");
+
+    // A lagging tab puts back the token that was refused first.
+    let lagging = sync.set_session(OLD_TOKEN, &json!({}));
+    assert_eq!(lagging["sessionStanding"], "renewing", "{lagging}");
+}
+
+#[test]
 fn temporary_failure_retries_after_backoff_without_other_requests() {
     let mut sync = Sync::open(true, &json!({}));
     let challenge = sync.refuse_first_request();
