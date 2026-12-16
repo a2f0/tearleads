@@ -114,6 +114,8 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_doc_ids: Vec<String>,
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
+    pub(super) pull_only: bool,
+    terminally_purged: bool,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
@@ -148,6 +150,8 @@ impl DocumentSyncStepMachine {
             extra_prefetch_doc_ids: Vec::new(),
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
+            pull_only: false,
+            terminally_purged: false,
             pass_count: 0,
             pulled_multiple_pages: false,
             budget: PushLoopBudget::default(),
@@ -190,6 +194,22 @@ impl DocumentSyncStepMachine {
     pub fn with_prefetch_pull_targets(mut self, targets: Vec<(String, String, String)>) -> Self {
         self.extra_pull_targets = targets;
         self
+    }
+
+    /// Configures read-only pull mode: skips pushing queued local edits,
+    /// ancestor KEK repairs, and stale-bundle rekeys so read/backup commands
+    /// never mutate remote state or abort on unpushable local edits.
+    #[must_use]
+    pub const fn with_pull_only(mut self, pull_only: bool) -> Self {
+        self.pull_only = pull_only;
+        self
+    }
+
+    /// Returns `true` when this pass recovered and committed a verified
+    /// terminal document purge instead of syncing live content.
+    #[must_use]
+    pub const fn was_terminally_purged(&self) -> bool {
+        self.terminally_purged
     }
 
     /// Advances the machine until the next HTTP boundary or completion.
@@ -287,7 +307,10 @@ impl DocumentSyncStepMachine {
                             self.phase = DocSyncPhase::RecoverPurge(sub);
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
-                        SyncStepProgress::Done(()) => return Ok(SyncStepProgress::Done(())),
+                        SyncStepProgress::Done(()) => {
+                            self.terminally_purged = true;
+                            return Ok(SyncStepProgress::Done(()));
+                        }
                     }
                 }
                 DocSyncPhase::Done => return Ok(SyncStepProgress::Done(())),
@@ -305,8 +328,9 @@ impl DocumentSyncStepMachine {
                 self.document_id
             )));
         }
-        let has_queued_local =
-            !list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?.is_empty();
+        let has_queued_local = !self.pull_only
+            && !list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+                .is_empty();
         if let Some(proj) = deps
             .exec
             .take_prefetched_doc_projection(&self.document_id)

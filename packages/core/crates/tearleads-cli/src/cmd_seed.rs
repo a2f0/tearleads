@@ -13,7 +13,6 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::seed::spec::load_continuity_assets;
-use tearleads_engine::sync::mutations::ContainerMutationContext;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -30,9 +29,6 @@ use crate::io_ctx::{
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{api_label, plural, resolve_personal_account};
-use crate::sync_transfer_folders::{
-    caller_unwrap_keys_from_sync, group_policy_refs_from_sync, user_encryption_targets_from_sync,
-};
 use crate::trace::{Tracer, TracingHttpPort};
 
 struct SeedRunSummary {
@@ -134,6 +130,7 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             let additions = maybe_apply_member_additions(
                 &mut store,
                 client,
+                rng,
                 &mut account,
                 http_factory,
                 &params,
@@ -200,11 +197,11 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     });
     admin_client.set_session(auth_session.clone())?;
 
-    // Defense in depth: SyncKeyContext::bootstrap already requires a valid
+    // Defense in depth: CliSyncSession::bootstrap already requires a valid
     // device chain and complete key epochs, and this fails fast before any
     // `--roster` mutations if epoch 1 is ever missing.
     let epoch1_user_encryption_secret_key = account
-        .keys
+        .sync
         .own_epoch1_encryption_secret_key
         .clone()
         .ok_or_else(|| {
@@ -229,36 +226,26 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         None
     };
 
-    let caller_keys = caller_unwrap_keys_from_sync(&account.keys);
-    let user_targets = user_encryption_targets_from_sync(&account.keys);
-    let group_policies = group_policy_refs_from_sync(&account.keys);
-    let known_keks = account.keys.flat_container_keks();
+    let known_keks = account.sync.executor.known_container_keks().clone();
     let existing_grants = prepared_roster
         .as_ref()
         .map(|r| r.existing_grants.clone())
         .unwrap_or_default();
 
+    let mut held_citations = std::mem::take(&mut account.sync.held_citations);
     let online_input = SeedContinuityOnlineInput {
         organization_id: &account.author.organization_id,
         root_id: &account.root_id,
         root_projection,
         signing_private_key: &params.derived.keys.signing_secret_key,
         epoch1_user_encryption_secret_key: epoch1_user_encryption_secret_key.as_slice(),
-        mutation_ctx: ContainerMutationContext {
-            author: &account.author,
-            caller_keys: &caller_keys,
-            user_targets: &user_targets,
-            group_policies: &group_policies,
-            signer_public_keys: &account.keys.writer_public_keys,
-            now_iso: params.now_iso,
-        },
+        mutation_ctx: account.sync.executor.mutation_context(params.now_iso),
         container_projections: account.container_projections.clone(),
         known_keks,
         existing_grants,
         reference_date: Some(params.reference_date),
     };
 
-    let mut held_citations = std::mem::take(&mut account.keys.held_citations);
     let seed_res = invoke_seed_online_engine(
         store,
         client,
@@ -275,7 +262,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         tracer,
         inner_io,
     );
-    account.keys.held_citations = held_citations;
+    account.sync.held_citations = held_citations;
     seed_res
 }
 
@@ -372,6 +359,7 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
         TracingHttpPort<F::Port>,
         NativeClock,
     >,
+    rng: &mut tearleads_host::clock_rng::NativeRng,
     account: &mut crate::sync_transfer::PersonalAccountContext,
     http_factory: &F,
     params: &SeedSessionParams<'_>,
@@ -395,7 +383,8 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
         apply_online_member_additions(
             store,
             client,
-            &mut account.keys,
+            rng,
+            &mut account.sync,
             account.own_peer_id,
             http_factory,
             &additions_scope,

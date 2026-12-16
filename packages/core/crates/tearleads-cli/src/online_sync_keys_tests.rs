@@ -30,7 +30,7 @@ use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
-use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_keys::CliSyncSession;
 
 pub(crate) const TEST_ORIGIN: &str = "https://api.example.test";
 pub(crate) const NOW_ISO: &str = "2026-04-07T00:05:00.000Z";
@@ -297,7 +297,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
-    let mut keys = SyncKeyContext::default();
+    let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp::ok_routes(peer_routes(&fx));
     let clock = NativeClock;
     let mut client = make_authed_client(&mut http, &clock);
@@ -377,7 +377,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
-    let mut keys = SyncKeyContext::default();
+    let mut keys = CliSyncSession::empty_for_test();
     let dev_route = format!("/auth/device-states/{PEER_UID}");
     let mut routes = BTreeMap::new();
     let _ = routes.insert(

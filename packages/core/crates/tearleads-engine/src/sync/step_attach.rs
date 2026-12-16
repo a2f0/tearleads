@@ -40,6 +40,7 @@ pub struct AttachmentSyncStepMachine {
     document_id: String,
     warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
+    hydrate_only: bool,
     completed_downloads: Vec<HydratedAttachmentDownload>,
     phase: AttachPhase,
 }
@@ -62,6 +63,7 @@ impl AttachmentSyncStepMachine {
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
+            hydrate_only: false,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
@@ -70,6 +72,15 @@ impl AttachmentSyncStepMachine {
     /// Drains first-time attachment downloads persisted during hydration in this pass.
     pub fn take_completed_downloads(&mut self) -> Vec<HydratedAttachmentDownload> {
         std::mem::take(&mut self.completed_downloads)
+    }
+
+    /// Configures read-only hydration mode: skips pending local attachment
+    /// uploads and removed-slot detaches so read/backup commands only download
+    /// missing remote blobs.
+    #[must_use]
+    pub const fn with_hydrate_only(mut self, hydrate_only: bool) -> Self {
+        self.hydrate_only = hydrate_only;
+        self
     }
 
     /// Configures the upper bound in bytes for total downloaded blob size on
@@ -141,6 +152,27 @@ impl AttachmentSyncStepMachine {
         Ok(None)
     }
 
+    fn advance_after_kek_hydration(&mut self, doc_projection: Value) -> Result<(), SyncError> {
+        if self.hydrate_only {
+            let next = HydrateAttachmentsStep::new(
+                self.local_id.clone(),
+                self.document_id.clone(),
+                doc_projection,
+                self.download_limits,
+            );
+            self.phase = AttachPhase::HydrateMissing(Box::new(next));
+        } else {
+            let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
+            self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
+                self.local_id.clone(),
+                self.document_id.clone(),
+                doc_projection,
+                access,
+            )));
+        }
+        Ok(())
+    }
+
     fn step_phase<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -177,15 +209,7 @@ impl AttachmentSyncStepMachine {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    let access =
-                        build_attachment_access_material(&doc_projection, &self.document_id)?;
-                    self.phase =
-                        AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
-                            self.local_id.clone(),
-                            self.document_id.clone(),
-                            doc_projection,
-                            access,
-                        )));
+                    self.advance_after_kek_hydration(doc_projection)?;
                     Ok(None)
                 }
             },

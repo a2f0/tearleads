@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
@@ -25,8 +25,6 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::projections::query_document_writer_projections;
-use tearleads_engine::sync::projections_wire::DecodedDocumentProjectionItem;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
@@ -37,10 +35,6 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, printable, resolve_api_origin, resolve_credential,
     with_authenticated_session,
 };
-use crate::online_sync_attachments::append_doc_manifest_container_paths;
-use crate::online_sync_containers::verify_and_unwrap_container_path;
-use crate::online_sync_docs::{PullVerifiedDocumentInput, verify_and_pull_document};
-use crate::online_sync_keys::SyncKeyContext;
 use crate::seed_assets::FsSeedAssetSource;
 use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
 use crate::trace::Tracer;
@@ -127,6 +121,7 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             verify_all_fixtures(
                 &mut run,
                 client,
+                rng,
                 &cred.derived.keys.signing_secret_key,
                 tracer,
             )
@@ -141,9 +136,10 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     Ok(())
 }
 
-fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort + ?Sized>(
     run: &mut VerifyRun<'_>,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     signing_sk: &[u8],
     tracer: &Tracer,
 ) -> Result<VerifySummary, CliError> {
@@ -185,7 +181,7 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 continue;
             };
             let bytes = tracer.span(&format!("read {}", fixture.document.key), || {
-                verify_one_online_fixture(run, client, &doc_id, container_id, &fixture)
+                verify_one_online_fixture(run, client, rng, &doc_id, container_id, &fixture)
             })?;
             verified_bytes += bytes;
             verified_attachments += fixture.document.attachments.len();
@@ -218,7 +214,7 @@ fn find_contacts_container(
     signing_sk: &[u8],
 ) -> Result<String, CliError> {
     let v1_slot = derive_contacts_system_slot_v1(signing_sk)?;
-    let v2_slot = match account.keys.own_epoch1_encryption_secret_key.as_deref() {
+    let v2_slot = match account.sync.own_epoch1_encryption_secret_key.as_deref() {
         Some(secret_key) => Some(derive_contacts_system_slot_v2(secret_key)?),
         None => None,
     };
@@ -267,41 +263,39 @@ fn build_expected_fixtures(
     Ok(expected)
 }
 
-fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort + ?Sized>(
     run: &mut VerifyRun<'_>,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     document_id: &str,
     discovered_in: &str,
     fixture: &ExpectedFixture,
 ) -> Result<u64, CliError> {
-    let batch = query_document_writer_projections(
-        client,
-        &[document_id.to_owned()],
-        &mut run.account.keys.held_citations,
-    )?;
-    let projection = unwrap_verify_projection(batch.results, &fixture.document.key)?;
     let crypto = PureRustBulkCrypto;
-    let verified_paths = verify_fixture_container_paths(
-        &mut run.account.keys,
+    let stored_local_id =
+        find_document_by_server_id(run.store.db_mut(), DOCUMENTS_APP_KIND, document_id)?
+            .map_or_else(|| fixture.local_id.clone(), |d| d.local_id);
+    let _ = run.account.sync.pull_single_document(
         run.store.db_mut(),
         client,
-        crypto,
-        &projection,
+        &crypto,
+        rng,
+        &stored_local_id,
+        document_id,
         run.now_iso,
     )?;
+    let projection = run
+        .account
+        .sync
+        .executor
+        .cached_verified_doc_projection(document_id)
+        .cloned()
+        .ok_or_else(|| {
+            CliError::Runtime(format!("Projection query omitted {}", fixture.document.key))
+        })?;
     let doc_manifest = projection.get("documentManifest").ok_or_else(|| {
         SyncError::Protocol("document projection missing documentManifest".to_owned())
     })?;
-    let doc_kek_targets = projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-    })?;
-    let content_key_bundle = projection.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-    })?;
-    let history: &[Value] = projection
-        .get("documentManifestHistory")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice);
     let placement_head = check_projection_placement(
         doc_manifest,
         &run.account.author.organization_id,
@@ -309,31 +303,11 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         &fixture.expected_folder,
         &fixture.document.key,
     )?;
-    let stored_local_id =
-        find_document_by_server_id(run.store.db_mut(), DOCUMENTS_APP_KIND, document_id)?
-            .map_or_else(|| fixture.local_id.clone(), |d| d.local_id);
-    let doc_auth = verify_and_pull_document(
-        &mut run.account.keys,
-        run.store.db_mut(),
-        client,
-        &crypto,
-        &PullVerifiedDocumentInput {
-            app_kind: DOCUMENTS_APP_KIND,
-            local_id: &stored_local_id,
-            document_id,
-            organization_id: &run.account.author.organization_id,
-            primary_container_id: discovered_in,
-            own_peer_id: run.account.own_peer_id,
-            doc_manifest,
-            doc_manifest_history: history,
-            doc_kek_targets,
-            content_key_bundle,
-            doc_projection: &projection,
-            verified_paths: &verified_paths,
-            materialize: true,
-            now_iso: run.now_iso,
-        },
-    )?;
+    let doc_auth = run
+        .account
+        .sync
+        .executor
+        .current_document_authorization(&projection)?;
     verify_pulled_fixture_content(
         run,
         client,
@@ -343,56 +317,6 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         &doc_auth,
         fixture,
     )
-}
-
-fn unwrap_verify_projection(
-    results: Vec<DecodedDocumentProjectionItem>,
-    fixture_key: &str,
-) -> Result<Value, CliError> {
-    match results.into_iter().next() {
-        Some(DecodedDocumentProjectionItem::Projection { projection, .. }) => Ok(projection),
-        Some(DecodedDocumentProjectionItem::Failure { failure, .. }) => {
-            Err(CliError::Runtime(format!(
-                "Could not load projection for {fixture_key} (HTTP {}): {}",
-                failure.status, failure.error
-            )))
-        }
-        None => Err(CliError::Runtime(format!(
-            "Projection query omitted {fixture_key}"
-        ))),
-    }
-}
-
-fn verify_fixture_container_paths<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    keys: &mut SyncKeyContext,
-    storage: &mut impl tearleads_client::ports::StoragePort,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
-    projection: &Value,
-    now_iso: &str,
-) -> Result<Vec<Vec<Value>>, CliError> {
-    let auth_paths_raw = projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol("document projection missing authorizingContainerPaths".to_owned())
-        })?;
-    let mut verified_paths = Vec::with_capacity(auth_paths_raw.len());
-    for path_proj in auth_paths_raw {
-        verified_paths.push(verify_and_unwrap_container_path(
-            keys, storage, client, &crypto, path_proj, now_iso,
-        )?);
-    }
-    append_doc_manifest_container_paths(
-        keys,
-        storage,
-        client,
-        projection,
-        now_iso,
-        &mut verified_paths,
-    )?;
-    Ok(verified_paths)
 }
 
 fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
@@ -444,7 +368,23 @@ fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if prepared.is_empty() {
         return Ok(0);
     }
-    let keks_flat = run.account.keys.flat_container_keks();
+    let container_ids_and_projs: Vec<(String, Value)> = run
+        .account
+        .container_projections
+        .iter()
+        .map(|(cid, proj)| (cid.clone(), proj.clone()))
+        .collect();
+    for (cid, proj) in &container_ids_and_projs {
+        run.account.sync.ensure_container_kek_history(
+            run.store.db_mut(),
+            client,
+            &crypto,
+            cid,
+            proj,
+            run.now_iso,
+        )?;
+    }
+    let keks_flat = run.account.sync.executor.known_container_keks().clone();
     let (db, blobs) = run.store.split_mut();
     let verified_bytes = verify_document_attachments_online(
         db,
@@ -457,7 +397,7 @@ fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         &fixture.document.key,
         &prepared,
         doc_auth,
-        &run.account.keys.writer_public_keys,
+        run.account.sync.executor.signer_public_keys(),
         &keks_flat,
         run.now_iso,
     )?;

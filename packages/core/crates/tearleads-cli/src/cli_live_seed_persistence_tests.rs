@@ -40,9 +40,6 @@ use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_
 use crate::io_ctx::{CliEnv, derive_identity_from_phrase, with_authenticated_session};
 use crate::runner::run_cli;
 use crate::sync_transfer::resolve_personal_account;
-use crate::sync_transfer_folders::{
-    caller_unwrap_keys_from_sync, group_policy_refs_from_sync, user_encryption_targets_from_sync,
-};
 use crate::test_support::{MockIo, argv};
 use crate::trace::Tracer;
 
@@ -244,30 +241,23 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 .get(&archive_id)
                 .expect("Archive proj")
                 .clone();
-            let caller_keys = caller_unwrap_keys_from_sync(&acct.keys);
-            let user_targets = user_encryption_targets_from_sync(&acct.keys);
-            let group_policies = group_policy_refs_from_sync(&acct.keys);
-            let mut known_keks = acct.keys.flat_container_keks();
-            let ctx = ContainerMutationContext {
-                author: &acct.author,
-                caller_keys: &caller_keys,
-                user_targets: &user_targets,
-                group_policies: &group_policies,
-                signer_public_keys: &acct.keys.writer_public_keys,
-                now_iso: &now_iso,
-            };
-            let _ = move_container(
+            let mut known_keks = acct.sync.executor.known_container_keks().clone();
+            let mut held_citations = std::mem::take(&mut acct.sync.held_citations);
+            let ctx = acct.sync.executor.mutation_context(&now_iso);
+            let res = move_container(
                 mv_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
                 rng,
-                &mut acct.keys.held_citations,
+                &mut held_citations,
                 &src_proj,
                 &dst_proj,
                 false,
                 &ctx,
                 &mut known_keks,
-            )?;
+            );
+            acct.sync.held_citations = held_citations;
+            let _ = res?;
             Ok(())
         },
     )
@@ -362,16 +352,14 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 signer_public_key: dev_keys.signing_public_key,
                 signer_secret_key: dev_keys.signing_secret_key,
             };
-            let caller_keys = caller_unwrap_keys_from_sync(&acct.keys);
-            let user_targets = user_encryption_targets_from_sync(&acct.keys);
-            let group_policies = group_policy_refs_from_sync(&acct.keys);
-            let mut known_keks = acct.keys.flat_container_keks();
+            let mut known_keks = acct.sync.executor.known_container_keks().clone();
+            let mut held_citations = std::mem::take(&mut acct.sync.held_citations);
             let ctx = ContainerMutationContext {
                 author: &device_author,
-                caller_keys: &caller_keys,
-                user_targets: &user_targets,
-                group_policies: &group_policies,
-                signer_public_keys: &acct.keys.writer_public_keys,
+                caller_keys: acct.sync.executor.caller_keys(),
+                user_targets: acct.sync.executor.user_targets(),
+                group_policies: acct.sync.executor.group_policies(),
+                signer_public_keys: acct.sync.executor.signer_public_keys(),
                 now_iso: &now_iso,
             };
             let created = create_container(
@@ -379,7 +367,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 client,
                 &PureRustBulkCrypto,
                 rng,
-                &mut acct.keys.held_citations,
+                &mut held_citations,
                 root_proj,
                 None,
                 None,
@@ -387,7 +375,9 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 &[],
                 &ctx,
                 &mut known_keks,
-            )?;
+            );
+            acct.sync.held_citations = held_citations;
+            let created = created?;
             Ok(created.ack.container.container_id)
         },
     )

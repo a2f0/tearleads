@@ -9,11 +9,13 @@ use crate::blobs::BlobStorePort;
 
 use super::SyncError;
 use super::coordinator_types::SyncLaneExecutor;
+use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 use super::executor::{
     CreatedDocumentResult, DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome,
     VerifiedContainerProjection,
 };
 use super::executor_attach::execute_attachment_sync;
+use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_promote::promote_local_document_in_container;
@@ -24,6 +26,32 @@ use super::executor_keys::verify_and_unwrap_container_impl;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
+use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
+use super::step_doc::DocumentSyncStepMachine;
+use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
+
+/// Outcome of a single [`DefaultSyncLaneExecutor::sync_document_with_prefetch`] pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentSyncPassOutcome {
+    /// Document synced normally (live state materialized locally).
+    Synced,
+    /// Document was verified as terminally purged and torn down/detached locally.
+    TerminallyPurged,
+}
+
+/// Optional prefetch and mode settings for
+/// [`DefaultSyncLaneExecutor::sync_document_with_prefetch`].
+#[derive(Debug, Clone, Default)]
+pub struct DocumentSyncPrefetchOptions {
+    /// Additional document IDs to prefetch in a batched writer-projection query.
+    pub extra_prefetch_doc_ids: Vec<String>,
+    /// Additional `(container_id, metadata_document_id)` pairs to prefetch in a
+    /// batched container metadata query.
+    pub extra_prefetch_meta_containers: Vec<(String, String)>,
+    /// When `true`, performs a read-only pull without pushing queued local edits,
+    /// repairing ancestors, or rekeying stale bundles.
+    pub pull_only: bool,
+}
 
 impl DefaultSyncLaneExecutor {
     /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for `container_id`.
@@ -238,6 +266,111 @@ impl DefaultSyncLaneExecutor {
             checkpoint_manifest_hash,
             now_iso,
         )
+    }
+
+    /// Builds verified [`DocumentWriteAuthorizationEvidence`] for the current
+    /// head of a previously verified `DocumentWriterProjection`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if `doc_projection` is malformed.
+    pub fn current_document_authorization(
+        &self,
+        doc_projection: &Value,
+    ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+        build_current_document_authorization(doc_projection, &self.group_policies)
+    }
+
+    /// Runs one complete `DocumentSync` lane pass synchronously over `client`,
+    /// optionally batch-prefetching additional document projections or
+    /// `(container_id, metadata_document_id)` pairs in the same query round trip.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
+    /// crypto failure, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_document_with_prefetch<S, H, C, K, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        options: DocumentSyncPrefetchOptions,
+        now_iso: &str,
+    ) -> Result<DocumentSyncPassOutcome, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
+            .with_prefetch_doc_ids(options.extra_prefetch_doc_ids)
+            .with_prefetch_meta_containers(options.extra_prefetch_meta_containers)
+            .with_pull_only(options.pull_only);
+        run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| machine.step(deps, incoming),
+        )?;
+        Ok(if machine.was_terminally_purged() {
+            DocumentSyncPassOutcome::TerminallyPurged
+        } else {
+            DocumentSyncPassOutcome::Synced
+        })
+    }
+
+    /// Runs a read-only `AttachmentSync` hydration pass synchronously over `client`
+    /// (skipping pending uploads and removed-slot detaches) and returns every
+    /// first-time attachment download persisted during hydration.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
+    /// crypto failure, blob I/O error, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hydrate_attachments_with_downloads<S, H, B, C, K, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        blob_store: &mut B,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<Vec<HydratedAttachmentDownload>, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut machine =
+            AttachmentSyncStepMachine::new(local_id, document_id).with_hydrate_only(true);
+        run_step_machine_blocking_with_blobs(
+            self,
+            storage,
+            blob_store,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| machine.step(deps, incoming),
+        )?;
+        Ok(machine.take_completed_downloads())
     }
 }
 

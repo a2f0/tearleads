@@ -1,6 +1,14 @@
 use std::fs;
 use std::sync::atomic::Ordering;
 
+use tearleads_client::repos::attachments::{
+    PendingAttachmentRecord, list_pending_attachments, upsert_pending_attachment,
+};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
+};
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
@@ -9,7 +17,8 @@ use tearleads_host::targets::TargetName;
 use crate::cli_online_sync_tests::make_loopback_env;
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
-use crate::online_sync_mock_crypto::ORG_TEAM;
+use crate::online_sync_keys::DOCUMENTS_APP_KIND;
+use crate::online_sync_mock_crypto::{CTR_ROOT, DOC_NOTE, NOW, ORG_TEAM};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
@@ -264,5 +273,131 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         get_container_sync_watermark(db, &ContainerSyncLane::Parent(None))?.is_none(),
         "root watermark must be reset when out-of-scope roots were pruned"
     );
+    Ok(())
+}
+
+fn seed_unsent_local_edits_and_attachment(store: &mut NativeAccountStore) -> Result<(), CliError> {
+    let empty_doc = tearleads_engine::crdt::create_document_with_peer_id(77)
+        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let valid_loro_b64 = tearleads_engine::crdt::encode_base64(
+        &tearleads_engine::crdt::export_updates_since(&empty_doc, None)
+            .map_err(|e| CliError::Runtime(e.to_string()))?,
+    );
+    append_history_updates(
+        store.db_mut(),
+        &[
+            DocumentHistoryUpdate {
+                id: "local:queued-doc-edit".to_owned(),
+                app_kind: DOCUMENTS_APP_KIND.to_owned(),
+                local_id: DOC_NOTE.to_owned(),
+                update_data: valid_loro_b64.clone(),
+                created_at: NOW.to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id: "99999999-9999-4999-8999-999999999901".to_owned(),
+                    partial: None,
+                    rekey_count: 0,
+                },
+            },
+            DocumentHistoryUpdate {
+                id: "local:queued-meta-edit".to_owned(),
+                app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
+                local_id: CTR_ROOT.to_owned(),
+                update_data: valid_loro_b64,
+                created_at: NOW.to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id: "99999999-9999-4999-8999-999999999902".to_owned(),
+                    partial: None,
+                    rekey_count: 0,
+                },
+            },
+        ],
+    )?;
+    upsert_pending_attachment(
+        store.db_mut(),
+        &PendingAttachmentRecord {
+            local_id: DOC_NOTE.to_owned(),
+            slot_id: "att-pending-local".to_owned(),
+            name: "unsent.bin".to_owned(),
+            mime_type: Some("application/octet-stream".to_owned()),
+            storage_key: "local/pending-key".to_owned(),
+            byte_length: 16,
+            content_sha256: "a".repeat(64),
+            created_at: NOW.to_owned(),
+            requeued: false,
+            upload: None,
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+fn backup_and_ls_are_pull_and_hydrate_only_with_queued_edits_and_pending_attachments()
+-> Result<(), CliError> {
+    let fill = 0x58_u8;
+    let id = make_identity(fill)?;
+    let server =
+        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let tmp = TempDirGuard::new("pull-only")?;
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&data_dir)?;
+    let (mut env, _) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+
+    let tbu1 = tmp.path().join("first.tbu");
+    let tbu1_s = tbu1.to_string_lossy().into_owned();
+    let mut io1 = MockIo::new();
+    run_cli(
+        &argv(&["backup", &tbu1_s, "--env", "development", "--no-password"]),
+        &mut env,
+        &mut io1,
+    )?;
+
+    let mut store = NativeAccountStore::open_persistent(
+        &data_dir,
+        TargetName::Development,
+        &id.fingerprint,
+        &id.secret_key,
+        1_775_044_800_000,
+    )?;
+    seed_unsent_local_edits_and_attachment(&mut store)?;
+    store.close_now();
+
+    let mut ls_io = MockIo::new();
+    run_cli(&argv(&["ls", "--env", "development"]), &mut env, &mut ls_io)?;
+    assert!(ls_io.stdout_str().contains("My Vault  (ctr-root)"));
+
+    let tbu2 = tmp.path().join("second.tbu");
+    let tbu2_s = tbu2.to_string_lossy().into_owned();
+    let mut bkp_io = MockIo::new();
+    run_cli(
+        &argv(&["backup", &tbu2_s, "--env", "development", "--no-password"]),
+        &mut env,
+        &mut bkp_io,
+    )?;
+    assert!(tbu2.exists());
+
+    let mut verify_store = NativeAccountStore::open_persistent(
+        &data_dir,
+        TargetName::Development,
+        &id.fingerprint,
+        &id.secret_key,
+        1_775_044_800_000,
+    )?;
+    assert_eq!(
+        list_queued_history_updates(verify_store.db_mut(), DOCUMENTS_APP_KIND, DOC_NOTE)?.len(),
+        1,
+        "backup must leave queued document edits untouched"
+    );
+    assert_eq!(
+        list_queued_history_updates(verify_store.db_mut(), CONTAINER_METADATA_APP_KIND, CTR_ROOT)?
+            .len(),
+        1,
+        "ls/backup must leave queued metadata edits untouched"
+    );
+    assert_eq!(
+        list_pending_attachments(verify_store.db_mut(), DOC_NOTE)?.len(),
+        1,
+        "backup must leave pending attachment uploads untouched"
+    );
+    verify_store.close_now();
     Ok(())
 }

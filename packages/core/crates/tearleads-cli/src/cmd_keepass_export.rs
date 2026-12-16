@@ -209,7 +209,15 @@ where
     let subtree = collect_export_subtree(&account.containers, top, &account.metadata_ready_ids)?;
     let subtree_owned: Vec<ContainerRecord> = subtree.into_iter().cloned().collect();
     let subtree_refs: Vec<&ContainerRecord> = subtree_owned.iter().collect();
-    let docs = read_subtree_documents(&mut account, store, client, &subtree_refs, now_iso, tracer)?;
+    let docs = read_subtree_documents(
+        &mut account,
+        store,
+        client,
+        rng,
+        &subtree_refs,
+        now_iso,
+        tracer,
+    )?;
     let built = build_export_database(&subtree_owned, &docs)?;
     Ok((folder_id, folder_name, built))
 }

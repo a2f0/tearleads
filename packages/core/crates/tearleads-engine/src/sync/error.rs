@@ -81,6 +81,15 @@ pub enum SyncError {
     /// Malformed wire JSON, missing required field, or violated protocol invariant.
     #[error("protocol error: {0}")]
     Protocol(String),
+    /// Container writer projection omitted its `metadataDocument` payload.
+    #[error("container {container_id} metadataDocument missing")]
+    MetadataDocumentMissing {
+        /// Container whose metadata document was omitted by the projection response.
+        container_id: String,
+    },
+    /// Server reported `404 document_not_found` but `GET /documents/{id}/purge` returned `404`.
+    #[error("Remote document deletion is missing its signed purge proof")]
+    MissingPurgeProof,
     /// Stale ancestor KEK cannot be repaired by this caller (`ContainerKekRepairInaccessibleError`).
     #[error("container KEK repair inaccessible for container {container_id}")]
     ContainerKekRepairInaccessible {

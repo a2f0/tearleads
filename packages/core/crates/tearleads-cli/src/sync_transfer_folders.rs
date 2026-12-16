@@ -12,13 +12,11 @@ use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::{
     create_document_with_peer_id, derive_peer_id, encode_base64, export_all_updates,
     get_import_blob_metadata,
 };
-use tearleads_engine::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use tearleads_engine::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
@@ -27,20 +25,16 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult,
-    GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead, UserEncryptionTarget, create_container,
+    ContainerMutationAuthor, CreatedContainerResult, create_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::online_sync_keys::SyncKeyContext;
 use crate::sync_transfer::{PersonalAccountContext, extract_path_refs_and_hashes};
 use crate::trace::Tracer;
 
 const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
-const ML_KEM1024_PUBLIC_KEY_OFFSET: usize = 1536;
-const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -101,123 +95,6 @@ pub(crate) struct CreatedFolderEntry<T> {
     pub(crate) source: T,
 }
 
-/// Builds a [`CallerUnwrapKeys`] map from the user's ML-KEM-1024 secret keys
-/// and every unwrapped group principal key from `keys.principal_policy_snapshots`.
-#[must_use]
-pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwrapKeys {
-    let mut user_map = tearleads_core::canonical::StringMap::new();
-    for sk in &keys.user_unwrap_keys {
-        if let Some(pk) = sk
-            .get(ML_KEM1024_PUBLIC_KEY_OFFSET..)
-            .and_then(|tail| tail.get(..ML_KEM1024_PUBLIC_KEY_BYTES))
-        {
-            let fp = hex_lower(&sha256_bytes(pk));
-            let _ = user_map.insert(fp, sk.clone());
-        }
-    }
-    let mut group_map = tearleads_core::canonical::StringMap::new();
-    for ((ptype, _), snap) in &keys.principal_policy_snapshots {
-        if ptype != "group" {
-            continue;
-        }
-        if let Some(sk) = keys.principal_unwrap_keys.get(&snap.head.key_fingerprint) {
-            let epoch_id = derive_principal_recipient_key_epoch_id(
-                "group",
-                &snap.head.principal_id,
-                snap.head.key_epoch,
-                &snap.head.state_hash,
-            );
-            let _ = group_map.insert(epoch_id, sk.clone());
-        }
-    }
-    CallerUnwrapKeys {
-        user_secret_keys_by_fingerprint: user_map,
-        group_secret_keys_by_epoch_id: group_map,
-    }
-}
-
-/// Builds verified [`GroupPrincipalPolicyRef`] entries for every synced group policy.
-#[must_use]
-pub(crate) fn group_policy_refs_from_sync(
-    keys: &SyncKeyContext,
-) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
-    let mut out = tearleads_core::canonical::StringMap::new();
-    for ((ptype, _), snap) in &keys.principal_policy_snapshots {
-        if ptype != "group" {
-            continue;
-        }
-        let historical_heads = keys
-            .principal_policy_entries
-            .get(&("group".to_owned(), snap.head.principal_id.clone()))
-            .and_then(|entry| entry.get("history"))
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        let head = item.get("head")?;
-                        let members = item
-                            .get("members")
-                            .and_then(Value::as_array)
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_owned)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        Some(HistoricalGroupPrincipalHead {
-                            version: head.get("version")?.as_u64()?,
-                            key_epoch: head.get("keyEpoch")?.as_u64()?,
-                            state_hash: head.get("stateHash")?.as_str()?.to_owned(),
-                            key_fingerprint: head.get("keyFingerprint")?.as_str()?.to_owned(),
-                            member_user_ids: members,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let _ = out.insert(
-            snap.head.principal_id.clone(),
-            GroupPrincipalPolicyRef {
-                principal_id: snap.head.principal_id.clone(),
-                version: snap.head.version,
-                key_epoch: snap.head.key_epoch,
-                state_hash: snap.head.state_hash.clone(),
-                key_fingerprint: snap.head.key_fingerprint.clone(),
-                encapsulation_public_key_b64: snap.encapsulation_public_key.clone(),
-                member_user_ids: snap.projection.iter().map(|p| p.user_id.clone()).collect(),
-                historical_heads,
-            },
-        );
-    }
-    out
-}
-
-/// Converts verified [`MemberEncryptionTarget`]s from `keys` into [`UserEncryptionTarget`]s.
-#[must_use]
-pub(crate) fn user_encryption_targets_from_sync(
-    keys: &SyncKeyContext,
-) -> tearleads_core::canonical::StringMap<UserEncryptionTarget> {
-    let mut out = tearleads_core::canonical::StringMap::new();
-    for (uid, target) in &keys.user_encryption_targets {
-        if let Ok(key_epoch) = u32::try_from(target.user_key_epoch) {
-            let key_fingerprint = hex_lower(&sha256_bytes(&target.public_key));
-            let _ = out.insert(
-                uid.clone(),
-                UserEncryptionTarget {
-                    user_id: target.user_id.clone(),
-                    user_device_state_hash: target.user_device_state_hash.clone(),
-                    user_key_epoch: key_epoch,
-                    key_fingerprint,
-                    public_key: target.public_key.clone(),
-                },
-            );
-        }
-    }
-    out
-}
-
 /// Creates a parent-first hierarchy of child folders on the API (with each
 /// folder's display name pushed to its metadata document).
 #[allow(clippy::too_many_arguments)]
@@ -247,11 +124,7 @@ where
         .ok_or_else(|| {
             CliError::Runtime("Missing verified writer projection for root container.".to_owned())
         })?;
-    let mut known_keks = account.keys.flat_container_keks();
-    let mut created_keks: Vec<(String, String, Zeroizing<[u8; 32]>)> = Vec::new();
-    let caller_keys = caller_unwrap_keys_from_sync(&account.keys);
-    let user_targets = user_encryption_targets_from_sync(&account.keys);
-    let group_policies = group_policy_refs_from_sync(&account.keys);
+    let mut known_keks = account.sync.executor.known_container_keks().clone();
     let mut created = Vec::new();
     tracer.span("create folders", || {
         create_folder_recursive(
@@ -260,11 +133,7 @@ where
                 store,
                 client,
                 rng,
-                caller_keys: &caller_keys,
-                user_targets: &user_targets,
-                group_policies: &group_policies,
                 known_keks: &mut known_keks,
-                created_keks: &mut created_keks,
                 now_iso,
             },
             root_projection,
@@ -275,11 +144,12 @@ where
             &mut created,
         )
     })?;
-    for (child_id, ep_id, kek) in created_keks {
+    for (ep_id, kek) in known_keks {
         let _ = account
-            .keys
-            .container_keks_by_epoch_id
-            .insert(ep_id, (child_id, kek));
+            .sync
+            .executor
+            .known_container_keks_mut()
+            .insert(ep_id, kek);
     }
     Ok(created)
 }
@@ -289,11 +159,7 @@ struct CreateFolderEnv<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
     store: &'a mut NativeAccountStore,
     client: &'a mut SyncHttpClient<'c, H, K>,
     rng: &'a mut R,
-    caller_keys: &'a CallerUnwrapKeys,
-    user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-    group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    created_keks: &'a mut Vec<(String, String, Zeroizing<[u8; 32]>)>,
     now_iso: &'a str,
 }
 
@@ -314,28 +180,23 @@ where
     NameFn: Fn(&T) -> String,
 {
     let crypto = PureRustBulkCrypto;
-    let mutation_ctx = ContainerMutationContext {
-        author: &env.account.author,
-        caller_keys: env.caller_keys,
-        user_targets: env.user_targets,
-        group_policies: env.group_policies,
-        signer_public_keys: &env.account.keys.writer_public_keys,
-        now_iso: env.now_iso,
+    let created = {
+        let mutation_ctx = env.account.sync.executor.mutation_context(env.now_iso);
+        create_container(
+            env.store.db_mut(),
+            env.client,
+            &crypto,
+            env.rng,
+            &mut env.account.sync.held_citations,
+            parent_projection,
+            None,
+            None,
+            None,
+            &[],
+            &mutation_ctx,
+            env.known_keks,
+        )?
     };
-    let created = create_container(
-        env.store.db_mut(),
-        env.client,
-        &crypto,
-        env.rng,
-        &mut env.account.keys.held_citations,
-        parent_projection,
-        None,
-        None,
-        None,
-        &[],
-        &mutation_ctx,
-        env.known_keks,
-    )?;
 
     push_container_display_name(
         env.store.db_mut(),
@@ -349,11 +210,9 @@ where
     )?;
 
     let child_id = created.ack.container.container_id.clone();
-    env.created_keks.push((
-        child_id.clone(),
-        created.container_key_epoch_id,
-        created.container_kek,
-    ));
+    let _ = env
+        .known_keks
+        .insert(created.container_key_epoch_id, created.container_kek);
     let child_proj = created.writer_projection;
     let _ = env
         .account

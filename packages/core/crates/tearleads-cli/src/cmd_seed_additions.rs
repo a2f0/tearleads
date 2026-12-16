@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 
 use loro::PeerID;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_container_links,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::crdt::document_shape::{
     list_document_rows, read_document_text, read_raw_structured_fields,
 };
@@ -28,12 +29,10 @@ use tearleads_host::targets::TargetName;
 use crate::cmd_seed_additions_doc::{apply_one_member_task, refresh_owner_collaborative_docs};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
-use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::seed_registrar::with_factory_session;
 use crate::trace::Tracer;
-
-const DOCUMENTS_APP_KIND: &str = "documents";
 
 /// Summary of collaborative member additions applied during `seed --roster`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,13 +56,11 @@ pub(crate) struct MemberAdditionsScope<'a> {
 
 pub(crate) enum PendingMemberTask {
     Note {
-        folder_id: String,
         local_id: String,
         document_id: String,
         text: String,
     },
     File {
-        folder_id: String,
         local_id: String,
         document_id: String,
         addition: SeedFileAddition,
@@ -78,12 +75,14 @@ pub(crate) enum PendingMemberTask {
 pub(crate) fn apply_online_member_additions<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
     F: HttpPortFactory,
     I: CliIo,
 >(
     store: &mut NativeAccountStore,
     owner_client: &mut SyncHttpClient<'_, H, K>,
-    owner_keys: &mut SyncKeyContext,
+    owner_rng: &mut R,
+    owner_sync: &mut CliSyncSession,
     own_peer_id: PeerID,
     http_factory: &F,
     scope: &MemberAdditionsScope<'_>,
@@ -111,9 +110,8 @@ pub(crate) fn apply_online_member_additions<
     refresh_owner_collaborative_docs(
         store,
         owner_client,
-        owner_keys,
-        own_peer_id,
-        scope.owner_org_id,
+        owner_rng,
+        owner_sync,
         &targets,
         now_iso,
         tracer,
@@ -271,7 +269,6 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
                     out.entry(add.author.clone())
                         .or_default()
                         .push(PendingMemberTask::Note {
-                            folder_id: folder_id.clone(),
                             local_id: local_id.clone(),
                             document_id: doc_id.clone(),
                             text: add.text.clone(),
@@ -356,7 +353,6 @@ fn collect_folder_file_additions<S: StoragePort + ?Sized>(
                 out.entry(add.author.clone())
                     .or_default()
                     .push(PendingMemberTask::File {
-                        folder_id: folder_id.to_owned(),
                         local_id: local_id.clone(),
                         document_id: doc_id.clone(),
                         addition: add.clone(),
@@ -422,15 +418,21 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                 now_ms,
             )?;
             let res = (|| -> Result<(usize, usize), CliError> {
-                let mut keys = SyncKeyContext::bootstrap(
+                let mut peer_seed = [0_u8; 32];
+                rng.fill_bytes(&mut peer_seed)
+                    .map_err(|e| CliError::Runtime(e.to_string()))?;
+                let member_peer_id = derive_peer_id(&peer_seed);
+                let mut session = CliSyncSession::bootstrap(
                     store.db_mut(),
                     client,
                     &crypto,
                     derived,
                     &auth.session.user_id,
+                    scope.owner_org_id,
+                    member_peer_id,
                     &now_iso,
                 )?;
-                let _ = keys.resolve_signer_key(
+                let _ = session.resolve_signer_key(
                     store.db_mut(),
                     client,
                     scope.owner_user_id,
@@ -439,7 +441,7 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                     &now_iso,
                 )?;
                 sync_principal_and_unwrap(
-                    &mut keys,
+                    &mut session,
                     store.db_mut(),
                     client,
                     scope.owner_org_id,
@@ -451,17 +453,15 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                 let mut files_done = 0_usize;
                 for task in tasks {
                     let applied = apply_one_member_task(
-                        &mut keys,
+                        &mut session,
                         &mut store,
                         client,
                         crypto,
                         rng,
-                        scope.owner_org_id,
                         &auth.session.user_id,
                         derived,
                         task,
                         &now_iso,
-                        tracer,
                     )?;
                     if applied {
                         match task {

@@ -202,6 +202,72 @@ impl DefaultSyncLaneExecutor {
         self.verified_container_projections.get(container_id)
     }
 
+    /// Returns a previously verified document writer projection, if cached.
+    #[must_use]
+    pub fn cached_verified_doc_projection(&self, document_id: &str) -> Option<&Value> {
+        self.verified_doc_projections.get(document_id)
+    }
+
+    /// Returns `true` when `user_id`'s verified device-chain history already
+    /// records `state_hash`.
+    #[must_use]
+    pub fn has_trusted_chain_state_hash(&self, user_id: &str, state_hash: &str) -> bool {
+        self.trusted_chain_histories
+            .get(user_id)
+            .is_some_and(|hist| hist.has_state_hash(state_hash))
+    }
+
+    /// Returns `user_id`'s pinned `(root_key_fingerprint, root_signing_public_key)`
+    /// when their device-chain history has been verified.
+    #[must_use]
+    pub fn trusted_root_signer(&self, user_id: &str) -> Option<(&str, &[u8])> {
+        self.trusted_chain_histories
+            .get(user_id)
+            .map(super::executor_chains::TrustedUserChainHistory::root_signer)
+    }
+
+    /// Resolves verified ML-DSA-87 signer keys for every state in a principal
+    /// policy bundle against this executor's trusted device-chain histories.
+    ///
+    /// # Errors
+    /// Returns [`super::SyncError`] if any signer is unknown, revoked, or violates
+    /// device-chain monotonicity.
+    pub fn resolve_policy_signers_for_bundle(
+        &self,
+        bundle: &Value,
+    ) -> Result<Vec<super::principal_sync::PrincipalPolicySignerKey>, super::SyncError> {
+        super::executor_principal_signers::resolve_policy_signers_for_bundle(
+            bundle,
+            &self.signer_public_keys,
+            &self.trusted_chain_histories,
+        )
+    }
+
+    /// Ingests an already-verified `group` principal policy bundle, merging its
+    /// [`super::mutations::author::GroupPrincipalPolicyRef`] and unwrapping any
+    /// caller ML-KEM-1024 member envelope into `caller_keys`.
+    ///
+    /// # Errors
+    /// Returns [`super::SyncError`] if the bundle is malformed or an unwrapped
+    /// group KEM secret key disagrees with the signed `encapsulationPublicKey`.
+    pub fn ingest_verified_group_policy_bundle(
+        &mut self,
+        principal_id: &str,
+        bundle: &Value,
+    ) -> Result<(), super::SyncError> {
+        let policy =
+            super::executor_principals::parse_verified_group_policy_ref(bundle, principal_id)?;
+        let author_uid = self.author.signer_user_id.clone();
+        super::executor_principals::unwrap_current_group_kem_key(
+            bundle,
+            &policy,
+            &author_uid,
+            &mut self.caller_keys,
+        )?;
+        self.merge_group_policy(policy);
+        Ok(())
+    }
+
     /// Preserves verified trust maps, KEKs, and primed projections across
     /// credential re-installs for the same authenticated user (e.g. switching
     /// active organizations).

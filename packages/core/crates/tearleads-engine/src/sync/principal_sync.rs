@@ -140,6 +140,7 @@ where
         principal_id: req.principal_id,
         external_authority: req.external_authority,
         expected_reference: req.expected_reference,
+        force_unconditional: false,
         now_iso: req.now_iso,
     };
     sync_principal_policy_with_resolver(storage, client, &resolve_req, |_, _, _| {

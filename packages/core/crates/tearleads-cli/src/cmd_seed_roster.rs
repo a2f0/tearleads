@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
-use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_keys::CliSyncSession;
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
 
@@ -73,7 +73,7 @@ impl PreparedRosterState {
             },
             owner_signing_private_key: &derived.keys.signing_secret_key,
             owner_encryption_secret_key: account
-                .keys
+                .sync
                 .own_latest_encryption_secret_key
                 .as_deref()
                 .map(Vec::as_slice),
@@ -143,7 +143,7 @@ where
     )?;
 
     let organization_policy = account
-        .keys
+        .sync
         .principal_policy_snapshots
         .get(&("organization".to_owned(), organization_id.clone()))
         .cloned()
@@ -154,7 +154,7 @@ where
         parse_organization_authority_descriptor(&organization_policy.payload_ciphertext)?;
 
     let admin_snap = account
-        .keys
+        .sync
         .principal_policy_snapshots
         .get(&("group".to_owned(), descriptor.admin_group_id.clone()))
         .cloned()
@@ -162,7 +162,7 @@ where
             CliError::Runtime("Missing verified Admins group policy snapshot.".to_owned())
         })?;
     let member_group_policy = account
-        .keys
+        .sync
         .principal_policy_snapshots
         .get(&("group".to_owned(), descriptor.member_group_id.clone()))
         .cloned()
@@ -171,16 +171,16 @@ where
         })?;
 
     let (group_meta_container_id, group_meta_epoch_id, group_meta_kek) =
-        resolve_org_metadata_kek(account, &organization_id)?;
+        resolve_org_metadata_kek(store, sync_client, account, &organization_id, now_iso)?;
     let existing_custom_groups = collect_existing_custom_groups(
         &descriptor,
         &organization_id,
         &group_meta_container_id,
-        &account.keys,
+        &account.sync,
     );
     tracer.span("resolve existing member keys", || {
         resolve_existing_member_targets(
-            &mut account.keys,
+            &mut account.sync,
             store.db_mut(),
             sync_client,
             &owner_user_id,
@@ -198,9 +198,8 @@ where
         &derived.keys.signing_public_key,
         &derived.keys.encapsulation_public_key,
     )?;
-    let owner_encryption_target = account
-        .keys
-        .user_encryption_targets
+    let known_member_targets = account.sync.member_encryption_targets();
+    let owner_encryption_target = known_member_targets
         .get(&owner_user_id)
         .cloned()
         .ok_or_else(|| {
@@ -219,28 +218,37 @@ where
         directory_users,
         group_members,
         existing_grants,
-        known_member_targets: account.keys.user_encryption_targets.clone(),
+        known_member_targets,
         group_meta_container_id,
         group_meta_epoch_id,
         group_meta_kek,
     })
 }
 
-fn resolve_org_metadata_kek(
-    account: &PersonalAccountContext,
+fn resolve_org_metadata_kek<H, K>(
+    store: &mut NativeAccountStore,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    account: &mut PersonalAccountContext,
     organization_id: &str,
-) -> Result<(String, String, Zeroizing<[u8; 32]>), CliError> {
+    now_iso: &str,
+) -> Result<(String, String, Zeroizing<[u8; 32]>), CliError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let slot = derive_organization_system_slot(ORG_METADATA_SLOT_NAMESPACE, organization_id)?;
-    let meta_ctr = account
+    let meta_ctr_id = account
         .containers
         .iter()
         .find(|c| c.organization_id == organization_id && c.system_slot.as_deref() == Some(&slot))
+        .map(|c| c.id.clone())
         .ok_or_else(|| {
             CliError::Runtime("Missing Organization Metadata system container.".to_owned())
         })?;
     let proj = account
         .container_projections
-        .get(&meta_ctr.id)
+        .get(&meta_ctr_id)
+        .cloned()
         .ok_or_else(|| {
             CliError::Runtime("Missing Organization Metadata container projection.".to_owned())
         })?;
@@ -255,22 +263,32 @@ fn resolve_org_metadata_kek(
             CliError::Runtime(
                 "Organization Metadata projection missing containerKeyEpochId.".to_owned(),
             )
-        })?;
-    let (_, kek) = account
-        .keys
-        .container_keks_by_epoch_id
-        .get(epoch_id)
+        })?
+        .to_owned();
+    account.sync.ensure_container_kek_history(
+        store.db_mut(),
+        sync_client,
+        &PureRustBulkCrypto,
+        &meta_ctr_id,
+        &proj,
+        now_iso,
+    )?;
+    let kek = account
+        .sync
+        .executor
+        .known_container_keks()
+        .get(&epoch_id)
         .ok_or_else(|| {
             CliError::Runtime("Organization Metadata container KEK was not unwrapped.".to_owned())
         })?;
-    Ok((meta_ctr.id.clone(), epoch_id.to_owned(), kek.clone()))
+    Ok((meta_ctr_id, epoch_id, kek.clone()))
 }
 
 fn collect_existing_custom_groups(
     descriptor: &tearleads_engine::admin::policy_types::OrganizationAuthorityDescriptor,
     organization_id: &str,
     group_meta_container_id: &str,
-    keys: &SyncKeyContext,
+    sync: &CliSyncSession,
 ) -> BTreeMap<String, CurrentPrincipalPolicySnapshot> {
     let crypto = PureRustBulkCrypto;
     let mut existing_custom_groups = BTreeMap::new();
@@ -280,7 +298,7 @@ fn collect_existing_custom_groups(
         {
             continue;
         }
-        let Some(snap) = keys
+        let Some(snap) = sync
             .principal_policy_snapshots
             .get(&("group".to_owned(), head.principal_id.clone()))
             .cloned()
@@ -291,7 +309,7 @@ fn collect_existing_custom_groups(
             crypto,
             organization_id,
             group_meta_container_id,
-            keys,
+            sync,
             &head.principal_id,
             &snap.payload_ciphertext,
         ) {
@@ -303,7 +321,7 @@ fn collect_existing_custom_groups(
 
 #[allow(clippy::too_many_arguments)]
 fn resolve_existing_member_targets<S, H, K>(
-    keys: &mut SyncKeyContext,
+    sync: &mut CliSyncSession,
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     owner_user_id: &str,
@@ -333,7 +351,7 @@ where
         }
     }
     for uid in member_ids_to_resolve {
-        keys.ensure_user_chain_resolved(storage, sync_client, &uid, now_iso)?;
+        sync.ensure_user_chain_resolved(storage, sync_client, &uid, now_iso)?;
     }
     Ok(())
 }
@@ -342,14 +360,11 @@ fn try_decrypt_custom_group_name(
     crypto: PureRustBulkCrypto,
     organization_id: &str,
     meta_container_id: &str,
-    keys: &SyncKeyContext,
+    sync: &CliSyncSession,
     group_id: &str,
     payload: &str,
 ) -> Option<String> {
-    for (epoch_id, (cid, kek)) in &keys.container_keks_by_epoch_id {
-        if cid != meta_container_id {
-            continue;
-        }
+    for (epoch_id, kek) in sync.executor.known_container_keks() {
         let key = GroupMetadataKey {
             organization_id,
             container_id: meta_container_id,

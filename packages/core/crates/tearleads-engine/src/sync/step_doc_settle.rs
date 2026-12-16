@@ -84,6 +84,10 @@ impl DocumentSyncStepMachine {
             }
             self.pass_count = self.pass_count.saturating_add(1);
         }
+        if self.pull_only {
+            self.enter_pull_all(PullFinishAction::FinalizeSync)?;
+            return Ok(None);
+        }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         if queued.is_empty() {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;

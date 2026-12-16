@@ -18,6 +18,7 @@ use tearleads_engine::crdt::{
     create_document_with_peer_id, export_all_updates, get_import_blob_metadata,
 };
 use tearleads_engine::sync::crypto_dek::derive_document_content_key_commitment;
+use tearleads_engine::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use tearleads_engine::sync::crypto_records::{
     DocumentUpdateRecordMeta, encrypt_document_loro_update,
 };
@@ -166,19 +167,22 @@ pub(crate) fn build_document(
 ) -> Result<BuiltDoc, CliError> {
     let dek = [spec.dek_seed; 32];
     let (bundle, manifest_hash) = build_doc_manifest_bundle(fx, spec)?;
-    let target_hash = hex_lower(&sha256_bytes(
-        format!("doc-target:{}:{manifest_hash}", spec.doc_id).as_bytes(),
-    ));
+    let target_ref = json!({
+        "containerId": spec.container_id,
+        "containerManifestHash": spec.container_manifest_hash,
+        "containerKeyEpochId": spec.container_kek_epoch_id,
+        "containerKeyEpoch": 1,
+    });
+    let target_hash =
+        compute_document_content_key_target_hash(&Value::Array(vec![target_ref.clone()]))?;
     let kek_targets = json!({
         "documentId": spec.doc_id,
         "linkSetManifestHash": manifest_hash,
         "documentKeyTargetHash": target_hash,
-        "targets": [{
-            "containerId": spec.container_id,
-            "containerManifestHash": spec.container_manifest_hash,
-        }],
+        "targets": [target_ref],
     });
-    let content_key_bundle = build_doc_content_key_bundle(fx, spec, &dek, &manifest_hash)?;
+    let content_key_bundle =
+        build_doc_content_key_bundle(fx, spec, &dek, &manifest_hash, &target_hash)?;
     let sync_update = build_doc_sync_update(fx, spec, &dek, &manifest_hash, &target_hash)?;
     Ok(BuiltDoc {
         id: spec.doc_id.to_owned(),
@@ -232,7 +236,7 @@ fn build_doc_manifest_bundle(
     .map_err(|e| CliError::Runtime(e.to_string()))?
     .map_err(|e| CliError::Runtime(e.to_string()))?;
     let bundle = json!({
-        "event": { "event": event, "body": body },
+        "event": { "event": event, "body": body, "eventHash": event_hash },
         "manifest": manifest_val,
         "manifestHash": manifest_hash,
         "state": state,
@@ -245,6 +249,7 @@ fn build_doc_content_key_bundle(
     spec: &BuildDocSpec<'_>,
     dek: &[u8; 32],
     manifest_hash: &str,
+    target_hash: &str,
 ) -> Result<Value, CliError> {
     let commitment = derive_document_content_key_commitment(spec.doc_id, 1, dek)?;
     let mut sorted_auth: Vec<&str> = spec.authorizing_hashes.to_vec();
@@ -299,9 +304,11 @@ fn build_doc_content_key_bundle(
     Ok(json!({
         "documentId": spec.doc_id, "contentKeyEpoch": 1,
         "contentKeyCommitment": commitment, "linkSetManifestHash": manifest_hash,
+        "targetHash": target_hash,
         "signedBundle": unsigned_ckb,
         "targets": [{
             "containerId": spec.container_id,
+            "containerManifestHash": spec.container_manifest_hash,
             "containerKeyEpochId": spec.container_kek_epoch_id,
             "containerKeyEpoch": 1,
             "wrappingMetadata": {
