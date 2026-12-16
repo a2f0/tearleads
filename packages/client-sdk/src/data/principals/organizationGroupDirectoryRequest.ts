@@ -26,7 +26,7 @@ import {
   organizationDirectoryKeying,
 } from "./organizationDirectoryKeying";
 
-export function organizationGroupHead(
+function organizationGroupHead(
   head: ReferencedPrincipalHead,
 ): OrganizationGroupHead {
   if (head.principalType !== "group") {

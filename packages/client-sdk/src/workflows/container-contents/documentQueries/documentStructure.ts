@@ -14,8 +14,6 @@ import type {
 
 export type {
   DocumentStructuralMutationHost,
-  DocumentStructuralMutationRelinkInput,
-  DocumentStructuralMutationRuntime,
   MergeDocumentSummary,
   SetLinkedContainerIdsForDocument,
 } from "./documentStructureTypes";

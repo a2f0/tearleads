@@ -1,14 +1,8 @@
-import { parseArtifactSigner } from "@tearleads/crypto";
-import {
-  type CommitOrganizationGroupPolicyRequest,
-  CommitOrganizationGroupPolicyRequestSchema,
-  type CreateOrganizationGroupWithPolicyRequest,
-  CreateOrganizationGroupWithPolicyRequestSchema,
-  type DeleteOrganizationGroupRequest,
-  DeleteOrganizationGroupRequestSchema,
-  type OrganizationPrincipalPolicyRequest,
+import type {
+  CommitOrganizationGroupPolicyRequest,
+  CreateOrganizationGroupWithPolicyRequest,
+  DeleteOrganizationGroupRequest,
 } from "@tearleads/validators/request";
-import { isUuidV4String } from "@tearleads/validators/util";
 
 export type AuthoredPrincipalMutation =
   | {
@@ -26,99 +20,3 @@ export type AuthoredPrincipalMutation =
       readonly groupId: string;
       readonly request: DeleteOrganizationGroupRequest;
     };
-
-interface SignerScope {
-  readonly deviceSigner?:
-    | {
-        readonly deviceId: string;
-        readonly fingerprint: string;
-      }
-    | null
-    | undefined;
-  readonly organizationId: string;
-  readonly userId: string;
-  readonly signingFingerprint: string;
-}
-
-/** Validate authored inputs; opening an existing row authenticates it first. */
-export function readPrincipalMutation(
-  value: unknown,
-  scope: SignerScope,
-): AuthoredPrincipalMutation {
-  if (typeof value !== "object" || value === null)
-    throw new Error("Principal mutation journal payload is invalid");
-  const groupId: unknown = Reflect.get(value, "groupId");
-  const kind: unknown = Reflect.get(value, "kind");
-  const body: unknown = Reflect.get(value, "request");
-  if (typeof groupId !== "string" || !isUuidV4String(groupId))
-    throw new Error("Principal mutation journal group target is invalid");
-  if (kind === "group-create") {
-    const request = CreateOrganizationGroupWithPolicyRequestSchema.parse(body);
-    if (request.groupId !== groupId)
-      throw new Error("Group creation journal target differs");
-    assertStateScope(request.initialGroupPolicy.state, "group", groupId, scope);
-    assertStateScope(
-      request.organizationPolicy.state,
-      "organization",
-      scope.organizationId,
-      scope,
-    );
-    return { kind, groupId, request };
-  }
-  if (kind === "group-delete") {
-    const request = DeleteOrganizationGroupRequestSchema.parse(body);
-    assertStateScope(
-      request.organizationPolicy.state,
-      "organization",
-      scope.organizationId,
-      scope,
-    );
-    return { kind, groupId, request };
-  }
-  if (kind !== "compound")
-    throw new Error("Principal mutation journal operation is unsupported");
-  const request = CommitOrganizationGroupPolicyRequestSchema.parse(body);
-  assertStateScope(request.groupPolicy.state, "group", groupId, scope);
-  if (request.memberPolicy) {
-    // The server binds this signed group ID to the organization's Members group.
-    assertStateScope(
-      request.memberPolicy.state,
-      "group",
-      request.memberPolicy.state.principalId,
-      scope,
-    );
-    if (request.memberPolicy.state.principalId === groupId)
-      throw new Error(
-        "Principal mutation journal Members target is duplicated",
-      );
-  }
-  assertStateScope(
-    request.organizationPolicy.state,
-    "organization",
-    scope.organizationId,
-    scope,
-  );
-  return { kind, groupId, request };
-}
-
-function assertStateScope(
-  state: OrganizationPrincipalPolicyRequest["state"],
-  principalType: "organization" | "group",
-  principalId: string,
-  scope: SignerScope,
-) {
-  const cited = parseArtifactSigner(state.signerDeviceId);
-  const signerMatches =
-    cited.kind === "root"
-      ? state.signerUserKeyFingerprint === scope.signingFingerprint
-      : scope.deviceSigner != null &&
-        cited.deviceId === scope.deviceSigner.deviceId &&
-        state.signerUserKeyFingerprint === scope.deviceSigner.fingerprint;
-  if (
-    state.principalType !== principalType ||
-    state.principalId !== principalId ||
-    state.signerUserId !== scope.userId ||
-    !signerMatches
-  )
-    throw new Error("Principal mutation journal target or signer differs");
-}

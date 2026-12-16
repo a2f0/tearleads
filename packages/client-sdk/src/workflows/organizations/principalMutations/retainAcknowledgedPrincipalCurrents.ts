@@ -9,7 +9,6 @@ import { groupPolicyMutationHead } from "../groupPolicy/groupPolicyMutationHead"
 import { acknowledgedPrincipalPolicyCurrent } from "../principalPolicy/principalPolicyReceiptArtifacts";
 import { assertAcknowledgedDirectoryBindings } from "./acknowledgedDirectoryBindings";
 
-export type { AcknowledgedPrincipalCurrentRetirement } from "../../../data/persistence/principalCurrentAcknowledgementPersistence";
 export type { AcknowledgedPrincipalCurrentInput } from "../../principals/acknowledgements/acknowledgedPrincipalCurrents";
 
 /** How organization and group mutations check an acknowledgement they authored. */

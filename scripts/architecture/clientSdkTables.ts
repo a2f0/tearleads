@@ -76,11 +76,6 @@ export const identityTables = [
   "userDeviceEnrollments",
 ];
 
-export const syncCoordinationTables = [
-  "organizationSyncPauses",
-  "organizationSyncResumeResets",
-];
-
 export const keyingVerificationTables = [
   "accessManifestCheckpoints",
   "documentPurgeCheckpoints",

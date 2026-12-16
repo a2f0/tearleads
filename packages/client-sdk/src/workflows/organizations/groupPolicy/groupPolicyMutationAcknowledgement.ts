@@ -10,12 +10,8 @@ import {
   type VerifiedPrincipalPolicy,
   type VerifiedPrincipalPolicyCurrent,
 } from "@tearleads/crypto";
+import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import type {
-  CreateOrganizationGroupRequest,
-  PutPrincipalPolicyRequest,
-} from "@tearleads/validators/request";
-import type {
-  OrganizationGroupSummaryResponse,
   PrincipalPolicyBundleResponse,
   PrincipalPolicyMutationResponse,
   PrincipalStateResponse,
@@ -248,62 +244,4 @@ export async function prepareAuthoredGroupPolicy(
       createdAt: state.signedAt,
     },
   });
-}
-
-export async function acknowledgeInitialGroupPolicy(input: {
-  readonly organizationId: string;
-  readonly request: CreateOrganizationGroupRequest;
-  readonly response: OrganizationGroupSummaryResponse;
-  readonly stateHash: string;
-}): Promise<{
-  readonly bundle: PrincipalPolicyBundleResponse;
-  readonly policy: VerifiedPrincipalPolicy;
-}> {
-  await assertPolicyRequestCommitments(input.request.initialGroupPolicy);
-  const state = input.request.initialGroupPolicy.state;
-  if (
-    input.response.groupId !== input.request.groupId ||
-    input.response.organizationId !== input.organizationId ||
-    input.response.isBuiltin ||
-    input.response.currentState?.stateHash !== input.stateHash ||
-    input.response.currentState.version !== state.version ||
-    input.response.currentState.keyEpoch !== state.keyEpoch ||
-    input.response.currentState.keyFingerprint !== state.keyFingerprint ||
-    input.response.currentState.memberCount !== state.memberCount ||
-    state.principalType !== "group" ||
-    state.principalId !== input.request.groupId ||
-    state.version !== 1 ||
-    state.prevStateHash !== null
-  ) {
-    throw new Error("Created group policy acknowledgement mismatch");
-  }
-  const storedState = {
-    ...state,
-    createdAt: input.response.createdAt,
-    stateHash: input.stateHash,
-  };
-  const bundle: PrincipalPolicyBundleResponse = {
-    currentMemberEnvelopes: {
-      envelopes: input.request.initialGroupPolicy.memberEnvelopes,
-      epoch: state.keyEpoch,
-      principalId: state.principalId,
-      principalType: state.principalType,
-      stateHash: input.stateHash,
-    },
-    currentPayload: {
-      ciphertext: input.request.initialGroupPolicy.encryptedPayload.ciphertext,
-    },
-    currentProjection: input.request.initialGroupPolicy.projection,
-    currentGrants: input.request.initialGroupPolicy.grants,
-    currentState: storedState,
-    previousStates: [],
-  };
-  return {
-    bundle,
-    policy: verifiedPolicy({
-      projection: input.request.initialGroupPolicy.projection,
-      grants: input.request.initialGroupPolicy.grants,
-      state: storedState,
-    }),
-  };
 }

@@ -221,48 +221,37 @@ policies, standalone organization policies, group creation and group deletion
 before HTTP. Pending work shares one organization lane and blocks another
 mutation.
 [`AuthoredPrincipalMutation`](../../../packages/client-sdk/src/data/principals/principalMutationJournalShape.ts)
-records the kind and route;
-[`PrincipalMutationResponse`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalOperationReceipt.ts)
-covers the exact receipt variants. Advanced hosts use
-[`submitJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-and
-[`recoverJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-with durable SQLite, the actor's signing key and a current-lifetime guard. Their
-`PrincipalMutationJournalContext.submit` callback must dispatch every `kind` to
-its matching API route: `compound`, `group-create`, `group-delete`, or
-`organization`. Missing or unsupported kinds are rejected. A compound-only
-adapter cannot recover the other kinds. Keep unreadable pending bytes until the
-host explicitly acknowledges the unknown outcome and discards that exact row. An
-unknown result remains pending even if a later retry receives 403 or 409. A
-recovered receipt acknowledges a past request without advancing current pins.
+records the kind and route. The Rust engine journals compound, standalone
+organization, group-create, and group-delete requests before HTTP; pending work
+shares one organization lane and blocks another mutation until resolved or
+explicitly abandoned. Keep unreadable pending bytes until the host explicitly
+acknowledges the unknown outcome and discards that exact row. An unknown result
+remains pending even if a later retry receives 403 or 409. A recovered receipt
+acknowledges a past request without advancing current pins.
 `Organizations.loadPolicyHistory(beforeVersion?)` displays verified organization
 history in pages of 32 entries. The API supplies only their directory payloads,
 one boundary predecessor and compact public group sources. Historical group
 proofs do not admit current checkpoints. Custom hosts need private paged
 recovery; older-page errors remain retryable without clearing visible entries.
-Both runtime policy API variants may throw
-[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts)
+Runtime policy mutations may throw
+[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
 or
-[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts).
-[`readJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
-inspects saved work.
-[`abandonJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
-stops retries only after an explicit choice accepting its unknown outcome and
-matching that exact inspected request; it does not undo a remote commit. Later
-mutations still verify current policy. The organization facade exposes
-`readPendingPolicyMutation(organizationId)`,
+[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts).
+The organization facade exposes `readPendingPolicyMutation(organizationId)`,
 `retryPendingPolicyMutation(organizationId)` and `abandonPendingPolicyMutation`,
 whose
 [`AbandonOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts)
-includes the inspected request. Org Manager shows saved work and requires
-confirmation before stopping retries. Unreadable inspection throws
+includes the inspected request. Stopping retries requires an explicit choice
+accepting the unknown outcome and matching that exact inspected request; it does
+not undo a remote commit, and later mutations still verify current policy. Org
+Manager shows saved work and requires confirmation before stopping retries.
+Unreadable inspection throws
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts),
-distinguishing authentication and format failures. Advanced hosts can use
-[`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts);
-the facade exposes `discardUnreadablePolicyMutation` with
-[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts).
-Both require the inspected opaque record identifier and explicit unknown-outcome
-acknowledgement. They clear only unchanged unreadable bytes, without HTTP or pin
+distinguishing authentication and format failures. The facade exposes
+`discardUnreadablePolicyMutation` with
+[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),
+requiring the inspected opaque record identifier and explicit unknown-outcome
+acknowledgement. It clears only unchanged unreadable bytes, without HTTP or pin
 changes. Org Manager offers the same confirmed discard action. See
 [principal policy outcomes](../principals/principal-policy-outcomes.md) for
 scope and limits.
@@ -291,8 +280,7 @@ it must be current, since its new grantee could not repair it; the API refuses
 one below a stale chain with `container_ancestor_rekeys_required`.
 A group policy change rematerializes the group's granted containers, and a
 rekey or revoke among them is a rotation like any other:
-[`addOrganizationGroupUser`](../../../packages/client-sdk/src/workflows/organizations/principalPolicy/index.ts),
-`removeOrganizationGroupUser`, and the other group mutations answer the same
+group-membership and group-policy mutations answer the same
 refusal through the prepared batch's `carry` step, which re-signs the whole
 batch parent-first with the named rekeys woven in (a named container the batch
 already rotates is re-planned beneath them, never rotated twice), and retry
@@ -366,9 +354,9 @@ invented default or a request origin with the API base path stripped:
 
 | Root export | Identity material used by the writer |
 | --- | --- |
-| [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts), [`buildInitialMemberGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
+| [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
 | Organization policy request ([`register_policies.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register_policies.rs)) | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
-| `createOrganizationGroup` | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
+| Group creation (`organizations.createGroup`) | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
 | Registration ([`register.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register.rs)) | The local root’s [`deriveRegistrationOrganizationId(rootContainerId)`](../../../packages/client-sdk/src/workflows/registration/registrationIds.ts) fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
 
 `TearleadsOptions.identityTrustDomain` remains an optional host override. The
@@ -568,7 +556,7 @@ acknowledged plus causally closed pulled spans.
 as the server counts it, and `loadLocalDataUsage()` the last copy of it cached
 on this device. `loadDeviceDataUsage()` instead measures what this device
 stores for the active organization and resolves
-[`OrganizationDeviceDataUsage`](../../../packages/client-sdk/src/workflows/organizations/readModel/deviceDataUsage.ts),
+[`OrganizationDeviceDataUsage`](../../../packages/client-sdk/src/workflows/organizations/readModel/types.ts),
 or null when no organization runtime is active; it rejects if the local read
 fails. Its fields mirror `OrganizationDataUsage` without update counts:
 `documents.breakdown` holds one
