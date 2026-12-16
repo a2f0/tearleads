@@ -1,139 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
-import type { EngineClient, EngineClientCommand } from "@tearleads/client-sdk";
+import type { EngineClientCommand } from "@tearleads/client-sdk";
 import {
-  type EngineLiveSyncTarget,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
-  generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import {
-  resolveCanonicalApiOrigin,
-  type UseEngineLiveSyncInput,
-  useEngineLiveSync,
-} from "./useEngineLiveSync";
+  LiveSyncHarness,
+  makeLiveSyncFixture,
+  makeTarget,
+} from "../../../test/helpers/engineLiveSyncFixtures";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { resolveCanonicalApiOrigin } from "./useEngineLiveSync";
 
 afterEach(cleanup);
-
-function LiveSyncHarness({
-  input,
-}: {
-  readonly input: UseEngineLiveSyncInput;
-}) {
-  useEngineLiveSync(input);
-  return null;
-}
-
-function makeLiveSyncFixture(options?: {
-  readonly failFirstStart?: boolean;
-  readonly startRetryBaseDelayMs?: number;
-}) {
-  const dispatched: EngineClientCommand[] = [];
-  let emitSyncError: ((message: string) => void) | undefined;
-  const loggedErrors: string[] = [];
-  let startAttempts = 0;
-
-  const { client: baseClient } = createFakeEngineClient({
-    async dispatch(command) {
-      if (command.method === "getDeviceEnrollment") {
-        return {
-          enrollment: null,
-          kind: "deviceEnrollment",
-        };
-      }
-      dispatched.push(command);
-      if (command.method === "syncStart") {
-        startAttempts += 1;
-        if (options?.failFirstStart && startAttempts === 1) {
-          throw new Error("transient network glitch");
-        }
-      }
-      return {
-        kind: "syncStatus",
-        status: {
-          authenticated: true,
-          credentialsInstalled: command.method === "syncInstallCredentials",
-          effects: [],
-          lastWorkflowResult: null,
-          lifecycle: command.method === "syncLogout" ? "logged_out" : "active",
-          pendingAttachmentSyncs: [],
-          pendingDocumentSyncs: [],
-          pendingHttpRequestId: null,
-          primaryAttention: null,
-          realtimeState: "disconnected",
-          treeReady: false,
-        },
-      };
-    },
-  });
-  const client: EngineClient = {
-    ...baseClient,
-    onSyncError(listener) {
-      emitSyncError = listener;
-      return () => {
-        emitSyncError = undefined;
-      };
-    },
-  };
-
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const kemKeyPair = generateKemSeedAndKeyPair();
-  const baseInput: UseEngineLiveSyncInput = {
-    apiBaseUrl: "https://api.tearleads.com/v1",
-    authToken: "token-a",
-    crypto: {
-      artifactSigner: null,
-      encapsulationKeyPair: kemKeyPair,
-      signingFingerprint: "fp-user-1",
-      signingKeyPair,
-      userEncryptionSecretKeys: [kemKeyPair.secretKey],
-    },
-    enabled: true,
-    engineClient: client,
-    isAuthenticated: true,
-    logError: (msg) =>
-      loggedErrors.push(msg instanceof Error ? msg.message : msg),
-    online: true,
-    organizationId: "org-1",
-    signingFingerprint: "fp-user-1",
-    ...(options?.startRetryBaseDelayMs !== undefined
-      ? { startRetryBaseDelayMs: options.startRetryBaseDelayMs }
-      : {}),
-    syncEnabled: true,
-    userId: "user-1",
-  };
-
-  return {
-    baseInput,
-    dispatched,
-    emitError: (msg: string) => emitSyncError?.(msg),
-    kemKeyPair,
-    loggedErrors,
-    signingKeyPair,
-  };
-}
-
-function makeTarget(
-  overrides: Partial<EngineLiveSyncTarget> = {},
-): EngineLiveSyncTarget {
-  return {
-    apiOrigin: "https://api.example.test",
-    appKind: "documents",
-    authToken: "tok-1",
-    credentialsFingerprint: "cred-1",
-    deviceId: "dev-1",
-    online: true,
-    organizationId: "org-1",
-    userId: "user-1",
-    ...overrides,
-  };
-}
 
 test("transitionEngineLiveSyncState drives start, pending updates, session refresh, credentials, restart, and logout", () => {
   const t1 = makeTarget();
@@ -191,7 +76,12 @@ test("transitionEngineLiveSyncState drives start, pending updates, session refre
   });
   expect(offline.state.status).toBe("active");
   expect(offline.effects).toEqual([
-    { generation: 1, online: false, type: "set-online" },
+    {
+      afterWorkflows: false,
+      generation: 1,
+      online: false,
+      type: "set-online",
+    },
   ]);
   const onlineAgain = transitionEngineLiveSyncState(offline.state, {
     target: t3,
@@ -199,7 +89,12 @@ test("transitionEngineLiveSyncState drives start, pending updates, session refre
   });
   expect(onlineAgain.state.status).toBe("active");
   expect(onlineAgain.effects).toEqual([
-    { generation: 1, online: true, type: "set-online" },
+    {
+      afterWorkflows: false,
+      generation: 1,
+      online: true,
+      type: "set-online",
+    },
   ]);
 
   // Device ID change restarts sync from scratch with bumped generation.
@@ -462,38 +357,4 @@ test("useEngineLiveSync uses enrolled device signer on paired seedless installs"
     });
   }
   view.unmount();
-});
-
-test("useEngineLiveSync cycles syncSetOnline false->true on subscribeConnectionRefresh when running online", async () => {
-  const { baseInput, dispatched } = makeLiveSyncFixture();
-  let triggerRefresh: (() => void) | null = null;
-  const view = render(
-    <LiveSyncHarness
-      input={{
-        ...baseInput,
-        subscribeConnectionRefresh: (listener) => {
-          triggerRefresh = listener;
-          return () => {
-            triggerRefresh = null;
-          };
-        },
-      }}
-    />,
-  );
-  await waitFor(() =>
-    expect(dispatched.map((c) => c.method)).toEqual([
-      "syncStart",
-      "syncInstallCredentials",
-    ]),
-  );
-  act(() => triggerRefresh?.());
-  await waitFor(() =>
-    expect(
-      dispatched
-        .filter((c) => c.method === "syncSetOnline")
-        .map((c) => (c.method === "syncSetOnline" ? c.online : null)),
-    ).toEqual([false, true]),
-  );
-  view.unmount();
-  expect(triggerRefresh).toBeNull();
 });

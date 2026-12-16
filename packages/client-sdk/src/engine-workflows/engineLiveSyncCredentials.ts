@@ -242,6 +242,12 @@ export async function buildSyncCredentialsPayload(input: {
   };
 }
 
+/** The session to sync, before the host's suspension is applied to it. */
+export type EngineLiveSyncSessionTarget = Omit<
+  EngineLiveSyncTarget,
+  "suspended"
+>;
+
 export function buildLiveSyncTarget(params: {
   readonly apiOrigin: string | null;
   readonly authToken: string | null;
@@ -254,7 +260,7 @@ export function buildLiveSyncTarget(params: {
   readonly organizationId: string | null;
   readonly syncEnabled: boolean;
   readonly userId: string | null;
-}): EngineLiveSyncTarget | null {
+}): EngineLiveSyncSessionTarget | null {
   if (
     !params.enabled ||
     !params.engineClient ||

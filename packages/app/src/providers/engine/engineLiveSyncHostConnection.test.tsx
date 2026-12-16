@@ -1,0 +1,164 @@
+import { afterEach, expect, test } from "bun:test";
+import type { EngineClientCommand } from "@tearleads/client-sdk";
+import {
+  enqueueClientWorkflow,
+  INITIAL_ENGINE_LIVE_SYNC_STATE,
+  transitionEngineLiveSyncState,
+} from "@tearleads/client-sdk/engine-workflows";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  LiveSyncHarness,
+  makeLiveSyncFixture,
+  makeTarget,
+} from "../../../test/helpers/engineLiveSyncFixtures";
+import type { HostConnectionEvent } from "../../host/AppHostConfig";
+import type { UseEngineLiveSyncInput } from "./useEngineLiveSync";
+
+afterEach(cleanup);
+
+/** Lets every queued live sync effect reach the fake engine. */
+async function settleEffects(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+const methodsOf = (commands: ReadonlyArray<EngineClientCommand>) =>
+  commands.map((command) => command.method);
+
+async function waitForStarted(
+  dispatched: ReadonlyArray<EngineClientCommand>,
+): Promise<void> {
+  await waitFor(() =>
+    expect(methodsOf(dispatched)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+    ]),
+  );
+}
+
+async function renderWithHostConnection(
+  overrides: Partial<UseEngineLiveSyncInput> = {},
+) {
+  const { baseInput, dispatched } = makeLiveSyncFixture();
+  let listener: ((event: HostConnectionEvent) => void) | null = null;
+  const input: UseEngineLiveSyncInput = {
+    ...baseInput,
+    subscribeHostConnection: (next) => {
+      listener = next;
+      return () => {
+        listener = null;
+      };
+    },
+    ...overrides,
+  };
+  const view = render(<LiveSyncHarness input={input} />);
+  if (input.syncEnabled) await waitForStarted(dispatched);
+  const onlineCalls = () =>
+    dispatched.flatMap((command) =>
+      command.method === "syncSetOnline" ? [command.online] : [],
+    );
+  return {
+    dispatched,
+    emit: (event: HostConnectionEvent) => act(() => listener?.(event)),
+    input,
+    isSubscribed: () => listener !== null,
+    onlineCalls,
+    rerender: (next: Partial<UseEngineLiveSyncInput>) =>
+      view.rerender(<LiveSyncHarness input={{ ...input, ...next }} />),
+    unmount: () => view.unmount(),
+  };
+}
+
+test("a network-path change replaces the connection while sync is online", async () => {
+  const host = await renderWithHostConnection();
+  host.emit("path-changed");
+  await waitFor(() => expect(host.onlineCalls()).toEqual([false, true]));
+  host.unmount();
+  expect(host.isSubscribed()).toBe(false);
+});
+
+test("suspending pauses sync until the app resumes", async () => {
+  const host = await renderWithHostConnection();
+  host.emit("suspended");
+  await waitFor(() => expect(host.onlineCalls()).toEqual([false]));
+
+  // A path change in the background must not bring sync back.
+  host.emit("path-changed");
+  await settleEffects();
+  expect(host.onlineCalls()).toEqual([false]);
+
+  // Resuming reconnects once: going online already opens a new connection.
+  host.emit("resumed");
+  await settleEffects();
+  expect(host.onlineCalls()).toEqual([false, true]);
+});
+
+test("a resume nothing paused for still replaces the connection", async () => {
+  const host = await renderWithHostConnection();
+  host.emit("resumed");
+  await waitFor(() => expect(host.onlineCalls()).toEqual([false, true]));
+});
+
+test("suspending lets a remote workflow in flight finish first", async () => {
+  const host = await renderWithHostConnection();
+  const client = host.input.engineClient;
+  if (!client) throw new Error("expected an engine client");
+  let finishWorkflow = () => {};
+  const workflow = enqueueClientWorkflow(
+    client,
+    () =>
+      new Promise<void>((resolve) => {
+        finishWorkflow = resolve;
+      }),
+  );
+  host.emit("suspended");
+  await settleEffects();
+  expect(host.onlineCalls()).toEqual([]);
+
+  finishWorkflow();
+  await workflow;
+  await waitFor(() => expect(host.onlineCalls()).toEqual([false]));
+});
+
+test("the device going offline does not wait for a remote workflow", async () => {
+  const host = await renderWithHostConnection();
+  const client = host.input.engineClient;
+  if (!client) throw new Error("expected an engine client");
+  void enqueueClientWorkflow(client, () => new Promise<void>(() => {}));
+  host.rerender({ online: false });
+  await waitFor(() => expect(host.onlineCalls()).toEqual([false]));
+});
+
+test("sync signed into while suspended starts when the app resumes", async () => {
+  const host = await renderWithHostConnection({ syncEnabled: false });
+  host.emit("suspended");
+  host.rerender({ syncEnabled: true });
+  await settleEffects();
+  expect(host.dispatched).toEqual([]);
+
+  host.emit("resumed");
+  await waitForStarted(host.dispatched);
+});
+
+test("suspending while sync starts takes it offline once started", () => {
+  const starting = transitionEngineLiveSyncState(
+    INITIAL_ENGINE_LIVE_SYNC_STATE,
+    { target: makeTarget(), type: "inputs-changed" },
+  );
+  const suspended = transitionEngineLiveSyncState(starting.state, {
+    target: makeTarget({ suspended: true }),
+    type: "inputs-changed",
+  });
+  const started = transitionEngineLiveSyncState(suspended.state, {
+    generation: 1,
+    type: "start-succeeded",
+  });
+  expect(started.state).toMatchObject({ online: false, status: "active" });
+  expect(started.effects.at(-1)).toEqual({
+    afterWorkflows: true,
+    generation: 1,
+    online: false,
+    type: "set-online",
+  });
+});

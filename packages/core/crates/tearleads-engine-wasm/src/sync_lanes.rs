@@ -12,9 +12,7 @@ use tearleads_engine::sync::containers::{
     ParentLaneBatchEntry, ParentLaneCrawlOutcome, ParentLaneMode, ROOT_MEMBERSHIP_LANE_ID,
     RootMembershipSweep, SyncWatermarkWire, step_container_parent_lanes_batch,
 };
-use tearleads_engine::sync::coordinator::{
-    AdmittedLane, SyncEngine, SyncLaneKind, classify_sync_error,
-};
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -112,14 +110,8 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
-        let _ = self
-            .last_lane_errors
-            .insert(admitted_key.to_owned(), err.to_string());
         self.engine
-            .record_lane_refusal(admitted_key, Some(classify_sync_error(err)));
-        self.engine
-            .scheduler_mut()
-            .settle_failure(admitted_key, admitted_token, now_ms, true);
+            .settle_failed_lane(admitted_key, admitted_token, now_ms, err);
     }
 
     fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {
@@ -204,18 +196,14 @@ impl WasmSyncRuntime {
         {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
         if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
             .is_some()
         {
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_some() {
@@ -252,9 +240,7 @@ impl WasmSyncRuntime {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["sync-queues".to_owned()],
         });
-        self.engine
-            .scheduler_mut()
-            .settle_success(&admitted.key, admitted.token);
+        self.engine.settle_lane(&admitted.key, admitted.token);
         Ok(LaneStartOutcome::Settled)
     }
 
@@ -303,8 +289,7 @@ impl WasmSyncRuntime {
                         .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
                     self.on_parent_lane_failed(Some(p), refresh_epoch);
                     self.engine
-                        .scheduler_mut()
-                        .settle_success(&lane_admitted.key, lane_admitted.token);
+                        .settle_lane(&lane_admitted.key, lane_admitted.token);
                     continue;
                 }
                 if get_container_tombstone(&mut storage, p)
@@ -313,8 +298,7 @@ impl WasmSyncRuntime {
                 {
                     self.on_parent_lane_failed(Some(p), refresh_epoch);
                     self.engine
-                        .scheduler_mut()
-                        .settle_success(&lane_admitted.key, lane_admitted.token);
+                        .settle_lane(&lane_admitted.key, lane_admitted.token);
                     continue;
                 }
             }
@@ -397,9 +381,7 @@ impl WasmSyncRuntime {
         ) {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
 

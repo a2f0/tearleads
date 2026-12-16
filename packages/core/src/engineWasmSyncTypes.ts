@@ -267,6 +267,7 @@ export interface EngineWasmSyncStatus {
   readonly rootListingConfirmedAt?: string | null;
   readonly rootRefreshInProgress?: boolean;
   readonly discoveryHttpInFlight?: boolean;
+  /** Latest error text of each sync lane and realtime step failing now. */
   readonly lastLaneErrors?: Readonly<Record<string, string>>;
   readonly organizationMembershipsRevision?: string | null;
   readonly organizationMemberships?: ReadonlyArray<EngineWasmOrganizationMembership>;
@@ -372,9 +373,16 @@ export interface EngineWasmSyncMethods {
     requestId: number,
     response: EngineWasmSyncHttpResponse,
   ): EngineWasmSyncStatus;
+  /**
+   * Reports that a request ended without a usable response. The engine retries
+   * a transport failure quietly; set `responseRejected` when a response did
+   * arrive but the host refused it (over its size limit), which needs attention
+   * because every retry would end the same way.
+   */
   syncDeliverHttpError(
     requestId: number,
     message: string,
+    responseRejected?: boolean,
   ): EngineWasmSyncStatus;
   syncOnWsOpen(): EngineWasmSyncStatus;
   syncOnWsFrame(text: string): EngineWasmSyncStatus;

@@ -243,7 +243,7 @@ fn http_port_initiates_native_tls_handshake_for_https_urls()
         headers: Vec::new(),
         body: Vec::new(),
     });
-    assert!(matches!(res, Err(PortError::Io(_))));
+    assert!(matches!(res, Err(PortError::Network(_))));
     let client_hello_prefix = observed.join().unwrap_or([0, 0]);
     assert_eq!(
         client_hello_prefix,
@@ -265,7 +265,7 @@ fn websocket_port_honors_handshake_timeout_on_stalled_server()
     });
     let mut ws = NativeWebSocketPort::with_timeout(Duration::from_millis(80));
     let res = ws.connect(&format!("ws://127.0.0.1:{port}/events"));
-    assert!(matches!(res, Err(PortError::Io(_))));
+    assert!(matches!(res, Err(PortError::Network(_))));
     assert_eq!(ws.state(), WebSocketState::Closed);
     Ok(())
 }

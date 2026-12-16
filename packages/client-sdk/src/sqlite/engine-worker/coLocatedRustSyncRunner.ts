@@ -371,7 +371,11 @@ export class CoLocatedRustSyncEffectRunner {
       return;
     }
     await this.deliverCallback(gen, (engine) =>
-      engine.syncDeliverHttpError(requestId, outcome.message),
+      engine.syncDeliverHttpError(
+        requestId,
+        outcome.message,
+        outcome.responseRejected,
+      ),
     );
   }
 

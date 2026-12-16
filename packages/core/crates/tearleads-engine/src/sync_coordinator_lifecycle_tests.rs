@@ -418,3 +418,33 @@ fn lane_scheduler_backs_off_exponentially_caps_at_max_and_re_admits_after_expiry
     sched.settle_success(&recovered.key, recovered.token);
     assert!(sched.admit_next(now + 1).is_none());
 }
+
+#[test]
+fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
+    use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
+
+    let doc = |id: &str| SyncLaneKind::DocumentSync {
+        local_id: format!("loc-{id}"),
+        document_id: id.to_owned(),
+    };
+    let mut sched = SyncLaneScheduler::new();
+    sched.request_immediate(doc("failed"), None);
+    let failed = sched.admit_next(1_000).unwrap();
+    sched.settle_failure(&failed.key, failed.token, 1_000, true);
+    sched.request_immediate(doc("new"), None);
+
+    // Reconnect one millisecond into the backoff: the failed lane is due now and
+    // runs before the lane that has never run.
+    sched.retry_failed_lanes_first();
+    let retried = sched.admit_next(1_001).unwrap();
+    assert_eq!(retried.key, "doc:failed");
+
+    // Going offline mid-retry is not a success: the next failure backs off longer.
+    sched.settle_interrupted(&retried.key, retried.token);
+    sched.request_immediate(doc("failed"), None);
+    assert_eq!(sched.admit_next(1_002).unwrap().key, "doc:new");
+    let again = sched.admit_next(1_003).unwrap();
+    sched.settle_failure(&again.key, again.token, 1_003, true);
+    assert!(sched.admit_next(1_003 + 3_999).is_none());
+    assert_eq!(sched.admit_next(1_003 + 4_000).unwrap().key, "doc:failed");
+}

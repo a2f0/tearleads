@@ -10,6 +10,12 @@ export interface EngineLiveSyncTarget extends EngineLiveSyncConfigKey {
   readonly credentialsFingerprint: string | null;
   readonly online: boolean;
   readonly organizationId: string;
+  /** The host app is in the background, where the OS withholds the network. */
+  readonly suspended: boolean;
+}
+
+function canConnect(target: EngineLiveSyncTarget): boolean {
+  return target.online && !target.suspended;
 }
 
 export const DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS = 2_000;
@@ -84,6 +90,12 @@ export type EngineLiveSyncEffect =
       readonly type: "install-credentials";
     }
   | {
+      /**
+       * Let remote workflows already in flight finish first. Going offline
+       * cancels them, which a suspended app need not do: its network still
+       * works for a moment.
+       */
+      readonly afterWorkflows: boolean;
       readonly generation: number;
       readonly online: boolean;
       readonly type: "set-online";
@@ -119,6 +131,18 @@ function sameConfigKey(
     a.deviceId === b.deviceId &&
     a.userId === b.userId
   );
+}
+
+function setOnlineEffect(
+  generation: number,
+  target: EngineLiveSyncTarget,
+): EngineLiveSyncEffect {
+  return {
+    afterWorkflows: target.online && target.suspended,
+    generation,
+    online: canConnect(target),
+    type: "set-online",
+  };
 }
 
 function startTarget(
@@ -163,7 +187,7 @@ function transitionActiveInputs(
     return stopWithLogout(state.generation);
   }
   if (!sameConfigKey(state.config, configKeyOf(target))) {
-    return target.online
+    return canConnect(target)
       ? startTarget(state.generation + 1, target)
       : stopWithLogout(state.generation);
   }
@@ -189,12 +213,8 @@ function transitionActiveInputs(
       type: "install-credentials",
     });
   }
-  if (target.online !== state.online) {
-    effects.push({
-      generation: state.generation,
-      online: target.online,
-      type: "set-online",
-    });
+  if (canConnect(target) !== state.online) {
+    effects.push(setOnlineEffect(state.generation, target));
   }
   if (effects.length === 0) {
     return { effects, state };
@@ -204,7 +224,7 @@ function transitionActiveInputs(
     state: {
       ...state,
       installedCredentialsFingerprint: nextCredentialsFp,
-      online: target.online,
+      online: canConnect(target),
       sessionToken: nextSessionToken,
     },
   };
@@ -216,7 +236,7 @@ function transitionInputsChanged(
 ): EngineLiveSyncTransition {
   switch (state.status) {
     case "stopped":
-      return target?.online
+      return target && canConnect(target)
         ? startTarget(state.generation + 1, target)
         : { effects: [], state };
     case "starting":
@@ -224,7 +244,7 @@ function transitionInputsChanged(
         ? { effects: [], state: { ...state, pendingTarget: target } }
         : stopWithLogout(state.generation);
     case "retrying":
-      if (!target?.online) {
+      if (!target || !canConnect(target)) {
         return {
           effects: [],
           state: { generation: state.generation + 1, status: "stopped" },
@@ -252,7 +272,7 @@ function transitionStartSucceeded(
   }
   const effective = state.pendingTarget ?? state.target;
   if (!sameConfigKey(state.startedConfig, configKeyOf(effective))) {
-    return effective.online
+    return canConnect(effective)
       ? startTarget(state.generation + 1, effective)
       : stopWithLogout(state.generation);
   }
@@ -271,12 +291,8 @@ function transitionStartSucceeded(
       type: "install-credentials",
     });
   }
-  if (!effective.online) {
-    effects.push({
-      generation: state.generation,
-      online: false,
-      type: "set-online",
-    });
+  if (!canConnect(effective)) {
+    effects.push(setOnlineEffect(state.generation, effective));
   }
   return {
     effects,
@@ -284,7 +300,7 @@ function transitionStartSucceeded(
       config: state.startedConfig,
       generation: state.generation,
       installedCredentialsFingerprint: effective.credentialsFingerprint,
-      online: effective.online,
+      online: canConnect(effective),
       sessionToken: effective.authToken,
       status: "active",
     },

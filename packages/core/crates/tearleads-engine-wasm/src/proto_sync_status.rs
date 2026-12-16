@@ -356,9 +356,9 @@ pub(crate) fn encode_sync_status_proto(
         })
         .collect();
     let last_lane_errors = rt
-        .last_lane_errors
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .engine
+        .lane_errors()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
 
     SyncStatus {

@@ -247,8 +247,15 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let message = req_str(params, "message")?.to_owned();
+    // A response the host received but rejected (over its size limit) fails the
+    // same way on every retry, so it is not a transport failure.
+    let err = if opt_bool(params, "responseRejected", false)? {
+        PortError::Io(message)
+    } else {
+        PortError::Network(message)
+    };
     let (runtime, blob_enc) = split_sync(state)?;
-    Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
+    Ok(runtime.deliver_http(host, blob_enc, request_id, Err(err)))
 }
 
 pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(

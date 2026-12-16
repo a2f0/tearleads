@@ -26,7 +26,7 @@ use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor,
-    classify_sync_error, extract_restoration_leaf_bundle, load_interest_nodes,
+    extract_restoration_leaf_bundle, load_interest_nodes,
 };
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
@@ -404,11 +404,8 @@ impl SyncEngine {
         match load_interest_nodes(deps.storage)
             .and_then(|nodes| self.realtime_mut().sync_interest(deps.ws, &nodes, ready))
         {
-            Ok(()) => self.record_lane_refusal("realtime:interest", None),
-            Err(err) => {
-                self.realtime_mut().mark_interest_resync_needed();
-                self.record_lane_refusal("realtime:interest", Some(classify_sync_error(&err)));
-            }
+            Ok(()) => self.clear_lane_failure("realtime:interest"),
+            Err(err) => self.record_interest_sync_error(&err),
         }
         Ok(true)
     }

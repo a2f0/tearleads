@@ -1,6 +1,5 @@
-import { encodeBase64 } from "./engineWasmCodec";
-import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import { decodeSyncStatus } from "./engineWasmSyncDecoders";
+import { encodeSyncHttpResponseParams } from "./engineWasmSyncHttpParams";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 
 export type AsyncSyncCallJson = (
@@ -102,20 +101,19 @@ export function createAsyncSyncMethods(
   return {
     ...createAsyncRemoteWorkflowMethods(callJson),
     ...createAsyncSyncQueryMethods(callJson),
-    async syncDeliverHttpError(requestId, message) {
+    async syncDeliverHttpError(requestId, message, responseRejected = false) {
       return decodeSyncStatus(
-        await callJson("syncDeliverHttpError", { message, requestId }),
+        await callJson("syncDeliverHttpError", {
+          message,
+          requestId,
+          responseRejected,
+        }),
       );
     },
     async syncDeliverHttpResponse(requestId, response) {
-      assertBoundedSyncHttpBody(response.body);
+      const params = encodeSyncHttpResponseParams(requestId, response);
       return decodeSyncStatus(
-        await callJson("syncDeliverHttpResponse", {
-          bodyBase64: encodeBase64(response.body),
-          headers: response.headers,
-          requestId,
-          status: response.status,
-        }),
+        await callJson("syncDeliverHttpResponse", params),
       );
     },
     async syncInit(config) {

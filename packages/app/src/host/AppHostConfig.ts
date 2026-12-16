@@ -100,11 +100,22 @@ type CreateFileSaverFn = () => FileSaver;
 export type CreateNetworkStatusFn = () => NetworkStatusSource;
 
 /**
- * Subscribes to native connection-validity boundaries. Capacitor supplies this
- * for app resumes and transport changes because an iOS WebView can retain a
- * WebSocket that reports `OPEN` after its underlying path has died.
+ * A change to whether the host's connections can be trusted:
+ * - `suspended`: the app left the foreground, where the OS can withhold its
+ *   network, so sync pauses instead of failing.
+ * - `resumed`: the app returned to the foreground.
+ * - `path-changed`: the network path changed, for example Wi-Fi to cellular.
  */
-export type SubscribeConnectionRefreshFn = (listener: () => void) => () => void;
+export type HostConnectionEvent = "path-changed" | "resumed" | "suspended";
+
+/**
+ * Subscribes to native connection boundaries. Capacitor supplies this because
+ * an iOS WebView can retain a WebSocket that reports `OPEN` after its
+ * underlying path has died, and Android withholds a background app's network.
+ */
+export type SubscribeHostConnectionFn = (
+  listener: (event: HostConnectionEvent) => void,
+) => () => void;
 /** Supplies native keyboard state when WebView resizing hides viewport changes. */
 export type SubscribeKeyboardVisibilityFn = (
   listener: (visible: boolean) => void,
@@ -223,9 +234,7 @@ export interface AppHostConfigOptions {
    */
   readonly createPasswordKeychain?: CreatePasswordKeychainFn | undefined;
   readonly createScanner?: CreateScannerFn | undefined;
-  readonly subscribeConnectionRefresh?:
-    | SubscribeConnectionRefreshFn
-    | undefined;
+  readonly subscribeHostConnection?: SubscribeHostConnectionFn | undefined;
   readonly subscribeKeyboardVisibility?:
     | SubscribeKeyboardVisibilityFn
     | undefined;

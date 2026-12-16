@@ -274,6 +274,11 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
         throw new Error("expected syncStatus");
       }
       expect(status.payload.status.pendingHttpRequestId).toBeNull();
+      // Nothing refused the request, so sync retries without raising an error.
+      expect(status.payload.status.primaryAttention).toBeNull();
+      expect(
+        Object.values(status.payload.status.lastLaneErrors ?? {}).join(),
+      ).toContain("timed out");
     } finally {
       host.dispose();
     }

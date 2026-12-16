@@ -16,6 +16,13 @@ pub const DEFAULT_LANE_BACKOFF_MS: u64 = 2_000;
 /// Maximum local backoff delay (`60_000 ms`).
 pub const MAX_LANE_BACKOFF_MS: u64 = 60_000;
 
+/// Run order of a failed lane moved to the front of its priority on reconnect.
+const RETRY_FIRST_RUN_ORDER: u64 = 0;
+/// Run order of a lane that has not run yet.
+const NEVER_RUN_ORDER: u64 = 1;
+/// Run order given to the first lane that starts.
+const FIRST_RUN_ORDER: u64 = 2;
+
 /// Typed work kind owned by one coordinator lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncLaneKind {
@@ -146,7 +153,7 @@ impl SyncLaneScheduler {
         Self {
             lanes: StringMap::new(),
             next_registration_index: 1,
-            next_run_order: 1,
+            next_run_order: FIRST_RUN_ORDER,
             next_token: 1,
             disposed: false,
         }
@@ -248,7 +255,7 @@ impl SyncLaneScheduler {
                     run: SyncLaneRun::Idle,
                     request: SyncLaneRequest::None,
                     priority: default_prio,
-                    last_run_order: 0,
+                    last_run_order: NEVER_RUN_ORDER,
                     registration_index: reg,
                     consecutive_failures: 0,
                     backoff_until_ms: None,
@@ -343,6 +350,27 @@ impl SyncLaneScheduler {
             .collect();
         for key in keys {
             self.clear_backoff(&key);
+        }
+    }
+
+    /// Clears every backoff and moves the lanes whose last run failed ahead of
+    /// their equals, so a reconnect settles the failures the outage caused
+    /// before it starts new work. One attempt each: the retry sets the lane's
+    /// run order again.
+    pub fn retry_failed_lanes_first(&mut self) {
+        self.clear_all_backoff();
+        for lane in self.lanes.values_mut_unordered() {
+            if lane.consecutive_failures > 0 {
+                lane.last_run_order = RETRY_FIRST_RUN_ORDER;
+            }
+        }
+    }
+
+    /// Releases a running lane whose request was cut short locally. The run
+    /// neither succeeded nor failed, so the failure count stands.
+    pub fn settle_interrupted(&mut self, key: &str, token: u64) {
+        if let Some(lane) = self.lanes.get_mut(key) {
+            lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
         }
     }
 

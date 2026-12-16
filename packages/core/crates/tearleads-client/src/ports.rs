@@ -36,9 +36,13 @@ pub enum PortError {
     /// The storage backend reported a transient lock or busy condition.
     #[error("storage busy: {0}")]
     Busy(String),
-    /// The storage backend or network call failed permanently for this request.
+    /// The storage backend or host call failed permanently for this request.
     #[error("port I/O failed: {0}")]
     Io(String),
+    /// A network request ended without a response (offline, DNS failure, dropped
+    /// connection, timeout). It says nothing about what the server would answer.
+    #[error("network request failed: {0}")]
+    Network(String),
     /// The caller supplied malformed arguments to the port.
     #[error("invalid port input: {0}")]
     InvalidInput(String),
@@ -223,7 +227,8 @@ pub trait HttpPort {
     /// Sends one HTTP request and returns its response.
     ///
     /// # Errors
-    /// Returns [`PortError::Io`] when the network request fails.
+    /// Returns [`PortError::Network`] when no response arrived, and
+    /// [`PortError::Io`] when the host rejected the response it received.
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError>;
 }
 
@@ -255,7 +260,8 @@ pub trait WebSocketPort {
     /// Initiates a connection to `url`.
     ///
     /// # Errors
-    /// Returns [`PortError::Io`] if the transport cannot start connecting.
+    /// Returns [`PortError::Network`] if the server cannot be reached, and
+    /// [`PortError::Io`] if the transport cannot start connecting.
     fn connect(&mut self, url: &str) -> Result<(), PortError>;
 
     /// Sends one frame over the open socket.

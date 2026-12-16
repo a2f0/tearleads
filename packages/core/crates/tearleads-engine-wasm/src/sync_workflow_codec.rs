@@ -213,9 +213,9 @@ impl WasmSyncRuntime {
             .map(crate::sync_memberships::encode_organization_membership)
             .collect();
         let last_lane_errors: serde_json::Map<String, Value> = self
-            .last_lane_errors
-            .iter()
-            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .engine
+            .lane_errors()
+            .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned())))
             .collect();
         json!({
             "lifecycle": lifecycle,

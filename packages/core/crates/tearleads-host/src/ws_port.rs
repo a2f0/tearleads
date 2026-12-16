@@ -9,6 +9,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tungstenite::handshake::HandshakeError;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
@@ -222,10 +223,10 @@ fn connect_tcp_with_timeout(
 ) -> Result<TcpStream, PortError> {
     let addrs: Vec<_> = (host, port)
         .to_socket_addrs()
-        .map_err(|err| PortError::Io(format!("WebSocket DNS resolution failed: {err}")))?
+        .map_err(|err| PortError::Network(format!("WebSocket DNS resolution failed: {err}")))?
         .collect();
     if addrs.is_empty() {
-        return Err(PortError::Io(
+        return Err(PortError::Network(
             "WebSocket DNS resolution returned no addresses".to_owned(),
         ));
     }
@@ -244,7 +245,7 @@ fn connect_tcp_with_timeout(
             Err(err) => last_err = Some(err),
         }
     }
-    Err(PortError::Io(format!(
+    Err(PortError::Network(format!(
         "WebSocket TCP connect failed: {}",
         last_err.map_or_else(|| "unknown error".to_owned(), |e| e.to_string())
     )))
@@ -281,8 +282,14 @@ impl WebSocketPort for NativeWebSocketPort {
         let parsed = parse_and_validate_ws_url(url)?;
         self.close(None, None);
         let tcp = connect_tcp_with_timeout(&parsed.dial_host, parsed.port, self.connect_timeout)?;
-        let (mut socket, _response) = tungstenite::client_tls(url, tcp)
-            .map_err(|err| PortError::Io(format!("WebSocket handshake failed: {err}")))?;
+        let (mut socket, _response) = tungstenite::client_tls(url, tcp).map_err(|err| {
+            let message = format!("WebSocket handshake failed: {err}");
+            match err {
+                HandshakeError::Interrupted(_)
+                | HandshakeError::Failure(tungstenite::Error::Io(_)) => PortError::Network(message),
+                HandshakeError::Failure(_) => PortError::Io(message),
+            }
+        })?;
         configure_stream_nonblocking(socket.get_mut())?;
         self.connection = Some(ActiveWebSocket {
             socket,

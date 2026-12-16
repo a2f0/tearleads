@@ -343,6 +343,26 @@ test("report serializes sync-lane state without free-text diagnostics", () => {
   expect(report).toContain("| Blob Storage Key | [redacted] |");
 });
 
+test("report names a lane's refusal code but redacts text that only contains one", () => {
+  const reportFor = (lastError: string) =>
+    formatSystemMonitorReport({
+      capturedAt: CAPTURED_AT,
+      environment: [],
+      logEntries: [],
+      status: createStatus(),
+      syncLanes: createSyncSnapshot({
+        lanes: [createLane({ lastError, status: "error" })],
+      }),
+    });
+
+  expect(reportFor("server_rejected")).toContain(
+    "| Last Error | server_rejected |",
+  );
+  const freeText = reportFor("server_rejected: PRIVATE cardiology scan.pdf");
+  expect(freeText).toContain("| Last Error | [redacted] |");
+  expect(freeText).not.toContain("PRIVATE");
+});
+
 test("report distinguishes unavailable sync lanes from an empty coordinator", () => {
   const unavailable = formatSystemMonitorReport({
     capturedAt: CAPTURED_AT,
