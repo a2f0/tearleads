@@ -11,7 +11,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_client::repos::checkpoints::{
+    PrincipalPolicyPin, advance_principal_policy_checkpoint, get_principal_policy_checkpoint,
+    pin_principal_policy_owner,
+};
+use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::principal::{
@@ -26,7 +30,7 @@ use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
-use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_keys_tests::{
     D1_ID, D2_ID, NOW_ISO, PEER_UID, ScriptedHttp, ThreeStepChainFixture, build_three_step_chain,
     hash_root, make_authed_client, peer_routes,
@@ -105,7 +109,7 @@ fn run_policy_sync_routes(
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, root_fp, 1_775_520_000_000)
             .unwrap();
-    let mut keys = SyncKeyContext::default();
+    let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp {
         routes,
         policy_gets: 0,
@@ -242,7 +246,7 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
-    let mut keys = SyncKeyContext::default();
+    let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp {
         routes: BTreeMap::from([
             (
@@ -293,4 +297,69 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
     assert!(
         matches!(pin, PrincipalPolicyPin::Pinned { version: 1, state_hash: ref sh, .. } if sh == &state_hash)
     );
+}
+
+#[test]
+fn sync_principal_and_unwrap_refetches_unconditionally_when_checkpoint_lacks_cached_bundle() {
+    let fx = build_three_step_chain(0x41);
+    let (org_kem_v1, _) = ml_kem1024_keygen(&[0x81; 64]).unwrap();
+    let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
+    let (bundle, _, state_hash) =
+        sign_policy_bundle(1, None, &fx.signer(D1_ID, 0), d1, &org_kem_v1);
+    let mut store =
+        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
+            .unwrap();
+    // Simulate GroupPolicyWarmupStep or clearRemoteSyncState: checkpoint is pinned,
+    // but `principal_policy_bundles` has no cached row for this principal.
+    let _ = pin_principal_policy_owner(store.db_mut(), "organization", ORG_ID, ORG_ID).unwrap();
+    let _ = advance_principal_policy_checkpoint(
+        store.db_mut(),
+        "organization",
+        ORG_ID,
+        ORG_ID,
+        1,
+        &state_hash,
+        NOW_ISO,
+    )
+    .unwrap();
+
+    let mut routes: BTreeMap<String, (u16, Value)> = peer_routes(&fx)
+        .into_iter()
+        .map(|(k, v)| (k, (200, v)))
+        .collect();
+    let _ = routes.insert(
+        format!("/principals/organization/{ORG_ID}/policy"),
+        (200, bundle),
+    );
+    let mut keys = CliSyncSession::empty_for_test();
+    let mut http = ScriptedHttp {
+        routes,
+        policy_gets: 0,
+        identity_gets: 0,
+        device_state_gets: 0,
+    };
+    let clock = NativeClock;
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        sync_principal_and_unwrap(
+            &mut keys,
+            store.db_mut(),
+            &mut client,
+            ORG_ID,
+            "organization",
+            ORG_ID,
+            NOW_ISO,
+        )
+        .expect("pinned checkpoint without cached bundle must refetch unconditionally");
+    }
+    assert_eq!(http.policy_gets, 1);
+    assert!(
+        keys.principal_policy_snapshots
+            .contains_key(&("organization".to_owned(), ORG_ID.to_owned())),
+        "unconditional refetch must populate principal_policy_snapshots"
+    );
+    let cached = get_current_principal_policy_bundle(store.db_mut(), "organization", ORG_ID)
+        .unwrap()
+        .expect("unconditional refetch must persist bundle row");
+    assert_eq!(cached.state_hash, state_hash);
 }

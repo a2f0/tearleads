@@ -40,7 +40,7 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
         &mut restore_io,
     )?;
 
-    // `tearleads ls --ephemeral` uses shared `online_sync` / `SyncKeyContext::bootstrap`
+    // `tearleads ls --ephemeral` uses shared `online_sync` / `CliSyncSession::bootstrap`
     // (not `sync_transfer`) and must verify those `signing-key:<root_fp>` containers!
     let mut ls_io = MockIo::new();
     run_cli(

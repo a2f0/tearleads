@@ -28,6 +28,10 @@ pub struct PrincipalPolicyResolveSyncRequest<'a> {
     pub external_authority: Option<&'a Value>,
     /// Optional expected head reference that the fetched policy chain must satisfy.
     pub expected_reference: Option<&'a ExpectedPrincipalHead>,
+    /// When `true`, skips conditional `ifVersion`/`ifStateHash` headers and
+    /// refuses `{ unchanged: true }` so callers without a local cached bundle
+    /// always hydrate the full verified bundle.
+    pub force_unconditional: bool,
     /// Current ISO-8601 timestamp for checkpoint persistence.
     pub now_iso: &'a str,
 }
@@ -115,12 +119,13 @@ fn build_policy_fetch_path(
     req: &PrincipalPolicyResolveSyncRequest<'_>,
     pin: &PrincipalPolicyPin,
 ) -> Result<(String, bool), SyncError> {
-    if let PrincipalPolicyPin::Pinned {
-        version,
-        state_hash,
-        ..
-    } = pin
+    if !req.force_unconditional
         && req.expected_reference.is_none()
+        && let PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            ..
+        } = pin
     {
         if !is_sha256_hex(state_hash) {
             return Err(SyncError::protocol(

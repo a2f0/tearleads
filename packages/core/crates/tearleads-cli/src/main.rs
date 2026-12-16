@@ -25,14 +25,11 @@ mod io_ctx;
 mod io_format;
 mod keepass;
 mod online_sync;
-mod online_sync_attachments;
 mod online_sync_containers;
-mod online_sync_doc_paths;
-mod online_sync_docs;
-mod online_sync_graph;
 mod online_sync_keys;
+mod online_sync_lanes;
 mod online_sync_orgs;
-mod online_sync_wire;
+mod online_sync_policy;
 mod runner;
 mod secrets;
 mod seed_assets;
@@ -86,10 +83,6 @@ mod keepass_compat_tests;
 mod keepass_map_tests;
 #[cfg(test)]
 mod keepass_tests;
-#[cfg(test)]
-mod online_sync_doc_chain_tests;
-#[cfg(test)]
-mod online_sync_doc_paths_tests;
 #[cfg(test)]
 mod online_sync_keys_tests;
 #[cfg(test)]

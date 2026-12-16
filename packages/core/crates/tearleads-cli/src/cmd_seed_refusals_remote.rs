@@ -17,7 +17,7 @@ use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, admit_member_to_roster_online,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::{ContainerMutationContext, UserEncryptionTarget};
+use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
@@ -27,9 +27,6 @@ use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
-use crate::sync_transfer_folders::{
-    caller_unwrap_keys_from_sync, group_policy_refs_from_sync, user_encryption_targets_from_sync,
-};
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
 
@@ -101,11 +98,11 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
         .ok_or_else(|| {
             CliError::Runtime("Missing verified Trash container projection.".to_owned())
         })?;
-    let caller_keys = caller_unwrap_keys_from_sync(&account.keys);
-    let user_targets = user_encryption_targets_from_sync(&account.keys);
-    let group_policies = group_policy_refs_from_sync(&account.keys);
-    let known_keks = account.keys.flat_container_keks();
-    let owner_target = user_targets
+    let known_keks = account.sync.executor.known_container_keks().clone();
+    let owner_target = account
+        .sync
+        .executor
+        .user_targets()
         .get(&account.author.signer_user_id)
         .cloned()
         .ok_or_else(|| {
@@ -113,12 +110,13 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
         })?;
     let crypto = PureRustBulkCrypto;
     let owner_res = tracer.span("seed remote sync refusals", || {
-        seed_sync_refusals_owner_remote(
+        let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+        let res = seed_sync_refusals_owner_remote(
             store.db_mut(),
             client,
             &crypto,
             rng,
-            &mut account.keys.held_citations,
+            &mut held_citations,
             SeedSyncRefusalsRemoteInput {
                 organization_id: &org_id,
                 root_id: &root_id,
@@ -126,18 +124,13 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 trash_projection,
                 signing_private_key: &derived.keys.signing_secret_key,
                 guide_text: None,
-                mutation_ctx: ContainerMutationContext {
-                    author: &account.author,
-                    caller_keys: &caller_keys,
-                    user_targets: &user_targets,
-                    group_policies: &group_policies,
-                    signer_public_keys: &account.keys.writer_public_keys,
-                    now_iso,
-                },
+                mutation_ctx: account.sync.executor.mutation_context(now_iso),
                 known_keks,
             },
         )
-        .map_err(CliError::from)
+        .map_err(CliError::from);
+        account.sync.held_citations = held_citations;
+        res
     })?;
 
     let owner_member = RegisteredSeedMember {
@@ -280,21 +273,14 @@ where
         now_iso,
         tracer,
     )?;
-    let caller_keys = caller_unwrap_keys_from_sync(&collab_account.keys);
-    let mut user_targets = user_encryption_targets_from_sync(&collab_account.keys);
-    let _ = user_targets.insert(owner_target.user_id.clone(), owner_target.clone());
-    let group_policies = group_policy_refs_from_sync(&collab_account.keys);
-    let mut known_keks = collab_account.keys.flat_container_keks();
+    collab_account
+        .sync
+        .executor
+        .register_user_target(owner_target.clone());
+    let mut known_keks = collab_account.sync.executor.known_container_keks().clone();
     let mut collab_projs = collab_account.container_projections.clone();
-    let mut held_citations = std::mem::take(&mut collab_account.keys.held_citations);
-    let mutation_ctx = ContainerMutationContext {
-        author: &collab_account.author,
-        caller_keys: &caller_keys,
-        user_targets: &user_targets,
-        group_policies: &group_policies,
-        signer_public_keys: &collab_account.keys.writer_public_keys,
-        now_iso,
-    };
+    let mut held_citations = std::mem::take(&mut collab_account.sync.held_citations);
+    let mutation_ctx = collab_account.sync.executor.mutation_context(now_iso);
     let crypto = PureRustBulkCrypto;
     let mut roster_ctx = prepared_roster.as_context(
         &collab_account.author.organization_id,
@@ -342,7 +328,7 @@ where
         &mutation_ctx,
         &mut known_keks,
     )?;
-    collab_account.keys.held_citations = held_citations;
+    collab_account.sync.held_citations = held_citations;
     Ok(())
 }
 

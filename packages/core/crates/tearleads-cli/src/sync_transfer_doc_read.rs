@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::projectors::project_document_state;
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{
@@ -18,19 +18,16 @@ use tearleads_engine::crdt::document_shape::{
 };
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::projections::query_document_writer_projections;
-use tearleads_engine::sync::projections_wire::DecodedDocumentProjectionItem;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
-use crate::online_sync_attachments::{SyncSingleDocInput, sync_single_document_projection};
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
 
 const DOCUMENTS_APP_KIND: &str = "documents";
 
-type DiscoveredDocMap = BTreeMap<String, (String, String, String)>;
+type DiscoveredDocMap = BTreeMap<String, String>;
 
 /// Projected snapshot of a pulled server document used by `export-*`.
 #[derive(Clone, PartialEq, Eq)]
@@ -65,10 +62,12 @@ impl fmt::Debug for PulledDocumentSnapshot {
 /// Discovers and pulls every document across `subtree`, returning projected
 /// snapshots keyed by container ID (deduplicating repeated listings per folder
 /// and pulling each unique document once without fetching blobs).
-pub(crate) fn read_subtree_documents<H, K>(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_subtree_documents<H, K, R>(
     account: &mut PersonalAccountContext,
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     subtree: &[&ContainerRecord],
     now_iso: &str,
     tracer: &Tracer,
@@ -76,11 +75,12 @@ pub(crate) fn read_subtree_documents<H, K>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let (folder_doc_ids, unique_docs) = tracer.span("discover documents", || {
         discover_subtree_document_ids(store, client, subtree, now_iso)
     })?;
-    let pulled = pull_unique_documents(account, store, client, &unique_docs, now_iso, tracer)?;
+    let pulled = pull_unique_documents(account, store, client, rng, &unique_docs, now_iso, tracer)?;
     let mut by_folder = BTreeMap::new();
     for (folder_id, doc_ids) in folder_doc_ids {
         let docs: Vec<PulledDocumentSnapshot> = doc_ids
@@ -127,22 +127,14 @@ where
             }
             let local_id = find_document_by_server_id(store.db_mut(), DOCUMENTS_APP_KIND, &doc_id)?
                 .map_or_else(|| doc_id.clone(), |d| d.local_id);
-            let _ = unique_docs.entry(doc_id).or_insert((
-                local_id,
-                ctr.id.clone(),
-                ctr.organization_id.clone(),
-            ));
+            let _ = unique_docs.entry(doc_id).or_insert(local_id);
         }
         for proj in list_document_projections_in_container(store.db_mut(), &ctr.id)? {
             if let Some(doc_id) = proj.document_id {
                 if !ids.contains(&doc_id) {
                     ids.push(doc_id.clone());
                 }
-                let _ = unique_docs.entry(doc_id).or_insert((
-                    proj.local_id,
-                    ctr.id.clone(),
-                    ctr.organization_id.clone(),
-                ));
+                let _ = unique_docs.entry(doc_id).or_insert(proj.local_id);
             }
         }
         let _ = folder_doc_ids.insert(ctr.id.clone(), ids);
@@ -150,10 +142,12 @@ where
     Ok((folder_doc_ids, unique_docs))
 }
 
-fn pull_unique_documents<H, K>(
+#[allow(clippy::too_many_arguments)]
+fn pull_unique_documents<H, K, R>(
     account: &mut PersonalAccountContext,
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     unique_docs: &DiscoveredDocMap,
     now_iso: &str,
     tracer: &Tracer,
@@ -161,67 +155,25 @@ fn pull_unique_documents<H, K>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let mut pulled = BTreeMap::new();
     if unique_docs.is_empty() {
         return Ok(pulled);
     }
-    let doc_ids: Vec<String> = unique_docs.keys().cloned().collect();
-    let batch =
-        query_document_writer_projections(client, &doc_ids, &mut account.keys.held_citations)?;
+    let targets: Vec<(String, String)> = unique_docs
+        .iter()
+        .map(|(doc_id, local_id)| (local_id.clone(), doc_id.clone()))
+        .collect();
     let crypto = PureRustBulkCrypto;
-    for (idx, item) in batch.results.into_iter().enumerate() {
-        let (document_id, projection) = match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id,
-                projection,
-            } => (document_id, projection),
-            DecodedDocumentProjectionItem::Failure {
-                document_id,
-                failure,
-            } => {
-                return Err(CliError::Runtime(format!(
-                    "failed to load document projection for {document_id} (HTTP {}): {}",
-                    failure.status, failure.error
-                )));
-            }
-        };
-        let Some((local_id, primary_cid, org_id)) = unique_docs.get(&document_id) else {
-            return Err(CliError::Runtime(format!(
-                "unexpected document projection {document_id} not in requested batch"
-            )));
-        };
-        let doc_ordinal = idx + 1;
-        let snapshot = tracer.span(&format!("read document {doc_ordinal}"), || {
-            let _ = sync_single_document_projection(
-                &mut account.keys,
-                store,
-                client,
-                crypto,
-                &SyncSingleDocInput {
-                    app_kind: DOCUMENTS_APP_KIND,
-                    local_id,
-                    document_id: &document_id,
-                    organization_id: org_id,
-                    primary_container_id: primary_cid,
-                    own_peer_id: account.own_peer_id,
-                    projection: &projection,
-                    include_blobs: false,
-                    now_iso,
-                    doc_index: doc_ordinal,
-                },
-                tracer,
-            )?;
-            snapshot_from_storage(store, local_id, &document_id, account.own_peer_id)
-        })?;
-        let _ = pulled.insert(document_id, snapshot);
-    }
-    if pulled.len() != unique_docs.len() {
-        return Err(CliError::Runtime(format!(
-            "document projection batch returned {} of {} requested documents",
-            pulled.len(),
-            unique_docs.len()
-        )));
+    let _ = tracer.span("read documents", || {
+        account.sync.sync_documents_batch(
+            store, client, &crypto, rng, &targets, false, false, now_iso, None, tracer,
+        )
+    })?;
+    for (doc_id, local_id) in unique_docs {
+        let snapshot = snapshot_from_storage(store, local_id, doc_id, account.own_peer_id)?;
+        let _ = pulled.insert(doc_id.clone(), snapshot);
     }
     Ok(pulled)
 }

@@ -25,10 +25,16 @@ use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
     wrap_container_kek_for_parent,
 };
+use tearleads_engine::sync::crypto_kek_wrap::{
+    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+    derive_user_recipient_key_epoch_id,
+};
+use tearleads_engine::sync::mutations::author::build_container_key_epoch_json;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use tearleads_host::clock_rng::NativeRng;
 use zeroize::Zeroizing;
 
+use crate::cli_transfer_mock_write::compute_sorted_wrap_targets;
 use crate::error::CliError;
 use crate::online_sync_mock_docs::{BuildDocSpec, BuiltDoc, build_document};
 
@@ -45,6 +51,10 @@ pub(crate) const DOC_NOTE: &str = "doc-note";
 pub(crate) const DOC_TEAM: &str = "doc-team";
 pub(crate) const BLOB_ATT_ID: &str = "44444444-4444-4444-8444-444444444444";
 pub(crate) const ATTACHMENT_BYTES: &[u8] = b"synced-online-attachment-payload-v2";
+
+fn rt_err<E: std::fmt::Display>(err: E) -> CliError {
+    CliError::Runtime(err.to_string())
+}
 
 pub(crate) struct CryptoFixture {
     pub(crate) root_sign_pk: Vec<u8>,
@@ -64,10 +74,9 @@ impl CryptoFixture {
         let keys = derive_identity_key_pairs(&[fill; 32])?;
         let root_sign_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
         let root_rec_fp = hex_lower(&sha256_bytes(&keys.encapsulation_public_key));
-        let (dev_verify_pk, dev_sign_sk) = ml_dsa87_keygen(&[fill.wrapping_add(1); 32])
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
-        let (dev_kem_pk, _) = ml_kem1024_keygen(&[fill.wrapping_add(2); 64])
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        let (dev_verify_pk, dev_sign_sk) =
+            ml_dsa87_keygen(&[fill.wrapping_add(1); 32]).map_err(rt_err)?;
+        let (dev_kem_pk, _) = ml_kem1024_keygen(&[fill.wrapping_add(2); 64]).map_err(rt_err)?;
         let dev_sign_fp = hex_lower(&sha256_bytes(&dev_verify_pk));
         let dev_kem_fp = hex_lower(&sha256_bytes(&dev_kem_pk));
 
@@ -164,10 +173,10 @@ impl CryptoFixture {
             let ev = UnsignedAccessEvent::normalize(v)?;
             access_event_signing_bytes(&ev)
         })
-        .map_err(|e| CliError::Runtime(e.to_string()))?
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-        let sig = ml_dsa87_sign(&frame, &self.dev_sign_sk, &[0x51; 32], &[], false)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(rt_err)?
+        .map_err(rt_err)?;
+        let sig =
+            ml_dsa87_sign(&frame, &self.dev_sign_sk, &[0x51; 32], &[], false).map_err(rt_err)?;
         if let Some(obj) = ev_json.as_object_mut() {
             let _ = obj.insert(
                 "signature".to_owned(),
@@ -180,8 +189,8 @@ impl CryptoFixture {
                 let ev = AccessEvent::normalize(v)?;
                 access_event_hash(&ev)
             })
-            .map_err(|e| CliError::Runtime(e.to_string()))?
-            .map_err(|e| CliError::Runtime(e.to_string()))?,
+            .map_err(rt_err)?
+            .map_err(rt_err)?,
         );
         Ok((ev_json, ev_hash))
     }
@@ -263,17 +272,13 @@ pub(crate) fn build_container(
     .map_err(|e| CliError::Runtime(e.to_string()))?
     .map_err(|e| CliError::Runtime(e.to_string()))?;
 
-    let (wraps, parent_epoch_id) = build_container_wraps(fx, parent, &kek, kek_seed)?;
-    let kek_level = json!({
-        "accessManifestHash": manifest_hash, "containerId": id,
-        "containerKeyEpoch": 1, "containerKeyEpochId": kek_epoch_id,
-        "containerManifestHistory": [], "keyEpoch": {},
-        "keyEpochHash": hex_lower(&sha256_bytes(kek_epoch_id.as_bytes())),
-        "keyring": Value::Null,
-        "keyTargetHash": hex_lower(&sha256_bytes(format!("kt:{id}").as_bytes())),
-        "parentContainerKeyEpochId": parent_epoch_id,
-        "recipientTargets": [{}], "wraps": wraps,
-    });
+    let kek_level = build_container_kek_level(
+        fx,
+        id,
+        parent,
+        (&kek_epoch_id, &kek, kek_seed),
+        (&manifest_hash, &event_hash),
+    )?;
 
     let meta_doc = build_container_meta_doc(
         fx,
@@ -299,7 +304,7 @@ pub(crate) fn build_container(
         kek_pk: kek_kp.public_key,
         manifest_hash: manifest_hash.clone(),
         bundle: json!({
-            "event": { "event": event, "body": body },
+            "event": { "event": event, "body": body, "eventHash": event_hash },
             "manifest": manifest_val,
             "manifestHash": manifest_hash,
             "state": state,
@@ -373,8 +378,7 @@ fn sign_device_state_v1(
     })
     .map_err(|e| CliError::Runtime(e.to_string()))?
     .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let sig = ml_dsa87_sign(&sign_bytes, root_sign_sk, &[], &[], true)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let sig = ml_dsa87_sign(&sign_bytes, root_sign_sk, &[], &[], true).map_err(rt_err)?;
     if let Some(obj) = state.as_object_mut() {
         let _ = obj.insert(
             "signature".to_owned(),
@@ -400,13 +404,11 @@ fn build_container_meta_doc(
     spec: &MetaDocBuild<'_>,
 ) -> Result<BuiltDoc, CliError> {
     let meta_loro = LoroDoc::new();
-    meta_loro
-        .set_peer_id(101)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    meta_loro.set_peer_id(101).map_err(rt_err)?;
     meta_loro
         .get_map("container")
         .insert("name", spec.display_name)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(rt_err)?;
     meta_loro.commit();
     let meta_bytes =
         export_all_updates(&meta_loro).map_err(|e| CliError::Runtime(e.to_string()))?;
@@ -429,24 +431,25 @@ fn build_container_meta_doc(
     )
 }
 
-fn build_container_wraps(
+fn build_container_kek_level(
     fx: &CryptoFixture,
+    id: &str,
     parent: Option<&BuiltContainer>,
-    kek: &[u8; 32],
-    kek_seed: u8,
-) -> Result<(Value, Value), CliError> {
-    if let Some(p) = parent {
+    (kek_epoch_id, kek, kek_seed): (&str, &[u8; 32], u8),
+    (manifest_hash, event_hash): (&str, &str),
+) -> Result<Value, CliError> {
+    let (wraps, parent_epoch_id) = if let Some(p) = parent {
         let mut rng = NativeRng;
         let (kem_ct, wrapped_key) = wrap_container_kek_for_parent(&mut rng, &p.id, &p.kek, kek)?;
-        Ok((
-            json!([{
-                "recipientKind": "container",
-                "recipientKeyEpochId": p.kek_epoch_id,
-                "kemCipherText": kem_ct,
-                "wrappedKey": wrapped_key,
-            }]),
+        let parent_pk_fp = hex_lower(&sha256_bytes(&p.kek_pk));
+        (
+            vec![json!({
+                "containerKeyEpochId": kek_epoch_id, "recipientKind": "container",
+                "recipientId": p.id, "recipientKeyEpochId": p.kek_epoch_id,
+                "recipientKeyFingerprint": parent_pk_fp, "kemCipherText": kem_ct, "wrappedKey": wrapped_key,
+            })],
             Value::String(p.kek_epoch_id.clone()),
-        ))
+        )
     } else {
         let uw = wrap_dek(
             kek.as_slice(),
@@ -456,17 +459,38 @@ fn build_container_wraps(
             }],
         )
         .map_err(|e| CliError::Runtime(format!("{e:?}")))?;
-        let Some(first) = uw.first() else {
-            return Err(CliError::Runtime("missing container wrap".to_owned()));
-        };
-        Ok((
-            json!([{
-                "recipientKind": "user",
+        let first = uw
+            .first()
+            .ok_or_else(|| CliError::Runtime("missing container wrap".to_owned()))?;
+        let user_ep_id = derive_user_recipient_key_epoch_id(USER_ID, 1, &fx.device_state_hash);
+        (
+            vec![json!({
+                "containerKeyEpochId": kek_epoch_id, "recipientKind": "user",
+                "recipientId": USER_ID, "recipientKeyEpochId": user_ep_id,
                 "recipientKeyFingerprint": fx.user_enc_fp,
                 "kemCipherText": encode_canonical_base64(&first.kem_ciphertext),
                 "wrappedKey": encode_canonical_base64(&first.wrapped_key),
-            }]),
+            })],
             Value::Null,
-        ))
-    }
+        )
+    };
+    let key_epoch = build_container_key_epoch_json(
+        id,
+        kek_epoch_id,
+        1,
+        manifest_hash,
+        event_hash,
+        parent.map(|p| p.kek_epoch_id.as_str()),
+    );
+    let key_epoch_hash = compute_container_key_epoch_hash(&key_epoch)?;
+    let recipient_targets = compute_sorted_wrap_targets(&wraps);
+    let key_target_hash =
+        compute_container_kek_recipient_target_hash(&Value::Array(recipient_targets.clone()))?;
+    Ok(json!({
+        "accessManifestHash": manifest_hash, "containerId": id, "containerKeyEpoch": 1,
+        "containerKeyEpochId": kek_epoch_id, "containerManifestHistory": [],
+        "keyEpoch": key_epoch, "keyEpochHash": key_epoch_hash, "keyring": Value::Null,
+        "keyTargetHash": key_target_hash, "parentContainerKeyEpochId": parent_epoch_id,
+        "recipientTargets": recipient_targets, "wraps": wraps,
+    }))
 }

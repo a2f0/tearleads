@@ -5,26 +5,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::ContainerMutationAuthor;
-use tearleads_engine::sync::projections::query_container_writer_projections;
-use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
-use crate::online_sync_attachments::{PullContainerMetadataInput, pull_container_metadata_doc};
-use crate::online_sync_containers::{
-    crawl_target_container_tree, verify_and_unwrap_container_path,
-};
-use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_containers::crawl_target_container_tree;
+use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_orgs::{fetch_organization_memberships, sync_principal_and_unwrap};
 use crate::trace::Tracer;
 
@@ -37,8 +32,8 @@ pub(crate) struct PersonalAccountContext {
     pub(crate) root_id: String,
     /// Author signer identity (`signing-key:<fingerprint>`).
     pub(crate) author: ContainerMutationAuthor,
-    /// Verified cryptographic keys, KEKs, and held projection citations.
-    pub(crate) keys: SyncKeyContext,
+    /// Shared [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`] CLI session.
+    pub(crate) sync: CliSyncSession,
     /// Personal-organization containers (with synced metadata display names).
     pub(crate) containers: Vec<ContainerRecord>,
     /// Verified container writer projections indexed by `container_id`.
@@ -80,21 +75,22 @@ where
         .map_err(|e| CliError::Runtime(e.to_string()))?;
     let own_peer_id = derive_peer_id(&peer_seed);
 
-    let mut keys = tracer.span("sync device chain", || {
-        SyncKeyContext::bootstrap(
+    let mut sync = tracer.span("sync device chain", || {
+        CliSyncSession::bootstrap(
             store.db_mut(),
             client,
             &crypto,
             derived,
             &auth.session.user_id,
+            &organization_id,
+            own_peer_id,
             now_iso,
         )
     })?;
-    let signer_device_id = format!("signing-key:{}", derived.signing_fingerprint);
 
     tracer.span("sync principal policies", || {
         sync_principal_and_unwrap(
-            &mut keys,
+            &mut sync,
             store.db_mut(),
             client,
             &organization_id,
@@ -112,14 +108,14 @@ where
 
     let (container_projections, metadata_ready_ids) =
         tracer.span("sync container metadata", || {
-            sync_personal_container_projections(
-                &mut keys,
+            sync.sync_containers_and_metadata(
                 store.db_mut(),
                 client,
-                crypto,
+                &crypto,
+                rng,
                 &crawled,
-                own_peer_id,
                 now_iso,
+                None,
             )
         })?;
 
@@ -137,17 +133,11 @@ where
         ));
     }
 
-    let author = ContainerMutationAuthor {
-        organization_id,
-        signer_user_id: auth.session.user_id.clone(),
-        signer_device_id,
-        signer_public_key: derived.keys.signing_public_key.clone(),
-        signer_secret_key: derived.keys.signing_secret_key.clone(),
-    };
+    let author = sync.executor.author().clone();
     Ok(PersonalAccountContext {
         root_id,
         author,
-        keys,
+        sync,
         containers,
         container_projections,
         metadata_ready_ids,
@@ -187,87 +177,6 @@ fn select_personal_org_and_root<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             )
         })?;
     Ok((personal_org.organization_id.clone(), root_id))
-}
-
-fn sync_personal_container_projections<S, H, K>(
-    keys: &mut SyncKeyContext,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
-    containers: &[ContainerRecord],
-    own_peer_id: u64,
-    now_iso: &str,
-) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), CliError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut projections = BTreeMap::new();
-    let mut metadata_ready = BTreeSet::new();
-    if containers.is_empty() {
-        return Ok((projections, metadata_ready));
-    }
-    let ids: Vec<String> = containers.iter().map(|c| c.id.clone()).collect();
-    let batch = query_container_writer_projections(client, &ids, true, &mut keys.held_citations)?;
-    for item in batch.results {
-        let (container_id, projection, metadata_document, metadata_document_failure) = match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                metadata_document,
-                metadata_document_failure,
-            } => (
-                container_id,
-                projection,
-                metadata_document,
-                metadata_document_failure,
-            ),
-            DecodedContainerProjectionItem::Failure {
-                container_id,
-                failure,
-            } => {
-                return Err(CliError::Runtime(format!(
-                    "failed to load container projection for {container_id} (HTTP {}): {}",
-                    failure.status, failure.error
-                )));
-            }
-        };
-        if let Some(failure) = metadata_document_failure {
-            return Err(CliError::Runtime(format!(
-                "failed to load container metadata projection for {container_id} (HTTP {}): {}",
-                failure.status, failure.error
-            )));
-        }
-        let verified_path =
-            verify_and_unwrap_container_path(keys, storage, client, &crypto, &projection, now_iso)?;
-        if let Some(meta_doc) = metadata_document
-            && let Some(mut ctr) = get_container(storage, &container_id)?
-            && let Some(meta_doc_id) = meta_doc
-                .get("documentId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        {
-            pull_container_metadata_doc(
-                keys,
-                storage,
-                client,
-                crypto,
-                &mut ctr,
-                &PullContainerMetadataInput {
-                    meta_doc_id,
-                    meta_doc: &meta_doc,
-                    container_projection: &projection,
-                    verified_paths: &[verified_path],
-                    own_peer_id,
-                    now_iso,
-                },
-            )?;
-            let _ = metadata_ready.insert(container_id.clone());
-        }
-        let _ = projections.insert(container_id, projection);
-    }
-    Ok((projections, metadata_ready))
 }
 
 /// Returns `name`, or `name (2)`, `name (3)`, ... when a sibling already has it.

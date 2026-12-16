@@ -251,6 +251,7 @@ pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value
         "contentKeyEpoch": 1,
         "contentKeyCommitment": ckb.get("contentKeyCommitment").cloned().unwrap_or(Value::Null),
         "linkSetManifestHash": derived.manifest_hash,
+        "targetHash": target_hash,
         "signedBundle": ckb.get("signedBundle").cloned().unwrap_or(Value::Null),
         "targets": targets,
     });
