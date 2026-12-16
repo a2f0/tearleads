@@ -41,6 +41,8 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
+  foreign_document_create:
+    EXPLORER_LABELS.writeQueueRefusalForeignDocumentCreate,
   incoming_update_quarantined:
     EXPLORER_LABELS.writeQueueRefusalIncomingUpdateQuarantined,
   key_epoch_limit: EXPLORER_LABELS.writeQueueRefusalKeyEpochLimit,
@@ -130,6 +132,7 @@ export interface DocumentAttentionInput {
 function resolveOrphanedOrPurgedBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
+  reason: string | null,
 ): DocumentAttentionBanner | null {
   if (input.syncState.refusalCode === "remotely_purged") {
     return {
@@ -139,6 +142,18 @@ function resolveOrphanedOrPurgedBanner(
       readOnly: true,
       title: "Permanently deleted remotely",
       tone: "warning",
+    };
+  }
+  if (input.syncState.refusalCode === "foreign_document_create") {
+    return {
+      actions: [...saveCopyActions, "discard-local-copy", "inspect-outgoing"],
+      description:
+        reason ??
+        input.syncState.lastError ??
+        "This document's remote identity belongs to another container or organization.",
+      readOnly: false,
+      title: "Cannot sync this copy",
+      tone: "error",
     };
   }
   if (!input.isOrphaned) return null;
@@ -302,7 +317,7 @@ export function resolveDocumentAttentionBanner(
     ? getSyncRefusalReasonLabel(input.syncState.refusalCode)
     : null;
   return (
-    resolveOrphanedOrPurgedBanner(input, saveCopyActions) ??
+    resolveOrphanedOrPurgedBanner(input, saveCopyActions, reason) ??
     resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
     resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
     resolveMoveOrProblemBanner(input, saveCopyActions, reason)
@@ -346,6 +361,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "foreign_document_create",
   "remotely_purged",
 ]);
 

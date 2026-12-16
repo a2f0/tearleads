@@ -68,4 +68,12 @@ export const DOCUMENT_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "PlacementFollowsHead" },
     why: "When a listing was skipped while a placement move was pending and the move is later refused on a still-readable document, parking without reconciling from the verified head leaves the document stranded in the optimistic folder.",
   },
+  {
+    id: "document-adoption-does-not-park-foreign-create",
+    module: MODULE,
+    config: CONFIG,
+    constants: { ParkForeignCreate: "FALSE" },
+    expect: { kind: "liveness", name: "SiblingEventuallySyncs" },
+    why: "Returning an error instead of parking a foreign document-create refusal fails the LocalIntents lane on every retry and blocks sibling local writes queued behind it.",
+  },
 ];

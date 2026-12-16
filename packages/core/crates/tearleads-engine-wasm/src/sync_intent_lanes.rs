@@ -221,27 +221,6 @@ impl WasmSyncRuntime {
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
-                    if let ReplayWorkItem::CreateLocalDocument { local_id, .. } = &op.work
-                        && msg.contains(
-                            "Document create conflict belongs to another container or organization",
-                        )
-                    {
-                        let app_kind = self.engine.config().app_kind.clone();
-                        let mut storage = HostStoragePort::new(host);
-                        let _ = tearleads_client::repos::documents::set_document_sync_failure(
-                            &mut storage,
-                            &app_kind,
-                            local_id,
-                            &tearleads_client::repos::documents::DocumentSyncFailure::Failed {
-                                code: None,
-                                message:
-                                    "Document create conflict belongs to another container or organization"
-                                        .to_owned(),
-                                attempted_at: op.now_iso.clone(),
-                            },
-                            &op.now_iso,
-                        );
-                    }
                     let err = replay_err
                         .filter(SyncError::is_transport_failure)
                         .unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));

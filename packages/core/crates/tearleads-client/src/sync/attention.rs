@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 24-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 25-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -87,6 +87,8 @@ pub enum SyncRefusalCode {
     IncomingUpdateQuarantined,
     /// Foreign container create conflict.
     ForeignContainerCreate,
+    /// Foreign document create conflict.
+    ForeignDocumentCreate,
     /// Attachment upload failed.
     AttachmentUploadFailed,
     /// Uncoded HTTP 404 from remote server.
@@ -122,6 +124,7 @@ impl SyncRefusalCode {
             "revalidation_refused" => Some(Self::RevalidationRefused),
             "incoming_update_quarantined" => Some(Self::IncomingUpdateQuarantined),
             "foreign_container_create" => Some(Self::ForeignContainerCreate),
+            "foreign_document_create" => Some(Self::ForeignDocumentCreate),
             "attachment_upload_failed" => Some(Self::AttachmentUploadFailed),
             "remote_not_found_uncoded" => Some(Self::RemoteNotFoundUncoded),
             "server_rejected" => Some(Self::ServerRejected),
@@ -155,6 +158,7 @@ impl SyncRefusalCode {
             Self::RevalidationRefused => "revalidation_refused",
             Self::IncomingUpdateQuarantined => "incoming_update_quarantined",
             Self::ForeignContainerCreate => "foreign_container_create",
+            Self::ForeignDocumentCreate => "foreign_document_create",
             Self::AttachmentUploadFailed => "attachment_upload_failed",
             Self::RemoteNotFoundUncoded => "remote_not_found_uncoded",
             Self::ServerRejected => "server_rejected",
@@ -187,6 +191,7 @@ impl SyncRefusalCode {
             | Self::RevalidationRefused
             | Self::IncomingUpdateQuarantined
             | Self::ForeignContainerCreate
+            | Self::ForeignDocumentCreate
             | Self::AttachmentUploadFailed
             | Self::RemoteNotFoundUncoded
             | Self::ServerRejected => SyncAttentionCategory::SyncProblem,
@@ -316,6 +321,18 @@ mod tests {
         assert_eq!(
             classify_sync_submit_refusal(Some(400), None, "hit MAX_CONTAINER_KEY_EPOCH bound"),
             SyncRefusalCode::KeyEpochLimit
+        );
+        assert_eq!(
+            SyncRefusalCode::parse("foreign_document_create"),
+            Some(SyncRefusalCode::ForeignDocumentCreate)
+        );
+        assert_eq!(
+            SyncRefusalCode::ForeignDocumentCreate.as_str(),
+            "foreign_document_create"
+        );
+        assert_eq!(
+            SyncRefusalCode::ForeignDocumentCreate.category(),
+            SyncAttentionCategory::SyncProblem
         );
         assert_eq!(
             classify_sync_submit_refusal(Some(404), None, "not found"),

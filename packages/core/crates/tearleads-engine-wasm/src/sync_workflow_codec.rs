@@ -349,6 +349,10 @@ impl WasmSyncRuntime {
                         WHERE app_kind = ?1
                           AND document_id IS NULL
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
+                          AND (
+                            sync_failure_code IS NULL
+                            OR sync_failure_code NOT IN ('foreign_document_create', 'remotely_purged')
+                          )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p
                             WHERE p.local_id = "documents".local_id AND p.container_id = ?2

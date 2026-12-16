@@ -17,6 +17,9 @@ test("every sync refusal code maps to a valid attention category", () => {
     expect(parseSyncRefusalCode(code)).toBe(code);
     expect(categorySet.has(classifySyncRefusalCode(code))).toBe(true);
   }
+  expect(classifySyncRefusalCode("foreign_document_create")).toBe(
+    "sync-problem",
+  );
   expect(isSyncRefusalCode("not_a_real_code")).toBe(false);
   expect(parseSyncRefusalCode(null)).toBeNull();
   expect(parseSyncRefusalCode("")).toBeNull();

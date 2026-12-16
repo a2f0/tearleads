@@ -151,6 +151,8 @@ mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_download_history;
 #[cfg(test)]
+mod tests_foreign_doc_create;
+#[cfg(test)]
 mod tests_intent_replay_and_seed;
 #[cfg(test)]
 mod tests_intent_replay_extra;

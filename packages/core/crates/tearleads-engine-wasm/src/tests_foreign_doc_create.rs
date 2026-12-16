@@ -1,0 +1,214 @@
+//! End-to-end WASM engine tests proving a foreign document-ID collision on
+//! `POST /documents` parks terminally with `foreign_document_create`, clears
+//! create targets, settles `LocalIntents` so sibling local documents keep
+//! syncing, and survives container crawl recovery.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::json;
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, get_document, list_document_create_targets, set_document_sync_failure,
+};
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::auth::derive_stable_document_id;
+
+use crate::host_bridge::HostStoragePort;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::tests_live_sync_fixtures::{
+    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+};
+use crate::tests_mutations::{ROOT_ID, upsert_root};
+
+fn seed_local_doc(
+    host: &NativeCallbackHost,
+    state: &mut crate::session_state::WasmEngineState,
+    local_id: &str,
+    text: &str,
+) {
+    let _ = call_ok(
+        host,
+        state,
+        "saveDocument",
+        &json!({
+            "localId": local_id,
+            "containerId": ROOT_ID,
+            "organizationId": ORG_ID,
+            "documentKind": "note",
+            "title": text,
+            "text": text,
+            "userId": "u-test",
+            "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+}
+
+fn setup_foreign_collision_engine() -> (
+    NativeCallbackHost,
+    crate::session_state::WasmEngineState,
+    LiveActor,
+    LiveActor,
+) {
+    let (host, mut state, actor) = setup_authed_engine(false);
+    let foreign = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
+    let mut creds = actor.credentials_json(RUNTIME_SEED);
+    creds["signerPublicKeys"] = json!([{
+        "userId": foreign.author.signer_user_id,
+        "deviceId": foreign.author.signer_device_id,
+        "keyFingerprint": foreign.signer_fp,
+        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
+    }]);
+    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &creds);
+    upsert_root(&host, &mut state);
+    (host, state, actor, foreign)
+}
+
+fn mark_transient_denied(host: &NativeCallbackHost, local_id: &str) {
+    let mut storage = HostStoragePort::new(host);
+    assert!(
+        set_document_sync_failure(
+            &mut storage,
+            "documents",
+            local_id,
+            &DocumentSyncFailure::Failed {
+                code: Some("write_access_denied".to_owned()),
+                message: "Write access to this document was lost".to_owned(),
+                attempted_at: "2026-04-07T00:00:00.000Z".to_owned(),
+            },
+            "2026-04-07T00:00:00.000Z",
+        )
+        .unwrap()
+    );
+}
+
+fn assert_parked_foreign_doc(host: &NativeCallbackHost, local_id: &str) {
+    let mut storage = HostStoragePort::new(host);
+    let collided = get_document(&mut storage, "documents", local_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(collided.document_id, None);
+    assert!(matches!(
+        collided.sync_failure,
+        DocumentSyncFailure::Failed { code: Some(ref c), .. } if c == "foreign_document_create"
+    ));
+    assert_eq!(
+        list_document_create_targets(&mut storage, "documents", local_id).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_recovery() {
+    let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
+
+    let root_proj = build_doc_projection_fixture(
+        &host,
+        ORG_ID,
+        ROOT_ID,
+        "30000000-0000-4000-8000-000000000091",
+        &actor,
+    );
+    let collided_local_id = "00000000-0000-4000-8000-0000000000a1";
+    let sibling_local_id = "00000000-0000-4000-8000-0000000000b2";
+    let transient_local_id = "00000000-0000-4000-8000-0000000000c3";
+    let collided_doc_id = derive_stable_document_id(collided_local_id);
+    let sibling_doc_id = derive_stable_document_id(sibling_local_id);
+
+    seed_local_doc(&host, &mut state, collided_local_id, "Colliding local copy");
+    seed_local_doc(&host, &mut state, sibling_local_id, "Sibling local copy");
+    seed_local_doc(
+        &host,
+        &mut state,
+        transient_local_id,
+        "Transient denied copy",
+    );
+    mark_transient_denied(&host, transient_local_id);
+
+    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (req1, method1, url1, _) = find_http_effect(&step1).expect("fetch root projection");
+    assert_eq!(method1, "POST");
+    assert!(url1.contains("/containers/writer-projections/query"));
+
+    let step2 = deliver_http_json(
+        &host,
+        &mut state,
+        req1,
+        200,
+        &wrap_container_projection_batch(&root_proj.projection, ROOT_ID),
+    );
+    let (req2, method2, url2, body2) = find_http_effect(&step2).expect("POST /documents for doc A");
+    assert_eq!(method2, "POST");
+    assert!(url2.ends_with("/documents"), "got {url2}");
+    assert_eq!(
+        body2["event"]["objectId"].as_str(),
+        Some(collided_doc_id.as_str())
+    );
+
+    let step3 = deliver_http_json(
+        &host,
+        &mut state,
+        req2,
+        409,
+        &json!({ "code": "document_manifest_already_exists", "error": "already exists" }),
+    );
+    let (req3, method3, url3, _) = find_http_effect(&step3).expect("fetch foreign doc projection");
+    assert_eq!(method3, "POST");
+    assert!(url3.contains("/documents/writer-projections/query"));
+
+    let foreign_doc_proj = build_doc_projection_fixture(
+        &host,
+        ORG_ID,
+        "20000000-0000-4000-8000-0000000000ff",
+        &collided_doc_id,
+        &foreign,
+    );
+    let step4 = deliver_http_json(&host, &mut state, req3, 200, &foreign_doc_proj.projection);
+    let (req4, method4, url4, body4) = find_http_effect(&step4)
+        .or_else(|| {
+            let step4b = call_ok(&host, &mut state, "syncStep", &json!({}));
+            find_http_effect(&step4b)
+        })
+        .expect("sibling create starts immediately");
+    assert_eq!(method4, "POST");
+    let (req5, method5, url5, body5) = if url4.contains("/containers/writer-projections/query") {
+        let step5 = deliver_http_json(
+            &host,
+            &mut state,
+            req4,
+            200,
+            &wrap_container_projection_batch(&root_proj.projection, ROOT_ID),
+        );
+        find_http_effect(&step5).expect("POST /documents for doc B")
+    } else {
+        (req4, method4, url4, body4)
+    };
+    assert_eq!(method5, "POST");
+    assert!(url5.ends_with("/documents"), "got {url5} body={body5}");
+    assert_eq!(
+        body5["event"]["objectId"].as_str(),
+        Some(sibling_doc_id.as_str())
+    );
+
+    assert_parked_foreign_doc(&host, collided_local_id);
+
+    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
+    assert_eq!(status["lastLaneErrors"], json!({}));
+    assert!(status["primaryAttention"].is_null());
+
+    // Fail sibling with 503 just to end the tape cleanly, then verify container
+    // crawl recovery preserves foreign_document_create while clearing write_access_denied.
+    let _ = deliver_http_json(&host, &mut state, req5, 503, &json!({ "error": "offline" }));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestCrawl",
+        &json!({ "containerId": ROOT_ID }),
+    );
+    assert_parked_foreign_doc(&host, collided_local_id);
+    let mut storage = HostStoragePort::new(&host);
+    let transient_after = get_document(&mut storage, "documents", transient_local_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(transient_after.sync_failure, DocumentSyncFailure::None);
+}

@@ -31,9 +31,10 @@ use super::document_write::{
 };
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::resolve_verified_container_write_access_level;
-use super::executor_doc_adopt::{
-    adopt_conflicted_document_manifest, discard_unedited_auto_self_contact_duplicate,
-    discard_unedited_discovery_shell,
+use super::executor_doc_adopt::adopt_conflicted_document_manifest;
+use super::executor_doc_adopt_cleanup::{
+    discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
+    is_foreign_document_create_failure,
 };
 use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, apply_adopted_links_and_optional_move,
@@ -78,6 +79,14 @@ pub enum LocalDocumentPromoteOutcome {
         /// Local document ID.
         local_id: String,
         /// Deterministic server document ID whose projection returned 403.
+        document_id: String,
+    },
+    /// Conflicted document create belongs to another container, organization,
+    /// or author; parked with `foreign_document_create` without failing the lane.
+    CreateConflict {
+        /// Local document ID.
+        local_id: String,
+        /// Deterministic server document ID owned by a foreign create.
         document_id: String,
     },
 }
@@ -129,6 +138,14 @@ fn prepare_local_doc_promotion<S: StoragePort + ?Sized>(
         .clone()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| derive_stable_document_id(local_id));
+    if is_foreign_document_create_failure(&existing.sync_failure) {
+        return Ok(LocalPromotePreflight::Already(
+            LocalDocumentPromoteOutcome::CreateConflict {
+                local_id: local_id.to_owned(),
+                document_id: planned_document_id,
+            },
+        ));
+    }
     if let Some(existing_remote) =
         find_document_by_server_id(storage, app_kind, &planned_document_id)?
         && existing_remote.local_id != local_id

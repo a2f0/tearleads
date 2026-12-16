@@ -19,7 +19,7 @@ use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_adopt::discard_unedited_auto_self_contact_duplicate;
+use super::executor_doc_adopt_cleanup::discard_unedited_auto_self_contact_duplicate;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::local_root_reconcile::{

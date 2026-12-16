@@ -392,7 +392,7 @@ export function readFailedDocumentLanesFromDb(
            FROM "documents"
           WHERE "app_kind" = 'documents'
             AND "sync_failure_message" IS NOT NULL
-            AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'document_remotely_purged', 'payload_too_large'))
+            AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'foreign_document_create', 'document_remotely_purged', 'payload_too_large'))
           ORDER BY "local_id"`,
       )
       .all();

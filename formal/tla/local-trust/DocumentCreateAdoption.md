@@ -23,6 +23,7 @@ and its own move must not be lost.
 | `CheckCreateSigner` / `Genuine` / `adopted` | `classify_birth_manifest_match` refuses a create signed by anyone other than the active author's user id |
 | `Adoptable` / `AcceptStaleBundle` | [`verify_document_writer_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_doc.rs) accepts a verified content-key bundle whose link-set manifest hash appears anywhere in the verified document manifest chain, as document sync does |
 | `Readable` / `ReportRefusedRead` / `accessLost` / `outcome` | `adopt_conflicted_document_manifest` reads through `fetch_and_verify_document_projection`, records `write_access_denied` via [`set_document_sync_failure`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) on HTTP 403, and returns `LocalDocumentPromoteOutcome.AccessDenied` without failing the lane |
+| `ParkForeignCreate` / `parked` / `LaneHalted` / `SiblingSync` | on `BirthManifestMatch.Foreign`, `adopt_conflicted_document_manifest` calls [`park_foreign_document_create`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs) to record `foreign_document_create` via `set_document_sync_failure`, clear `create_target_container_ids`, and return `LocalDocumentPromoteOutcome.CreateConflict` so [`apply_intent_replay_success`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) settles `LocalIntents` and [`select_local_document_create`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs) skips the parked document while draining sibling local writes; [`request_container_document_crawl_recovery`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_workflow_codec.rs) and `adopt_local_only_document_on_discovery` preserve the refusal |
 | `ListLanes` / `listingOwed` / `placed` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) resolves each listed document via [`resolve_discovered_doc_record`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) and [`adopt_local_only_document_on_discovery`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) (queueing a move if a prior create target differs), skipping link and projection overwrites while a `document.placement` intent is pending and otherwise placing it with [`replace_document_container_links`](../../../packages/core/crates/tearleads-client/src/repos/document_projections.rs) and [`update_document_projection_container`](../../../packages/core/crates/tearleads-client/src/repos/document_projections.rs) |
 | `deferred` / `KeepDeferredListing` | [`stage_pending_document_discoveries`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery.rs) stages discovery candidates under a monotonic generation fence (`begin_discovery_generation`), and [`defer_pending_discovery`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery.rs) backs off unacknowledged candidates instead of calling `acknowledge_pending_discoveries` while a create is pending |
 | `Retry` releasing `deferred` | [`persist_promoted_local_document`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs) and `adopt_conflicted_document_manifest` assign the remote id and refresh links via [`update_local_document_projection_and_links`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) inside a savepoint, and [`apply_intent_replay_success`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) requests follow-up sync or a container document-lane crawl (`request_document_lane_crawl`) |
@@ -34,7 +35,7 @@ device's own create or a foreign one. Peers make up to three changes and the
 local user makes up to two moves before retry; neither gets fairness, only
 the retry and placement replay are fair.
 
-It checks five safety properties and one liveness property:
+It checks five safety properties and two liveness properties:
 
 - `AdoptedCreateIsOwn`: the device adopts only a document this user created,
   in a folder this device targeted for creation (current or previously recorded
@@ -48,15 +49,18 @@ It checks five safety properties and one liveness property:
   create retry reaches the server once adoption and placement replay finish;
 - `OwnCreateSettles`: this device's own create is eventually and for good
   either adopted (with any queued move finished), or waiting for access it lost
-  with that recorded. It is never left refused on every pass.
+  with that recorded. It is never left refused on every pass;
+- `SiblingEventuallySyncs`: a later local document create in `LocalIntents`
+  eventually syncs even when an earlier create collided with a foreign document.
 
-Eight negative controls restore the current-placement check, refuse a stale
+Nine negative controls restore the current-placement check, refuse a stale
 bundle, and forget prior create targets on local move (all three break
 `OwnCreateSettles`), adopt any signer's create (`AdoptedCreateIsOwn`), drop the
 refused read (`UnreadableCreateIsReported`), acknowledge a pending create's
 listing or park a refused move without reconciling from the verified head (both
-break `PlacementFollowsHead`), and adopt after a local move without replaying
-the move (`OwnMoveReachesServer`). The deferred-listing control shows
+break `PlacementFollowsHead`), adopt after a local move without replaying
+the move (`OwnMoveReachesServer`), and fail the pass instead of parking a
+foreign create (`SiblingEventuallySyncs`). The deferred-listing control shows
 what placement rests on. Discovery cannot bind a pending create to a listed
 document, and the lane's watermark passes it. The adopted record's queued row
 cannot be relied on to have the lanes list the document again: a create whose
@@ -65,19 +69,16 @@ nothing. So the listing stays staged and becomes due when the record takes its
 id.
 
 The scenarios are in
-[`createRetryAfterPeerChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts)
+[`createRetryAfterPeerChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts),
+[`createRetryAfterFolderChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts),
 and
-[`createRetryAfterFolderChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts);
+[`createRetryForeignCollision.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryForeignCollision.test.ts);
 the birth-manifest check and post-adoption move queueing live in
 [`executor_doc_adopt.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs)
 and
 [`executor_doc_adopt_move.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs).
 
-The model leaves four things out. A foreign document under the id is refused
-on every pass and the lane stays failed: an honest server commits only this
-user's create under a derived id, and parking the refusal, as
-[ContainerCreateAdoption](./ContainerCreateAdoption.md) does for folders, is
-not modeled. Discovery-time single-target adoption
+The model leaves three things out. Discovery-time single-target adoption
 (`adopt_local_only_document_on_discovery`) is omitted from `ListLanes`, which
 models only the deferred-listing and verified 409 adoption path (multi-target
 creates likewise defer to that 409 path). The staged listing's backoff is
