@@ -436,6 +436,10 @@ export type SyncRequestCrawlRequest = Message<"tearleads.engine.v1.SyncRequestCr
   containerId?: string | undefined;
 
   /**
+   * When true on a global crawl (both parent_id and container_id unset), clears
+   * all lane, WebSocket, and due session-renewal backoffs for an explicit user
+   * retry. Ignored when parent_id or container_id is set.
+   *
    * @generated from field: bool reset_backoff = 3;
    */
   resetBackoff: boolean;

@@ -109,15 +109,25 @@ function buildEngineStructuralLane(
   now: string,
 ): SyncLaneSnapshot {
   const active = status?.lifecycle === "active";
+  const signInRequired =
+    active &&
+    status.authenticated &&
+    status.sessionStanding === "sign_in_required";
   const running =
     active &&
+    !signInRequired &&
     (status.rootRefreshInProgress === true ||
       status.pendingHttpRequestId !== null ||
       (status.authenticated && !status.treeReady) ||
       isEngineSyncRetrying(status));
   const requested =
-    active && status.authenticated && !status.credentialsInstalled;
-  const lastError = status?.primaryAttention ?? null;
+    active &&
+    !signInRequired &&
+    status.authenticated &&
+    !status.credentialsInstalled;
+  const lastError =
+    status?.primaryAttention ??
+    (signInRequired ? "Sign-in required to resume syncing" : null);
   const complete = Boolean(status?.treeReady || status?.rootListingConfirmed);
   const laneStatus = resolveStructuralLaneStatus({
     complete,

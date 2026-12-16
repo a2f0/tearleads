@@ -37,7 +37,12 @@ export function isEngineDocumentSyncSettled(
     return false;
   }
   if (documentId === null) {
-    return status.primaryAttention === null && !isEngineSyncRetrying(status);
+    return (
+      status.primaryAttention === null &&
+      status.sessionStanding !== "sign_in_required" &&
+      Object.keys(status.lastLaneErrors ?? {}).length === 0 &&
+      !isEngineSyncRetrying(status)
+    );
   }
   const matches = (entry: {
     readonly documentId: string;

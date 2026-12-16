@@ -74,5 +74,12 @@ test("a document without a server id is not settled while its creation is retrie
   expect(settled({})).toBe(true);
   expect(settled({ lastLaneErrors: UNREACHABLE })).toBe(false);
   expect(settled({ sessionStanding: "renewing" })).toBe(false);
+  expect(settled({ sessionStanding: "sign_in_required" })).toBe(false);
+  expect(
+    settled({
+      lastLaneErrors: UNREACHABLE,
+      sessionStanding: "sign_in_required",
+    }),
+  ).toBe(false);
   expect(settled({ primaryAttention: "server_rejected" })).toBe(false);
 });

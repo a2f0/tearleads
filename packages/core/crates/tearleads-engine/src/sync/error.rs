@@ -277,13 +277,15 @@ fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {
     Some(media_type)
 }
 
-/// Returns `true` when an HTTP response looks like a captive portal or proxy
-/// interception (`3xx` redirect, or a non-JSON `Content-Type` whose body is not
-/// valid JSON).
+/// Returns `true` when an HTTP response looks like a captive portal (`3xx`
+/// redirect, or a `2xx` response with a non-JSON `Content-Type` and non-JSON
+/// body). Non-JSON `4xx`/`5xx` answers stay status-classified.
 #[must_use]
 pub fn is_captive_portal_http_response(resp: &HttpResponse) -> bool {
     (300..400).contains(&resp.status)
-        || (non_json_content_type(&resp.headers).is_some() && parse_json_body(&resp.body).is_err())
+        || ((200..300).contains(&resp.status)
+            && non_json_content_type(&resp.headers).is_some()
+            && parse_json_body(&resp.body).is_err())
 }
 
 /// Parses a JSON HTTP response body. When parsing fails on a response carrying

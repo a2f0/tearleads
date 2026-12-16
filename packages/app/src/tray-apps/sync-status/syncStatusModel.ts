@@ -66,8 +66,8 @@ export function resolveSyncUnavailableReason(input: {
 // figure the Explorer Write Queue panel derives (sum of every queued item's
 // per-operation counts). `> 0` means there is local data not yet synced. Errored
 // and blocked operations are counted too: they are still unflushed, so the
-// indicator deliberately treats a stuck write as "pending" (red) rather than
-// hiding it.
+// indicator deliberately treats a stuck write as "pending" (calm blue, or red
+// once terminally errored) rather than hiding it.
 export function countPendingWrites(
   items: ReadonlyArray<PendingWriteQueueItem>,
 ): number {
@@ -162,8 +162,8 @@ interface SyncStatusInput {
   /**
    * A non-active organization's sync is billing-blocked. The write queue is
    * identity-wide, so that org's writes strand in the same queue this indicator
-   * counts — without this the block would surface as an unexplained red
-   * "pending" dot, since the billing snapshot only sees the active org.
+   * counts — without this the block would surface as an unexplained "pending"
+   * dot, since the billing snapshot only sees the active org.
    */
   readonly otherOrganizationBillingBlocked: boolean;
   /** The local write queue has been read at least once (database ready + settled). */

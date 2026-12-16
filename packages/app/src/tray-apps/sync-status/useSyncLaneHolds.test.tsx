@@ -152,4 +152,23 @@ test("quiet transient retries escalate to reconnecting after graceMs without rai
     });
   });
   await waitFor(() => expect(holds.result.current.reconnecting).toBe(false));
+
+  // Host sign-in required surfaces as a non-reconnecting lane failure rather
+  // than reading as green synced when the tree is ready.
+  await act(async () => {
+    mockEngine.emitSyncStatus({
+      lastLaneErrors: { "struct:intents": "HTTP 401 (None): unauthorized" },
+      primaryAttention: null,
+      sessionStanding: "sign_in_required",
+      treeReady: true,
+    });
+  });
+  await waitFor(() =>
+    expect(holds.result.current.lanes).toEqual({
+      failed: 1,
+      firstError: "Sign-in required to resume syncing",
+      running: 0,
+    }),
+  );
+  expect(holds.result.current.reconnecting).toBe(false);
 });

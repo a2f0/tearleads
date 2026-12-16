@@ -152,6 +152,23 @@ fn captive_portal_html_and_redirects_classify_as_temporary_renewal_failures() {
         RenewalFailure::Temporary
     );
 
+    // Non-JSON 403/404 (e.g. WAF HTML 403 or plain-text 404) stays Final so
+    // renewal hands off to host sign-in rather than looping forever.
+    for status in [403_u16, 404] {
+        let refused_html = HttpResponse {
+            status,
+            headers: vec![HttpHeader {
+                name: "Content-Type".to_owned(),
+                value: "text/html".to_owned(),
+            }],
+            body: b"<html>denied</html>".to_vec(),
+        };
+        assert_eq!(
+            classify_renewal_failure(&Ok(refused_html)),
+            RenewalFailure::Final
+        );
+    }
+
     // Even repeated portal failures past MAX_UNCLEAR_ATTEMPTS stay Due (Temporary),
     // never escalating to HostSignInRequired.
     let mut state = transition_session_standing(
