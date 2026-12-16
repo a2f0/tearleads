@@ -427,16 +427,19 @@ fn deleted_parent_retains_offline_child_dormant_while_revoked_parent_preserves_i
     let out = run_parent_crawl(&mut storage, Some("root-1"), vec![root_page], now).unwrap();
     assert!(!out.woken_create_intents);
 
-    // Offline child under deleted parent: intent settled + dormant metadata retained.
+    // Offline child under deleted parent: intent settled + dormant metadata retained;
+    // under access_revoked parent: intent preserved (LocalWorkSurvives) + dormant retained for recovery.
     assert!(create_intent(&mut storage, "offline-sub").is_none());
     assert!(
         get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "offline-sub")
             .unwrap()
             .is_some()
     );
-    assert_eq!(dormant_ids(&mut storage), vec!["offline-sub"]);
+    assert_eq!(
+        dormant_ids(&mut storage),
+        vec!["offline-sub", "revoked-sub"]
+    );
 
-    // Offline child under access_revoked parent: LocalWorkSurvives preserves intent + metadata.
     assert!(create_intent(&mut storage, "revoked-sub").is_some());
     assert!(
         get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "revoked-sub")

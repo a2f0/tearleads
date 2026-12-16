@@ -356,19 +356,21 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         let Some(row) = ctr.rows.first() else {
             return Ok(false);
         };
-        if opt_text(row, "containers", "server_created_at")?.is_some()
-            || opt_text(row, "containers", "metadata_document_id")?.is_some()
-        {
-            return Err(RepoError::InvalidInput(format!(
-                "cannot discard synced container '{container_id}'"
-            )));
-        }
         let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, container_id)?
         else {
             return Err(RepoError::InvalidInput(format!(
                 "container '{container_id}' has no container.create intent to discard"
             )));
         };
+        let is_foreign_create = intent.failure_code.as_deref() == Some("foreign_container_create");
+        if !is_foreign_create
+            && (opt_text(row, "containers", "server_created_at")?.is_some()
+                || opt_text(row, "containers", "metadata_document_id")?.is_some())
+        {
+            return Err(RepoError::InvalidInput(format!(
+                "cannot discard synced container '{container_id}'"
+            )));
+        }
         let is_discardable_hold = matches!(
             intent.hold,
             LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing"

@@ -341,31 +341,24 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
         if get_container(tx, &intent.subject_id)?.is_some() {
             return Ok(false);
         }
-        let unlinked_meta_queued =
-            match get_document(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)? {
-                Some(meta_doc) if meta_doc.document_id.is_none() => Some(
-                    list_queued_history_updates(
-                        tx,
-                        CONTAINER_METADATA_APP_KIND,
-                        &intent.subject_id,
-                    )?
+        let meta_state = match get_document(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)? {
+            Some(meta_doc) => Some((
+                meta_doc.committed_version.is_some(),
+                list_queued_history_updates(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
                     .len(),
-                ),
-                _ => None,
-            };
-        let should_retain_dormant =
-            unlinked_meta_queued.is_some_and(|count| retain_birth_seed || count > 1);
+            )),
+            None => None,
+        };
+        let should_retain_dormant = meta_state.is_some_and(|(has_committed, count)| {
+            (retain_birth_seed && count > 0) || count > 1 || (has_committed && count > 0)
+        });
         let dormant_org_id = if should_retain_dormant {
-            let resolved = known_organization_id
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    get_container(tx, &intent.target_container_id)
-                        .ok()
-                        .flatten()
-                        .map(|parent| parent.organization_id)
-                        .filter(|s| !s.is_empty())
-                });
+            let resolved = match known_organization_id.filter(|s| !s.is_empty()) {
+                Some(org) => Some(org.to_owned()),
+                None => get_container(tx, &intent.target_container_id)?
+                    .map(|parent| parent.organization_id)
+                    .filter(|s| !s.is_empty()),
+            };
             let Some(org_id) = resolved else {
                 return Ok(false);
             };
@@ -389,7 +382,7 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
         if deleted.rows_affected == 0 {
             return Ok(false);
         }
-        match unlinked_meta_queued {
+        match meta_state {
             Some(_) if should_retain_dormant => {
                 if let Some(org_id) = dormant_org_id {
                     retain_dormant_container_metadata(

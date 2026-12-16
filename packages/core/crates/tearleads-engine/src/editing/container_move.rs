@@ -122,9 +122,17 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?
             {
                 if spec.old_parent_is_remote {
-                    let _ = create_intent
-                        .source_container_id
-                        .get_or_insert_with(|| spec.old_parent_id.to_owned());
+                    match &mut create_intent.source_container_id {
+                        Some(existing)
+                            if existing
+                                .split(',')
+                                .any(|parent| parent == spec.old_parent_id) => {}
+                        Some(existing) if !existing.is_empty() => {
+                            existing.push(',');
+                            existing.push_str(spec.old_parent_id);
+                        }
+                        slot => *slot = Some(spec.old_parent_id.to_owned()),
+                    }
                 }
                 create_intent.id = spec.next_intent_id;
                 spec.target_parent_id

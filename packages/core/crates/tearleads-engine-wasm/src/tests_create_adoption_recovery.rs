@@ -3,12 +3,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
+use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::intent_ops::{
-    AdoptionPlacementInput, SettleContainerCreateInput, get_local_intent,
-    new_container_move_intent, settle_container_create_intent_cas,
+    AdoptionPlacementInput, SettleContainerCreateInput, discard_blocked_local_container_create,
+    get_local_intent, new_container_move_intent, settle_container_create_intent_cas,
 };
 use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents, upsert_local_intent,
@@ -28,6 +29,7 @@ use crate::tests_mutations::ROOT_ID;
 fn create_child_id(
     host: &crate::test_host::NativeCallbackHost,
     state: &mut crate::session_state::WasmEngineState,
+    parent_id: &str,
     name: &str,
 ) -> String {
     call_ok(
@@ -35,10 +37,8 @@ fn create_child_id(
         state,
         "createChildContainer",
         &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "name": name,
-            "runtimePeerSeed": RUNTIME_SEED,
+            "parentId": parent_id, "organizationId": ORG_ID,
+            "name": name, "runtimePeerSeed": RUNTIME_SEED,
         }),
     )["container"]["id"]
         .as_str()
@@ -53,7 +53,7 @@ fn hydrated_container_create_refuses_foreign_listing_instead_of_settling_blindly
     install_credentials_with_foreign_signer(&host, &mut state, &actor, &foreign, RUNTIME_SEED);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
 
-    let child_id = create_child_id(&host, &mut state, "HydratedCollision");
+    let child_id = create_child_id(&host, &mut state, ROOT_ID, "HydratedCollision");
 
     // Simulate unsigned discovery hydrating server_created_at & metadata_document_id
     // while the local container.create intent is still pending.
@@ -148,7 +148,7 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
         &actor,
     );
 
-    let child_id = create_child_id(&host, &mut state, "PeerDeleted");
+    let child_id = create_child_id(&host, &mut state, ROOT_ID, "PeerDeleted");
 
     let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (req1, _, url1, _) = find_http_effect(&s1).expect("parent projection fetch");
@@ -232,32 +232,57 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
     );
 }
 
+fn settle_adopted_create(
+    storage: &mut HostStoragePort<'_, crate::test_host::NativeCallbackHost>,
+    cid: &str,
+    queued_target: &str,
+    remote_parent: &str,
+    desired_parent: &str,
+    now: &str,
+) -> Result<bool, tearleads_client::repos::RepoError> {
+    let create = crate::sync_intent_reconcile::tests::seed_create_intent_only(
+        storage,
+        cid,
+        queued_target,
+        LocalIntentSyncStatus::Pending,
+        None,
+        now,
+    );
+    let hash = "a".repeat(64);
+    settle_container_create_intent_cas(
+        storage,
+        &SettleContainerCreateInput {
+            container_id: cid,
+            expected_id: &create.id,
+            expected_updated_at: &create.updated_at,
+            remote_container_id: cid,
+            remote_metadata_document_id: &format!("meta-{cid}"),
+            remote_metadata_access_state_hash: &hash,
+            server_timestamp: now,
+            now_iso: now,
+            adoption_placement: Some(AdoptionPlacementInput {
+                birth_parent_id: "drafts",
+                remote_parent_id: remote_parent,
+                desired_parent_id: desired_parent,
+                owed_move_intent_id: None,
+            }),
+        },
+    )
+}
+
 #[test]
-fn adopted_create_settlement_drops_matching_queued_move_and_rebases_divergent_move() {
+fn adopted_create_settlement_reconciles_queued_moves_and_requires_owed_move_id() {
     let (host, mut state, _actor) = setup_authed_engine(false);
-    for (id, name) in [
-        ("drafts", "Drafts"),
-        ("archive", "Archive"),
-        ("work", "Work"),
-    ] {
+    for (id, name) in [("drafts", "D"), ("archive", "A"), ("work", "W")] {
         upsert_synced_ctr(&host, &mut state, id, Some(ROOT_ID), name, None);
     }
     let mut storage = HostStoragePort::new(&host);
     let now = "2026-04-07T00:03:00.000Z";
-    let hash = "a".repeat(64);
     for (cid, queued_target, remote_parent) in [
         ("sub-match", "archive", "archive"),
         ("sub-rebase", "work", "archive"),
     ] {
         upsert_synced_ctr(&host, &mut state, cid, Some(queued_target), cid, None);
-        let create = crate::sync_intent_reconcile::tests::seed_create_intent_only(
-            &mut storage,
-            cid,
-            queued_target,
-            LocalIntentSyncStatus::Pending,
-            None,
-            now,
-        );
         upsert_local_intent(
             &mut storage,
             &new_container_move_intent(
@@ -272,83 +297,52 @@ fn adopted_create_settlement_drops_matching_queued_move_and_rebases_divergent_mo
         )
         .unwrap();
         assert!(
-            settle_container_create_intent_cas(
+            settle_adopted_create(
                 &mut storage,
-                &SettleContainerCreateInput {
-                    container_id: cid,
-                    expected_id: &create.id,
-                    expected_updated_at: &create.updated_at,
-                    remote_container_id: cid,
-                    remote_metadata_document_id: &format!("meta-{cid}"),
-                    remote_metadata_access_state_hash: &hash,
-                    server_timestamp: now,
-                    now_iso: now,
-                    adoption_placement: Some(AdoptionPlacementInput {
-                        birth_parent_id: "drafts",
-                        remote_parent_id: remote_parent,
-                        desired_parent_id: "drafts",
-                        owed_move_intent_id: None,
-                    }),
-                },
+                cid,
+                queued_target,
+                remote_parent,
+                "drafts",
+                now
             )
             .unwrap()
         );
     }
-
     assert!(
         get_local_intent(&mut storage, LocalIntentLane::ContainerMove, "sub-match")
             .unwrap()
             .is_none()
     );
-    let matched = get_container(&mut storage, "sub-match").unwrap().unwrap();
-    assert_eq!(matched.parent_id.as_deref(), Some("archive"));
-
+    assert_eq!(
+        get_container(&mut storage, "sub-match")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("archive")
+    );
     let rebased = get_local_intent(&mut storage, LocalIntentLane::ContainerMove, "sub-rebase")
         .unwrap()
         .expect("divergent move survives");
     assert_eq!(rebased.target_container_id, "work");
     assert_eq!(rebased.source_container_id.as_deref(), Some("archive"));
-    let moved = get_container(&mut storage, "sub-rebase").unwrap().unwrap();
-    assert_eq!(moved.parent_id.as_deref(), Some("work"));
-}
-
-#[test]
-fn divergent_adopted_create_without_owed_move_id_returns_error() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
-    for (id, name) in [("drafts", "D"), ("archive", "A"), ("work", "W")] {
-        upsert_synced_ctr(&host, &mut state, id, Some(ROOT_ID), name, None);
-    }
-    upsert_synced_ctr(&host, &mut state, "sub-missing-id", Some("work"), "M", None);
-    let mut storage = HostStoragePort::new(&host);
-    let now = "2026-04-07T00:03:00.000Z";
-    let hash = "a".repeat(64);
-    let c3 = crate::sync_intent_reconcile::tests::seed_create_intent_only(
-        &mut storage,
-        "sub-missing-id",
-        "work",
-        LocalIntentSyncStatus::Pending,
-        None,
-        now,
+    assert_eq!(
+        get_container(&mut storage, "sub-rebase")
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("work")
     );
+    upsert_synced_ctr(&host, &mut state, "sub-missing-id", Some("work"), "M", None);
     assert!(
-        settle_container_create_intent_cas(
+        settle_adopted_create(
             &mut storage,
-            &SettleContainerCreateInput {
-                container_id: "sub-missing-id",
-                expected_id: &c3.id,
-                expected_updated_at: &c3.updated_at,
-                remote_container_id: "sub-missing-id",
-                remote_metadata_document_id: "meta-sub-missing-id",
-                remote_metadata_access_state_hash: &hash,
-                server_timestamp: now,
-                now_iso: now,
-                adoption_placement: Some(AdoptionPlacementInput {
-                    birth_parent_id: "drafts",
-                    remote_parent_id: "archive",
-                    desired_parent_id: "work",
-                    owed_move_intent_id: None,
-                }),
-            },
+            "sub-missing-id",
+            "work",
+            "archive",
+            "work",
+            now
         )
         .is_err()
     );
@@ -429,4 +423,70 @@ fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot(
     let hydrated = get_container(&mut storage, "wake-denied").unwrap().unwrap();
     assert_eq!(hydrated.system_slot, None);
     assert_eq!(hydrated.organization_id, "org-1");
+
+    // Hydrated foreign_container_create can still be discarded cleanly.
+    assert!(discard_blocked_local_container_create(&mut storage, "stay-foreign").unwrap());
+    assert!(
+        get_container(&mut storage, "stay-foreign")
+            .unwrap()
+            .is_none()
+    );
+    assert!(create_intent(&mut storage, "stay-foreign").is_none());
+}
+
+#[test]
+fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_records_all_parents() {
+    use crate::sync_intent_reconcile::tests::{parent_page, run_parent_crawl};
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    for (id, name) in [("drafts", "Drafts"), ("work", "Work"), ("home", "Home")] {
+        upsert_synced_ctr(&host, &mut state, id, Some(ROOT_ID), name, None);
+    }
+    let cid = create_child_id(&host, &mut state, ROOT_ID, "HydrateThenRename");
+    let now = "2026-04-07T00:05:00.000Z";
+    let lane = format!("parent:{ROOT_ID}");
+    // 1. Hydrate live, rename locally (sets documents.document_id), then deleted tombstone -> dormant!
+    let live = parent_page(
+        &lane,
+        &json!([{
+            "id": cid, "organizationId": ORG_ID, "parentId": ROOT_ID,
+            "systemSlot": Value::Null, "metadataDocumentId": format!("meta-{cid}"),
+            "effectiveAccessLevel": "admin", "createdAt": now, "updatedAt": now,
+        }]),
+        &json!([]),
+        &Value::Null,
+    );
+    let mut storage = HostStoragePort::new(&host);
+    let _ = run_parent_crawl(&mut storage, Some(ROOT_ID), vec![live], now).unwrap();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "renameContainer",
+        &json!({ "containerId": cid, "name": "Post-Hydrate Rename", "runtimePeerSeed": RUNTIME_SEED }),
+    );
+    let tomb = parent_page(
+        &lane,
+        &json!([]),
+        &json!([{ "containerId": cid, "parentId": ROOT_ID, "reason": "deleted", "updatedAt": now }]),
+        &Value::Null,
+    );
+    let _ = run_parent_crawl(&mut storage, Some(ROOT_ID), vec![tomb], now).unwrap();
+    let dormant = list_dormant_container_metadata_by_org(&mut storage, ORG_ID).unwrap();
+    assert!(dormant.iter().any(|d| d.container_id == cid));
+
+    // 2. Chained local moves across remote parents record every attempted remote parent.
+    let mv_cid = create_child_id(&host, &mut state, "drafts", "Hop");
+    for target in ["work", "home"] {
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "moveContainer",
+            &json!({ "containerId": mv_cid, "targetParentId": target }),
+        );
+    }
+    let intent = get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &mv_cid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.target_container_id, "home");
+    assert_eq!(intent.source_container_id.as_deref(), Some("drafts,work"));
 }

@@ -438,7 +438,9 @@ export function resolveWriteQueueEntryCapabilities(params: {
     canCancelDocumentMove:
       isDocument && hasTerminalOrRefusedMoveOperation(item),
     canDiscardBlockedContainerCreate:
-      isContainer && item.remoteId === null && hasTerminalCreateFailure(item),
+      isContainer &&
+      (item.remoteId === null || codes.has("foreign_container_create")) &&
+      hasTerminalCreateFailure(item),
     canDiscardLocalCopy:
       isDocument &&
       (item.containerId === null ||

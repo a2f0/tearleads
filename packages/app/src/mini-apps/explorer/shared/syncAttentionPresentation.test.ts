@@ -307,25 +307,27 @@ describe("resolveWriteQueueEntryCapabilities", () => {
     });
     expect(transient.canDiscardBlockedContainerCreate).toBe(false);
 
-    const terminal = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: null,
-        objectKind: "container",
-        operations: [
-          operation({
-            category: "access-lost",
-            kind: "create",
-            refusalCode: "foreign_container_create",
-            status: "blocked",
-          }),
-        ],
-        primaryRefusalCode: "foreign_container_create",
-        remoteId: null,
-        status: "error",
-      }),
-    });
-    expect(terminal.canDiscardBlockedContainerCreate).toBe(true);
+    for (const remoteId of [null, "c-hydrated"]) {
+      const terminal = resolveWriteQueueEntryCapabilities({
+        billingBlocked: false,
+        item: item({
+          containerId: null,
+          objectKind: "container",
+          operations: [
+            operation({
+              category: "access-lost",
+              kind: "create",
+              refusalCode: "foreign_container_create",
+              status: "blocked",
+            }),
+          ],
+          primaryRefusalCode: "foreign_container_create",
+          remoteId,
+          status: "error",
+        }),
+      });
+      expect(terminal.canDiscardBlockedContainerCreate).toBe(true);
+    }
   });
 
   test("enables cancel move, 2FA, and billing actions from typed fields", () => {

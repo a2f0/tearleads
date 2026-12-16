@@ -7,6 +7,9 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
+use tearleads_client::repos::container_reconcile::{
+    DormantContainerMetadata, retain_dormant_container_metadata,
+};
 use tearleads_client::repos::containers::{
     ContainerRecord, DiscoveryQuarantineOutcome, TombstoneReason, get_container,
     has_unsynced_container_structural_intent, quarantine_containers_discovery_preserving,
@@ -313,30 +316,39 @@ fn reconcile_quarantined_creates_in_tx<S: StoragePort + ?Sized>(
         .filter(|t| t.reason == TombstoneReason::Deleted)
         .map(|t| t.container_id.as_str())
         .collect();
-    if deleted_roots.is_empty() {
-        return Ok(());
-    }
     let org_by_id =
         tearleads_core::canonical::StringMap::from_pairs(quarantined.quarantined_orgs.clone());
     for (cid, root_id) in &quarantined.quarantined_by_root {
-        if !deleted_roots.contains(root_id.as_str()) {
-            continue;
-        }
         let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
             continue;
         };
         if matches!(intent.sync_status, LocalIntentSyncStatus::Synced) {
             continue;
         }
-        let retain_birth_seed = !deleted_roots.contains(cid.as_str())
-            || intent.failure_code.as_deref() == Some("foreign_container_create");
-        let _ = settle_quarantined_container_create_cas(
-            tx,
-            &intent,
-            org_by_id.get(cid.as_str()).map(String::as_str),
-            retain_birth_seed,
-            now_iso,
-        )?;
+        if deleted_roots.contains(root_id.as_str()) {
+            let retain_birth_seed = !deleted_roots.contains(cid.as_str())
+                || intent.failure_code.as_deref() == Some("foreign_container_create");
+            let _ = settle_quarantined_container_create_cas(
+                tx,
+                &intent,
+                org_by_id.get(cid.as_str()).map(String::as_str),
+                retain_birth_seed,
+                now_iso,
+            )?;
+        } else if cid != root_id
+            && let Some(org_id) = org_by_id.get(cid.as_str())
+            && get_document(tx, crate::editing::CONTAINER_METADATA_APP_KIND, cid)?.is_some()
+        {
+            // LocalWorkSurvives: retain intent + dormant metadata for Recovery Folders.
+            retain_dormant_container_metadata(
+                tx,
+                &[DormantContainerMetadata {
+                    container_id: cid.clone(),
+                    organization_id: org_id.clone(),
+                    retained_at: now_iso.to_owned(),
+                }],
+            )?;
+        }
     }
     Ok(())
 }
