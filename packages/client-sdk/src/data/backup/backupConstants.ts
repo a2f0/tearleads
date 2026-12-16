@@ -12,38 +12,7 @@
  */
 export const BACKUP_FORMAT_VERSION = 19;
 
-export const BACKUP_MANIFEST_FORMAT = "tearleads.local-backup.manifest";
-export const BACKUP_FILE_EXTENSION = ".tbu";
 export const BACKUP_MIME_TYPE = "application/octet-stream";
 
 /** Fixed 56-byte binary header layout (encoded/validated in `tearleads-client`). */
-export const BACKUP_SALT_BYTES = 16;
-export const BACKUP_IV_BYTES = 12;
 export const BACKUP_HEADER_SIZE = 56;
-
-/** Fixed 12-byte per-chunk header layout. */
-export const BACKUP_CHUNK_HEADER_SIZE = 12;
-export const BACKUP_GCM_TAG_BYTES = 16;
-
-export const BackupChunkType = {
-  MANIFEST: 0,
-  SCHEMA: 1,
-  TABLE_ROWS: 2,
-  BLOB_PART: 3,
-  END: 4,
-} as const;
-
-export type BackupChunkTypeValue =
-  (typeof BackupChunkType)[keyof typeof BackupChunkType];
-
-export const BACKUP_KDF_ITERATIONS = 600_000;
-export const BACKUP_KDF_MIN_ITERATIONS = 1_000;
-export const BACKUP_KDF_MAX_ITERATIONS = 2_000_000;
-export const BACKUP_KEY_BITS = 256;
-
-/** 5 MiB attachment part ceiling, aligned with Tearleads' blob chunk size. */
-export const BACKUP_BLOB_CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
-/** Target uncompressed JSON size for each `TABLE_ROWS` chunk (4 MiB). */
-export const BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES = 4 * 1024 * 1024;
-/** Hard ceiling on any single decompressed chunk to block decompression bombs. */
-export const MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES = 32 * 1024 * 1024;

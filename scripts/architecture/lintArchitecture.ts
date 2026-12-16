@@ -58,6 +58,7 @@ const clientSdkRootAllowedReExports = new Set([
   "./TearleadsOptions",
   ...clientSdkRootWorkflowFacadeReExports,
 ]);
+const clientSdkRootAllowedPrefixes = ["./data/backup/"] as const;
 const directSyncExternalStorePattern = /\buseSyncExternalStore\b/;
 // Flags raw SQL-executor handles threaded through presentation code. Coupled to
 // the `ExecSql`/`execSql` names by design: if those symbols are renamed this
@@ -116,8 +117,14 @@ function isClientSdkStoreOrWorkflowImport(specifier: string): boolean {
 }
 
 function isUnsupportedClientSdkRootReExport(specifier: string): boolean {
-  return (
-    specifier.startsWith(".") && !clientSdkRootAllowedReExports.has(specifier)
+  if (!specifier.startsWith(".")) {
+    return false;
+  }
+  if (clientSdkRootAllowedReExports.has(specifier)) {
+    return false;
+  }
+  return !clientSdkRootAllowedPrefixes.some((prefix) =>
+    specifier.startsWith(prefix),
   );
 }
 

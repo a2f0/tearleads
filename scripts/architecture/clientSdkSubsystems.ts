@@ -200,9 +200,9 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Local Backup",
     package: "client-sdk",
     responsibility:
-      "Streamed .tbu local database and attachment backup encoding/decoding, schema validation, and terminal security-anchor merge across restore.",
-    seam: "workflows/backup",
-    paths: [`${sdk}/workflows/backup/`, `${sdk}/data/backup/`],
+      "Streamed .tbu backup format constants, header inspection, conflict error contracts, and progress/summary types.",
+    seam: "data/backup",
+    paths: [`${sdk}/data/backup/`],
     surface: localBackupSurface,
   },
   {
@@ -258,15 +258,13 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Sync Engine",
     package: "client-sdk",
     responsibility:
-      "Device-first local projection, background reconciliation, and the remote sync-state reset, built on the Sync Coordination primitives.",
+      "Remote sync-state reset helpers built on the Sync Coordination primitives.",
     seam: "sync workflow facade snapshots",
     paths: [
       `${sdk}/workflows/sync/index.ts`,
       `${sdk}/workflows/sync/purgeReplacementIds.ts`,
       `${sdk}/workflows/sync/remoteReset.ts`,
       `${sdk}/workflows/sync/remoteResetScope.ts`,
-      `${sdk}/sync/`,
-      `${sdk}/stores/local-projection/`,
     ],
     surface: syncEngineSurface,
   },

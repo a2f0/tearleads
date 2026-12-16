@@ -9,8 +9,12 @@ effects.
 
 ### Layer A — `LocalProjectionStore`
 
-Module:
-[`client-sdk/src/stores/local-projection/`](../../../../packages/client-sdk/src/stores/local-projection/).
+Modules:
+[`tearleads-engine/src/editing/local_projection.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs)
+and
+[`tearleads-viewmodels/src/slices/explorer.rs`](../../../../packages/core/crates/tearleads-viewmodels/src/slices/explorer.rs),
+exposed to hosts through
+[`client/deviceFirst/index.ts`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts).
 
 Owns the device-first, synchronously-readable view of a domain scope: the merge
 of the container-contents store snapshot (tree) and document summaries.
@@ -32,10 +36,9 @@ Hydration and key methods:
 
 - Hydration completes once the database is ready and the container store has
   loaded the local tree
-  ([`loadLocalContainerStates`](../../../../packages/client-sdk/src/workflows/container-contents/localState.ts));
-  the active container's
-  summaries then load from the local projection
-  ([`loadLocalContainerProjectionDocumentsFromRuntime`](../../../../packages/client-sdk/src/workflows/container-contents/projectionView.ts)).
+  ([`containers.rs`](../../../../packages/core/crates/tearleads-client/src/repos/containers.rs));
+  the active container's summaries then load from the local projection
+  ([`local_projection_queries.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection_queries.rs)).
   Auth plays no part.
 - `getSnapshot()` / `subscribe(listener)` — React-free external store contract.
 - `applyReconciled(delta)` — called by Layer B to patch tree/summaries from
@@ -47,18 +50,18 @@ Hydration and key methods:
 
 ### Layer B — `ReconciliationService`
 
-Module:
-[`client-sdk/src/sync/reconciliation/`](../../../../packages/client-sdk/src/sync/reconciliation/)
-([`service.ts`](../../../../packages/client-sdk/src/sync/reconciliation/service.ts),
-[`queue.ts`](../../../../packages/client-sdk/src/sync/reconciliation/queue.ts),
-[`triggers.ts`](../../../../packages/client-sdk/src/sync/reconciliation/triggers.ts),
-and the backfill and probe helpers beside them).
+Modules:
+[`tearleads-client/src/sync/reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)
+and
+[`tearleads-engine/src/sync/coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
+([`coordinator_lanes.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs),
+[`coordinator_step.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator_step.rs),
+and [`realtime.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs)).
 
-The sole owner of remote reconciliation. It wraps [`DomainSyncCoordinator`](../../../../packages/client-sdk/src/data/sync/syncCoordinator.ts)
-(prioritized lanes, offline tolerance, and idle waiting) and adds a priority
-queue and policy; the UI awaits nothing it does. Its discovery lane runs in the
-`"document"` phase, which the coordinator ranks after `"structural"` container
-hydration/metadata, so the tree reconciles before document discovery.
+The sole owner of remote reconciliation. `SyncEngine` schedules prioritized
+lanes (`Structural < Document < Blob`) with offline tolerance and exponential
+backoff; the UI awaits nothing it does. Structural container hydration and
+metadata settle ahead of document content sync and attachment transfers.
 
 ```ts
 interface ReconciliationService {
@@ -91,10 +94,10 @@ Work items and the functions that perform them:
 
 | Work item | Implementation |
 | --- | --- |
-| container hydration | [`hydrateRemoteContainers`](../../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/hydrateRemoteContainers.ts) / `requestRemoteHydration` |
-| document discovery | [`discoverContainerDocumentLanes`](../../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryLanes.ts) (batched, per-container) |
-| metadata sync | [`syncContainerMetadataState`](../../../../packages/client-sdk/src/workflows/container-contents/metadata/index.ts) |
-| writer projection | [`assertDocumentWriterProjectionConsistent`](../../../../packages/client-sdk/src/data/documents/shared/projection/index.ts) (on document sync) |
+| container hydration | [`containers.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers.rs) / [`containers_root_crawl.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_root_crawl.rs) |
+| document discovery | [`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) (batched, per-container) |
+| metadata sync | [`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/executor_doc.rs) / [`container_metadata_ops.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/container_metadata_ops.rs) |
+| writer projection | [`projections_verify.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/projections_verify.rs) (on document sync) |
 
 Scheduling policy (active-first, then idle backfill):
 
@@ -130,7 +133,8 @@ A reload can land anywhere in that, and a start with a cached tree raises no
 hint for a lane the tree already holds, so a lane cut short must say so
 durably. Its `container_documents` row
 in `container_sync_watermarks` does
-([`documentLaneDiscovery.ts`](../../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts)):
+([`containers_docs.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs),
+[`watermarks.rs`](../../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs)):
 
 | Durable evidence | Lane state |
 | --- | --- |
@@ -148,9 +152,10 @@ listing that read the request before it was sent settles it
 ([which lanes a catch-up lists](../../../sync/document-listing-coverage.md#which-lanes-a-catch-up-lists)).
 
 The catch-up after an acknowledged connection lists every owed lane, but a
-start may never get one: realtime can be down while HTTP works. So the local
-projection decides at hydration
-([`owedDiscoveryResumeMachine.ts`](../../../../packages/client-sdk/src/stores/local-projection/owedDiscoveryResumeMachine.ts)):
+start may never get one: realtime can be down while HTTP works. So owed
+discovery resumption
+([`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs),
+`OwedDiscoveryResumeState`) decides at hydration:
 with no connect attempt pending it raises `owed-discovery`, and while an attempt
 is pending it waits so an acknowledgement leaves the lanes to its catch-up
 while an attempt ending without one raises `owed-discovery`. On
@@ -159,13 +164,13 @@ while an attempt ending without one raises `owed-discovery`. On
 `document_lane_revalidations` requests, then lists only the owed lanes (falling
 back to every known lane if the crawl cannot vouch for the rest) and asks open
 stores to pull owed reads. While online and authenticated without an
-acknowledged connection,
-[`unacknowledgedCatchUpMachine.ts`](../../../../packages/client-sdk/src/sync/reconciliation/unacknowledgedCatchUpMachine.ts)
+acknowledged connection, `UnacknowledgedCatchUpState`
+([`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs))
 schedules periodic watermarked catch-up sweeps (default 60s) without letting
 flapping reconnect attempts reset the timer, cancelling it as soon as realtime
 connects, prerequisites drop, or the service stops. Quiet settled folders cost
 zero document-lane listings;
-[`owedDiscovery.test.ts`](../../../../packages/client-sdk/src/client/deviceFirst/owedDiscovery.test.ts)
+[`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_coordinator_tests.rs)
 covers cut-short boots and unacknowledged catch-up.
 
 #### Document content pull policy
@@ -183,16 +188,16 @@ document the device's processed cursor does not cover is owed a read
 Discovery itself does not open documents.
 
 The device-first scope opens them instead, in the background, whatever the host
-is showing. Its discovered-document primer
-([`discoveredDocumentPrimer.ts`](../../../../packages/client-sdk/src/client/deviceFirst/discoveredDocumentPrimer.ts)),
-started and stopped with the scope's reconciler, watches the local projection
-and opens the store of every remote document in each summary list it publishes.
-Opening a store pulls a document the device has not pulled yet, and a registered
-store is what a listing's owed read and later hints revalidate. Each published
-list is opened once; the projection swaps a container's list when its documents
-change, so only new lists are new work. The primer runs only while the scope can
-sync (database ready, authenticated, online), so local-only mode and an offline
-device open nothing, and it batches a burst of projection changes into one pass.
+is showing. The sync coordinator
+([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)),
+started and stopped with the scope's reconciler, schedules discovered remote
+documents for background pulls. Opening a store pulls a document the device has
+not pulled yet, and a registered store is what a listing's owed read and later
+hints revalidate. Each published list is opened once; the projection swaps a
+container's list when its documents change, so only new lists are new work. The
+primer runs only while the scope can sync (database ready, authenticated,
+online), so local-only mode and an offline device open nothing, and it batches a
+burst of projection changes into one pass.
 It honors [organization sync
 pauses](../../../principals/organization-memberships.md#pausing-sync): a container
 whose organization is paused is skipped and left unmarked, so resuming opens it,
@@ -307,18 +312,18 @@ React imports; `bun run lint:architecture` enforces this.
 [`DeviceFirstContainerContents`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts)
 per scope: `containerStore` owns local tree
 mutations, `view`
-([`LocalProjectionView`](../../../../packages/client-sdk/src/stores/local-projection/types.ts))
+([`LocalProjectionView`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts))
 owns the subscribable read
 projection, `reconciler`
-([`ReconciliationService`](../../../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts))
+([`ReconciliationService`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts))
 owns background discovery,
 and `documentIndexes` keeps the local document search
 (`document_search_content`) and calendar indexes current while retained
 ([local document indexes](../public-api.md#local-document-indexes)). Unified
 hybrid FTS5 search
-([`searchDocuments.ts`](../../../../packages/client-sdk/src/workflows/container-contents/search/searchDocuments.ts))
+([`search_documents_hybrid`](../../../../packages/core/crates/tearleads-client/src/repos/search.rs))
 combines document matches with folder matches from `container_search_content`
 (`container_search_fts_word` and `container_search_fts_trigram` in
-[`containerSearchSchema.ts`](../../../../packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts)),
-synced on demand via `syncContainerSearchIndex`. `dispose()` stops every
+[`container_search.rs`](../../../../packages/core/crates/tearleads-client/src/schema/tables/container_search.rs)),
+synced on demand via `sync_container_search_index`. `dispose()` stops every
 scope's reconciler and indexes.

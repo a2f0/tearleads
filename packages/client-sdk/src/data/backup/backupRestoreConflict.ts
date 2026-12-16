@@ -1,33 +1,77 @@
-import type { KeyingVerificationError } from "@tearleads/crypto";
+import { KeyingVerificationError } from "@tearleads/crypto";
 import type {
   SecurityIncidentContext,
   SecurityIncidentRecordingStatus,
 } from "../shared/securityIncidents";
-import { DocumentPurgeCheckpointConflictError } from "./terminalSecurityAnchorBackupMerge";
+import type { BackupSqlRow } from "./backupTypes";
 
 export type { SecurityIncidentRecordingStatus };
 
-export interface BackupSecurityIncidentRecorder {
-  record(
-    error: KeyingVerificationError,
-    context: SecurityIncidentContext,
-  ): Promise<SecurityIncidentRecordingStatus>;
+const PURGE_CONFLICT_LABEL = "Document purge checkpoint";
+
+function requireConflictString(row: BackupSqlRow, column: string): string {
+  const value = row[column];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(
+      `${PURGE_CONFLICT_LABEL} backup has an invalid ${column} value`,
+    );
+  }
+  return value;
+}
+
+function requireConflictHash(row: BackupSqlRow, column: string): string {
+  const value = requireConflictString(row, column);
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error(
+      `${PURGE_CONFLICT_LABEL} backup has an invalid ${column} value`,
+    );
+  }
+  return value;
+}
+
+export class DocumentPurgeCheckpointConflictError extends KeyingVerificationError {
+  readonly documentId: string;
+  readonly incident: SecurityIncidentContext;
+
+  constructor(current: BackupSqlRow, restored: BackupSqlRow) {
+    super(
+      "object_mismatch",
+      "Backup disagrees with the local document purge checkpoint",
+    );
+    this.name = "DocumentPurgeCheckpointConflictError";
+    this.documentId = requireConflictString(current, "document_id");
+    this.incident = {
+      evidenceHashes: {
+        current_document_manifest_hash: requireConflictHash(
+          current,
+          "document_manifest_hash",
+        ),
+        current_purge_event_hash: requireConflictHash(
+          current,
+          "purge_event_hash",
+        ),
+        restored_document_manifest_hash: requireConflictHash(
+          restored,
+          "document_manifest_hash",
+        ),
+        restored_purge_event_hash: requireConflictHash(
+          restored,
+          "purge_event_hash",
+        ),
+      },
+      objectId: this.documentId,
+      objectKind: "document",
+      operation: "backup.restore",
+      organizationId: requireConflictString(current, "organization_id"),
+    };
+  }
 }
 
 export interface PurgeCheckpointConflict {
   readonly conflict: DocumentPurgeCheckpointConflictError;
-  /** Attachment bytes the failed restore overwrote and could not put back. */
   readonly rollbackFailures: ReadonlyArray<unknown>;
 }
 
-/**
- * A restore refused because the backup's purge pin disagrees with the local
- * one, after the conflict was offered to the live incident ledger. `recording`
- * says where that report ended up so the host claims a recorded incident only
- * when the row is durable (`ledgerFailures` holds a rejection the ledger threw
- * instead of answering), and `rollbackFailures` says which blob rollbacks left
- * the device changed.
- */
 export class BackupRestoreConflictError extends Error {
   readonly conflict: DocumentPurgeCheckpointConflictError;
   readonly ledgerFailures: ReadonlyArray<unknown>;
@@ -48,24 +92,4 @@ export class BackupRestoreConflictError extends Error {
     this.recording = input.recording;
     this.rollbackFailures = input.rollbackFailures;
   }
-}
-
-/**
- * The restore raises the conflict bare, or inside the `AggregateError` it
- * builds when blob rollback also failed; the other members are those failures.
- */
-export function purgeCheckpointConflict(
-  error: unknown,
-): PurgeCheckpointConflict | null {
-  const candidates: unknown[] =
-    error instanceof AggregateError ? error.errors : [error];
-  const conflict = candidates.find(
-    (candidate): candidate is DocumentPurgeCheckpointConflictError =>
-      candidate instanceof DocumentPurgeCheckpointConflictError,
-  );
-  if (!conflict) return null;
-  return {
-    conflict,
-    rollbackFailures: candidates.filter((candidate) => candidate !== conflict),
-  };
 }

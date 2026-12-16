@@ -10,7 +10,7 @@ import {
   type ContainerContents,
   createContainerContents,
 } from "./client/containerContents";
-import { createDeviceFirst, type DeviceFirst } from "./client/deviceFirst";
+import type { DeviceFirst } from "./client/deviceFirst";
 import { createDocuments, type Documents } from "./client/documents";
 import { logErrorToConsole } from "./client/host/logger";
 import type { Identity } from "./client/identity";
@@ -31,6 +31,7 @@ import {
   createTearleadsIdentityFacade,
   type UserEncryptionKeyHydrator,
 } from "./client/runtime/deviceKeyHydration";
+import { createIdleDeviceFirstContainerContents } from "./client/runtime/engineRuntimeShellIdleHandles";
 import { Events } from "./client/runtime/events";
 import { Network } from "./client/runtime/network";
 import { SyncBillingGate } from "./client/runtime/syncBillingGate";
@@ -65,6 +66,14 @@ import {
 } from "./data/sync/syncCoordinator";
 import { resolveIdentityTrustDomain } from "./data/trustedUserIdentity";
 import type { TearleadsOptions } from "./TearleadsOptions";
+
+function createIdleDeviceFirstFacade(): DeviceFirst {
+  const idle = createIdleDeviceFirstContainerContents();
+  return {
+    dispose: () => undefined,
+    open: () => idle,
+  };
+}
 
 export class TearleadsImpl {
   readonly apiVersion = new ApiVersion();
@@ -200,7 +209,7 @@ export class TearleadsImpl {
       runtime,
     });
     this.containerContents = createContainerContents(runtime);
-    this.deviceFirst = createDeviceFirst(runtime, this.containerContents);
+    this.deviceFirst = createIdleDeviceFirstFacade();
     this.bindDomainScopeLifecycle(session);
     this.organizations = createOrganizations(
       runtime,

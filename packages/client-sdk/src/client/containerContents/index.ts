@@ -67,8 +67,6 @@ import { discoverContainerDocumentsForRuntime } from "./documentDiscovery";
 import { createContainerDocumentLinks } from "./documentLinks";
 import { createStoreRuntime } from "./storeRuntime";
 
-export { createStoreRuntime as createContainerContentsStoreRuntime };
-
 import type {
   ContainerContents,
   ContainerDocumentLinks,

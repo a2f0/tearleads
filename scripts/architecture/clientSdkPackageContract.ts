@@ -71,7 +71,6 @@ const clientSdkSupportedAssetExports = {
     "./dist/sqlite/tearleads_engine_wasm.wasm",
 } as const;
 export const clientSdkRootWorkflowFacadeReExports = [
-  "./workflows/backup",
   "./workflows/blobs",
   "./workflows/container-contents",
   "./workflows/containers",

@@ -3,13 +3,8 @@ import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type {
   ContainerContentsSnapshot,
   ContainerContentsStore,
-} from "../../stores/container-contents";
+} from "../../stores/container-contents/types";
 import type { DocumentSnapshot, DocumentStore } from "../../stores/documents";
-import type {
-  LocalProjectionSnapshot,
-  LocalProjectionView,
-} from "../../stores/local-projection";
-import type { ReconciliationService } from "../../sync/reconciliation";
 import type {
   ContainerDocumentQueries,
   RecoverySummary,
@@ -21,6 +16,9 @@ import type {
   DeviceFirstContainerContents,
   DocumentIndexes,
   DocumentIndexesSnapshot,
+  LocalProjectionSnapshot,
+  LocalProjectionView,
+  ReconciliationService,
 } from "../deviceFirst";
 import type { OpenDocumentInput } from "../documents";
 
