@@ -169,3 +169,73 @@ pub(crate) fn collect_widened_org_parents_for_deleted_creates<S: StoragePort + ?
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 #[path = "tests_create_adoption_reconcile.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod widening_tests {
+    use std::collections::BTreeSet;
+    use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+    use tearleads_client::repos::intents::{LocalIntentSyncStatus, upsert_local_intent};
+
+    use super::collect_widened_org_parents_for_deleted_creates;
+    use super::tests::{make_ctr, seed_create_intent_only};
+    use crate::host_bridge::HostStoragePort;
+    use crate::test_host::NativeCallbackHost;
+
+    #[test]
+    fn deleted_create_widens_to_remaining_org_parents_once_per_parked_revision() {
+        let (host, _state) = crate::tests_mutations::setup_local_root();
+        let mut storage = HostStoragePort::new(&host);
+        let now = "2026-04-07T00:03:00.000Z";
+        for (id, synced) in [
+            ("folder-a", true),
+            ("folder-b", true),
+            ("archive", true),
+            ("trash", true),
+            ("local-only", false),
+        ] {
+            upsert_container(&mut storage, &make_ctr(id, "root-1", None, synced, now)).unwrap();
+        }
+        let mut other_org = make_ctr("other-org-folder", "other-root", None, true, now);
+        other_org.organization_id = "org-2".to_owned();
+        upsert_container(&mut storage, &other_org).unwrap();
+        let mut root_ctr = make_ctr("root-1", "root-1", None, true, now);
+        root_ctr.parent_id = None;
+        upsert_container(&mut storage, &ContainerRecord { ..root_ctr }).unwrap();
+
+        let mut rec = seed_create_intent_only(
+            &mut storage,
+            "child-del",
+            "folder-a",
+            LocalIntentSyncStatus::Unavailable,
+            Some("destination_deleted"),
+            now,
+        );
+        rec.source_container_id = Some("folder-b".to_owned());
+        upsert_local_intent(&mut storage, &rec).unwrap();
+
+        let mut widened = BTreeSet::new();
+        let collect = |st: &mut HostStoragePort<'_, NativeCallbackHost>,
+                       pid: &str,
+                       w: &mut BTreeSet<String>|
+         -> Vec<String> {
+            collect_widened_org_parents_for_deleted_creates(st, pid, w)
+                .into_iter()
+                .collect()
+        };
+        assert_eq!(
+            collect(&mut storage, "folder-a", &mut widened),
+            vec!["archive", "root-1", "trash"]
+        );
+        assert_eq!(
+            collect(&mut storage, "folder-b", &mut widened),
+            Vec::<String>::new()
+        );
+        rec.updated_at = "2026-04-07T00:04:00.000Z".to_owned();
+        upsert_local_intent(&mut storage, &rec).unwrap();
+        assert_eq!(
+            collect(&mut storage, "folder-a", &mut widened),
+            vec!["archive", "root-1", "trash"]
+        );
+    }
+}

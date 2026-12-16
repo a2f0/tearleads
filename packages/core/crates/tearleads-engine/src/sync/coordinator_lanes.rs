@@ -438,7 +438,20 @@ impl SyncLaneScheduler {
     pub fn next_wakeup_ms(&self) -> Option<u64> {
         self.lanes
             .values()
-            .filter_map(|lane| lane.backoff_until_ms)
+            .filter_map(|lane| {
+                let delayed = match lane.request {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    SyncLaneRequest::Delayed { not_before_at_ms } if not_before_at_ms >= 0.0 => {
+                        Some(not_before_at_ms as u64)
+                    }
+                    _ => None,
+                };
+                match (lane.backoff_until_ms, delayed) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }
+            })
             .min()
     }
 

@@ -322,13 +322,39 @@ fn hydrated_child(host: &NativeCallbackHost, state: &mut WasmEngineState, name: 
     cid
 }
 
+const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
+
+fn assert_other_org_runs_and_parks(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    step: &Value,
+    child_id: &str,
+) {
+    let (req, _, url, _) = find_http_effect(step)
+        .expect("sibling create must not be blocked by cooling-down adoption");
+    let body = first_http_body_utf8(step);
+    assert!(
+        url.contains("/containers/writer-projections/query")
+            && body.contains(OTHER_ROOT)
+            && !body.contains(child_id),
+        "got {body}"
+    );
+    let parked = deliver_http_json(
+        host,
+        state,
+        req,
+        403,
+        &json!({ "code": "container_write_forbidden", "error": "forbidden" }),
+    );
+    assert!(parked["pendingHttpRequestId"].is_null());
+}
+
 #[test]
 fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backoff() {
     use crate::host_bridge::HostStoragePort;
     use tearleads_client::repos::intent_ops::get_local_intent;
     use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
-    const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let _ = call_ok(
@@ -358,22 +384,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "organization_two_factor_required",
         "two_factor_required",
     );
-    let (sib_req, _, sib_url, _) = find_http_effect(&after_403)
-        .expect("sibling create must not be head-of-line blocked by cooling-down adoption");
-    let sib_body = first_http_body_utf8(&after_403);
-    assert!(
-        sib_url.contains("/containers/writer-projections/query")
-            && sib_body.contains(OTHER_ROOT)
-            && !sib_body.contains(&child_id)
-    );
-    let after_sib = deliver_http_json(
-        &host,
-        &mut state,
-        sib_req,
-        403,
-        &json!({ "code": "container_write_forbidden", "error": "forbidden" }),
-    );
-    assert!(after_sib["pendingHttpRequestId"].is_null());
+    assert_other_org_runs_and_parks(&host, &mut state, &after_403, &child_id);
     let mut storage = HostStoragePort::new(&host);
     assert_eq!(
         get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &sibling_id)
@@ -383,7 +394,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         LocalIntentSyncStatus::Denied
     );
 
-    // 2. Slow 1.5s 409 backs off cleanly without hot-looping.
+    // 2. Slow 1.5s 409 uses delayed wakeup (not BackingOff), so a fresh write DURING cooldown drains at t+0ms!
     host.advance_ms(60_000);
     let after_409 = step_and_refuse_create(
         &host,
@@ -394,6 +405,14 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "server_rejected",
     );
     assert!(after_409["pendingHttpRequestId"].is_null());
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "FreshDuringCooldown", "runtimePeerSeed": "peer-fresh" }),
+    );
+    let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);
 
     // 3. Two slow refused creates must back off even when 2nd pass outlasts 1st cooldown.
     let child_b = hydrated_child(&host, &mut state, "Hydrated2faSecond");
@@ -428,64 +447,4 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
     assert!(url3.contains("/containers/writer-projections/query"));
-}
-
-#[test]
-fn deleted_create_widens_to_remaining_org_parents_once_per_parked_revision() {
-    use std::collections::BTreeSet;
-    use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-    use tearleads_client::repos::intents::{LocalIntentSyncStatus, upsert_local_intent};
-
-    use crate::host_bridge::HostStoragePort;
-    use crate::sync_intent_reconcile::collect_widened_org_parents_for_deleted_creates;
-    use crate::sync_intent_reconcile::tests::{make_ctr, seed_create_intent_only};
-
-    let (host, _state) = crate::tests_mutations::setup_local_root();
-    let mut storage = HostStoragePort::new(&host);
-    let now = "2026-04-07T00:03:00.000Z";
-    for (id, synced) in [
-        ("folder-a", true),
-        ("folder-b", true),
-        ("archive", true),
-        ("trash", true),
-        ("local-only", false),
-    ] {
-        upsert_container(&mut storage, &make_ctr(id, "root-1", None, synced, now)).unwrap();
-    }
-    let mut other_org = make_ctr("other-org-folder", "other-root", None, true, now);
-    other_org.organization_id = "org-2".to_owned();
-    upsert_container(&mut storage, &other_org).unwrap();
-    let mut root_ctr = make_ctr("root-1", "root-1", None, true, now);
-    root_ctr.parent_id = None;
-    upsert_container(&mut storage, &ContainerRecord { ..root_ctr }).unwrap();
-
-    let mut rec = seed_create_intent_only(
-        &mut storage,
-        "child-del",
-        "folder-a",
-        LocalIntentSyncStatus::Unavailable,
-        Some("destination_deleted"),
-        now,
-    );
-    rec.source_container_id = Some("folder-b".to_owned());
-    upsert_local_intent(&mut storage, &rec).unwrap();
-
-    let mut widened = BTreeSet::new();
-    let first: Vec<String> =
-        collect_widened_org_parents_for_deleted_creates(&mut storage, "folder-a", &mut widened)
-            .into_iter()
-            .collect();
-    assert_eq!(first, vec!["archive", "root-1", "trash"]);
-    assert!(
-        collect_widened_org_parents_for_deleted_creates(&mut storage, "folder-b", &mut widened)
-            .is_empty(),
-        "must not re-widen the same parked revision"
-    );
-    rec.updated_at = "2026-04-07T00:04:00.000Z".to_owned();
-    upsert_local_intent(&mut storage, &rec).unwrap();
-    let second: Vec<String> =
-        collect_widened_org_parents_for_deleted_creates(&mut storage, "folder-a", &mut widened)
-            .into_iter()
-            .collect();
-    assert_eq!(second, vec!["archive", "root-1", "trash"]);
 }

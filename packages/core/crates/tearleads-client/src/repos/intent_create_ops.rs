@@ -393,7 +393,7 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
 /// Resets non-terminal parked `container.create` intents (`Unavailable`,
 /// `Blocked`, or `Denied`, excluding terminal `foreign_container_create`) back
 /// to `Pending` inside the caller's parent-lane savepoint once discovery
-/// hydrates those containers live.
+/// hydrates those containers (or hydrates a missing target parent).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -404,26 +404,78 @@ pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let mut woken = false;
     for cid in hydrated_ids {
-        let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
-            continue;
-        };
-        if matches!(
-            intent.sync_status,
-            LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Synced
-        ) || intent.failure_code.as_deref() == Some("foreign_container_create")
+        if let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)?
+            && !matches!(
+                intent.sync_status,
+                LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Synced
+            )
+            && intent.failure_code.as_deref() != Some("foreign_container_create")
+            && reset_local_intent_to_pending_cas(
+                tx,
+                LocalIntentLane::ContainerCreate,
+                cid,
+                &intent.id,
+                &intent.updated_at,
+                now_iso,
+            )?
         {
-            continue;
+            woken = true;
         }
-        if reset_local_intent_to_pending_cas(
+        let child_woken = exec_sql(
             tx,
-            LocalIntentLane::ContainerCreate,
-            cid,
-            &intent.id,
-            &intent.updated_at,
-            now_iso,
-        )? {
+            r#"UPDATE "local_intents"
+               SET sync_status = 'pending',
+                   failure_code = NULL,
+                   last_error = NULL,
+                   hold_kind = NULL,
+                   hold_since = NULL,
+                   updated_at = ?2
+               WHERE lane = 'container.create'
+                 AND target_container_id = ?1
+                 AND sync_status = 'unavailable'
+                 AND failure_code = 'missing_local_container'"#,
+            vec![
+                SqlValue::Text(cid.clone()),
+                SqlValue::Text(now_iso.to_owned()),
+            ],
+        )?;
+        if child_woken.rows_affected > 0 {
             woken = true;
         }
     }
     Ok(woken)
+}
+
+/// Resets non-foreign parked `container.create` intents on already-hydrated
+/// containers (`containers.server_created_at IS NOT NULL`) back to `pending` on
+/// cold startup so parked creates recover without waiting for a server parent
+/// re-listing. Terminal `foreign_container_create` stays blocked (greenfield
+/// deployments have no pre-lineage-adoption databases).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] on SQLite failure.
+pub fn wake_hydrated_parked_container_creates_on_startup<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    now_iso: &str,
+) -> Result<u64, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "local_intents"
+           SET sync_status = 'pending',
+               failure_code = NULL,
+               last_error = NULL,
+               hold_kind = NULL,
+               hold_since = NULL,
+               updated_at = ?1
+           WHERE lane = 'container.create'
+             AND sync_status IN ('unavailable', 'blocked', 'denied')
+             AND COALESCE(failure_code, '') <> 'foreign_container_create'
+             AND EXISTS (
+                 SELECT 1 FROM "containers" c
+                 WHERE c.id = "local_intents".subject_id
+                   AND c.server_created_at IS NOT NULL
+             )"#,
+        vec![SqlValue::Text(now_iso.to_owned())],
+    )?;
+    Ok(res.rows_affected)
 }

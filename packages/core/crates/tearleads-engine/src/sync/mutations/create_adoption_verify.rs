@@ -382,6 +382,9 @@ where
     } else {
         container.organization_id.clone()
     };
+    if expected_org_id.is_empty() {
+        return park_missing_parent_create(storage, intent, now_iso);
+    }
     let mut remote_proj = match fetch_and_verify_container_projection(
         exec,
         storage,

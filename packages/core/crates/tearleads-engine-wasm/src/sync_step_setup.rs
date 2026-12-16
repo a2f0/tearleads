@@ -84,6 +84,13 @@ impl WasmSyncRuntime {
         {
             self.engine.request_attachment_sync(local_id, document_id);
         }
+        if cold_start {
+            let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+            let _ = tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
+                &mut storage,
+                &now_iso,
+            );
+        }
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
         if self.online
             && !self.engine.realtime().is_acknowledged()

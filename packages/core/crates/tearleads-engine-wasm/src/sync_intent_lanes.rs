@@ -101,13 +101,9 @@ impl WasmSyncRuntime {
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }
-            SelectedIntent::RetryCooldown { error } => {
-                self.fail_live_lane(
-                    &admitted.key,
-                    admitted.token,
-                    now_ms,
-                    &SyncError::Protocol(error),
-                );
+            SelectedIntent::RetryCooldown { retry_at_ms } => {
+                self.engine.settle_lane(&admitted.key, admitted.token);
+                self.engine.request_local_intents_replay_after(retry_at_ms);
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::None => {
@@ -280,7 +276,7 @@ impl WasmSyncRuntime {
         }
         if payload.get("outcome").and_then(Value::as_str) == Some("retry_backoff") {
             if let ReplayWorkItem::Intent(ref intent) = op.work {
-                self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
+                let _ = self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
             }
             self.finish_intent_replay_lane(host, op, false, true);
             return;
@@ -361,27 +357,23 @@ impl WasmSyncRuntime {
         skip_immediate_run: bool,
         just_refused_adoption: bool,
     ) {
-        let backoff_err = match select_next_eligible_intent(self, host) {
+        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+        let now_ms = host.now_ms();
+        match select_next_eligible_intent(self, host) {
             Ok(SelectedIntent::Run(next)) if !skip_immediate_run => {
-                if !(just_refused_adoption && self.is_adoption_in_retry_backoff(&next)) {
-                    self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+                if !(just_refused_adoption
+                    && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
+                {
                     self.engine.request_local_intents_replay();
-                    return;
                 }
-                Some("adoption retry".to_owned())
             }
-            Ok(SelectedIntent::RetryCooldown { error }) => Some(error),
-            _ => just_refused_adoption.then(|| "adoption retry".to_owned()),
-        };
-        if let Some(error) = backoff_err {
-            self.fail_live_lane(
-                &op.admitted_key,
-                op.admitted_token,
-                host.now_ms(),
-                &SyncError::Protocol(error),
-            );
-        } else {
-            self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+            Ok(SelectedIntent::RetryCooldown { retry_at_ms }) => {
+                self.engine.request_local_intents_replay_after(retry_at_ms);
+            }
+            _ if just_refused_adoption => {
+                let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
+            }
+            _ => {}
         }
     }
 

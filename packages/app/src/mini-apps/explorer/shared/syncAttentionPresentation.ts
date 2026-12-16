@@ -38,6 +38,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   billing_paused: EXPLORER_LABELS.writeQueueRefusalBillingPaused,
   carried_rekey_limit_reached:
     EXPLORER_LABELS.writeQueueRefusalCarriedRekeyLimitReached,
+  container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,

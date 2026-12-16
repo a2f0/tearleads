@@ -8,8 +8,10 @@ use tearleads_core::canonical::StringMap;
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::containers::{ContainerRecord, list_all_containers};
-use super::intent_ops::{RecordIntentErrorCas, get_local_intent, record_local_intent_error_cas};
-use super::intents::{LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus};
+use super::intent_ops::{
+    AbandonContainerMoveInput, abandon_container_move_intent_cas, get_local_intent,
+};
+use super::intents::{LocalIntentLane, LocalIntentSyncStatus, LocalSyncNoticeRecord};
 use super::{RepoError, exec_sql};
 
 /// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH` in `@tearleads/validators`).
@@ -283,8 +285,10 @@ fn set_container_parent<S: StoragePort + ?Sized>(
 /// Updates `container_id`'s parent to `parent_id` during create adoption. If
 /// `container_id` is locally an ancestor of `parent_id` (e.g. a local move of
 /// `Archive` into pending `F` collided with a peer move of `F` into `Archive`),
-/// reverts and parks the conflicting local move as `container_cycle` first so
-/// the local tree stays acyclic.
+/// abandons the conflicting local move (restoring its prior parent and writing
+/// a `container_move_reverted` notice with `container_cycle`) first so the
+/// local tree stays acyclic. Returns `InvalidInput` if no move can break the
+/// cycle so the caller's savepoint rolls back instead of diverging.
 pub(super) fn set_adopted_container_parent<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
@@ -313,27 +317,44 @@ pub(super) fn set_adopted_container_parent<S: StoragePort + ?Sized>(
                 && !prev_parent.is_empty()
                 && !is_ancestor_or_self(&by_id, container_id, prev_parent)
             {
-                set_container_parent(tx, node_id, prev_parent, now_iso)?;
-                let _ = record_local_intent_error_cas(
+                let org_id = by_id
+                    .get(node_id)
+                    .map(|c| c.organization_id.clone())
+                    .filter(|s| !s.is_empty());
+                let notice = LocalSyncNoticeRecord {
+                    id: ["adopt-cycle-", &mv.id].concat(),
+                    kind: "container_move_reverted".to_owned(),
+                    organization_id: org_id,
+                    object_id: node_id.to_owned(),
+                    refusal_code: "container_cycle".to_owned(),
+                    message: "Folder move was reverted because moving this folder would create a hierarchy cycle.".to_owned(),
+                    created_at: now_iso.to_owned(),
+                };
+                match abandon_container_move_intent_cas(
                     tx,
-                    &RecordIntentErrorCas {
-                        lane: LocalIntentLane::ContainerMove,
-                        subject_id: node_id,
-                        expected_id: &mv.id,
-                        expected_updated_at: &mv.updated_at,
-                        sync_status: LocalIntentSyncStatus::Blocked,
-                        failure_code: Some("container_cycle"),
-                        last_error: "Folder move conflicts with a remote move and would create a hierarchy cycle.",
-                        hold: Some(&LocalIntentHold::None),
+                    &AbandonContainerMoveInput {
+                        container_id: node_id,
+                        expected_id: Some(&mv.id),
+                        expected_updated_at: Some(&mv.updated_at),
+                        previous_parent_id: prev_parent,
+                        notice: Some(&notice),
                         now_iso,
                     },
-                )?;
-                broke = true;
-                break;
+                ) {
+                    Ok(true) => {
+                        broke = true;
+                        break;
+                    }
+                    Ok(false) | Err(RepoError::InvalidInput(_)) => {}
+                    Err(other) => return Err(other),
+                }
             }
         }
         if !broke {
-            return Ok(());
+            return Err(RepoError::InvalidInput(
+                "adopted container placement forms a cycle with no revertible local move"
+                    .to_owned(),
+            ));
         }
     }
     set_container_parent(tx, container_id, parent_id, now_iso)

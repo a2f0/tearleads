@@ -64,6 +64,7 @@ const REFUSAL_TOOLTIP_LABELS: Readonly<
   move_partially_applied: "Move needs attention",
   parent_not_synced: "Waiting for parent folder to sync",
   path_too_deep: "Folder path is too deep",
+  container_cycle: "Moving this folder would create a cycle",
   rekey_attempts_exhausted: "Key rotation limit reached",
   remotely_purged: "Permanently deleted remotely",
   request_too_large: "Change exceeds maximum sync size",

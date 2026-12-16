@@ -8,6 +8,7 @@ pub use super::intent_create_ops::{
     AdoptionPlacementInput, SettleContainerCreateInput, new_container_move_intent,
     reset_local_intent_to_pending_cas, settle_container_create_intent_cas,
     settle_quarantined_container_create_cas, wake_hydrated_container_creates_in_tx,
+    wake_hydrated_parked_container_creates_on_startup,
 };
 use super::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,

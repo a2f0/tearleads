@@ -4,7 +4,7 @@ import { getRustSyncClient } from "../shared/rustClient";
  * Closed user-facing attention categories and typed refusal codes shared across
  * local persistence, sync write-paths, pending-write queues, document sync
  * states, and UI surfaces. Rust (`tearleads-client::sync::attention`) is the
- * single source of truth; the fixed 25-code taxonomy is cached after its first
+ * single source of truth; the fixed 26-code taxonomy is cached after its first
  * lookup per code so UI render rollups stay O(1) with zero FFI overhead.
  */
 export const SYNC_ATTENTION_CATEGORIES = [
@@ -34,6 +34,7 @@ export const SYNC_REFUSAL_CODES = [
   // Limit exceeded — hard structural, size, or epoch bound hit.
   "request_too_large",
   "path_too_deep",
+  "container_cycle",
   "carried_rekey_limit_reached",
   "destination_deleted",
   "key_epoch_limit",

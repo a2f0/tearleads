@@ -352,6 +352,13 @@ impl SyncEngine {
             .request_immediate(SyncLaneKind::LocalIntents, None);
     }
 
+    /// Schedules delayed replay of queued `local_intents` no earlier than
+    /// `not_before_at_ms` without placing the shared lane into `BackingOff`.
+    pub fn request_local_intents_replay_after(&mut self, not_before_at_ms: u64) {
+        self.scheduler
+            .request_after(SyncLaneKind::LocalIntents, not_before_at_ms);
+    }
+
     /// Requests immediate sync for one attachment lane.
     pub fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
         let kind = SyncLaneKind::AttachmentSync {

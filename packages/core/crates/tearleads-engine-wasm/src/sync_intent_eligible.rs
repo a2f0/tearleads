@@ -26,7 +26,7 @@ use crate::sync_runtime::WasmSyncRuntime;
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
     WaitParentListing { parent_id: String },
-    RetryCooldown { error: String },
+    RetryCooldown { retry_at_ms: u64 },
     None,
 }
 
@@ -49,7 +49,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     now_ms: u64,
     waiting_parent: &mut Option<String>,
-    cooldown_error: &mut Option<String>,
+    cooldown_retry_at: &mut Option<u64>,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
     let engine = &runtime.engine;
     for intent in list_local_intents_by_lane_status_bounded(
@@ -114,9 +114,8 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         if let Some(retry_after_ms) = runtime.adoption_retry_until_ms(&intent.subject_id)
             && now_ms < retry_after_ms
         {
-            if cooldown_error.is_none() {
-                *cooldown_error = Some(intent.last_error.unwrap_or_default());
-            }
+            *cooldown_retry_at =
+                Some(cooldown_retry_at.map_or(retry_after_ms, |prev| prev.min(retry_after_ms)));
             continue;
         }
         return Ok(Some(intent));
@@ -250,7 +249,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     let engine = &runtime.engine;
     let mut storage = HostStoragePort::new(host);
     let mut waiting_parent: Option<String> = None;
-    let mut cooldown_error: Option<String> = None;
+    let mut cooldown_retry_at: Option<u64> = None;
 
     if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(reconcile)));
@@ -261,7 +260,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         &mut storage,
         host.now_ms(),
         &mut waiting_parent,
-        &mut cooldown_error,
+        &mut cooldown_retry_at,
     )? {
         return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
             Box::new(intent),
@@ -336,8 +335,8 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing { parent_id });
     }
-    if let Some(error) = cooldown_error {
-        return Ok(SelectedIntent::RetryCooldown { error });
+    if let Some(retry_at_ms) = cooldown_retry_at {
+        return Ok(SelectedIntent::RetryCooldown { retry_at_ms });
     }
     Ok(SelectedIntent::None)
 }
