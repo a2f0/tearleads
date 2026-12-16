@@ -2,20 +2,20 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use zeroize::Zeroize as _;
 use zeroize::Zeroizing;
 
 use crate::backup_stream_store::BackupStreamSessionStore;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
@@ -33,12 +33,12 @@ impl InstalledBlobEncryption {
         Self { key, namespace }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn key_bytes(&self) -> &[u8; 32] {
         &self.key
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn namespace(&self) -> &str {
         &self.namespace
     }
@@ -292,7 +292,7 @@ impl WasmEngineState {
 
     /// Snapshots observable sync-status fields (without transient effects) to
     /// detect whether a sync step actually changed runtime/queue state.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn sync_status_fingerprint(&self) -> Option<Value> {
         self.sync.as_ref().map(|s| s.status_json(&[]))
@@ -316,7 +316,7 @@ impl WasmEngineState {
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
     /// key and non-empty namespace are available.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn resolve_blob_encryption(
         &self,
         params: &Value,
@@ -328,7 +328,7 @@ impl WasmEngineState {
         Ok(InstalledBlobEncryption::new(key, namespace))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
         &self,
         host: &'a H,
@@ -410,7 +410,7 @@ pub(crate) fn decode_raw_blob_key(
     Ok((Zeroizing::new(key_arr), namespace.to_owned()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn decode_blob_key_params(
     params: &Value,
 ) -> Result<DecodedBlobKey, (&'static str, String)> {

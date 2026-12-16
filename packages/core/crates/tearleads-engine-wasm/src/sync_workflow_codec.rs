@@ -2,18 +2,18 @@
 
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::sync::attachments::BlobAttachmentSummaryWire;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire;
 use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
 use crate::sync_effects::PendingHttpOp;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::sync_effects::encode_host_effects;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -160,12 +160,12 @@ pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Va
 }
 
 impl WasmSyncRuntime {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
         self.status_json_with_workflow(effects, None)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn status_json_with_workflow(
         &self,
         effects: &[HostEffect],

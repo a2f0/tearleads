@@ -15,7 +15,7 @@ private class StubEngineBackend : TearleadsEngineBackend {
     val openedMemoryHandles = mutableListOf<Long>()
     val openedPersistent = mutableListOf<Triple<Long, String, String>>()
     val closedHandles = mutableListOf<Long>()
-    val calledRequests = mutableListOf<Pair<Long, String>>()
+    val calledRequests = mutableListOf<Pair<Long, ByteArray>>()
     var failInstallBlobKey = false
     var failNextPersistentOpen = false
 
@@ -42,14 +42,29 @@ private class StubEngineBackend : TearleadsEngineBackend {
         return handle
     }
 
-    override fun call(handle: Long, requestJson: ByteArray): ByteArray {
-        val raw = String(requestJson, Charsets.UTF_8)
-        calledRequests.add(handle to raw)
-        val obj = JSONObject(raw)
-        if (obj.optString("method") == "installBlobKey" && failInstallBlobKey) {
-            return "{\"ok\":false,\"message\":\"blob key rejected\"}".toByteArray(Charsets.UTF_8)
+    override fun callProto(handle: Long, requestBytes: ByteArray): ByteArray {
+        val copy = requestBytes.copyOf()
+        calledRequests.add(handle to copy)
+        if (decodeProtoRpcMethod(copy) == INSTALL_BLOB_KEY_PROTO_METHOD) {
+            if (failInstallBlobKey) {
+                // RpcResponse { error: ErrorResponse { code: 2, message: "blob key rejected" } }
+                val errMsg = "blob key rejected".toByteArray(Charsets.UTF_8)
+                val errOut = java.io.ByteArrayOutputStream()
+                errOut.write(0x08)
+                errOut.write(0x02)
+                writeProtoBytesField(errOut, 2, errMsg)
+                val respOut = java.io.ByteArrayOutputStream()
+                writeProtoBytesField(respOut, 2, errOut.toByteArray())
+                return respOut.toByteArray()
+            }
+            // RpcResponse { payload: InstallBlobKeyResponse { installed: true } }
+            val respOut = java.io.ByteArrayOutputStream()
+            writeProtoBytesField(respOut, 1, byteArrayOf(0x08, 0x01))
+            return respOut.toByteArray()
         }
-        return "{\"ok\":true,\"result\":{\"version\":\"test\"}}".toByteArray(Charsets.UTF_8)
+        val respOut = java.io.ByteArrayOutputStream()
+        writeProtoBytesField(respOut, 1, "proto-ok".toByteArray(Charsets.UTF_8))
+        return respOut.toByteArray()
     }
 
     override fun close(handle: Long) {
@@ -93,17 +108,28 @@ class TearleadsNativeEngineManagerTest {
         val blobDir = File(backend.openedPersistent[0].third)
         assertTrue(dbFile.exists())
         assertTrue(blobDir.isDirectory)
-        assertTrue(backend.calledRequests.any { it.second.contains("installBlobKey") })
+        assertTrue(
+            backend.calledRequests.any {
+                decodeProtoRpcMethod(it.second) == INSTALL_BLOB_KEY_PROTO_METHOD
+            },
+        )
 
+        val protoReq = encodeProtoRpcRequest(
+            "tearleads.engine.v1.EngineSystemService/GetVersion",
+            ByteArray(0),
+        )
         val callRes = JSONObject(
             manager.handleRequest(
                 "e1",
-                "call",
-                JSONObject().put("requestJson", "{\"method\":\"version\",\"params\":{}}").toString(),
+                "callProto",
+                JSONObject()
+                    .put("requestBase64", Base64.getEncoder().encodeToString(protoReq))
+                    .toString(),
             ),
         )
         assertTrue(callRes.getBoolean("ok"))
-        assertTrue(callRes.getString("responseJson").contains("\"version\":\"test\""))
+        val decodedResp = Base64.getDecoder().decode(callRes.getString("responseBase64"))
+        assertTrue(String(decodedResp, Charsets.UTF_8).contains("proto-ok"))
 
         // Reload on a new connection ID evicts stale handle for the same DB file.
         assertTrue(JSONObject(manager.handleRequest("e2", "open", openParams)).getBoolean("ok"))

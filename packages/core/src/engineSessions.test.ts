@@ -1,9 +1,28 @@
 import { describe, expect, test } from "bun:test";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   createAsyncEngineHost,
   dirtyEngineSlicesForMethod,
 } from "./engineWasm";
 import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
+import {
+  RpcRequestSchema,
+  RpcResponseSchema,
+} from "./generated/tearleads/core/v1/rpc_pb";
+import { DeleteContainersResponseSchema } from "./generated/tearleads/engine/v1/containers_pb";
+import { RunIndexBackfillBatchResponseSchema } from "./generated/tearleads/engine/v1/documents_pb";
+import {
+  CloseDocumentSessionRequestSchema,
+  CloseDocumentSessionResponseSchema,
+} from "./generated/tearleads/engine/v1/sessions_pb";
+import {
+  SyncInstallCredentialsRequestSchema,
+  SyncInstallCredentialsResponseSchema,
+} from "./generated/tearleads/engine/v1/sync_pb";
+import {
+  RealtimeState,
+  SyncLifecycle,
+} from "./generated/tearleads/engine/v1/sync_types_pb";
 
 describe("engine-wasm interactive sessions, history/blame, and backfill", () => {
   test("open, edit, inspect history/blame, backfill, and close over live WASM", async () => {
@@ -126,35 +145,69 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
   });
 
   test("async host forwards session and backfill methods cleanly", async () => {
-    const calls: Array<{ method: string; params: Record<string, unknown> }> =
-      [];
-    const asyncHost = createAsyncEngineHost(async (method, params) => {
-      calls.push({ method, params });
-      if (method === "closeDocumentSession") {
-        return {
-          closed: true,
-          discardedUnsavedEdits: Boolean(Reflect.get(params, "discardUnsaved")),
-          localId: String(Reflect.get(params, "localId") ?? ""),
-        };
-      }
-      if (method === "deleteContainers") {
-        return { deletedCount: 1, retainedSessionIds: ["doc-retained"] };
-      }
-      if (method === "runIndexBackfillBatch") {
-        return {
-          done: true,
-          failedDocuments: 0,
-          nextDocumentCursor: null,
-          processedContainers: 0,
-          processedDocuments: 2,
-          prunedContainerOrphans: 0,
-          prunedDocumentOrphans: 0,
-          remainingContainers: 0,
-          remainingDocuments: 0,
-        };
-      }
-      throw new Error(`unexpected method ${method}`);
-    }, "async-seed");
+    const methods: string[] = [];
+    const wrapOk = (payload: Uint8Array) =>
+      toBinary(
+        RpcResponseSchema,
+        create(RpcResponseSchema, {
+          result: { case: "payload", value: payload },
+        }),
+      );
+    const asyncHost = createAsyncEngineHost(
+      {
+        async dispatch(reqBytes) {
+          const req = fromBinary(RpcRequestSchema, reqBytes);
+          const name = req.method.split("/").at(-1) ?? req.method;
+          methods.push(name);
+          if (name === "CloseDocumentSession") {
+            const parsed = fromBinary(
+              CloseDocumentSessionRequestSchema,
+              req.payload,
+            );
+            return wrapOk(
+              toBinary(
+                CloseDocumentSessionResponseSchema,
+                create(CloseDocumentSessionResponseSchema, {
+                  closed: true,
+                  discardedUnsavedEdits: parsed.discardUnsaved,
+                  localId: parsed.localId,
+                }),
+              ),
+            );
+          }
+          if (name === "DeleteContainers") {
+            return wrapOk(
+              toBinary(
+                DeleteContainersResponseSchema,
+                create(DeleteContainersResponseSchema, {
+                  deletedCount: 1n,
+                  retainedSessionIds: ["doc-retained"],
+                }),
+              ),
+            );
+          }
+          if (name === "RunIndexBackfillBatch") {
+            return wrapOk(
+              toBinary(
+                RunIndexBackfillBatchResponseSchema,
+                create(RunIndexBackfillBatchResponseSchema, {
+                  done: true,
+                  failedDocuments: 0n,
+                  processedContainers: 0n,
+                  processedDocuments: 2n,
+                  prunedContainerOrphans: 0n,
+                  prunedDocumentOrphans: 0n,
+                  remainingContainers: 0n,
+                  remainingDocuments: 0n,
+                }),
+              ),
+            );
+          }
+          throw new Error(`unexpected RPC ${req.method}`);
+        },
+      },
+      "async-seed",
+    );
 
     const closeRes = await asyncHost.closeDocumentSession("doc-a", {
       discardUnsaved: true,
@@ -172,10 +225,10 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       deletedCount: 1,
       retainedSessionIds: ["doc-retained"],
     });
-    expect(calls.map((c) => c.method)).toEqual([
-      "closeDocumentSession",
-      "runIndexBackfillBatch",
-      "deleteContainers",
+    expect(methods).toEqual([
+      "CloseDocumentSession",
+      "RunIndexBackfillBatch",
+      "DeleteContainers",
     ]);
   });
 
@@ -280,24 +333,40 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       close();
     }
 
-    const calls: Array<{ method: string; params: Record<string, unknown> }> =
-      [];
-    const asyncHost = createAsyncEngineHost(async (method, params) => {
-      calls.push({ method, params });
-      return {
-        authenticated: true,
-        credentialsInstalled: true,
-        effects: [],
-        lastWorkflowResult: null,
-        lifecycle: "active",
-        pendingAttachmentSyncs: [],
-        pendingDocumentSyncs: [],
-        pendingHttpRequestId: null,
-        primaryAttention: null,
-        realtimeState: "disconnected",
-        treeReady: false,
-      };
-    }, "async-creds-seed");
+    const seenSeeds: string[] = [];
+    const asyncHost = createAsyncEngineHost(
+      {
+        async dispatch(reqBytes) {
+          const req = fromBinary(RpcRequestSchema, reqBytes);
+          const decoded = fromBinary(
+            SyncInstallCredentialsRequestSchema,
+            req.payload,
+          );
+          seenSeeds.push(decoded.runtimePeerSeed);
+          return toBinary(
+            RpcResponseSchema,
+            create(RpcResponseSchema, {
+              result: {
+                case: "payload",
+                value: toBinary(
+                  SyncInstallCredentialsResponseSchema,
+                  create(SyncInstallCredentialsResponseSchema, {
+                    status: {
+                      authenticated: true,
+                      credentialsInstalled: true,
+                      lifecycle: SyncLifecycle.ACTIVE,
+                      realtimeState: RealtimeState.DISCONNECTED,
+                      treeReady: false,
+                    },
+                  }),
+                ),
+              },
+            }),
+          );
+        },
+      },
+      "async-creds-seed",
+    );
     const author = {
       organizationId: "org-1",
       signerDeviceId: "dev-1",
@@ -307,16 +376,12 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
     };
     const st1 = await asyncHost.syncInstallCredentials({ author });
     expect(st1.credentialsInstalled).toBe(true);
-    expect(Reflect.get(calls[0]?.params ?? {}, "runtimePeerSeed")).toBe(
-      "async-creds-seed",
-    );
+    expect(seenSeeds[0]).toBe("async-creds-seed");
 
     await asyncHost.syncInstallCredentials({
       author,
       runtimePeerSeed: "explicit-override-seed",
     });
-    expect(Reflect.get(calls[1]?.params ?? {}, "runtimePeerSeed")).toBe(
-      "explicit-override-seed",
-    );
+    expect(seenSeeds[1]).toBe("explicit-override-seed");
   });
 });

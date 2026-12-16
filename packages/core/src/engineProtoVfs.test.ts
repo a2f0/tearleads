@@ -145,8 +145,13 @@ describe("EngineVfsService binary Protobuf parity and WASM JSON gate", () => {
     }
   });
 
-  test("compiled tearleads_engine_wasm gates migrated JSON handlers and enforces proto size limit", async () => {
+  test("compiled tearleads_engine_wasm retires tearleads_engine_call and enforces proto size limit", async () => {
     const wasmModule = await loadEngineWasmModule();
+    const exportNames = WebAssembly.Module.exports(wasmModule).map(
+      (exp) => exp.name,
+    );
+    expect(exportNames).toContain("tearleads_engine_proto_call");
+    expect(exportNames).not.toContain("tearleads_engine_call");
     const db = new Database(":memory:");
     const impl = new EngineWasmHostImpl({
       blobs: createMemoryBlobStore(),
@@ -155,11 +160,6 @@ describe("EngineVfsService binary Protobuf parity and WASM JSON gate", () => {
       wasmModule,
     });
     try {
-      expect(() => impl.callJson("version", {})).toThrow(/unknown_method/i);
-      expect(() => impl.callJson("readBlob", { storageKey: "k" })).toThrow(
-        /unknown_method/i,
-      );
-
       expect(
         captureCoreErrorCode(() =>
           impl.callRawProto({

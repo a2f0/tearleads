@@ -4,17 +4,17 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::incidents::{
     SecurityIncidentRecord, SecurityIncidentWrite, append_security_incident,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::intents::{LocalIntentHold, list_local_sync_notices};
 use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_all_local_intents,
@@ -27,7 +27,7 @@ use tearleads_engine::seed::deterministic::derive_contacts_system_slot_v2;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_limit, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -51,7 +51,7 @@ pub(crate) struct DeviceEnrollmentCore {
     pub(crate) contacts_system_slot_v2: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_org_sync_pauses<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {
@@ -118,7 +118,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
     Ok(current.paused.len())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -165,7 +165,7 @@ pub(crate) fn list_local_intents_core<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -197,7 +197,7 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
     Ok(json!({ "intents": items }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_local_sync_notices<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {
@@ -216,7 +216,7 @@ pub(crate) fn cmd_list_local_sync_notices<H: EngineHostCallbacks>(
     Ok(json!({ "notices": items }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_security_incident(i: &SecurityIncidentRecord) -> Value {
     json!({
         "id": i.id, "trustDomain": i.trust_domain, "code": i.code,
@@ -227,7 +227,7 @@ fn encode_security_incident(i: &SecurityIncidentRecord) -> Value {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_security_incidents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -271,7 +271,7 @@ pub(crate) fn record_security_incident_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_record_security_incident<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -352,7 +352,7 @@ pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

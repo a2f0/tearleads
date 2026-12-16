@@ -1,11 +1,11 @@
 //! Document history/blame inspection and bounded index backfill command
 //! handlers for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::crdt::decode_base64;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND};
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentBlameReport, DocumentFoundingUpdate,
@@ -14,32 +14,32 @@ use tearleads_engine::editing::{
     compute_document_blame_report, read_local_founding_update_from_storage,
     run_index_backfill_batch_with_cursor,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use zeroize::Zeroizing;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_sessions::{
     ApplySessionEditCoreInput, OpenDocumentSessionCoreInput, SessionActionKind,
     apply_session_action_core, apply_session_edit_core, close_document_session_core,
     open_document_session_core,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_sessions_encode::{
     encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
     encode_history_stop, encode_history_view, encode_session_snapshot,
 };
 use crate::commands_sessions_parse::map_editing_error;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_sessions_parse::{
     parse_attribution_segments, parse_commit_mode, parse_session_edit_with_attachments,
     parse_string_map,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::session_state::WasmEngineState;
 
 pub(crate) struct InspectHistoryCoreInput<'a> {
@@ -170,7 +170,7 @@ pub(crate) fn inspect_document_history_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -261,7 +261,7 @@ pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
         .map_err(|err| map_editing_error(&err))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -277,7 +277,7 @@ pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
     Ok(encode_backfill_result(&result))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -314,7 +314,7 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
     Ok(encoded)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -376,7 +376,7 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     Ok(encoded)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_close_document_session(
     state: &mut WasmEngineState,
     params: &Value,

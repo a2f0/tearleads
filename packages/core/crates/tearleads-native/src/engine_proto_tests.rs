@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[allow(unsafe_code)]
-fn call_native_proto_raw(handle: u64, method: &str, payload: Vec<u8>) -> RpcResponse {
+pub(super) fn call_native_proto_raw(handle: u64, method: &str, payload: Vec<u8>) -> RpcResponse {
     let req = RpcRequest {
         method: method.to_owned(),
         payload,
@@ -35,7 +35,7 @@ fn call_native_proto_raw(handle: u64, method: &str, payload: Vec<u8>) -> RpcResp
     RpcResponse::decode(take_bytes(out_ptr, out_len).as_slice()).unwrap()
 }
 
-fn call_native_proto_ok(handle: u64, method: &str, payload: Vec<u8>) -> Vec<u8> {
+pub(super) fn call_native_proto_ok(handle: u64, method: &str, payload: Vec<u8>) -> Vec<u8> {
     let mut resp = call_native_proto_raw(handle, method, payload);
     let result = match resp.result.take() {
         Some(rpc_response::Result::Payload(bytes)) => Ok(bytes),

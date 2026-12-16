@@ -138,7 +138,7 @@ fn start_tape_cmd_raw<H: EngineHostCallbacks>(
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_raw_status(
     state: &WasmEngineState,
     (effects, workflow): RemoteTapeRawOutput,
@@ -152,7 +152,7 @@ fn encode_raw_status(
     Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -162,7 +162,7 @@ pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     encode_raw_status(state, raw)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -172,7 +172,7 @@ pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
     encode_raw_status(state, raw)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -182,7 +182,7 @@ pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     encode_raw_status(state, raw)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

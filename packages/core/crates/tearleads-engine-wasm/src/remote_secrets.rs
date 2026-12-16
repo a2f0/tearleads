@@ -397,7 +397,7 @@ pub(crate) fn take_remote_workflow_result_core(
 /// nonce (verified via constant-time SHA-256 comparison). Pops and zeroizes
 /// the unredacted sensitive payload directly into the RPC response without
 /// broadcasting it on `syncStatus`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_take_remote_workflow_result(
     state: &mut WasmEngineState,
     params: &Value,

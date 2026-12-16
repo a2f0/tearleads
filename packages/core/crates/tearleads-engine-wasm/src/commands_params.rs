@@ -1,7 +1,10 @@
 //! Shared JSON parameter extractors and error response encoding for engine commands.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn err_json(code: &str, message: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({ "ok": false, "code": code, "message": message })).unwrap_or_else(
@@ -70,7 +73,7 @@ pub(crate) fn opt_bool(
 }
 
 #[inline(never)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn opt_limit(
     params: &Value,
     field: &str,

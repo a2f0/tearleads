@@ -2,7 +2,7 @@
 //! account bindings (`getBoundUserId`, `setIdentityAccountBinding`), and SQLite
 //! diagnostics (`getDatabaseCharacteristics`) for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::RepoError;
@@ -13,7 +13,7 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -34,17 +34,17 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::db_characteristics::collect_database_characteristics;
 
 /// JSON command wrapper around [`collect_database_characteristics`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
     host: &H,
@@ -220,7 +220,7 @@ pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
 }
 
 /// JSON command wrapper around [`bootstrap_local_root_container_core`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
     host: &H,
@@ -244,7 +244,7 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
 }
 
 /// Reads the pinned `userId` bound to `(identityTrustDomain, signingKeyFingerprint)`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_get_bound_user_id<H: EngineHostCallbacks>(
     host: &H,
@@ -305,7 +305,7 @@ pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_set_identity_account_binding<H: EngineHostCallbacks>(
     host: &H,

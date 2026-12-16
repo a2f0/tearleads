@@ -10,19 +10,12 @@ import {
   openNativePersistentEngine,
 } from "@tearleads/core/native";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
-import {
-  parseCallParams,
-  parseDeleteDbName,
-  parseOpenParams,
-} from "./nativeEngineParams";
+import { parseDeleteDbName, parseOpenParams } from "./nativeEngineParams";
 
 const ENGINE_NOT_INITIALIZED_MESSAGE = "Native engine has not been opened.";
 const MAX_MEMORY_ENGINES = 16;
 
-type NativeEngineHandle = Pick<
-  NativeEngineHost,
-  "callRawJson" | "callRawProto" | "close"
->;
+type NativeEngineHandle = Pick<NativeEngineHost, "callRawProto" | "close">;
 
 export interface NativeEngineBackend {
   readonly openMemory: (
@@ -44,20 +37,13 @@ export interface NativeEngineManagerOptions {
 
 export interface NativeEngineRpcRequest {
   readonly connectionId: string;
-  readonly method:
-    | "call"
-    | "close"
-    | "delete"
-    | "open"
-    | "ping"
-    | "wipeStorage";
+  readonly method: "close" | "delete" | "open" | "ping" | "wipeStorage";
   readonly params?: unknown;
 }
 
 export type NativeEngineRpcResponse =
   | { readonly message: "pong"; readonly ok: true }
   | { readonly ok: true }
-  | { readonly ok: true; readonly responseJson: string }
   | { readonly message: string; readonly ok: false };
 
 export type NativeEngineProtoResponse =
@@ -101,7 +87,7 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 
 /**
  * Manages full native Rust Tearleads engine handles (`libtearleads_native` ABI
- * v5) in the Electrobun Bun main process, co-locating encrypted SQLite,
+ * v6) in the Electrobun Bun main process, co-locating encrypted SQLite,
  * encrypted HMAC-named disk blobs, Loro CRDTs, FTS5, and ViewModel slices.
  */
 export class NativeEngineManager {
@@ -240,8 +226,6 @@ export class NativeEngineManager {
           return { message: "pong", ok: true };
         case "open":
           return this.handleOpen(request.connectionId, request.params);
-        case "call":
-          return this.handleCall(request.connectionId, request.params);
         case "close":
           this.closeConnection(request.connectionId);
           return { ok: true };
@@ -370,22 +354,6 @@ export class NativeEngineManager {
       keyBytes.fill(0);
       blobKeyBytes.fill(0);
     }
-  }
-
-  private handleCall(
-    connectionId: string,
-    rawParams: unknown,
-  ): NativeEngineRpcResponse {
-    const active = this.connections.get(connectionId);
-    if (!active) {
-      return {
-        message: ENGINE_NOT_INITIALIZED_MESSAGE,
-        ok: false,
-      };
-    }
-    const params = parseCallParams(rawParams);
-    const responseJson = active.engine.callRawJson(params.requestJson);
-    return { ok: true, responseJson };
   }
 
   private async handleDelete(

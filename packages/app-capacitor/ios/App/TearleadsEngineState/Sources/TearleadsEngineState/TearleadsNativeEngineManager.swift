@@ -120,8 +120,8 @@ final class TearleadsNativeEngineManager {
                 return "{\"ok\":true,\"message\":\"pong\"}"
             case "open":
                 return try handleOpen(connectionId: connectionId, paramsJson: paramsJson)
-            case "call":
-                return try handleCall(connectionId: connectionId, paramsJson: paramsJson)
+            case "callProto":
+                return try handleCallProto(connectionId: connectionId, paramsJson: paramsJson)
             case "close":
                 closeConnection(connectionId)
                 return "{\"ok\":true}"
@@ -168,24 +168,19 @@ final class TearleadsNativeEngineManager {
     }
 
     private func installBlobKey(handle: UInt64, blobKeyBytes: [UInt8], blobNamespace: String) throws {
-        let encoded = Data(blobKeyBytes).base64EncodedString()
-        let reqObj: [String: Any] = [
-            "method": "installBlobKey",
-            "params": [
-                "blobKeyBase64": encoded,
-                "blobNamespace": blobNamespace
-            ]
-        ]
-        let reqData = try JSONSerialization.data(withJSONObject: reqObj)
-        let respData = try backend.call(handle: handle, requestJson: reqData)
-        guard let respObj = try JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              (respObj["ok"] as? Bool) == true else {
-            let msg = extractNativeErrorMessage(
-                respData,
-                fallback: "Failed to install native engine blob key."
-            )
-            throw TearleadsEngineStorageError.io(msg)
+        var reqBytes = encodeInstallBlobKeyRpcRequest(
+            blobKeyBytes: blobKeyBytes,
+            blobNamespace: blobNamespace
+        )
+        defer { zeroizeBytes(&reqBytes) }
+        var reqData = Data(reqBytes)
+        defer {
+            if !reqData.isEmpty {
+                reqData.resetBytes(in: 0..<reqData.count)
+            }
         }
+        let respData = try backend.callProto(handle: handle, requestBytes: reqData)
+        try assertInstallBlobKeyRpcResponse(respData)
     }
 
     private func handleOpen(connectionId: String, paramsJson: String?) throws -> String {
@@ -291,34 +286,43 @@ final class TearleadsNativeEngineManager {
         return "{\"ok\":true}"
     }
 
-    private func handleCall(connectionId: String, paramsJson: String?) throws -> String {
+    private func handleCallProto(connectionId: String, paramsJson: String?) throws -> String {
         guard let active = connections[connectionId] else {
             return encodeEngineJsonError(engineNotOpenMessage)
         }
-        let obj = try parseEngineJsonObject(paramsJson, label: "Engine call params")
-        guard let requestJson = obj["requestJson"] as? String, !requestJson.isEmpty else {
+        let obj = try parseEngineJsonObject(paramsJson, label: "Engine callProto params")
+        guard let requestBase64 = obj["requestBase64"] as? String, !requestBase64.isEmpty else {
             throw TearleadsEngineStorageError.validation(
-                "Engine call requires a non-empty requestJson string."
+                "Engine callProto requires a non-empty requestBase64 string."
             )
         }
-        guard var requestData = requestJson.data(using: .utf8) else {
-            throw TearleadsEngineStorageError.validation("Engine call requestJson must be valid UTF-8.")
+        guard var requestData = Data(base64Encoded: requestBase64) else {
+            throw TearleadsEngineStorageError.validation(
+                "Engine callProto requestBase64 must be valid base64."
+            )
         }
         defer {
             if !requestData.isEmpty {
                 requestData.resetBytes(in: 0..<requestData.count)
             }
         }
-        if requestData.count > maxEngineRequestBytes {
+        if requestData.isEmpty {
             throw TearleadsEngineStorageError.validation(
-                "Engine call request exceeds \(maxEngineRequestBytes) bytes."
+                "Engine callProto requires a non-empty requestBase64 payload."
             )
         }
-        let responseData = try backend.call(handle: active.handle, requestJson: requestData)
-        guard let responseJson = String(data: responseData, encoding: .utf8) else {
-            throw TearleadsEngineStorageError.io("Native engine returned non-UTF-8 response.")
+        if requestData.count > maxEngineRequestBytes {
+            throw TearleadsEngineStorageError.validation(
+                "Engine callProto request exceeds \(maxEngineRequestBytes) bytes."
+            )
         }
-        return encodeEngineJson(["ok": true, "responseJson": responseJson])
+        var responseData = try backend.callProto(handle: active.handle, requestBytes: requestData)
+        defer {
+            if !responseData.isEmpty {
+                responseData.resetBytes(in: 0..<responseData.count)
+            }
+        }
+        return encodeEngineJson(["ok": true, "responseBase64": responseData.base64EncodedString()])
     }
 
     private func parseDeleteDbName(_ paramsJson: String?) throws -> String? {

@@ -8,7 +8,7 @@ private final class StubEngineBackend: TearleadsEngineBackend {
     var openedMemoryHandles: [UInt64] = []
     var openedPersistent: [(handle: UInt64, dbFile: String, blobDir: String)] = []
     var closedHandles: [UInt64] = []
-    var calledRequests: [(handle: UInt64, request: String)] = []
+    var calledRequests: [(handle: UInt64, request: Data)] = []
     var failInstallBlobKey = false
 
     func openMemory() throws -> UInt64 {
@@ -32,13 +32,28 @@ private final class StubEngineBackend: TearleadsEngineBackend {
         return handle
     }
 
-    func call(handle: UInt64, requestJson: Data) throws -> Data {
-        let raw = String(data: requestJson, encoding: .utf8) ?? ""
-        calledRequests.append((handle, raw))
-        if raw.contains("\"installBlobKey\"") && failInstallBlobKey {
-            return Data("{\"ok\":false,\"message\":\"blob key rejected\"}".utf8)
+    func callProto(handle: UInt64, requestBytes: Data) throws -> Data {
+        calledRequests.append((handle, requestBytes))
+        let method = decodeProtoRpcMethod(requestBytes)
+        if method == installBlobKeyProtoMethod {
+            if failInstallBlobKey {
+                var errBytes: [UInt8] = [0x08, 0x02]
+                appendProtoBytesField(
+                    fieldNumber: 2,
+                    bytes: Array("blob key rejected".utf8),
+                    to: &errBytes
+                )
+                var resp: [UInt8] = []
+                appendProtoBytesField(fieldNumber: 2, bytes: errBytes, to: &resp)
+                return Data(resp)
+            }
+            var resp: [UInt8] = []
+            appendProtoBytesField(fieldNumber: 1, bytes: [0x08, 0x01], to: &resp)
+            return Data(resp)
         }
-        return Data("{\"ok\":true,\"result\":{\"version\":\"stub\"}}".utf8)
+        var resp: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 1, bytes: Array("proto-stub".utf8), to: &resp)
+        return Data(resp)
     }
 
     func close(handle: UInt64) {
@@ -105,17 +120,26 @@ final class TearleadsNativeEngineTests: XCTestCase {
         let blobDir = backend.openedPersistent[0].blobDir
         XCTAssertTrue(FileManager.default.fileExists(atPath: dbFile))
         XCTAssertTrue(FileManager.default.fileExists(atPath: blobDir))
-        XCTAssertTrue(backend.calledRequests.contains { $0.request.contains("installBlobKey") })
+        XCTAssertTrue(backend.calledRequests.contains {
+            decodeProtoRpcMethod($0.request) == installBlobKeyProtoMethod
+        })
 
+        let protoReq = encodeProtoRpcRequest(
+            method: "tearleads.engine.v1.EngineSystemService/GetVersion",
+            payload: []
+        )
         let callRes = try parseResponse(
             manager.handleRequest(
                 connectionId: "e1",
-                method: "call",
-                paramsJson: "{\"requestJson\":\"{\\\"method\\\":\\\"version\\\",\\\"params\\\":{}}\"}"
+                method: "callProto",
+                paramsJson: "{\"requestBase64\":\"\(Data(protoReq).base64EncodedString())\"}"
             )
         )
         XCTAssertEqual(callRes["ok"] as? Bool, true)
-        XCTAssertTrue((callRes["responseJson"] as? String)?.contains("\"version\":\"stub\"") == true)
+        let respB64 = try XCTUnwrap(callRes["responseBase64"] as? String)
+        let respData = try XCTUnwrap(Data(base64Encoded: respB64))
+        let payload = try unwrapProtoRpcResponsePayload(respData, fallbackError: "stub call failed")
+        XCTAssertEqual(String(bytes: payload, encoding: .utf8), "proto-stub")
 
         // Reload on a new connection ID evicts stale handle cleanly.
         let reloadRes = try parseResponse(
@@ -276,36 +300,42 @@ final class TearleadsNativeEngineTests: XCTestCase {
         let open1 = try parseResponse(manager.handleRequest(connectionId: "r1", method: "open", paramsJson: openParams))
         XCTAssertEqual(open1["ok"] as? Bool, true)
 
-        func invoke(_ connId: String, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
-            let innerData = try JSONSerialization.data(withJSONObject: ["method": method, "params": params])
-            let innerJson = try XCTUnwrap(String(data: innerData, encoding: .utf8))
-            let outerData = try JSONSerialization.data(withJSONObject: ["requestJson": innerJson])
+        func invokeProto(_ connId: String, _ method: String, _ payload: [UInt8] = []) throws -> [UInt8] {
+            let rpcBytes = encodeProtoRpcRequest(method: method, payload: payload)
+            let outerData = try JSONSerialization.data(
+                withJSONObject: ["requestBase64": Data(rpcBytes).base64EncodedString()]
+            )
             let outerJson = try XCTUnwrap(String(data: outerData, encoding: .utf8))
             let rpcRes = try parseResponse(
-                manager.handleRequest(connectionId: connId, method: "call", paramsJson: outerJson)
+                manager.handleRequest(connectionId: connId, method: "callProto", paramsJson: outerJson)
             )
             XCTAssertEqual(rpcRes["ok"] as? Bool, true)
-            let respStr = try XCTUnwrap(rpcRes["responseJson"] as? String)
-            return try parseResponse(respStr)
+            let respB64 = try XCTUnwrap(rpcRes["responseBase64"] as? String)
+            let respData = try XCTUnwrap(Data(base64Encoded: respB64))
+            return try unwrapProtoRpcResponsePayload(respData, fallbackError: "proto call \(method) failed")
         }
 
-        XCTAssertEqual(try invoke("r1", "migrateSchema")["ok"] as? Bool, true)
-        XCTAssertEqual(
-            try invoke("r1", "upsertContainer", [
-                "id": "c-ios",
-                "displayName": "iOS Vault",
-                "organizationId": "org-ios"
-            ])["ok"] as? Bool,
-            true
-        )
-        let blobPayload = Data("ios-encrypted-blob".utf8).base64EncodedString()
-        XCTAssertEqual(
-            try invoke("r1", "writeBlob", ["storageKey": "ios/1", "dataBase64": blobPayload])["ok"] as? Bool,
-            true
-        )
+        _ = try invokeProto("r1", "tearleads.engine.v1.EngineSystemService/MigrateSchema")
 
-        let snapRes = try invoke("r1", "getSliceSnapshot", ["slice": "explorer", "params": ["containerId": "c-ios"]])
-        XCTAssertEqual(snapRes["ok"] as? Bool, true)
+        var upsertPayload: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 1, bytes: Array("c-ios".utf8), to: &upsertPayload)
+        appendProtoBytesField(fieldNumber: 2, bytes: Array("org-ios".utf8), to: &upsertPayload)
+        appendProtoBytesField(fieldNumber: 5, bytes: Array("iOS Vault".utf8), to: &upsertPayload)
+        _ = try invokeProto("r1", "tearleads.engine.v1.EngineContainerService/UpsertContainer", upsertPayload)
+
+        let blobBytes = Array("ios-encrypted-blob".utf8)
+        var writeBlobPayload: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 1, bytes: Array("ios/1".utf8), to: &writeBlobPayload)
+        appendProtoBytesField(fieldNumber: 2, bytes: blobBytes, to: &writeBlobPayload)
+        _ = try invokeProto("r1", "tearleads.engine.v1.EngineBlobService/WriteBlob", writeBlobPayload)
+
+        // ExplorerSliceParams { container_id = "c-ios" } wrapped in GetSliceSnapshotRequest.explorer (field 2)
+        var explorerParams: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 2, bytes: Array("c-ios".utf8), to: &explorerParams)
+        var snapReq: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 2, bytes: explorerParams, to: &snapReq)
+        let snapPayload = try invokeProto("r1", "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot", snapReq)
+        XCTAssertFalse(snapPayload.isEmpty)
 
         _ = manager.handleRequest(connectionId: "r1", method: "close", paramsJson: nil)
 
@@ -317,9 +347,20 @@ final class TearleadsNativeEngineTests: XCTestCase {
         // Correct key reopens and reads back encrypted disk blob cleanly.
         let reopen = try parseResponse(manager.handleRequest(connectionId: "r3", method: "open", paramsJson: openParams))
         XCTAssertEqual(reopen["ok"] as? Bool, true)
-        let readBlob = try invoke("r3", "readBlob", ["storageKey": "ios/1"])
-        let blobResult = try XCTUnwrap(readBlob["result"] as? [String: Any])
-        XCTAssertEqual(blobResult["dataBase64"] as? String, blobPayload)
+        var readBlobReq: [UInt8] = []
+        appendProtoBytesField(fieldNumber: 1, bytes: Array("ios/1".utf8), to: &readBlobReq)
+        let readBlobPayload = try invokeProto("r3", "tearleads.engine.v1.EngineBlobService/ReadBlob", readBlobReq)
+        var readCursor = ProtoWireCursor(readBlobPayload)
+        var readData: [UInt8]?
+        while readCursor.hasMore {
+            let tag = try readCursor.readVarint()
+            if (tag >> 3) == 2 && (tag & 0x07) == 2 {
+                readData = try readCursor.readLengthDelimited()
+            } else {
+                try readCursor.skipField(wireType: tag & 0x07)
+            }
+        }
+        XCTAssertEqual(readData, blobBytes)
 
         let delRes = try parseResponse(manager.handleRequest(connectionId: "r3", method: "delete", paramsJson: nil))
         XCTAssertEqual(delRes["ok"] as? Bool, true)

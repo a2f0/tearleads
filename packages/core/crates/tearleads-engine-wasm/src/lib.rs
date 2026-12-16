@@ -11,10 +11,10 @@
 mod backup_stream_ops;
 mod backup_stream_store;
 mod cmd_errors;
-/// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
-pub mod commands;
+/// Coarse domain command dispatcher (`#[cfg(test)]` legacy JSON harness + shared schema helper).
+mod commands;
 mod commands_backup;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 mod commands_backup_stream;
 mod commands_blob_info;
 mod commands_bootstrap;
@@ -70,12 +70,12 @@ mod commands_remote_verify_history;
 mod commands_search;
 mod commands_seed;
 mod commands_sessions;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 mod commands_sessions_encode;
 mod commands_sessions_history;
 mod commands_sessions_parse;
 mod commands_slices;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 mod commands_sync;
 mod commands_sync_creds;
 mod commands_thumbnails;
@@ -259,6 +259,7 @@ mod tests_wave8b_runtime;
 #[cfg(test)]
 mod tests_workflows;
 
+#[cfg(test)]
 pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;
 pub use proto_dispatch::{
@@ -277,7 +278,6 @@ const _: tracing::level_filters::LevelFilter = tracing::level_filters::STATIC_MA
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm_abi::{
-    tearleads_engine_alloc, tearleads_engine_call, tearleads_engine_free,
-    tearleads_engine_proto_call, tearleads_engine_result_len, tearleads_engine_version_len,
-    tearleads_engine_version_ptr,
+    tearleads_engine_alloc, tearleads_engine_free, tearleads_engine_proto_call,
+    tearleads_engine_result_len, tearleads_engine_version_len, tearleads_engine_version_ptr,
 };

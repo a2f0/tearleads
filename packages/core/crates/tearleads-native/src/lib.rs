@@ -32,9 +32,8 @@ pub use core_abi::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use engine_abi::{
-    tearleads_native_engine_call, tearleads_native_engine_close,
-    tearleads_native_engine_open_memory, tearleads_native_engine_open_persistent,
-    tearleads_native_engine_proto_call,
+    tearleads_native_engine_close, tearleads_native_engine_open_memory,
+    tearleads_native_engine_open_persistent, tearleads_native_engine_proto_call,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use keychain_abi::{
