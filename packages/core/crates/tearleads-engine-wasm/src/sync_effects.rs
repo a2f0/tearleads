@@ -2,8 +2,9 @@
 //! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
 //! pause loading for `tearleads-engine-wasm`.
 
+use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::ports::{HttpHeader, HttpMethod};
