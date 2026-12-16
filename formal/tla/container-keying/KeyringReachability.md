@@ -13,10 +13,10 @@ epochs pin the parent epoch current when they were minted.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `RotateSealing` / `Rotate` | a rotation stores its bridge, checked against the signed event by [`computeContainerKekPredecessorBridgeHash`](../../../packages/crypto/src/keying/containerKek/containerKekPredecessor.ts), and a sealed keyring whose length must match its key epoch ([`assertSealedContainerKekKeyringLength`](../../../packages/crypto/src/keying/containerKek/containerKekKeyring.ts)) |
-| `Expand` / `Closure` / `LogGroundTruth` / `BoundedSeverance` | [`rebuildKeyringEntriesFromLog`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringLogWalk.ts) walks the bridge log served by [`runContainerKekLogWorkflow`](../../../packages/api/src/workflows/containers/kekLog.ts) and fetched by [`fetchContainerKekLog`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekLogFetch.ts); [`unwrapKeyringContainerKeksAtIndex`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPathHistory.ts) opens a retained keyring; [`assertUnwrappedContainerKekMatchesMaterialId`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPathHistory.ts) checks each recovered key |
-| `PersonalRecoverable` / `WrapBackstop` / `HonestSnapshotComplete` | [`recoverKeyringEntryFromWraps`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringRebuild.ts) re-anchors the walk on a wrap addressed to this member, below a severed bridge |
+| `Expand` / `Closure` / `LogGroundTruth` / `BoundedSeverance` | [`recover_container_kek_epochs`](../../../packages/core/crates/tearleads-engine/src/sync/projections_logs.rs) walks the bridge log served by [`runContainerKekLogWorkflow`](../../../packages/api/src/workflows/containers/kekLog.ts) and fetched by [`fetch_container_kek_log`](../../../packages/core/crates/tearleads-engine/src/sync/projections.rs); [`open_container_kek_keyring`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_kek.rs) opens a retained keyring; [`compute_container_kek_material_id`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_kek.rs) checks each recovered key |
+| `PersonalRecoverable` / `WrapBackstop` / `HonestSnapshotComplete` | [`try_unwrap_container_kek_backstop`](../../../packages/core/crates/tearleads-engine/src/sync/projections_logs.rs) re-anchors the walk on a retained wrap addressed to this member below a severed bridge, alongside [`unwrap_container_kek_path_for_mutation`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs) |
 | `PinChild` / `PinnedEpochVerifiable` / `StrictParentEpochPin` | [`verifyContainerKekState`](../../../packages/crypto/src/keying/containerKek/containerKek.ts) reads the parent epoch a child pins from its signed creation citation, and accepts any pin the parent's retained history covers (#2330); the core decides both ([lineage.rs](../../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs)) |
-| `SealWithServedForgery` / `RequiredEpochIds` / `AnchorToSignedLineage` | [`signedHistoryEpochIds`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPathHistory.ts) walks the verified lineage from the head, wherever the projection served it, and requires each id it names; [`manifestHistoryEpochIds`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPathHistory.ts) is the KEK's own served bucket, all the check consulted before #2365 finding 32; [`assertOverrideMatchesSignedLineage`](../../../packages/client-sdk/src/workflows/containers/child/rekey/keyringOverrideLineage.ts) holds a rebuilt override to the same lineage, and every re-sealing rotation takes its target from [`signedRotationTarget`](../../../packages/client-sdk/src/workflows/containers/child/rotation/rotationContext.ts) |
+| `SealWithServedForgery` / `RequiredEpochIds` / `AnchorToSignedLineage` | [`collect_signed_history_epoch_ids`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs) scans `containerManifestHistory` across every level in the verified projection, wherever the projection served it, and [`verify_container_kek_keyring_entries_for_seal`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_kek_seal.rs) requires each id it names; [`assert_override_matches_signed_lineage`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_kek_seal.rs) holds a rebuilt override to the same lineage, and every re-sealing rotation enforces that lineage inside [`mint_and_seal_rotated_kek`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs) |
 
 ## Served lineage
 
@@ -29,14 +29,14 @@ id, so a check that requires those ids refuses the forgery.
 
 Where the lineage arrives is the server's choice for each projection.
 `SealWithServedForgery` takes it as a parameter: under the container's own KEK
-or under its parent's. An honest server may do either, and the SDK test
-[`containerKekPathRelocatedLineage.test.ts`](../../../packages/client-sdk/src/workflows/containers/child/rekey/containerKekPathRelocatedLineage.test.ts)
-opens honest history served under another KEK. The anchored walk follows the
-verified lineage from the head wherever it was served, so its required ids do
-not depend on the location and an honest keyring seals the same either way. A
-check confined to the KEK's own bucket requires the real ids only while the
-server serves them there; moved under the parent, the bucket is empty and the
-forged entry passes.
+or under its parent's. An honest server may do either, and
+[`collect_signed_history_epoch_ids`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs)
+scans `containerManifestHistory` across every level in the verified projection.
+The anchored walk follows the verified lineage from the head wherever it was
+served, so its required ids do not depend on the location and an honest keyring
+seals the same either way. A check confined to the KEK's own bucket requires
+the real ids only while the server serves them there; moved under the parent,
+the bucket is empty and the forged entry passes.
 
 `RotationsSealOnlySignedLineage` holds with the anchored walk. The negative
 control `kek-history-anchor-seals-relocated-forgery` sets
@@ -45,7 +45,7 @@ projection served the lineage under the parent. Restricted to projections served
 under the container's own KEK, the same switch violates nothing: the own-bucket
 check is enough against an honest placement, and the anchor is what defeats a
 relocation.
-[`keyringOverrideLineage.test.ts`](../../../packages/client-sdk/src/workflows/containers/child/rekey/keyringOverrideLineage.test.ts)
+[`sync_container_crypto_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_crypto_tests.rs)
 exercises the production refusals.
 
 ## Registered configuration

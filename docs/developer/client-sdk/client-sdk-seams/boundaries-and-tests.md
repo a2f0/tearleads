@@ -31,8 +31,10 @@ shrinks.
 
 ### Table ownership
 
-Each SQLite table belongs to one subsystem, listed by its `sqliteTable` export
-name in the subsystem's `tables` ([`scripts/architecture/clientSdkTables.ts`](../../../../scripts/architecture/clientSdkTables.ts)).
+Each SQLite table belongs to one subsystem, checked by
+[`scripts/architecture/subsystemTables.ts`](../../../../scripts/architecture/subsystemTables.ts)
+and
+[`scripts/architecture/subsystemTableCatalog.ts`](../../../../scripts/architecture/subsystemTableCatalog.ts).
 Only the owner writes a table. Others read only the tables the owner lists in
 `readableTables`, the way a surface exposes files; Document Store, for example,
 exposes the document tables Container Contents' read model joins on. Anything
@@ -45,10 +47,11 @@ properties resolve as they do at runtime. A re-export is not itself a use: each
 table is checked where it is read or written. A file reaches a table by:
 
 - naming it, directly or through any of those;
-- reading it off a schema module namespace, a schema object such as
-  [`clientSQLiteSchema`](../../../../packages/client-sdk/src/data/sqlite/schema/index.ts),
-  or Drizzle's `db.query`, including an alias or a
-  destructured key of `db.query`;
+- reading it off a schema module namespace or schema catalog (the canonical
+  76-table client SQLite catalog now lives in Rust under
+  [`tearleads-client/src/schema/mod.rs`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)),
+  or Drizzle's `db.query`, including an alias or a destructured key of
+  `db.query`;
 - naming it in raw SQL in a string or template.
 
 `db.query` serves each table under its export name, as a schema module
@@ -67,7 +70,7 @@ a computed index or destructuring key, counts as writing every table it holds;
 every table when its type is `any` or `unknown`. Schema modules are exempt, and
 so is the schema SQLite Runtime passes to `drizzle`, whose `db.query` reads are
 checked where they happen. Raw SQL in the
-[local schema step registry](../../../../packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts)
+[local schema step registry](../../../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)
 names no table use: a step is written against a table's shape before it, not
 the current definition, and may backfill any table. Its Drizzle references are
 still checked. The surface check sees none of this: schema imports
@@ -137,11 +140,11 @@ An extracted component gets:
 - a declared entry: other code imports the component's `index.ts`, not its
   internals. A whole subsystem gets this from its surface; a component inside
   one, such as
-  [`sync/reconciliation`](../../../../packages/client-sdk/src/sync/reconciliation/),
+  [`engine/`](../../../../packages/client-sdk/src/engine/),
   gets its own rule. When the entry is a public workflow facade, list the
   modules the rest of the SDK may import in the surface instead, as
-  [`workflows/principals`](../../../../packages/client-sdk/src/workflows/principals/)
-  does, rather than adding internal exports to the facade;
+  [`workflows/`](../../../../packages/client-sdk/src/workflows/README.md)
+  documents, rather than adding internal exports to the facade;
 - no runtime imports of upper layers, with type-only imports allowed through
   `dependencyTypesNot: ["type-only"]`;
 - its place in the tier order data → workflows → stores → sync → client.

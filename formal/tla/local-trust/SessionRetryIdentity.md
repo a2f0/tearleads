@@ -10,7 +10,7 @@ neither starts a renewal nor replays.
 | --- | --- |
 | `Receive401` | [`shouldRetryAfterSessionExpired`](../../../packages/api-client/src/sessionRefresh.ts) recognizes only a recorded renewal when the token has changed |
 | `InstallRenewal` | `setAuthToken` changes the token and `SessionRenewalTracker.tokenChanged` increments its revision; a dishonest server may answer with another user's session |
-| `CheckRenewedUser` | [`runAuthentication`](../../../packages/client-sdk/src/client/session/sessionLogin.ts) accepts a renewal only when the verified user matches the user whose session expired |
+| `CheckRenewedUser` | [`EngineShellSession.runRenewal`](../../../packages/client-sdk/src/client/session/engineShellSession.ts) accepts a renewal only when the verified user matches the user whose session expired |
 | `FinishRenewal` | [`SessionRenewalTracker`](../../../packages/api-client/src/sessionRenewal.ts) records a renewal only if exactly one token transition occurred during its callback |
 | `Dispatch` | `SessionRenewalTracker.currentToken` rechecks the recorded transition after awaiting renewal and host notification; `fetchResponseRequest` receives that captured token |
 | `JoinRenewal` | `shouldRetryAfterSessionExpired` joins the pending promise for its original token, including the interval between token installation and callback completion |

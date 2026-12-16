@@ -157,15 +157,16 @@ Normative bind verification and acknowledgement rules:
   uncoded `409`s (cited deleted path rows return `409 container_unavailable`;
   see [`blobMutationError.ts`](../../packages/validators/src/response/blobMutationError.ts)).
 - Because staged ciphertext is encrypted under the blob's random 32-byte
-  content key rather than container KEKs,
-  [`BlobAttachmentService`](../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts)
+  content key rather than container KEKs, the attachment upload workflow
+  ([`upload.rs`](../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs),
+  [`step_attach_upload.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs))
   **MUST NOT** re-encrypt or re-upload bytes on
   `409 attachment_access_state_stale`: it evicts the cached projection,
   verifies a fresh projection (refusing organization changes with
   `KeyingVerificationError`), re-wraps the same key, drops any carried
   `documentSync` (so it syncs independently), re-signs against the kept
   `stageId`, and retries up to
-  [`MAX_ACCESS_STATE_REFRESHES`](../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts)
+  [`MAX_ACCESS_STATE_REFRESHES`](../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs)
   (`3`) times per call (detach performs the same bounded refresh).
 
 ### Document Version Precondition
@@ -199,7 +200,7 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   signal). Because the API trusts the spans each update declares without
   checking them against ciphertext, sending `processedThroughUpdateId` is what
   keeps updates with false spans (voided by readers, or held at most
-  [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+  [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs)
   process lifetimes on runtime failure) from refusing binds indefinitely; the
   cursor guards only the uploader's own race, so a writer sending a false
   cursor gains nothing (it could already bind at a current version). The API

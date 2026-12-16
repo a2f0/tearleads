@@ -83,15 +83,12 @@ An evicted in-flight writer fails its progress compare-and-swap with
 can resume from a surviving authenticated prefix or genesis. The built-in runtime
 serializes recovery within an organization, but an acknowledged publication
 (`persistAcknowledgedPrincipalCurrents`) writes the private stage of its head
-outside that queue, so the queued current-policy resolver
-(`PrincipalPolicyService.createCurrentPolicyResolver`) starts that recovery itself,
-once, in the same queue turn
-([`resumeAfterSupersededStage`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/supersededStageResume.ts)).
-The same single resume covers another verifier admitting exactly that head to
-the local checkpoint while recovery reads history, such as
-`advanceKeyingCheckpointsAtomically` during group-name hydration. Recovery
-reports that as a
-[`PrincipalHeadAdmittedDuringRecoveryError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryTypes.ts).
+outside that queue, so scoped current-policy recovery
+([`policy_history.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs),
+[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs))
+restarts once on a superseded stage or when another verifier admits that head
+to the local checkpoint while recovery reads history
+([`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)).
 The resumed attempt verifies against the admitted checkpoint from scratch. A
 second race, or a checkpoint that moved anywhere else, propagates as an
 availability failure. Custom hosts with overlapping calls must handle this
@@ -144,8 +141,9 @@ its unpublished stage is evicted.
 
 This bounds staged recovery attempts and cleanup batches, not total cache bytes.
 Retained [key epochs](../../glossary/keys.md#epoch), signed entries, leaf-reference
-hints and the shared nodes needed to prove them still grow with history. In
-[`principalHistoryNodeRetention.test.ts`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryNodeRetention.test.ts),
-128 successive private heads retain 133 proof nodes for the current head and
-predecessor, and public recovery retains 127 nodes for its single published
-root; every historical version remains provable offline.
+hints and the shared nodes needed to prove them still grow with history. The
+retention repository and tests
+([`principal_history_retention.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs),
+[`repo_principal_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_principal_tests.rs))
+verify bounded reclamation while keeping every historical version provable
+offline.

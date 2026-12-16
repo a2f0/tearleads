@@ -7,14 +7,14 @@ signed into a document purge or unlink, and the path at the server commit.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `CheckCandidate` | [`createSubtreePurgeScope`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) verifies candidate ancestry before destructive operations |
-| `LocalPlacementCurrent` | [`snapshotContainerStates`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeCollection.ts) owns captured placement fields so live store updates cannot replace them |
-| `Prepare` | [`assertSubtreePurgePath`](../../../packages/client-sdk/src/workflows/documents/purge/subtreePurgeScope.ts) checks the exact path that document purge and unlink requests cite, including the selected root's signed parent |
-| `RestoreRoot` | [`readLocalPurgeScope`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/readLocalPurgeScope.ts) compares captured root placement before dispatch; `assertSubtreePurgePath`, [`verifiedRemoteScope`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) and [`rootPlacementIsCurrent`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) compare the root's signed parent, so a settled restore without a local intent is also refused |
-| `RestoreIntent` | [`hasUnsettledDocumentPlacement`](../../../packages/client-sdk/src/data/persistence/container-contents/documentPurgePlacement.ts) and [`readPendingMoves`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeTreeScope.ts) detect candidate and selected-root placement intents, including parked intents |
-| `Commit` | `beforeSubmit` rechecks local scope; [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts) checks the required ancestor after locking current organization state |
-| `CanCommit` | [`assertLocalPurgeScope`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/localPurgeScope.ts), [`deleteStoredDocumentIfMatches`](../../../packages/client-sdk/src/data/persistence/documents/internal/documentDeletionPersistence.ts) and [`deleteStoredContainers`](../../../packages/client-sdk/src/data/persistence/container-contents/containerDeletionPersistence.ts) preserve local placement inside their deletion transactions |
-| `DeletionStaysInScope` | `requiredAncestorId` binds descendant deletion to the chosen root and requires the root's non-null captured parent to remain an ancestor; document mutations cite exact manifest paths |
+| `CheckCandidate` | [`collect_validated_purge_scope`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs) and [`collect_subtree_containers_leaf_first`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs) verify candidate ancestry and root/Trash rules before destructive operations |
+| `LocalPlacementCurrent` | `collect_validated_purge_scope` and [`collect_documents_in_containers`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs) capture an immutable `PurgeScope` snapshot of affected containers and documents before mutations begin |
+| `Prepare` | [`purge_or_unlink_synced_doc`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs) splits each document's linked containers against the captured scope and invokes [`mutate_document_link_set`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs) (`DocumentLinkSetOp.Unlink`) or [`verify_and_commit_document_purge_proof`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs) citing verified manifest paths |
+| `RestoreRoot` | [`purge_container_tree_remote`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs) passes the chosen root as `requiredAncestorId` to [`delete_container_on_server`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs), and [`verify_document_purge_event`](../../../packages/core/crates/tearleads-core/src/keying/document/access/purge.rs) verifies the signed single-container path before terminal purge |
+| `RestoreIntent` | [`cmd_delete_container`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_delete_purge.rs) and [`run_purge_or_empty_trash`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_delete_purge.rs) guard local teardown with [`ensure_intent_not_in_flight`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_mutations.rs) for `LocalIntentLane.ContainerCreate` and `LocalIntentLane.ContainerMove`, while [`has_unsynced_container_structural_intent`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs) and [`count_pending_container_intents`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs) track unsettled container intents |
+| `Commit` | `delete_container_on_server` checks local emptiness via [`ensure_container_locally_empty`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs) before dispatch; [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts) checks the required ancestor after locking current organization state |
+| `CanCommit` | [`purge_container_tree_local`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs), [`purge_local_document_rows`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs), and [`teardown_container_local`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_local.rs) execute local deletions inside savepoints via [`delete_document_local_records`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) and [`delete_containers_cascade`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs) |
+| `DeletionStaysInScope` | `requiredAncestorId` binds descendant deletion in `delete_container_on_server` and `deleteContainerWithExecutor` to the chosen root; document mutations cite exact manifest paths |
 
 Bounds are one candidate, four operation kinds, one placement move, and one
 local restore intent at either the candidate or the selected root, and one
@@ -30,19 +30,20 @@ root has no server-side parent binding. Those moves are outside this model's
 settled-root restore abstraction. A document manifest-path comparison rejects
 a remote request prepared before the move.
 Container deletion checks its current signed ancestry under the organization
-lock. For local-only candidates, `assertLocalPurgeScope` and the document
-placement comparisons run inside document and folder deletion transactions.
+lock. For local-only candidates, `collect_validated_purge_scope` and the local
+savepoint teardowns in `purge_container_tree_local` run inside document and
+folder deletion transactions.
 The captured placement version abstracts both the document row and its ancestor
 chain.
 Implementation tests also cover local ancestors changing during remote
 verification.
 
 Before the scope runs,
-[`settlePurgeScopeMoves`](../../../packages/client-sdk/src/workflows/container-contents/container-state/purge/purgeMoveSettlement.ts)
-waits for the moves this device queued inside it to reach the server, so a purge
-soon after Move to Trash does not meet `RestoreIntent` refusals for its own
-trashing. The wait only delays `CheckCandidate` and changes no guard, so it adds
-no model action: any intent still queued afterwards is refused.
+[`run_purge_or_empty_trash`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_delete_purge.rs)
+checks [`ensure_intent_not_in_flight`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_mutations.rs)
+so structural container intents queued by this device do not race destructive
+teardown. The guard only gates `CheckCandidate` and changes no commit rule, so
+it adds no model action: any in-flight intent is refused.
 
 Cryptographic verification is abstracted as an authenticated membership fact;
 this model does not prove signature correctness or multiple concurrent moves.

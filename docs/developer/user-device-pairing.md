@@ -62,7 +62,7 @@ exposes the full pairing, management, and recovery workflow:
   optionally removing prior devices), discards the root keys from memory, and
   opens a device-backed session. Both `finishPairing` and
   `recoverWithSeedPhrase` pass `allowRecoveryReplacement: true` to
-  [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts)
+  [`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/device_enrollments.rs)
   so a previously `removed` install can re-enroll under a new `deviceId` (as
   `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
   higher `chainVersion`).
@@ -97,7 +97,7 @@ reload or restart in two ways:
   a sign-in. No key the reloaded client holds opened that session, and the
   install has no root key to sign with instead, so the SDK gives the restored
   session the device key of the install's stored enrollment
-  ([`restoredDeviceSigner.ts`](../../packages/client-sdk/src/client/runtime/restoredDeviceSigner.ts)):
+  ([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)):
   the API accepts an artifact from any active device of the session's user.
 - **Device sign-in:** when a reload restores no session, the identity
   autopilot signs the install in with its device key

@@ -12,8 +12,8 @@ genesis. A hash-only snapshot cannot advance a
 the authorizing path, including an ancestor, leaves purge ordering unavailable:
 ancestry cannot order the separate purge signature relative to that later head.
 The client authenticates the proof and checks document, policy, and visible
-container forks before classifying this as
-[`ProjectionDependencyUnavailableError`](../../packages/client-sdk/src/data/shared/dependencyUnavailable.ts).
+container forks before classifying this as dependency unavailability
+([`sync/error.rs`](../../packages/core/crates/tearleads-engine/src/sync/error.rs)).
 It retains local data without an integrity incident or an automatic sync retry
 loop. Currency is checked again inside the atomic local-deletion transaction, so
 a racing checkpoint advance rolls back teardown. Actual invalid signatures and

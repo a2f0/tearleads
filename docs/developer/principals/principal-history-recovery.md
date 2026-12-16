@@ -2,8 +2,8 @@
 
 For a known signed [principal](../../glossary/principals.md#principal)
 [head](../../glossary/sync.md#head),
-[`recoverPrincipalPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts)
-verifies `ApiClient.getPrincipalPolicyPages` incrementally and stores accepted
+[`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
+verifies paged principal-policy history incrementally and stores accepted
 progress in local SQLite. Provide a `historyReader`, `expectedHead`,
 `organizationId`, `execSql`, a [trusted
 identity](../client-sdk/trusted-user-identity.md) resolver, and a `stillCurrent`
@@ -18,34 +18,26 @@ retiring prior verification decisions.
 
 ## Key custody
 
-`TearleadsOptions.principalHistoryKeyProvider` supplies an owned 32-byte key for
-a
-[`PrincipalHistoryKeyScope`](../../../packages/client-sdk/src/client/runtime/principalHistoryProtection.ts)
-(signing fingerprint and API identity trust domain). The SDK clears each
-returned key after use, and never exposes its private lease through
-`runtime.input()`. Leases check database, identity, session and disposal
-lifetimes before and after asynchronous work. Without a provider, a private
-ephemeral key permits same-runtime reuse; a restart safely requires replay.
-Refreshing a session token expires outstanding leases while retaining that key
-for the same database, signing identity and API trust domain. Provider failures
-propagate instead of silently changing keys. Container and document workflow
-views keep the same lease inside their `principalPolicies` service's private
-field and do not expose custody callbacks.
+`TearleadsOptions.principalHistoryKeyProvider` supplies an owned 32-byte key
+scoped to the signing fingerprint and API identity trust domain
+([`TearleadsOptions.ts`](../../../packages/client-sdk/src/TearleadsOptions.ts),
+[`identity_index.rs`](../../../packages/core/crates/tearleads-host/src/identity_index.rs)).
+The runtime clears each returned key after use and checks database, identity,
+session, and disposal lifetimes before and after asynchronous work. Without a
+provider, a private ephemeral key permits same-runtime reuse; a restart safely
+requires replay. Refreshing a session token expires outstanding leases while
+retaining that key for the same database, signing identity, and API trust
+domain. Provider failures propagate instead of silently changing keys.
 
-Standalone hosts can pass `withPrincipalHistoryProtection` to the public
-document or container workflow constructor, including the container store
-constructor. The exported
-[`PrincipalHistoryProtectionLease`](../../../packages/client-sdk/src/data/principals/principalHistoryProtection.ts)
-callback must supply a private 32-byte key and trust context, keep them usable
-until its operation settles, then clear its owned key bytes. Its `stillCurrent`
-predicate must remain false after the owning database, identity, session
-authority or host lifetime changes. Derived document runtimes share their
-parent's `principalPolicies` service. Custody callbacks must support nested
-leases: sharing may verify a projection or enter a mutation context inside an
-existing read lease. Each lease owns its key buffer and keeps its lifetime valid
-until its callback settles; see [sharing custody](principal-current-sharing.md).
-Omitting custody leaves compact projection recovery unavailable; hosts using
-these constructors against compact projections must supply it.
+Engine-backed hosts pass history-protection custody through the engine runtime
+and host ports
+([`ports.rs`](../../../packages/core/crates/tearleads-client/src/ports.rs),
+[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)),
+supplying a private 32-byte key and trust context that stay valid only for the
+owning database, identity, session authority, and host lifetime. Custody must
+support nested reads during sharing or mutations; see
+[sharing custody](principal-current-sharing.md). Omitting custody leaves
+compact projection recovery unavailable.
 
 The app derives a separate purpose from its existing protected SQLite keyring
 root, binding the API and identity. It releases keyring sessions after
@@ -114,13 +106,14 @@ the transport rejects a saved pin's shape, that operation's saved progress is
 discarded and the call fails; a subsequent call starts from a valid completed
 prefix or genesis. A completed stage or prefix of the pinned head needs no HTTP
 read; discovery supplies currency. A stored current that fails verification
-discards the stage and replays once. The reader throws
-[`PrincipalPolicyHistoryReadError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryTypes.ts)
-with the underlying structured transport failure; a concurrent staged writer can
-raise `principal_history_stage_changed`, requiring a fresh recovery call. The
-stable `error.code` string is the supported way to recognize this retryable
-conflict. Organization remote reset deletes its stages, prefixes, signed
-entries, and index nodes while retaining existing trusted checkpoints.
+discards the stage and replays once. Structured transport failures propagate
+through
+[`policy_history.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs);
+a concurrent staged writer can raise `principal_history_stage_changed`,
+requiring a fresh recovery call. The stable error code string is the supported
+way to recognize this retryable conflict. Organization remote reset deletes its
+stages, prefixes, signed entries, and index nodes while retaining existing
+trusted checkpoints.
 
 Saved stages are separate for each exact head and local trust context. Different
 citation selections reuse the same authenticated progress, then verify their own
@@ -211,7 +204,9 @@ accepts groups without an external-authority fallback. Its separate protected
 context prevents ordinary verified group progress from bypassing these stronger
 checks.
 
-[`recoverScopedPrincipalPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverScopedPrincipalPolicyHistory.ts)
+Scoped principal-history recovery
+([`policy_history_org.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs),
+[`policy_history_walk.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs))
 accepts an exact `reference` and the same local protection, SQL, identity
 resolver, and lifetime inputs. It discovers and verifies the organization
 directory through pages, then recovers the exact group head bound by that signed
@@ -293,7 +288,7 @@ admitted application checkpoint. Its caller must bind the source heads and any
 external authority to verified organization directory payloads, select needed
 citations and genesis through inclusion proofs, and check durable local pins.
 The public
-[`recoverProjectionPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/publicHistory/recoverProjectionPolicyHistory.ts)
+[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 workflow performs these binding and selection checks: organization and genesis
 first, signed directory payloads, strict Admins histories, then dependent group
 histories. It selects citations in batches of at most 128 proofs with a separate

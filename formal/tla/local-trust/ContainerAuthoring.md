@@ -7,12 +7,12 @@ not. The server may echo any plan the client signs without checking authority.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `FetchVerifiedProjection` | [`unwrapContainerKekPath`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekPath.ts) verifies the signed path before exposing keys to the materialized planners |
-| `CanAuthor` / `SignMutation` / `CheckAuthorAccess` | [`assertContainerAuthorAccess`](../../../packages/client-sdk/src/data/containers/shared/authorAccess.ts) checks current membership in the verified path before creating a signed event |
-| `EchoAcknowledgement` / `AcknowledgementsHaveAuthority` | [`acknowledgeContainerMutation`](../../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) and [`acknowledgeDocumentMutation`](../../../packages/client-sdk/src/data/documents/shared/sync/mutationAcknowledgement.ts) may trust matching local plans only after authoring checked permission |
-| `ForgedAcknowledgement` / `CheckAcknowledgedHead` | [`assertResponseIdentity`](../../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) refuses a response whose `manifestHash`, `eventHash`, or epoch differs from the signed plan, and [`assertResponseCommitments`](../../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) refuses mismatched KEK commitments, before any checkpoint advances |
-| `AcknowledgedCheckpointIsSigned` | [`locallyAcknowledgedContainerMutationHead`](../../../packages/client-sdk/src/data/containers/shared/mutationAcknowledgement.ts) builds the checkpoint only from the plan's `manifest` and `manifestHash`, and only after `assertResponseIdentity` matched the response's head to it |
-| `RefuseMutation` / `DocumentRefusalsAreVisible` | [`recordDocumentAuthorAccessFailure`](../../../packages/client-sdk/src/workflows/documents/authorAccessFailure.ts) records the local permission denial as a terminal 403 for pending document creation |
+| `FetchVerifiedProjection` | [`unwrap_container_kek_path_for_mutation`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs) verifies the signed path before exposing keys to the materialized planners |
+| `CanAuthor` / `SignMutation` / `CheckAuthorAccess` | [`assert_author_access_on_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs) and [`resolve_author_access_on_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs) check current membership in the verified path before creating a signed event |
+| `EchoAcknowledgement` / `AcknowledgementsHaveAuthority` | [`parse_and_verify_container_mutation_ack`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ack_verify.rs) and [`create_document_on_server`](../../../packages/core/crates/tearleads-engine/src/sync/document_write.rs) trust matching local plans only after authoring checked permission |
+| `ForgedAcknowledgement` / `CheckAcknowledgedHead` | `parse_and_verify_container_mutation_ack` refuses a response whose `manifestHash`, `eventHash`, or epoch differs from the signed plan, and [`assert_acknowledged_keyring_hash`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ack_verify.rs) and [`compute_container_key_epoch_hash`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_kek_wrap.rs) refuse mismatched KEK commitments, before any checkpoint advances |
+| `AcknowledgedCheckpointIsSigned` | [`persist_acknowledged_container_mutations_atomically`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ack_persist.rs) builds the `AccessManifestCheckpoint` only from the signed [`ContainerMutationPlanHead`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/wire_types.rs) after `parse_and_verify_container_mutation_ack` matched the response's head to it |
+| `RefuseMutation` / `DocumentRefusalsAreVisible` | [`resolve_verified_container_write_access_level`](../../../packages/core/crates/tearleads-engine/src/sync/executor_authz.rs) and [`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) record local permission denials as `write_access_denied` (`DocumentSyncFailure.Failed`) for pending document creation |
 
 The bounded choices cover read, write, and admin grants; child, system, and
 document creation and link/unlink; sharing, revocation, rekeying, and moves.
@@ -47,5 +47,5 @@ The second (`CheckAcknowledgedHead = FALSE`, control
 `ack-accepts-unsigned-head`) accepts a response without comparing its hashes:
 the client still pins its own plan, but now records as committed a head the
 server says it did not commit, violating `AcknowledgedCheckpointIsSigned`.
-[`shareAcknowledgementHashes.test.ts`](../../../packages/client-sdk/src/workflows/containers/child/share/shareAcknowledgementHashes.test.ts)
+[`sync_container_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_security_tests.rs)
 covers the same mismatches against signed plans.

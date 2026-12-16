@@ -16,11 +16,11 @@ SDK uses one in-process sync coordinator.
 The structural lane is `container-contents`; the document phase holds each
 registered document store's `documents:${localId}` lane plus the shared
 `reconciliation:documents` lane
-([`service.ts`](../../packages/client-sdk/src/sync/reconciliation/service.ts)).
+([`reconciliation.rs`](../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)).
 Queued structural work drains before queued document work, and a structural
 follow-up requested during a structural pass runs before any queued document
 pass. Lane admission in
-[`coordinatorPump.ts`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts)
+[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
 delegates to the Rust core's `select_coordinator_lane`
 ([`lane.rs`](../../packages/core/crates/tearleads-client/src/sync/lane.rs)).
 

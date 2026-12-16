@@ -35,21 +35,21 @@ socket and in-flight work; both watermarks and the request survive.
 
 | Model action | Production seam |
 | --- | --- |
-| `PeerWrite` | a write that changes the document lane and republishes the linked containers: [`touchAcceptedSyncTargets`](../../../packages/api/src/workflows/documents/mutations/syncWriteCommit.ts), [`finalizeAttachmentMutation`](../../../packages/api/src/workflows/blobs/mutations/finalizeAttachmentMutation.ts), [`recordDocumentLinkSetChange`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), a create's [`touchContainers`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), and a purge's [`publishDocumentPurge`](../../../packages/api/src/workflows/documents/mutations/purgePublication.ts); its hint reaches [`enqueueReconciliationForEvents`](../../../packages/client-sdk/src/sync/reconciliation/triggers.ts) |
+| `PeerWrite` | a write that changes the document lane and republishes the linked containers: [`touchAcceptedSyncTargets`](../../../packages/api/src/workflows/documents/mutations/syncWriteCommit.ts), [`finalizeAttachmentMutation`](../../../packages/api/src/workflows/blobs/mutations/finalizeAttachmentMutation.ts), [`recordDocumentLinkSetChange`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), a create's [`touchContainers`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts), and a purge's [`publishDocumentPurge`](../../../packages/api/src/workflows/documents/mutations/purgePublication.ts); its hint reaches [`SyncEngine.apply_realtime_effects`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_step.rs) |
 | `OtherTouch` | [`touchContainerStructure`](../../../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts) for a grant or a rekey, or a metadata edit's `touchAcceptedSyncTargets` |
-| `Crash` | a reload or process exit; [`stopReconciliationService`](../../../packages/client-sdk/src/sync/reconciliation/service.ts) drops in-memory state and in-flight work |
-| `Start` | process restart reloading durable watermarks and owed requests from [`findOwedDocumentLaneListings`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts) |
-| `Disconnect` | `setConnected` with false on the runtime event source |
-| `Acknowledge` | [`consumePendingContainerContentsReconnectRefresh`](../../../packages/client-sdk/src/stores/container-contents/state.ts) after the interest acknowledgement advances the connection generation |
-| `BeginCrawl` | [`fetchContainerParentLaneBatch`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/lanes/parentLaneFetch.ts) listing the lane that serves the container from its saved watermark |
-| `CrawlOwe` | [`oweServedDocumentLanes`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageHydration.ts) in [`applyContainerParentLanePage`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageHydration.ts), through the store host's `requestDocumentLaneListings` |
-| `CrawlPass` | [`checkpointPage`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerPageFinalization.ts) saving the serving lane's watermark with [`markContainerParentLaneFetched`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/lanes/laneFetchMarkers.ts) |
-| `FinishCrawl` | the reconnect crawl settling: `crawlSettled` on the scope's [`getOrCreateTreeCatchUp`](../../../packages/client-sdk/src/stores/container-contents/hydration/treeCatchUp.ts) port, which releases `whenCrawlSettles` |
-| `OutsideTreeListing` | `applyContainerParentLanePage` outside a reconnect crawl (a hint's tree listing, a start's, or a retried crawl) calling `oweServedDocumentLanes` and `checkpointPage` with no catch-up sweep behind it |
-| `SweepListing` | [`requestAcknowledgedConnectionSweep`](../../../packages/client-sdk/src/sync/reconciliation/connectionCatchUp.ts) planning with [`listOwedDocumentLaneContainerIds`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts); the listing reads the request with `findOwedDocumentLaneListings` before [`listContainerDocumentLanesFromApi`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts) |
-| `HintListing` | `enqueueContainer` with a force, listed by [`reconcileMarkedContainers`](../../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) |
-| `FailListing` | a failed or incomplete listing in `reconcileMarkedContainers` that leaves [`settleOwedDocumentLaneListing`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts) uncalled and retries on the lane (a refused or superseded lane likewise leaves the request open for the next catch-up or start) |
-| `FinishListing` | [`applyListedContainerDocuments`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts) saving the lane's watermark, then `settleOwedDocumentLaneListing` for the request read before the listing |
+| `Crash` | a reload or process exit; [`WasmSyncRuntime.logout_with_options`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs) and [`RealtimeController.stop`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) drop in-memory state and in-flight work |
+| `Start` | process restart reloading durable watermarks and owed requests via [`WasmSyncRuntime.enqueue_durable_discovery_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) and [`list_owed_document_lane_containers`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) |
+| `Disconnect` | [`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) or [`RealtimeController.suspend_for_offline`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) dropping the acknowledged realtime state |
+| `Acknowledge` | [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) and [`transition_reconnect_refresh`](../../../packages/core/crates/tearleads-client/src/subsystems/containers.rs) (`ReconnectRefreshEvent.Acknowledged`) scheduling the reconnect crawl |
+| `BeginCrawl` | [`step_container_parent_lanes_batch`](../../../packages/core/crates/tearleads-engine/src/sync/containers.rs) and [`query_container_parent_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs) listing the lane that serves the container from [`get_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) |
+| `CrawlOwe` | [`apply_parent_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) calling [`request_document_lane_revalidations`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) before advancing the parent watermark |
+| `CrawlPass` | `apply_parent_lane_page` saving the serving lane's watermark with [`save_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) or [`touch_container_sync_watermark_checked_at`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) |
+| `FinishCrawl` | [`WasmSyncRuntime.complete_parent_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_parent_lane_finish.rs) calling [`RealtimeController.record_reconnect_crawl_finished`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) and [`transition_tree_catch_up`](../../../packages/core/crates/tearleads-client/src/subsystems/containers.rs) to settle the reconnect crawl |
+| `OutsideTreeListing` | `apply_parent_lane_page` outside a reconnect crawl (a hint's tree listing, a start's, or a retried crawl) calling `request_document_lane_revalidations` and `save_container_sync_watermark` with no catch-up sweep behind it |
+| `SweepListing` | [`WasmSyncRuntime.enqueue_owed_document_lanes`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_parent_lane_finish.rs) planning with `list_owed_document_lane_containers`; [`WasmSyncRuntime.start_document_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs) reads [`get_document_lane_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) before [`step_container_document_lanes_batch`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) |
+| `HintListing` | [`SyncEngine.request_document_lane_crawl`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) enqueued from `SyncEngine.apply_realtime_effects` and listed by `WasmSyncRuntime.start_document_lane` |
+| `FailListing` | [`WasmSyncRuntime.fail_single_document_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs) and [`WasmSyncRuntime.fail_document_lanes`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs) leaving [`settle_document_lane_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) uncalled and retrying on the lane (a refused or superseded lane likewise leaves the request open for the next catch-up or start) |
+| `FinishListing` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) saving the lane's watermark, then calling `settle_document_lane_revalidation` for the revision read before the listing |
 
 `LaneEvidenceRetained` requires that while the document lane holds a change
 the client has not listed, something still obliges a listing: a durable
@@ -94,8 +94,8 @@ changes below the root (owing a `Roster Profiles` listing upon promotion to
 [RootAccessPropagation](./RootAccessPropagation.md). A crawl that
 did not complete vouches for nothing: the catch-up then falls back to listing
 every known lane except those listed cleanly after the latest acknowledgement
-with no candidate left pending (fenced per container by `pendingGenerations`
-against older concurrent batches in `catchUpMachine.ts`, and checked in
+with no candidate left pending (fenced per container by `pending_generations`
+against older concurrent batches in `catchup.rs`, and checked in
 [CatchUpCoordination](./CatchUpCoordination.md)) and not forced since. A start
 whose connection is never acknowledged is outside the model
 ([DiscoveryLaneResumption](./DiscoveryLaneResumption.tla) covers the lanes
@@ -117,12 +117,12 @@ cache. If replicas or a cache arrive, the request row would keep the
 checkpoint of the page that served the row, and the listing would send it
 as its floor, as a listing sent `afterParentPage` already does. And each
 settling listing is assumed to be answered by its own request: every
-listing of full rows (`listContainerDocumentLanesFromApi`) carries lane ids
-no other request has and never joins an earlier in-flight request. Only the
-initial probe's listing of heads
-([`listContainerDocumentHeadLanesFromApi`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts),
-called from
-[`createProbeLaneListing`](../../../packages/client-sdk/src/client/deviceFirst/listingCoverageHost.ts))
+listing of full rows (`step_container_document_lanes_batch`) carries lane ids
+no other request has and never joins an earlier in-flight request. Only a
+heads-only listing
+([`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs)
+with `heads_only: true` on
+[`ContainerDocumentLaneRequest`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs))
 repeats its lane ids and may join an identical one in flight; it moves no
 watermark and settles no request, and a heads request joins none but another
 heads request.

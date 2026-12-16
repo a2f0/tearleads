@@ -14,15 +14,15 @@ bytes.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Plan` | [`resolveBlobAttachmentAccessMaterialWithRetry`](../../../packages/client-sdk/src/workflows/blobs/upload/accessMaterial.ts) resolves the writer projection, wraps the content key to verified container KEK targets, and computes target and access manifest hashes |
-| `Stage` | [`stageMultipartBlobAttachment`](../../../packages/client-sdk/src/workflows/blobs/upload/multipartUpload.ts) opens one multipart stage and uploads the DEK-encrypted parts once |
+| `Plan` | [`build_attachment_access_material`](../../../packages/core/crates/tearleads-engine/src/sync/executor_keys.rs) resolves verified document/container access material, and [`build_signed_bind_envelope`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs) wraps the content key via `wrap_blob_content_key_targets` and computes target and access manifest hashes (`prepare_bind_targets_and_manifest`) |
+| `Stage` | [`stage_multipart_plan`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs) (and [`prepare_pending_upload_start`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_stage.rs) / `prepare_next_part_action`) opens one multipart stage and uploads the DEK-encrypted parts once |
 | `Bind` | [`runBindBlobAttachmentWorkflow`](../../../packages/api/src/workflows/blobs/mutations/bind.ts) verifies the signed bind, authorization proof, KEK targets, and write header inside one database transaction |
 | `ServerChecksAccessEpoch` | [`verifyAttachmentAuthorizationProof`](../../../packages/api/src/workflows/blobs/mutations/authorization.ts), [`lockAttachmentAuthorizationForShare`](../../../packages/api/src/workflows/blobs/mutations/authorization.ts), [`assertSubmittedTargetsMatchCurrent`](../../../packages/api/src/access/shared/internal/blobContentKeyTargets.ts), and [`toMutationError`](../../../packages/api/src/workflows/blobs/mutations/errors.ts) refuse stale container heads, document manifests, or KEK target sets with `attachment_access_state_stale` |
 | `ServerChecksWriterAuth` | [`verifyAttachmentBindingEvent`](../../../packages/crypto/src/keying/documentAccess/attachmentAccessEvent.ts) rejects writers whose active authorization was revoked |
 | `KeepStageOnRefusal` | [`promoteStagedBlobIfPresent`](../../../packages/api/src/workflows/blobs/mutations/persistence.ts) deletes the stage row only inside the bind transaction, so any rolled-back refusal leaves the completed stage intact |
-| `ClientReplansOnStale` | [`isAttachmentAccessStateStale`](../../../packages/client-sdk/src/data/blobs/attachments/responses.ts) and [`classifyBindRefusal`](../../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) classify `attachment_access_state_stale` as retryable up to `MAX_ACCESS_STATE_REFRESHES` |
-| `Replan` / `ClientReusesStage` | [`refreshMaterialForStagedBind`](../../../packages/client-sdk/src/workflows/blobs/upload/index.ts) evicts the stale projection via `evictDocumentWriterProjection`, re-wraps the same content key, asserts unchanged organization, and re-signs against the kept stage without calling `stageMultipartBlobAttachment` again |
-| `ClientDropsCarriedSyncOnReplan` | [`stageAndBindBlobAttachment`](../../../packages/client-sdk/src/workflows/blobs/upload/index.ts) drops carried `documentSync` after the first attempt so its queued update syncs on its own against the fresh projection |
+| `ClientReplansOnStale` | [`is_attachment_access_state_stale`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/wire_types.rs), [`bind_with_document_version_retries`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs), and [`settle_bind_post_response`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_bind.rs) classify `attachment_access_state_stale` as retryable up to `MAX_ACCESS_STATE_REFRESHES` |
+| `Replan` / `ClientReusesStage` | [`UploadPendingAttachmentsStep.step_parts_and_bind`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs) evicts the stale projection via `remove_verified_doc_projection` and refreshes in `UploadPhase.RefreshBindAccess`; [`promote_staged_attachment`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs) and [`build_signed_bind_http_request`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_stage.rs) re-wrap the same content key, assert unchanged organization, and re-sign against the kept stage without calling `stage_multipart_plan` again |
+| `ClientDropsCarriedSyncOnReplan` | [`promote_staged_attachment`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs) drops carried `documentSync` after the first attempt so its queued update syncs on its own against the fresh projection |
 | `RotateAccess` | [`runReciteContainerWorkflow`](../../../packages/api/src/workflows/containers/mutations/reciteContainer.ts) and [`runCommitOrganizationGroupPolicyWorkflow`](../../../packages/api/src/workflows/principals/commitOrganizationGroupPolicy.ts) advance container access heads concurrently |
 | `RevokeWriter` | [`loadPrincipalPoliciesForContainerPaths`](../../../packages/api/src/workflows/principals/principalPolicyProjection.ts) loads active principal policies so authority revocation is enforced even at the current container head |
 | `ExpireStage` | [`cleanupExpiredBlobStages`](../../../packages/api/src/services/blobs/multipartStage.ts) expires stages past their lifetime |
@@ -76,8 +76,10 @@ disable one guard each:
   (`ClientDropsCarriedSyncOnReplan = FALSE`) violates `UploadSettles`, proving
   re-sending a carried `documentSync` signed against the old epoch loops forever.
 
-The SDK regressions in
-[`uploadAccessStateStale.test.ts`](../../../packages/client-sdk/src/workflows/blobs/upload/uploadAccessStateStale.test.ts)
+The Rust engine regressions in
+[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs)
+and
+[`sync_attachments_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_security_tests.rs)
 cover stage reuse, dropping carried `documentSync`, bounded retry exhaustion,
 cross-organization refresh refusal, and stale-access detach retry. The end-to-end
 API integration test in

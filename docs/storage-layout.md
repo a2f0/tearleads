@@ -56,7 +56,7 @@ database and blobs in the origin private file system:
 | --- | --- | --- |
 | `/tearleads-sqlite/app-identity-<fingerprint>.db/` | The identity's SQLite database, in a pool of slot files | [`sahPoolStorage.ts`](../packages/sqlite-worker/src/sahPoolStorage.ts), [`sqliteDbName.ts`](../packages/app/src/providers/db/sqliteDbName.ts) |
 | `/tearleads/<fingerprint>/` | Default per-key blob namespace: one `.blob` file per storage key | [`opfsBlobStore.ts`](../packages/client-sdk/src/data/blobs/opfsBlobStore.ts) |
-| `/tearleads/<fingerprint>.thumbnails/` | Thumbnails this device drew for image and PDF attachments, in the same per-key format | [`blobThumbnails.ts`](../packages/client-sdk/src/data/blobs/blobThumbnails.ts), [`attachmentThumbnails.ts`](../packages/client-sdk/src/workflows/documents/attachments/attachmentThumbnails.ts) |
+| `/tearleads/<fingerprint>.thumbnails/` | Thumbnails this device drew for image and PDF attachments, in the same per-key format | [`blobThumbnails.ts`](../packages/client-sdk/src/data/blobs/blobThumbnails.ts), [`thumbnails.ts`](../packages/client-sdk/src/client/blobs/thumbnails.ts) |
 | `/tearleads-blobs/scope-<sha256-40hex>/` | Opt-in co-located Rust engine worker's dual-pack SAHPool blob store | [`opfsSahPoolBlobStore.ts`](../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) |
 
 ### The SQLite pool
@@ -99,8 +99,8 @@ Attachment bytes and a few app files live as one file each under
 
 | Storage key | File | What it is |
 | --- | --- | --- |
-| `<localId>-<slotId>-<uuid>` | `<localId>-<slotId>-<uuid>.blob` | An attachment added on this device; each new version of a slot gets a fresh key ([`attachments/index.ts`](../packages/client-sdk/src/stores/documents/documentStore/attachments/index.ts)) |
-| `blob-<blobId>` | `blob-<blobId>.blob` | An attachment downloaded from the server, named by its [blob](./glossary/content.md#blob) ([`hydrate.ts`](../packages/client-sdk/src/workflows/blobs/hydration/hydrate.ts)) |
+| `<localId>-<slotId>-<uuid>` | `<localId>-<slotId>-<uuid>.blob` | An attachment added on this device; each new version of a slot gets a fresh key ([`session_ops.rs`](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs)) |
+| `blob-<blobId>` | `blob-<blobId>.blob` | An attachment downloaded from the server, named by its [blob](./glossary/content.md#blob) ([`hydrate.rs`](../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs)) |
 | `shell/desktop-state.json` | `shell%2Fdesktop-state.json.blob` | The app's window layout ([`usePaneDesktopStateStorage.ts`](../packages/app/src/shell/pane/shell/usePaneDesktopStateStorage.ts)) |
 
 The document rows that point at these keys are in the SQLite reference. Writes
@@ -153,7 +153,7 @@ the background. A backfill pass draws
 every held source without a row when a database opens or the setting is turned
 on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
 an orphaned source deletes its thumbnails and row under the same per-blob lock
-([`orphanBlobReclaims.ts`](../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts)).
+([`blob_thumbnails.rs`](../packages/core/crates/tearleads-client/src/repos/blob_thumbnails.rs)).
 Nothing else refers to them, so deleting the namespace and the table's rows
 clears the cache without losing data, and the next backfill draws it again.
 Hosts without a renderer, such as the CLI, draw none.
@@ -311,7 +311,7 @@ content record, and key epoch. Its IV is the base IV with the chunk index
 XORed into the last four bytes. Its additional data binds those names, the
 chunk's index and length, the chunk size and count, the plaintext length, and
 the header's metadata and nonce-domain hashes
-([`chunkedBlobCrypto.ts`](../packages/client-sdk/src/data/blobs/attachments/chunkedBlobCrypto.ts)).
+([`crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs)).
 The object's length is
 the header's plus the plaintext's plus 16 bytes per chunk; `blobs.byte_length`
 records it, and `blobs.sha256` is the SHA-256 of the whole object.
@@ -321,7 +321,7 @@ the length of the header plus one encrypted chunk, because R2 needs equal
 nonfinal parts and that size keeps even a 10,000-chunk object within 10,000
 parts. Part 1 is therefore exactly the header and chunk 0, and each later part
 is an equal slice of the rest, crossing chunk boundaries
-([`encryptedUploadParts.ts`](../packages/client-sdk/src/data/blobs/attachments/encryptedUploadParts.ts)).
+([`parts.rs`](../packages/core/crates/tearleads-engine/src/sync/attachments/parts.rs)).
 The [blob protocol](./protocol-specification/blobs.md) gives the upload,
 completion, and read rules, and [hard limits](./limits-hard.md#blobs) the
 bounds.

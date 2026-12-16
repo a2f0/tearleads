@@ -1,7 +1,8 @@
 # Catch-Up Coordination Mapping
 
 [`CatchUpCoordination.tla`](./CatchUpCoordination.tla) models the catch-up
-state machine (`catchUpMachine.ts`) that coordinates unforced document-lane
+state machine ([`catchup.rs`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs))
+that coordinates unforced document-lane
 listings around the tree crawl an acknowledged connection owes.
 [DocumentLanePolling](./DocumentLanePolling.md) shows which lanes the crawl
 owes listings to; this model checks the deferral, superseding, overdue bound,
@@ -31,15 +32,15 @@ the lane and cause the fallback to swallow its retry.
 
 | Model action | Production seam |
 | --- | --- |
-| `Acknowledged` | [`transitionCatchUp`](../../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) on an acknowledged event via [`dispatchCatchUp`](../../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts), sharing the wait during crawl wait or superseding turn wait and overdue states |
-| `CrawlSettled` | `transitionCatchUp` on crawl settlement once `whenCrawlSettles` resolves for the active wait |
-| `TurnOverdue` | `transitionCatchUp` on turn-overdue timeout when the bounded turn wait expires |
-| `OpenedOrAlreadyOwed` | `transitionCatchUp` on opened or already-owed events, adding the container to `listedNowContainerIds` so [`defersToCatchUp`](../../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) returns false |
-| `BeginListing` | [`reconcileMarkedContainers`](../../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) snapshotting `acknowledgements` and `pendingGenerations` before calling [`listContainerDocumentLanesFromApi`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/containerDocumentListing.ts) |
-| `PendingDiscovery` | [`schedulePendingDiscovery`](../../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts) dispatching a pending-discovery event, removing the container from `listedSinceContainerIds` and raising `pendingGenerations` |
-| `FinishListing` | `transitionCatchUp` on a listed event, recording the lane in `listedSinceContainerIds` only when wait, `acknowledgements`, and `pendingGenerations` still match |
-| `TurnTaken` | `transitionCatchUp` on turn-taken once the catch-up's sweep takes its turn and [`listedSinceAcknowledgement`](../../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts) reads the vouched set |
-| `StaleTurnTaken` | `transitionCatchUp` ignoring a turn-taken event whose wait was superseded by a newer acknowledgement |
+| `Acknowledged` | [`transition_catch_up`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) on [`CatchUpEvent.Acknowledged`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) via [`RealtimeController.record_catch_up_event`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) (called from [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)), sharing the wait during `CatchUpState.AwaitingCrawl` or superseding `CatchUpState.AwaitingTurn` and `CatchUpState.Overdue` |
+| `CrawlSettled` | `transition_catch_up` on [`CatchUpEvent.CrawlSettled`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) via [`RealtimeController.record_reconnect_crawl_finished`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) once the reconnect crawl settles for the active wait |
+| `TurnOverdue` | `transition_catch_up` and [`transition_catch_up_phase`](../../../packages/core/crates/tearleads-client/src/sync/catchup_phase.rs) on [`CatchUpEvent.TurnOverdue`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) when the bounded turn wait expires |
+| `OpenedOrAlreadyOwed` | `transition_catch_up` on [`CatchUpEvent.Opened`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) or [`CatchUpEvent.AlreadyOwed`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs), recording exempted lanes in [`CatchUpPending`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) |
+| `BeginListing` | [`step_container_document_lanes_batch`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) and [`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs) snapshotting the active wait, acknowledgements, and pending generations from [`CatchUpListings`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) before listing |
+| `PendingDiscovery` | `transition_catch_up` on [`CatchUpEvent.PendingDiscovery`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs), removing the container from vouched listings and raising its pending generation in [`transition_catch_up_pending_discovery`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) |
+| `FinishListing` | `transition_catch_up` on [`CatchUpEvent.Listed`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs), recording a lane only when [`listed_entry_matches_catch_up_guard`](../../../packages/core/crates/tearleads-client/src/sync/catchup_phase.rs) confirms wait, acknowledgements, and pending generation still match |
+| `TurnTaken` | `transition_catch_up` on [`CatchUpEvent.TurnTaken`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) once the catch-up sweep takes its turn and reads `CatchUpListings` |
+| `StaleTurnTaken` | `transition_catch_up_phase` ignoring [`CatchUpPhaseEvent.TurnTaken`](../../../packages/core/crates/tearleads-client/src/sync/catchup_phase.rs) whose wait was superseded by a newer acknowledgement |
 
 `VouchIsFresh` requires that any lane vouched for the incomplete-crawl fallback
 (`listedSince`) was cleanly listed after the latest acknowledgement with no
@@ -68,7 +69,7 @@ explores 3,294 generated states, 833 distinct states, and depth 12.
 
 The model tracks one known container lane. A lane discovered after the
 acknowledgement is absent from `knownContainerIds`, so `defersToCatchUp`
-always returns false for it. Stopping the reconciliation service (`stopped`)
+always returns false for it. Stopping the reconciliation service (`CatchUpEvent.Stopped`)
 clears the state to
-[`IDLE_CATCH_UP`](../../../packages/client-sdk/src/sync/reconciliation/catchUpMachine.ts)
+[`CatchUpState.Idle`](../../../packages/core/crates/tearleads-client/src/sync/catchup.rs)
 and cancels every active wait.

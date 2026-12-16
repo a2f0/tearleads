@@ -88,7 +88,7 @@ names the [containers](../glossary/access.md#container) linked to the document.
   id (another signer, another organization, or a container the document was
   neither created in nor moved to) is a foreign collision and **MUST NOT** be
   adopted
-  ([`adoptExistingRemoteDocument`](../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts)).
+  ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs)).
 
 ## Atomic Link-Set Blob Rewraps
 

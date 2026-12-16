@@ -59,8 +59,8 @@ Read its links from the result's `writerProjection`; container discovery
 places the local record. Verification failures and
 unexpected errors can also reject the promise; handle rejection as well as
 `null`. The normal document store supplies the failure recording, retry, and
-generation checks. See the [create workflow](../../../packages/client-sdk/src/workflows/documents/create/index.ts)
-for the control flow and callback contract.
+generation checks. See the [create workflow](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)
+for the control flow and adoption rules.
 
 `buildMaterializedDocumentCreatePlan` builds the signed/encrypted creation
 material for a custom workflow. It does not submit or persist the document.
@@ -76,8 +76,11 @@ document store compose them.
 
 ## Tests and contract changes
 
-New headless document-store behavior tests belong beside the SDK store in
-[`packages/client-sdk/src/stores/documents/documentStore`](../../../packages/client-sdk/src/stores/documents/documentStore/).
+New headless document-store behavior tests belong beside the Rust engine editing
+session tests
+([`editing_sessions_tests.rs`](../../../packages/core/crates/tearleads-engine/src/editing_sessions_tests.rs))
+and the SDK engine-client tests
+([`packages/client-sdk/src/engine/`](../../../packages/client-sdk/src/engine/)).
 The similarly named app directory contains existing integration tests using
 public SDK exports and app fixtures. Keep tests for React providers and app
 wiring in the app; rebuild the SDK before running them.

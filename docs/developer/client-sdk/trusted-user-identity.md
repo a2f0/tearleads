@@ -23,10 +23,10 @@ The pinned bundle is the user's root identity. Which devices act for it, and
 which user encryption key epoch currently receives wraps for it, are governed by
 a separate signed [device chain](../user-device-state.md) verified against that
 pin via
-[`runtimeIdentityResolution.ts`](../../../packages/client-sdk/src/client/runtime/runtimeIdentityResolution.ts)
+[`device_chain.rs`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs)
 with durable checkpoints, and [the chain each pins](#stored-device-chains), in
 `user_device_chain_checkpoints`
-([`userDeviceChainCheckpointStore.ts`](../../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)).
+([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
 Recipient admission, container projection verification, container sharing and
 rotation wraps, and principal policy verification all consult peers' verified
 device chains.
@@ -34,7 +34,7 @@ device chains.
 A caller that wraps to a user's current key epoch resolves the chain with
 `refresh`, which asks the server for links past the held head. Inside one
 operation
-([`scopeDeviceChainOperation`](../../../packages/client-sdk/src/data/trustedUserIdentity/deviceChainOperation.ts))
+([`device_chain_read.rs`](../../../packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs))
 a read of the server answers every later `refresh` of that chain, so adding a
 member, which enrolls the target in Members and in the group, checks the
 target's head once. A retry is a new operation and reads again. The API refuses
@@ -50,7 +50,7 @@ as JSON: the head state, every version's state hash, every device the chain
 has held with its public keys, and every key epoch's public key. The resolver
 writes it in the statement that writes the checkpoint, only for a chain it
 has verified to that head
-([`persistVerifiedChainCheckpoint`](../../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)).
+([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
 
 A process that does not hold a user's chain in memory (a new session, or a
 chain the LRU cache evicted) restores the stored one and asks the server for
@@ -61,8 +61,8 @@ chain. The server is always asked: a stored chain is where a read starts,
 never its answer, so a first read is as fresh as it was. A process that holds
 the chain reads only the checkpoint's version and hash, as before.
 
-A restored chain is not verified again, so
-[`restoreStoredChain`](../../../packages/client-sdk/src/data/trustedUserIdentity/storedDeviceChainProgress.ts)
+A restored chain is not verified again, so chain restoration
+([`device_chain_pins.rs`](../../../packages/core/crates/tearleads-engine/src/auth/device_chain_pins.rs))
 takes one only when it is the chain its checkpoint pins:
 
 - It has exactly the fields of the type, for the row's user and root
@@ -301,8 +301,8 @@ The demo's dual panes publish each pane's identity link and verify the peer's
 when available.
 
 If Members advances after a group-add roster proof but before its mutation,
-the SDK refuses with retryable
-[`ProjectionDependencyUnavailableError`](../../../packages/client-sdk/src/data/shared/dependencyUnavailable.ts),
+the engine refuses with retryable dependency unavailability
+([`sync/error.rs`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs)),
 not a demand for another identity link. A new caller attempt must prove
 admission against the new head; the SDK does not silently reuse the stale proof.
 Share admission is not head-bound: it authenticates the recipient against the
@@ -364,8 +364,9 @@ principal's own key epoch changes. This does not introduce identity rotation.
 
 The API [recomputes commitments](../../../packages/api/src/workflows/principals/principalIdentityBundles.ts)
 from registered public keys in its configured trust domain and checks envelope
-key fingerprints. The SDK [checks commitments](../../../packages/client-sdk/src/data/principalContracts/principalIdentityCommitments.ts)
-against gateway-resolved bundles during policy verification. These structural
+key fingerprints. The Rust core
+[checks commitments](../../../packages/core/crates/tearleads-core/src/keying/principal/policy/verify.rs)
+against resolved identity bundles during policy verification. These structural
 checks do not themselves authenticate an `observed` identity; admission still
 needs an independent anchor or the chain below.
 
@@ -437,9 +438,9 @@ resetting a deployed environment.
 
 ## Roster Vouching
 
-The [recipient-admission gate](../../../packages/client-sdk/src/client/organizations/recipientAdmission.ts)
+The [recipient-admission gate](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs)
 first accepts a direct `self`/`link` pin. Otherwise it asks the
-[Members-chain verifier](../../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts)
+[Members-chain verifier](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs)
 to authenticate the target's full bundle. Without a pin, it checks the
 identity endpoint's answer staged in memory, and pins it as `observed` only
 once the chain authenticates that exact bundle, so a substituted answer leaves
@@ -466,7 +467,7 @@ checks:
    Conflicting bundle commitments or signer fingerprints fail verification;
    pins are never replaced to trust another bundle.
 
-The [history reader](../../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts)
+The [history reader](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs)
 shares one backward page scan across the chain: at most 64 pages, each with at
 most 32 entries. The chain verifier visits at most 64 distinct non-anchor
 identities. These are local admission bounds, not a guarantee of total network

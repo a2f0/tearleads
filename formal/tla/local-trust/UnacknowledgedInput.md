@@ -7,14 +7,14 @@ identity.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Discover` | [`upsertDiscoveredDocumentsInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) (set reads and the per-row walk) returns [`loadPendingCreateSummary`](../../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) unchanged |
-| `DeferLinkDiscovery` / `linkedScope` | [`withoutDeferredDocumentLinks`](../../../packages/client-sdk/src/workflows/container-contents/documentLinks/deferredDocumentLinks.ts) preserves pending link projections in single and batched discovery |
-| `VerifyCreate` | [`adoptExistingRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) checks `assertOwnCreate` against the document's signed create and verifies the projection |
-| `SwitchIdentity` | `IdentityService.setKeyPairs` changes the active signing identity |
-| `BeginLogin` / `FinishLogin` / `CheckLoginIdentity` | `SessionService.login` captures and rechecks the identity snapshot, dropping a login that finishes under another identity |
-| `EnforceLoginBinding` | `SessionIdentityAcknowledgments.assertMatches` runs before pinning login's user ID |
+| `Discover` | [`resolve_discovered_doc_record`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) and [`adopt_local_only_document_on_discovery`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) only bind a discovered summary to a local-only document inside that container whose deterministic id (`derive_stable_document_id`) or recovery document id matches, otherwise leaving pending local creates unchanged |
+| `DeferLinkDiscovery` / `linkedScope` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) and [`hold_container_document_tombstones`](../../../packages/core/crates/tearleads-client/src/repos/container_reconcile.rs) protect pending `LocalIntentLane.DocumentPlacement` intents in `local_intents` across single and batched discovery |
+| `VerifyCreate` | [`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) checks [`birth_manifest_matches_create`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs) against the document's signed create after verifying the projection via [`fetch_and_verify_document_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) |
+| `SwitchIdentity` | [`IdentityService.setKeyPairs`](../../../packages/client-sdk/src/client/identity/index.ts) changes the active signing identity |
+| `BeginLogin` / `FinishLogin` / `CheckLoginIdentity` | [`loginViaEngine`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthActions.ts) captures `identitySnapshot` and checks `isCurrent` before `finalizeEngineLogin` calls [`applyAuthenticatedEngineSession`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts), dropping a login that finishes under another identity |
+| `EnforceLoginBinding` | [`SessionIdentityAcknowledgments.assertMatches`](../../../packages/client-sdk/src/client/session/sessionIdentityTrust.ts) runs before pinning login's user ID |
 | `HostRestore` / `CheckRestoreIdentity` | [`useRestorePersistedSession`](../../../packages/app/src/providers/crypto/CryptoSessionProvider.tsx) compares the live signing fingerprint before applying persisted context |
-| `acknowledged` | `SessionIdentityAcknowledgments.remember` records successful auth and host-restored context |
+| `acknowledged` | [`SessionIdentityAcknowledgments.remember`](../../../packages/client-sdk/src/client/session/sessionIdentityTrust.ts) (called by [`EngineShellSession`](../../../packages/client-sdk/src/client/session/engineShellSession.ts)) records successful auth and host-restored context |
 
 The configuration has two identities, two user IDs, and two document scopes.
 It begins with one restored identity acknowledgment; the other identity may

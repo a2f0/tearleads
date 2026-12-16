@@ -43,12 +43,11 @@ ship `sqlite/sqlite3-licenses.md`.
 The SQLite facade exposes lower-level database runtime capabilities through SDK
 SQLite vocabulary:
 
-| SDK export | Use for |
+| SDK / core export | Use for |
 | --- | --- |
-| `getSQLitePersistenceRuntime(execSql)` | Building typed Drizzle queries against an explicit SDK SQLite executor |
-| `defineSqlTableSchema(table)` | Rendering app-owned Drizzle SQLite table definitions for [`ensureSqlTables`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts) |
-| `ExecSql`, [`SqlTableSchema`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts), `ensureSqlTables`, [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit executor, schema (including optional idempotent `migrate` hooks for host-owned projection tables), and mutation helpers for host-owned persistence edges |
-| [`resetConnectionSchemaMemo(execSql)`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Forgetting the connection's completed schema-ensure memo after a host operation rebuilds tables out from under the runtime (local backup restore) |
+| [`ensure_tables`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs), [`ensure_full_database_schema`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs) | Canonical 76-table Rust SQLite schema catalog, required-column checks, and v1–v25 local schema migrations inside `tearleads-client` |
+| [`ExecSql`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts), [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit SQLite executor and serialized mutation helpers for host-owned persistence edges |
+| [`registerSchemaMemoConnection`](../../../packages/client-sdk/src/data/sqlite/schemaMemo/schemaMemoReset.ts) | Registering a connection to clear its schema memo on cross-realm schema-reset broadcasts after a host operation rebuilds tables (local backup restore) |
 | [`purgeOpfsSqliteDatabase(dbName)`](../../../packages/sqlite-worker/src/purgeOpfsDatabase.ts), [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Purging one OPFS SAHPool database or removing every entry in the origin's OPFS (`wipeOpfsStorage` resolves `"unavailable"` where the calling thread has no OPFS) |
 | [`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) | Co-located browser Rust engine Dedicated Worker runtime (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) with multi-tab Web Locks leader election and dual-pack `TLB2` OPFS blob storage ([co-located engine worker](co-located-engine-worker.md)) |
 

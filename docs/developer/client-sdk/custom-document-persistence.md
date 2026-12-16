@@ -1,10 +1,12 @@
 # Custom Document Persistence
 
-Hosts that replace the built-in
-[`DocumentsPersistence`](../../../packages/client-sdk/src/data/persistence/documents/types.ts)
-adapter must implement the whole contract below; the SDK has no fallback for
-split create, split commit, void enqueue, or optional identity-probe adapter
-shapes.
+Document persistence runs inside the Rust engine repositories
+([`documents.rs`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs),
+[`history.rs`](../../../packages/core/crates/tearleads-client/src/repos/history.rs))
+over [`StoragePort`](../../../packages/core/crates/tearleads-client/src/ports.rs).
+Every storage implementation must uphold the atomic invariants below; there is
+no fallback for split create, split commit, void enqueue, or optional
+identity-probe shapes.
 
 `createDocumentWithHistoryCheckpoint(...)` atomically creates the canonical
 record, standard projections, host projection callback, birth history
@@ -13,9 +15,8 @@ callback or insertion failure rolls back every one of those effects. It returns
 `null` when a concurrent initializer already owns the local id; the store then
 restores that winner and its durable history. If another local row already owns
 the requested remote id (explicit or derived), it returns
-`{ status: "remote-alias", documentId, localId }` without creating anything.
-The SDK root exports the full return type as
-[`DocumentBirthResult`](../../../packages/client-sdk/src/data/persistence/documents/documentBirthResult.ts).
+`{ status: "remote-alias", documentId, localId }` without creating anything
+([`session_persist.rs`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs)).
 Check both identities inside the birth transaction, preferring a same-local-id
 winner. The alias result refuses a second birth; it does not adopt, merge, or
 overwrite the existing row. A host reopening a known profile must resolve its
@@ -144,7 +145,8 @@ again, so an adapter that installs peer rebases must maintain it:
 - `loadDocument` and `loadDocumentWithHistoryRestoreState` return it; the
   recovery reads it from there, not from a record in memory.
 
-[`ContainerContentsPersistence`](../../../packages/client-sdk/src/data/persistence/container-contents/containerContentsPersistenceTypes.ts)
+Container metadata persistence
+([`containers.rs`](../../../packages/core/crates/tearleads-client/src/repos/containers.rs))
 follows the same rule for a folder's metadata record in `commitMetadataMutation`
 and `settleAcceptedMetadataPendingUpdates`, and returns it from
 `loadContainerMetadataState`.
@@ -190,7 +192,7 @@ therefore never cancels the probe for a view that opens one of them normally.
 In the same way, a reader that opens with `createIfMissing: false` never
 creates a missing record, and a later open that may create joins the store and
 creates the record from its own initial content
-([`openJoin.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/openJoin.ts)).
+([`engineDocumentStoreLifecycle.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreLifecycle.ts)).
 
 `requestRemoteSyncAndWait(signal)` returns `true` only after its requested sync
 generation completes. Abort, coordinator invalidation, missing prerequisites,

@@ -6,17 +6,17 @@ current authenticated document.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `BeginHydration` / `CheckContentDigest` | [`hydrateDocumentAttachmentBlobs`](../../../packages/client-sdk/src/workflows/blobs/hydration/hydrate.ts) compares [`attachmentContentSha256`](../../../packages/client-sdk/src/data/blobs/attachmentContentIdentity.ts) with the document attachment intent |
-| `AdvanceView` | [`addDocumentAttachments`](../../../packages/client-sdk/src/data/documents/documentContent.ts) records the content digest inside encrypted Loro content |
-| `PersistView` | `saveDocument` advances the durable document frontier after local content changes |
-| `CheckLiveIntent` | [`commitHydratedAttachment`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) rechecks the current document before the guarded commit |
-| `CompareStoredCopy` | [`saveHydratedAttachment`](../../../packages/client-sdk/src/data/persistence/documents/internal/hydratedAttachmentPersistence.ts) compares the durable slot inside a SQLite transaction |
-| `CheckStoredIntent` | `saveHydratedAttachment` checks the captured document `snapshotEndVersion` in the same transaction |
-| `Cancel` / `RefreshRefusedCopy` / `RefusedCopyReloaded` | [`refreshRefusedAttachmentSlot`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) reloads the durable winner after a refused compare-and-set |
-| `StaleCopyCannotReplaceWinner` | `saveHydratedAttachment` rejects an outdated storage-key comparison even when document intent is unchanged |
-| `CommitHydration` | `guardedTransaction` checks the synchronous guard before dispatching commit |
-| `OtherFacadeInstalls` | `saveLocalAttachment` can install a competing copy while hydration is in flight |
-| `OtherFacadeInstallsSameIntent` | `saveLocalAttachment` can install another copy of the same authenticated content |
+| `BeginHydration` / `CheckContentDigest` | [`hydrate_document_attachments`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate_download.rs) compare [`sha256_bytes`](../../../packages/core/crates/tearleads-core/src/hash.rs) with `DocumentAttachmentSlotIntent` |
+| `AdvanceView` | [`add_document_attachments`](../../../packages/core/crates/tearleads-engine/src/crdt/attachments_rows.rs) and [`apply_edit_to_doc`](../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) record the content digest inside encrypted Loro content |
+| `PersistView` | [`cmd_save_document`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_documents.rs) and [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) advance the durable document frontier after local content changes |
+| `CheckLiveIntent` | [`HydrateAttachmentsStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate.rs) loads live slots with [`list_document_attachments`](../../../packages/core/crates/tearleads-engine/src/crdt/attachments_rows.rs) before [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate_download.rs) commits |
+| `CompareStoredCopy` | [`commit_bound_attachment_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) and [`upsert_attachment_blob_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) compare and update the durable slot inside a SQLite savepoint |
+| `CheckStoredIntent` | [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) and [`commit_bound_attachment_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) check the durable frontier and content digest in the same savepoint |
+| `Cancel` / `RefreshRefusedCopy` / `RefusedCopyReloaded` | [`should_hydrate_slot`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`rejected_binding_key`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) refuse mismatching served bindings while [`refresh_session_from_storage`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) reloads durable state |
+| `StaleCopyCannotReplaceWinner` | [`commit_bound_attachment_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) rejects an outdated storage-key or upload-identity comparison even when document intent is unchanged |
+| `CommitHydration` | [`createSessionBlobStore`](../../../packages/client-sdk/src/client/session/sessionBlobStore.ts) and [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs) enforce the synchronous commit guard and SQLite savepoint atomicity |
+| `OtherFacadeInstalls` | [`persist_attachment_projections_in_tx`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) and [`upsert_pending_attachment`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) can install a competing copy while hydration is in flight |
+| `OtherFacadeInstallsSameIntent` | [`persist_attachment_projections_in_tx`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) can install another copy of the same authenticated content |
 
 The bounds contain two content identities, three storage copies, one slot, and
 a delayed hydration. A refreshed slot cannot authorize a stale document view to
@@ -37,10 +37,10 @@ arrive before its attachment upload. The model proves safety, not eventual
 availability, network ordering, or garbage collection.
 
 The safety claim is about replacement. An empty slot has no held copy to
-protect, so `hydrateDocumentAttachmentBlobs` installs a validly signed served
+protect, so `hydrate_document_attachments` installs a validly signed served
 binding whose digest differs from the document intent when the slot holds no
 local bytes, recording the served digest on the local record so the store
-reports the slot as `intent-mismatch` until the content update carrying that
+reports the slot as `intent_mismatch` until the content update carrying that
 digest arrives. The bind and the content update are two server
 writes; an uploader lost between them must not leave the attachment invisible
 forever. `CheckContentDigest` still governs every replacement: a held copy is
@@ -66,14 +66,15 @@ never drops the queued row and never publishes content naming an unbound
 attachment.
 
 Pending upload rows persist the staging digest with the bytes and slot metadata.
-[`recoverDroppedAttachmentSlots`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationRecovery.ts)
-restores that local intent without reading the byte file, including after the
-file becomes unavailable. This is the local input boundary for the model;
-runtime crash-recovery tests cover the interrupted write and unavailable-file
-cases. Once sync is running, a removed or replaced slot supersedes its pending
-upload. Queue settlement checks that intent before upload and after byte
-inspection, deleting only the obsolete storage identity under the
-live-generation guard. Runtime regressions cover queue progress, a concurrent
-replacement, cancellation, and corruption of bytes that still belong to the
-current intent. These queue availability cases are outside this model's
-hydration safety claim.
+[`list_pending_attachments`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs)
+and [`persist_recovered_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_recover_support.rs)
+preserve and restore that local intent without reading the byte file until
+upload staging, including after the file becomes unavailable. This is the local
+input boundary for the model; runtime crash-recovery tests cover the
+interrupted write and unavailable-file cases. Once sync is running, a removed
+or replaced slot supersedes its pending upload. Queue settlement checks that
+intent before upload and after byte inspection, deleting only the obsolete
+storage identity under the live-generation guard. Runtime regressions cover
+queue progress, a concurrent replacement, cancellation, and corruption of bytes
+that still belong to the current intent. These queue availability cases are
+outside this model's hydration safety claim.
