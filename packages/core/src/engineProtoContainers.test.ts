@@ -25,7 +25,7 @@ import { SyncStatusSchema } from "./generated/tearleads/engine/v1/sync_types_pb"
 import { openNativeMemoryEngine } from "./native";
 
 describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => {
-  test("WASM gates migrated container JSON methods off while EngineWasmHost and NativeEngineHost match over Protobuf", async () => {
+  test("EngineWasmHost and NativeEngineHost match across container RPCs over Protobuf", async () => {
     const { close, host } = await openMemoryEngineWasmHost();
     const native = openNativeMemoryEngine({
       runtimePeerSeed: "ctr-proto-native-seed",

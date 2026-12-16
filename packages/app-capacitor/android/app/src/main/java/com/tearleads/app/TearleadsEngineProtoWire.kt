@@ -5,6 +5,14 @@ import java.io.ByteArrayOutputStream
 internal const val INSTALL_BLOB_KEY_PROTO_METHOD =
     "tearleads.engine.v1.EngineSystemService/InstallBlobKey"
 
+private class ZeroizingByteArrayOutputStream(initialCapacity: Int) :
+    ByteArrayOutputStream(initialCapacity) {
+    fun zeroize() {
+        buf.fill(0)
+        count = 0
+    }
+}
+
 private fun writeVarint(out: ByteArrayOutputStream, value: Long) {
     var remaining = value
     while ((remaining and 0x7FL.inv()) != 0L) {
@@ -22,20 +30,28 @@ internal fun writeProtoBytesField(out: ByteArrayOutputStream, fieldNumber: Int, 
 }
 
 internal fun encodeProtoRpcRequest(method: String, payload: ByteArray): ByteArray {
-    val out = ByteArrayOutputStream(method.length + payload.size + 16)
-    writeProtoBytesField(out, 1, method.toByteArray(Charsets.UTF_8))
-    writeProtoBytesField(out, 2, payload)
-    return out.toByteArray()
+    val out = ZeroizingByteArrayOutputStream(method.length + payload.size + 16)
+    return try {
+        writeProtoBytesField(out, 1, method.toByteArray(Charsets.UTF_8))
+        writeProtoBytesField(out, 2, payload)
+        out.toByteArray()
+    } finally {
+        out.zeroize()
+    }
 }
 
 internal fun encodeInstallBlobKeyRpcRequest(
     blobKeyBytes: ByteArray,
     blobNamespace: String,
 ): ByteArray {
-    val payloadOut = ByteArrayOutputStream(blobKeyBytes.size + blobNamespace.length + 12)
-    writeProtoBytesField(payloadOut, 1, blobKeyBytes)
-    writeProtoBytesField(payloadOut, 2, blobNamespace.toByteArray(Charsets.UTF_8))
-    val payload = payloadOut.toByteArray()
+    val payloadOut = ZeroizingByteArrayOutputStream(blobKeyBytes.size + blobNamespace.length + 12)
+    val payload = try {
+        writeProtoBytesField(payloadOut, 1, blobKeyBytes)
+        writeProtoBytesField(payloadOut, 2, blobNamespace.toByteArray(Charsets.UTF_8))
+        payloadOut.toByteArray()
+    } finally {
+        payloadOut.zeroize()
+    }
     return try {
         encodeProtoRpcRequest(INSTALL_BLOB_KEY_PROTO_METHOD, payload)
     } finally {

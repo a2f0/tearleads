@@ -112,7 +112,7 @@ function assertVfsProtoRoundTrip(
   ).toBe(ErrorCode.INVALID_ARGUMENT);
 }
 
-describe("EngineVfsService binary Protobuf parity and WASM JSON gate", () => {
+describe("EngineVfsService binary Protobuf parity and WASM ABI", () => {
   test("EngineVfsService works identically over WASM, native, and CoreAsyncTransport", async () => {
     const { close, host: wasmHost } = await openMemoryEngineWasmHost();
     try {
