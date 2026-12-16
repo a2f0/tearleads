@@ -34,9 +34,9 @@ the omitted prefix. It retains a private copy of the pin, does not prefetch
 while a consumer is working, and checks cancellation and identity changes after
 the consumer resumes.
 
-The SDK's
-[`recoverPrincipalPolicyHistory`](../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts)
-uses that iterator with the streaming crypto verifier and durable
+The engine's
+[`fetch_and_verify_principal_policy_history`](../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
+verifies paged responses with the streaming crypto verifier and durable
 `principal_history_stages` rows. Page entries and index nodes are saved
 atomically with checked progress and its transport position. A caller-owned
 local key authenticates the row's head, current artifacts, cursor, completion

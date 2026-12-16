@@ -17,7 +17,7 @@ exactly that, so to a device an honest restore and a rollback attack look the
 same. Treat any restore as a change to every device, not only to the database.
 
 Checkpoints survive a remote-state reset
-([`remoteReset.trustAnchors.test.ts`](../../../packages/client-sdk/src/workflows/sync/remoteReset.trustAnchors.test.ts)),
+([`sync_remote_reset_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_remote_reset_tests.rs)),
 so a dishonest API cannot replay old state later. Only purging the device's
 local database clears them, which also discards that device's unsent edits
 and its security history

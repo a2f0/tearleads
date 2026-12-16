@@ -181,7 +181,7 @@ Markdown file except the managed skill copies and fails on:
   file. Spans with globs, braces, or placeholders are not checked;
 - an inline link whose text is one code span naming a declaration (`Name` or
   `Name(args)`), such as
-  [`ReconciliationHost`](../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts),
+  [`TearleadsOptions`](../../packages/client-sdk/src/TearleadsOptions.ts),
   when its TypeScript or JavaScript target does not declare that name at top
   level, or not within the `#L` lines the link names. A barrel's
   `export { … }` counts. The path check alone passes after a rename or move

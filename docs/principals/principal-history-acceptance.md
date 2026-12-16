@@ -61,21 +61,20 @@ details](principal-history-transport.md#measuring-http-work).
 Repeated recovery of identical current artifacts preserves the completed
 prefix's sealed progress, so a reader cannot invalidate a pending
 acknowledgement merely by resealing its unchanged predecessor. The signed
-regression in
-[`retainAcknowledgedPrincipalCurrents.recoveryRace.test.ts`](../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.recoveryRace.test.ts)
-fails if that preservation is removed. Explicit replacement of a rejected prefix
-still works; conflicting pins, changed prefixes and overlapping acknowledgements
-retain their atomic rejection checks.
+regression tests in
+[`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
+cover prefix preservation alongside explicit replacement of rejected prefixes,
+conflicting pins, changed prefixes, and overlapping acknowledgements.
 
 If a durable principal [checkpoint](../glossary/sync.md#checkpoint) advances
 after scoped recovery completes, projection admission obtains one fresh recovery
 batch and checks the latest pins again. It never admits the older result.
 Conflicting checkpoints and confirmed server
 [rollback](../security-guarantees/boundaries.md#rollback-and-split-view) remain
-terminal. The signed regressions in
-[`runtimePolicyRecoveryCheckpointRace.test.ts`](../../packages/client-sdk/src/workflows/principals/runtimePolicyRecoveryCheckpointRace.test.ts)
-reproduce the race for both the target and its dependency, fail without the
-refresh, and preserve rollback rejection.
+terminal, exercised by
+[`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
+and
+[`principal_policy_checkpoints.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs).
 
 ## Ordinary workflow cost
 
@@ -107,19 +106,17 @@ history](principal-history-transport.md#public-projection-history)). The current
 per-workflow budgets are listed under [current-policy request
 costs](../developer/principals/current-principal-consumers.md#request-costs).
 
-[`principalPolicyCacheForVerifiedPolicies`](../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/principalPolicyCache.ts)
-retains signatures and exact references but does not bind entries to an
-organization, dependency set or live recovery lease, so built-in verifiers
-consult the scoped resolver before that cache, even for entries produced earlier
-in the same caller. Current-only entries with `retainedHistory` never take the
-bare-cache path, and a complete cached history cannot bypass scoped resolution.
-[`runtimePolicyRecoveryLocal.test.ts`](../../packages/client-sdk/src/workflows/principals/runtimePolicyRecoveryLocal.test.ts)
-proves that a held full bundle cannot replace protected evidence; recovery tests
-also reject expired lifetimes and changed or conflicting dependency pins. Reuse
-of a completed stage keeps those checks: its stored current artifacts are
-verified against the authenticated history, the durable checkpoint is reloaded
-and compared, and a stored current that fails verification is replayed online
-instead of refused.
+Stored principal-policy bundles
+([`principal_policy.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs))
+retain signatures and exact references without binding entries to an
+organization, dependency set, or live recovery lease, so built-in verifiers
+consult scoped paged history recovery before reusing cached bundles.
+[`admin_policy_history_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs)
+verifies that a held bundle cannot bypass protected evidence, and checks
+expired lifetimes and conflicting dependency pins. Reuse of a completed stage
+keeps those checks: its stored current artifacts are verified against the
+authenticated history, the durable checkpoint is reloaded and compared, and a
+stored current that fails verification is replayed online instead of refused.
 
 ## Limits of the evidence
 

@@ -27,5 +27,5 @@ owned copies, and retains at most its 32 MiB budget. Clearing it changes only
 read cost.
 [Public signed history](../../principals/principal-history-transport.md#public-projection-history)
 is delivered through `/principals/history` and verified by
-[`recoverProjectionPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/publicHistory/recoverProjectionPolicyHistory.ts);
+[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs);
 the index binds its source heads.

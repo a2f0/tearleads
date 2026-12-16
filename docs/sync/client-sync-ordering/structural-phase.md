@@ -190,14 +190,14 @@ Ordinary documents carry [the same debt](../document-listing-coverage.md).
 
 Each row in the local `containers` table keeps `local_updated_at` alongside
 `server_updated_at`. The write queue's fallback branch
-([`PENDING_WRITE_SOURCE_SQL`](../../../packages/client-sdk/src/workflows/container-contents/pendingWrites/sources.ts))
+([`intents.rs`](../../../packages/core/crates/tearleads-client/src/repos/intents.rs))
 treats `local_updated_at > server_updated_at` as an uncovered pending container
 update when no queued row in `document_history_updates` or `local_intents`
 already covers the container. Because the structural lane drives work strictly
 from `local_intents`, `document_history_updates`, and owed metadata
 revalidations — never from timestamp drift — every persistence path obeys two
 rules inside its SQLite transaction
-([`prepareContainerMutationWrite`](../../../packages/client-sdk/src/data/persistence/container-contents/containerMutationClock.ts)):
+([`containers.rs`](../../../packages/core/crates/tearleads-client/src/repos/containers.rs)):
 
 - **Server acknowledgements reconcile against live queued work.** Share,
   duplicate-share, create settlement, move settlement, and remote hydration all

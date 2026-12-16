@@ -103,7 +103,7 @@ reviewing this skill does not request a reset.
    of obsolete shapes
    ([`assertExactKeys`](../../../packages/crypto/src/keying/core/shared.ts),
    `BACKUP_FORMAT_VERSION`,
-   [`LOCAL_SCHEMA_BASELINE`](../../../packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts),
+   [`LOCAL_SCHEMA_BASELINE_VERSION`](../../../packages/core/crates/tearleads-client/src/persistence/migrations.rs),
    and negative security tests proving refusal), ordinary sync and purge
    recovery, and signed-history verification. Make only justified changes. If
    there are changes, run the matching checks and invoke the sibling

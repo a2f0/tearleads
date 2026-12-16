@@ -33,7 +33,7 @@ The move also seals the previous Drafts key under its successor (a
 *predecessor bridge*) and seals all earlier Drafts keys together under the
 new key (the *keyring*). Someone admitted through Private can read retained
 history. Ben can keep any old key, ciphertext, or plaintext he already had.
-[Folder move implementation](../packages/client-sdk/src/workflows/containers/child/move/index.ts)
+[Folder move implementation](../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)
 
 ## Revoking access and writing below a changed folder
 

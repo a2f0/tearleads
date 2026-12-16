@@ -292,7 +292,7 @@ session does not limit what the session may submit: see
 
 The SDK signs in with the install's device key once its stored enrollment is
 `enrolled`
-([`installDeviceHooks.ts`](../../packages/client-sdk/src/client/session/installDeviceHooks.ts)).
+([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)).
 It uses the root key only for the first sign-in after registration (whose
 challenge was issued to the root key) or when the local database and trust
 domain are ready and no device is enrolled yet. When the local database is not
@@ -348,20 +348,20 @@ resolves the root key only; live policy states, leave requests, and replacement
 authorizations resolve active device signers through
 `loadArtifactSignerPublicKey`.
 
-The SDK resolves a signer the same way when it verifies an access event or a
+The engine resolves a signer the same way when it verifies an access event or a
 write header
-([`artifactSigner.ts`](../../packages/client-sdk/src/data/keyingProjectionVerification/artifactSigner.ts)).
+([`device_chain.rs`](../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs)).
 For a device name it reads the signer's chain from
 `GET /auth/device-states/{userId}`, verifies it from the root identity it
 already trusts for that user, and takes the cited device's key if the device
 was active in the cited state
-([`deviceSigners.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts)).
+([`device_keys.rs`](../../packages/core/crates/tearleads-engine/src/sync/device_keys.rs)).
 Verified chains are held in a bounded in-memory LRU cache (with a
 head-version-keyed, TTL-bounded negative cache for unknown citations) and
 extended when a citation names a state not yet held. Durable SQLite
 checkpoints (`user_device_chain_checkpoints`, device-local and excluded from
 backup export/restore;
-[`userDeviceChainCheckpointStore.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts))
+[`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs))
 are keyed by the full root identity (`identityTrustDomain`, `userId`,
 `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`), so a served chain
 shorter than or diverging from one is refused as rollback or equivocation
@@ -376,7 +376,7 @@ Refusing what a removed device submits is the API's job, as the table above
 says, so a client relies on the API for that.
 
 An install signs with the enrolled device key it signed in with
-([`author.ts`](../../packages/client-sdk/src/workflows/documents/author.ts)),
+([`document_write.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_write.rs)),
 under a name citing the chain state its enrollment last verified. It signs with
 the root key only when no enrolled device signer is active (before enrollment
 completes, or in a restored session, which on an install without the root key
@@ -385,7 +385,7 @@ the server refused its device key. Cold recovery (`recoverWithSeedPhrase`)
 root-signs only the recovery device-chain state, discards the root keys, and
 opens a device-backed session. Group policy mutations and direct container
 grant revocations from Org Manager likewise sign with `artifactSigner`
-([`principalMutations.ts`](../../packages/client-sdk/src/client/organizations/principalMutations.ts)),
+([`enginePrincipalPolicySigning.ts`](../../packages/client-sdk/src/engine-workflows/org/enginePrincipalPolicySigning.ts)),
 falling back to `"root"` only when no device signer is loaded. The key is
 dropped when the session ends or the identity changes.
 
@@ -395,7 +395,7 @@ dropped when the session ends or the identity changes.
 
 `tearleads.devices`
 ([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts),
-[`deviceManagement.ts`](../../packages/client-sdk/src/client/session/deviceManagement.ts))
+[`device_management.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_management.rs))
 reads the signed-in user's chain, verified from the root identity and checked
 against the checkpoint the install holds:
 
@@ -424,8 +424,8 @@ may manually destroy the local identity.
 
 ![Device onboarding and sign-in enrollment paths plus stored enrollment transitions: registration commits genesis atomically, enrolled sign-in keeps what it holds while the head is its checkpoint and verifies and unwraps a chain that moved, pairing or cold recovery adds a new device, and removed installs erase keys until explicit recovery or re-pairing replaces the marker via allowRecoveryReplacement.](../diagrams/device-enrollment.svg)
 
-After a sign-in that is not a renewal, the SDK runs the enrollment check
-([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
+After a sign-in that is not a renewal, the engine runs the enrollment check
+([`device_enrollment.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs)):
 
 - A user with no chain (legacy/pre-chain root sign-in fallback, since normal
   registration commits genesis atomically): the install generates device keys
@@ -462,7 +462,7 @@ where the last stopped. A chain that fails verification, or is older than the
 install's checkpoint, is recorded as a security incident and stores nothing.
 
 The stored enrollment is one closed state with a single transition rule,
-[`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),
+[`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/device_enrollments.rs),
 checked inside the write transaction: ordinarily the device id never changes,
 the status only moves forward, and the checkpoint never regresses or forks. An
 explicit `allowRecoveryReplacement: true` transition (used only by

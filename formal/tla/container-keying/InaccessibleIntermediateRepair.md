@@ -9,11 +9,11 @@ the writer's writes nevertheless never depend on another device.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `RotateRoot`, `AuthorizedRotateRoot` | [`assertGrantedPathsCurrentBelow`](../../../packages/api/src/workflows/containers/mutations/shared/grantedPathCurrency.ts) refuses stale granted paths; [`assertDescendantRekeysWritable`](../../../packages/api/src/workflows/containers/mutations/shared/descendantRekeyAccess.ts) checks a standalone revoker's retained authority; [`planCarriedDescendantRekeys`](../../../packages/client-sdk/src/workflows/containers/child/rekey/carriedDescendantRekeys.ts) signs the rekeys |
-| `WriteAccepts` | [`assertContainerKekPathCurrent`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts) in the SDK before any new ciphertext, and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts) in the API at commit |
-| `WriterRepairLeaf` | [`buildAutomaticContainerRekeys`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncAutomaticContainerRekeys.ts) re-keys the writer's own container below a current parent, wrapping to the parent public key from [`getParentWrappingPublicKey`](../../../packages/client-sdk/src/data/containers/shared/projection.ts) |
-| `OtherMemberRepairsMid` | [`prepareAutomaticContainerRekeys`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPreparation.ts) on a device whose signer has write access at the stale level |
-| `WriterWrites` | `prepareAutomaticContainerRekeys` returns a plan only for a current path; otherwise [`ContainerKekRepairInaccessibleError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts) parks the pass |
+| `RotateRoot`, `AuthorizedRotateRoot` | [`assertGrantedPathsCurrentBelow`](../../../packages/api/src/workflows/containers/mutations/shared/grantedPathCurrency.ts) refuses stale granted paths; [`assertDescendantRekeysWritable`](../../../packages/api/src/workflows/containers/mutations/shared/descendantRekeyAccess.ts) checks a standalone revoker's retained authority; [`plan_carried_descendant_rekeys`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekeys.rs) (and [`plan_carried_rekeys_local`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_carried.rs) in the step runtime) signs the rekeys |
+| `WriteAccepts` | [`first_stale_document_container`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) checked by [`plan_stale_document_content_key_heal`](../../../packages/core/crates/tearleads-engine/src/sync/document_stale_heal.rs) (and `first_stale_kek_level_id` in [ancestor_repair.rs](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs)) before any new ciphertext, and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts) in the API at commit |
+| `WriterRepairLeaf` | [`build_container_rekey_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs) re-keys the writer's own container below a current parent, wrapping to the parent public key from [`parent_kek_public_key`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_helpers.rs) |
+| `OtherMemberRepairsMid` | [`repair_document_ancestors_standalone`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) and [`RepairDocumentAncestorsStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair.rs) on a device whose signer has write access at the stale level |
+| `WriterWrites` | [`projection_with_current_ancestors`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) and `repair_document_ancestors_standalone` advance only through a current path; otherwise [`SyncError.ContainerKekRepairInaccessible`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs) parks the pass |
 | `WriterHoldsOnlyGrantedKeys` | [`requireContainerPathUserAccess`](../../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) authorizes a container rekey over the root-to-target path only, so a grant further down never reaches an ancestor |
 
 `RotateRoot` is a revocation: the revoked member keeps every root epoch minted
@@ -96,8 +96,8 @@ currency check. The API tests
 [`carriedRekeyCap.test.ts`](../../../packages/api/src/routes/containers/carriedRekeyCap.test.ts),
 and
 [`carriedRekeyCapPolicyAndLinks.test.ts`](../../../packages/api/src/routes/containers/carriedRekeyCapPolicyAndLinks.test.ts),
-alongside the SDK tests
-[`carriedDescendantRekeys.test.ts`](../../../packages/client-sdk/src/workflows/containers/child/rekey/carriedDescendantRekeys.test.ts)
+alongside the Rust engine tests
+[`sync_container_carried_rekeys_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_carried_rekeys_tests.rs)
 and
-[`syncInaccessibleAncestorRepair.test.ts`](../../../packages/client-sdk/src/workflows/documents/sync/syncInaccessibleAncestorRepair.test.ts),
+[`sync_container_repair_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_repair_tests.rs),
 exercise both sides with real keys.

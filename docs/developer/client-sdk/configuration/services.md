@@ -56,10 +56,11 @@ members. Built-in labels follow signed roles; operator organization listings
 expose IDs, never names. Organization profile documents are optional.
 
 Group membership add/remove inputs require `expectedGroupName`, captured from
-the label the user selected. The SDK verifies the signed policy name before
-recipient resolution or key use. A mismatch raises
-[`GroupMembershipNameMismatchError`](../../../../packages/client-sdk/src/workflows/organizations/groupNames/groupMembershipName.ts)
-and is reported as a
+the label the user selected. The engine verifies the signed policy name before
+recipient resolution or key use
+([`engineGroupNameHydration.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts),
+[`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/group_metadata.rs)).
+A mismatch fails closed and is reported as a
 [security incident](../../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
 
 Low-level group creation requires `metadataAccess`. The initial policy builder
@@ -101,10 +102,10 @@ served [binding](../../../glossary/content.md#attachment-binding) the document h
 not recorded fills only an empty slot, or a held copy found missing or damaged
 whose row already differed from the document intent. Removal queues local
 bytes for reference-aware reclamation, including copies shared by pending
-uploads after reset. Custom
-[`DocumentsPersistence`](../../../../packages/client-sdk/src/data/persistence/documents/types.ts)
-adapters provide the
-required `orphanBlobs` queue and reference methods described in
+uploads after reset. Document persistence repositories
+([`documents.rs`](../../../../packages/core/crates/tearleads-client/src/repos/documents.rs),
+[`document_runtime.rs`](../../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs))
+provide the orphan-blob queue and reference checks described in
 [custom persistence](../custom-document-persistence.md).
 
 A host that attaches a file right after creating its document can open it with
@@ -112,10 +113,11 @@ A host that attaches a file right after creating its document can open it with
 commits without its own pending update and scheduled sync waits, so the first
 `attachFiles` delta carries it and the import costs one
 [Loro update](../../../glossary/content.md#loro-update); if that attach does not
-land, the store enqueues the birth on its own. A caller that gives up before attaching
-must call `attachFiles([])` to release the wait. The [`createDocumentStore`](../../../../packages/client-sdk/src/stores/documents/documentStore/index.ts),
-`getOrCreateDocumentStore`, and `openDocumentStore` factories take the option,
-with `remoteSyncMode`, in a trailing
+land, the store enqueues the birth on its own. A caller that gives up before
+attaching must call `attachFiles([])` to release the wait. The engine document
+store
+([`engineDocumentStore.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStore.ts))
+takes the option, with `remoteSyncMode`, in a trailing
 [`DocumentStoreOpenOptions`](../../../../packages/client-sdk/src/stores/documents/types.ts)
 object.
 
@@ -161,207 +163,109 @@ listing. A host with a
 the default for ordinary downloads. Custom adapters must explicitly declare `supportsBoundedAttachmentReads`
 and enforce the metadata and ciphertext limits before buffering.
 
-[`BlobAttachmentService`](../../../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts)
-replaces the free `uploadDocumentAttachment`,
-`hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports.
-Construct it with the collaborators those functions used to take on every call,
-then call the methods of the same names with what varies per call:
+Attachment upload, hydration, and detach run inside the Rust engine
+([`upload.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs),
+[`hydrate.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs),
+[`detach.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/detach.rs),
+and
+[`step_attach_upload.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs)),
+driven by `SyncEngine` over the host's HTTP, SQLite, and blob-store ports.
 
-```ts
-const blobs = new BlobAttachmentService({
-  api: apiClient,
-  execSql,
-  encapsulationSecretKey, // null until the identity has one
-  log,
-  reportSecurityIncident,
-});
-await blobs.uploadDocumentAttachment({
-  author,
-  bytes,
-  documentId,
-  expectedBindingId: null,
-  resolveProjectionUserKey,
-  slotId,
-  // Pull, re-check the slot, and return the snapshot's version, or null.
-  verifiedDocumentVersion: async () => {
-    if (!(await store.requestRemoteSyncAndWait(signal))) return null;
-    const snapshot = store.getSnapshot();
-    if (!slotStillAsksForBytes(snapshot)) return null;
-    return snapshot.versionVector ?? null;
-  },
-});
-```
-
-`verifiedDocumentVersion` is required. The service calls it before each bind
-and sends the version it returns, which the API checks under the document head
-lock: a bind is refused with `409 attachment_document_changed` while the
-document holds another device's committed update that version lacks. After such
-a refusal the service calls it again with `refresh: true`, up to three times,
-retrying the same signed bind on the kept stage. Return `null` to abandon the
-bind; the upload then returns `null` and keeps its stage for a later call.
-`DocumentSnapshot.versionVector` is the version the snapshot's attachments were
-read from. With each version, the service also sends the document's processed
-cursor when that version covers the frontier recorded with it, so an update
-this device voided does not refuse the bind. The documents runtime supplies the
-cursor through the optional `processedCursorFor` collaborator, and callers pass
-nothing for it per call. A service constructed without that collaborator, as
-above, sends no cursor, so an update whose declared op span overclaims refuses
-its binds and detaches. See the
+Before each bind, the uploader reads the verified document version and sends it
+with the bind request, which the API checks under the document head lock: a bind
+is refused with `409 attachment_document_changed` while the document holds
+another device's committed update that version lacks. After such a refusal the
+uploader pulls, re-checks the slot, and retries the same signed bind on the kept
+stage up to three times; if the slot no longer asks for the bytes, the bind is
+abandoned while keeping the stage for later reconciliation. With each version,
+the engine also sends the document's processed cursor when that version covers
+the frontier recorded with it, so an update this device voided does not refuse
+the bind. See the
 [document version precondition](../../../protocol-specification/blobs.md#document-version-precondition).
 
-`detachDocumentAttachment` requires `documentVersionVector`: the version of
-the document the caller read the slot removed at, holding none of its own
-unsent ops. The API refuses the detach with `409 attachment_document_changed`
-while the document holds a committed update that version lacks, or while the
-binding was bound at a version holding an op no committed update declares.
-The service then calls the optional `onDocumentChanged` and returns `null`:
-pull, check that the slot is still removed, and detach again at the newer
-version. A document store does
-this itself at the end of a sync pass that left nothing to push. The service
-sends the processed cursor with the version as a bind does.
-
-The methods that unwrap a blob content key (upload, hydrate, and decrypt) throw
-when the service has no encapsulation secret key. Requests no longer accept
-`apiClient`, `execSql`, `targetSecretKey`, `log`, or `reportSecurityIncident`,
-and hydration no longer accepts the unused `logPrefix`. Every served page,
-binding, and ciphertext is verified as before.
+Attachment detach likewise carries `documentVersionVector` (holding none of the
+caller's unsent ops) and the processed cursor. The API refuses the detach with
+`409 attachment_document_changed` while the document holds a committed update
+that version lacks, or while the binding was bound at a version holding an op no
+committed update declares; the engine pulls, confirms the slot is still removed,
+and detaches at the newer version. Every served page, binding, and ciphertext is
+verified before decryption or local writes.
 
 ### Container mutation service
 
-[`ContainerMutationService`](../../../../packages/client-sdk/src/workflows/containers/containerMutationService.ts)
-replaces the free `createRemoteContainer`,
-`shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and
-`revokeRemoteContainer` exports. `createRemoteContainer` atomically creates the
-container and its encrypted metadata document via
-`POST /containers/with-metadata-document` and pins both manifest checkpoints, so
-callers must not create the metadata document a second time. Construct it from
-one runtime snapshot's collaborators, then call the methods of the same names
-with what varies per call:
-
-```ts
-const containers = new ContainerMutationService({
-  api: apiClient,
-  encapsulationSecretKey, // the identity's encapsulation secret key
-  execSql,
-  reportSecurityIncident,
-  resolveTrustedUserIdentity,
-});
-await containers.shareRemoteContainer({
-  accessLevel: "write",
-  author,
-  containerId,
-  recipientUserId,
-  resolveProjectionUserKey,
-  warmReferencedPrincipalPolicies,
-});
-```
-
-Requests no longer accept `apiClient`, `execSql`, `targetSecretKey`,
-`parentSecretKey`, `reportSecurityIncident`, or `resolveTrustedUserIdentity`;
-the author, ids, projection key resolver, policy warmer, `stillCurrent`, and
-`onAccepted` stay per call.
-[`revokeOrganizationContainerGrant`](../../../../packages/client-sdk/src/workflows/organizations/containerGrantRevocation.ts)
-takes a
-`containers` service in place of `apiClient`, `execSql`,
-`encapsulationKeyPair`, and `reportSecurityIncident`.
+Signed container mutations (`create`, `share`, `move`, `rekey`, `revoke`,
+`recite`, and `delete`) run inside `tearleads-engine`
+([`mutations/workflows.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs),
+[`workflows_create.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_create.rs),
+[`workflows_move_recite.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)),
+invoked from `@tearleads/client-sdk` through
+[`engineContainerRemoteWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineContainerRemoteWorkflow.ts)
+and
+[`engineOrgGrantRevocation.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts).
+Container creation atomically creates the container and its encrypted metadata
+document via `POST /containers/with-metadata-document` and pins both manifest
+checkpoints, so callers never create the metadata document a second time.
 
 ### Remote document service
 
-[`RemoteDocumentService`](../../../../packages/client-sdk/src/workflows/documents/remote/remoteDocumentService.ts)
-replaces the free `syncRemoteDocument` and
-`createRemoteDocument` exports, and
-[`SyncRemoteDocumentRequest`](../../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts)
-replaces
-`SyncRemoteDocumentInput`. Construct it from one runtime snapshot's
-collaborators, then call the methods of the same names with what varies per
-call:
-
-```ts
-const remoteDocuments = new RemoteDocumentService({
-  api: apiClient,
-  encapsulationSecretKey, // null until the identity has one
-  execSql,
-  isRemoteSyncBlocked, // optional organization gate
-});
-await remoteDocuments.syncRemoteDocument({
-  author,
-  documentId,
-  localVersionVector,
-  resolveProjectionUserKey,
-  resolveWriterPublicKey,
-  validateIncomingUpdates,
-});
-```
-
-Both methods throw when the service has no encapsulation secret key. Requests
-no longer accept `apiClient`, `execSql`, `targetSecretKey`, or
-`isRemoteSyncBlocked`; the author, ids, callbacks, `onSyncTrace`, projection
-key resolver, policy warmer, and `stillCurrent` stay per call.
+Remote document creation, sync pull/push, and purge run inside `tearleads-engine`
+([`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/executor_doc.rs),
+[`step_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc.rs),
+[`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs),
+[`step_doc_push.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_push.rs)),
+respecting organization billing blocks, per-operation lifetimes, and verified
+writer projections.
 
 ### Sync and container recitation
 
-Loop `remoteDocuments.syncRemoteDocument(...)`; resume with
-[`readPullContinuation(result.response)`](../../../../packages/client-sdk/src/data/documents/shared/sync/syncPagination.ts);
-validate via
-[`validateDocumentSyncUpdateImports(...)`](../../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts),
-which returns
-[`DocumentSyncImportVerdicts`](../../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts).
+Document sync loops paginated pulls
+([`step_doc_pull.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs))
+and validates every served update sequentially on a scratch document
+([`document_pull_judge.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs),
+[`verdicts.rs`](../../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
 The pass skips each
-[void update](../../../glossary/content.md#void-update), reporting it in
-`voidedUpdates`, and pulls deferred ones again; a host that must apply every
-update passes the verdicts to `assertNoVoidedDocumentSyncUpdates(...)`, which
-throws the first void's isolation error. A host's own call reads served
-updates outside every [Loro read window](../../../glossary/sync.md#loro-read-window):
-from its first such read, no window of that process counts a death, so the
-SDK's own pulls there isolate an update that kills the process but never void
-it. Inline callbacks pass
-`verification` to
-[`buildMaterializedContainerRekeyPlan(...)`](../../../../packages/client-sdk/src/workflows/containers/child/rekey/index.ts),
-including
-chains; sync derives successor targets and coded retries. Preserve
+[void update](../../../glossary/content.md#void-update), records it in
+`document_void_updates`, and pulls deferred updates again. Inline ancestor
+repairs plan container rekeys through
+[`plan_rekey.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs)
+and
+[`ancestor_repair.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs);
+sync derives successor targets and coded retries. Verification failures preserve
 [`KeyingVerificationError`](../../../../packages/crypto/src/keying/core/verificationError.ts);
 missing historical content-key epochs during
-[history verification](../document-history.md#verifying-history) throw
-[`DocumentRawHistoryUnavailableError`](../../../../packages/client-sdk/src/workflows/documents/syncPlan/syncContentKeys.ts).
+[history verification](../document-history.md#verifying-history) surface
+[`DocumentRawHistoryUnavailableError`](../../../../packages/client-sdk/src/workflows/documents/syncPlan/documentRawHistoryError.ts).
 
-A request may pass `rebaseOntoFreshPeer`, a
-[`DocumentPeerRebaser`](../../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts).
-When the
-API refuses the pass with `document_sync_peer_owned` or
-`document_sync_dependency_uncommitted` and names `peerFrontiers`, the pass
-hands it `{ kind, peerFrontiers }` and returns `null`. The hook recovers
-([peer ownership](../../../sync/peer-ownership.md#rebasing-onto-a-fresh-peer)) and
-returns `"rebased"`, `"relayed"`, or `"superseded"`, after which the host
-requests another pass; `"nothing_to_relay"`, which abandons the pass quietly
-because the queue already starts at every regressed frontier; or
-`"nothing_to_cut"`, which, like a refusal without frontiers or a request without
-the hook, reports the failure to `onTerminalSubmitFailure`. A throw reports it
-too and propagates. Built-in stores and metadata pass their own.
+When the API refuses a push with `document_sync_peer_owned` or
+`document_sync_dependency_uncommitted` and names `peerFrontiers`,
+[`peer_rebase.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)
+plans recovery
+([peer ownership](../../../sync/peer-ownership.md#rebasing-onto-a-fresh-peer))
+— rebasing unsent operations onto a fresh peer, relaying missing operations when
+a frontier regressed below committed history, abandoning quietly when the queue
+already covers every regressed frontier, or recording a terminal failure when
+nothing can be cut without duplicating committed operations.
 
-Custom [sync lanes](../../../glossary/sync.md#sync-lane) may provide
-`SyncLaneConfig.priority()`: lower finite numbers start first within a
-[phase](../../../sync/client-sync-ordering.md), with fair rotation among ties. Missing,
-throwing, or nonfinite priority values use zero. Structural work remains a phase
-barrier; priority never interrupts a running callback.
+Sync lanes in `tearleads-engine` follow the phase order in
+[client sync ordering](../../../sync/client-sync-ordering.md)
+(`Structural < Document < Blob`), with fair rotation among ready lanes in a
+phase. Structural work remains a phase barrier; priority never interrupts a
+running lane step.
 
-Custom container mutation APIs must implement
-[`ContainerReciteApi`](../../../../packages/client-sdk/src/data/containers/shared/reciteApi.ts)
-(including
-`reciteContainer`); the built-in API client supplies it. Container mutations
-and atomic group-policy rematerializations schedule non-blocking
+Container mutations and atomic group-policy rematerializations schedule
+non-blocking
 [re-cites](../../../security-guarantees/access-and-content.md#held-descendant-re-citation)
-for already-held verified descendants, retaining up to 256
+for already-held verified descendants
+([`workflows_move_recite.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)),
+retaining up to 256
 [heads](../../../glossary/sync.md#head) and sending at most eight re-cites per
-pass, spaced 250 ms apart. No subtree fetch or retry occurs, and keys and grants
-stay unchanged. It is not a descendant-rekey or freshness guarantee.
-`ContainerMutationService` requires `reportSecurityIncident` among its
-collaborators; the built-in runtime wires its durable incident service.
+pass. No subtree fetch or retry occurs, and keys and grants stay unchanged. It
+is not a descendant-rekey or freshness guarantee.
 Re-citation stops at
-[container epoch 512](../../../limits-hard.md#container-keying) to reserve the remaining
-verifier history budget for ordinary mutations. Organization grant revocation
-requires a live `stillCurrent` guard. The client facade binds it, and group
-rematerialization cascades, to the captured session, organization, signing
-identity, and database lifetime.
+[container epoch 512](../../../limits-hard.md#container-keying) to reserve the
+remaining verifier history budget for ordinary mutations. Organization grant
+revocation binds its execution and group rematerialization cascades to the
+captured session, organization, signing identity, and database lifetime.
 
 Container listing cursors mirror the API's feeds: one `root` cursor lists all
 accessible organizations; `parent:<containerId>` and document lanes use the

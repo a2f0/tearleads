@@ -6,7 +6,7 @@ retention window expires, the server moves billing to `deleting`, rejects sync,
 and purges organization-owned remote data. Sync remains blocked after the state
 reaches `purged`; a replacement organization is required before it can resume.
 
-[`clearRemoteSyncState(execSql, { organizationId })`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts)
+[`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)
 works while sync is blocked. It clears only that organization's server-derived
 rows, cursors, remote identifiers, and queued remote work; durable local Loro
 history and attachment sources stay available for republishing. A replacement
@@ -16,7 +16,7 @@ derivation secret (`idDerivationSecret`, populated from the owner's enrolled
 epoch-1 user key by `session.recoverPurgedOrganization`, failing closed when
 no enrolled key is available). It deterministically derives fresh replacement
 container and document ids per replacement organization using HKDF-SHA256
-([`buildPurgeReplacementIdMaps`](../../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts))
+([`derive_purge_replacement_id`](../../../packages/core/crates/tearleads-client/src/sync/purge_ids.rs))
 and rebinds the retained local records to them.
 
 Reset scope comes from local [container](../../glossary/access.md#container)
@@ -138,13 +138,17 @@ then sync into the same replacement organization, where ordinary Loro frontier
 convergence applies; divergent operations that reuse the same peer/counter are
 quarantined before live import.
 
-The root package exports
-[`RemoteResetInput`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
-[`RemoteResetReplacement`](../../../packages/client-sdk/src/workflows/sync/remoteResetScope.ts),
-[`ClearRemoteSyncStateResult`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts),
-and `PurgedOrganizationRecoveryBillingRequiredError` for hosts that own session
-or billing orchestration. Most applications should use the session recovery
-method instead of calling the low-level reset directly.
+`tearleads-engine` defines
+[`RemoteResetInput`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
+[`RemoteResetReplacement`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
+and
+[`ClearRemoteSyncStateResult`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_scope.rs),
+while `@tearleads/client-sdk` exports
+`PurgedOrganizationRecoveryBillingRequiredError` and orchestrates session
+recovery through
+[`enginePurgedOrgRecovery.ts`](../../../packages/client-sdk/src/engine-workflows/org/enginePurgedOrgRecovery.ts).
+Most applications should use the session recovery method instead of calling the
+low-level reset directly.
 
 ## Owner multi-device convergence and stale copies
 
@@ -232,8 +236,8 @@ Because no other user can create a freed id, and outsiders cannot predict the
 owner's HKDF-derived replacement ids, a foreign copy under either an old
 reserved id or a derived replacement id can come only from a dishonest server.
 The client's adoption checks
-([`adoptExistingRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
-[`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
+([`adopt_conflicted_document_manifest`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs),
+[`replay_container_create_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs))
 still refuse such a copy, and the folder lane parks it ([container create
 adoption](../../../formal/tla/local-trust/ContainerCreateAdoption.md)).
 [`PurgeRecovery`](../../../formal/tla/local-trust/PurgeRecovery.md) checks that

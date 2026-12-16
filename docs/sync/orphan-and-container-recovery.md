@@ -68,7 +68,7 @@ Dangling non-null projections — where a document still points at a container i
 whose local container row is missing, such as a cold-cache sign-in whose session
 root points at a deleted pre-auth device-first root — do not belong to orphan
 priming. They are handled by stale-session-root recovery
-([`recoverStaleSessionRoot`](../../packages/client-sdk/src/workflows/container-contents/recovery/staleRootRecovery.ts)),
+([`reconcile_local_root_container`](../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs)),
 which verifies the session-acknowledged remote root in the default organization,
 durably reassigns documents from the stale root id to that remote root, and
 adopts it in live session state.
@@ -137,7 +137,8 @@ retires the in-memory document store and repeats document teardown
 deletion.
 
 Detached orphan maintenance
-([`deleteOrphanedDocumentSideRows`](../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts))
+([`documents.rs`](../../packages/core/crates/tearleads-client/src/repos/documents.rs),
+[`document_runtime.rs`](../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs))
 sweeps aged crash residue (older than 24 hours, in batches of 32) without
 touching fresh in-progress writes or live documents; the attachment side tables
 are document-only and check across all `app_kind` values. Orphan-blob
@@ -155,7 +156,7 @@ remain durably queued for the next connection.
 Remote deletion also invalidates the store's `localWriteGeneration` inside the
 serialized mutation (and [discard](./edge-cases/scenarios.md#edge-cases) bumps
 it before
-draining the write chain); direct SDK delete and container-purge paths rely on
+draining the write chain); direct delete and container-purge paths rely on
 the resurrect guard
-([`documentPersistGuards.ts`](../../packages/client-sdk/src/workflows/documents/documentPersistGuards.ts))
+([`session_persist.rs`](../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs))
 to retire an open store on its next write.

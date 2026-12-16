@@ -12,7 +12,7 @@ frontier, only its [peer owner](../glossary/sync.md#peer-owner) may write
 
 A writer derives a separate peer id for each document or container it writes,
 from a seed that never leaves its device, the signed-in user, and the record
-([`recordPeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
+([`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
 Another member therefore cannot read a device's peer id on a document from that
 device's updates to other documents: it first sees the peer id in the device's
 first commit on the document, and by then the device's user owns it. Two
@@ -78,8 +78,8 @@ twice.
 The rebase never cuts what the device knows is committed (on a refused peer,
 below the named frontier; on any other peer, what it has seen committed):
 writing it again under the fresh peer would duplicate it for every reader. If
-the cut would reach such an operation the rebase throws
-[`PeerRebaseCommittedCutError`](../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts),
+the cut would reach such an operation the rebase refuses
+([`plan_peer_refusal_recovery`](../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs)),
 and the pass records the refusal as a terminal failure. The server refuses an
 update that depends on an uncommitted operation, and pull settlement closes
 committed versions over accepted dependencies, so only a forged committed

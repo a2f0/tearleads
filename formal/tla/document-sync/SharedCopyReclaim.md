@@ -9,19 +9,19 @@ never be downloaded again.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Hydrate` | [`commitHydratedAttachment`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentHydrationCommit.ts) writes the copy and commits the slot's row inside [`runSerializedDocumentBlobMutation`](../../../packages/client-sdk/src/workflows/documents/attachments/blobMutationLock.ts) |
-| `Drop` | `deleteLocalAttachment` removes the row and queues its copy in one transaction; [`discardDocumentRowsToShell`](../../../packages/client-sdk/src/data/persistence/documents/internal/discardDocument.ts) queues in its deletion transaction |
-| `ResetToPending` | [`clearRemoteSyncState`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts) atomically clears remote identities and moves held copies to pending uploads with the same storage key |
-| `ReloadIdentity` | [`saveDocumentRecord`](../../../packages/client-sdk/src/stores/documents/documentStore/persistence.ts) or [`installDurableDocumentReload`](../../../packages/client-sdk/src/stores/documents/documentStore/history/durableDocumentReload.ts) adopts the local-only identity while the open store retains its attachment map |
-| `RemoveLocalSlot` / `QueueLocalRemoval` | [`applyStoredAttachmentRemoval`](../../../packages/client-sdk/src/data/persistence/documents/internal/attachmentStagingPersistence.ts) queues the key in the removal transaction; [`installCommittedAttachmentRemoval`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentRemoval.ts) schedules [`runDocumentOrphanMaintenance`](../../../packages/client-sdk/src/stores/documents/documentStore/orphanMaintenance.ts) without deleting bytes |
-| `ColdReload` | [`installPersistedAttachments`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationAttachments.ts) maps slots to copies from held rows only, so a reset slot's copy is known only through its pending upload |
-| `ColdRemove` / `ResolvePendingRemoval` | [`persistRemovedAttachment`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentRemoval.ts) resolves the removed slot's key from `pendingAttachments` when no held copy is mapped |
-| `Restart` / `RemovalIsDurable` | [`recoverDroppedAttachmentSlots`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/initializationRecovery.ts) restores a slot that still has a pending upload, so a removal must delete that upload |
-| `DropPending` / `QueueDroppedPending` | [`deletePendingAttachment`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/attachmentPersistence.ts) queues the dropped upload's copy in the same transaction |
-| `UnheldCopyQueued` | Every last-reference removal queues the copy for [`reclaimQueuedBlobs`](../../../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts) |
-| `BeginReclaim` / `CheckReferences` | `reclaimQueuedBlobs` calls [`isDocumentBlobStorageKeyReferenced`](../../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts), and [`acknowledgeDocumentOrphanBlobReclaim`](../../../packages/client-sdk/src/data/persistence/documents/internal/orphanSideRows.ts) keeps a copy some row still holds |
-| `FinishReclaim` / `LockReclaim` | `runSerializedDocumentBlobMutation` holds the copy's lock from the reference check through `deleteBytes` |
-| `HeldCopyPresent` | [`hydrateDocumentAttachmentBlobs`](../../../packages/client-sdk/src/workflows/blobs/hydration/hydrate.ts) skips a slot while `localStorageKeyBySlotId` names its copy |
+| `Hydrate` | [`hydrate_document_attachments`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`persist_hydrated_attachment_slot`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate_download.rs) write the copy through `BlobStorePort` and commit the slot row via [`upsert_attachment_blob_projection`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) |
+| `Drop` | [`cmd_delete_document`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_doc_lifecycle.rs) and [`delete_document_local_records`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) remove attachment rows inside a savepoint and only reclaim keys after [`is_storage_key_referenced_by_any_attachment`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) |
+| `ResetToPending` | [`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs) atomically clears remote identities and moves held copies to pending uploads with the same storage key via [`queue_republish_work`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_plans.rs) |
+| `ReloadIdentity` | [`refresh_session_from_storage`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) adopts the reset local-only document record while preserving live session state |
+| `RemoveLocalSlot` / `QueueLocalRemoval` | [`persist_attachment_projections_in_tx`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) detaches removed projections and deletes pending uploads in the document savepoint without directly deleting shared bytes, while [`queue_orphan_blob_reclaims`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) records unheld storage keys |
+| `ColdReload` | [`list_attachment_blob_projections`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) reads held rows only, so a reset slot's copy is known through [`list_pending_attachments`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) |
+| `ColdRemove` / `ResolvePendingRemoval` | [`persist_attachment_projections_in_tx`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) deletes any pending upload for a slot absent from Loro even when no held projection row is mapped |
+| `Restart` / `RemovalIsDurable` | [`list_pending_attachments`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) and [`delete_pending_attachment`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) keep durable upload state aligned with live Loro slots across restarts |
+| `DropPending` / `QueueDroppedPending` | [`clear_derived_remote_tables`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs) and [`queue_orphan_blob_reclaims`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) queue dropped pending upload storage keys in the same transaction |
+| `UnheldCopyQueued` | Every last-reference removal queues the copy via [`queue_orphan_blob_reclaims`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) for [`list_orphan_blob_reclaims`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) |
+| `BeginReclaim` / `CheckReferences` | [`is_blob_storage_key_referenced`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) checks both `document_pending_attachments` and `document_attachment_blob_projection`, and [`acknowledge_orphan_blob_reclaim`](../../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs) keeps a copy some row still holds |
+| `FinishReclaim` / `LockReclaim` | [`createSessionBlobStore`](../../../packages/client-sdk/src/client/session/sessionBlobStore.ts) serializes per-key host blob mutations through `deleteBytes` and [`delete_blob`](../../../packages/core/crates/tearleads-engine/src/blobs/mod.rs) |
+| `HeldCopyPresent` | [`should_hydrate_slot`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) and [`HydrateAttachmentsStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate.rs) skip a slot whose local projection already names its held copy |
 
 The bounds are two slots in one organization and one shared copy, with durable
 held/pending references and the open stores' identity/copy views. Reset converts
@@ -43,20 +43,19 @@ pending-only slot's key violates `RemovalIsDurable` when startup recovery
 restores it, and dropping a pending upload without queueing violates
 `UnheldCopyQueued`.
 
-[`sharedAttachmentReset.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/attachments/sharedAttachmentReset.test.ts)
-removes the reset slots from stores opened after the reset, restarts without
-recovering the removed slot, drops pending uploads and rolls back a staged key,
-all against SQLite and a byte store. It also exercises real store
-initialization, organization reset, ordinary editing and slot removal. It keeps
-the other document's pending source, then reclaims after its final reference is
-removed. The no-reset
-smoke check preserves the other synced copy. The reset safety assertion fails if
-removal deletes the bytes directly. These are runtime regressions, not an
-automated implementation-to-model trace projection.
+[`sync_remote_reset_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_remote_reset_tests.rs)
+and [`repo_runtime_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_runtime_tests.rs)
+exercise organization reset, pending-attachment preservation, orphan blob
+reclaim queueing, and reference checks against SQLite. They verify that reset
+moves active attachment references into pending uploads without dropping shared
+bytes, queues unreferenced storage keys in `document_orphan_blob_reclaims`, and
+retains shared copies while any projection or pending upload still references
+them. These are runtime regressions, not an automated implementation-to-model
+trace projection.
 
 `UnheldCopyReclaimed` checks that a copy nobody holds is eventually deleted,
 under weak fairness of the reclaim steps. The model abstracts the byte
 content, which is identical for every slot because the key names the blob, and
-the reclaim's retry schedule. Slot removal and queueing are atomic, including
-`deleteLocalAttachment` and `deletePendingAttachment`. Failed byte deletion and
-retry scheduling are covered by runtime reclaim tests.
+the reclaim's retry schedule. Slot removal and queueing are atomic inside the
+SQLite savepoint. Failed byte deletion and retry scheduling are covered by
+runtime reclaim tests.

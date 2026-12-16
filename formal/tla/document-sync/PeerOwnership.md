@@ -99,13 +99,13 @@ uncommitted dependencies.
 | `Owner` | a `document_peer_owners` row ([`documentPeerOwners`](../../../packages/api-shared/src/schema/documentPeerOwners.ts)); `claimDocumentPeers` inserts a claim for each unowned peer carrying a span past its committed frontier |
 | `Frontier` | [`readCommittedDocumentPeers`](../../../packages/api/src/documents/documentPeerOwners.ts), which reads each named peer's highest committed span end with its owner row |
 | `RefusedPeers` / `refusal` | the 409 `document_sync_peer_owned`, or `document_sync_dependency_uncommitted` when no span is refused, whose `peerFrontiers` name at most [`MAX_DOCUMENT_PEER_FRONTIERS`](../../../packages/validators/src/response/documentSyncError.ts) refused peers with the frontier committed before the request, which rolls back |
-| `deps` and an entry's declared set | the `dependencyVersionVector` that [`encryptDocumentPendingUpdate`](../../../packages/client-sdk/src/data/documents/shared/crypto.ts) reads from the payload with [`getImportBlobMetadata`](../../../packages/loro/src/importMetadata.ts) and signs in [`computeDocumentContentRecordMetadataHash`](../../../packages/crypto/src/keying/core/canonical.ts); the server stores it in `documentUpdates.dependencyVersionVector` and serves it |
-| `Rebase` / `ForkPoint` / `Renumber` / `Relay` / `Regressed` / `Lost` | [`rebaseOntoFreshPeer`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts) cuts each refused peer at min(live, F) when frontiers cover committed history, keeps every other peer whole, and writes the cut operations' net effect under a fresh peer; when a `document_sync_dependency_uncommitted` refusal names a frontier below committed history, [`planPeerRefusalRecovery`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts) plans a `relay` that queues the missing operations under their own ids without rebasing (and returns `nothing_to_cut` on a regressed `document_sync_peer_owned` refusal). The sync failure action `rebase_peer` hands the refusal to [`rebaseAfterPeerRefusal`](../../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts) and the pass resubmits |
-| `known` / `SeenCommitted` | the record's `committedVersion`, which [`settleDocumentSyncResponseInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/records/documentCommittedVersionPersistence.ts) raises with the spans a sync response showed ([`documentSyncCommittedVersions`](../../../packages/client-sdk/src/workflows/documents/sync/syncCommittedVersions.ts): acknowledged outgoing updates and accepted served updates) and [`installDocumentPeerRebase`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts) raises with what the recovery knew; [`knownCommittedOf`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts) reads it no further than the live document |
-| `CurrentPeer` / `Nameable` | [`recordPeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), which derives a record's peer from a device-local secret seed |
-| `Recreate` / `OwnerStaleRecreate` / `OwnerRestore` | full-history recreation under another user claims every peer in the republished history so a lagging writer rebases unsent operations onto a fresh secret peer; same-user multi-device billing-purge recovery runs through [`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts) (which deletes old rows and reserves old ids) and [`recoverPurgedSessionOrganization`](../../../packages/client-sdk/src/client/session/sessionPurgeRecovery.ts), which derives fresh deterministic replacement ids ([`buildPurgeReplacementIdMaps`](../../../packages/client-sdk/src/workflows/sync/purgeReplacementIds.ts)) in [`clearRemoteSyncState`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts) so the owner's fresher devices relay or republish onto the replacement under one user while re-invited non-owner members hydrate as fresh shares on fresh secret peers; a single-document purge ([`runPurgeDocumentWorkflow`](../../../packages/api/src/workflows/documents/mutations/purgeDocument.ts)) keeps its signed purge event so its id cannot be recreated |
-| `Reader` / `JudgeFrom` / `Pull` | [`judgeOnScratch`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncScratchHistory.ts), which voids the later carrier of a reused op id and an update whose dependencies it lacks |
-| `Unreadable` | [`assertDecryptedDocumentUpdateMetadata`](../../../packages/client-sdk/src/data/documents/shared/documentUpdateIntegrity.ts), which voids at stage `loro_metadata` an update whose decoded dependencies differ from its declared ones |
+| `deps` and an entry's declared set | the `dependencyVersionVector` that [`encrypt_document_loro_update`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs) reads from the payload with [`get_import_blob_metadata`](../../../packages/core/crates/tearleads-engine/src/crdt/version_vectors.rs) (mirroring [`getImportBlobMetadata`](../../../packages/loro/src/importMetadata.ts)) and signs in [`computeDocumentContentRecordMetadataHash`](../../../packages/crypto/src/keying/core/canonical.ts); the server stores it in `documentUpdates.dependencyVersionVector` and serves it |
+| `Rebase` / `ForkPoint` / `Renumber` / `Relay` / `Regressed` / `Lost` | [`plan_peer_refusal_recovery`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs) returns [`PeerRefusalRecovery.Rebase`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs) cutting each refused peer at min(live, F) when frontiers cover committed history, keeping every other peer whole and writing cut operations' net effect under a fresh peer; when a `document_sync_dependency_uncommitted` refusal names a frontier below committed history, `plan_peer_refusal_recovery` plans [`PeerRefusalRecovery.Relay`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs) queuing the missing operations under their own ids without rebasing (and returns [`PeerRefusalRecovery.NothingToCut`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs) on a regressed `document_sync_peer_owned` refusal). [`handle_push_refusal_or_retry`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_settle.rs) hands the refusal to [`apply_peer_refusal_recovery`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_pull.rs) and the pass resubmits |
+| `known` / `SeenCommitted` | the [`DocumentRecord`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) committed-version frontier, which [`settle_push_success`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs) and [`build_updated_document_row`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs) raise with the spans a sync response showed (acknowledged outgoing updates and accepted served updates) and [`commit_peer_recovery_cas`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_pull.rs) raises with what recovery knew; [`compute_known_committed`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs) reads it no further than the live document |
+| `CurrentPeer` / `Nameable` | [`getRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts) and [`derive_record_peer_id`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_pull.rs), which derive a record's peer from a device-local secret seed |
+| `Recreate` / `OwnerStaleRecreate` / `OwnerRestore` | full-history recreation under another user claims every peer in the republished history so a lagging writer rebases unsent operations onto a fresh secret peer; same-user multi-device billing-purge recovery runs through [`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts) (which deletes old rows and reserves old ids) and [`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs), which derives fresh deterministic replacement ids ([`build_purge_replacement_id_maps`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_plans.rs), [`derive_purge_replacement_id`](../../../packages/core/crates/tearleads-client/src/sync/purge_ids.rs)) and pins checkpoints ([`pin_organization_replacement_checkpoints`](../../../packages/core/crates/tearleads-engine/src/admin/org_replacement.rs)) so the owner's fresher devices relay or republish onto the replacement under one user while re-invited non-owner members hydrate as fresh shares on fresh secret peers; a single-document purge ([`runPurgeDocumentWorkflow`](../../../packages/api/src/workflows/documents/mutations/purgeDocument.ts)) keeps its signed purge event so its id cannot be recreated |
+| `Reader` / `JudgeFrom` / `Pull` | [`judge_pulled_updates_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs), which voids the later carrier of a reused op id and an update whose dependencies it lacks |
+| `Unreadable` | [`judge_decrypted_update_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs), which voids at stage `loro_metadata` ([`DocumentVoidStage.LoroMetadata`](../../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs)) an update whose decoded dependencies differ from its declared ones |
 | `Forge` / `ForgeDependent` | a modified client's request, judged by the same `claimDocumentPeers` |
 
 The server rule is `judgeDocumentPeerSpans` in
@@ -119,10 +119,12 @@ and the organization purge in
 [`organizationPurgeRows.ts`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts)
 deletes its rows through
 [`purgeDocumentRows.ts`](../../../packages/api/src/workflows/documents/mutations/purgeDocumentRows.ts).
-The owner's recovery, `recoverPurgedSessionOrganization`, is in
-[`sessionPurgeRecovery.ts`](../../../packages/client-sdk/src/client/session/sessionPurgeRecovery.ts),
+The owner's recovery pins replacement checkpoints in
+[`org_replacement.rs`](../../../packages/core/crates/tearleads-engine/src/admin/org_replacement.rs),
 and its remote reset derives fresh replacement ids and queues the republish in
-[`remoteReset.ts`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts).
+[`remote_reset.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)
+and
+[`remote_reset_plans.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_plans.rs).
 The single-document purge in
 [`purgeDocument.ts`](../../../packages/api/src/workflows/documents/mutations/purgeDocument.ts)
 keeps its purge event, which
@@ -131,17 +133,13 @@ reads to refuse a create of the purged id.
 The refusals are declared in
 [`documentSyncError.ts`](../../../packages/validators/src/response/documentSyncError.ts),
 and the reader's dependency check is in
-[`documentUpdateIntegrity.ts`](../../../packages/client-sdk/src/data/documents/shared/documentUpdateIntegrity.ts).
+[`document_pull_judge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs).
 The device side is
-[`peerRebase.ts`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRebase.ts)
-and
-[`peerRefusalRecovery.ts`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts),
-the failure action in
-[`syncFailures/index.ts`](../../../packages/client-sdk/src/workflows/documents/syncFailures/index.ts),
+[`peer_rebase.rs`](../../../packages/core/crates/tearleads-engine/src/sync/peer_rebase.rs),
 the pass's handling in
-[`syncPeerRebase.ts`](../../../packages/client-sdk/src/workflows/documents/sync/syncPeerRebase.ts),
+[`step_doc_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_settle.rs),
 the install in
-[`peerRebaseInstall.ts`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts),
+[`executor_doc_pull.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_pull.rs),
 and the secret peers in
 [`crdtPeerSeed.ts`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts).
 
@@ -207,14 +205,15 @@ named violation on every run:
 
 ## Outside the Model
 
-- The causal closure `rebaseOntoFreshPeer` takes before it cuts: an operation
-  on an unnamed peer that depends on a cut one is cut too. `Rebase` here keeps
-  every unnamed peer whole.
-- A remote reset's `known` clearance and re-queued full history: `clearRemoteSyncState`
-  clears `committedVersion` on the recovering owner device and queues its whole
-  history from counter zero; the model keeps `known` on owner device 1 across
-  `OwnerStaleRecreate` so `Relay` and `NoDuplication` are exercised directly on
-  dependency refusals against a stale sibling's seed.
+- The causal closure `plan_peer_refusal_recovery` takes before it cuts: an
+  operation on an unnamed peer that depends on a cut one is cut too. `Rebase`
+  here keeps every unnamed peer whole.
+- A remote reset's `known` clearance and re-queued full history:
+  `clear_remote_sync_state` clears `committed_version` on the recovering owner
+  device and queues its whole history from counter zero; the model keeps
+  `known` on owner device 1 across `OwnerStaleRecreate` so `Relay` and
+  `NoDuplication` are exercised directly on dependency refusals against a stale
+  sibling's seed.
 - Dependencies as Loro records them: the frontier of the ops a change was made
   on. An honest update here depends on everything the device holds that it
   does not carry, which is that frontier's closure.
@@ -228,8 +227,8 @@ named violation on every run:
 - A remote reset and a discard, which clear what a device saw committed. A
   device here keeps `known` for good.
 - Lost acknowledgements. In production, pull settlement closes
-  `committedVersion` over the causal dependencies of accepted pulled updates
-  (`documentSyncCommittedVersions`), so pulling any dependent operation proves
+  `committed_version` over the causal dependencies of accepted pulled updates
+  (`build_updated_document_row`), so pulling any dependent operation proves
   the unacknowledged operation was committed.
 
 ## Bounds

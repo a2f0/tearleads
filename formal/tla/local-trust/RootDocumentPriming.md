@@ -7,10 +7,10 @@ first durable remote acknowledgement must schedule another document pass.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Prime` / `DocumentsWaitForRemoteRoot` | [`isContainerAwaitingRemoteCreate`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts) defers document creation while the container lacks a server timestamp |
-| `AcknowledgeRoot` / `ReprimeAfterRemoteAcknowledgment` | [`installUpdatedRemoteContainerState`](../../../packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers/remoteContainerState.ts) requests document priming after the first durable remote acknowledgement |
-| `FailAcknowledgement` / `AcknowledgeOnlyOnSuccess` / `RemoteRootIsAcknowledged` | a failed or refused acknowledgement leaves `isContainerAwaitingRemoteCreate` true, so the root stays local until a retry succeeds |
-| `DeferredDocumentsAreScheduled` / `DocumentEventuallySyncs` | [`primeStoreDocuments`](../../../packages/client-sdk/src/stores/container-contents/documentWork/documentRecovery.ts) reopens pending document stores and requests their sync |
+| `Prime` / `DocumentsWaitForRemoteRoot` | [`select_local_document_create`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) defers local document creation while the container has no server creation timestamp |
+| `AcknowledgeRoot` / `ReprimeAfterRemoteAcknowledgment` | [`on_parent_lane_completed`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs) and [`enqueue_parent_lane_outcome_followups`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_parent_lane_finish.rs) wake the local-intents lane after the first durable remote acknowledgement |
+| `FailAcknowledgement` / `AcknowledgeOnlyOnSuccess` / `RemoteRootIsAcknowledged` | a failed or refused acknowledgement leaves the container without a server creation timestamp in `select_local_document_create`, so the root stays local until a retry succeeds |
+| `DeferredDocumentsAreScheduled` / `DocumentEventuallySyncs` | `on_parent_lane_completed` calls [`request_local_intents_replay`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs) and [`enqueue_durable_outbound_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) schedules pending local documents for sync |
 
 An acknowledgement attempt may fail or be refused any number of times; only a
 successful one marks the root remote (`RemoteRootIsAcknowledged`), and with the

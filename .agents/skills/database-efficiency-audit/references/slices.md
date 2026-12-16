@@ -140,8 +140,8 @@ it.
 - Indexes no production query uses, and indexes duplicated by a primary key
   or a wider index.
 - The schema ensure path
-  ([`ensureSqlTables`](../../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts),
-  [`assertRequiredColumns`](../../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts)
-  in `data/sqlite/sqlTableSchema.ts`): statements per connection and whether any
-  hot path repeats it.
+  ([`ensure_tables`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs),
+  [`assert_required_columns`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)
+  in `tearleads-client/src/schema/mod.rs`): statements per connection and
+  whether any hot path repeats it.
 - Collate the other client slices' findings; propose a target index list.

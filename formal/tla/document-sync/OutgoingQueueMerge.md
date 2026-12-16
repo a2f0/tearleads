@@ -20,20 +20,20 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `Edit` | [`insertDocumentPendingUpdateWithHistoryInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts) gives every local write its own row with a fresh `update_id` |
-| `QueueFullState` | a remote-reset outbox row, the one queued row that carries a whole history; [`planQueuedUpdateMerge`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMergePlan.ts) never merges it and cuts a run at it |
-| `BeginSubmit` | [`selectDocumentSyncOutgoingBatch`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncOutgoingBatch.ts) sending queued rows in queue order |
+| `Edit` | [`append_history_updates`](../../../packages/core/crates/tearleads-client/src/repos/history.rs) and [`build_history_row`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs) give every local write its own row with a fresh `update_id` |
+| `QueueFullState` | [`queue_republish_work`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_plans.rs) queuing a remote-reset [`HistoryUpdateState.Outbox`](../../../packages/core/crates/tearleads-client/src/repos/history_types.rs) row carrying a whole history; [`collect_merge_groups`](../../../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs) never merges it and cuts a run at it |
+| `BeginSubmit` | [`encrypt_outgoing_batch`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs) and [`list_queued_history_updates`](../../../packages/core/crates/tearleads-client/src/repos/history_queries.rs) sending queued rows in queue order |
 | `Accept` / `Conflicted` | the server storing each new id with its content and answering 409 for a stored id; [`assertRetryUpdateMatchesAcceptedContent`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts) |
-| `LoseAck` | a response lost after the server committed the request; the rows stay queued, so the next pass repeats their ids and [`isRecoverableDocumentUpdateIdConflict`](../../../packages/client-sdk/src/workflows/documents/syncFailures/syncFailureClassification.ts) sends its 409 to recovery |
-| `Settle` | [`settleQueuedDocumentUpdatesInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/records/documentPendingUpdatePersistence.ts) for `acceptedOutgoingUpdateIds`, or [`settledPendingUpdateIdsFromSync`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncRecoveryRekey.ts) after a conflict |
-| `Rekey` / `RekeyedId` | [`rekeyUnsettledRecoveryPendingUpdates`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncRecoveryRekey.ts) calling `rekeyDocumentPendingUpdate`, which compares the row's current `update_id` |
-| `Restart` | `loadDocumentHistoryRestoreState` rebuilding the live document from durable history |
-| `Merge` | [`mergeQueuedDocumentUpdates`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMerge.ts) in [`syncDocumentState`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncDocumentState.ts), after [`prepareDocumentOutgoingCoverage`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncOutgoingCoverage.ts), inside [`runDocumentRemoteWork`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/remoteWork.ts) |
-| `ProvesRow` | [`updateMatchesDocumentHistory`](../../../packages/loro/src/updateIdentity.ts) against the live document, for rows with no source version vector and the update import mode |
-| `ConsecutiveRun` / `Skipped` | `planQueuedUpdateMerge` taking runs of consecutive mergeable rows only; `replaceDocumentQueuedUpdates` refusing a run with another queued row between its members |
-| `ExportedOps` / `SpansContiguous` | [`exportUpdatesInVersionRange`](../../../packages/loro/src/versionRange.ts) over each peer's span from its first start to its last end; `planQueuedUpdateMerge` cutting a run at a per-peer gap |
-| `FirstMember` / `MergedRowKeepsPosition` | `replaceQueuedPendingUpdates` updating the first member's row in place, so it keeps its `created_at` and rowid, and deleting the rest |
-| `MergeReusesId` / `ServerIdContentStable` | `replaceDocumentQueuedUpdates` giving the merged row a fresh `update_id` |
+| `LoseAck` | a response lost after the server committed the request; the rows stay queued, so the next pass repeats their ids and [`handle_push_conflict`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs) / [`handle_push_response`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_settle.rs) sends [`DocumentSyncConflictKind.UpdateIdConflict`](../../../packages/core/crates/tearleads-engine/src/sync/document_sync_types.rs) (409) to recovery |
+| `Settle` | [`settle_queued_history_update`](../../../packages/core/crates/tearleads-client/src/repos/history.rs) called by [`settle_push_success`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs) for `acceptedOutgoingUpdateIds`, or [`settle_matching_queued_updates_by_content`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) after a conflict |
+| `Rekey` / `RekeyedId` | [`rekey_sent_updates_after_conflict`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs) and [`finish_update_id_conflict_recovery`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_finalize.rs) calling [`rekey_queued_history_update`](../../../packages/core/crates/tearleads-client/src/repos/history.rs), which compares the row's current `update_id` |
+| `Restart` | [`reconstruct_document_from_storage`](../../../packages/core/crates/tearleads-engine/src/sync/tail_settlement.rs) rebuilding the live document from durable history |
+| `Merge` | [`coalesce_queued_local_updates`](../../../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs) invoked inside [`enter_push_or_pull_pass`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_settle.rs) before pushing queued updates |
+| `ProvesRow` | [`updateMatchesDocumentHistory`](../../../packages/loro/src/updateIdentity.ts) and [`merge_single_group`](../../../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs) checking each row against the reconstructed document for rows with no source version vector and the update import mode |
+| `ConsecutiveRun` / `Skipped` | `collect_merge_groups` taking runs of consecutive mergeable rows only; [`replace_queued_history_updates`](../../../packages/core/crates/tearleads-client/src/repos/history.rs) refusing a run with another queued row between its members |
+| `ExportedOps` / `SpansContiguous` | [`export_updates_in_range`](../../../packages/core/crates/tearleads-engine/src/crdt/version_vectors.rs) (mirroring [`exportUpdatesInVersionRange`](../../../packages/loro/src/versionRange.ts)) over each peer's span from its first start to its last end; [`ranges_connect`](../../../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs) cutting a run at a per-peer gap |
+| `FirstMember` / `MergedRowKeepsPosition` | `replace_queued_history_updates` updating the first member's row in place, so it keeps its `created_at` and rowid, and deleting the rest |
+| `MergeReusesId` / `ServerIdContentStable` | `merge_single_group` and `replace_queued_history_updates` giving the merged row a fresh `update_id` |
 
 The checked configuration sets every switch to its safe value. Its invariants
 require that:
@@ -59,9 +59,9 @@ per-peer gap. Here recovery settles the middle row of three and re-keys the
 first, and the range export pulls the settled operation back into the merged
 row: `MergedRowHoldsExactOps` fails.
 
-The merge is one step: production's `replaceQueuedPendingUpdates` rechecks, in
+The merge is one step: production's `replace_queued_history_updates` rechecks, in
 one transaction, everything the plan relied on (each member still queued under
-its id, consecutive, document id, and `recoveryGeneration`). A plan that a
+its id, consecutive, document id, and recovery generation). A plan that a
 concurrent settle, re-key, or merge invalidated changes nothing, which is the
 model's disabled step. In the model the export comparison already refuses a
 member the live document lacks, so `ProvesRow` is never the deciding guard.

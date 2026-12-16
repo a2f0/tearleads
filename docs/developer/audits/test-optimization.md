@@ -29,11 +29,14 @@ identify leads, not elapsed time. The known expensive files are:
   [`packages/api/src/routes/containers/`](../../../packages/api/src/routes/containers/)),
   [writer projections](../../glossary/sync.md#writer-projection), and
   rotation-carried [rekeys](../../glossary/keys.md#rekey).
-- **Client SDK**:
-  [`syncRepairLimits.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncFailures/syncRepairLimits.test.ts),
-  [`projectionAuthorityPageBudget.test.ts`](../../../packages/client-sdk/src/workflows/principals/publicHistory/projectionAuthorityPageBudget.test.ts),
+- **Rust core / Client SDK**:
+  [`step_machine_repair_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_machine_repair_tests.rs),
+  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs),
   and
-  [`syncContainerRekeyPrefix.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPrefix.test.ts).
+  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_ancestor_rekey_tests.rs)
+  (which replaced the retired TypeScript SDK suites
+  `syncRepairLimits.test.ts`, `projectionAuthorityPageBudget.test.ts`, and
+  `syncContainerRekeyPrefix.test.ts`).
 - **App**: the `DualPaneProvider.*.test.tsx` files under
   [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), led by
   `recoveredNoteBackspace`, `sharing`, `groups`, `miniAppWrites`,
@@ -55,13 +58,12 @@ Some of that cost is deliberate:
 
 ## Techniques that work
 
-- **Build immutable signed fixtures once.**
-  [`syncContainerRekeyPrefix.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPrefix.test.ts)
-  builds its 17-level signed ancestor graph in `beforeAll`. Each case clones the
-  graph and key data, rebuilds its identity resolver, re-registers
-  [manifest](../../glossary/access.md#access-manifest) citations after the
-  preload's registry reset, and opens a fresh database. No checkpoint or
-  mutation response is shared between cases.
+- **Build immutable signed fixtures once.** Deep ancestor-rekey suites such as
+  [`sync_document_ancestor_rekey_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_document_ancestor_rekey_tests.rs)
+  and
+  [`step_machine_repair_fixture.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_machine_repair_fixture.rs)
+  reuse immutable signed ancestor graphs across test cases while opening a fresh
+  database per case so no checkpoint or mutation response leaks between cases.
 - **Thread acknowledged state through setup chains.**
   [`packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts`](../../../packages/api/src/routes/documents/deepAncestorRepairPrefix.test.ts)
   builds a `MAX_INLINE_CONTAINER_REKEYS + 2` descendant chain to exercise the

@@ -13,18 +13,18 @@ waiting for a reload.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `LocalMove` | `moveContainer` queues a container move intent (a new revision) and schedules the container-contents lane |
-| `RemoteMove` | another writer's signed move, seen only through `getContainerWriterProjection` |
-| `UnrelatedPass` | any other lane request, such as a local write, a server event, or [`hasStartupContainerSyncWork`](../../../packages/client-sdk/src/stores/container-contents/hydration/startupHydration.ts) after a reload |
-| `Replay`, `AdoptAppliedMove` | [`replayRemoteContainerMove`](../../../packages/client-sdk/src/workflows/containers/child/move/index.ts) verifies both writer projections; [`buildMaterializedContainerMovePlan`](../../../packages/client-sdk/src/workflows/containers/child/move/index.ts) returns `applied` when the verified source head's parent is the destination, and [`appliedRemoteContainer`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/acceptedMoveSettlement.ts) feeds [`persistAcceptedMoveIntent`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/moveIntentSync.ts) with no request |
-| `Replay` (post) | [`submitRemoteContainerMove`](../../../packages/client-sdk/src/workflows/containers/child/move/index.ts) signs the move and submits it to the move endpoint |
-| `Settle` | `persistAcceptedMoveIntent` persists the head and settles the intent revision it read (`moveIntentSettlement`) in one transaction |
-| `LoseResult`, `RearmLostResult`, `accepted` | `onAccepted` marks the move applied before acknowledgement; a stale pass (`abandonAppliedMove`), [`unacknowledgedAcceptedMove`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/acceptedMoveSettlement.ts), [`unpersistedAcceptedMove`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/acceptedMoveSettlement.ts), and [`failedMoveReplay`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/moveIntentSync.ts) call [`leaveAcceptedMoveQueued`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/acceptedMoveSettlement.ts), which reports and calls `arm` (`requestSyncAfter`) |
-| `SettleOnLocalClaim` | a rejected design that settles on the local placement; `buildMaterializedContainerMovePlan` instead compares the destination with the verified head |
-| `NoRedundantRotation` | `buildMaterializedContainerMovePlan` returns before signing when the verified head already sits under the destination |
-| `SettleHasEvidence` | `persistAcceptedMoveIntent` runs only on the server's response or an [`AppliedContainerMove`](../../../packages/client-sdk/src/workflows/containers/child/move/index.ts) |
-| `ReplayFails`, `ResumeAcceptedRetry` | a replay that fails before reaching the server leaves the intent failed or blocked, and [`syncPendingContainerMoveIntents`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/moveIntentSync.ts) calls `resume`, which [`createAcceptedMoveRetry`](../../../packages/client-sdk/src/stores/container-contents/syncAgent/acceptedMoveRetry.ts) honours only for an intent it armed |
-| `AcceptedMovesSettle` | `leaveAcceptedMoveQueued` arms through `createAcceptedMoveRetry`, so no other pass is assumed |
+| `LocalMove` | [`move_container`](../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) queues a move intent (a new revision) and schedules the local-intents lane |
+| `RemoteMove` | another writer's signed move, seen only through [`fetch_and_verify_container_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) |
+| `UnrelatedPass` | any other lane request, such as a local write, a server event, or [`enqueue_durable_pending_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) after a reload |
+| `Replay`, `AdoptAppliedMove` | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) and [`move_container`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs) verify both writer projections; [`build_container_move_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) returns [`MovePlanOutcome.AlreadyApplied`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) when the verified source head's parent is the destination, and [`settle_move_outcome`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) settles the intent with no request |
+| `Replay` (post) | `move_container` signs the move and submits it through [`finish_rotation_workflow`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs) |
+| `Settle` | `settle_move_outcome` persists the head and settles the intent revision it read via [`delete_local_intent_cas`](../../../packages/core/crates/tearleads-client/src/repos/intent_ops.rs) |
+| `LoseResult`, `RearmLostResult`, `accepted` | [`advance_intent_replay`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) leaves an unpersisted or failed move intent queued in `local_intents` and schedules retry via [`fail_live_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_lanes.rs) |
+| `SettleOnLocalClaim` | a rejected design that settles on the local placement; `build_container_move_plan` instead compares the destination with the verified head |
+| `NoRedundantRotation` | `build_container_move_plan` returns `AlreadyApplied` before signing when the verified head already sits under the destination |
+| `SettleHasEvidence` | `settle_move_outcome` runs only on [`MovedContainerOutcome.Moved`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs) or [`AppliedContainerMove`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) |
+| `ReplayFails`, `ResumeAcceptedRetry` | a replay that fails before reaching the server leaves the intent queued or parked via [`park_or_propagate_move_error`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), and [`start_local_intents_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) retries pending intents on backoff |
+| `AcceptedMovesSettle` | `advance_intent_replay` re-arms pending move intents through `fail_live_lane` retry, so no other pass is assumed |
 
 Bounds are three parents, two local moves, one remote move, and one failed
 replay. The four negative controls remove adoption, re-arming, resuming after a
@@ -41,7 +41,7 @@ SDK refuses a head that fails verification before either branch. A remote
 move between acceptance and the result is allowed, so a settled intent can
 briefly disagree with the server until hydration reconciles it, as production
 does. The model does not cover depth refusal
-([`abandonTooDeepMove`](../../../packages/client-sdk/src/workflows/container-contents/container-state/move/moveIntentSync.ts)),
+([`revert_structural_move_refusal`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs)),
 carried descendant rekeys, or recitation; adoption skips the recitation an
 accepted move schedules, which is best-effort and carries no correctness
 dependency.

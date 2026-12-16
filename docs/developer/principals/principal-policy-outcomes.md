@@ -113,19 +113,18 @@ definitive refusal whose old scope can no longer clear the record; a fresh scope
 must recover it or explicitly abandon it.
 
 Hosts can inspect authenticated work with
-[`readJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts).
-After an explicit user or host decision, `abandonJournaledPrincipalMutation`
+[`read_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs).
+After an explicit user or host decision, `abandon_journaled_principal_mutation`
 requires that exact inspected request and `acknowledgeUnknownOutcome: true`. It
 stops local retries without asserting rollback or undoing a remote change.
 Automatic recovery never abandons work. Changed requests, corrupt records and
 expired lifetimes cannot use this helper to erase the saved operation. The next
 mutation still reads and verifies current policies before authoring. Hosts
-should handle
-[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts)
+should handle pending-mutation and unknown-outcome results from
+[`principal_policy_journal.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_journal.rs)
 and
-[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-from both runtime policy API variants, including the nullable convenience
-method.
+[`policy_journal.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs)
+across all runtime policy API variants.
 
 Org Manager inspects pending work through the organization facade. It offers a
 retry of the saved change and an explicit stop-retrying confirmation that explains
@@ -144,7 +143,7 @@ Unreadable records remain blocked from submission. Inspection reports an
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
 with an opaque identifier of the exact local bytes and distinguishes
 authentication failure from an authenticated unsupported format.
-[`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
+[`discard_unreadable_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs)
 and the organization facade's `discardUnreadablePolicyMutation` require that
 identifier and explicit unknown-outcome acknowledgement. They discard only the
 unchanged, still-unreadable record and do not submit it or change policy pins.
@@ -162,10 +161,10 @@ even if the original scope is restored before the response arrives. History
 verification retains its separate, stricter token lifetime. A fresh runtime can
 recover uncertain signed bytes in the same identity scope.
 
-Advanced hosts can call
-[`submitJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-and `recoverJournaledPrincipalMutation` with an explicit
-`PrincipalMutationJournalContext`. Supply a stable trusted scope, the actor's
+Engine callers use
+[`submit_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs)
+and `recover_journaled_principal_mutation` with an explicit
+`PrincipalMutationJournalScope`. Supply a stable trusted scope, the actor's
 signing key pair, durable `ExecSql`, a lifetime guard, and a status-bearing API
 submission function. Resolve pending work before preparing a new request and
 keep API-client failure classifications intact. The helpers return ordinary

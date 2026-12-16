@@ -34,7 +34,7 @@ state and durable object-deletion work are both complete.
 
 ## Client recovery
 
-[`clearRemoteSyncState(organizationId)`](../../../packages/client-sdk/src/workflows/sync/remoteReset.ts)
+[`clear_remote_sync_state`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)
 is organization-specific. It clears only that organization's remote identities,
 projections, intents, and cursor lanes, then queues the retained local histories
 for [republish](./billing-purge-recovery.md). Sync remains blocked while the

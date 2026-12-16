@@ -10,20 +10,20 @@ an unrelated document content-key bundle.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `RetainedTargetsNeedCiphertext` / `LinkedDocumentCanUnlink` | [`prepareDocumentLinkBlobRewraps`](../../../packages/client-sdk/src/workflows/documents/linkSet/linkSetBlobRewraps.ts) verifies retained binding scope without downloading ciphertext when no new envelope is needed |
-| `RemainingEnvelopesRetained` | [`retainedTarget`](../../../packages/client-sdk/src/workflows/documents/linkSet/linkSetBlobRewraps.ts) requires an existing envelope at each remaining destination's current KEK epoch |
-| `PrepareLink` | `prepareDocumentLinkBlobRewraps` authenticates bytes and wraps their DEK to verified targets |
-| `PrepareLinkWithoutListing` | [`speculativeBlobRewraps`](../../../packages/client-sdk/src/workflows/documents/linkSet/linkSetRemote.ts) cites no rewraps without listing when [`documentMayHaveAttachments`](../../../packages/client-sdk/src/data/persistence/documents/documentAttachmentPresence.ts) finds no local attachment row; [`relinkRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/linkSet/linkSetRemote.ts) lists afresh and retries once after a `document_link_attachments_changed` refusal |
+| `RetainedTargetsNeedCiphertext` / `LinkedDocumentCanUnlink` | [`prepare_blob_rewraps`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) retains existing target envelopes without downloading ciphertext when no new envelope is needed |
+| `RemainingEnvelopesRetained` | [`find_retained_blob_target`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) requires an existing envelope at each remaining destination's current KEK epoch |
+| `PrepareLink` | [`wrap_missing_blob_targets`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_blobs.rs) and [`wrap_blob_content_key_targets`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/keys.rs) wrap the blob DEK to verified targets |
+| `PrepareLinkWithoutListing` | [`prepare_blob_rewraps`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) cites no rewraps without listing when [`list_attachment_blob_projections`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) and [`list_pending_attachments`](../../../packages/core/crates/tearleads-client/src/repos/attachments.rs) find no local attachment row; [`mutate_document_link_set`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs) lists afresh and retries after a `document_link_attachments_changed` refusal |
 | `cachedWraps` / `cacheValid` | `ApiClient.listDocumentAttachments` caches the envelopes used while preparing link |
 | `InvalidateAttachmentCache` | `ApiClient.evictDocumentWriterProjection` also evicts the document attachment list after link/unlink or stale-state retries |
-| `MovePreservesCommittedEnvelopes` | `prepareDocumentLinkBlobRewraps` retains the destination envelope committed by link instead of generating conflicting randomized material |
+| `MovePreservesCommittedEnvelopes` | [`find_retained_blob_target`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) retains the destination envelope committed by link instead of generating conflicting randomized material |
 | `CheckBindingFrontier` | [`lockDocumentLinkBlobRewraps`](../../../packages/api/src/workflows/documents/mutations/linkSetBlobRewraps.ts) checks all active bindings under the exclusive document head |
 | `CommitLink` / `UnlinkSource` | [`applyDocumentLinkBlobRewraps`](../../../packages/api/src/workflows/documents/mutations/linkSetBlobRewraps.ts) commits scoped wraps inside the link transaction; it set-loads every blob's preconditions after the blob locks and validates each blob in request order |
 | `BindSecond` | [`lockAttachmentAuthorizationForShare`](../../../packages/api/src/workflows/blobs/mutations/authorization.ts) holds the document head through attachment bind |
 | `RelinkSource` / `ReuseRetiredWraps` / `ReenteredTargetsRemainWritable` | [`resolveRetainedBlobTargetEnvelopes`](../../../packages/api/src/access/shared/internal/retainedBlobTargetEnvelopes.ts) reuses a retired target envelope while rejecting changes to active key material |
 | `RetainPriorWraps` | [`replaceBlobContentKeyTargetsForExistingBundle`](../../../packages/api/src/access/shared/internal/blobContentKeyStore.ts) appends target sets |
-| `UseHistoricalKeys` | [`assertBlobWrapScopeVerified`](../../../packages/client-sdk/src/workflows/blobs/verification/verifiedWrapScope.ts) and [`unwrapBlobContentKey`](../../../packages/client-sdk/src/data/blobs/attachments/projection.ts) use verified history and retained KEKs |
-| `Hydrate` / `IsolateHydration` | [`collectHydrationResults`](../../../packages/client-sdk/src/workflows/blobs/hydration/hydrationResults.ts) keeps independent successes and reports typed failures |
+| `UseHistoricalKeys` | [`verify_attachment_binding_and_write_header`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/verify.rs) and [`unwrap_blob_content_key_from_targets`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/keys.rs) use verified history and retained KEKs |
+| `Hydrate` / `IsolateHydration` | [`HydrateAttachmentsStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_hydrate.rs) and [`hydrate_document_attachments`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs) verify and commit each slot independently without starving later slots |
 
 A device whose local view holds no attachment row for the document may skip
 the listing and cite no rewraps (`PrepareLinkWithoutListing`). Its view can be
@@ -65,17 +65,16 @@ obtained bytes secret from a former reader. The model does not abstract
 principal membership or authorization policy, which remain separately verified
 before wrapping.
 
-Rewrap authentication streams ciphertext in bounded chunks and discards
-plaintext after each authentication check.
-[`createAttachmentKeyAuthenticator`](../../../packages/client-sdk/src/workflows/blobs/verification/attachmentKeyAuthenticator.ts)
-retains only verified keys, metadata, and the signed ciphertext identity across
-bindings. It checks every binding independently and verifies the complete
-ciphertext hash before releasing a key for rewrapping. When a new envelope is
-needed, transport bandwidth is still required for a cold blob because the signed
-header commits the complete ciphertext. Retaining or removing existing envelopes
-verifies their signed binding and scope without fetching the bytes; invalid
-ciphertext does not block that removal. Creating a new recipient envelope still
-requires authenticated bytes.
+Rewrap and hydration verification checks every binding independently before
+releasing a key.
+[`verify_attachment_binding_and_write_header`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/verify.rs)
+and [`unwrap_blob_content_key_from_targets`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/keys.rs)
+verify signed binding scope, write headers, and container KEK unwraps across
+bindings without trusting conflicting target keys. When a new envelope is
+needed, retaining or removing existing envelopes verifies their signed binding
+and scope without fetching ciphertext bytes; invalid ciphertext does not block
+that removal. Creating a new recipient envelope requires an authenticated
+DEK unwrap from verified container KEKs.
 
 The unlink progress property applies while every remaining destination has an
 envelope for its current KEK epoch. A concurrent or earlier rekey can invalidate

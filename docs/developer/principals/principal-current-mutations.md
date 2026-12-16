@@ -71,19 +71,18 @@ run only after exact durable acknowledgement and follow the session lifetime, so
 releasing private-key custody does not cancel that post-commit work. A session
 change still stops it.
 
-[`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
-provides the atomic retention primitive for advanced hosts. Each
-[`AcknowledgedPrincipalCurrentInput`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalCurrents.ts)
-supplies the exact authored request and complete receipt, plus the same recovery
-scope, local key, verification mode and authenticated authority loader used for
-its predecessor. Before submission, call
-[`captureAcknowledgedPrincipalPredecessor`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
-with that recovery context and keep its sealed result in the required
-`predecessor` field. The predecessor must have a durable checkpoint and an
-authenticated completed
+[`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
+and
+[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)
+provide atomic retention of acknowledged principal-policy currents, pairing the
+authored receipt
+([`assert_principal_policy_mutation_receipt`](../../../packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs))
+with its verified predecessor checkpoint
+([`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)).
+The predecessor must have a durable checkpoint and an authenticated completed
 [prefix](../../principals/principal-history-pages.md#saved-progress) at capture
 time. Built-in mutation leases capture this evidence before calling the
-authoring and dispatch callback. This function does not fetch policy history or
+authoring and dispatch callback. This path does not fetch policy history or
 send a mutation; trusted signing identity or authority resolution may perform
 their own reads.
 
@@ -108,9 +107,10 @@ both defer until scoped history proves receipt membership. A genesis receipt
 still refuses any pin. Missing pins, equal-version conflicts, forks proven by
 scoped history and tampered evidence still fail; no exception handler treats
 verification failures as successful races. Optional grant retirements must refer
-to an included policy's signed current or predecessor grants; the exported
-[`AcknowledgedPrincipalCurrentRetirement`](../../../packages/client-sdk/src/data/persistence/principalCurrentAcknowledgementPersistence.ts)
-type describes those inputs. When a batch contains groups, it must also contain
+to an included policy's signed current or predecessor grants, persisted beside
+the checkpoint advance in
+[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs).
+When a batch contains groups, it must also contain
 their directory receipt, whose signed descriptor binds each group's exact
 acknowledged head.
 

@@ -15,13 +15,13 @@ declaration, and the acknowledgement answers with the user's current one
 | `ReadRevision` | [`createDeclaredMembershipsRevisionReader`](../../../packages/api/src/realtime/organizationMembershipsRevision.ts) calls `readOrganizationMembershipsRevision` on the declaring socket's queue in `ContainerInterestAuthorizer.apply`, ahead of authorization, only for a declaration that names a revision; a failed or slow read answers with none |
 | `Acknowledge` | `installDeclaration` sends `known_containers_ack` with `organizationMembershipsRevision` |
 | `Deliver` | [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) compares the acknowledgement's `organizationMembershipsRevision` against `RealtimeController.applied_memberships_revision` and sets `RealtimeEffects.refresh_organization_memberships` on mismatch, while `organization_memberships_changed` and `shared_with_you` hints queue an unconditional refresh |
-| `Refresh` | [`currentMembershipList`](../../../packages/client-sdk/src/workflows/organizations/memberships/organizationMemberships.ts) runs inside `runExclusive` and compares `currentRevision` with the `appliedMembershipList` the scope holds then; an equal revision applies that list again and anything else calls `listOrganizationMemberships` |
-| `FinishRead` | `applyMembershipList` puts the read list in force and holds it under its `revision` |
+| `Refresh` | [`WasmSyncRuntime.try_start_background_memberships_refresh`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_memberships.rs) runs serialized through [`WasmSyncRuntime.pump_effects`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs) when `OrganizationMembershipsState.refresh_pending` is set and calls [`list_organization_memberships`](../../../packages/core/crates/tearleads-engine/src/admin/org_grants.rs); an equal acknowledgement revision leaves `RealtimeEffects.refresh_organization_memberships` false and keeps `OrganizationMembershipsState.applied` |
+| `FinishRead` | [`WasmSyncRuntime.finish_background_memberships_refresh`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_memberships.rs) puts the read list in force via `reconcile_membership_pauses_in_storage` and `WasmSyncRuntime.apply_reconciled_memberships` and holds its `OrganizationMembershipsList.revision` via `RealtimeController.set_applied_memberships_revision` |
 | `Close` | The socket closes; `WsEventRouter.close` removes it from the user index, and no frame published before the next socket opens reaches the client |
-| `Restart` | `appliedMembershipList` lives on the scope's `getOrCreateOrganizationSyncPauses` singleton, in memory, so a new scope holds no list |
+| `Restart` | `OrganizationMembershipsState.applied` and `RealtimeController.applied_memberships_revision` live in memory on the runtime (`OrganizationMembershipsState.clear` and `RealtimeController.stop`), so a new scope holds no list |
 | `CaptureSnapshot` | `ContainerInterestQueries.run` lets tabs of one session share a running authorization query (`canShare`), whose snapshot can predate a later tab's socket |
-| `HeldListIsApplied` | `applyMembershipList` drops the held list before applying another and holds the new one only once it is in force |
-| `AcknowledgedClientIsCurrent` | Once `refreshOrganizationMemberships` has run for the acknowledgement and for every hint, the list `applyMembershipList` put in force is the server's |
+| `HeldListIsApplied` | `WasmSyncRuntime.try_start_background_memberships_refresh` clears `RealtimeController.set_applied_memberships_revision` before starting a read, and `WasmSyncRuntime.apply_reconciled_memberships` holds the new `OrganizationMembershipsList.revision` only once it is in force |
+| `AcknowledgedClientIsCurrent` | Once `WasmSyncRuntime.finish_background_memberships_refresh` has run for the acknowledgement and for every hint, the list `WasmSyncRuntime.apply_reconciled_memberships` put in force is the server's |
 
 The model has one user, one client and two lists, so a change away and back
 returns to the first list's revision. A list stands for its own revision:
@@ -50,7 +50,7 @@ first is then overwritten by the older list.
 
 Hints lost while a socket stays open, failed reads, the client's own pause
 and leave-request writes, and more than one socket or session are outside the
-model. A local write changes the pauses in force without changing the held
-list; applying the held list again under an equal revision is still what a
-read would do, because the read would return those rows
-([`organizationMembershipsRevision.test.ts`](../../../packages/client-sdk/src/workflows/organizations/memberships/organizationMembershipsRevision.test.ts)).
+model. Reconnect revision matching and mismatch refreshes are covered by
+[`sync_memberships_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_memberships_tests.rs)
+and
+[`realtimeGateway.membershipsRevision.test.ts`](../../../packages/api/src/realtime/realtimeGateway.membershipsRevision.test.ts).

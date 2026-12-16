@@ -172,7 +172,7 @@ Values follow the
   `"memory"` database whole.
 - **Backup size in WebView shells.** The `.tbu` format streams attachment parts
   in 5 MiB chunks and table rows in 4 MiB batches
-  ([`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)),
+  ([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs)),
   removing the single-JSON-string ceiling (each chunk and individual JSON-encoded
   SQLite row is still bounded at 32 MiB), but app-shell exports still hand one
   contiguous `Uint8Array` to `FileSaver`

@@ -194,7 +194,7 @@ destination re-validates, the projection's checkpoints. They commit only under
 that transaction's generation and lease guard, and no cache write outlives the
 verification or holds the database after it settles. The table keeps at most
 1,024 bundles
-([`MAX_VERIFIED_MANIFEST_BUNDLES`](../../packages/client-sdk/src/data/persistence/verifiedManifestBundlePersistence.ts))
+([`MAX_VERIFIED_MANIFEST_BUNDLES`](../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs))
 and evicts the least recently verified first; eviction and an organization's
 remote reset only remove citations. The API cannot skip loading a cited
 manifest: its own KEK verification consumes the same states, and the policy

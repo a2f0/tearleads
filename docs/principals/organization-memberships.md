@@ -155,7 +155,7 @@ signerDeviceId, signerKeyFingerprint}` under the
 ([`organization.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/organization.rs))
 using the install's active device `artifactSigner` (or the root key when no
 device signer is active;
-[`organizationMemberships.ts`](../../packages/client-sdk/src/client/organizations/organizationMemberships.ts)).
+[`org_leave.rs`](../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)).
 `membersHead` is the exact [head](../glossary/sync.md#head)
 of the reserved Members group in that policy. The member files it with
 `PUT /organization-memberships/{organizationId}/leave-request`; `DELETE`
@@ -182,9 +182,8 @@ names the organization and member, and shows it only if it verifies against the
 member's [trusted](../developer/client-sdk/trusted-user-identity.md),
 [pinned](../glossary/principals.md#identity-pin) root identity and verified
 [user device chain](../developer/user-device-state.md) (requiring the signing
-device to be active at the chain head via `resolvePolicyArtifactSignerPublicKey`
-with `requireActiveAtHead: true` in
-[`leaveRequestVerification.ts`](../../packages/client-sdk/src/workflows/organizations/memberships/leaveRequestVerification.ts)),
+device to be active at the chain head in
+[`verify_organization_leave_request`](../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)),
 never the signing key served beside it, so a server cannot present a request
 the member never made.
 

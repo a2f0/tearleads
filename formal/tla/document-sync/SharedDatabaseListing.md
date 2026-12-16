@@ -20,21 +20,20 @@ record, or the saved record holds content the store's copy lacks. The pull
 cites the version of the store's own copy. The shared cursor was recorded with
 a version that copy does not cover, so it is not sent, and the server returns
 every update the copy lacks. If a runtime's catch-up listing fails, neither
-the shared watermark nor the debt moves; production probes open stores in
-unlisted lanes
-([`probeUnlistedLanes`](../../../packages/client-sdk/src/sync/reconciliation/knownContainerSweep.ts)
-via `requestDocumentContentPull`), reports the lane unlisted
-(`reportLaneListed`), and still runs the catch-up's owed-read ask.
+the shared watermark nor the debt moves; production backs off the failed lane
+([`WasmSyncRuntime.fail_single_document_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs))
+and still runs durable discovery recovery
+([`WasmSyncRuntime.enqueue_durable_discovery_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)).
 
 | Model action | Production seam |
 | --- | --- |
-| `PeerEdit` | a peer's accepted write; [`enqueueReconciliationForEvents`](../../../packages/client-sdk/src/sync/reconciliation/triggers.ts) forces a listing of the hinted lane and names the document for a pull in each runtime whose socket received the hint |
-| `Disconnect` / `Acknowledge` | the runtime's own server-events connection; [`flushPendingReconcileSignals`](../../../packages/client-sdk/src/stores/local-projection/reconcileSignals.ts) raises the acknowledged-connection signal after the interest acknowledgement |
-| `HintListing` / `CatchUpListing` | [`applyListedContainerDocuments`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts): [`oweListedDocumentReadsBehindListing`](../../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) against the saved cursor, then [`recordAppliedContainerDocumentListing`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryApply.ts), both on the shared database |
-| `FailCatchUpListing` | a failed catch-up listing probing open stores via `probeUnlistedLanes` (`requestDocumentContentPull`) and reporting `reportLaneListed` with false while `requestOwedDocumentReads` still runs |
-| `CatchUpAsk` | `requestOwedDocumentReads` at the end of `reconcileAcknowledgedConnection`: [`listOwedDocumentListingReads`](../../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) and [`requestRemoteSyncsOfOwedRecords`](../../../packages/client-sdk/src/stores/documents/savedElsewhere.ts) for each owed record's loaded store, then [`requestRemoteSyncsOfRecordsSavedElsewhere`](../../../packages/client-sdk/src/stores/documents/savedElsewhere.ts), which compares each registered store's document in memory ([`describeLoadedDocumentRecord`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/loadedRecord.ts)) with the frontier its record has on disk |
-| `BeginRead` | [`findOwedListingReadBeforePull`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/listingCoverage.ts), then [`requestRemoteDocumentSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRequest.ts); [`readProcessedCursorForSync`](../../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) withholds a cursor recorded with a version the store's record does not cover |
-| `FinishRead` | [`finalizeDocumentSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncFinalize.ts) saving the record, then [`settleCoveredDocumentListingRead`](../../../packages/client-sdk/src/workflows/documents/sync/listingRevalidation.ts) |
+| `PeerEdit` | a peer's accepted write; [`apply_server_hint_message`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) and [`SyncEngine.apply_realtime_effects`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_step.rs) queue a lane crawl or document pull in each runtime whose socket received the hint |
+| `Disconnect` / `Acknowledge` | the runtime's own realtime connection ([`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) and [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)); [`ReconcileSignalState.flush_pending`](../../../packages/core/crates/tearleads-engine/src/editing/reconcile_signals.rs) raises `LocalProjectionReconcileReason.ConnectionAcknowledged` |
+| `HintListing` / `CatchUpListing` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs): [`is_discovered_doc_caught_up`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) and [`request_document_listing_revalidations`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs) against the saved cursor, then [`save_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs), both on the shared database |
+| `FailCatchUpListing` | [`WasmSyncRuntime.fail_single_document_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs) leaving the shared watermark and debt intact while backing off for retry and keeping durable recovery ([`WasmSyncRuntime.enqueue_durable_discovery_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)) active |
+| `CatchUpAsk` | [`list_owed_document_listing_revalidations`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs), [`WasmSyncRuntime.request_document_sync_if_needed`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs), and [`DocumentSessionManager.sync_refresh_all`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs) / [`refresh_session_from_storage`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs) reconciling each open session's frontier against disk |
+| `BeginRead` | [`find_document_listing_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs) and [`build_current_frontier`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs); [`read_sendable_processed_cursor`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) withholds a cursor recorded with a version the session's frontier does not cover |
+| `FinishRead` | [`commit_pulled_page_to_storage`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) saving the record, `DocumentSessionManager.sync_refresh_all` merging durable history into open sessions, and [`settle_document_listing_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs) |
 
 `OpenCopyEvidenceRetained` requires that while a connected runtime's copy is
 behind the server, something of that runtime's own still obliges a read: a
@@ -68,7 +67,7 @@ of those two writes, crashes, lagging replicas and access heads are
 [DocumentListingConvergence](./DocumentListingConvergence.md)'s subject. A
 save never moves the record's frontier back: every save merges its frontier
 with the durable one
-([`mergeMutationFrontiers`](../../../packages/client-sdk/src/workflows/documents/documentMutationPreparation.ts)).
+([`merge_version_vectors`](../../../packages/core/crates/tearleads-engine/src/crdt/version_vectors.rs)).
 A runtime that starts reads the saved record, so a restart is not modeled.
 Outside the model: a local edit one runtime has saved and not yet submitted,
 which the other runtime's pull cannot fetch; it arrives with the hint for its

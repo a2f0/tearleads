@@ -40,9 +40,9 @@ protocol-level sync internals, see [`docs/sync/`](../sync/README.md).
 - [Hosting browser SDK clients](./client-sdk/sdk-hosting.md): CORS, API base
   URLs, and browser deployment considerations.
 - [Custom document persistence](./client-sdk/custom-document-persistence.md):
-  contract for replacing the built-in
-  [`DocumentsPersistence`](../../packages/client-sdk/src/data/persistence/documents/types.ts)
-  adapter.
+  persistence invariants enforced by the Rust
+  [`tearleads-client`](../../packages/core/crates/tearleads-client/src/repos/documents.rs)
+  repositories and document store.
 
 ## Documents, views, and architecture
 

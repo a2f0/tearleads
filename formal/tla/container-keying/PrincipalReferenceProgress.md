@@ -48,10 +48,15 @@ anything. Current projection and local acknowledgement
 for one of those IDs, even the previously pinned head, as equivocation;
 historical evidence remains usable. Backup restore unions these expectations and
 keeps the live observation when another group retired the same container.
-[`deletedContainerGrantReappearance.test.ts`](../../../packages/client-sdk/src/workflows/containers/rematerialization/deletedContainerGrantReappearance.test.ts)
-exercises a dishonest 404, a successful rotation, and the contradictory old-key
-reappearance. This durable client expectation is tested at runtime, outside this
-model's honest-API progress abstraction.
+[`record_principal_grant_retirement`](../../../packages/core/crates/tearleads-client/src/repos/org_anchors.rs)
+persists those pins in `principal_grant_retirements`,
+[`tests_anchors.rs`](../../../packages/core/crates/tearleads-client/src/backup/tests_anchors.rs)
+and
+[`admin_grants_billing_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_grants_billing_tests.rs)
+cover durable retirement persistence and backup union, and
+[`deletedContainerGrants.test.ts`](../../../packages/api/src/routes/principals/deletedContainerGrants.test.ts)
+covers rotating past a deleted container on the API. This durable client
+expectation is outside this model's honest-API progress abstraction.
 
 An in-flight projection fetched before retirement can also be refused if it
 finishes verification afterward. This is a consistency refusal: the returned

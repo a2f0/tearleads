@@ -12,19 +12,19 @@ stops refusing binds once the uploader has judged it.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Check` | `verifiedDocumentVersion` pulls, re-checks the slot, and returns the checked version, or abandons the bind |
-| `Check` | [`resolveAttachmentSourceUpload`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentSourceUpload.ts) encodes the version in the same step as a store pass's last slot check |
+| `Check` | [`reconcile_seed_doc_after_bind_refusal`](../../../packages/core/crates/tearleads-engine/src/seed/runner_online_attachments_reconcile.rs) and [`prepare_pending_upload_start`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_stage.rs) pull or reconstruct the document, re-check the slot, and return `VerifiedDocumentBindVersion`, or abandon/skip the bind |
+| `Check` | `prepare_pending_upload_start` reconstructs via `reconstruct_document_from_storage`, verifies `list_document_attachments`, and encodes `encode_version_vector` in the same step |
 | `Bind` | [`verifyAndLockBindSlot`](../../../packages/api/src/workflows/blobs/mutations/bind.ts) verifies the signed bind and keeps the existing binding-generation precondition |
 | `Bind` | [`assertAttachmentDocumentVersionCurrent`](../../../packages/api/src/workflows/blobs/mutations/documentVersionPrecondition.ts) then runs [`hasDocumentOpsBeyondVersion`](../../../packages/api/src/documents/documentUpdateStore.ts), still under the document head lock [`lockAttachmentAuthorizationForShare`](../../../packages/api/src/workflows/blobs/mutations/authorization.ts) took |
 | `Uncovered` | `hasDocumentOpsBeyondVersion` weighs only spans committed after [`readProcessedThroughSequence`](../../../packages/api/src/documents/documentProcessedCursor.ts) resolves the bind's `processedThroughUpdateId` |
-| `SentCursor` | [`bindAtVerifiedDocumentVersion`](../../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) sends the cursor [`readProcessedCursorForVersion`](../../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) returns for each version it binds at: one whose recorded version that version covers ([`readProcessedCursorCoveredBy`](../../../packages/client-sdk/src/data/persistence/documents/records/processedCursorForVersion.ts)) |
-| `BackgroundPull` | [`recordDocumentSyncVerdicts`](../../../packages/client-sdk/src/workflows/documents/sync/processedCursor.ts) advances the cursor when a sync pass's pull completes |
-| `Overclaim` | [`appendDocumentUpdates`](../../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts) stores the declared span of an update a reader then voids ([`validateDocumentSyncUpdateImports`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts)) |
-| `Bind` (refused) | [`classifyBindRefusal`](../../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) reads `attachment_document_changed` from the request the bind just sent |
-| `Retry` / `RecheckOnRefresh` | `bindAtVerifiedDocumentVersion` asks for a re-checked version after a refusal |
-| `Retry` / `PullOnRefusal` | [`pendingAttachmentDocumentVersion`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentVersion.ts) pulls in the same store pass through [`pullRemoteDocumentForAttachments`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRevalidation.ts) before its re-check |
-| `Retry` / `PullOnRefusal` | [`recordDocumentChangedRefusal`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentVersion.ts) re-arms a store pass when an upload call used up its re-checks |
-| `Retry` / `PullOnRefusal` | `bindAtVerifiedDocumentVersion` ends in one closed [`DocumentVersionBindEnd`](../../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts) (bound, abandoned, document changed, or failed); only an abandoned or document-changed end re-arms, so a later bind that fails otherwise is reported |
+| `SentCursor` | [`bind_with_document_version_retries`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs) and [`build_signed_bind_http_request`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_stage.rs) send the cursor [`read_sendable_processed_cursor`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) returns for each version it binds at: one whose recorded version that version covers (`satisfies_version_vector`) |
+| `BackgroundPull` | [`record_document_sync_verdicts`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs) advances the cursor when a sync pass's pull completes ([`judge_and_apply_pulled_document_page`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs)) |
+| `Overclaim` | [`appendDocumentUpdates`](../../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts) stores the declared span of an update a reader then voids ([`judge_pulled_updates_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs)) |
+| `Bind` (refused) | [`is_attachment_document_changed`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/wire_types.rs) reads `attachment_document_changed` from the bind response in `bind_with_document_version_retries` and [`settle_bind_post_response`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_bind.rs) |
+| `Retry` / `RecheckOnRefresh` | `bind_with_document_version_retries` asks for a re-checked `VerifiedDocumentBindVersion` after a refusal, and `UploadPendingAttachmentsStep` re-enters `UploadPhase.StartRound` to re-check via `prepare_pending_upload_start` |
+| `Retry` / `PullOnRefusal` | [`UploadPendingAttachmentsStep.step_parts_and_bind`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs) pulls in the same pass through `DocumentSyncStepMachine` ([`UploadPhase.RunDocSyncRetry`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload_retry.rs)) before its re-check |
+| `Retry` / `PullOnRefusal` | [`UploadPendingAttachmentsStep.step_next_pending`](../../../packages/core/crates/tearleads-engine/src/sync/step_attach_upload.rs) retries up to `MAX_DOCUMENT_VERSION_REFRESHES` document-sync rounds per upload pass before failing the pass so a later sync signal re-arms |
+| `Retry` / `PullOnRefusal` | `bind_with_document_version_retries` ends in one closed [`BindLoopOutcome`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs) (mapped to [`AttachmentUploadOutcome`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs): bound, abandoned, access-state stale, or document-changed exhausted), while other bind failures propagate directly |
 | `Remove` / `Restore` / `Replace` / `Unrelated` | `appendDocumentUpdates` commits another device's update under [`lockSyncDocumentWriteFrontier`](../../../packages/api/src/workflows/documents/mutations/syncWriteFrontier.ts) |
 | `OtherBind` | `bindBlobAttachment` commits the replacing device's own bytes |
 
@@ -74,7 +74,7 @@ document: a writer can always bind at a current version, so a cursor it
 claims falsely gains it nothing.
 
 An update the Loro runtime fails on is held, not voided, for up to
-[`MAX_LORO_RUNTIME_ATTEMPTS`](../../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+[`MAX_LORO_RUNTIME_ATTEMPTS`](../../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs)
 process lifetimes; the cursor stays before it, so binds behind it are refused
 until it settles. That bound, not the cursor, limits how long one crafted update
 can stall binds on a document.
@@ -106,12 +106,10 @@ attachment to the document. The Rust online seed regressions in
 remove or rename the attachment slot while the seeder's bind is in flight (so
 the seeder pulls the concurrent edit and abandons the bind cleanly), and land
 an unrelated peer edit that refuses the first bind so the seeder pulls past it
-and binds without re-staging. The document store regressions in
-[`attachmentDocumentChanged.integration.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentChanged.integration.test.ts)
-bind in the pass that was refused, keep binding while refusals outlast one
-upload call, stop once a server that keeps refusing uses up the budget, and
-give a reloaded upload its full budget when the store tears down mid-pull.
-[`attachmentPeerEdit.integration.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentPeerEdit.integration.test.ts)
-pulls a second device's real update inside the bind window: a removal of the
-slot being replaced sends no second bind and drops the upload, and an
-unrelated edit retries at a version that covers the peer's ops.
+and binds without re-staging. The Rust engine attachment upload regressions in
+[`sync_attachments_upload_edge_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_edge_tests.rs)
+and
+[`sync_attachments_upload_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs)
+cover bounded `attachment_document_changed` retry exhaustion while retaining
+the pending row, stage resumption without re-uploading completed parts, and
+abandoning the bind cleanly when the re-check returns no version.

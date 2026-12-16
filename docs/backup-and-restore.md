@@ -22,7 +22,7 @@ snapshot, it streams each distinct referenced storage key once from the local
 blob store in 5 MiB parts. A file that exists only on the server contributes no
 bytes to the backup. Keys that belong to one device alone are left out, and a
 restore leaves the destination device's own in place.
-[Export workflow](../packages/client-sdk/src/workflows/backup/exportBackup.ts)
+[Export pipeline](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs)
 
 ## Inside the file
 
@@ -70,15 +70,16 @@ single SQLite table row. The file name includes the export time and, when
 available, the first 12 characters of the signing fingerprint, even for an
 encrypted export.
 
-Two byte-compatible implementations encode and verify `.tbu` v19 archives:
-the browser SDK over WebCrypto
-([`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts),
-[`backupStreamDecoder.ts`](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts))
-and the pure-Rust `tearleads-engine` pipeline
+The pure-Rust `tearleads-engine` pipeline encodes and verifies `.tbu` v19
+archives
 ([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs),
+[`backup/decoder.rs`](../packages/core/crates/tearleads-engine/src/backup/decoder.rs),
 [`backup/pipeline.rs`](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs))
-used by the standalone native Rust `tearleads-cli` and `tearleads-engine-wasm`
-([`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)).
+across the standalone native Rust `tearleads-cli`, native desktop/mobile hosts,
+and `tearleads-engine-wasm`
+([`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)),
+sharing the header and chunk IV/AAD framing in
+[`backup/header.rs`](../packages/core/crates/tearleads-client/src/backup/header.rs).
 
 ![The backup password derives a 256-bit key with PBKDF2. The key encrypts each chunk with per-chunk AES-256-GCM, and the outer header records the salt and base IV beside it.](diagrams/backup-file.svg)
 
@@ -144,8 +145,8 @@ purged since the backup was taken instead of silently wiping them, clearing the
 flag as soon as a living document syncs cleanly. If that transaction fails,
 SQLite rolls it back and the SDK attempts to undo each attachment write. Only
 the bytes included in the file can be recovered from it.
-[Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
-[restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
+[Database restore](../packages/core/crates/tearleads-engine/src/backup/database.rs),
+[restore pipeline](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs),
 and [purge checkpoint rules](../formal/tla/backup-restore/TerminalAnchors.md).
 
 ## Command-line backup and restore

@@ -12,7 +12,7 @@ the state that adds it. It sends `GET /auth/device-states/:userId` and
 requests in four round trips: challenge, verify, the two reads, and
 `PUT /auth/device-state`. The envelopes are judged only after the chain is
 verified, and a head that moved between the two answers reads both again
-([`deviceEnrollment.ts`](../../../packages/client-sdk/src/client/session/deviceEnrollment.ts)).
+([`device_enrollment.rs`](../../../packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs)).
 Historical cold-pull measurements (`perf:hydration`, retired with the legacy
 TypeScript SDK runtime under `#3840`) counted these round trips as serial
 requests.

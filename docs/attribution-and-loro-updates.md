@@ -21,16 +21,16 @@ user ID, and the record ID
 prevents two browser tabs from sharing a device seed; a second tab uses a
 per-tab seed so concurrent tabs never emit colliding counters.
 
-Before uploading, the SDK can coalesce consecutive local queued updates whose
+Before uploading, the engine can coalesce consecutive local queued updates whose
 per-peer counter spans connect (up to 256 queued rows or 8 MiB of base64 data
 per pass;
-[queue merge planning](../packages/client-sdk/src/stores/documents/documentStore/sync/syncQueueMergePlan.ts)).
+[queue merge planning](../packages/core/crates/tearleads-engine/src/sync/document_queue_merge.rs)).
 Because several local saves can merge into one upload, attribution is
 **per upload**, not per keystroke.
 
 When the client syncs through `POST /documents/{documentId}/sync`, it splits
 each outgoing update into an encrypted payload and visible signed metadata
-([update encryption](../packages/client-sdk/src/data/documents/shared/crypto.ts)):
+([update encryption](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs)):
 
 - **Encrypted payload**: the Loro update bytes, encrypted with
   [AES-256-GCM](cipher-suites.md#aes-256-gcm-symmetric) under a per-record
@@ -74,7 +74,7 @@ can verify them against the decrypted Loro bytes
 ([advisory op spans](sync/advisory-op-spans.md)). During sync, each reader checks
 the write header, key commitment, AES-GCM tag, `plaintextHash`, decoded Loro
 spans and dependencies, and operation-ID collisions
-([import verdicts](../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts)).
+([import verdicts](../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs)).
 An update that fails decryption under its committed key, lies about its span or
 dependencies, fails to decode, or reuses already-held operation IDs with
 different content is recorded locally as a
@@ -114,9 +114,10 @@ The API exposes two read-authorized endpoints over this resolved timeline
   writes land mid-pagination;
   [pagination](../packages/api/src/workflows/documents/documentEditAttributionPagination.ts)).
 
-Because the server does not know which updates a reader locally voided, the SDK
-filters void updates before surfacing attribution
-([void filtering](../packages/client-sdk/src/workflows/container-contents/attribution/attributionVoids.ts)).
+Because the server does not know which updates a reader locally voided, the
+client tracks final void verdicts per document
+([void verdict ledger](../packages/core/crates/tearleads-client/src/repos/verdicts.rs))
+and excludes voided updates before surfacing attribution.
 When a device holds no final void updates for the document, it reads the
 compact endpoint directly. When it holds any final void updates under its
 current judge, it pages `/attribution/ranges`, drops every range from a voided
@@ -145,14 +146,14 @@ Each view reads Loro metadata at the granularity that container provides:
   and binary-searches the per-peer segments
   ([character blame extraction](../packages/loro/src/document.ts),
   [blame lookup](../packages/client-sdk/src/data/documents/editAttributionBlame.ts),
-  [blame workflow](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts)).
+  [blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
   This yields live character counts for surviving text and contiguous
   highlighted prose runs.
 - **Structured fields and repeated rows**: contacts, cards, licenses, and
   row-based trackers store values in `LoroMap` registers, where Loro records
   only the last-editor `peerId` (`getLastEditor`), not a specific op counter
-  ([field blame](../packages/client-sdk/src/workflows/container-contents/attribution/documentFieldBlame.ts),
-  [row storage](../packages/client-sdk/src/data/documents/documentRowList.ts),
+  ([field blame](../packages/core/crates/tearleads-engine/src/editing/blame.rs),
+  [row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
   [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)).
   Rows read `createdByPeer` from `@createdAt` and `updatedByPeer` from
   `@updatedAt` (never the self-attested `@updatedBy` string). A peer resolves
@@ -177,8 +178,8 @@ writers when bounds are reached (see
 | Compact segments | 2,000 ([`MAX_COMPACT_ATTRIBUTION_SEGMENTS`](../packages/api/src/workflows/documents/documentEditAttribution.ts)) | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
 | Range page size | 500, default 100 (`MAX_ATTRIBUTION_RANGE_LIMIT`) | API rejects larger `limit` values with `400`. |
 | Ranges paged by client | 20,000 (`MAX_RANGES`) | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
-| Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts)) | [`computeDocumentBlame`](../packages/client-sdk/src/workflows/container-contents/attribution/documentCharacterBlame.ts) returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
-| Verified raw history | 20,000 updates ([`MAX_VERIFIED_HISTORY_UPDATES`](../packages/client-sdk/src/workflows/documents/history/documentHistoryRawPull.ts)) | `verifyHistory` returns `unavailable` with reason `too_large`. |
+| Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | [`compute_document_blame_report`](../packages/core/crates/tearleads-engine/src/editing/blame.rs) omits text blame so large notes do not stall opening Document Info; contributor op counts remain available. |
+| Verified raw history | 64 pull pages ([`MAX_PULL_PAGES_PER_SYNC`](../packages/core/crates/tearleads-engine/src/sync/step_doc_pull_dek.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` refuses boundedly once pagination reaches the page cap. |
 
 When attribution is incomplete, the UI distinguishes two cases:
 
@@ -196,7 +197,8 @@ version, verifies every write header signature, hash, key commitment, and
 decoded Loro span locally, rebuilds the document from scratch, compares it
 operation-for-operation against local history, and computes locally verified
 per-upload ranges
-([history provenance](../packages/client-sdk/src/workflows/documents/history/documentHistoryProvenance.ts),
+([history provenance](../packages/core/crates/tearleads-engine/src/editing/history_verify.rs),
+[raw history verification](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs),
 [history verification](developer/client-sdk/document-history.md#verifying-history)).
 
 ### What attribution proves and does not prove

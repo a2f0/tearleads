@@ -18,8 +18,8 @@ reference.
 - **Composition root**: where production adapters are wired to ports:
   [`src/Tearleads.ts`](../../../packages/client-sdk/src/Tearleads.ts),
   [`src/client/deviceFirst/`](../../../packages/client-sdk/src/client/deviceFirst/),
-  and the workflow runtime in
-  [`src/client/runtime/workflowRuntime.ts`](../../../packages/client-sdk/src/client/runtime/workflowRuntime.ts).
+  and the engine runtime shell in
+  [`src/client/runtime/engineRuntimeShell.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts).
 - **Scoped singleton**: one object per database or per domain scope, returned
   by a `getOrCreate…(scope)` function backed by a module-private `WeakMap`.
 

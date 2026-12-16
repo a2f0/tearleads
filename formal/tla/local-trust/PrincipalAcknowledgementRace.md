@@ -6,17 +6,17 @@ receipt or a later descendant.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `CapturePredecessor` | [`captureAcknowledgedPrincipalPredecessor`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts) owns sealed predecessor evidence before dispatch; retention authenticates this snapshot |
-| `Reader` | [`recoverScopedPrincipalPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverScopedPrincipalPolicyHistory.ts) saves a newer authenticated prefix and may admit its checkpoint before the originating acknowledgement |
-| `PinOnlyReader` | [`admitDocumentPurgePolicyCheckpoints`](../../../packages/client-sdk/src/data/keyingProjectionVerification/documentPurge/documentPurgePolicyCheckpoints.ts) pins a verified purge-proof source head without advancing this scope's prefix |
-| `UncoveredPin` | [`reconcileReceiptOnly`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/reconcileAcknowledgedPrincipalCurrent.ts) defers a receipt older than a pin that no scoped prefix covers with [`PrincipalHistoryEvidenceUnavailableError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryReferences.ts) instead of a rollback incident |
-| `UncoveredPinIsNotIncident` | `reconcileReceiptOnly` cannot prove receipt membership from a newer pin alone, so both honest and fork pins defer without an incident |
-| `RecoverAndRetry` / `RetryDeferredReceipt` | A later `recoverScopedPrincipalPolicyHistory` call covers the pin, then the host retries [`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts) with the same receipt |
-| `Prepare` | [`reconcileAcknowledgedPrincipalCurrent`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/reconcileAcknowledgedPrincipalCurrent.ts) authenticates the live prefix and proves the exact receipt and durable pin against its private history root |
-| `Commit` | `persistAcknowledgedPrincipalCurrents` compares both observed prefix progress and checkpoint inside one guarded transaction; it preserves newer progress and admits the compound receipt atomically |
-| `LostCAS` | [`PrincipalAcknowledgementChangedError`](../../../packages/client-sdk/src/data/persistence/principalCurrentAcknowledgementPersistence.ts) retries local reconciliation without repeating HTTP; it is an ordinary error, never an incident |
-| `ReceiptIsOnCurrentBranch` | [`selectRecoveredPrincipalHistory`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryReferences.ts) proves receipt membership in the current branch even when a reader advanced the version |
-| `ProgressIsMonotonic` | `persistAcknowledgedPrincipalCurrents` cannot replace a newer prefix or checkpoint with its older acknowledged head |
+| `CapturePredecessor` | [`seal_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) and [`open_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) own sealed predecessor mutation evidence before dispatch; [`assert_authored_principal_operation_receipt`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs) authenticates the receipt |
+| `Reader` | [`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs) and [`finalize_verified_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) save a newer authenticated prefix and admit its checkpoint before the originating acknowledgement |
+| `PinOnlyReader` | [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) (via [`commit_warmed_group_policies`](../../../packages/core/crates/tearleads-engine/src/sync/executor_principals.rs) and [`verify_and_commit_document_purge_proof`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)) pins a verified head without advancing this scope's prefix |
+| `UncoveredPin` | [`assert_no_checkpoint_rollback`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) and [`save_current_principal_policy_bundle`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs) guard a receipt older than a newer checkpoint pin without regressing or overwriting newer progress |
+| `UncoveredPinIsNotIncident` | `save_current_principal_policy_bundle` treats an older receipt against a newer durable checkpoint as a non-incident no-op until scoped history covers the pin |
+| `RecoverAndRetry` / `RetryDeferredReceipt` | A later `fetch_and_verify_principal_policy_history` call covers the pin, and [`persist_committed_group_policy_bundles`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_policy_persist.rs) or [`recover_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs) settles the receipt |
+| `Prepare` | [`load_verified_principal_history_entry`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_proof.rs) authenticates the live prefix and proves the receipt against its Merkle history root |
+| `Commit` | [`persist_verified_history_rows`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) writes entries, Merkle nodes, prefix, checkpoint, and policy bundle inside one `run_in_savepoint` transaction |
+| `LostCAS` | [`save_principal_history_prefix`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs) and [`discard_principal_history_prefix`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs) guard prefix updates against concurrent writers without recording an incident |
+| `ReceiptIsOnCurrentBranch` | [`verify_history_references`](../../../packages/core/crates/tearleads-core/src/keying/principal/history/references.rs) (via `load_verified_principal_history_entry`) proves receipt membership in the current branch even when a reader advanced the version |
+| `ProgressIsMonotonic` | `save_principal_history_prefix` and `advance_principal_policy_checkpoint` cannot replace a newer prefix or checkpoint with an older acknowledged head |
 
 Bounds are two principals, a predecessor, its acknowledged successor and one
 later descendant. One reader can recover either the receipt branch or a fork,
@@ -42,8 +42,6 @@ independently remove predecessor capture, receipt ancestry, monotonic
 publication, CAS retry, uncovered-pin deferral and the deferred receipt's
 recovery/retry.
 
-[`retainAcknowledgedPrincipalCurrents.pinRecovery.test.ts`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.pinRecovery.test.ts)
-admits a genuinely verified successor pin without its scoped prefix. The same
-receipt first defers without an incident or partial publication, then completes
-after scoped recovery on the honest branch or reports a fork without modifying
-the recovered state.
+[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
+exercises principal policy history checkpoints, rollback refusal, and concurrent
+fork detection in the Rust engine.

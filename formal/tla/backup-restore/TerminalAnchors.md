@@ -18,20 +18,20 @@ hash signed at it.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ObservePurge` | [`storeDocumentPurgeCheckpointInTransaction`](../../../packages/client-sdk/src/data/persistence/keyingCheckpoints/documentPurgeCheckpointPersistence.ts) |
-| `ObserveIncident` | [`appendSecurityIncident`](../../../packages/client-sdk/src/data/persistence/securityIncidentPersistence.ts) |
-| `AdvanceCheckpoint` | `advanceKeyingCheckpointsAtomically` |
-| `Preflight` | [`preflightSecurityAnchorRestore`](../../../packages/client-sdk/src/workflows/backup/backupDatabase.ts) |
-| `Restore` | [`restoreBackupDatabase`](../../../packages/client-sdk/src/workflows/backup/backupDatabase.ts) repeats the merge in its write transaction |
-| `Compatible` / `MergePins` | [`mergeDocumentPurgeCheckpointBackupTables`](../../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts), and the owner column in [`mergePrincipalPolicyCheckpointBackupTables`](../../../packages/client-sdk/src/data/backup/principalPolicyCheckpointBackupMerge.ts) |
-| `RestoredIncidents` | [`mergeSecurityIncidentBackupTables`](../../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts) |
-| `MergeCheckpoint` / `CheckpointsCompatible` | [`mergeAccessManifestCheckpointBackupTables`](../../../packages/client-sdk/src/data/backup/keyingCheckpointBackupMerge.ts) and the pin columns in `mergePrincipalPolicyCheckpointBackupTables` |
+| `ObservePurge` | [`record_document_purge_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) |
+| `ObserveIncident` | [`append_security_incident`](../../../packages/core/crates/tearleads-client/src/repos/incidents.rs) |
+| `AdvanceCheckpoint` | [`advance_access_manifest_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) and [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) |
+| `Preflight` | [`preflight_security_anchors`](../../../packages/core/crates/tearleads-engine/src/backup/anchors_reconcile.rs) |
+| `Restore` | [`restore_backup_database`](../../../packages/core/crates/tearleads-engine/src/backup/database.rs) repeats the merge in its write transaction |
+| `Compatible` / `MergePins` | [`merge_document_purge_checkpoints`](../../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs), and the owner column in [`merge_principal_policy_checkpoints`](../../../packages/core/crates/tearleads-client/src/backup/anchors.rs) |
+| `RestoredIncidents` | [`merge_security_incidents`](../../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
+| `MergeCheckpoint` / `CheckpointsCompatible` | [`merge_access_manifest_checkpoints`](../../../packages/core/crates/tearleads-client/src/backup/anchors.rs) and the pin columns in `merge_principal_policy_checkpoints` |
 
 Every production anchor table is one of the three kinds, except that a
 principal checkpoint row also carries its immutable owner;
-[`securityAnchorBackupColumns`](../../../packages/client-sdk/src/data/backup/securityAnchorBackupMerge.ts)
+[`is_security_anchor_table_name`](../../../packages/core/crates/tearleads-client/src/backup/table.rs)
 lists them, and
-[`mergeSecurityAnchorBackupTables`](../../../packages/client-sdk/src/data/backup/securityAnchorBackupMerge.ts)
+[`merge_all_security_anchors`](../../../packages/core/crates/tearleads-engine/src/backup/anchors_reconcile.rs)
 merges each by its kind:
 
 | Table | Kind | Merge |

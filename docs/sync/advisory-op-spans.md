@@ -105,7 +105,7 @@ reported as such, and is never read again under that judge. A new decoder
 judges it from zero. An update that imports on a retry joins. The app asks its
 user to reload after a page's first failure and reloads only on that press,
 once
-[`prepareRuntimeRestart`](../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+[`transition_loro_runtime_health`](../../packages/core/crates/tearleads-client/src/subsystems/loro.rs)
 lets the read windows close; each reload counts the update once more ([runtime
 restart](../developer/client-sdk/runtime-behavior.md#runtime-restart)).
 
@@ -159,7 +159,7 @@ exclusive process lock (`StoreLock` in
 [`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
 for `tearleads-host`), and the native CLI supplies no `navigator.locks` lock
 manager
-([`loroLifetime.ts`](../../packages/client-sdk/src/data/documents/shared/sync/loroLifetime.ts)),
+([`subsystems/loro.rs`](../../packages/core/crates/tearleads-client/src/subsystems/loro.rs)),
 so CLI runs open no read windows regardless of the process store lock. Any
 other host whose database outlives its process must hold a lifetime lock or
 mark its clean exits.
@@ -209,7 +209,7 @@ The count includes the updates the reader voided, so a container listing's
 ([container metadata under lost hints](./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints)).
 A create or registration that commits a container's metadata seed stores the
 cursor that seed stands for
-([`recordCommittedSeedProgressInTransaction`](../../packages/client-sdk/src/data/persistence/documents/records/committedSeedProgress.ts)):
+([`record_committed_seed_progress`](../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)):
 the seed is its new document's one update, so the cursor names it with a count
 of 1, and a listing of a container this device created owes it no read. Its next
 pull sends the cursor as `processedThroughUpdateId`. The server then starts the
@@ -282,7 +282,7 @@ cursor, because what it judged is the server's history, not the record's.
 While an update is unsettled after a runtime failure, the cursor stays before
 it, so a bind or detach on that document is refused until the update imports
 or is voided: at most
-[`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
+[`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs)
 process lifetimes, never a wait on another device.
 [`AttachmentBindDocumentVersion`](../../formal/tla/blob-attachments/AttachmentBindDocumentVersion.md)
 and

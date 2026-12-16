@@ -10,12 +10,12 @@ fail and rearm once. Each callback can time out once without releasing its token
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Start` / `BoundedWorkers` | [`runRequestedSyncLanes`](../../../packages/client-sdk/src/data/sync/coordinatorPump.ts) admits up to [`DOCUMENT_LANE_CONCURRENCY`](../../../packages/client-sdk/src/data/sync/coordinatorPump.ts) document callbacks |
-| `StructuralBarrier` | `runRequestedSyncLanes` drains running documents before structural work and blocks new documents behind a structural request |
-| `ExclusiveLane` / `Watchdog` | [`transitionSyncLaneRun`](../../../packages/client-sdk/src/data/sync/syncLaneMachine.ts) keeps the run's token when the watchdog in [`runCoordinatorLane`](../../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) abandons it; only [`settleAbandonedSyncLaneRun`](../../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) frees the lane |
-| `RequestOnce` / `TrailingRequestSurvives` | [`requestLaneSync`](../../../packages/client-sdk/src/data/sync/coordinatorPump.ts) coalesces a trailing request without completion clearing it |
-| `Fail` / `BackoffIsLocal` | `runCoordinatorLane` backs a failed lane off for [`FAILED_LANE_REARM_BACKOFF_MS`](../../../packages/client-sdk/src/data/sync/coordinatorLaneRun.ts) while [`selectNextRequestedLane`](../../../packages/client-sdk/src/data/sync/coordinatorPump.ts) admits healthy peers |
-| `Finish` / `AllLanesProgress` | `runCoordinatorLane` releases workers and wakes the pump; late callbacks retain exclusive ownership until settlement |
+| `Start` / `BoundedWorkers` | [`select_coordinator_lane`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) and [`SyncLaneScheduler.admit_next`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) admit up to [`DOCUMENT_LANE_CONCURRENCY`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) document callbacks |
+| `StructuralBarrier` | `select_coordinator_lane` drains running documents before [`SyncLanePhase.Structural`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) work and blocks new [`SyncLanePhase.Document`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) lanes behind a pending structural request |
+| `ExclusiveLane` / `Watchdog` | [`transition_sync_lane_run`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) keeps the run's token in [`SyncLaneRun.Abandoned`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) on [`SyncLaneRunEvent.TimeOut`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) ([`owns_live_run`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs)); only [`SyncLaneRunEvent.Settle`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) with the matching token frees the lane |
+| `RequestOnce` / `TrailingRequestSurvives` | [`SyncLaneScheduler.request_immediate`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) and [`transition_sync_lane_request`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) coalesce a trailing request without completion clearing it |
+| `Fail` / `BackoffIsLocal` | [`SyncLaneScheduler.settle_failure`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) backs a failed lane off with [`DEFAULT_LANE_BACKOFF_MS`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) (`SyncLaneRun.BackingOff`) while `select_coordinator_lane` admits healthy peers |
+| `Finish` / `AllLanesProgress` | [`SyncLaneScheduler.settle_success`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) and [`SyncLaneScheduler.expire_timers`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) release workers and wake due lanes; late callbacks retain exclusive ownership until settlement |
 
 Safety checks cover capacity, the phase barrier at admission, lane exclusivity,
 and preservation of a trailing request. Backoff locality is an eligibility
@@ -38,7 +38,7 @@ concurrency and watchdog tests exercise those production seams.
 The model abstracts timestamps, dynamic lane registration, disposal, priority
 ranking, byte transfers, and document/SQL/cryptographic behavior. It does not
 model pump teardown, wake-up delivery, or the
-[`hasRunnableLaneWork`](../../../packages/client-sdk/src/data/sync/coordinatorPump.ts)
+[`SyncLaneScheduler.has_runnable_work`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs)
 restart check; runtime regressions cover those mechanisms. Negative controls
 mutate model guards, so they establish property sensitivity within this
 abstraction, not automatic detection of arbitrary implementation faults. It is
