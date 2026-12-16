@@ -15,6 +15,7 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
+    FULL_RESCAN_REVALIDATION_PREFIX, is_full_rescan_revalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
     settle_document_lane_revalidation, touch_container_sync_watermark_checked_at,
 };
@@ -398,11 +399,16 @@ pub(super) fn finish_document_lane_page_state<S: StoragePort + ?Sized>(
         None => false,
     };
     if skipped_for_placement {
+        let prefix = if is_full_rescan_revalidation(settle_revision) {
+            FULL_RESCAN_REVALIDATION_PREFIX
+        } else {
+            ""
+        };
         request_document_lane_revalidations(
             tx,
             &[DocumentLaneRevalidation {
                 container_id: container_id.to_owned(),
-                revision: format!("placement-skip:{now_iso}"),
+                revision: format!("{prefix}placement-skip:{now_iso}"),
                 requested_at: now_iso.to_owned(),
             }],
         )?;

@@ -81,18 +81,17 @@ pub(crate) fn resolve_relink_primary(
     existing_primary: Option<&str>,
     next_links: &BTreeSet<String>,
 ) -> Result<String, EditingError> {
-    target
-        .filter(|cid| next_links.contains(*cid))
-        .or_else(|| existing_primary.filter(|cid| next_links.contains(*cid)))
-        .or_else(|| next_links.iter().next().map(String::as_str))
-        .map(str::to_owned)
-        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
+    let primary = fallback_primary_container(target, existing_primary, next_links);
+    if primary.is_empty() {
+        Err(EditingError::InvalidInput(
+            "empty destination container set".to_owned(),
+        ))
+    } else {
+        Ok(primary)
+    }
 }
 
-/// Marks a parked `document.placement` intent as reconciled to a full server
-/// head: clears `document_intent_link_targets`, resets `replace_linked_containers = 0`,
-/// and records `hold_kind = 'placement_reconciled'` so access recomputation and
-/// cancellation treat local links as authoritative rather than a legacy live move.
+/// Marks a parked `document.placement` intent reconciled to a full server head.
 pub(crate) fn mark_parked_placement_reconciled<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent_id: &str,
@@ -115,8 +114,7 @@ pub(crate) fn mark_parked_placement_reconciled<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Marks any parked (non-replayable) `document.placement` intent for
-/// `server_doc_id` as reconciled after a full server head replaces local links.
+/// Marks any parked `document.placement` intent for `server_doc_id` reconciled.
 pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
@@ -130,9 +128,7 @@ pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Deletes a parked (non-replayable) `document.placement` intent when it is in
-/// [`ParkedPlacementState::Reconciled`]. Unreconciled parked moves keep their
-/// failure visible until explicitly reverted.
+/// Deletes a parked `document.placement` intent when already `Reconciled`.
 pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     server_doc_id: &str,
@@ -279,6 +275,27 @@ fn invert_placement_intent_links<S: StoragePort + ?Sized>(
     Ok(restored)
 }
 
+fn reset_lanes_for_full_rescan<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    lanes: &BTreeSet<String>,
+    revision: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let mut requests = Vec::with_capacity(lanes.len());
+    for cid in lanes {
+        let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Documents(cid.clone()))?;
+        requests.push(DocumentLaneRevalidation {
+            container_id: cid.clone(),
+            revision: revision.to_owned(),
+            requested_at: now_iso.to_owned(),
+        });
+    }
+    if !requests.is_empty() {
+        request_document_lane_revalidations(tx, &requests)?;
+    }
+    Ok(())
+}
+
 /// Resets document-lane watermarks and requests durable revalidations for
 /// non-optimistic lanes when a refused placement move parks unreconciled.
 pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort + ?Sized>(
@@ -316,19 +333,8 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
             let _ = lanes.insert(cid);
         }
     }
-    let mut requests = Vec::with_capacity(lanes.len());
-    for cid in lanes {
-        let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Documents(cid.clone()))?;
-        requests.push(DocumentLaneRevalidation {
-            container_id: cid,
-            revision: format!("{FULL_RESCAN_REVALIDATION_PREFIX}{}:{now_iso}", intent.id),
-            requested_at: now_iso.to_owned(),
-        });
-    }
-    if !requests.is_empty() {
-        request_document_lane_revalidations(tx, &requests)?;
-    }
-    Ok(())
+    let rev = format!("{FULL_RESCAN_REVALIDATION_PREFIX}{}:{now_iso}", intent.id);
+    reset_lanes_for_full_rescan(tx, &lanes, &rev, now_iso)
 }
 
 fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
@@ -355,13 +361,9 @@ fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Handles a pure cancel call to `relink_document` (no target/source/add/remove/replace):
-/// - If the placement intent is already `ParkedPlacementState::Reconciled`, deletes it
-///   directly without altering local links or requiring purge/container/write checks.
-/// - Otherwise verifies the document is not remotely purged and restored containers still
-///   exist, inverts the intent's persisted `document_intent_link_targets` (`Link` ->
-///   remove, `Unlink` -> restore, `Keep` -> leave untouched; legacy fallback when empty),
-///   restores projections, deletes the intent, and recomputes effective access atomically.
+/// Pure cancel for `relink_document`: dismisses `Reconciled` parked intents
+/// directly, or validates purge/restored containers, inverts persisted
+/// `document_intent_link_targets`, deletes the intent, and recomputes access.
 pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: Option<&str>,
@@ -383,15 +385,18 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
     };
 
     let expected_org = proj.as_ref().and_then(|p| p.organization_id.as_deref());
+    let unchanged = |changed: bool| {
+        (
+            changed,
+            fallback_primary.clone(),
+            current_links.iter().cloned().collect(),
+        )
+    };
     let mut inner_err: Option<EditingError> = None;
     let sp = run_in_savepoint(storage, "cancel_document_placement", |tx| {
         let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
         else {
-            return Ok((
-                false,
-                fallback_primary.clone(),
-                current_links.iter().cloned().collect(),
-            ));
+            return Ok(unchanged(false));
         };
         if !is_replayable_placement_intent(&prev)
             && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
@@ -401,19 +406,11 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
                 LocalIntentLane::DocumentPlacement,
                 server_doc_id,
             )?;
-            return Ok((
-                deleted,
-                fallback_primary.clone(),
-                current_links.iter().cloned().collect(),
-            ));
+            return Ok(unchanged(deleted));
         }
         let restored = invert_placement_intent_links(tx, &prev, &current_links)?;
         if restored.is_empty() {
-            return Ok((
-                false,
-                fallback_primary.clone(),
-                current_links.iter().cloned().collect(),
-            ));
+            return Ok(unchanged(false));
         }
         let newly_restored: BTreeSet<String> =
             restored.difference(&current_links).cloned().collect();
@@ -445,6 +442,13 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             LocalIntentLane::DocumentPlacement,
             server_doc_id,
         )?;
+        if !is_replayable_placement_intent(&prev) && !newly_restored.is_empty() {
+            let rev = format!(
+                "{FULL_RESCAN_REVALIDATION_PREFIX}cancel:{}:{now_iso}",
+                prev.id
+            );
+            reset_lanes_for_full_rescan(tx, &newly_restored, &rev, now_iso)?;
+        }
         let _ = recompute_documents_effective_access_for_server_ids(tx, &[server_doc_id])?;
         Ok((true, next_primary, next_links_vec))
     });

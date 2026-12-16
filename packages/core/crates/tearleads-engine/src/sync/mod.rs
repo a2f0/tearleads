@@ -98,6 +98,8 @@ mod executor_doc_adopt_park_tests;
 #[cfg(test)]
 mod executor_doc_adopt_placement_tests;
 #[cfg(test)]
+mod executor_doc_adopt_sync_tests;
+#[cfg(test)]
 mod executor_doc_adopt_tests;
 mod executor_doc_ops;
 mod executor_doc_promote;
