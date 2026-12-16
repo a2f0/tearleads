@@ -244,6 +244,25 @@ fn export_stream_chunks(
         assert_eq!(chunk.byte_length as usize, chunk.data.len());
         total_read += u64::from(chunk.byte_length);
         assert_eq!(chunk.bytes_read, total_read);
+        if idx == 0 {
+            let reread: ReadBackupExportChunkResponse = src.call(
+                READ_EXPORT_CHUNK,
+                &ReadBackupExportChunkRequest {
+                    session_id: begin.session_id.clone(),
+                    chunk_index: Some(0),
+                },
+            )?;
+            assert_eq!(reread.data, chunk.data);
+            assert_eq!(reread.bytes_read, total_read);
+            src.expect_err(
+                READ_EXPORT_CHUNK,
+                &ReadBackupExportChunkRequest {
+                    session_id: begin.session_id.clone(),
+                    chunk_index: Some(5),
+                },
+                ErrorCode::InvalidArgument,
+            )?;
+        }
         chunks.push(chunk.data.clone());
         if chunk.done {
             break;
@@ -266,6 +285,56 @@ fn export_stream_chunks(
         ErrorCode::NotFound,
     )?;
     Ok((chunks, begin.total_bytes))
+}
+
+fn append_req(
+    session_id: &str,
+    data: Vec<u8>,
+    chunk_index: u32,
+) -> AppendBackupRestoreChunkRequest {
+    AppendBackupRestoreChunkRequest {
+        session_id: session_id.to_owned(),
+        data,
+        chunk_index: Some(chunk_index),
+    }
+}
+
+fn restore_stream_chunks(
+    dst: &mut ProtoHarness,
+    session_id: &str,
+    chunks: &[Vec<u8>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let first_chunk = chunks.first().ok_or("missing chunk 0")?.clone();
+    dst.expect_err(
+        APPEND_RESTORE_CHUNK,
+        &append_req(session_id, first_chunk, 3),
+        ErrorCode::InvalidArgument,
+    )?;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let idx_u32 = u32::try_from(idx)?;
+        let appended: AppendBackupRestoreChunkResponse = dst.call(
+            APPEND_RESTORE_CHUNK,
+            &append_req(session_id, chunk.clone(), idx_u32),
+        )?;
+        assert_eq!(appended.chunk_index, idx_u32);
+        if idx == 0 {
+            let retry: AppendBackupRestoreChunkResponse = dst.call(
+                APPEND_RESTORE_CHUNK,
+                &append_req(session_id, chunk.clone(), 0),
+            )?;
+            assert_eq!(retry.total_bytes_received, appended.total_bytes_received);
+            let mut altered = chunk.clone();
+            if let Some(first) = altered.first_mut() {
+                *first ^= 0xff;
+            }
+            dst.expect_err(
+                APPEND_RESTORE_CHUNK,
+                &append_req(session_id, altered, 0),
+                ErrorCode::InvalidArgument,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -316,17 +385,7 @@ fn proto_streaming_backup_export_restore_and_abort_round_trip()
         },
     )?;
     let before_rev = dst.slice_rev("explorer")?.unwrap_or(0);
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let appended: AppendBackupRestoreChunkResponse = dst.call(
-            APPEND_RESTORE_CHUNK,
-            &AppendBackupRestoreChunkRequest {
-                session_id: begin_restore.session_id.clone(),
-                data: chunk.clone(),
-                chunk_index: Some(u32::try_from(idx)?),
-            },
-        )?;
-        assert_eq!(appended.chunk_index, u32::try_from(idx)?);
-    }
+    restore_stream_chunks(&mut dst, &begin_restore.session_id, &chunks)?;
     assert_eq!(dst.slice_rev("explorer")?.unwrap_or(0), before_rev);
 
     let finished_restore: FinishBackupRestoreResponse = dst.call(
@@ -339,4 +398,31 @@ fn proto_streaming_backup_export_restore_and_abort_round_trip()
     assert_eq!(finished_restore.restored_blob_count, 1);
     assert!(dst.slice_rev("explorer")?.unwrap_or(0) > before_rev);
     assert_restored_blob(&mut dst)
+}
+
+#[test]
+fn proto_backup_session_limit_maps_to_resource_exhausted() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut h = seed_backup_source()?;
+    let req = BeginBackupRestoreRequest {
+        password: None,
+        allow_unencrypted: true,
+        trust_domain: None,
+        total_bytes: None,
+        encryption: None,
+    };
+    let mut session_ids = Vec::new();
+    for _ in 0..4 {
+        let resp: BeginBackupRestoreResponse = h.call(BEGIN_RESTORE, &req)?;
+        session_ids.push(resp.session_id);
+    }
+    h.expect_err(BEGIN_RESTORE, &req, ErrorCode::ResourceExhausted)?;
+    for sid in session_ids {
+        let aborted: AbortBackupSessionResponse = h.call(
+            ABORT_SESSION,
+            &AbortBackupSessionRequest { session_id: sid },
+        )?;
+        assert!(aborted.aborted);
+    }
+    Ok(())
 }

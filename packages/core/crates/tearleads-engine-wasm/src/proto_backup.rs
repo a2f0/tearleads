@@ -157,19 +157,40 @@ fn parse_export_req<'a, R: ExportRequestFields>(
     Ok((resolve_enc(state, req.encryption())?, input))
 }
 
+struct FinalizedRestore {
+    table_count: u64,
+    row_count: u64,
+    restored_blob_count: u64,
+    rebuilt_fts_tables: u64,
+    signing_fingerprint: Option<String>,
+}
+
+macro_rules! into_restore_resp {
+    ($resp:ident, $fin:expr) => {{
+        let fin: FinalizedRestore = $fin;
+        $resp {
+            table_count: fin.table_count,
+            row_count: fin.row_count,
+            restored_blob_count: fin.restored_blob_count,
+            rebuilt_fts_tables: fin.rebuilt_fts_tables,
+            signing_fingerprint: fin.signing_fingerprint,
+        }
+    }};
+}
+
 fn finalize_restore(
     state: &mut WasmEngineState,
     restored: RestoreLocalBackupResult,
-) -> (u64, u64, u64, u64, Option<String>) {
+) -> FinalizedRestore {
     state.editing_sessions.clear();
     state.bump_slices(&SliceId::ALL);
-    (
-        restored.manifest.summary.table_count,
-        restored.manifest.summary.row_count,
-        usize_to_u64(restored.restored_blob_count),
-        usize_to_u64(restored.rebuilt_fts_tables),
-        restored.manifest.source.signing_fingerprint,
-    )
+    FinalizedRestore {
+        table_count: restored.manifest.summary.table_count,
+        row_count: restored.manifest.summary.row_count,
+        restored_blob_count: usize_to_u64(restored.restored_blob_count),
+        rebuilt_fts_tables: usize_to_u64(restored.rebuilt_fts_tables),
+        signing_fingerprint: restored.manifest.source.signing_fingerprint,
+    }
 }
 
 impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_, H> {
@@ -228,15 +249,10 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
             trust_domain,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let (table_count, row_count, restored_blob_count, rebuilt_fts_tables, signing_fingerprint) =
-            finalize_restore(self.state, restored);
-        Ok(RestoreBackupResponse {
-            table_count,
-            row_count,
-            restored_blob_count,
-            rebuilt_fts_tables,
-            signing_fingerprint,
-        })
+        Ok(into_restore_resp!(
+            RestoreBackupResponse,
+            finalize_restore(self.state, restored)
+        ))
     }
 
     fn begin_backup_export(
@@ -313,15 +329,10 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         let password = validate_opt_non_empty(request.password.as_deref(), "password")?;
         let restored = finish_backup_restore_core(self.host, self.state, sid, password)
             .map_err(EngineProtoError::from_cmd_err)?;
-        let (table_count, row_count, restored_blob_count, rebuilt_fts_tables, signing_fingerprint) =
-            finalize_restore(self.state, restored);
-        Ok(FinishBackupRestoreResponse {
-            table_count,
-            row_count,
-            restored_blob_count,
-            rebuilt_fts_tables,
-            signing_fingerprint,
-        })
+        Ok(into_restore_resp!(
+            FinishBackupRestoreResponse,
+            finalize_restore(self.state, restored)
+        ))
     }
 
     fn abort_backup_session(

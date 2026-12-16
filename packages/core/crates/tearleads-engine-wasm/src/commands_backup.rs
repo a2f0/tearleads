@@ -19,14 +19,14 @@ use crate::host_bridge::{
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 
-/// Upper bound on backup archive size accepted or emitted through
+/// Upper bound on single-call backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (256 MiB).
 ///
-/// Note: archives currently cross the JSON+base64 command envelope in both
-/// directions, which expands peak WASM + JS memory to roughly 5× the archive
-/// byte length and retains grown WASM linear memory until `dispose()`. Keep
-/// browser Dedicated Worker backups well below this hard ceiling until binary
-/// chunked streaming lands in Stage 4B-2.
+/// Sync WASM and native hosts transfer archives and 4 MiB streaming chunks over
+/// binary Protobuf (`EngineBackupService`, zero base64); `AsyncEngineHost`
+/// bridges still use JSON+base64 until async Protobuf transport lands. Prefer
+/// the chunked streaming RPCs for large browser Dedicated Worker backups so
+/// WASM linear memory stays bounded.
 pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_BACKUP_BASE64_LEN: usize = MAX_BACKUP_ARCHIVE_BYTES.div_ceil(3) * 4;
 

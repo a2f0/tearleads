@@ -31,6 +31,9 @@ export function createEngineBackupServiceClient(transport: CoreWasmTransport): E
   return {
     exportBackup(request) {
       assertWellFormedString("password", request?.password);
+      assertWellFormedString("database id", request?.databaseId);
+      assertWellFormedString("signing fingerprint", request?.signingFingerprint);
+      assertWellFormedString("user agent", request?.userAgent);
       assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBackupService/ExportBackup", ExportBackupRequestSchema, ExportBackupResponseSchema, request);
     },
@@ -46,6 +49,9 @@ export function createEngineBackupServiceClient(transport: CoreWasmTransport): E
     },
     beginBackupExport(request) {
       assertWellFormedString("password", request?.password);
+      assertWellFormedString("database id", request?.databaseId);
+      assertWellFormedString("signing fingerprint", request?.signingFingerprint);
+      assertWellFormedString("user agent", request?.userAgent);
       assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBackupService/BeginBackupExport", BeginBackupExportRequestSchema, BeginBackupExportResponseSchema, request);
     },

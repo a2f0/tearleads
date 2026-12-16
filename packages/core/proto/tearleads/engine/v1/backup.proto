@@ -26,9 +26,9 @@ message ExportBackupRequest {
   bool allow_unencrypted = 2;
   optional bool include_blobs = 3;
   optional uint32 kdf_iterations = 4;
-  optional string database_id = 5;
-  optional string signing_fingerprint = 6;
-  optional string user_agent = 7;
+  optional string database_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string signing_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_agent = 7 [(tearleads.core.v1.require_well_formed) = true];
   optional BlobEncryptionOverride encryption = 8;
 }
 
@@ -80,9 +80,9 @@ message BeginBackupExportRequest {
   optional bool include_blobs = 3;
   optional uint32 kdf_iterations = 4;
   optional uint32 chunk_size_bytes = 5;
-  optional string database_id = 6;
-  optional string signing_fingerprint = 7;
-  optional string user_agent = 8;
+  optional string database_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string signing_fingerprint = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_agent = 8 [(tearleads.core.v1.require_well_formed) = true];
   optional BlobEncryptionOverride encryption = 9;
 }
 
