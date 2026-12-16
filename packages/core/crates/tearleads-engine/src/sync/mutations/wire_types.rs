@@ -235,6 +235,25 @@ pub fn classify_container_mutation_http_error(err: SyncError) -> SyncError {
     }
 }
 
+pub(crate) fn classify_parkable_intent_http_error<'a>(
+    err: &SyncError,
+    denied_code: &'a str,
+) -> Option<(LocalIntentSyncStatus, &'a str)> {
+    match err {
+        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
+            Some((LocalIntentSyncStatus::Denied, denied_code))
+        }
+        SyncError::HttpStatus { status: 404, .. } => {
+            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
+        }
+        SyncError::HttpStatus {
+            status: 400 | 409 | 422,
+            ..
+        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
+        _ => None,
+    }
+}
+
 /// Classifies terminal 4xx HTTP / 2FA intent-replay errors into `local_intents`
 /// error state via CAS and returns `Ok(true)` when parked; transient failures
 /// propagate as `Err(err)`.
@@ -249,24 +268,11 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     denied_code: &str,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let classification = match &err {
-        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
-            Some((LocalIntentSyncStatus::Denied, denied_code))
-        }
-        SyncError::HttpStatus { status: 404, .. } => {
-            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
-        }
-        SyncError::HttpStatus {
-            status: 400 | 409 | 422,
-            ..
-        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
-        _ => None,
-    };
-    let Some((status, code)) = classification else {
+    let Some((status, code)) = classify_parkable_intent_http_error(&err, denied_code) else {
         return Err(err);
     };
     let msg = err.to_string();
-    let _ = record_local_intent_error_cas(
+    let parked = record_local_intent_error_cas(
         storage,
         &RecordIntentErrorCas {
             lane,
@@ -280,7 +286,7 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
             now_iso,
         },
     )?;
-    Ok(true)
+    Ok(parked)
 }
 
 /// Returns `true` when `err` explicitly reports that a document targeted by a

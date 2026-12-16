@@ -1,10 +1,12 @@
 //! Discovery-time adoption and 409 conflict adoption for local-only documents
 //! (`documents.document_id IS NULL`) using deterministic `derive_stable_document_id`.
 
-use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
-    get_document, get_document_projection, list_document_container_links,
+    DocumentRecord, DocumentSyncFailure, clear_document_create_targets,
+    delete_document_local_records, find_document_by_server_id, get_document,
+    get_document_projection, list_document_container_links, list_document_create_targets,
     replace_document_container_links, set_document_sync_failure,
     update_document_projection_container, upsert_document,
 };
@@ -21,7 +23,13 @@ use crate::materializer::delete_document_projections;
 use super::SyncError;
 use super::containers_types::build_discovered_document_record;
 use super::containers_wire::ContainerDocumentSummaryWire;
+use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_move::{
+    AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
+    classify_birth_manifest_match, extract_adopted_manifest_meta,
+    find_discovery_adoption_candidate, record_adopt_failure, resolve_local_move_target,
+};
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
@@ -152,94 +160,24 @@ pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Siz
     Ok(true)
 }
 
-fn is_birth_manifest(entry: &serde_json::Value) -> bool {
-    let is_create_event = entry
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("eventType"))
-        .and_then(serde_json::Value::as_str)
-        == Some("document.create");
-    let is_epoch_1 = entry
-        .get("state")
-        .and_then(|s| s.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .or_else(|| entry.get("epoch").and_then(serde_json::Value::as_i64))
-        == Some(1);
-    is_create_event || is_epoch_1
-}
-
-#[inline(never)]
-fn birth_manifest_matches_create(
-    doc_proj: &serde_json::Value,
-    expected_org_id: &str,
-    container_id: &str,
-    author_user_id: &str,
-) -> bool {
-    let current = doc_proj.get("documentManifest");
-    let current_org = current
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    if current_org != Some(expected_org_id) {
-        return false;
-    }
-    let birth = doc_proj
-        .get("documentManifestHistory")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
-        .or_else(|| current.filter(|m| is_birth_manifest(m)));
-    let Some(birth) = birth else {
-        return false;
+pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    let Some(existing_remote) = find_document_by_server_id(storage, app_kind, document_id)? else {
+        return Ok(false);
     };
-    let birth_state = birth.get("state");
-    let birth_org = birth_state
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    let born_in_container = birth_state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(container_id)));
-    let birth_signer = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(serde_json::Value::as_str);
-    birth_org == Some(expected_org_id)
-        && born_in_container
-        && birth_signer.is_none_or(|uid| uid == author_user_id)
-}
-
-fn extract_adopted_manifest_meta(
-    doc_proj: &serde_json::Value,
-    fallback_container_id: &str,
-) -> (Vec<String>, i64, Option<String>) {
-    let manifest = doc_proj.get("documentManifest");
-    let state = manifest.and_then(|m| m.get("state"));
-    let current_linked: Vec<String> = state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .filter(|ids: &Vec<String>| !ids.is_empty())
-        .unwrap_or_else(|| vec![fallback_container_id.to_owned()]);
-    let access_epoch = state
-        .and_then(|s| s.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .or_else(|| {
-            manifest
-                .and_then(|m| m.get("epoch"))
-                .and_then(serde_json::Value::as_i64)
-        })
-        .unwrap_or(1);
-    let access_hash = manifest
-        .and_then(|m| m.get("manifestHash"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    (current_linked, access_epoch, access_hash)
+    if existing_remote.local_id == local_id
+        || existing_remote.local_id != document_id
+        || !list_queued_history_updates(storage, app_kind, &existing_remote.local_id)?.is_empty()
+    {
+        return Ok(false);
+    }
+    delete_document_projections(storage, &existing_remote.local_id)?;
+    let _ = delete_document_local_records(storage, app_kind, &existing_remote.local_id)?;
+    Ok(true)
 }
 
 fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
@@ -268,11 +206,7 @@ fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
             document_id: Some(document_id.to_owned()),
         }));
     }
-    let is_unedited_discovery_shell = existing_remote.local_id == document_id
-        && list_queued_history_updates(storage, app_kind, &existing_remote.local_id)?.is_empty();
-    if is_unedited_discovery_shell {
-        delete_document_projections(storage, &existing_remote.local_id)?;
-        let _ = delete_document_local_records(storage, app_kind, &existing_remote.local_id)?;
+    if discard_unedited_discovery_shell(storage, app_kind, local_id, document_id)? {
         return Ok(None);
     }
     Ok(Some(LocalDocumentPromoteOutcome::AlreadyExists {
@@ -285,10 +219,11 @@ fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn adopt_conflicted_document_manifest<S, H, K>(
+pub(super) fn adopt_conflicted_document_manifest<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
     app_kind: &str,
     local_id: &str,
@@ -301,6 +236,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let doc_proj = match fetch_and_verify_document_projection(
         exec,
@@ -312,15 +248,12 @@ where
     ) {
         Ok(proj) => proj,
         Err(SyncError::HttpStatus { status: 403, .. }) => {
-            let _ = set_document_sync_failure(
+            record_adopt_failure(
                 storage,
                 app_kind,
                 local_id,
-                &DocumentSyncFailure::Failed {
-                    code: Some("write_access_denied".to_owned()),
-                    message: "Write access to this document was lost".to_owned(),
-                    attempted_at: now_iso.to_owned(),
-                },
+                Some("write_access_denied"),
+                "Write access to this document was lost",
                 now_iso,
             )?;
             return Ok(LocalDocumentPromoteOutcome::AccessDenied {
@@ -331,21 +264,22 @@ where
         Err(err) => return Err(err),
     };
     let author_user_id = exec.author().signer_user_id.clone();
-    if !birth_manifest_matches_create(&doc_proj, expected_org_id, container_id, &author_user_id) {
-        let msg = "Document create conflict belongs to another container or organization";
-        let _ = set_document_sync_failure(
-            storage,
-            app_kind,
-            local_id,
-            &DocumentSyncFailure::Failed {
-                code: None,
-                message: msg.to_owned(),
-                attempted_at: now_iso.to_owned(),
-            },
-            now_iso,
-        )?;
-        return Err(SyncError::protocol(msg));
-    }
+    let prior_targets = list_document_create_targets(storage, app_kind, local_id)?;
+    let (birth_linked_ids, matched_prior) = match classify_birth_manifest_match(
+        &doc_proj,
+        expected_org_id,
+        container_id,
+        &prior_targets,
+        &author_user_id,
+    ) {
+        BirthManifestMatch::Foreign => {
+            let msg = "Document create conflict belongs to another container or organization";
+            record_adopt_failure(storage, app_kind, local_id, None, msg, now_iso)?;
+            return Err(SyncError::protocol(msg));
+        }
+        BirthManifestMatch::CurrentTarget { birth_linked_ids } => (birth_linked_ids, false),
+        BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => (birth_linked_ids, true),
+    };
     let (current_linked, access_epoch, access_hash) =
         extract_adopted_manifest_meta(&doc_proj, container_id);
     if let Some(early) = resolve_existing_remote_conflict(
@@ -358,7 +292,7 @@ where
     )? {
         return Ok(early);
     }
-    let link_refs: Vec<&str> = current_linked.iter().map(String::as_str).collect();
+    let move_intent_id = random_uuid_v4(rng)?;
     run_in_savepoint(storage, "adopt_conflicted_local_doc", |tx| {
         let Some(mut live) = get_document(tx, app_kind, local_id)? else {
             return Ok(());
@@ -366,19 +300,32 @@ where
         if live.document_id.is_some() {
             return Ok(());
         }
+        let local_move_target = resolve_local_move_target(
+            tx,
+            local_id,
+            container_id,
+            &birth_linked_ids,
+            matched_prior,
+        )?;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = access_epoch;
         live.access_state_hash.clone_from(&access_hash);
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
         let _ = upsert_document(tx, &live)?;
-        update_local_document_projection_and_links(
+        clear_document_create_targets(tx, app_kind, local_id)?;
+        apply_adopted_links_and_optional_move(
             tx,
-            local_id,
-            document_id,
-            Some(expected_org_id),
-            &link_refs,
-            now_iso,
+            &AdoptedLinksSpec {
+                local_id,
+                document_id,
+                org_id: expected_org_id,
+                birth_linked: &birth_linked_ids,
+                server_linked: &current_linked,
+                local_move_target: local_move_target.as_deref(),
+                move_intent_id: &move_intent_id,
+                now_iso,
+            },
         )
     })?;
     Ok(LocalDocumentPromoteOutcome::Created {
@@ -387,71 +334,120 @@ where
     })
 }
 
+pub(super) enum DiscoveryAdoption {
+    NoMatch,
+    Adopted(Box<DocumentRecord>),
+    /// Multiple or unlinked attempted create targets make the birth folder
+    /// ambiguous without reading the signed birth manifest; leave the local
+    /// create pending so the verified 409 path decides without creating a shell.
+    DeferToCreateRetry,
+}
+
 /// Checks whether a discovered remote document matches an existing local-only
 /// document in `container_id` (via `recovery_document_id` or deterministic
-/// `derive_stable_document_id(local_id)`), and if so returns the updated
-/// `DocumentRecord` that adopts `item.id` without duplicating the local row.
+/// `derive_stable_document_id(local_id)`), adopting `item.id` in place when the
+/// birth container is unambiguous or deferring to the verified 409 create-retry
+/// path when multiple or unlinked create targets make the birth folder unclear.
 pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
     container_id: &str,
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
-) -> Result<Option<DocumentRecord>, RepoError> {
-    let candidates = tx.exec(&SqlQuery {
-        sql: r#"SELECT d.local_id, d.recovery_document_id
-                FROM "documents" d
-                LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-                WHERE d.app_kind = ?1
-                  AND d.document_id IS NULL
-                  AND (
-                    p.container_id = ?2
-                    OR EXISTS (
-                      SELECT 1 FROM "document_container_projection" l
-                      WHERE l.document_id = d.local_id AND l.container_id = ?2
-                    )
-                  )"#
-        .to_owned(),
-        bindings: vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-        ],
-    })?;
-    let mut matched_local_id: Option<String> = None;
-    for row in &candidates.rows {
-        let Some(SqlValue::Text(local_id)) = row.columns.get("local_id") else {
-            continue;
-        };
-        let rec_doc_id = match row.columns.get("recovery_document_id") {
-            Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.as_str()),
-            _ => None,
-        };
-        let matches = rec_doc_id.map_or_else(
-            || derive_stable_document_id(local_id) == item.id,
-            |rid| rid == item.id,
-        );
-        if matches {
-            matched_local_id = Some(local_id.clone());
-            break;
-        }
-    }
-    let Some(local_id) = matched_local_id else {
-        return Ok(None);
+) -> Result<DiscoveryAdoption, RepoError> {
+    let Some(local_id) = find_discovery_adoption_candidate(tx, app_kind, container_id, &item.id)?
+    else {
+        return Ok(DiscoveryAdoption::NoMatch);
     };
     let Some(mut doc) = get_document(tx, app_kind, &local_id)? else {
-        return Ok(None);
+        return Ok(DiscoveryAdoption::NoMatch);
     };
     if doc.document_id.is_some() {
-        return Ok(None);
+        return Ok(DiscoveryAdoption::NoMatch);
     }
+    let prior_targets = list_document_create_targets(tx, app_kind, &local_id)?;
+    let live_cid = get_document_projection(tx, &local_id)?
+        .and_then(|proj| proj.container_id)
+        .filter(|cid| !cid.is_empty());
+    let desired_cid = live_cid.as_deref().unwrap_or(container_id);
+    // Discovery carries unsigned listing fields, not the signed birth manifest.
+    // When multiple targets were attempted (so an earlier attempt may have
+    // failed offline) or the sole attempted target differs from `desired_cid`
+    // and is not linked in the listing, leave the create pending for the 409
+    // path to verify the birth manifest instead of guessing.
+    let defer_retry = |tx: &mut S| -> Result<DiscoveryAdoption, RepoError> {
+        if matches!(
+            doc.sync_failure,
+            DocumentSyncFailure::Failed { code: Some(ref c), .. } if c == "write_access_denied"
+        ) {
+            let _ = set_document_sync_failure(
+                tx,
+                app_kind,
+                &local_id,
+                &DocumentSyncFailure::None,
+                now_iso,
+            )?;
+        }
+        Ok(DiscoveryAdoption::DeferToCreateRetry)
+    };
+    let moved_from_prior_target = match prior_targets.as_slice() {
+        [] => false,
+        [only_target] => {
+            if only_target == desired_cid {
+                false
+            } else if item
+                .linked_container_ids
+                .iter()
+                .any(|linked| linked == only_target)
+            {
+                true
+            } else {
+                return defer_retry(tx);
+            }
+        }
+        _ => return defer_retry(tx),
+    };
+    let move_org_id = if moved_from_prior_target {
+        let Some(listed_ctr) = get_container(tx, container_id)? else {
+            return defer_retry(tx);
+        };
+        Some(listed_ctr.organization_id)
+    } else {
+        None
+    };
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;
     doc.access_state_hash = Some(item.current_access_state_hash.clone());
     doc.effective_access_level
         .clone_from(&item.effective_access_level);
     now_iso.clone_into(&mut doc.updated_at);
-    update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
-    Ok(Some(doc))
+    clear_document_create_targets(tx, app_kind, &local_id)?;
+    if let Some(org_id) = move_org_id {
+        let move_intent_id =
+            derive_stable_document_id(&format!("adopt-move:{}:{desired_cid}:{now_iso}", item.id));
+        apply_adopted_links_and_optional_move(
+            tx,
+            &AdoptedLinksSpec {
+                local_id: &local_id,
+                document_id: &item.id,
+                org_id: &org_id,
+                birth_linked: &prior_targets,
+                server_linked: &item.linked_container_ids,
+                local_move_target: Some(desired_cid),
+                move_intent_id: &move_intent_id,
+                now_iso,
+            },
+        )?;
+    } else {
+        update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
+    }
+    Ok(DiscoveryAdoption::Adopted(Box::new(doc)))
+}
+
+pub(super) enum ResolvedDiscoveredDoc {
+    Upsert(Box<DocumentRecord>, bool),
+    DeferredCreateRetry,
+    Ignore,
 }
 
 /// Resolves the upserted `DocumentRecord` and whether to refresh links for a
@@ -463,7 +459,7 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     container_id: &str,
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
-) -> Result<Option<(DocumentRecord, bool)>, RepoError> {
+) -> Result<ResolvedDiscoveredDoc, RepoError> {
     if let Some(mut doc) = find_document_by_server_id(tx, app_kind, &item.id)? {
         let is_fresh = item.current_access_epoch >= doc.access_epoch;
         if is_fresh {
@@ -473,18 +469,27 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
                 .clone_from(&item.effective_access_level);
         }
         now_iso.clone_into(&mut doc.updated_at);
-        return Ok(Some((doc, is_fresh)));
+        return Ok(ResolvedDiscoveredDoc::Upsert(Box::new(doc), is_fresh));
     }
-    if let Some(adopted) =
-        adopt_local_only_document_on_discovery(tx, app_kind, container_id, item, now_iso)?
-    {
-        return Ok(Some((adopted, true)));
+    match adopt_local_only_document_on_discovery(tx, app_kind, container_id, item, now_iso)? {
+        DiscoveryAdoption::Adopted(adopted) => {
+            return Ok(ResolvedDiscoveredDoc::Upsert(adopted, true));
+        }
+        DiscoveryAdoption::DeferToCreateRetry => {
+            return Ok(ResolvedDiscoveredDoc::DeferredCreateRetry);
+        }
+        DiscoveryAdoption::NoMatch => {}
     }
     if get_document(tx, app_kind, &item.id)?.is_some() {
-        return Ok(None);
+        return Ok(ResolvedDiscoveredDoc::Ignore);
     }
-    Ok(Some((
-        build_discovered_document_record(app_kind, item.id.clone(), item, now_iso),
+    Ok(ResolvedDiscoveredDoc::Upsert(
+        Box::new(build_discovered_document_record(
+            app_kind,
+            item.id.clone(),
+            item,
+            now_iso,
+        )),
         true,
-    )))
+    ))
 }

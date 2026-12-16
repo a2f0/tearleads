@@ -153,6 +153,8 @@ where
     })
 }
 
+const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL"#;
+
 #[allow(clippy::too_many_arguments)]
 fn reset_document_server_identity<S, R>(
     tx: &mut S,
@@ -196,43 +198,35 @@ where
             continue;
         }
         for lid in &local_ids {
-            if app_kind == DOCUMENTS_APP_KIND
+            let (rec_expr, bindings) = if app_kind == DOCUMENTS_APP_KIND
                 && let Some(rep_ids) = replacement_ids
             {
                 let next_rec = rep_ids.document_recovery_ids.get(lid).cloned();
-                tx.exec(&SqlQuery {
-                    sql: r#"UPDATE "documents" SET
-                            "access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL,
-                            "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL,
-                            "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL,
-                            "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL,
-                            "recovery_document_id" = ?1, "updated_at" = ?2
-                            WHERE "app_kind" = ?3 AND "local_id" = ?4"#
-                        .to_owned(),
-                    bindings: vec![
+                (
+                    r#""recovery_document_id" = ?4"#,
+                    vec![
+                        SqlValue::Text(now_iso.to_owned()),
+                        SqlValue::Text(app_kind.to_owned()),
+                        SqlValue::Text(lid.clone()),
                         next_rec.map_or(SqlValue::Null, SqlValue::Text),
-                        SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(app_kind.to_owned()),
-                        SqlValue::Text(lid.clone()),
                     ],
-                })?;
+                )
             } else {
-                tx.exec(&SqlQuery {
-                    sql: r#"UPDATE "documents" SET
-                            "access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL,
-                            "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL,
-                            "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL,
-                            "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL,
-                            "recovery_document_id" = COALESCE("document_id", "recovery_document_id"), "updated_at" = ?1
-                            WHERE "app_kind" = ?2 AND "local_id" = ?3"#
-                        .to_owned(),
-                    bindings: vec![
+                (
+                    r#""recovery_document_id" = COALESCE("document_id", "recovery_document_id")"#,
+                    vec![
                         SqlValue::Text(now_iso.to_owned()),
                         SqlValue::Text(app_kind.to_owned()),
                         SqlValue::Text(lid.clone()),
                     ],
-                })?;
-            }
+                )
+            };
+            tx.exec(&SqlQuery {
+                sql: format!(
+                    r#"UPDATE "documents" SET {RESET_DOC_COMMON_COLS}, {rec_expr}, "updated_at" = ?1 WHERE "app_kind" = ?2 AND "local_id" = ?3"#
+                ),
+                bindings,
+            })?;
         }
     }
     reset_document_projection_rows(

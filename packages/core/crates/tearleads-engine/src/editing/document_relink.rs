@@ -6,27 +6,26 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
-use tearleads_client::repos::document_runtime::{
-    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
-};
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, get_document_projection,
-    list_document_container_links, replace_document_container_links,
-};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
-};
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
 
 use crate::sync::document_write::random_uuid_v4;
 use tearleads_core::canonical::{StringMap, collect_btree_set};
 
+use super::document_relink_intent::{
+    DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
+    clear_parked_document_placement_intent, load_relink_doc_and_links, resolve_relink_primary,
+    try_cancel_document_placement_intent, write_document_placement_intent,
+    write_relink_projections,
+};
+
 use super::error::EditingError;
-use super::session_types::{DOCUMENTS_APP_KIND, can_write_effective_access_level};
+use super::session_types::can_write_effective_access_level;
 
 /// Input for [`relink_document`].
 #[derive(Debug, Clone)]
@@ -151,31 +150,10 @@ fn coalesce_placement_targets(
         .collect()
 }
 
-fn load_writable_relink_doc<S: StoragePort + ?Sized>(
+fn ensure_writable_relink_doc<S: StoragePort + ?Sized>(
     storage: &mut S,
-    input: &RelinkDocumentInput<'_>,
-) -> Result<tearleads_client::repos::documents::DocumentRecord, EditingError> {
-    let doc_row = match (input.local_id, input.document_id) {
-        (Some(lid), _) if !lid.is_empty() => get_document(storage, DOCUMENTS_APP_KIND, lid)?,
-        (_, Some(did)) if !did.is_empty() => {
-            find_document_by_server_id(storage, DOCUMENTS_APP_KIND, did)?
-        }
-        _ => {
-            return Err(EditingError::InvalidInput(
-                "relinkDocument requires localId or documentId".to_owned(),
-            ));
-        }
-    }
-    .ok_or_else(|| {
-        EditingError::DocumentNotFound(
-            input
-                .local_id
-                .or(input.document_id)
-                .unwrap_or("<missing>")
-                .to_owned(),
-        )
-    })?;
-
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+) -> Result<(), EditingError> {
     if let Some(ref sid) = doc_row.document_id
         && get_document_purge_checkpoint(storage, sid)?.is_some()
     {
@@ -184,7 +162,7 @@ fn load_writable_relink_doc<S: StoragePort + ?Sized>(
     if !can_write_effective_access_level(&doc_row.effective_access_level) {
         return Err(EditingError::ReadOnlyAccess(doc_row.local_id.clone()));
     }
-    Ok(doc_row)
+    Ok(())
 }
 
 fn validate_relink_targets<S: StoragePort + ?Sized>(
@@ -299,101 +277,51 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
         .or_else(|| {
             existing_intent
                 .as_ref()
+                .filter(|p| classify_parked_placement_state(p) != ParkedPlacementState::Reconciled)
                 .and_then(|p| p.source_container_id.clone())
         });
     let old_intent_id = existing_intent
         .as_ref()
         .map_or_else(|| spec.next_intent_id.to_owned(), |p| p.id.clone());
-    let intent = LocalIntentRecord {
-        id: spec.next_intent_id.to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        intent_type: if has_unlink || effective_replace {
-            "document.move".to_owned()
-        } else {
-            "document.link".to_owned()
+    write_document_placement_intent(
+        tx,
+        DocumentPlacementIntentWrite {
+            intent_id: spec.next_intent_id,
+            old_intent_id: &old_intent_id,
+            intent_type: if has_unlink || effective_replace {
+                "document.move"
+            } else {
+                "document.link"
+            },
+            server_doc_id: spec.server_doc_id,
+            local_id: spec.local_id,
+            target_container_id: spec.primary_container_id,
+            source_container_id: source_cid,
+            replace_linked_containers: effective_replace,
+            blocked_by_local_target,
+            created_at: existing_intent.map_or_else(|| spec.now_iso.to_owned(), |p| p.created_at),
+            now_iso: spec.now_iso,
+            targets: &coalesced,
         },
-        subject_id: spec.server_doc_id.to_owned(),
-        local_id: Some(spec.local_id.to_owned()),
-        target_container_id: spec.primary_container_id.to_owned(),
-        source_container_id: source_cid,
-        replace_linked_containers: effective_replace,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: if blocked_by_local_target {
-            LocalIntentSyncStatus::Blocked
-        } else {
-            LocalIntentSyncStatus::Pending
-        },
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: existing_intent.map_or_else(|| spec.now_iso.to_owned(), |p| p.created_at),
-        updated_at: spec.now_iso.to_owned(),
-    };
-    upsert_local_intent(tx, &intent)?;
-    replace_intent_link_targets(tx, &old_intent_id, spec.next_intent_id, &coalesced)?;
+    )?;
     Ok(true)
 }
 
-fn write_relink_projections<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    local_id: &str,
-    server_doc_id: Option<&str>,
-    primary_container_id: &str,
-    expected_org: Option<&str>,
-    next_link_refs: &[&str],
-    now_iso: &str,
-) -> Result<(), tearleads_client::repos::RepoError> {
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"UPDATE "document_projection"
-                SET container_id = ?2, organization_id = COALESCE(organization_id, ?3), updated_at = ?4
-                WHERE local_id = ?1"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
-            expected_org.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
-    })?;
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"UPDATE "contact_projection"
-                SET container_id = ?2, updated_at = ?3
-                WHERE local_id = ?1"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
-    })?;
-    if let Some(doc_id) = server_doc_id {
-        replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
-    } else {
-        // Clear any legacy local_id-keyed link row written by `saveDocument` so
-        // the old container does not linger in `document_container_projection`.
-        replace_document_container_links(tx, local_id, &[], now_iso)?;
-    }
-    Ok(())
-}
-
-fn resolve_relink_primary(
-    target: Option<&str>,
-    existing_primary: Option<&str>,
-    next_links: &BTreeSet<String>,
-) -> Result<String, EditingError> {
-    target
-        .filter(|cid| next_links.contains(*cid))
-        .or_else(|| existing_primary.filter(|cid| next_links.contains(*cid)))
-        .or_else(|| next_links.iter().next().map(String::as_str))
-        .map(str::to_owned)
-        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
+fn is_pure_cancel_relink(input: &RelinkDocumentInput<'_>) -> bool {
+    input.target_container_id.is_none()
+        && input.source_container_id.is_none()
+        && input.add_container_ids.is_empty()
+        && input.remove_container_ids.is_empty()
+        && !input.replace_linked_containers
 }
 
 /// Applies a durable device-first document relink locally and queues/coalesces
 /// a `document.placement` intent when the document is synced.
+///
+/// An all-empty input (no `target_container_id`, `source_container_id`,
+/// `add_container_ids`, or `remove_container_ids`, and `replace_linked_containers
+/// == false`) acts as a pure cancel of any pending or parked `document.placement`
+/// intent for the document.
 ///
 /// # Errors
 /// Returns [`EditingError`] if the document or containers are missing, purged,
@@ -403,18 +331,18 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     input: &RelinkDocumentInput<'_>,
 ) -> Result<RelinkDocumentResult, EditingError> {
-    let doc_row = load_writable_relink_doc(storage, input)?;
-    let proj = get_document_projection(storage, &doc_row.local_id)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
-        Some(doc_id) => tearleads_core::canonical::collect_btree_set(
-            list_document_container_links(storage, doc_id)?,
-        ),
-        None => BTreeSet::new(),
-    };
-    if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
-        current_links.insert(primary.to_owned());
+    if is_pure_cancel_relink(input) {
+        return try_cancel_document_placement_intent(
+            storage,
+            input.local_id,
+            input.document_id,
+            input.now_iso,
+        );
     }
+    let (doc_row, proj, current_links) =
+        load_relink_doc_and_links(storage, input.local_id, input.document_id)?;
+    ensure_writable_relink_doc(storage, &doc_row)?;
+    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
 
     let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
     if next_links.is_empty() {
@@ -442,12 +370,16 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
     let primary_changed = existing_primary != Some(primary_container_id.as_str());
     if !links_changed && !primary_changed && !input.replace_linked_containers {
+        let cleared_parked = match doc_row.document_id.as_deref() {
+            Some(server_doc_id) => clear_parked_document_placement_intent(storage, server_doc_id)?,
+            None => false,
+        };
         return Ok(RelinkDocumentResult {
             local_id: doc_row.local_id,
             document_id: doc_row.document_id,
             primary_container_id,
             linked_container_ids: next_links.into_iter().collect(),
-            changed: false,
+            changed: cleared_parked,
             intent_enqueued: false,
         });
     }

@@ -1,10 +1,10 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v27).
+//! through v28).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
 //! `ALTER TABLE`, making them defensively idempotent on partially migrated
-//! schemas while preserving exact behavior on v1–v26 databases.
+//! schemas while preserving exact behavior on v1–v27 databases.
 
 use crate::ports::{SqlQuery, StoragePort};
 
@@ -19,7 +19,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=27`).
+/// Runs one canonical migration step by version number (`2..=28`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -86,6 +86,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
             "verified_progress",
             "TEXT",
         ),
+        28 => add_column_if_missing(storage, "documents", "create_target_container_ids", "TEXT"),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

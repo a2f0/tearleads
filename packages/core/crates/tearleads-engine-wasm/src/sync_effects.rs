@@ -2,8 +2,9 @@
 //! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
 //! pause loading for `tearleads-engine-wasm`.
 
+use serde_json::Value;
 #[cfg(test)]
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(test)]
 use tearleads_client::ports::{HttpHeader, HttpMethod};
@@ -111,6 +112,8 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,
+    pub(crate) initial_doc_projection_cache: Option<(String, Option<Value>)>,
+    pub(crate) initial_cache_eviction_epoch: u64,
 }
 
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.

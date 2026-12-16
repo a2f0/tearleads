@@ -8,7 +8,7 @@ use tearleads_core::canonical::compare_canonical_strings;
 use super::SyncError;
 use super::document_link_set_bundle::{
     LinkSetBundleSpec, ParsedDocLinkState, build_link_set_content_key_bundle,
-    build_updated_doc_projection, parse_doc_link_state,
+    build_updated_doc_projection, collect_keks_for_link_set, parse_doc_link_state,
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
@@ -16,9 +16,7 @@ use super::document_link_set_helpers::{
     prepare_blob_rewraps, target_wrap_from_container_projection,
 };
 use super::document_stale_heal_seal::repair_and_refresh_document_projection;
-use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, collect_document_container_keks, resolve_verified_wrap_targets,
-};
+use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::{
@@ -28,7 +26,6 @@ use super::http::SyncHttpClient;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
-use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
 use super::projections_citations::HeldProjectionCitations;
 use super::validate_path_segment;
 
@@ -197,29 +194,6 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
         derived.manifest_hash,
         next_manifest_bundle,
     ))
-}
-
-fn collect_keks_for_link_set<C: BulkCryptoPort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    crypto: &C,
-    doc_proj: &Value,
-    target_proj: &Value,
-) -> Result<tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>, SyncError> {
-    let mut collected = collect_document_container_keks(
-        crypto,
-        doc_proj,
-        exec.caller_keys(),
-        exec.known_container_keks(),
-    )?;
-    if let Ok(target_keks) = unwrap_container_kek_path_for_mutation(
-        crypto,
-        target_proj,
-        exec.caller_keys(),
-        exec.known_container_keks(),
-    ) {
-        collected.extend(target_keks);
-    }
-    Ok(collected)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -417,12 +391,22 @@ where
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
-        let doc_proj_raw = if attempt == 1
+        let (doc_proj_raw, fetched_fresh) = if attempt == 1
             && let Some(cached) = exec.get_verified_doc_projection(document_id)
         {
-            cached.clone()
+            (cached.clone(), false)
         } else {
-            fetch_and_verify_document_projection(exec, storage, client, held, document_id, now_iso)?
+            (
+                fetch_and_verify_document_projection(
+                    exec,
+                    storage,
+                    client,
+                    held,
+                    document_id,
+                    now_iso,
+                )?,
+                true,
+            )
         };
         let mut repaired = Vec::new();
         let doc_org_id = doc_proj_raw
@@ -446,6 +430,9 @@ where
                 &mut repaired,
             )?
         };
+        if fetched_fresh || !repaired.is_empty() {
+            exec.insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
+        }
         let parsed = parse_doc_link_state(&doc_proj)?;
         if let Some(idempotent) = check_idempotent_link_set(
             storage,

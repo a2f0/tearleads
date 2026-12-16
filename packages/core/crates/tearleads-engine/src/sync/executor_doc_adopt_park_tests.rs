@@ -1,0 +1,438 @@
+//! Unit tests for parked `document.placement` intent reconciliation vs
+//! tombstones and pure dismissal when a peer moved the document elsewhere.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::checkpoints::{
+    DocumentPurgeCheckpoint, record_document_purge_checkpoint,
+};
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_runtime::IntentLinkOperation;
+use tearleads_client::repos::documents::{
+    get_document, list_document_container_links, list_document_create_targets,
+};
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND,
+};
+use tearleads_client::repos::watermarks::ContainerSyncLane;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, relink_document};
+use crate::sync::containers_docs::apply_document_lane_page;
+use crate::sync::containers_types::DocumentLaneCrawlOutcome;
+use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
+use crate::sync::executor_doc_adopt_tests::{
+    NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
+    setup_adopted_move, setup_adopted_move_with_links, setup_unsent_moved_doc,
+    sorted_intent_targets,
+};
+use crate::test_support::TestRng;
+
+fn dismiss_parked_relink(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+) -> RelinkDocumentResult {
+    let mut rng = TestRng(8);
+    relink_document(
+        conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some(local_id),
+            document_id: Some(doc_id),
+            target_container_id: None,
+            source_container_id: None,
+            add_container_ids: &[],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cleanly() {
+    let mut conn = setup_adopted_move("local-tomb-park", "doc-tomb-park", "intent-tomb-park");
+    park_move_as_denied(&mut conn, "doc-tomb-park");
+    let tomb = ContainerDocumentTombstoneWire {
+        document_id: "doc-tomb-park".to_owned(),
+        container_id: "drafts".to_owned(),
+        updated_at: "2026-06-01T00:00:05.000Z".to_owned(),
+    };
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    assert!(
+        apply_document_lane_page(
+            &mut conn,
+            "drafts",
+            &ContainerSyncLane::Documents("drafts".to_owned()),
+            "documents",
+            &[],
+            &[tomb],
+            None,
+            None,
+            NOW,
+            &mut outcome,
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        sorted_intent_targets(&mut conn, "intent-tomb-park"),
+        vec![
+            (IntentLinkOperation::Link, "archive".to_owned()),
+            (IntentLinkOperation::Unlink, "drafts".to_owned()),
+        ]
+    );
+    // Re-selecting the optimistic folder (UI no-op relink) must NOT delete an unreconciled parked move.
+    let mut rng = TestRng(10);
+    let noop = relink_document(
+        &mut conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some("local-tomb-park"),
+            document_id: Some("doc-tomb-park"),
+            target_container_id: Some("archive"),
+            source_container_id: None,
+            add_container_ids: &["archive".to_owned()],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
+    )
+    .unwrap();
+    assert!(!noop.changed);
+    assert!(!noop.intent_enqueued);
+    assert!(
+        get_local_intent(
+            &mut conn,
+            LocalIntentLane::DocumentPlacement,
+            "doc-tomb-park"
+        )
+        .unwrap()
+        .is_some()
+    );
+    // Explicit pure cancel inverts the intent's targets cleanly, restoring ["drafts"].
+    let reverted = dismiss_parked_relink(&mut conn, "local-tomb-park", "doc-tomb-park");
+    assert!(reverted.changed);
+    assert!(!reverted.intent_enqueued);
+    assert_eq!(reverted.primary_container_id, "drafts");
+    assert_eq!(
+        list_document_container_links(&mut conn, "doc-tomb-park").unwrap(),
+        vec!["drafts".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(
+            &mut conn,
+            LocalIntentLane::DocumentPlacement,
+            "doc-tomb-park"
+        )
+        .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn reconciled_parked_move_dismiss_preserves_peer_head_without_relinking_source() {
+    let mut conn = setup_adopted_move("local-peer-head", "doc-peer-head", "intent-peer-head");
+    park_move_as_denied(&mut conn, "doc-peer-head");
+    apply_single_listed_doc(&mut conn, "other", "doc-peer-head", &["other"]);
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET effective_access_level = 'read' WHERE local_id = 'local-peer-head'"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    let dismissed = dismiss_parked_relink(&mut conn, "local-peer-head", "doc-peer-head");
+    assert!(dismissed.changed);
+    assert!(!dismissed.intent_enqueued);
+    assert_eq!(dismissed.primary_container_id, "other");
+    assert_eq!(dismissed.linked_container_ids, vec!["other".to_owned()]);
+    assert_eq!(
+        list_document_container_links(&mut conn, "doc-peer-head").unwrap(),
+        vec!["other".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(
+            &mut conn,
+            LocalIntentLane::DocumentPlacement,
+            "doc-peer-head"
+        )
+        .unwrap(),
+        None
+    );
+}
+
+fn set_container_access(conn: &mut NativeSqliteConnection, cid: &str, level: &str) {
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "containers" SET effective_access_level = ?1 WHERE id = ?2"#.to_owned(),
+        bindings: vec![
+            SqlValue::Text(level.to_owned()),
+            SqlValue::Text(cid.to_owned()),
+        ],
+    })
+    .unwrap();
+}
+
+#[test]
+fn reconciled_parked_move_recomputes_access_from_head_not_source_or_target() {
+    // Case 1: source drafts=write, target archive=admin, reconciled head other=read.
+    // Recomputing effective access must yield "read" (not inherit "write" from drafts).
+    let mut conn = setup_adopted_move("local-acc-1", "doc-acc-1", "intent-acc-1");
+    set_container_access(&mut conn, "drafts", "write");
+    set_container_access(&mut conn, "archive", "admin");
+    set_container_access(&mut conn, "other", "read");
+    park_move_as_denied(&mut conn, "doc-acc-1");
+    apply_single_listed_doc(&mut conn, "other", "doc-acc-1", &["other"]);
+    let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-acc-1")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        intent.hold,
+        LocalIntentHold::Held { ref kind, .. } if kind == PLACEMENT_RECONCILED_HOLD_KIND
+    ));
+    let _ = recompute_documents_effective_access_for_server_ids(&mut conn, &["doc-acc-1"]).unwrap();
+    assert_eq!(
+        get_document(&mut conn, "documents", "local-acc-1")
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "read"
+    );
+
+    // Case 2: partial link succeeded (archive=admin) while unlink of drafts=read was refused.
+    // Reconciled head [drafts, archive] must yield "admin" (not ignore target archive).
+    let mut conn2 = setup_adopted_move("local-acc-2", "doc-acc-2", "intent-acc-2");
+    set_container_access(&mut conn2, "drafts", "read");
+    set_container_access(&mut conn2, "archive", "admin");
+    park_move_as_denied(&mut conn2, "doc-acc-2");
+    apply_single_listed_doc(&mut conn2, "archive", "doc-acc-2", &["drafts", "archive"]);
+    let _ =
+        recompute_documents_effective_access_for_server_ids(&mut conn2, &["doc-acc-2"]).unwrap();
+    assert_eq!(
+        get_document(&mut conn2, "documents", "local-acc-2")
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "admin"
+    );
+}
+
+#[test]
+fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_stale_source() {
+    // 1. Peer moved birth drafts->shared before author moved to archive -> document.link (no source).
+    //    Pure cancel removes ONLY the Link target (archive), restoring [shared].
+    let mut conn =
+        setup_adopted_move_with_links("local-link", "doc-link", "intent-link", &["shared"]);
+    let cancelled = dismiss_parked_relink(&mut conn, "local-link", "doc-link");
+    assert!(cancelled.changed);
+    assert!(!cancelled.intent_enqueued);
+    assert_eq!(cancelled.linked_container_ids, vec!["shared".to_owned()]);
+    assert_eq!(
+        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-link").unwrap(),
+        None
+    );
+
+    // 2. Peer already linked archive alongside drafts -> Keep(archive) + Unlink(drafts).
+    //    Pure cancel preserves Keep(archive) and restores Unlink(drafts) -> [archive, drafts],
+    //    with zero intent queued (never unlinks peer's archive link).
+    let mut conn2 = setup_adopted_move_with_links(
+        "local-keep",
+        "doc-keep",
+        "intent-keep",
+        &["drafts", "archive"],
+    );
+    let restored = dismiss_parked_relink(&mut conn2, "local-keep", "doc-keep");
+    assert!(restored.changed);
+    assert!(!restored.intent_enqueued);
+    assert_eq!(restored.primary_container_id, "drafts");
+    assert_eq!(
+        restored.linked_container_ids,
+        vec!["archive".to_owned(), "drafts".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(&mut conn2, LocalIntentLane::DocumentPlacement, "doc-keep").unwrap(),
+        None
+    );
+
+    // 3. A new link created after a reconciled refusal must NOT inherit the old source_container_id.
+    let mut conn3 = setup_adopted_move("local-new-link", "doc-new-link", "intent-old");
+    park_move_as_denied(&mut conn3, "doc-new-link");
+    apply_single_listed_doc(&mut conn3, "other", "doc-new-link", &["other"]);
+    let mut rng = TestRng(12);
+    let linked = relink_document(
+        &mut conn3,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some("local-new-link"),
+            document_id: Some("doc-new-link"),
+            target_container_id: None,
+            source_container_id: None,
+            add_container_ids: &["shared".to_owned()],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:02:00.000Z",
+        },
+    )
+    .unwrap();
+    assert!(linked.intent_enqueued);
+    let next_intent = get_local_intent(
+        &mut conn3,
+        LocalIntentLane::DocumentPlacement,
+        "doc-new-link",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(next_intent.source_container_id, None);
+    let cancelled_link = dismiss_parked_relink(&mut conn3, "local-new-link", "doc-new-link");
+    assert!(cancelled_link.changed);
+    assert_eq!(
+        cancelled_link.linked_container_ids,
+        vec!["other".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(
+            &mut conn3,
+            LocalIntentLane::DocumentPlacement,
+            "doc-new-link"
+        )
+        .unwrap(),
+        None
+    );
+}
+
+fn pure_cancel_relink_result(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+) -> Result<RelinkDocumentResult, EditingError> {
+    let mut rng = TestRng(13);
+    relink_document(
+        conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some(local_id),
+            document_id: Some(doc_id),
+            target_container_id: None,
+            source_container_id: None,
+            add_container_ids: &[],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:03:00.000Z",
+        },
+    )
+}
+
+#[test]
+fn pure_cancel_validates_missing_container_and_purge_checkpoint_except_when_reconciled() {
+    // 1. Deleted/quarantined source folder rejects unreconciled cancel with ContainerNotFound.
+    let mut conn = setup_adopted_move("local-missing-src", "doc-missing-src", "intent-ms");
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let err =
+        pure_cancel_relink_result(&mut conn, "local-missing-src", "doc-missing-src").unwrap_err();
+    assert!(matches!(err, EditingError::ContainerNotFound(ref c) if c == "drafts"));
+    assert!(
+        get_local_intent(
+            &mut conn,
+            LocalIntentLane::DocumentPlacement,
+            "doc-missing-src"
+        )
+        .unwrap()
+        .is_some()
+    );
+
+    // 2. Remotely purged document rejects unreconciled cancel with RemotelyPurged.
+    let mut conn2 = setup_adopted_move("local-purged-src", "doc-purged-src", "intent-ps");
+    let _ = record_document_purge_checkpoint(
+        &mut conn2,
+        &DocumentPurgeCheckpoint {
+            document_id: "doc-purged-src".to_owned(),
+            organization_id: "org-1".to_owned(),
+            document_manifest_hash: "dmh-1".to_owned(),
+            purge_event_hash: "peh-1".to_owned(),
+            updated_at: NOW.to_owned(),
+        },
+    )
+    .unwrap();
+    let err2 =
+        pure_cancel_relink_result(&mut conn2, "local-purged-src", "doc-purged-src").unwrap_err();
+    assert!(matches!(err2, EditingError::RemotelyPurged(ref d) if d == "doc-purged-src"));
+
+    // 3. Reconciled parked move dismissal STILL succeeds even after old source folder is deleted.
+    let mut conn3 = setup_adopted_move("local-rec-del", "doc-rec-del", "intent-rd");
+    park_move_as_denied(&mut conn3, "doc-rec-del");
+    apply_single_listed_doc(&mut conn3, "other", "doc-rec-del", &["other"]);
+    let _ = conn3
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let dismissed = pure_cancel_relink_result(&mut conn3, "local-rec-del", "doc-rec-del").unwrap();
+    assert!(dismissed.changed);
+    assert_eq!(dismissed.linked_container_ids, vec!["other".to_owned()]);
+    assert_eq!(
+        get_local_intent(
+            &mut conn3,
+            LocalIntentLane::DocumentPlacement,
+            "doc-rec-del"
+        )
+        .unwrap(),
+        None
+    );
+    // 4. Unchanged peer-added folder without a local container row must NOT block cancel.
+    let mut conn4 = setup_adopted_move_with_links(
+        "local-peer-unheld",
+        "doc-peer-unheld",
+        "intent-pu",
+        &["drafts", "peer-unheld"],
+    );
+    let cancelled_pu =
+        pure_cancel_relink_result(&mut conn4, "local-peer-unheld", "doc-peer-unheld").unwrap();
+    assert!(cancelled_pu.changed);
+    assert_eq!(
+        cancelled_pu.linked_container_ids,
+        vec!["drafts".to_owned(), "peer-unheld".to_owned()]
+    );
+    assert_eq!(
+        get_local_intent(
+            &mut conn4,
+            LocalIntentLane::DocumentPlacement,
+            "doc-peer-unheld"
+        )
+        .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn discovery_defers_when_moved_from_prior_target_and_listed_container_row_missing() {
+    let local_id = "local-missing-listed-ctr";
+    let (mut conn, srv_id) = setup_unsent_moved_doc(local_id, &["drafts"]);
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let out =
+        apply_single_listed_doc_with_wm(&mut conn, "drafts", &srv_id, &["drafts"], None, None);
+    assert!(out.wake_local_intents);
+    assert_eq!(
+        get_document(&mut conn, "documents", local_id)
+            .unwrap()
+            .unwrap()
+            .document_id,
+        None
+    );
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", local_id).unwrap(),
+        vec!["drafts".to_owned()]
+    );
+}

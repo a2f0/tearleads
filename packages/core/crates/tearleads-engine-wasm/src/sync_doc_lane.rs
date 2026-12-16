@@ -2,11 +2,14 @@
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
+    is_full_rescan_revalidation,
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
@@ -69,15 +72,19 @@ impl WasmSyncRuntime {
                 continue;
             }
             let lane_key = ContainerSyncLane::Documents(cid.clone());
-            let watermark = get_container_sync_watermark(&mut storage, &lane_key)
-                .map_err(crate::cmd_errors::repo_err)?
-                .map(|wm| SyncWatermarkWire {
-                    id: wm.watermark_id,
-                    updated_at: wm.watermark_updated_at,
-                });
             let revalidation_revision = get_document_lane_revalidation(&mut storage, &cid)
                 .map_err(crate::cmd_errors::repo_err)?
                 .map(|r| r.revision);
+            let watermark = if is_full_rescan_revalidation(revalidation_revision.as_deref()) {
+                None
+            } else {
+                get_container_sync_watermark(&mut storage, &lane_key)
+                    .map_err(crate::cmd_errors::repo_err)?
+                    .map(|wm| SyncWatermarkWire {
+                        id: wm.watermark_id,
+                        updated_at: wm.watermark_updated_at,
+                    })
+            };
             let lane_id = format!("docs:{cid}");
             active_lanes.push(DocumentLaneAdmittedEntry {
                 admitted_key: lane_admitted.key,
@@ -197,6 +204,10 @@ impl WasmSyncRuntime {
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
         {
             lane.entry = entry;
+            if step_res.is_ok() && lane.entry.outcome.wake_local_intents {
+                self.engine.request_local_intents_replay();
+                lane.entry.outcome.wake_local_intents = false;
+            }
             match step_res {
                 Ok(step)
                     if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
@@ -213,14 +224,11 @@ impl WasmSyncRuntime {
                 }
                 Ok(_) => {
                     any_succeeded = true;
-                    for doc_id in &lane.entry.outcome.discovered_document_ids {
-                        if let Ok(Some(doc)) =
-                            find_document_by_server_id(&mut storage, &app_kind, doc_id)
-                        {
-                            self.engine
-                                .request_document_sync(doc.local_id, doc_id.clone());
-                        }
-                    }
+                    self.enqueue_discovered_document_followups(
+                        &mut storage,
+                        &app_kind,
+                        &lane.entry.outcome.discovered_document_ids,
+                    );
                     self.engine
                         .settle_lane(&lane.admitted_key, lane.admitted_token);
                 }
@@ -256,6 +264,27 @@ impl WasmSyncRuntime {
                 request_id,
                 request,
             });
+        }
+    }
+
+    fn enqueue_discovered_document_followups<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        discovered_ids: &[String],
+    ) {
+        for doc_id in discovered_ids {
+            if let Ok(Some(doc)) = find_document_by_server_id(storage, app_kind, doc_id) {
+                self.engine
+                    .request_document_sync(doc.local_id, doc_id.clone());
+            }
+            if get_local_intent(storage, LocalIntentLane::DocumentPlacement, doc_id)
+                .ok()
+                .flatten()
+                .is_some_and(|intent| intent.sync_status == LocalIntentSyncStatus::Pending)
+            {
+                self.engine.request_local_intents_replay();
+            }
         }
     }
 

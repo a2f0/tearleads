@@ -308,7 +308,7 @@ pub enum DocumentPullBatchResult {
 }
 
 /// Summary returned by [`super::document_pull::judge_and_apply_pulled_document_page`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppliedPullPageOutcome {
     /// Update IDs accepted and appended to durable tail history.
     pub accepted_update_ids: Vec<String>,

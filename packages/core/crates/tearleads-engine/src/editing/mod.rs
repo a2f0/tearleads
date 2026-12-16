@@ -17,6 +17,7 @@ pub mod container_mutations;
 mod container_primary_doc;
 /// Device-first durable document relinking (`relinkDocument`).
 pub mod document_relink;
+pub(crate) mod document_relink_intent;
 /// Forward-only CRDT document content restore (`restoreDocumentContent`).
 pub mod document_restore;
 /// Unified typed error model for interactive editing, history, backfill, and projections.

@@ -15,11 +15,11 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
-    save_container_sync_watermark, settle_document_lane_revalidation,
-    touch_container_sync_watermark_checked_at,
+    ContainerSyncLane, get_container_sync_watermark, is_full_rescan_revalidation,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::containers::ContainerLanePageStep;
@@ -31,6 +31,9 @@ use super::containers_wire::{
     ContainerDocumentLaneRequest, ContainerDocumentLaneResult, ContainerDocumentSummaryWire,
     ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
     MAX_CONTAINER_READ_BATCH_LIMIT, SyncWatermarkWire, query_container_document_lanes,
+};
+use super::executor_doc_adopt_move::{
+    finish_document_lane_page_state, has_replayable_placement_intent,
 };
 use super::http::SyncHttpClient;
 
@@ -227,8 +230,9 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
     tombstones: &[ContainerDocumentTombstoneWire],
     item_updated_at_by_id: &StringMap<&str>,
     now_iso: &str,
-) -> Result<Vec<String>, RepoError> {
+) -> Result<(Vec<String>, bool), RepoError> {
     let mut unlinked = Vec::new();
+    let mut skipped_for_placement = false;
     // Commit-ordered unlink tombstones on the requested lane keep live items
     // on earlier or equal normalized UTC instants (`documentDiscoveryInputs.ts`).
     for tomb in tombstones {
@@ -236,6 +240,10 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
             .get(tomb.document_id.as_str())
             .is_some_and(|&item_ts| !iso_timestamp_is_strictly_newer(&tomb.updated_at, item_ts))
         {
+            continue;
+        }
+        if has_replayable_placement_intent(tx, &tomb.document_id)? {
+            skipped_for_placement = true;
             continue;
         }
         if let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
@@ -254,7 +262,33 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
         let doc_refs: Vec<&str> = unlinked.iter().map(String::as_str).collect();
         let _ = recompute_documents_effective_access_for_server_ids(tx, &doc_refs)?;
     }
-    Ok(unlinked)
+    Ok((unlinked, skipped_for_placement))
+}
+
+fn reconcile_discovered_item_links<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    local_id: &str,
+    item: &ContainerDocumentSummaryWire,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let link_refs: Vec<&str> = item
+        .linked_container_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
+    mark_parked_placement_reconciled_for_doc(tx, &item.id, now_iso)?;
+    if let Some(proj) = get_document_projection(tx, local_id)? {
+        let proj_still_linked = proj
+            .container_id
+            .as_deref()
+            .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
+        if !proj_still_linked {
+            update_document_projection_container(tx, local_id, Some(container_id), now_iso)?;
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -274,6 +308,8 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
     let mut settled = false;
+    let mut skipped_for_placement = outcome.skipped_for_placement;
+    let mut wake_local_intents = outcome.wake_local_intents;
     let item_updated_at_by_id = StringMap::from_pairs(
         items
             .iter()
@@ -288,75 +324,70 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
             }
-            let Some((record, update_links)) =
-                super::executor_doc_adopt::resolve_discovered_doc_record(
+            let (record, update_links) =
+                match super::executor_doc_adopt::resolve_discovered_doc_record(
                     tx,
                     app_kind,
                     container_id,
                     item,
                     now_iso,
-                )?
-            else {
-                continue;
-            };
+                )? {
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Upsert(rec, upd) => {
+                        (*rec, upd)
+                    }
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
+                        wake_local_intents = true;
+                        continue;
+                    }
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Ignore => continue,
+                };
             let _ = upsert_document(tx, &record)?;
             if update_links {
-                let link_refs: Vec<&str> = item
-                    .linked_container_ids
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-                if let Some(proj) = get_document_projection(tx, &record.local_id)? {
-                    let proj_still_linked = proj
-                        .container_id
-                        .as_deref()
-                        .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
-                    if !proj_still_linked {
-                        update_document_projection_container(
-                            tx,
-                            &record.local_id,
-                            Some(container_id),
-                            now_iso,
-                        )?;
+                if has_replayable_placement_intent(tx, &item.id)? {
+                    skipped_for_placement = true;
+                    if record.local_id != item.id {
+                        wake_local_intents = true;
                     }
+                } else {
+                    reconcile_discovered_item_links(
+                        tx,
+                        container_id,
+                        &record.local_id,
+                        item,
+                        now_iso,
+                    )?;
                 }
                 if !is_discovered_doc_caught_up(tx, app_kind, &record, item)? {
                     page_discovered.push(item.id.clone());
                 }
             }
         }
-        page_unlinked.extend(apply_document_lane_tombstones(
+        let (tomb_unlinked, tomb_skipped) = apply_document_lane_tombstones(
             tx,
             app_kind,
             tombstones,
             &item_updated_at_by_id,
             now_iso,
-        )?);
-
-        if let Some(wm) = next_watermark {
-            let _ = save_container_sync_watermark(
-                tx,
-                lane_key,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: wm.updated_at.clone(),
-                    watermark_id: wm.id.clone(),
-                    updated_at: now_iso.to_owned(),
-                },
-                Some(now_iso),
-            )?;
-        } else {
-            let _ = touch_container_sync_watermark_checked_at(tx, lane_key, now_iso)?;
-        }
-        if let Some(rev) = settle_revision {
-            settled = settle_document_lane_revalidation(tx, container_id, rev)?;
-        }
+        )?;
+        page_unlinked.extend(tomb_unlinked);
+        skipped_for_placement |= tomb_skipped;
+        settled = finish_document_lane_page_state(
+            tx,
+            container_id,
+            lane_key,
+            next_watermark,
+            settle_revision,
+            skipped_for_placement,
+            now_iso,
+        )?;
         Ok(true)
     })?;
 
     if applied {
         outcome.discovered_document_ids.extend(page_discovered);
         outcome.unlinked_document_ids.extend(page_unlinked);
+        outcome.skipped_for_placement = skipped_for_placement;
+        outcome.wake_local_intents = wake_local_intents;
         if settle_revision.is_some() {
             outcome.revalidation_settled = settled;
         }
@@ -431,11 +462,14 @@ where
         return Ok(DocumentLaneCrawlOutcome::default());
     }
     let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-    let mut watermark =
+    let mut watermark = if is_full_rescan_revalidation(revalidation_revision) {
+        None
+    } else {
         get_container_sync_watermark(storage, &lane_key)?.map(|wm| SyncWatermarkWire {
             id: wm.watermark_id,
             updated_at: wm.watermark_updated_at,
-        });
+        })
+    };
     let lane_id = format!("docs:{container_id}");
     let mut outcome = DocumentLaneCrawlOutcome::default();
 

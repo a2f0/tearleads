@@ -152,10 +152,9 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
                 DocumentMutationHintKind::Purge => {
                     effects.purge_hint_document_ids.insert(document_id);
                 }
-                DocumentMutationHintKind::Unlink => {
+                DocumentMutationHintKind::Unlink | DocumentMutationHintKind::Link => {
                     effects.evict_doc_projection_ids.insert(document_id);
                 }
-                DocumentMutationHintKind::Link => {}
             }
         }
         WsServerMessage::ContainerMutationCreated {

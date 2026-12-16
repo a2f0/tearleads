@@ -214,6 +214,18 @@ pub fn delete_container_sync_watermark<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+/// Revision prefix for durable document-lane revalidations that must rescan
+/// from `watermark: null` even if a concurrent crawl wrote a newer watermark
+/// or another revalidation request updates the CAS token.
+pub const FULL_RESCAN_REVALIDATION_PREFIX: &str = "parked-move:";
+
+/// Returns `true` when `revision` carries the [`FULL_RESCAN_REVALIDATION_PREFIX`]
+/// marker requiring a document-lane crawl to start from `watermark: null`.
+#[must_use]
+pub fn is_full_rescan_revalidation(revision: Option<&str>) -> bool {
+    revision.is_some_and(|r| r.starts_with(FULL_RESCAN_REVALIDATION_PREFIX))
+}
+
 /// Request entry in `document_lane_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentLaneRevalidation {
@@ -252,15 +264,20 @@ pub fn request_document_lane_revalidations<S: StoragePort + ?Sized>(
             ]
         })
         .collect();
+    let sql = format!(
+        r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
+           VALUES (?1, ?2, ?3)
+           ON CONFLICT (container_id) DO UPDATE SET
+             revision = CASE
+               WHEN document_lane_revalidations.revision LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
+                 AND excluded.revision NOT LIKE '{FULL_RESCAN_REVALIDATION_PREFIX}%'
+               THEN '{FULL_RESCAN_REVALIDATION_PREFIX}' || excluded.revision
+               ELSE excluded.revision
+             END,
+             requested_at = excluded.requested_at"#
+    );
     run_in_savepoint(storage, "req_lane_revalidations", |tx| {
-        let _ = tx.exec_many(
-            r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
-               VALUES (?1, ?2, ?3)
-               ON CONFLICT (container_id) DO UPDATE SET
-                 revision = excluded.revision,
-                 requested_at = excluded.requested_at"#,
-            &batch,
-        )?;
+        let _ = tx.exec_many(&sql, &batch)?;
         Ok(())
     })
 }

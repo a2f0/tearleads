@@ -12,12 +12,19 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, replace_document_container_links, upsert_document,
+    find_document_by_server_id, get_document_projection, replace_document_container_links,
+    update_document_projection_container, upsert_document,
 };
-use tearleads_client::repos::intent_ops::delete_local_intent_cas;
+use tearleads_client::repos::intent_ops::{
+    RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
+};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
+
+use crate::editing::document_relink_intent::{
+    mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
+};
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
@@ -25,8 +32,9 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::http::SyncHttpClient;
-use super::mutations::wire_types::park_or_propagate_intent_http_error;
+use super::mutations::wire_types::classify_parkable_intent_http_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -349,7 +357,9 @@ where
             now_iso,
         ) {
             Ok(out) => latest_linked = Some(out.linked_container_ids),
-            Err(err) => return settle_or_propagate_placement_error(storage, intent, err, now_iso),
+            Err(err) => {
+                return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
+            }
         }
     }
     if intent.replace_linked_containers
@@ -377,7 +387,7 @@ where
             DocumentLinkSetOp::Unlink,
             now_iso,
         ) {
-            return settle_or_propagate_placement_error(storage, intent, err, now_iso);
+            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
         }
     }
 
@@ -397,19 +407,78 @@ where
     Ok(settled)
 }
 
-fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
+pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     intent: &LocalIntentRecord,
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let _ = park_or_propagate_intent_http_error(
-        storage,
-        LocalIntentLane::DocumentPlacement,
-        intent,
-        err,
-        "write_access_denied",
-        now_iso,
-    )?;
+    let Some((status, code)) = classify_parkable_intent_http_error(&err, "write_access_denied")
+    else {
+        return Err(err);
+    };
+    let msg = err.to_string();
+    // Reconcile local placement from the verified server head held by this
+    // replay turn inside the same CAS savepoint as parking, so a stale refusal
+    // whose intent was superseded mid-flight never overwrites a newer local move.
+    let server_linked = exec
+        .get_verified_doc_projection_for_reconcile(&intent.subject_id)
+        .and_then(|proj| {
+            let (links, _, _) = extract_adopted_manifest_meta(proj, "");
+            let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
+            (!non_empty.is_empty()).then_some(non_empty)
+        });
+    let app_kind = exec.default_app_kind.as_str();
+    run_in_savepoint(storage, "park_document_placement", |tx| {
+        let parked = record_local_intent_error_cas(
+            tx,
+            &RecordIntentErrorCas {
+                lane: LocalIntentLane::DocumentPlacement,
+                subject_id: &intent.subject_id,
+                expected_id: &intent.id,
+                expected_updated_at: &intent.updated_at,
+                sync_status: status,
+                failure_code: Some(code),
+                last_error: &msg,
+                hold: None,
+                now_iso,
+            },
+        )?;
+        if parked {
+            if let Some(links) = server_linked {
+                let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+                replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
+                // Local links now match the verified server head: mark the parked
+                // intent reconciled (clearing targets + replace flag + setting
+                // `hold_kind = 'placement_reconciled'`) before recomputing access.
+                mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
+                let local_id = match intent.local_id.as_deref() {
+                    Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
+                    _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
+                        .map(|doc| doc.local_id),
+                };
+                if let Some(lid) = local_id
+                    && let Some(proj) = get_document_projection(tx, &lid)?
+                    && !proj
+                        .container_id
+                        .as_deref()
+                        .is_some_and(|cid| links.iter().any(|l| l == cid))
+                {
+                    let next_primary = intent
+                        .source_container_id
+                        .as_deref()
+                        .filter(|src| links.iter().any(|l| l == src))
+                        .or_else(|| links.first().map(String::as_str));
+                    update_document_projection_container(tx, &lid, next_primary, now_iso)?;
+                }
+                let _ =
+                    recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
+            } else {
+                request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
+            }
+        }
+        Ok(())
+    })?;
     Ok(false)
 }

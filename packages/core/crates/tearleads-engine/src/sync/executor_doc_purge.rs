@@ -3,12 +3,17 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, replace_document_container_links, set_document_sync_failure,
-    upsert_document,
+    DocumentSyncFailure, get_document, get_document_projection, replace_document_container_links,
+    set_document_sync_failure, update_document_projection_container, upsert_document,
 };
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::run_in_savepoint;
 
 use crate::crdt::encode_version_vector;
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::document_pull::read_sendable_processed_cursor;
@@ -20,6 +25,7 @@ use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
+use super::executor_doc_adopt_move::has_replayable_placement_intent;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
@@ -176,16 +182,40 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(mut row) = get_document(storage, app_kind, local_id)? {
-        row.access_epoch = epoch;
-        row.access_state_hash = doc_mh;
-        now_iso.clone_into(&mut row.updated_at);
-        let _ = upsert_document(storage, &row)?;
-    }
-    if !linked.is_empty() {
-        let linked_refs: Vec<&str> = linked.iter().map(String::as_str).collect();
-        replace_document_container_links(storage, document_id, &linked_refs, now_iso)?;
-    }
+    run_in_savepoint(storage, "sync_doc_access_meta", |tx| {
+        if let Some(mut row) = get_document(tx, app_kind, local_id)? {
+            row.access_epoch = epoch;
+            row.access_state_hash = doc_mh;
+            now_iso.clone_into(&mut row.updated_at);
+            let _ = upsert_document(tx, &row)?;
+        }
+        if !linked.is_empty() && !has_replayable_placement_intent(tx, document_id)? {
+            let parked_intent =
+                get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?;
+            let had_parked = parked_intent.is_some();
+            let parked_source = parked_intent.and_then(|intent| intent.source_container_id);
+            let linked_refs: Vec<&str> = linked.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, document_id, &linked_refs, now_iso)?;
+            mark_parked_placement_reconciled_for_doc(tx, document_id, now_iso)?;
+            if let Some(proj) = get_document_projection(tx, local_id)? {
+                let proj_still_linked = proj
+                    .container_id
+                    .as_deref()
+                    .is_some_and(|cid| linked.iter().any(|l| l == cid));
+                if !proj_still_linked {
+                    let next_primary = parked_source
+                        .as_deref()
+                        .filter(|src| linked.iter().any(|l| l == src))
+                        .or_else(|| linked.first().map(String::as_str));
+                    update_document_projection_container(tx, local_id, next_primary, now_iso)?;
+                }
+            }
+            if had_parked {
+                let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
+            }
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 

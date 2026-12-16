@@ -89,46 +89,38 @@ async function cancelEngineDocumentMove(
   input: CancelDocumentMoveInput,
 ): Promise<CancelDocumentMoveResult> {
   const summary = await loadEngineDocumentSummary(client, input.localId);
-  const intentsRes = await client.dispatch({
-    method: "listLocalIntents",
-  });
-  if (intentsRes.kind !== "localIntents") {
-    return { cancelled: false };
-  }
+  const intentsRes = await client.dispatch({ method: "listLocalIntents" });
+  if (intentsRes.kind !== "localIntents") return { cancelled: false };
   const pendingIntent = intentsRes.intents.find(
     (intent) =>
       intent.lane === "document.placement" &&
       (intent.localId === input.localId ||
-        (summary?.documentId !== null &&
-          summary?.documentId !== undefined &&
+        (summary?.documentId != null &&
           intent.subjectId === summary.documentId)),
   );
-  if (
-    !pendingIntent?.sourceContainerId ||
-    pendingIntent.sourceContainerId === pendingIntent.targetContainerId
-  ) {
-    return { cancelled: false };
-  }
-  // Reverting a non-replace placement intent back to its original source
-  // container coalesces the pending link/unlink diff to empty in Rust's
-  // `relink_document`, deleting the queued `document.placement` intent.
-  const reverted = await applyEngineDocumentRelink(client, {
-    addContainerIds: [pendingIntent.sourceContainerId],
+  if (!pendingIntent) return { cancelled: false };
+  // Pure cancel (`relinkDocument` without target/add/remove) either deletes a
+  // reconciled parked intent directly or atomically inverts the intent's
+  // `document_intent_link_targets` in Rust (preserving `Keep` targets and
+  // reverting only `Link`/`Unlink` deltas).
+  const cancelled = await applyEngineDocumentRelink(client, {
     documentId: summary?.documentId ?? pendingIntent.subjectId,
     localId: input.localId,
     mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
-    removeContainerIds: [pendingIntent.targetContainerId],
     setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
-    targetContainerId: pendingIntent.sourceContainerId,
   });
-  if (!reverted.linksChanged) {
-    return { cancelled: false };
-  }
+  if (!cancelled.linksChanged) return { cancelled: false };
+  const restoredContainerId =
+    cancelled.note?.containerId ?? cancelled.linkedContainerIds[0] ?? null;
   return {
     cancelled: true,
-    linkedContainerIds: reverted.linkedContainerIds,
-    mode: "reverted",
-    restoredContainerId: pendingIntent.sourceContainerId,
+    linkedContainerIds: cancelled.linkedContainerIds,
+    mode:
+      pendingIntent.holdKind === "placement_reconciled" &&
+      restoredContainerId !== pendingIntent.sourceContainerId
+        ? "reconciled_partial"
+        : "reverted",
+    restoredContainerId,
   };
 }
 

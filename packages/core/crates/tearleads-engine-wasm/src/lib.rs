@@ -169,6 +169,8 @@ mod tests_mutations_container;
 #[cfg(test)]
 mod tests_mutations_doc;
 #[cfg(test)]
+mod tests_placement_cache_reconcile;
+#[cfg(test)]
 mod tests_projection;
 #[cfg(test)]
 mod tests_proto_backup;

@@ -3,49 +3,60 @@
 (* derived from the local id, so the retry is refused as already existing  *)
 (* and adopts the committed document. Between the commit and the retry,    *)
 (* honest peers may move, delete, link or unlink the document, rekey its   *)
-(* folder, or move it where its author cannot read it.                     *)
+(* folder, or move it where its author cannot read it; and this device's   *)
+(* own user may move the still-unsent document to another readable folder. *)
 EXTENDS FiniteSets, Naturals
 
-CONSTANTS Containers, Target, Unreadable, Signers, Self, MaxPeerChanges,
-          AdoptByBirth,       \* the signed create decides, not the head's links
-          CheckCreateSigner,  \* only this user's own create is adopted
-          AcceptStaleBundle,  \* a bundle a folder rekey left stale is adopted
-          ReportRefusedRead,  \* a refused read reaches the write queue
-          KeepDeferredListing \* a pending create's listing stays staged
+CONSTANTS Containers, Target, Unreadable, Signers, Self,
+          MaxPeerChanges, MaxLocalMoves,
+          AdoptByBirth,        \* the signed create decides, not the head's links
+          CheckCreateSigner,   \* only this user's own create is adopted
+          AcceptStaleBundle,   \* a bundle a folder rekey left stale is adopted
+          ReportRefusedRead,   \* a refused read reaches the write queue
+          KeepDeferredListing, \* a pending create's listing stays staged
+          RecordCreateTargets, \* prior POST /documents targets survive local moves
+          ReplayLocalMove,     \* adopting after a local move enqueues its replay
+          ReconcileParkedMove  \* a refused move reconciles placement from the head
 ASSUME /\ IsFiniteSet(Containers) /\ Target \in Containers
        /\ Unreadable \subseteq Containers /\ Target \notin Unreadable
        /\ IsFiniteSet(Signers) /\ Self \in Signers
-       /\ MaxPeerChanges \in Nat
+       /\ MaxPeerChanges \in Nat /\ MaxLocalMoves \in Nat
        /\ {AdoptByBirth, CheckCreateSigner, AcceptStaleBundle,
-           ReportRefusedRead, KeepDeferredListing} \subseteq BOOLEAN
+           ReportRefusedRead, KeepDeferredListing, RecordCreateTargets,
+           ReplayLocalMove, ReconcileParkedMove} \subseteq BOOLEAN
 
-VARIABLES signer, birth, links, stale, changes,
+VARIABLES signer, birth, links, stale, targetDenied, changes,
           pending, outcome, accessLost, adopted,
+          desired, createTargets, localMoves, moveOwed,
           listingOwed, deferred, placed
-serverVars == <<signer, birth, links, stale, changes>>
-deviceVars == <<pending, outcome, accessLost, adopted>>
+serverVars == <<signer, birth, links, stale, targetDenied, changes>>
+deviceVars == <<pending, outcome, accessLost, adopted,
+                desired, createTargets, localMoves, moveOwed>>
 laneVars == <<listingOwed, deferred, placed>>
 vars == <<serverVars, deviceVars, laneVars>>
 
 (* The server holds one document under the id the device derived: its own  *)
 (* create in the folder it targeted, or a foreign one, signed by another   *)
 (* user or born in another folder. The device places its record in the     *)
-(* folder it targeted and has not listed the document's lanes yet.         *)
+(* folder it targeted, records that target before sending the create, and  *)
+(* has not listed the document's lanes yet.                                *)
 Init ==
   /\ signer \in Signers /\ birth \in Containers /\ links = {birth}
-  /\ stale = FALSE /\ changes = 0
+  /\ stale = FALSE /\ targetDenied = FALSE /\ changes = 0
   /\ pending = TRUE /\ outcome = "none" /\ accessLost = FALSE
   /\ adopted = "none"
+  /\ desired = Target /\ createTargets = {Target} /\ localMoves = 0
+  /\ moveOwed = FALSE
   /\ listingOwed = TRUE /\ deferred = FALSE /\ placed = {Target}
 
 Readable == links \ Unreadable # {}
-InTarget == links = {Target}
+InDesired == links = {desired}
 
 (* A peer's link-set change publishes the document to its lanes again. *)
 PeerChange(next) ==
   /\ changes < MaxPeerChanges /\ next # links /\ next # {}
   /\ links' = next /\ changes' = changes + 1 /\ listingOwed' = TRUE
-  /\ UNCHANGED <<signer, birth, stale, deferred, placed>>
+  /\ UNCHANGED <<signer, birth, stale, targetDenied, deferred, placed>>
   /\ UNCHANGED deviceVars
 
 (* A move replaces the link set; a delete is a move to Trash. *)
@@ -58,84 +69,165 @@ PeerUnlink(c) == c \in links /\ PeerChange(links \ {c})
 PeerRekeyFolder ==
   /\ changes < MaxPeerChanges /\ ~stale
   /\ stale' = TRUE /\ changes' = changes + 1
-  /\ UNCHANGED <<signer, birth, links>>
+  /\ UNCHANGED <<signer, birth, links, targetDenied>>
   /\ UNCHANGED deviceVars
   /\ UNCHANGED laneVars
 
-(* The create is this device's own when this user signed it into the       *)
-(* folder the create targets. A document now linked into exactly that      *)
-(* folder is accepted wherever it was born, as it was before the birth was *)
-(* read. Without AdoptByBirth only that current placement counts.          *)
+(* A peer revokes write access to, or deletes, the folder this device's    *)
+(* queued move targets while the document itself remains readable.         *)
+PeerDenyMoveTarget ==
+  /\ changes < MaxPeerChanges /\ ~targetDenied
+  /\ targetDenied' = TRUE /\ changes' = changes + 1
+  /\ UNCHANGED <<signer, birth, links, stale>>
+  /\ UNCHANGED deviceVars
+  /\ UNCHANGED laneVars
+
+(* This device's own user moves the still-unsent document to another       *)
+(* readable folder before the retry completes. Local placement moves at    *)
+(* once without recording the new folder as a sent create target yet;      *)
+(* when RecordCreateTargets is enabled, previously sent create targets     *)
+(* stay recorded until Retry sends POST /documents targeting desired.      *)
+LocalMove(c) ==
+  /\ pending /\ localMoves < MaxLocalMoves
+  /\ c \in Containers \ Unreadable /\ c # desired
+  /\ desired' = c
+  /\ placed' = {c}
+  /\ createTargets' = IF RecordCreateTargets THEN createTargets ELSE {c}
+  /\ localMoves' = localMoves + 1
+  /\ UNCHANGED <<serverVars, pending, outcome, accessLost, adopted, moveOwed,
+                 listingOwed, deferred>>
+
+(* Targets recorded once Retry prepares its POST /documents for desired. *)
+AttemptedTargets ==
+  IF RecordCreateTargets THEN createTargets \cup {desired} ELSE {desired}
+
+(* The create is this device's own when this user signed it into a folder  *)
+(* this device targeted in POST /documents. Without AdoptByBirth only the  *)
+(* current placement counts.                                               *)
 OwnCreate ==
   /\ CheckCreateSigner => signer = Self
-  /\ IF AdoptByBirth THEN birth = Target \/ InTarget ELSE InTarget
+  /\ IF AdoptByBirth THEN birth \in AttemptedTargets ELSE InDesired
 Adoptable == OwnCreate /\ (stale => AcceptStaleBundle)
 
-(* What an honest server can make of this device's own create. *)
-Genuine == signer = Self /\ (birth = Target \/ InTarget)
+(* What an honest server can make of a create this device targeted. Under  *)
+(* the AdoptByBirth = FALSE negative control, the legacy current-placement *)
+(* rule is treated as genuine so TLC checks its liveness failure.          *)
+Genuine ==
+  signer = Self /\ (birth \in (createTargets \cup {Target, desired})
+                    \/ (~AdoptByBirth /\ InDesired))
 
-(* The retry is refused as already existing and reads the document. A read *)
-(* the server refuses says the author lost access; a document that is not  *)
-(* the device's own create, or that it will not take, fails the pass. An   *)
-(* adoption gives the record its id, which makes a staged listing due.     *)
+MovedLinks == (links \ {birth}) \cup {desired}
+NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ MovedLinks # links
+
+(* The retry records desired before sending POST /documents, is refused as *)
+(* already existing, and reads the document. A read the server refuses     *)
+(* says the author lost access; a document that is not the device's own    *)
+(* create, or that it will not take, fails the pass. An adoption gives the *)
+(* record its id, makes a staged listing due, and when this device moved   *)
+(* the unsent document away from its birth folder queues a placement move  *)
+(* so the user's move reaches the server.                                  *)
 Retry ==
   /\ pending
+  /\ createTargets' = AttemptedTargets
   /\ IF ~Readable
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
-            /\ UNCHANGED <<pending, adopted, listingOwed, deferred>>
+            /\ UNCHANGED <<pending, adopted, moveOwed, listingOwed, deferred, placed>>
        ELSE IF ~Adoptable
          THEN /\ outcome' = "refused"
-              /\ UNCHANGED <<pending, accessLost, adopted, listingOwed,
-                              deferred>>
+              /\ UNCHANGED <<pending, accessLost, adopted, moveOwed,
+                              listingOwed, deferred, placed>>
          ELSE /\ pending' = FALSE /\ outcome' = "adopted"
               /\ accessLost' = FALSE
               /\ adopted' = IF Genuine THEN "own" ELSE "foreign"
+              /\ moveOwed' = NeedsMoveReplay
+              /\ placed' = IF NeedsMoveReplay THEN MovedLinks ELSE placed
               /\ listingOwed' = (listingOwed \/ deferred)
               /\ deferred' = FALSE
-  /\ UNCHANGED placed
+  /\ UNCHANGED <<desired, localMoves>>
   /\ UNCHANGED serverVars
+
+(* Replays the document.placement move queued when adoption recognized a   *)
+(* prior create target after an own-device move. If a peer moved the       *)
+(* document out of reach or denied/deleted the target folder meanwhile,    *)
+(* the placement intent parks as denied; when the document itself is still *)
+(* readable, reconciling from its verified head restores server placement. *)
+ReplayMove ==
+  /\ ~pending /\ moveOwed
+  /\ moveOwed' = FALSE
+  /\ IF ~Readable
+       THEN /\ outcome' = "denied"
+            /\ accessLost' = (accessLost \/ ReportRefusedRead)
+            /\ UNCHANGED <<links, listingOwed, placed>>
+       ELSE IF targetDenied
+         THEN /\ outcome' = "denied"
+              /\ accessLost' = (accessLost \/ ReportRefusedRead)
+              /\ IF ReconcileParkedMove
+                   THEN \/ (placed' = links /\ UNCHANGED listingOwed)
+                        \/ (UNCHANGED placed /\ listingOwed' = TRUE)
+                   ELSE UNCHANGED <<placed, listingOwed>>
+              /\ UNCHANGED links
+         ELSE /\ links' = MovedLinks
+              /\ placed' = MovedLinks
+              /\ listingOwed' = TRUE
+              /\ UNCHANGED <<outcome, accessLost>>
+  /\ UNCHANGED <<signer, birth, stale, targetDenied, changes,
+                 pending, adopted, desired, createTargets, localMoves,
+                 deferred>>
 
 (* The device lists the document's lanes, and the lane's watermark passes  *)
 (* the document. Discovery cannot bind a pending create to it, so it keeps *)
-(* the listing staged; a held document is placed where its verified head   *)
-(* links it.                                                               *)
+(* the listing staged; while a placement move is pending, discovery leaves *)
+(* the optimistic local placement intact; otherwise a held document is     *)
+(* placed where its verified head links it.                                *)
 ListLanes ==
   /\ listingOwed /\ listingOwed' = FALSE
   /\ IF pending \/ ~Readable
        THEN /\ deferred' =
                  (deferred \/ (pending /\ Readable /\ KeepDeferredListing))
             /\ UNCHANGED placed
-       ELSE /\ placed' = links /\ deferred' = FALSE
+       ELSE IF moveOwed
+         THEN /\ UNCHANGED <<deferred, placed>>
+         ELSE /\ placed' = links /\ deferred' = FALSE
   /\ UNCHANGED serverVars
   /\ UNCHANGED deviceVars
 
-Next == \/ \E c \in Containers : PeerMove(c) \/ PeerLink(c) \/ PeerUnlink(c)
-        \/ PeerRekeyFolder \/ Retry \/ ListLanes
+Next == \/ \E c \in Containers : PeerMove(c) \/ PeerLink(c) \/ PeerUnlink(c) \/ LocalMove(c)
+        \/ PeerRekeyFolder \/ PeerDenyMoveTarget \/ Retry \/ ReplayMove \/ ListLanes
         \/ UNCHANGED vars
-(* Peers get no fairness: nothing the device does may wait on one. *)
-Spec == Init /\ [][Next]_vars /\ WF_vars(Retry)
+(* Peers and user moves get no fairness: nothing the device does waits on them. *)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Retry) /\ WF_vars(ReplayMove)
 
 TypeOK ==
   /\ signer \in Signers /\ birth \in Containers
   /\ links \in SUBSET Containers /\ links # {}
   /\ placed \in SUBSET Containers
+  /\ desired \in Containers \ Unreadable
+  /\ createTargets \in SUBSET (Containers \ Unreadable) /\ createTargets # {}
   /\ changes \in 0..MaxPeerChanges
-  /\ {stale, pending, accessLost, listingOwed, deferred} \subseteq BOOLEAN
+  /\ localMoves \in 0..MaxLocalMoves
+  /\ {stale, targetDenied, pending, accessLost, moveOwed, listingOwed, deferred} \subseteq BOOLEAN
   /\ outcome \in {"none", "denied", "refused", "adopted"}
   /\ adopted \in {"none", "own", "foreign"}
-(* Another user's create, or one in a folder the device neither targeted   *)
-(* nor finds the document in, never becomes this device's document.        *)
+(* Another user's create, or one in a folder the device never targeted     *)
+(* for creation, never becomes this device's document.                     *)
 AdoptedCreateIsOwn == adopted # "foreign"
 (* A create whose document the author cannot read says so in the queue.    *)
 UnreadableCreateIsReported == outcome = "denied" => accessLost
-(* An adopted record with no listing owed sits where the verified head     *)
-(* links the document, whether or not the retry had anything to send.      *)
+(* An adopted record with no pending placement move or listing owed sits   *)
+(* where the verified head links the document, whether or not the retry    *)
+(* had anything to send.                                                   *)
 PlacementFollowsHead ==
-  (~pending /\ Readable /\ ~listingOwed) => placed = links
-(* This device's own create settles whatever honest peers did to the       *)
-(* document meanwhile: it is adopted, or it waits for access it lost with  *)
-(* that recorded, and it does not fail every pass.                         *)
-Settled == ~pending \/ (~Readable /\ outcome = "denied")
+  (~pending /\ ~moveOwed /\ Readable /\ ~listingOwed) => placed = links
+(* Without peer interference, an own-device move before create retry       *)
+(* reaches the server once adoption and placement replay finish.           *)
+OwnMoveReachesServer ==
+  (~pending /\ ~moveOwed /\ changes = 0 /\ signer = Self /\ birth = Target)
+    => links = {desired}
+(* This device's own create settles whatever honest peers or local moves   *)
+(* did to the document meanwhile: it is adopted and any queued move        *)
+(* finishes, or it waits for access it lost with that recorded, and it     *)
+(* does not fail every pass.                                               *)
+Settled == (~pending /\ ~moveOwed) \/ (~Readable /\ outcome = "denied")
 OwnCreateSettles == (signer = Self /\ birth = Target) => <>[]Settled
 =============================================================================

@@ -84,6 +84,7 @@ pub mod executor;
 mod executor_attach;
 mod executor_attach_detach;
 mod executor_authz;
+mod executor_cache_eviction;
 mod executor_caches;
 #[cfg(test)]
 mod executor_chain_tests;
@@ -91,6 +92,15 @@ mod executor_chains;
 mod executor_chains_merge;
 mod executor_doc;
 mod executor_doc_adopt;
+mod executor_doc_adopt_move;
+#[cfg(test)]
+mod executor_doc_adopt_park_tests;
+#[cfg(test)]
+mod executor_doc_adopt_placement_tests;
+#[cfg(test)]
+mod executor_doc_adopt_sync_tests;
+#[cfg(test)]
+mod executor_doc_adopt_tests;
 mod executor_doc_ops;
 mod executor_doc_promote;
 mod executor_doc_pull;
