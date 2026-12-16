@@ -75,7 +75,6 @@ export const clientSdkRootWorkflowFacadeReExports = [
   "./workflows/container-contents",
   "./workflows/documents",
   "./workflows/organizations",
-  "./workflows/principals",
   "./workflows/registration",
   "./workflows/root",
 ] as const;

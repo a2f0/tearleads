@@ -113,11 +113,6 @@ function connectionOf(execSql: ExecSql): ExecSql {
   return scopedExecutors.get(canonical)?.connection ?? canonical;
 }
 
-/** Identity only: coordination spanning sign-ins must share one physical lock. */
-export function sqlConnectionIdentity(execSql: ExecSql): object {
-  return connectionOf(execSql);
-}
-
 // Completed once-per-connection keys (schema ensures).
 // Only COMPLETED runs are recorded — never in-flight promises — so two lock
 // contexts racing the same key both run the (idempotent) work instead of one
@@ -190,32 +185,12 @@ export function closeTransactionSchemaMemoScope(
   for (const key of scopeKeys) completed?.delete(key);
 }
 
-// Completion is recorded as soon as `run` resolves. Inside a runtime
-// transaction the key joins the open schema memo scope, so a later ROLLBACK
-// forgets it; an explicit transaction outside the runtime must instead call
-// `resetConnectionSchemaMemo` after rolling back.
-export async function runOncePerConnection(
-  execSql: ExecSql,
-  key: string,
-  run: () => Promise<void>,
-): Promise<void> {
-  if (hasCompletedConnectionOnce(execSql, key)) {
-    return;
-  }
-  await run();
-  markCompletedConnectionOnce(execSql, key);
-}
-
 // Connections created by `createExecSql`, whose statements all pass through
 // `recordSqlTableMutation` and raw transaction depth tracking.
 const trackedSqlConnections = new WeakSet<ExecSql>();
 
-export function isSqlTableCacheTracked(execSql: ExecSql): boolean {
-  return trackedSqlConnections.has(connectionOf(execSql));
-}
-
 /** Whether this physical SQLite connection currently has an open transaction. */
-export function isInOpenSqlTransaction(execSql: ExecSql): boolean {
+function isInOpenSqlTransaction(execSql: ExecSql): boolean {
   const connection = connectionOf(execSql);
   return (
     (transactionSchemaMemoScopes.get(connection)?.length ?? 0) > 0 ||
