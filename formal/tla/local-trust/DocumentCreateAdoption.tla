@@ -133,19 +133,23 @@ NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ MovedLinks # links
 (* queues a placement move so the user's move reaches the server.          *)
 Retry ==
   /\ pending /\ ~parked
-  /\ createTargets' = AttemptedTargets
   /\ IF ~Readable
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
+            /\ createTargets' = AttemptedTargets
             /\ UNCHANGED <<pending, adopted, moveOwed, parked, siblingSynced,
                             listingOwed, deferred, placed>>
        ELSE IF ~Adoptable
          THEN /\ outcome' = "refused"
               /\ parked' = (ParkForeignCreate /\ ~OwnCreate)
+              /\ createTargets' = IF ParkForeignCreate /\ ~OwnCreate
+                                    THEN {}
+                                    ELSE AttemptedTargets
               /\ UNCHANGED <<pending, accessLost, adopted, moveOwed,
                               siblingSynced, listingOwed, deferred, placed>>
          ELSE /\ pending' = FALSE /\ outcome' = "adopted"
               /\ accessLost' = FALSE
+              /\ createTargets' = AttemptedTargets
               /\ adopted' = IF Genuine THEN "own" ELSE "foreign"
               /\ moveOwed' = NeedsMoveReplay
               /\ placed' = IF NeedsMoveReplay THEN MovedLinks ELSE placed
@@ -223,7 +227,7 @@ TypeOK ==
   /\ links \in SUBSET Containers /\ links # {}
   /\ placed \in SUBSET Containers
   /\ desired \in Containers \ Unreadable
-  /\ createTargets \in SUBSET (Containers \ Unreadable) /\ createTargets # {}
+  /\ createTargets \in SUBSET (Containers \ Unreadable)
   /\ changes \in 0..MaxPeerChanges
   /\ localMoves \in 0..MaxLocalMoves
   /\ {stale, targetDenied, pending, accessLost, moveOwed, parked,

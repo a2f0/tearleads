@@ -185,7 +185,14 @@ where
         &author_user_id,
     ) {
         BirthManifestMatch::Foreign => {
-            return park_foreign_document_create(storage, app_kind, local_id, document_id, now_iso);
+            return park_foreign_document_create(
+                storage,
+                app_kind,
+                local_id,
+                container_id,
+                document_id,
+                now_iso,
+            );
         }
         BirthManifestMatch::CurrentTarget { birth_linked_ids } => (birth_linked_ids, false),
         BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => (birth_linked_ids, true),
