@@ -4,17 +4,30 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
-use tearleads_core::keying::base64::encode_canonical_base64;
+use serde_json::json;
+use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1::{
+    AppendBackupRestoreChunkRequest, BeginBackupExportRequest, BeginBackupExportResponse,
+    BeginBackupRestoreRequest, BeginBackupRestoreResponse, FinishBackupExportRequest,
+    FinishBackupExportResponse, FinishBackupRestoreRequest, GetVersionRequest, GetVersionResponse,
+    InstallBlobKeyRequest, ListPendingDownloadsRequest, ListPendingDownloadsResponse,
+    ListRecoveryFoldersRequest, ListRecoveryFoldersResponse, MeasureOrgDeviceDataUsageRequest,
+    MeasureOrgDeviceDataUsageResponse, MigrateSchemaRequest, MigrateSchemaResponse,
+    ReadBackupExportChunkRequest, ReadBackupExportChunkResponse, ReadBlobRequest, ReadBlobResponse,
+    ReadDocumentRequest, ReadDocumentResponse, RemoteRootAdminRequest, RemoteRootAdminResponse,
+    SaveDocumentRequest, SyncInitRequest, SyncSetSessionRequest, UpsertContainerRequest,
+    WriteBlobRequest, sync_workflow_result,
+};
 
 use crate::{
-    tearleads_native_engine_call, tearleads_native_engine_close,
-    tearleads_native_engine_open_memory, tearleads_native_engine_open_persistent,
-    tearleads_native_free,
+    tearleads_native_engine_close, tearleads_native_engine_open_memory,
+    tearleads_native_engine_open_persistent, tearleads_native_free,
 };
 
 #[path = "engine_proto_tests.rs"]
 mod engine_proto_tests;
+
+use engine_proto_tests::call_native_proto_ok;
 
 #[allow(unsafe_code)]
 pub(super) fn take_bytes(ptr: u64, len: u64) -> Vec<u8> {
@@ -30,23 +43,13 @@ pub(super) fn take_bytes(ptr: u64, len: u64) -> Vec<u8> {
     out
 }
 
-#[allow(unsafe_code)]
-fn call_engine(handle: u64, method: &str, params: &Value) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let mut out_ptr = 0_u64;
-    let mut out_len = 0_u64;
-    let rc = unsafe {
-        tearleads_native_engine_call(
-            handle,
-            req.as_ptr(),
-            u64::try_from(req.len()).unwrap(),
-            &raw mut out_ptr,
-            &raw mut out_len,
-        )
-    };
-    assert_eq!(rc, 0, "native engine call failed");
-    let bytes = take_bytes(out_ptr, out_len);
-    serde_json::from_slice(&bytes).unwrap()
+fn call_proto<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+    handle: u64,
+    method: &str,
+    req: &Req,
+) -> Resp {
+    let bytes = call_native_proto_ok(handle, method, req.encode_to_vec());
+    Resp::decode(bytes.as_slice()).unwrap()
 }
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -82,6 +85,57 @@ fn open_persistent_handle(db_str: &str, key: &[u8; 32], blob_str: &str) -> u64 {
     handle
 }
 
+fn install_key(handle: u64, blob_key: &[u8; 32], namespace: &str) {
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
+        InstallBlobKeyRequest {
+            blob_key: blob_key.to_vec(),
+            blob_namespace: namespace.to_owned(),
+            allow_local_seeding: false,
+        }
+        .encode_to_vec(),
+    );
+}
+
+fn upsert_container(handle: u64, id: &str, org_id: &str, name: &str) {
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+        UpsertContainerRequest {
+            id: id.to_owned(),
+            organization_id: org_id.to_owned(),
+            display_name: Some(name.to_owned()),
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    );
+}
+
+fn save_text_doc(handle: u64, local_id: &str, container_id: &str, seed: &str, text: &str) {
+    let mut req = SaveDocumentRequest::default();
+    local_id.clone_into(&mut req.local_id);
+    req.container_id = Some(container_id.to_owned());
+    seed.clone_into(&mut req.runtime_peer_seed);
+    req.text = Some(text.to_owned());
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineDocumentService/SaveDocument",
+        req.encode_to_vec(),
+    );
+}
+
+fn read_text_doc(handle: u64, local_id: &str) -> String {
+    let read: ReadDocumentResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
+        &ReadDocumentRequest {
+            local_id: local_id.to_owned(),
+        },
+    );
+    read.text.clone()
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_memory_round_trip_and_close_guard() {
@@ -94,62 +148,55 @@ fn native_engine_memory_round_trip_and_close_guard() {
     assert_eq!(rc, 0);
     assert_ne!(handle, 0);
 
-    let ver = call_engine(handle, "version", &json!({}));
-    assert_eq!(ver["ok"], true);
-    let table_count = ver["result"]["tableCount"].as_u64().unwrap();
-    assert!(table_count > 0);
+    let ver: GetVersionResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/GetVersion",
+        &GetVersionRequest {},
+    );
+    assert!(ver.table_count > 0);
 
-    let migrated = call_engine(handle, "migrateSchema", &json!({}));
-    assert_eq!(migrated["ok"], true);
-    assert_eq!(
-        migrated["result"]["tableCount"].as_u64().unwrap(),
-        table_count
+    let migrated: MigrateSchemaResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &MigrateSchemaRequest {},
     );
-    let key_b64 = encode_canonical_base64(&[0x55_u8; 32]);
-    assert_eq!(
-        call_engine(
-            handle,
-            "installBlobKey",
-            &json!({ "blobKeyBase64": key_b64, "blobNamespace": "native-mem" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            handle,
-            "upsertContainer",
-            &json!({ "id": "ctr-1", "organizationId": "org-1", "displayName": "Notes" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            handle,
-            "saveDocument",
-            &json!({
-                "localId": "doc-1",
-                "containerId": "ctr-1",
-                "runtimePeerSeed": "native-seed-1",
-                "text": "hello unified native engine"
-            })
-        )["ok"],
-        true
-    );
-    let read = call_engine(handle, "readDocument", &json!({ "localId": "doc-1" }));
-    assert_eq!(read["result"]["text"], "hello unified native engine");
+    assert_eq!(migrated.table_count, ver.table_count);
 
-    let blob_b64 = encode_canonical_base64(b"native encrypted blob bytes");
-    assert_eq!(
-        call_engine(
-            handle,
-            "writeBlob",
-            &json!({ "storageKey": "k-1", "dataBase64": blob_b64 })
-        )["ok"],
-        true
+    install_key(handle, &[0x55_u8; 32], "native-mem");
+    upsert_container(handle, "ctr-1", "org-1", "Notes");
+    save_text_doc(
+        handle,
+        "doc-1",
+        "ctr-1",
+        "native-seed-1",
+        "hello unified native engine",
     );
     assert_eq!(
-        call_engine(handle, "readBlob", &json!({ "storageKey": "k-1" }))["result"]["dataBase64"],
-        blob_b64
+        read_text_doc(handle, "doc-1"),
+        "hello unified native engine"
+    );
+
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineBlobService/WriteBlob",
+        WriteBlobRequest {
+            storage_key: "k-1".to_owned(),
+            data: b"native encrypted blob bytes".to_vec(),
+            encryption: None,
+        }
+        .encode_to_vec(),
+    );
+    let read_blob: ReadBlobResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        &ReadBlobRequest {
+            storage_key: "k-1".to_owned(),
+            encryption: None,
+        },
+    );
+    assert_eq!(
+        read_blob.data.as_deref(),
+        Some(b"native encrypted blob bytes".as_slice())
     );
 
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
@@ -166,43 +213,35 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     let key = [0xAB_u8; 32];
     let db_str = db_path.to_str().unwrap();
     let blob_str = blob_dir.to_str().unwrap();
-    let blob_key_b64 = encode_canonical_base64(&[0xCD_u8; 32]);
-    let payload_b64 = encode_canonical_base64(b"disk persisted secret bytes");
+    let blob_key = [0xCD_u8; 32];
+    let payload = b"disk persisted secret bytes";
 
     let handle = open_persistent_handle(db_str, &key, blob_str);
-    assert_eq!(call_engine(handle, "migrateSchema", &json!({}))["ok"], true);
-    assert_eq!(
-        call_engine(
-            handle,
-            "installBlobKey",
-            &json!({ "blobKeyBase64": blob_key_b64, "blobNamespace": "persist-ns" })
-        )["ok"],
-        true
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        MigrateSchemaRequest {}.encode_to_vec(),
     );
-    assert_eq!(
-        call_engine(
-            handle,
-            "saveDocument",
-            &json!({
-                "localId": "pdoc-1",
-                "containerId": "ctr-p",
-                "runtimePeerSeed": "persist-seed",
-                "text": "persisted native CRDT note"
-            })
-        )["ok"],
-        true
+    install_key(handle, &blob_key, "persist-ns");
+    save_text_doc(
+        handle,
+        "pdoc-1",
+        "ctr-p",
+        "persist-seed",
+        "persisted native CRDT note",
     );
-    assert_eq!(
-        call_engine(
-            handle,
-            "writeBlob",
-            &json!({ "storageKey": "secret/path", "dataBase64": payload_b64 })
-        )["ok"],
-        true
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineBlobService/WriteBlob",
+        WriteBlobRequest {
+            storage_key: "secret/path".to_owned(),
+            data: payload.to_vec(),
+            encryption: None,
+        }
+        .encode_to_vec(),
     );
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
 
-    // Verify blob file on disk is HMAC-named `.blob` and never contains raw plaintext.
     let entries: Vec<PathBuf> = fs::read_dir(&blob_dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -211,27 +250,28 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     let raw_disk = fs::read(&entries[0]).unwrap();
     assert!(!raw_disk.windows(6).any(|w| w == b"secret"));
 
-    // Reopen persistent handle with the same key and verify both SQLite and blob survive.
     let handle2 = open_persistent_handle(db_str, &key, blob_str);
+    install_key(handle2, &blob_key, "persist-ns");
     assert_eq!(
-        call_engine(
-            handle2,
-            "installBlobKey",
-            &json!({ "blobKeyBase64": blob_key_b64, "blobNamespace": "persist-ns" })
-        )["ok"],
-        true
+        read_text_doc(handle2, "pdoc-1"),
+        "persisted native CRDT note"
     );
-    let read = call_engine(handle2, "readDocument", &json!({ "localId": "pdoc-1" }));
-    assert_eq!(read["result"]["text"], "persisted native CRDT note");
-    let read_blob = call_engine(handle2, "readBlob", &json!({ "storageKey": "secret/path" }));
-    assert_eq!(read_blob["result"]["dataBase64"], payload_b64);
+    let read_blob: ReadBlobResponse = call_proto(
+        handle2,
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        &ReadBlobRequest {
+            storage_key: "secret/path".to_owned(),
+            encryption: None,
+        },
+    );
+    assert_eq!(read_blob.data.as_deref(), Some(payload.as_slice()));
     assert_eq!(unsafe { tearleads_native_engine_close(handle2) }, 0);
 
     let _ = fs::remove_dir_all(&root);
 }
 
 #[allow(unsafe_code)]
-fn open_seeded_memory_handle(key_b64: &str) -> u64 {
+fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {
     let mut handle = 0_u64;
     let mut err_ptr = 0_u64;
     let mut err_len = 0_u64;
@@ -241,181 +281,168 @@ fn open_seeded_memory_handle(key_b64: &str) -> u64 {
         },
         0
     );
-    assert_eq!(call_engine(handle, "migrateSchema", &json!({}))["ok"], true);
-    assert_eq!(
-        call_engine(
-            handle,
-            "installBlobKey",
-            &json!({ "blobKeyBase64": key_b64, "blobNamespace": "native-wf" })
-        )["ok"],
-        true
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        MigrateSchemaRequest {}.encode_to_vec(),
     );
+    install_key(handle, blob_key, "native-wf");
     handle
 }
 
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_projection_and_remote_root_guards() {
-    let key_b64 = encode_canonical_base64(&[0x33_u8; 32]);
-    let handle = open_seeded_memory_handle(&key_b64);
-    assert_eq!(
-        call_engine(
-            handle,
-            "upsertContainer",
-            &json!({ "id": "ctr-n1", "organizationId": "org-n1", "displayName": "Native" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            handle,
-            "saveDocument",
-            &json!({
-                "localId": "doc-n1",
-                "containerId": "ctr-n1",
-                "runtimePeerSeed": "native-wf-seed",
-                "text": "native projection payload",
-            })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            handle,
-            "listRecoveryFolders",
-            &json!({ "currentOrganizationId": "org-n1" }),
-        )["result"]["recoveryFolders"],
-        json!([])
-    );
-    assert_eq!(
-        call_engine(handle, "listPendingDownloads", &json!({}))["result"]["items"],
-        json!([])
-    );
-    let usage = call_engine(
+    let handle = open_seeded_memory_handle(&[0x33_u8; 32]);
+    upsert_container(handle, "ctr-n1", "org-n1", "Native");
+    save_text_doc(
         handle,
-        "measureOrgDeviceDataUsage",
-        &json!({ "organizationId": "org-n1" }),
+        "doc-n1",
+        "ctr-n1",
+        "native-wf-seed",
+        "native projection payload",
     );
-    assert!(
-        usage["result"]["documents"]["documentCount"]
-            .as_u64()
-            .unwrap()
-            >= 1
+    let recovery: ListRecoveryFoldersResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineContainerService/ListRecoveryFolders",
+        &ListRecoveryFoldersRequest {
+            current_organization_id: Some("org-n1".to_owned()),
+            accessible_organizations: None,
+        },
     );
+    assert_eq!(recovery.recovery_folders.len(), 0);
 
-    assert_eq!(
-        call_engine(
-            handle,
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            handle,
-            "syncSetSession",
-            &json!({ "userId": "u-1", "token": "tok-1", "issuedAtMs": 1_775_044_800_000_u64 })
-        )["ok"],
-        true
-    );
-    let root_denied = call_engine(
+    let downloads: ListPendingDownloadsResponse = call_proto(
         handle,
-        "remoteRootAdmin",
-        &json!({ "isRoot": false, "operation": "listJobs" }),
+        "tearleads.engine.v1.EngineQueryService/ListPendingDownloads",
+        &ListPendingDownloadsRequest::default(),
     );
-    assert_eq!(root_denied["ok"], true);
-    assert_eq!(root_denied["result"]["lastWorkflowResult"]["ok"], false);
-    assert_eq!(root_denied["result"]["lastWorkflowResult"]["status"], 403);
-    assert_eq!(
-        root_denied["result"]["lastWorkflowResult"]["errorCode"],
-        "root_access_required"
+    assert_eq!(downloads.items.len(), 0);
+
+    let usage: MeasureOrgDeviceDataUsageResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineOrgService/MeasureOrgDeviceDataUsage",
+        &MeasureOrgDeviceDataUsageRequest {
+            organization_id: "org-n1".to_owned(),
+        },
     );
+    assert!(usage.documents.unwrap().document_count >= 1);
+
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        SyncInitRequest {
+            api_origin: "https://api.example".to_owned(),
+            user_id: "u-1".to_owned(),
+            device_id: "d-1".to_owned(),
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    );
+    let mut sess_req = SyncSetSessionRequest::default();
+    sess_req.user_id = "u-1".to_owned();
+    sess_req.token = "tok-1".to_owned();
+    sess_req.issued_at_ms = 1_775_044_800_000;
+    let _ = call_native_proto_ok(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        sess_req.encode_to_vec(),
+    );
+    let root_denied: RemoteRootAdminResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin",
+        &RemoteRootAdminRequest {
+            params_json: json!({ "isRoot": false, "operation": "listJobs" }).to_string(),
+        },
+    );
+    let wf = match root_denied
+        .status
+        .unwrap()
+        .last_workflow_result
+        .unwrap()
+        .result
+        .unwrap()
+    {
+        sync_workflow_result::Result::RemoteWorkflow(wf) => wf,
+        other => panic!("expected RemoteWorkflow, got {other:?}"),
+    };
+    assert!(!wf.ok);
+    assert_eq!(wf.status, Some(403));
+    assert_eq!(wf.error_code.as_deref(), Some("root_access_required"));
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
 }
 
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_streaming_backup_round_trip() {
-    let key_b64 = encode_canonical_base64(&[0x33_u8; 32]);
-    let src = open_seeded_memory_handle(&key_b64);
-    assert_eq!(
-        call_engine(
-            src,
-            "upsertContainer",
-            &json!({ "id": "ctr-n1", "organizationId": "org-n1", "displayName": "Native" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_engine(
-            src,
-            "saveDocument",
-            &json!({
-                "localId": "doc-n1",
-                "containerId": "ctr-n1",
-                "runtimePeerSeed": "native-wf-seed",
-                "text": "native streaming payload ".repeat(80),
-            })
-        )["ok"],
-        true
-    );
-    let begin_exp = call_engine(
+    let blob_key = [0x33_u8; 32];
+    let src = open_seeded_memory_handle(&blob_key);
+    upsert_container(src, "ctr-n1", "org-n1", "Native");
+    let big_text = "native streaming payload ".repeat(80);
+    save_text_doc(src, "doc-n1", "ctr-n1", "native-wf-seed", &big_text);
+
+    let mut begin_exp_req = BeginBackupExportRequest::default();
+    begin_exp_req.allow_unencrypted = true;
+    begin_exp_req.include_blobs = Some(false);
+    begin_exp_req.chunk_size_bytes = Some(1024);
+    let begin_exp: BeginBackupExportResponse = call_proto(
         src,
-        "beginBackupExport",
-        &json!({ "allowUnencrypted": true, "includeBlobs": false, "chunkSizeBytes": 1024 }),
+        "tearleads.engine.v1.EngineBackupService/BeginBackupExport",
+        &begin_exp_req,
     );
-    let exp_id = begin_exp["result"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let mut chunks: Vec<String> = Vec::new();
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
     loop {
-        let ch = call_engine(
+        let ch: ReadBackupExportChunkResponse = call_proto(
             src,
-            "readBackupExportChunk",
-            &json!({ "sessionId": exp_id }),
+            "tearleads.engine.v1.EngineBackupService/ReadBackupExportChunk",
+            &ReadBackupExportChunkRequest {
+                session_id: begin_exp.session_id.clone(),
+                chunk_index: None,
+            },
         );
-        chunks.push(ch["result"]["dataBase64"].as_str().unwrap().to_owned());
-        if ch["result"]["done"].as_bool().unwrap() {
+        chunks.push(ch.data.clone());
+        if ch.done {
             break;
         }
     }
     assert!(chunks.len() >= 2);
-    assert_eq!(
-        call_engine(src, "finishBackupExport", &json!({ "sessionId": exp_id }))["result"]["completed"],
-        true
+    let finished: FinishBackupExportResponse = call_proto(
+        src,
+        "tearleads.engine.v1.EngineBackupService/FinishBackupExport",
+        &FinishBackupExportRequest {
+            session_id: begin_exp.session_id,
+        },
     );
+    assert!(finished.completed);
 
-    let dst = open_seeded_memory_handle(&key_b64);
-    let begin_rest = call_engine(
+    let dst = open_seeded_memory_handle(&blob_key);
+    let mut begin_rest_req = BeginBackupRestoreRequest::default();
+    begin_rest_req.allow_unencrypted = true;
+    let begin_rest: BeginBackupRestoreResponse = call_proto(
         dst,
-        "beginBackupRestore",
-        &json!({ "allowUnencrypted": true }),
+        "tearleads.engine.v1.EngineBackupService/BeginBackupRestore",
+        &begin_rest_req,
     );
-    let rest_id = begin_rest["result"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for (idx, b64) in chunks.iter().enumerate() {
-        assert_eq!(
-            call_engine(
-                dst,
-                "appendBackupRestoreChunk",
-                &json!({ "sessionId": rest_id, "chunkIndex": idx, "dataBase64": b64 })
-            )["ok"],
-            true
+    for (idx, data) in chunks.into_iter().enumerate() {
+        let _ = call_native_proto_ok(
+            dst,
+            "tearleads.engine.v1.EngineBackupService/AppendBackupRestoreChunk",
+            AppendBackupRestoreChunkRequest {
+                session_id: begin_rest.session_id.clone(),
+                chunk_index: Some(u32::try_from(idx).unwrap()),
+                data,
+            }
+            .encode_to_vec(),
         );
     }
-    assert_eq!(
-        call_engine(dst, "finishBackupRestore", &json!({ "sessionId": rest_id }))["ok"],
-        true
+    let mut finish_rest_req = FinishBackupRestoreRequest::default();
+    finish_rest_req.session_id = begin_rest.session_id;
+    let _ = call_native_proto_ok(
+        dst,
+        "tearleads.engine.v1.EngineBackupService/FinishBackupRestore",
+        finish_rest_req.encode_to_vec(),
     );
-    let read = call_engine(dst, "readDocument", &json!({ "localId": "doc-n1" }));
-    assert_eq!(
-        read["result"]["text"].as_str().unwrap(),
-        "native streaming payload ".repeat(80)
-    );
+    assert_eq!(read_text_doc(dst, "doc-n1"), big_text);
     assert_eq!(unsafe { tearleads_native_engine_close(src) }, 0);
     assert_eq!(unsafe { tearleads_native_engine_close(dst) }, 0);
 }

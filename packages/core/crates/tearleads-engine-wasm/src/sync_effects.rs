@@ -3,15 +3,15 @@
 //! pause loading for `tearleads-engine-wasm`.
 
 use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::ports::{HttpHeader, HttpMethod};
 use tearleads_client::ports::{
     HttpPort, HttpRequest, HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
@@ -320,7 +320,7 @@ impl WebSocketPort for EffectWebSocketPort {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 const fn http_method_str(method: HttpMethod) -> &'static str {
     match method {
         HttpMethod::Get => "GET",
@@ -332,7 +332,7 @@ const fn http_method_str(method: HttpMethod) -> &'static str {
 }
 
 /// Serializes emitted [`HostEffect`] items into the worker JSON protocol.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
     let mut out = Vec::with_capacity(effects.len());
     for eff in effects {
@@ -402,7 +402,7 @@ pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
 ///
 /// # Errors
 /// Returns `("invalid_params", message)` on invalid status, headers, or body.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn decode_http_response(
     params: &Value,
     max_body_bytes: usize,

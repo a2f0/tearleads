@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { base64ToBytes } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createCapacitorNativeEngineClient,
   deleteCapacitorNativeEngineDatabase,
@@ -28,6 +28,18 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
     readonly paramsJson?: string;
   }> = [];
 
+  const pbStr = (field: number, value: string): number[] => {
+    const bytes = new TextEncoder().encode(value);
+    return [(field << 3) | 2, bytes.length, ...bytes];
+  };
+  const decodeRpcMethod = (bytes: Uint8Array): string => {
+    if (bytes[0] !== 0x0a) return "";
+    const len = bytes[1] ?? 0;
+    return new TextDecoder().decode(bytes.subarray(2, 2 + len));
+  };
+  const wrapRpcPayload = (payload: number[]): Uint8Array =>
+    new Uint8Array([0x0a, payload.length, ...payload]);
+
   const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
     async engineRpc({ connectionId, method, paramsJson }) {
       rpcCalls.push({
@@ -38,41 +50,35 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
       if (method === "open") {
         return { responseJson: JSON.stringify({ ok: true }) };
       }
-      if (method === "call") {
+      if (method === "callProto") {
         const parsed: unknown = paramsJson ? JSON.parse(paramsJson) : {};
-        const reqJson =
+        const reqB64 =
           typeof parsed === "object" && parsed !== null
-            ? Reflect.get(parsed, "requestJson")
+            ? Reflect.get(parsed, "requestBase64")
             : null;
-        const inner: unknown =
-          typeof reqJson === "string" ? JSON.parse(reqJson) : {};
-        const innerMethod =
-          typeof inner === "object" && inner !== null
-            ? Reflect.get(inner, "method")
-            : null;
-        if (innerMethod === "version") {
+        if (typeof reqB64 !== "string") {
           return {
             responseJson: JSON.stringify({
-              ok: true,
-              responseJson: JSON.stringify({
-                ok: true,
-                result: {
-                  registeredKinds: ["note"],
-                  schemaVersion: 1,
-                  tableCount: 74,
-                  version: "0.1.0",
-                },
-              }),
+              message: "missing requestBase64",
+              ok: false,
             }),
           };
         }
+        const rpcMethod = decodeRpcMethod(base64ToBytes(reqB64));
+        const respBytes = rpcMethod.endsWith("/GetVersion")
+          ? wrapRpcPayload([
+              ...pbStr(1, "0.1.0"),
+              0x10,
+              1,
+              0x18,
+              76,
+              ...pbStr(4, "note"),
+            ])
+          : wrapRpcPayload([]);
         return {
           responseJson: JSON.stringify({
             ok: true,
-            responseJson: JSON.stringify({
-              ok: true,
-              result: { revisions: [] },
-            }),
+            responseBase64: bytesToBase64(respBytes),
           }),
         };
       }
@@ -103,10 +109,11 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
       version: {
         registeredKinds: ["note"],
         schemaVersion: 1,
-        tableCount: 74,
+        tableCount: 76,
         version: "0.1.0",
       },
     });
+    expect(rpcCalls.some((c) => c.method === "callProto")).toBe(true);
   } finally {
     await client.close();
   }

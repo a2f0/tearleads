@@ -112,7 +112,6 @@ function parseEngineRequest(body: object): NativeEngineRpcRequest | null {
   switch (method) {
     case "ping":
     case "open":
-    case "call":
     case "close":
     case "delete":
     case "wipeStorage":

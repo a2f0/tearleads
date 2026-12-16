@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
@@ -16,14 +16,14 @@ use tearleads_engine::editing::{
     DocumentSessionSnapshot, OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::commands_documents::{
     auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) use crate::commands_sessions_history::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
     cmd_open_document_session, cmd_run_index_backfill_batch,
@@ -397,7 +397,7 @@ pub(crate) fn close_document_session_core(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {
     match method {
         "openDocumentSession" if result.get("created").and_then(Value::as_bool) == Some(true) => {

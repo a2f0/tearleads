@@ -63,12 +63,6 @@ export interface NativeEngineHost
     EngineSliceMethods,
     EngineWasmSyncMethods {
   /**
-   * Executes one raw UTF-8 JSON engine request (`{"method":...,"params":...}`)
-   * directly against `tearleads_native_engine_call` and returns the raw UTF-8
-   * JSON response envelope (`{"ok":true,"result":{...}}` or `{"ok":false,...}`).
-   */
-  callRawJson(requestJson: string): string;
-  /**
    * Executes one binary `tearleads.core.v1.RpcRequest` targeting stateful
    * `tearleads.engine.*` Protobuf services against
    * `tearleads_native_engine_proto_call` and returns the encoded
@@ -181,12 +175,10 @@ function installInitialBlobKey(
   }
 }
 
-function invokeNativeEngineSymbol(
+function invokeNativeEngineProtoCall(
   library: NativeLibrary,
   handle: bigint,
-  symbol: NativeLibrary["symbols"]["tearleads_native_engine_call"],
   reqBytes: Uint8Array,
-  fallbackMessage: string,
   guard: GuardHandle | undefined,
   outPtr: BigUint64Array,
   outLen: BigUint64Array,
@@ -200,7 +192,7 @@ function invokeNativeEngineSymbol(
   outPtr[0] = 0n;
   outLen[0] = 0n;
   guard?.clearError();
-  const status = symbol(
+  const status = library.symbols.tearleads_native_engine_proto_call(
     handle,
     nativeSlicePtr(reqBytes),
     BigInt(reqBytes.byteLength),
@@ -212,7 +204,7 @@ function invokeNativeEngineSymbol(
       library,
       outPtr[0] ?? 0n,
       outLen[0] ?? 0n,
-      fallbackMessage,
+      "Native engine proto RPC failed.",
       guard,
     );
   }
@@ -267,38 +259,12 @@ function wrapEngineHandle(
     }
   };
 
-  const callRawJson = (requestJson: string): string => {
-    assertOpen();
-    const reqBytes = UTF8_ENCODER.encode(requestJson);
-    try {
-      const respBytes = invokeNativeEngineSymbol(
-        library,
-        handle,
-        library.symbols.tearleads_native_engine_call,
-        reqBytes,
-        "Native engine command failed.",
-        guard,
-        outPtr,
-        outLen,
-      );
-      try {
-        return decodeNativeUtf8(respBytes);
-      } finally {
-        respBytes.fill(0);
-      }
-    } finally {
-      reqBytes.fill(0);
-    }
-  };
-
   const callRawProto = (requestBytes: Uint8Array): Uint8Array => {
     assertOpen();
-    const respBytes = invokeNativeEngineSymbol(
+    const respBytes = invokeNativeEngineProtoCall(
       library,
       handle,
-      library.symbols.tearleads_native_engine_proto_call,
       requestBytes,
-      "Native engine proto RPC failed.",
       guard,
       outPtr,
       outLen,
@@ -334,7 +300,6 @@ function wrapEngineHandle(
 
   return {
     ...createEngineProtoMethods(transport, runtimePeerSeed),
-    callRawJson,
     callRawProto,
     close,
     protoTransport,

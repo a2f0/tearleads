@@ -2,7 +2,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function prop(obj: Record<string, unknown>, key: string): unknown {
+function prop(obj: Record<string, unknown>, key: string): unknown {
   return obj[key];
 }
 

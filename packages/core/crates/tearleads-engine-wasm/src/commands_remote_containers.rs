@@ -447,7 +447,7 @@ pub(crate) fn unwrap_container_keks_core(
 
 /// Pure-local command: unwraps all accessible current and historical container
 /// KEKs along a verified `ContainerWriterProjectionResponse`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_unwrap_container_keks(
     params: &Value,

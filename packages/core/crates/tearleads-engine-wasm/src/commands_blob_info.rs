@@ -1,7 +1,7 @@
 //! Paginated, searchable, grouped blob-info query (`listBlobInfo`) matching
 //! `packages/client-sdk/src/workflows/container-contents/info/blobInfo.ts`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
 
@@ -47,7 +47,7 @@ THEN MIN(NULLIF(r.organization_id,'')) ELSE NULL END AS organization_id,\
 COUNT(*) AS reference_count,MIN(r.storage_key) AS storage_key,MAX(NULLIF(r.updated_at,'')) AS updated_at \
 FROM blob_info_references r";
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 const REF_OPT_STR_COLS: &[(&str, &str)] = &[
     ("blobId", "blob_id"),
     ("containerId", "container_id"),
@@ -61,7 +61,7 @@ const REF_OPT_STR_COLS: &[(&str, &str)] = &[
     ("updatedAt", "updated_at"),
 ];
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 const ROW_OPT_STR_COLS: &[(&str, &str)] = &[
     ("blobId", "blob_id"),
     ("createdAt", "created_at"),
@@ -102,7 +102,7 @@ pub(crate) fn col_i64(row: &SqlRow, col: &str) -> i64 {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn fill_opt_strs(obj: &mut Map<String, Value>, row: &SqlRow, cols: &[(&str, &str)]) {
     for &(json_key, sql_col) in cols {
         let val = opt_text(row, sql_col).map_or(Value::Null, Value::String);
@@ -110,7 +110,7 @@ fn fill_opt_strs(obj: &mut Map<String, Value>, row: &SqlRow, cols: &[(&str, &str
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_reference(row: &SqlRow) -> Value {
     let mut obj = Map::new();
     fill_opt_strs(&mut obj, row, REF_OPT_STR_COLS);
@@ -255,7 +255,7 @@ pub(crate) fn query_blob_info_rows<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_blob_info<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

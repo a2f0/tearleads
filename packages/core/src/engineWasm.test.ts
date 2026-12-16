@@ -39,7 +39,6 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
     expect(exportNames).toEqual([
       "memory",
       "tearleads_engine_alloc",
-      "tearleads_engine_call",
       "tearleads_engine_free",
       "tearleads_engine_proto_call",
       "tearleads_engine_result_len",

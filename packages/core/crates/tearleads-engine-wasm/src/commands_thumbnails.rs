@@ -47,7 +47,13 @@ pub(crate) fn list_blobs_needing_thumbnails_core<H: EngineHostCallbacks>(
     Ok((candidates, total_count))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+pub(crate) use json_cmds::{
+    cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
+    cmd_record_blob_thumbnail,
+};
+
+#[cfg(test)]
 mod json_cmds {
     use serde_json::{Value, json};
     use tearleads_client::repos::blob_thumbnails::{
@@ -127,9 +133,3 @@ mod json_cmds {
         Ok(json!({ "candidates": encoded, "totalCount": total_count }))
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use json_cmds::{
-    cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
-    cmd_record_blob_thumbnail,
-};

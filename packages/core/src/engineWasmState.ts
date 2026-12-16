@@ -1,11 +1,10 @@
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { TearleadsCoreError } from "./rpc";
 
-/** Exported 7-symbol C ABI surface of `tearleads_engine_wasm.wasm`. */
+/** Exported 6-symbol C ABI surface of `tearleads_engine_wasm.wasm`. */
 export interface TearleadsEngineWasmExports {
   readonly memory: WebAssembly.Memory;
   readonly tearleads_engine_alloc: (len: number) => number;
-  readonly tearleads_engine_call: (reqPtr: number, reqLen: number) => number;
   readonly tearleads_engine_free: (ptr: number, len: number) => void;
   readonly tearleads_engine_proto_call: (
     reqPtr: number,

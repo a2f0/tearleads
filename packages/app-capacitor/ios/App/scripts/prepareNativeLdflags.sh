@@ -90,7 +90,7 @@ _tearleads_native_engine_open_memory
 -u
 _tearleads_native_engine_open_persistent
 -u
-_tearleads_native_engine_call
+_tearleads_native_engine_proto_call
 -u
 _tearleads_native_engine_close
 EOF

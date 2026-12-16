@@ -5,7 +5,6 @@ import {
   createAsyncEngineProtoClients,
 } from "./engineWasm";
 import { runProtocGenTearleads } from "./engineWasm.testUtils";
-import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
   ErrorCode,
   RpcResponseSchema,
@@ -24,7 +23,6 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
     const native = openNativeMemoryEngine({
       runtimePeerSeed: "async-proto-seed",
     });
-    const jsonMethods: string[] = [];
     let protoCalls = 0;
     try {
       const asyncTransport = {
@@ -43,14 +41,8 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       expect(protoCalls).toBe(0);
 
       const asyncHost = createAsyncEngineHost(
-        async (method, params) => {
-          jsonMethods.push(method);
-          return unwrapEnvelope(
-            JSON.parse(native.callRawJson(JSON.stringify({ method, params }))),
-          );
-        },
-        "async-proto-seed",
         asyncTransport,
+        "async-proto-seed",
       );
 
       expect((await asyncHost.version()).tableCount).toBe(76);
@@ -356,20 +348,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         (await asyncHost.syncLogout({ revokeSession: false })).lifecycle,
       ).toBe("logged_out");
 
-      expect(jsonMethods).toEqual([]);
       expect(protoCalls).toBeGreaterThanOrEqual(78);
-
-      // Without protoTransport, JSON-only bridges (e.g. Capacitor pre-callProto) still work.
-      const jsonOnlyHost = createAsyncEngineHost(async (method, params) => {
-        jsonMethods.push(method);
-        return unwrapEnvelope(
-          JSON.parse(native.callRawJson(JSON.stringify({ method, params }))),
-        );
-      }, "async-json-seed");
-      expect((await jsonOnlyHost.getSliceSnapshot("contacts")).slice).toBe(
-        "contacts",
-      );
-      expect(jsonMethods).toEqual(["getSliceSnapshot"]);
     } finally {
       native.close();
     }

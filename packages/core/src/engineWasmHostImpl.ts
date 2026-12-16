@@ -1,10 +1,8 @@
 import {
   decodeUtf8,
-  encodeUtf8,
   executeHostBlobJson,
   executeHostSqlJson,
 } from "./engineWasmCodec";
-import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
   assertAllowedImports,
   bindEngineExports,
@@ -262,33 +260,5 @@ export class EngineWasmHostImpl {
       coreVersion: () => this.coreVersion(),
       dispatch: (requestBytes) => this.callRawProto(requestBytes),
     };
-  }
-
-  callJson(
-    method: string,
-    params: Record<string, unknown>,
-  ): Record<string, unknown> {
-    const exp = this.getExports();
-    const reqBytes = encodeUtf8(JSON.stringify({ method, params }));
-    let respBytes: Uint8Array | null = null;
-    try {
-      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
-        throw new Error(
-          `[invalid_params] ${method} request (${reqBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES}-byte limit`,
-        );
-      }
-      respBytes = invokeWasmCommandRaw(
-        exp,
-        exp.tearleads_engine_call,
-        reqBytes,
-        (e, p, l, c, err) => this.handleWasmTrap(e, p, l, c, err),
-        (e, p, l) => this.freeWasmOrPoison(e, p, l),
-      );
-      const parsed: unknown = JSON.parse(decodeUtf8(respBytes));
-      return unwrapEnvelope(parsed);
-    } finally {
-      reqBytes.fill(0);
-      respBytes?.fill(0);
-    }
   }
 }

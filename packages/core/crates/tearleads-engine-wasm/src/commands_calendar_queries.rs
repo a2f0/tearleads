@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{DocumentCalendarItem, query_calendar_items_overlapping};
@@ -13,14 +13,14 @@ use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::can_write_effective_access_level;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::req_str;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_queries::parse_opt_str_list;
 use crate::commands_queries::{
     ParsedScopeParams, resolve_scope_filter_parsed, sql_placeholders, sql_raw_str, sql_str, sql_u64,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_query_scope::parse_scope_params;
 use crate::commands_search::count_unhydrated_documents;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -215,7 +215,7 @@ fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_calendar_source_json(s: &CalendarSourceRow) -> Value {
     json!({
         "localId": s.local_id, "documentId": s.document_id, "containerId": s.container_id,
@@ -249,7 +249,7 @@ pub(crate) fn list_calendar_sources_core<H: EngineHostCallbacks>(
     Ok((sources, unhydrated))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_list_calendar_sources<H: EngineHostCallbacks>(
     host: &H,
@@ -341,7 +341,7 @@ pub(crate) fn query_calendar_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
     host: &H,

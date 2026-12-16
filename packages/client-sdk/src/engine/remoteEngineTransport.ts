@@ -4,7 +4,6 @@ import {
   diffEngineSliceRevisions,
   type EngineSliceId,
   indexEngineSliceRevisions,
-  unwrapEngineResponseEnvelope,
 } from "@tearleads/core/engine-wasm";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
@@ -32,24 +31,15 @@ export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
 /**
  * Low-level async channel bridging a WebView renderer (Electrobun or
  * Capacitor) to a native `libtearleads_native` engine handle in the host
- * process (`tearleads_native_engine_call` and optional binary
- * `tearleads_native_engine_proto_call`).
+ * process over binary Protobuf (`tearleads_native_engine_proto_call`).
  */
 export interface RemoteEngineChannel {
   /**
-   * Sends one raw JSON command string (`{"method":...,"params":...}`) to
-   * `tearleads_native_engine_call` and returns the raw UTF-8 JSON response
-   * envelope (`{"ok":true,"result":{...}}` or `{"ok":false,"error":{...}}`).
-   */
-  callRawJson(requestJson: string): Promise<string>;
-  /**
-   * Optional binary Protobuf transport sending one encoded
+   * Binary Protobuf transport sending one encoded
    * `tearleads.core.v1.RpcRequest` to `tearleads_native_engine_proto_call` and
-   * returning the encoded `tearleads.core.v1.RpcResponse` bytes. When present,
-   * all migrated `tearleads.engine.*` methods dispatch over binary Protobuf
-   * without JSON or base64 overhead.
+   * returning the encoded `tearleads.core.v1.RpcResponse` bytes.
    */
-  callRawProto?(requestBytes: Uint8Array): Promise<Uint8Array>;
+  callRawProto(requestBytes: Uint8Array): Promise<Uint8Array>;
   close?(): Promise<void> | void;
 }
 
@@ -162,24 +152,17 @@ function createRemoteAsyncEngineHost(
   channel: RemoteEngineChannel,
   runtimePeerSeed: string | undefined,
 ): AsyncEngineHost {
-  const callRawProto = channel.callRawProto?.bind(channel);
-  const protoTransport = callRawProto ? { dispatch: callRawProto } : undefined;
   return createAsyncEngineHost(
-    async (method, params) => {
-      const raw = await channel.callRawJson(JSON.stringify({ method, params }));
-      const parsed: unknown = JSON.parse(raw);
-      return unwrapEngineResponseEnvelope(parsed);
-    },
+    { dispatch: (requestBytes) => channel.callRawProto(requestBytes) },
     runtimePeerSeed,
-    protoTransport,
   );
 }
 
 /**
  * Wraps an async remote native engine channel (Electrobun loopback bridge or
  * Capacitor Android/iOS plugin bridge) as an {@link EngineTransport} for
- * {@link createEngineClient}, routing migrated RPCs over binary Protobuf when
- * `channel.callRawProto` is supplied and falling back to JSON-RPC otherwise.
+ * {@link createEngineClient}, routing all stateful `tearleads.engine.*` RPCs
+ * over binary Protobuf (`channel.callRawProto`).
  */
 export function createRemoteEngineTransport(
   channel: RemoteEngineChannel,
