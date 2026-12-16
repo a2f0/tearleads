@@ -125,6 +125,17 @@ fn save_text_doc(handle: u64, local_id: &str, container_id: &str, seed: &str, te
     );
 }
 
+fn read_text_doc(handle: u64, local_id: &str) -> String {
+    let read: ReadDocumentResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
+        &ReadDocumentRequest {
+            local_id: local_id.to_owned(),
+        },
+    );
+    read.text.clone()
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_memory_round_trip_and_close_guard() {
@@ -160,14 +171,10 @@ fn native_engine_memory_round_trip_and_close_guard() {
         "native-seed-1",
         "hello unified native engine",
     );
-    let read: ReadDocumentResponse = call_proto(
-        handle,
-        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
-        &ReadDocumentRequest {
-            local_id: "doc-1".to_owned(),
-        },
+    assert_eq!(
+        read_text_doc(handle, "doc-1"),
+        "hello unified native engine"
     );
-    assert_eq!(read.text, "hello unified native engine");
 
     let _ = call_native_proto_ok(
         handle,
@@ -245,14 +252,10 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
 
     let handle2 = open_persistent_handle(db_str, &key, blob_str);
     install_key(handle2, &blob_key, "persist-ns");
-    let read: ReadDocumentResponse = call_proto(
-        handle2,
-        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
-        &ReadDocumentRequest {
-            local_id: "pdoc-1".to_owned(),
-        },
+    assert_eq!(
+        read_text_doc(handle2, "pdoc-1"),
+        "persisted native CRDT note"
     );
-    assert_eq!(read.text, "persisted native CRDT note");
     let read_blob: ReadBlobResponse = call_proto(
         handle2,
         "tearleads.engine.v1.EngineBlobService/ReadBlob",
@@ -439,14 +442,7 @@ fn native_engine_streaming_backup_round_trip() {
         "tearleads.engine.v1.EngineBackupService/FinishBackupRestore",
         finish_rest_req.encode_to_vec(),
     );
-    let read: ReadDocumentResponse = call_proto(
-        dst,
-        "tearleads.engine.v1.EngineDocumentService/ReadDocument",
-        &ReadDocumentRequest {
-            local_id: "doc-n1".to_owned(),
-        },
-    );
-    assert_eq!(read.text, big_text);
+    assert_eq!(read_text_doc(dst, "doc-n1"), big_text);
     assert_eq!(unsafe { tearleads_native_engine_close(src) }, 0);
     assert_eq!(unsafe { tearleads_native_engine_close(dst) }, 0);
 }
