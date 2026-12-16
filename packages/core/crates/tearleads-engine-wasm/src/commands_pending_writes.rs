@@ -1,16 +1,16 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
 use tearleads_client::repos::intents::LocalIntentRecord;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_limit, req_str};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -158,7 +158,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
 /// Lists identity-wide pending local writes: queued Loro document updates,
 /// pending attachment uploads, local structural intents, orphaned documents,
 /// and retained recovery folders.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
     host: &H,
@@ -371,7 +371,7 @@ fn query_recovery_folder_ids<H: EngineHostCallbacks>(
 }
 
 /// Deletes/dismisses a local sync notice by id.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_dismiss_local_sync_notice<H: EngineHostCallbacks>(
     host: &H,

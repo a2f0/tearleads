@@ -1,20 +1,19 @@
 //! Coarse domain command dispatcher executing SQLite, CRDT, sync, and backup commands.
 
-use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+#[cfg(test)]
+use serde_json::{Value, json};
 use tearleads_client::schema::ensure_full_database_schema;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use crate::commands_params::opt_limit;
-pub(crate) use crate::commands_params::{err_json, opt_bool, opt_str, req_str};
+#[cfg(test)]
+pub(crate) use crate::commands_params::{err_json, opt_limit};
+pub(crate) use crate::commands_params::{opt_bool, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::{
     commands_backup::{
         cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
@@ -85,14 +84,16 @@ use crate::{
     sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
 };
 
-/// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
+/// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`]
+/// (retained strictly for `#[cfg(test)]` Rust unit tests).
+#[cfg(test)]
 #[must_use]
 pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8]) -> Vec<u8> {
     let mut state = WasmEngineState::new();
     dispatch_engine_command_with_state(host, &mut state, req_bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn is_sync_delta_method(method: &str) -> bool {
     matches!(
         method,
@@ -106,17 +107,14 @@ fn is_sync_delta_method(method: &str) -> bool {
     )
 }
 
-/// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
-/// against `host` and per-instance `state`, returning UTF-8 JSON
-/// `{ "ok": true, "result": ... }` or `{ "ok": false, "code": "...", "message": "..." }`.
-///
-/// On `wasm32`, all commands have migrated to the binary Protobuf RPC bus
-/// (`dispatch_engine_proto_with_state`), so every JSON method fails closed with
-/// `unknown_method`.
+/// Dispatches one legacy JSON command envelope `{ "method": "...", "params": { ... } }`
+/// against `host` and per-instance `state` (retained strictly for `#[cfg(test)]`
+/// Rust unit tests; all production hosts use `dispatch_engine_proto_with_state`).
+#[cfg(test)]
 #[must_use]
 pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] host: &H,
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] state: &mut WasmEngineState,
+    host: &H,
+    state: &mut WasmEngineState,
     req_bytes: &[u8],
 ) -> Vec<u8> {
     let parsed: Result<Value, _> = serde_json::from_slice(req_bytes);
@@ -126,37 +124,26 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     let Some(method) = root.get("method").and_then(Value::as_str) else {
         return err_json("invalid_request", "engine command missing 'method' string");
     };
-    #[cfg(target_arch = "wasm32")]
-    {
-        err_json(
-            "unknown_method",
-            &format!("unknown tearleads-engine-wasm method '{method}'"),
-        )
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let params = root.get("params").unwrap_or(&Value::Null);
-        let track_sync_delta = is_sync_delta_method(method);
-        let prev_sync_fp = track_sync_delta
-            .then(|| state.sync_status_fingerprint())
-            .flatten();
+    let params = root.get("params").unwrap_or(&Value::Null);
+    let track_sync_delta = is_sync_delta_method(method);
+    let prev_sync_fp = track_sync_delta
+        .then(|| state.sync_status_fingerprint())
+        .flatten();
 
-        let outcome = dispatch_method(host, state, method, params);
+    let outcome = dispatch_method(host, state, method, params);
 
-        match outcome {
-            Ok(result) => {
-                let sync_changed =
-                    !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-                finalize_command_slices(host, method, params, &result, sync_changed, state);
-                serde_json::to_vec(&json!({ "ok": true, "result": result }))
-                    .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
-            }
-            Err((code, message)) => err_json(code, &message),
+    match outcome {
+        Ok(result) => {
+            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+            finalize_command_slices(host, method, params, &result, sync_changed, state);
+            serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
         }
+        Err((code, message)) => err_json(code, &message),
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -237,12 +224,12 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
     Some(outcome)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 type CmdResult = Result<Value, (&'static str, String)>;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 type HostParamHandler<H> = fn(&H, &Value) -> CmdResult;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dispatch_host_param_method<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
@@ -275,7 +262,7 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     Some(handler(host, params))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dispatch_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -292,7 +279,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -347,7 +334,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn finalize_command_slices<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
@@ -368,7 +355,7 @@ fn finalize_command_slices<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     host: &H,
     method: &str,

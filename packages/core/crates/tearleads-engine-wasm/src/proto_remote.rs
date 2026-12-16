@@ -20,8 +20,8 @@ use crate::commands_remote::{
     start_remote_org_workflow_raw, start_remote_root_admin_raw,
 };
 use crate::commands_seed::{
-    SeedLocalCommonCore, build_memory_assets_raw, seed_local_continuity_core,
-    seed_local_sync_refusals_core, seed_verify_local_core,
+    SeedLocalCommonCore, build_memory_assets_raw, require_local_seeding_enabled,
+    seed_local_continuity_core, seed_local_sync_refusals_core, seed_verify_local_core,
 };
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_containers_recovery::usize_to_u64;
@@ -157,13 +157,7 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         mut request: SeedLocalContinuityRequest,
     ) -> Result<SeedLocalContinuityResponse, Self::Error> {
-        if !self.state.local_seeding_enabled() {
-            return Err(EngineProtoError::from_cmd_err((
-                "local_seeding_disabled",
-                "local seeding commands are disabled on this engine instance; opt in via allowLocalSeeding: true"
-                    .to_owned(),
-            )));
-        }
+        require_local_seeding_enabled(self.state).map_err(EngineProtoError::from_cmd_err)?;
         let organization_id =
             require_non_empty(&request.organization_id, "organizationId")?.to_owned();
         let root_id = require_non_empty(&request.root_id, "rootId")?.to_owned();

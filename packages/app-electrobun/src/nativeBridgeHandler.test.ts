@@ -71,7 +71,6 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     engineManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
-          callRawJson: () => '{"ok":true,"result":{}}',
           callRawProto: (req) => new Uint8Array([...req, 0xaa]),
           close: () => undefined,
         }),
@@ -202,7 +201,6 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     const throwingManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
-          callRawJson: () => '{"ok":true,"result":{}}',
           callRawProto: () => {
             throw new Error("native proto panic");
           },

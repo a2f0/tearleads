@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
@@ -14,7 +14,7 @@ use tearleads_client::repos::documents::{
     is_storage_key_referenced_by_any_attachment, list_document_container_links,
     replace_document_container_links, update_document_projection_container,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::intents::count_document_local_intents;
@@ -23,7 +23,7 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, req_str};
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
@@ -176,7 +176,7 @@ pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
 /// Local-only document purge (removes local SQLite document, projection,
 /// intent, revalidation, and discovery rows plus unreferenced blobs; does not
 /// queue a server-side delete mutation).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -268,7 +268,7 @@ pub(crate) fn set_document_container_links_core<H: EngineHostCallbacks>(
 /// `null` when `containerIds` is empty, unassigning the document from all
 /// containers), while `listDocumentContainerLinks` returns linked IDs in
 /// canonical sorted order. Does not queue a server link-set mutation intent.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -297,7 +297,7 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_document_container_links<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -332,7 +332,7 @@ pub(crate) fn history_update_state_parts(
 
 /// Lists bounded replayable document history tail updates (`origin <> 'outbox'`,
 /// so outbox rows are never returned by this query).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

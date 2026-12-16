@@ -165,6 +165,8 @@ zeroize_on_drop! {
     engine::v1::InspectDocumentHistoryRequest => [snapshot_bytes],
     engine::v1::AuthoredPrincipalMutation => [request_json],
     engine::v1::SearchDocumentsRequest => [query],
+    engine::v1::SearchContainersRequest => [query],
+    engine::v1::ExplorerSliceParams => [search_query],
     engine::v1::ContainerSearchItem => [title],
     engine::v1::CalendarItem => [title, location, notes, document_title],
     engine::v1::CalendarSourceSummary => [title, description, container_name],

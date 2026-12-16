@@ -10,6 +10,13 @@ import { dispatchRustSyncCommand } from "../sqlite/engine-worker/coLocatedRustSy
 import { registerCoLocatedRustEngineWorker } from "../sqlite/engine-worker/engineWorkerEntrypoint";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
+import {
+  decodeRpcMethod,
+  pbBytes,
+  pbStr,
+  pbVarintField,
+  rpcOk,
+} from "./engineProtoWire.testUtils";
 import { extractCommandSyncStatus } from "./engineTransportSyncHelpers";
 import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 import {
@@ -93,16 +100,44 @@ function createStubDirectHost(calledMethods: string[]): DirectEngineHost {
 
 function createStubRemoteChannel(calledMethods: string[]): RemoteEngineChannel {
   return {
-    async callRawJson(requestJson: string): Promise<string> {
-      const parsed = JSON.parse(requestJson) as { method: string };
-      calledMethods.push(parsed.method);
-      if (parsed.method === "listSliceRevisions") {
-        return JSON.stringify({ ok: true, result: { revisions: [] } });
+    async callRawProto(requestBytes: Uint8Array): Promise<Uint8Array> {
+      const fullMethod = decodeRpcMethod(requestBytes);
+      const rpcName = fullMethod.split("/").at(-1) ?? fullMethod;
+      calledMethods.push(rpcName);
+      if (rpcName === "SeedLocalSyncRefusals") {
+        const b = SAMPLE_REFUSALS_RESULT.blockedContainerCreateIds;
+        const d = SAMPLE_REFUSALS_RESULT.documentLocalIds;
+        const blocked = [
+          ...pbStr(1, b.foreignParent),
+          ...pbStr(2, b.pathTooDeep),
+        ];
+        const docFields = [
+          d.activeOrphan,
+          d.detachedOrphan,
+          d.incomingQuarantined,
+          d.moveAccessDenied,
+          d.moveDestinationDeleted,
+          d.movePartiallyApplied,
+          d.rekeyExhausted,
+          d.remotelyPurged,
+          d.requestTooLarge,
+          d.twoFactorRequired,
+          d.writeAccessDenied,
+        ];
+        const docs = docFields.flatMap((v, idx) => pbStr(idx + 1, v));
+        return rpcOk([
+          ...pbBytes(1, blocked),
+          ...pbStr(2, SAMPLE_REFUSALS_RESULT.detachedOrganizationId),
+          ...pbStr(3, SAMPLE_REFUSALS_RESULT.detachedPendingFolderMoveId),
+          ...pbStr(4, SAMPLE_REFUSALS_RESULT.detachedRetainedFolderId),
+          ...pbBytes(5, docs),
+          ...pbVarintField(6, SAMPLE_REFUSALS_RESULT.fixtureCount),
+          ...(SAMPLE_REFUSALS_RESULT.noticeId !== null
+            ? pbStr(7, SAMPLE_REFUSALS_RESULT.noticeId)
+            : []),
+        ]);
       }
-      if (parsed.method === "seedLocalSyncRefusals") {
-        return JSON.stringify({ ok: true, result: SAMPLE_REFUSALS_RESULT });
-      }
-      return JSON.stringify({ ok: true, result: {} });
+      return rpcOk([]);
     },
   };
 }
@@ -137,7 +172,10 @@ async function assertTransportSeedingGate(
     params: SAMPLE_REFUSALS_PARAMS,
   });
   expect(res.kind).toBe("localSyncRefusalsSeeded");
-  expect(called).toContain("seedLocalSyncRefusals");
+  expect(
+    called.includes("seedLocalSyncRefusals") ||
+      called.includes("SeedLocalSyncRefusals"),
+  ).toBe(true);
 }
 
 describe("non-native transport seeding gate, sync-status extraction, and restore dirty slices", () => {

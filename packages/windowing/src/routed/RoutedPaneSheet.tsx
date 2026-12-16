@@ -3,6 +3,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useId,
   useRef,
 } from "react";
@@ -24,6 +25,7 @@ import {
   type SheetKeyboardArea,
   useSheetKeyboardArea,
 } from "./useSheetKeyboardArea";
+import { useSheetMotion } from "./useSheetMotion";
 
 const TILE_SELECTOR = "a.routed-pane-sheet-tile";
 
@@ -193,6 +195,54 @@ function getSheetStyle(
   return Object.keys(style).length > 0 ? style : undefined;
 }
 
+function RoutedPaneSheetHeader({
+  gridId,
+  mobileSheetDrag,
+  onOpen,
+  placement,
+  search,
+  sheetRef,
+}: {
+  gridId: string;
+  mobileSheetDrag: ReturnType<typeof useMobileSheetDrag>;
+  onOpen: (appId: string) => void;
+  placement: {
+    launcherPlacement: LauncherPlacement;
+    onToggle: () => void;
+  } | null;
+  search: LauncherSheetSearch;
+  sheetRef: RefObject<HTMLElement | null>;
+}) {
+  return (
+    <div className="routed-pane-sheet-header">
+      <RoutedPaneMobileSheetHandle
+        dragging={mobileSheetDrag.dragging}
+        onClick={mobileSheetDrag.handleClick}
+        onPointerDown={mobileSheetDrag.handlePointerDown}
+      />
+      {placement && (
+        <RoutedPanePlacementButton
+          launcherPlacement={placement.launcherPlacement}
+          onToggle={placement.onToggle}
+        />
+      )}
+      <RoutedPaneSheetSearch
+        gridId={gridId}
+        inputRef={search.searchRef}
+        query={search.query}
+        onChange={search.changeQuery}
+        onEnterTiles={() =>
+          sheetRef.current?.querySelector<HTMLElement>(TILE_SELECTOR)?.focus()
+        }
+        onOpenFirstMatch={() => {
+          const first = search.matches[0];
+          if (first) onOpen(first.appId);
+        }}
+      />
+    </div>
+  );
+}
+
 export function RoutedPaneSheet({
   activeAppId,
   allowLauncherPlacementToggle,
@@ -236,17 +286,29 @@ export function RoutedPaneSheet({
     sheetRef,
     raised && !keyboardResizesViewport,
   );
+  useSheetMotion({
+    dragOffset: mobileSheetDrag.dragOffset,
+    dragging: mobileSheetDrag.dragging,
+    drawerOpen,
+    keyboardAvailable: keyboardArea?.available ?? null,
+    keyboardInset: keyboardArea?.inset ?? null,
+    matchCount: search.matches.length,
+    raised,
+    searchQuery: search.query,
+    sheetRef,
+  });
 
   return (
     <>
-      {drawerOpen && (
-        <button
-          aria-label="Close menu"
-          className="routed-pane-scrim"
-          type="button"
-          onClick={onCloseDrawer}
-        />
-      )}
+      <button
+        aria-hidden={!drawerOpen}
+        aria-label="Close menu"
+        className="routed-pane-scrim"
+        data-open={drawerOpen ? "true" : "false"}
+        tabIndex={drawerOpen ? 0 : -1}
+        type="button"
+        onClick={onCloseDrawer}
+      />
       <aside
         aria-hidden={!drawerOpen}
         className="routed-pane-sheet"
@@ -266,34 +328,18 @@ export function RoutedPaneSheet({
             : undefined
         }
       >
-        <div className="routed-pane-sheet-header">
-          <RoutedPaneMobileSheetHandle
-            dragging={mobileSheetDrag.dragging}
-            onClick={mobileSheetDrag.handleClick}
-            onPointerDown={mobileSheetDrag.handlePointerDown}
-          />
-          {tier === "tablet" && allowLauncherPlacementToggle && (
-            <RoutedPanePlacementButton
-              launcherPlacement={launcherPlacement}
-              onToggle={onToggleLauncherPlacement}
-            />
-          )}
-          <RoutedPaneSheetSearch
-            gridId={gridId}
-            inputRef={search.searchRef}
-            query={search.query}
-            onChange={search.changeQuery}
-            onEnterTiles={() =>
-              sheetRef.current
-                ?.querySelector<HTMLElement>(TILE_SELECTOR)
-                ?.focus()
-            }
-            onOpenFirstMatch={() => {
-              const first = search.matches[0];
-              if (first) open(first.appId);
-            }}
-          />
-        </div>
+        <RoutedPaneSheetHeader
+          gridId={gridId}
+          mobileSheetDrag={mobileSheetDrag}
+          onOpen={open}
+          placement={
+            tier === "tablet" && allowLauncherPlacementToggle
+              ? { launcherPlacement, onToggle: onToggleLauncherPlacement }
+              : null
+          }
+          search={search}
+          sheetRef={sheetRef}
+        />
         <RoutedPaneMobileNav
           activeAppId={activeAppId}
           id={gridId}

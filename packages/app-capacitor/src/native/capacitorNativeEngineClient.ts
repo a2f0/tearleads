@@ -6,7 +6,7 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
@@ -20,7 +20,7 @@ const CAPACITOR_ENGINE_WORKER_URL = "/engine-worker.js";
 function parseEngineRpcResponse(rawJson: string): {
   readonly message?: string;
   readonly ok: boolean;
-  readonly responseJson?: string;
+  readonly responseBase64?: string;
 } {
   let parsed: unknown;
   try {
@@ -36,11 +36,11 @@ function parseEngineRpcResponse(rawJson: string): {
     throw new Error("TearleadsEngine.engineRpc returned missing ok flag.");
   }
   const message = Reflect.get(parsed, "message");
-  const responseJson = Reflect.get(parsed, "responseJson");
+  const responseBase64 = Reflect.get(parsed, "responseBase64");
   return {
     ...(typeof message === "string" ? { message } : {}),
     ok,
-    ...(typeof responseJson === "string" ? { responseJson } : {}),
+    ...(typeof responseBase64 === "string" ? { responseBase64 } : {}),
   };
 }
 
@@ -134,19 +134,21 @@ export async function createCapacitorNativeEngineClient(
 
   const transport = createRemoteEngineTransport(
     {
-      async callRawJson(requestJson) {
+      async callRawProto(requestBytes) {
         const result = await plugin.engineRpc({
           connectionId,
-          method: "call",
-          paramsJson: JSON.stringify({ requestJson }),
+          method: "callProto",
+          paramsJson: JSON.stringify({
+            requestBase64: bytesToBase64(requestBytes),
+          }),
         });
         const parsed = parseEngineRpcResponse(result.responseJson);
-        if (!parsed.ok || typeof parsed.responseJson !== "string") {
+        if (!parsed.ok || typeof parsed.responseBase64 !== "string") {
           throw new Error(
             parsed.message ?? "Capacitor native Rust engine command failed.",
           );
         }
-        return parsed.responseJson;
+        return base64ToBytes(parsed.responseBase64);
       },
       async close() {
         await plugin.engineRpc({ connectionId, method: "close" });

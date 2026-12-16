@@ -3,49 +3,49 @@
 //! `moveContainer`, `cancelContainerMove`, `discardBlockedContainerCreate`)
 //! for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use std::collections::BTreeSet;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::editing::{
     CreateChildContainerInput, EnsureSystemContainerAction, EnsureSystemContainerInput,
     cancel_container_move, create_child_container, discard_blocked_container_create,
     ensure_system_container, move_container, rename_container, set_container_icon,
 };
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::sync::document_write::random_uuid_v4;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_container_delete_purge::{
     DeleteContainerOutcome, PurgeContainerOutcome, cmd_purge_document, delete_container_core,
     purge_or_empty_trash_core, remote_mode_status_json,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
 use crate::commands_documents::derive_record_peer_id;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_seed::{
     cmd_seed_local_continuity, cmd_seed_local_sync_refusals, cmd_seed_verify_local,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::host_bridge::{HostRng, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
 /// Dispatches device-first container/document mutation and local seed commands,
 /// returning `None` for methods owned by other dispatchers.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -53,33 +53,20 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Option<Result<Value, (&'static str, String)>> {
     match method {
-        #[cfg(not(target_arch = "wasm32"))]
         "createChildContainer" => Some(cmd_create_child_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "ensureSystemContainer" => Some(cmd_ensure_system_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "renameContainer" => Some(cmd_rename_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "setContainerIcon" => Some(cmd_set_container_icon(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "moveContainer" => Some(cmd_move_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "cancelContainerMove" => Some(cmd_cancel_container_move(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "discardBlockedContainerCreate" => {
             Some(cmd_discard_blocked_container_create(host, state, params))
         }
-        #[cfg(not(target_arch = "wasm32"))]
         "deleteContainer" => Some(cmd_delete_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "purgeContainer" => Some(cmd_purge_container(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "emptyTrash" => Some(cmd_empty_trash(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "purgeDocument" => Some(cmd_purge_document(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
-        #[cfg(not(target_arch = "wasm32"))]
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
         "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, state, params)),
@@ -128,7 +115,7 @@ pub(crate) fn resolve_metadata_peer_id<H: EngineHostCallbacks>(
     derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
     host: &H,
@@ -183,7 +170,7 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     host: &H,
@@ -250,7 +237,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_rename_container<H: EngineHostCallbacks>(
     host: &H,
@@ -279,7 +266,7 @@ pub(crate) fn cmd_rename_container<H: EngineHostCallbacks>(
     Ok(json!({ "container": encode_projection_container_node(&node) }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_set_container_icon<H: EngineHostCallbacks>(
     host: &H,
@@ -330,7 +317,7 @@ pub(crate) fn ensure_intent_not_in_flight(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     host: &H,
@@ -375,7 +362,7 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     host: &H,
@@ -401,7 +388,7 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_discard_blocked_container_create<H: EngineHostCallbacks>(
     host: &H,
@@ -433,7 +420,7 @@ pub(crate) fn cmd_discard_blocked_container_create<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 fn cmd_delete_container<H: EngineHostCallbacks>(
     host: &H,
@@ -455,7 +442,7 @@ fn cmd_delete_container<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn run_purge_or_empty_trash_json<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -476,7 +463,7 @@ fn run_purge_or_empty_trash_json<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 fn cmd_purge_container<H: EngineHostCallbacks>(
     host: &H,
@@ -486,7 +473,7 @@ fn cmd_purge_container<H: EngineHostCallbacks>(
     run_purge_or_empty_trash_json(host, state, req_str(params, "containerId")?, false)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 fn cmd_empty_trash<H: EngineHostCallbacks>(
     host: &H,

@@ -476,7 +476,7 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
       const remoteClient = createEngineClient(
         createRemoteEngineTransport(
           {
-            callRawJson: async (req) => remoteEngine.callRawJson(req),
+            callRawProto: async (req) => remoteEngine.callRawProto(req),
             close: () => remoteEngine.close(),
           },
           {

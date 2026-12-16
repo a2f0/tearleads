@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import { useLauncherNavigationState } from "../launcher/LauncherNavigationProvider";
 import type { MiniAppBoundary } from "../launcher/MiniAppWindow";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
@@ -10,7 +10,7 @@ import { RoutedPaneOverlayHostProvider } from "./RoutedPaneOverlayHost";
  * the content pane instead of the screen, so they leave the rail, app bar, and
  * taskbar on screen beside them.
  */
-export function RoutedPaneMain({
+export const RoutedPaneMain = memo(function RoutedPaneMain({
   activeAppId,
   AppBoundary,
   contentTop,
@@ -58,4 +58,4 @@ export function RoutedPaneMain({
       </RoutedPaneOverlayHostProvider>
     </main>
   );
-}
+});

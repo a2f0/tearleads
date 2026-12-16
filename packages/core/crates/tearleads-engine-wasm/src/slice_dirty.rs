@@ -1,16 +1,16 @@
 //! Deterministic per-command dirty [`SliceId`] attribution across all 10
 //! canonical `ViewModel` slices for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_projection::dirty_slices_for_projection_command;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_remote_org_local::dirty_slices_for_policy_journal_command;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_sessions::dirty_slices_for_session_command;
 
 fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
@@ -58,7 +58,7 @@ pub(crate) fn push_host_effect_slices(effects: &[HostEffect], out: &mut Vec<Slic
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
     let Some(effects) = result.get("effects").and_then(Value::as_array) else {
         return;
@@ -107,7 +107,7 @@ pub(crate) fn dirty_slices_for_document_write(
     slices
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
     let kind = params
         .get("documentKind")
@@ -132,7 +132,7 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
     dirty_slices_for_document_write(kind, calendar_touched, contact_touched)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
     match method {
         "createChildContainer"
@@ -202,7 +202,7 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
 }
 
 /// Computes the exact set of [`SliceId`] values affected by a succeeded command.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[must_use]
 pub(crate) fn dirty_slices_for_command(
     method: &str,
@@ -302,7 +302,7 @@ pub(crate) fn dirty_slices_for_command(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn dirty_slices_for_sync_command(
     method: &str,
     result: &Value,

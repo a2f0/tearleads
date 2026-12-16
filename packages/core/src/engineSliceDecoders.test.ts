@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { create } from "@bufbuild/protobuf";
 import {
-  decodeSliceRevisions,
-  decodeSliceSnapshot,
-} from "./engineSliceDecoders";
+  mapGetSliceSnapshotResponse,
+  mapSliceRevisionsResponse,
+} from "./engineProtoSliceMappers";
 import {
   diffEngineSliceRevisions,
   dirtyEngineSlicesForMethod,
   expandEngineSliceInvalidationKeys,
   indexEngineSliceRevisions,
 } from "./engineSliceHelpers";
+import {
+  GetSliceSnapshotResponseSchema,
+  ListSliceRevisionsResponseSchema,
+} from "./generated/tearleads/engine/v1/slices_pb";
 import {
   ENGINE_SLICE_IDS,
   isEngineSliceId,
@@ -110,14 +115,20 @@ describe("@tearleads/core live ViewModel slices", () => {
     expect(isEngineSliceId("explorer")).toBe(true);
     expect(isEngineSliceId("unknown")).toBe(false);
     expect(() =>
-      decodeSliceRevisions({ revisions: [{ revision: 1, slice: "bogus" }] }),
+      mapSliceRevisionsResponse(
+        create(ListSliceRevisionsResponseSchema, {
+          revisions: [{ revision: 1n, slice: "bogus" }],
+        }),
+      ),
     ).toThrow(/Invalid engine slice id/);
     expect(() =>
-      decodeSliceSnapshot("runtime", {
-        revision: 1,
-        slice: "explorer",
-        state: {},
-      }),
+      mapGetSliceSnapshotResponse(
+        "runtime",
+        create(GetSliceSnapshotResponseSchema, {
+          revision: 1n,
+          slice: "explorer",
+        }),
+      ),
     ).toThrow(/Slice snapshot mismatch/);
   });
 

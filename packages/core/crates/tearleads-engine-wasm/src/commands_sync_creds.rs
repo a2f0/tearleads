@@ -2,7 +2,7 @@
 //! unwrap keys, optional runtime peer seed, and trust maps into
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::device_enrollments::{
@@ -29,9 +29,9 @@ use tearleads_engine::sync::mutations::{
 };
 use zeroize::Zeroizing;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::req_str;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
     parse_signer_public_keys, parse_user_targets,
@@ -105,7 +105,7 @@ fn resolve_author_core(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'static str, String)> {
     let use_enrolled = params
         .get("author")
@@ -353,7 +353,7 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     Ok(effects)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

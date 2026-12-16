@@ -127,8 +127,7 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     const client = createEngineClient(
       createRemoteEngineTransport(
         {
-          callRawJson: async () =>
-            JSON.stringify({ ok: true, result: { revisions: [] } }),
+          callRawProto: async () => new Uint8Array([0x0a, 0x00]),
         },
         {
           deleteDatabase: () =>
@@ -287,16 +286,10 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     const client = createEngineClient(
       createRemoteEngineTransport(
         {
-          callRawJson: () =>
-            new Promise<string>((resolve) => {
+          callRawProto: () =>
+            new Promise<Uint8Array>((resolve) => {
               markRpcStarted?.();
-              releaseRpc = () =>
-                resolve(
-                  JSON.stringify({
-                    ok: true,
-                    result: { revisions: [] },
-                  }),
-                );
+              releaseRpc = () => resolve(new Uint8Array([0x0a, 0x00]));
             }),
           close: () => {
             channelClosed = true;
@@ -327,8 +320,7 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     const client = createEngineClient(
       createRemoteEngineTransport(
         {
-          callRawJson: async () =>
-            JSON.stringify({ ok: true, result: { revisions: [] } }),
+          callRawProto: async () => new Uint8Array([0x0a, 0x00]),
         },
         {
           deleteDatabase: () => {

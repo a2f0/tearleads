@@ -244,7 +244,14 @@ pub(crate) fn restore_backup_core<H: EngineHostCallbacks>(
     .map_err(crate::cmd_errors::backup_err)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+pub(crate) use json_cmds::{
+    cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
+    cmd_write_blob, encode_restore_outcome_json, parse_optional_bool,
+    parse_optional_kdf_iterations,
+};
+
+#[cfg(test)]
 mod json_cmds {
     use serde_json::{Value, json};
     use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -491,10 +498,3 @@ mod json_cmds {
         Ok(encode_restore_outcome_json(&restored))
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use json_cmds::{
-    cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
-    cmd_write_blob, encode_restore_outcome_json, parse_optional_bool,
-    parse_optional_kdf_iterations,
-};

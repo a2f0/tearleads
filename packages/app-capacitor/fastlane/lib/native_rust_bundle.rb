@@ -19,7 +19,7 @@ IOS_NATIVE_REQUIRED_SYMBOLS = %w[
   tearleads_native_free
   tearleads_native_engine_open_memory
   tearleads_native_engine_open_persistent
-  tearleads_native_engine_call
+  tearleads_native_engine_proto_call
   tearleads_native_engine_close
 ].freeze
 ANDROID_NATIVE_JNI_LIBS_DIR = File.join(CORE_PACKAGE_DIR, 'pkg/mobile/android/jniLibs')

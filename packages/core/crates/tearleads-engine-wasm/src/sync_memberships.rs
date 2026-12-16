@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
@@ -124,7 +124,7 @@ pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn encode_organization_membership(m: &OrganizationMembership) -> Value {
     json!({
         "organizationId": m.organization_id,

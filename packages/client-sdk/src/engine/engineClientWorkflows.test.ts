@@ -298,7 +298,7 @@ describe.if(hasNative)(
       const client = createEngineClient(
         createRemoteEngineTransport(
           {
-            callRawJson: (req) => Promise.resolve(native.callRawJson(req)),
+            callRawProto: (req) => Promise.resolve(native.callRawProto(req)),
             close: () => native.close(),
           },
           { closeChannelOnClose: true, runtimePeerSeed: "remote-wf-seed" },

@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import {
@@ -9,13 +8,10 @@ import { buildSyncInstallCredentialsRequest } from "./engineProtoSyncMappers";
 import type { EngineSliceMethods } from "./engineSliceTypes";
 import { createAsyncEngineHost } from "./engineWasm";
 import {
-  createBunSqliteAdapter,
-  createMemoryBlobStore,
   loadEngineWasmModule,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
 import { encodeBase64 } from "./engineWasmCodec";
-import { EngineWasmHostImpl } from "./engineWasmHostImpl";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
@@ -256,26 +252,21 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
     }
   });
 
-  test("Async host routes all slice, sync, remote, and seed RPCs over CoreAsyncTransport with 0 JSON calls", async () => {
+  test("Async host routes all slice, sync, remote, and seed RPCs over CoreAsyncTransport", async () => {
     const native = openNativeMemoryEngine({
       allowLocalSeeding: true,
       runtimePeerSeed: "async-sr-seed",
     });
-    const jsonCalls: string[] = [];
     let protoCalls = 0;
     try {
       const host = createAsyncEngineHost(
-        async (method) => {
-          jsonCalls.push(method);
-          throw new Error(`unexpected JSON call: ${method}`);
-        },
-        "async-sr-seed",
         {
           async dispatch(req) {
             protoCalls += 1;
             return native.callRawProto(req);
           },
         },
+        "async-sr-seed",
       );
       await host.migrateSchema();
       await host.bootstrapLocalRootContainer({
@@ -310,50 +301,26 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
         signingPrivateKeyBase64: keys.secretKeyBase64,
       });
       expect(seeded.fixtureCount).toBeGreaterThan(0);
-      expect(jsonCalls).toEqual([]);
       expect(protoCalls).toBeGreaterThanOrEqual(7);
     } finally {
       native.close();
     }
   });
 
-  test("wasm32 rejects all legacy JSON command methods via EngineWasmHostImpl.callJson", async () => {
+  test("compiled wasm32 binary exposes only the 6 proto ABI exports (no tearleads_engine_call)", async () => {
     const wasmModule = await loadEngineWasmModule();
-    const db = new Database(":memory:");
-    const impl = new EngineWasmHostImpl({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
-      wasmModule,
-    });
-    try {
-      const retiredJsonMethods = [
-        "version",
-        "listAllDocuments",
-        "searchDocuments",
-        "queryCalendar",
-        "listContacts",
-        "getOrgReadModel",
-        "listLocalIntents",
-        "getPolicyJournalStatus",
-        "getSliceSnapshot",
-        "syncInit",
-        "syncStatus",
-        "syncDeliverHttpResponse",
-        "clearRemoteSyncState",
-        "unwrapContainerKeks",
-        "remoteAuthWorkflow",
-        "takeRemoteWorkflowResult",
-        "seedLocalContinuity",
-        "seedLocalSyncRefusals",
-        "seedVerifyLocal",
-      ];
-      for (const method of retiredJsonMethods) {
-        expect(() => impl.callJson(method, {})).toThrow(/unknown_method/i);
-      }
-    } finally {
-      impl.dispose();
-      db.close();
-    }
+    const exports = WebAssembly.Module.exports(wasmModule)
+      .map((entry) => entry.name)
+      .sort();
+    expect(exports).toEqual([
+      "memory",
+      "tearleads_engine_alloc",
+      "tearleads_engine_free",
+      "tearleads_engine_proto_call",
+      "tearleads_engine_result_len",
+      "tearleads_engine_version_len",
+      "tearleads_engine_version_ptr",
+    ]);
   });
 
   test("mappers reject mismatched blob override and non-canonical secret keys cleanly", () => {

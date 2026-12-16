@@ -26,7 +26,6 @@ function encodeSmallBytesBase64(bytes: Uint8Array): string {
 function parseRpcEnvelope(raw: unknown): {
   readonly message?: string;
   readonly ok: boolean;
-  readonly responseJson?: string;
 } {
   if (typeof raw !== "object" || raw === null) {
     throw new Error("Electrobun native engine returned malformed RPC payload.");
@@ -36,11 +35,9 @@ function parseRpcEnvelope(raw: unknown): {
     throw new Error("Electrobun native engine returned missing ok flag.");
   }
   const message = Reflect.get(raw, "message");
-  const responseJson = Reflect.get(raw, "responseJson");
   return {
     ...(typeof message === "string" ? { message } : {}),
     ok,
-    ...(typeof responseJson === "string" ? { responseJson } : {}),
   };
 }
 
@@ -101,21 +98,6 @@ export async function createElectrobunNativeEngineClient(
 
   const transport = createRemoteEngineTransport(
     {
-      async callRawJson(requestJson) {
-        const envelope = parseRpcEnvelope(
-          await bridge.postJson(ELECTROBUN_NATIVE_ENGINE_PATH, {
-            connectionId,
-            method: "call",
-            params: { requestJson },
-          }),
-        );
-        if (!envelope.ok || typeof envelope.responseJson !== "string") {
-          throw new Error(
-            envelope.message ?? "Electrobun native Rust engine command failed.",
-          );
-        }
-        return envelope.responseJson;
-      },
       callRawProto(requestBytes) {
         return bridge.postBinary(
           ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,

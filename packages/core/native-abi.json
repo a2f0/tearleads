@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "abiVersion": 5,
+  "abiVersion": 6,
   "symbols": [
     {
       "name": "tearleads_native_abi_version",
@@ -221,18 +221,6 @@
         { "name": "out_handle", "type": "mut_u64_ptr" },
         { "name": "out_err_ptr", "type": "mut_u64_ptr" },
         { "name": "out_err_len", "type": "mut_u64_ptr" }
-      ],
-      "returns": "i32"
-    },
-    {
-      "name": "tearleads_native_engine_call",
-      "unsafe": true,
-      "params": [
-        { "name": "handle", "type": "u64" },
-        { "name": "req_ptr", "type": "const_u8_ptr" },
-        { "name": "req_len", "type": "u64" },
-        { "name": "out_ptr", "type": "mut_u64_ptr" },
-        { "name": "out_len", "type": "mut_u64_ptr" }
       ],
       "returns": "i32"
     },

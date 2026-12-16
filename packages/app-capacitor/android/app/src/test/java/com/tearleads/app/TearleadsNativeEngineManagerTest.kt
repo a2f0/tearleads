@@ -1,8 +1,10 @@
 package com.tearleads.app
 
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -15,7 +17,7 @@ private class StubEngineBackend : TearleadsEngineBackend {
     val openedMemoryHandles = mutableListOf<Long>()
     val openedPersistent = mutableListOf<Triple<Long, String, String>>()
     val closedHandles = mutableListOf<Long>()
-    val calledRequests = mutableListOf<Pair<Long, String>>()
+    val calledRequests = mutableListOf<Pair<Long, ByteArray>>()
     var failInstallBlobKey = false
     var failNextPersistentOpen = false
 
@@ -42,14 +44,29 @@ private class StubEngineBackend : TearleadsEngineBackend {
         return handle
     }
 
-    override fun call(handle: Long, requestJson: ByteArray): ByteArray {
-        val raw = String(requestJson, Charsets.UTF_8)
-        calledRequests.add(handle to raw)
-        val obj = JSONObject(raw)
-        if (obj.optString("method") == "installBlobKey" && failInstallBlobKey) {
-            return "{\"ok\":false,\"message\":\"blob key rejected\"}".toByteArray(Charsets.UTF_8)
+    override fun callProto(handle: Long, requestBytes: ByteArray): ByteArray {
+        val copy = requestBytes.copyOf()
+        calledRequests.add(handle to copy)
+        if (decodeProtoRpcMethod(copy) == INSTALL_BLOB_KEY_PROTO_METHOD) {
+            if (failInstallBlobKey) {
+                // RpcResponse { error: ErrorResponse { code: 2, message: "blob key rejected" } }
+                val errMsg = "blob key rejected".toByteArray(Charsets.UTF_8)
+                val errOut = java.io.ByteArrayOutputStream()
+                errOut.write(0x08)
+                errOut.write(0x02)
+                writeProtoBytesField(errOut, 2, errMsg)
+                val respOut = java.io.ByteArrayOutputStream()
+                writeProtoBytesField(respOut, 2, errOut.toByteArray())
+                return respOut.toByteArray()
+            }
+            // RpcResponse { payload: InstallBlobKeyResponse { installed: true } }
+            val respOut = java.io.ByteArrayOutputStream()
+            writeProtoBytesField(respOut, 1, byteArrayOf(0x08, 0x01))
+            return respOut.toByteArray()
         }
-        return "{\"ok\":true,\"result\":{\"version\":\"test\"}}".toByteArray(Charsets.UTF_8)
+        val respOut = java.io.ByteArrayOutputStream()
+        writeProtoBytesField(respOut, 1, "proto-ok".toByteArray(Charsets.UTF_8))
+        return respOut.toByteArray()
     }
 
     override fun close(handle: Long) {
@@ -93,17 +110,28 @@ class TearleadsNativeEngineManagerTest {
         val blobDir = File(backend.openedPersistent[0].third)
         assertTrue(dbFile.exists())
         assertTrue(blobDir.isDirectory)
-        assertTrue(backend.calledRequests.any { it.second.contains("installBlobKey") })
+        assertTrue(
+            backend.calledRequests.any {
+                decodeProtoRpcMethod(it.second) == INSTALL_BLOB_KEY_PROTO_METHOD
+            },
+        )
 
+        val protoReq = encodeProtoRpcRequest(
+            "tearleads.engine.v1.EngineSystemService/GetVersion",
+            ByteArray(0),
+        )
         val callRes = JSONObject(
             manager.handleRequest(
                 "e1",
-                "call",
-                JSONObject().put("requestJson", "{\"method\":\"version\",\"params\":{}}").toString(),
+                "callProto",
+                JSONObject()
+                    .put("requestBase64", Base64.getEncoder().encodeToString(protoReq))
+                    .toString(),
             ),
         )
         assertTrue(callRes.getBoolean("ok"))
-        assertTrue(callRes.getString("responseJson").contains("\"version\":\"test\""))
+        val decodedResp = Base64.getDecoder().decode(callRes.getString("responseBase64"))
+        assertTrue(String(decodedResp, Charsets.UTF_8).contains("proto-ok"))
 
         // Reload on a new connection ID evicts stale handle for the same DB file.
         assertTrue(JSONObject(manager.handleRequest("e2", "open", openParams)).getBoolean("ok"))
@@ -214,5 +242,53 @@ class TearleadsNativeEngineManagerTest {
 
         assertFalse(deleteByDbName("c-purge-active", "active-android"))
         assertFalse(deleteByDbName("c-purge-empty", ""))
+    }
+
+    @Test
+    fun protoWireEncodesInstallBlobKeyExactBytesAndRejectsMalformedResponses() {
+        val key = ByteArray(32) { 0x11.toByte() }
+        val ns = "ns"
+        val encoded = encodeInstallBlobKeyRpcRequest(key, ns)
+        val methodBytes = INSTALL_BLOB_KEY_PROTO_METHOD.toByteArray(Charsets.UTF_8)
+        val expectedPayload = byteArrayOf(0x0A, 32) + key + byteArrayOf(0x12, 2, 'n'.code.toByte(), 's'.code.toByte())
+        val expected = byteArrayOf(0x0A, methodBytes.size.toByte()) +
+            methodBytes +
+            byteArrayOf(0x12, expectedPayload.size.toByte()) +
+            expectedPayload
+        assertArrayEquals(expected, encoded)
+        assertEquals(INSTALL_BLOB_KEY_PROTO_METHOD, decodeProtoRpcMethod(encoded))
+
+        // Multi-byte varint payload length (>= 128 bytes).
+        val longNs = "a".repeat(160)
+        val longEncoded = encodeInstallBlobKeyRpcRequest(key, longNs)
+        assertEquals(INSTALL_BLOB_KEY_PROTO_METHOD, decodeProtoRpcMethod(longEncoded))
+        // Payload length = (1+1+32) + (1+2+160) = 197 -> varint [0xC5, 0x01].
+        val payloadLenOffset = 2 + methodBytes.size + 1
+        assertEquals(0xC5.toByte(), longEncoded[payloadLenOffset])
+        assertEquals(0x01.toByte(), longEncoded[payloadLenOffset + 1])
+
+        // Valid installed=true passes; empty, installed=false, error, truncated, and bad wire type throw.
+        assertInstallBlobKeyRpcResponse(byteArrayOf(0x0A, 0x02, 0x08, 0x01))
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            assertInstallBlobKeyRpcResponse(ByteArray(0))
+        }
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            assertInstallBlobKeyRpcResponse(byteArrayOf(0x0A, 0x02, 0x08, 0x00))
+        }
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            assertInstallBlobKeyRpcResponse(byteArrayOf(0x0A, 0x10, 0x08))
+        }
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            assertInstallBlobKeyRpcResponse(byteArrayOf(0x80.toByte()))
+        }
+        assertThrows(TearleadsEngineStorageException::class.java) {
+            assertInstallBlobKeyRpcResponse(byteArrayOf(0x0B))
+        }
+        val errEx = assertThrows(TearleadsEngineStorageException::class.java) {
+            val errMsg = "bad key".toByteArray(Charsets.UTF_8)
+            val errBody = byteArrayOf(0x08, 0x02, 0x12, errMsg.size.toByte()) + errMsg
+            assertInstallBlobKeyRpcResponse(byteArrayOf(0x12, errBody.size.toByte()) + errBody)
+        }
+        assertEquals("bad key", errEx.message)
     }
 }

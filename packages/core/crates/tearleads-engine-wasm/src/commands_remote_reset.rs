@@ -2,7 +2,7 @@
 //! reset / purged personal-organization replacement rebind and clearing
 //! in-memory engine projection caches.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -13,7 +13,7 @@ use tearleads_engine::sync::remote_reset::{
     ClearRemoteSyncStateResult, RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -112,7 +112,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
 }
 
 /// Pure-local command: `clearRemoteSyncState`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_clear_remote_sync_state<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

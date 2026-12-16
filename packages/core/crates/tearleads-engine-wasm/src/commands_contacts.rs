@@ -1,15 +1,15 @@
 //! Contact projection listing (`listContacts`) and contact/document identity
 //! candidate lookups (`listContactIdentityCandidates`) for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::documents::list_contact_projections;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_limit, opt_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_queries::parse_opt_str_list;
 use crate::commands_queries::{sql_raw_str, sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -36,7 +36,7 @@ pub(crate) struct ContactIdentityCandidateRow {
     pub(crate) updated_at: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -188,7 +188,7 @@ pub(crate) fn list_contact_identity_candidates_core<H: EngineHostCallbacks>(
     Ok(res.rows.iter().map(decode_identity_candidate_row).collect())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
     host: &H,

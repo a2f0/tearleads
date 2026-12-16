@@ -1,24 +1,24 @@
 //! JSON request parsers and error mapping for interactive document session,
 //! history, blame, and backfill commands in `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
 use tearleads_engine::editing::EditingError;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_doc_mutations::parse_byte_length;
 
 #[inline(never)]
@@ -40,7 +40,13 @@ pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
     (code, err.to_string())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+pub(crate) use json_parsers::{
+    parse_attribution_segments, parse_commit_mode, parse_session_edit_with_attachments,
+    parse_string_map,
+};
+
+#[cfg(test)]
 mod json_parsers {
     use super::{
         AttachmentBlobProjectionRecord, BTreeMap, DocumentAttachment, DocumentAttributionInterval,
@@ -410,9 +416,3 @@ mod json_parsers {
         Ok(Some(out))
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use json_parsers::{
-    parse_attribution_segments, parse_commit_mode, parse_session_edit_with_attachments,
-    parse_string_map,
-};

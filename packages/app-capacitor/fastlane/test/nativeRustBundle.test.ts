@@ -95,7 +95,7 @@ puts JSON.generate(
     NativeRustBundle.verify_ios_ipa!(valid_ipa, symbol_reader: ->(_p) { { "arm64" => partial } })
   },
   missingOneArch: attempt.call {
-    partial = all_symbols - ["tearleads_native_engine_call"]
+    partial = all_symbols - ["tearleads_native_engine_proto_call"]
     NativeRustBundle.verify_ios_ipa!(valid_ipa, symbol_reader: ->(_p) { { "arm64" => all_symbols, "arm64e" => partial } })
   },
   missingExe: attempt.call { NativeRustBundle.verify_ios_ipa!(missing_exe_ipa, symbol_reader: ->(_p) { { "arm64" => all_symbols } }) },
@@ -113,7 +113,7 @@ puts JSON.generate(
       "[arm64] is missing linked Tearleads native symbols: tearleads_native_abi_version",
     );
     expect(result.missingOneArch).toContain(
-      "[arm64e] is missing linked Tearleads native symbols: tearleads_native_engine_call",
+      "[arm64e] is missing linked Tearleads native symbols: tearleads_native_engine_proto_call",
     );
     expect(result.missingExe).toContain(
       "missing app executable Payload/App.app/TearleadsApp",
@@ -134,11 +134,11 @@ puts JSON.generate(
         libC,
         [
           "#include <stdint.h>",
-          "uint32_t tearleads_native_abi_version(void) { return 5u; }",
+          "uint32_t tearleads_native_abi_version(void) { return 6u; }",
           "void tearleads_native_free(uint64_t a, uint64_t b) { (void)a; (void)b; }",
           "int32_t tearleads_native_engine_open_memory(void) { return 0; }",
           "int32_t tearleads_native_engine_open_persistent(void) { return 0; }",
-          "int32_t tearleads_native_engine_call(void) { return 0; }",
+          "int32_t tearleads_native_engine_proto_call(void) { return 0; }",
           "int32_t tearleads_native_engine_close(void) { return 0; }",
         ].join("\n"),
       );
@@ -191,7 +191,7 @@ puts JSON.generate(good: good, stripped: stripped)
 `);
       expect(result.good).toBe("ok");
       expect(result.stripped).toContain("tearleads_native_abi_version");
-      expect(result.stripped).toContain("tearleads_native_engine_call");
+      expect(result.stripped).toContain("tearleads_native_engine_proto_call");
     });
   }
 });

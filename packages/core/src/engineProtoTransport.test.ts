@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
-import { decodeDatabaseCharacteristics } from "./engineQueryDecoders";
 import {
   BlobThumbnailStatus,
   createEngineProtoClients,
@@ -14,7 +13,6 @@ import {
   captureCoreErrorCode,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
-import { decodeVersionInfo, unwrapEnvelope } from "./engineWasmDecoders";
 import {
   assertBoundedPayload,
   assertStreamChunkBounds,
@@ -213,28 +211,16 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
     }
   });
 
-  test("NativeEngineHost.protoTransport matches WASM and raw JSON across all stateful services", () => {
+  test("NativeEngineHost.protoTransport matches WASM across all stateful services", () => {
     const host = openNativeMemoryEngine({
       runtimePeerSeed: "native-proto-parity-seed",
     });
     try {
-      const jsonVer = decodeVersionInfo(
-        unwrapEnvelope(
-          JSON.parse(host.callRawJson('{"method":"version","params":{}}')),
-        ),
+      assertProtoRoundTrip(
+        host.protoTransport(),
+        host.version(),
+        () => host.getDatabaseCharacteristics().tableCount,
       );
-      assertProtoRoundTrip(host.protoTransport(), jsonVer, () => {
-        const jsonStats = decodeDatabaseCharacteristics(
-          unwrapEnvelope(
-            JSON.parse(
-              host.callRawJson(
-                '{"method":"getDatabaseCharacteristics","params":{}}',
-              ),
-            ),
-          ),
-        );
-        return jsonStats.tableCount;
-      });
     } finally {
       host.close();
     }
