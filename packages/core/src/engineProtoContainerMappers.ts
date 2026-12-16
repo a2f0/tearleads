@@ -213,7 +213,7 @@ export function buildSetPrimaryDocRequest(
     ...(params.documentId !== undefined && params.documentId !== null
       ? { documentId: params.documentId }
       : {}),
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
     ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
 }
@@ -254,7 +254,7 @@ export function buildCreateChildContainerRequest(
       ? { organizationId: params.organizationId }
       : {}),
     parentId: params.parentId,
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
     ...(params.systemSlot !== undefined && params.systemSlot !== null
       ? { systemSlot: params.systemSlot }
       : {}),
@@ -276,7 +276,7 @@ export function buildEnsureSystemContainerRequest(
     organizationId: params.organizationId,
     parentId: params.parentId,
     promoteLocalOnly: params.promoteLocalOnly === true,
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
     systemSlot: params.systemSlot,
     ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
@@ -289,7 +289,7 @@ export function buildRenameContainerRequest(
   return {
     containerId: params.containerId,
     name: params.name,
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
     ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
 }
@@ -303,7 +303,7 @@ export function buildSetContainerIconRequest(
     ...(params.icon !== undefined && params.icon !== null
       ? { icon: params.icon }
       : {}),
-    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    runtimePeerSeed,
     ...(params.userId !== undefined ? { userId: params.userId } : {}),
   };
 }

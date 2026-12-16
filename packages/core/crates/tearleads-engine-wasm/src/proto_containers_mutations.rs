@@ -392,21 +392,23 @@ pub(crate) fn handle_delete_container<H: EngineHostCallbacks>(
     }
 }
 
+enum PurgeOrEmptyResult {
+    Local(LocalPurgeContainerResult),
+    Remote(Box<tearleads_proto::engine::v1::SyncStatus>),
+}
+
 fn finish_purge_or_empty_trash<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     root_id: &str,
     keep_root: bool,
-) -> Result<
-    Result<LocalPurgeContainerResult, tearleads_proto::engine::v1::SyncStatus>,
-    EngineProtoError,
-> {
+) -> Result<PurgeOrEmptyResult, EngineProtoError> {
     let outcome = purge_or_empty_trash_core(ctx.host, ctx.state, root_id, keep_root)
         .map_err(EngineProtoError::from_cmd_err)?;
     let _ = reconcile_editing_sessions_refresh(ctx);
     match outcome {
         PurgeContainerOutcome::Local(out) => {
             ctx.state.bump_slices(DELETE_PURGE_SLICES);
-            Ok(Ok(LocalPurgeContainerResult {
+            Ok(PurgeOrEmptyResult::Local(LocalPurgeContainerResult {
                 root_container_id: out.root_container_id,
                 purged_document_count: usize_to_u64(out.purged_document_count),
                 unlinked_document_count: usize_to_u64(out.unlinked_document_count),
@@ -426,7 +428,7 @@ fn finish_purge_or_empty_trash<H: EngineHostCallbacks>(
                         "sync runtime missing after starting remote purge/emptyTrash".to_owned(),
                     ))
                 })?;
-            Ok(Err(sync_status))
+            Ok(PurgeOrEmptyResult::Remote(Box::new(sync_status)))
         }
     }
 }
@@ -437,8 +439,10 @@ pub(crate) fn handle_purge_container<H: EngineHostCallbacks>(
 ) -> Result<PurgeContainerResponse, EngineProtoError> {
     let container_id = require_non_empty(&request.container_id, "containerId")?;
     let outcome = match finish_purge_or_empty_trash(ctx, container_id, false)? {
-        Ok(local) => purge_container_response::Outcome::Local(local),
-        Err(remote) => purge_container_response::Outcome::RemoteSyncStatus(remote),
+        PurgeOrEmptyResult::Local(local) => purge_container_response::Outcome::Local(local),
+        PurgeOrEmptyResult::Remote(remote) => {
+            purge_container_response::Outcome::RemoteSyncStatus(*remote)
+        }
     };
     Ok(PurgeContainerResponse {
         outcome: Some(outcome),
@@ -451,8 +455,10 @@ pub(crate) fn handle_empty_trash<H: EngineHostCallbacks>(
 ) -> Result<EmptyTrashResponse, EngineProtoError> {
     let trash_container_id = require_non_empty(&request.trash_container_id, "trashContainerId")?;
     let outcome = match finish_purge_or_empty_trash(ctx, trash_container_id, true)? {
-        Ok(local) => empty_trash_response::Outcome::Local(local),
-        Err(remote) => empty_trash_response::Outcome::RemoteSyncStatus(remote),
+        PurgeOrEmptyResult::Local(local) => empty_trash_response::Outcome::Local(local),
+        PurgeOrEmptyResult::Remote(remote) => {
+            empty_trash_response::Outcome::RemoteSyncStatus(*remote)
+        }
     };
     Ok(EmptyTrashResponse {
         outcome: Some(outcome),

@@ -63,6 +63,7 @@ impl EngineProtoError {
             | "container_move_in_flight"
             | "sync_http_busy"
             | "sync_not_initialized"
+            | "sync_unauthenticated"
             | "sync_credentials_missing"
             | "session_not_open" => ErrorCode::InvalidArgument,
             "not_found" | "backup_session_not_found" => ErrorCode::NotFound,

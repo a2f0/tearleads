@@ -1,6 +1,13 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import {
+  buildCreateChildContainerRequest,
+  buildEnsureSystemContainerRequest,
+  buildRenameContainerRequest,
+  buildSetContainerIconRequest,
+  buildSetPrimaryDocRequest,
+} from "./engineProtoContainerMappers";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
 import {
   ContainerTombstoneReason,
@@ -296,5 +303,193 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
       requestId: 42,
       sensitiveResultAvailable: true,
     });
+
+    const withWf = (
+      lastWorkflowResult: MessageInitShape<
+        typeof SyncStatusSchema
+      >["lastWorkflowResult"],
+    ) =>
+      mapProtoSyncStatus(
+        create(SyncStatusSchema, {
+          lastWorkflowResult,
+          lifecycle: SyncLifecycle.ACTIVE,
+          realtimeState: RealtimeState.DISCONNECTED,
+        }),
+      ).lastWorkflowResult;
+
+    expect(
+      withWf({
+        result: {
+          case: "remoteWorkflow",
+          value: {
+            error: "conflict",
+            errorCode: "conflict",
+            kind: RemoteWorkflowKind.CONTAINER_DELETE_PURGE,
+            ok: false,
+            operation: "purgeContainer",
+            requestId: 43n,
+            serverMayHaveCommitted: true,
+            status: 409,
+          },
+        },
+      }),
+    ).toEqual({
+      error: "conflict",
+      errorCode: "conflict",
+      kind: "containerDeletePurge",
+      ok: false,
+      operation: "purgeContainer",
+      requestId: 43,
+      serverMayHaveCommitted: true,
+      status: 409,
+    });
+
+    expect(
+      withWf({
+        result: {
+          case: "documentPullPage",
+          value: {
+            ok: true,
+            requestId: 44n,
+            response: {
+              contentKeyBundlesJson: ["{}"],
+              documentId: "doc-1",
+              pullPage: {
+                hasMore: true,
+                nextCursor: "cur-2",
+                throughUpdateCount: 2n,
+                throughUpdateId: "upd-2",
+              },
+              updatesJson: ['{"id":"upd-2"}'],
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "documentPullPage",
+      ok: true,
+      requestId: 44,
+      response: {
+        acceptedOutgoingUpdateIds: [],
+        commitLsn: null,
+        commitLsnTracked: false,
+        contentKeyBundles: [{}],
+        documentId: "doc-1",
+        pullPage: {
+          hasMore: true,
+          nextCursor: "cur-2",
+          throughUpdateCount: 2,
+          throughUpdateId: "upd-2",
+        },
+        updates: [{ id: "upd-2" }],
+      },
+    });
+
+    expect(
+      withWf({
+        result: {
+          case: "purgeProofFetch",
+          value: {
+            documentId: "doc-1",
+            error: "missing proof",
+            ok: false,
+            requestId: 45n,
+          },
+        },
+      }),
+    ).toEqual({
+      documentId: "doc-1",
+      error: "missing proof",
+      kind: "purgeProofFetch",
+      ok: false,
+      requestId: 45,
+    });
+
+    expect(
+      withWf({
+        result: {
+          case: "containerProjectionsQuery",
+          value: {
+            ok: true,
+            requestId: 46n,
+            results: [
+              {
+                containerId: "c-1",
+                item: {
+                  case: "projection",
+                  value: { projectionJson: '{"id":"c-1"}' },
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "containerProjectionsQuery",
+      ok: true,
+      requestId: 46,
+      results: [
+        {
+          containerId: "c-1",
+          kind: "projection",
+          metadataDocument: null,
+          metadataDocumentFailure: null,
+          projection: { id: "c-1" },
+        },
+      ],
+    });
+
+    expect(
+      withWf({
+        result: {
+          case: "documentAttachmentsList",
+          value: {
+            attachmentsJson: ['{"blobId":"b-1"}'],
+            documentId: "doc-1",
+            ok: true,
+            requestId: 47n,
+          },
+        },
+      }),
+    ).toEqual({
+      attachments: [{ blobId: "b-1" }],
+      documentId: "doc-1",
+      kind: "documentAttachmentsList",
+      ok: true,
+      requestId: 47,
+    });
+  });
+
+  test("container mutation request builders always force the host runtimePeerSeed", () => {
+    const h = "host-authoritative-seed";
+    const c = "caller-injected-seed";
+    const seeds = [
+      buildSetPrimaryDocRequest({ containerId: "c-1", runtimePeerSeed: c }, h),
+      buildCreateChildContainerRequest(
+        { name: "Child", parentId: "root", runtimePeerSeed: c },
+        h,
+      ),
+      buildEnsureSystemContainerRequest(
+        {
+          name: "Trash",
+          organizationId: "org-1",
+          parentId: "root",
+          runtimePeerSeed: c,
+          systemSlot: "trash",
+        },
+        h,
+      ),
+      buildRenameContainerRequest(
+        { containerId: "c-1", name: "Renamed", runtimePeerSeed: c },
+        h,
+      ),
+      buildSetContainerIconRequest(
+        { containerId: "c-1", icon: "lucide:star", runtimePeerSeed: c },
+        h,
+      ),
+    ];
+    for (const req of seeds) {
+      expect(req.runtimePeerSeed).toBe(h);
+    }
   });
 });

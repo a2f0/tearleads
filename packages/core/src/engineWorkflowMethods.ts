@@ -253,7 +253,7 @@ export function createAsyncWorkflowMethods(
       return decodeSetContainerPrimaryDocument(
         await callJson("setContainerPrimaryDocument", {
           ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+          runtimePeerSeed,
         }),
       );
     },

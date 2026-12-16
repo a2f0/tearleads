@@ -45,13 +45,13 @@ use crate::online_sync_mock_crypto::{
 };
 use crate::trace::Tracer;
 
-struct QueueHttp {
+pub(crate) struct QueueHttp {
     responses: VecDeque<HttpResponse>,
-    seen: Vec<(String, String)>,
+    pub(crate) seen: Vec<(String, String)>,
 }
 
 impl QueueHttp {
-    fn new(responses: Vec<(u16, Value)>) -> Self {
+    pub(crate) fn new(responses: Vec<(u16, Value)>) -> Self {
         Self {
             responses: responses
                 .into_iter()
@@ -76,7 +76,7 @@ impl HttpPort for QueueHttp {
     }
 }
 
-fn make_session_for_fixture(fill: u8, fx: &CryptoFixture) -> CliSyncSession {
+pub(crate) fn make_session_for_fixture(fill: u8, fx: &CryptoFixture) -> CliSyncSession {
     let dev_signer = fx.device_signer_id().unwrap();
     let author = ContainerMutationAuthor {
         organization_id: ORG_PERSONAL.to_owned(),
@@ -106,7 +106,7 @@ fn make_session_for_fixture(fill: u8, fx: &CryptoFixture) -> CliSyncSession {
     session
 }
 
-fn make_authed_client<'a>(
+pub(crate) fn make_authed_client<'a>(
     http: &'a mut QueueHttp,
     clock: &'a NativeClock,
 ) -> SyncHttpClient<'a, QueueHttp, NativeClock> {
