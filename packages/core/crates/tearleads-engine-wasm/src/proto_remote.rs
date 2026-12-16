@@ -151,11 +151,19 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
 
     fn seed_local_continuity(
         &mut self,
-        request: SeedLocalContinuityRequest,
+        mut request: SeedLocalContinuityRequest,
     ) -> Result<SeedLocalContinuityResponse, Self::Error> {
-        let organization_id = require_non_empty(&request.organization_id, "organizationId")?;
-        let root_id = require_non_empty(&request.root_id, "rootId")?;
-        let writer_user_id = require_non_empty(&request.writer_user_id, "writerUserId")?;
+        if !self.state.local_seeding_enabled() {
+            return Err(EngineProtoError::from_cmd_err((
+                "local_seeding_disabled",
+                "local seeding commands are disabled on this engine instance; opt in via allowLocalSeeding: true"
+                    .to_owned(),
+            )));
+        }
+        let organization_id =
+            require_non_empty(&request.organization_id, "organizationId")?.to_owned();
+        let root_id = require_non_empty(&request.root_id, "rootId")?.to_owned();
+        let writer_user_id = require_non_empty(&request.writer_user_id, "writerUserId")?.to_owned();
         if request.signing_private_key.is_empty() {
             return Err(EngineProtoError::invalid_argument(
                 "missing required 'signingPrivateKey' bytes",
@@ -164,26 +172,26 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         let identity_trust_domain = validate_opt_non_empty(
             request.identity_trust_domain.as_deref(),
             "identityTrustDomain",
-        )?;
+        )?
+        .map(str::to_owned);
         let reference_date =
-            validate_opt_non_empty(request.reference_date.as_deref(), "referenceDate")?;
-        let assets = build_memory_assets_raw(
-            request.assets.len(),
-            request.assets.iter().map(|(k, v)| (k.clone(), v.clone())),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+            validate_opt_non_empty(request.reference_date.as_deref(), "referenceDate")?
+                .map(str::to_owned);
+        let raw_assets = std::mem::take(&mut request.assets);
+        let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)
+            .map_err(EngineProtoError::from_cmd_err)?;
         let r = seed_local_continuity_core(
             self.host,
             self.state,
-            organization_id,
-            reference_date,
+            &organization_id,
+            reference_date.as_deref(),
             request.apply_member_additions,
             SeedLocalCommonCore {
-                root_id,
-                writer_user_id,
+                root_id: &root_id,
+                writer_user_id: &writer_user_id,
                 signing_private_key: &request.signing_private_key,
                 explicit_epoch1_key: request.epoch1_user_encryption_secret_key.as_deref(),
-                identity_trust_domain,
+                identity_trust_domain: identity_trust_domain.as_deref(),
                 assets,
                 blob_override: extract_blob_override(request.encryption.as_ref()),
             },
@@ -261,10 +269,10 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
 
     fn seed_verify_local(
         &mut self,
-        request: SeedVerifyLocalRequest,
+        mut request: SeedVerifyLocalRequest,
     ) -> Result<SeedVerifyLocalResponse, Self::Error> {
-        let root_id = require_non_empty(&request.root_id, "rootId")?;
-        let writer_user_id = require_non_empty(&request.writer_user_id, "writerUserId")?;
+        let root_id = require_non_empty(&request.root_id, "rootId")?.to_owned();
+        let writer_user_id = require_non_empty(&request.writer_user_id, "writerUserId")?.to_owned();
         if request.signing_private_key.is_empty() {
             return Err(EngineProtoError::invalid_argument(
                 "missing required 'signingPrivateKey' bytes",
@@ -273,27 +281,27 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         let identity_trust_domain = validate_opt_non_empty(
             request.identity_trust_domain.as_deref(),
             "identityTrustDomain",
-        )?;
+        )?
+        .map(str::to_owned);
         let verify_date = validate_opt_non_empty(
             request.verify_folders_reference_date.as_deref(),
             "verifyFoldersReferenceDate",
-        )?;
-        let assets = build_memory_assets_raw(
-            request.assets.len(),
-            request.assets.iter().map(|(k, v)| (k.clone(), v.clone())),
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?
+        .map(str::to_owned);
+        let raw_assets = std::mem::take(&mut request.assets);
+        let assets = build_memory_assets_raw(raw_assets.len(), raw_assets)
+            .map_err(EngineProtoError::from_cmd_err)?;
         let r = seed_verify_local_core(
             self.host,
             self.state,
-            verify_date,
+            verify_date.as_deref(),
             request.expect_member_additions,
             SeedLocalCommonCore {
-                root_id,
-                writer_user_id,
+                root_id: &root_id,
+                writer_user_id: &writer_user_id,
                 signing_private_key: &request.signing_private_key,
                 explicit_epoch1_key: request.epoch1_user_encryption_secret_key.as_deref(),
-                identity_trust_domain,
+                identity_trust_domain: identity_trust_domain.as_deref(),
                 assets,
                 blob_override: extract_blob_override(request.encryption.as_ref()),
             },

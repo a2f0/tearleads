@@ -163,24 +163,23 @@ pub(crate) fn decode_http_response_proto(
     if !(100..=599).contains(&request.status) {
         return Err("HTTP response 'status' must be an integer 100..=599".to_owned());
     }
-    let status = u16::try_from(request.status).unwrap_or(500);
-    let raw_headers = std::mem::take(&mut request.headers);
-    let mut headers = Vec::with_capacity(raw_headers.len());
-    for h in raw_headers {
-        if h.name.is_empty() {
-            return Err("HTTP header missing non-empty 'name'".to_owned());
-        }
-        headers.push(HttpHeader {
-            name: h.name,
-            value: h.value,
-        });
-    }
-    let body = std::mem::take(&mut request.body);
-    if body.len() > max_body_bytes {
+    if request.body.len() > max_body_bytes {
         return Err(format!(
             "HTTP response body exceeds {max_body_bytes}-byte limit"
         ));
     }
+    if request.headers.iter().any(|h| h.name.is_empty()) {
+        return Err("HTTP header missing non-empty 'name'".to_owned());
+    }
+    let status = u16::try_from(request.status).unwrap_or(500);
+    let headers = std::mem::take(&mut request.headers)
+        .into_iter()
+        .map(|h| HttpHeader {
+            name: h.name,
+            value: h.value,
+        })
+        .collect();
+    let body = std::mem::take(&mut request.body);
     Ok(HttpResponse {
         status,
         headers,

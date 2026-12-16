@@ -111,6 +111,14 @@ fn decode_user_targets_proto(
     Ok(out)
 }
 
+fn validate_member_user_ids(ids: &[String]) -> Result<Vec<String>, EngineProtoError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        out.push(require_non_empty(id, "memberUserIds")?.to_owned());
+    }
+    Ok(out)
+}
+
 fn decode_group_policies_proto(
     items: &[SyncGroupPrincipalPolicy],
 ) -> Result<StringMap<GroupPrincipalPolicyRef>, EngineProtoError> {
@@ -133,9 +141,10 @@ fn decode_group_policies_proto(
                 state_hash: require_non_empty(&h.state_hash, "stateHash")?.to_owned(),
                 key_fingerprint: require_non_empty(&h.key_fingerprint, "keyFingerprint")?
                     .to_owned(),
-                member_user_ids: h.member_user_ids.clone(),
+                member_user_ids: validate_member_user_ids(&h.member_user_ids)?,
             });
         }
+        let member_user_ids = validate_member_user_ids(&item.member_user_ids)?;
         out.insert(
             principal_id.clone(),
             GroupPrincipalPolicyRef {
@@ -148,7 +157,7 @@ fn decode_group_policies_proto(
                     tearleads_core::keying::base64::encode_canonical_base64(
                         &item.encapsulation_public_key,
                     ),
-                member_user_ids: item.member_user_ids.clone(),
+                member_user_ids,
                 historical_heads,
             },
         );

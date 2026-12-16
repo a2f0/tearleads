@@ -1,8 +1,6 @@
 //! Legacy JSON command handlers for per-instance blob key installation and
 //! step-driven Sans-I/O sync (non-wasm32 only; wasm32 uses `proto_sync.rs`).
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;

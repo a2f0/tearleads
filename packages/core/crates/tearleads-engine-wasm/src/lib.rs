@@ -191,6 +191,8 @@ mod tests_proto_sessions;
 #[cfg(test)]
 mod tests_proto_sync_remote;
 #[cfg(test)]
+mod tests_proto_sync_unwrap;
+#[cfg(test)]
 mod tests_proto_vfs;
 #[cfg(test)]
 mod tests_proto_vfs_extra;

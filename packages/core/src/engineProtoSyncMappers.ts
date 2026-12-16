@@ -46,9 +46,10 @@ function toRequiredUint32(value: number, field: string): number {
 export function requireProtoSyncStatus(
   status: SyncStatus | undefined,
   method: string,
+  service = "EngineSyncService",
 ): EngineWasmSyncStatus {
   if (!status) {
-    throw new Error(`EngineSyncService/${method} missing status`);
+    throw new Error(`${service}/${method} missing status`);
   }
   return mapProtoSyncStatus(status);
 }
