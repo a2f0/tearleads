@@ -4,50 +4,8 @@ import { packageSourcePath } from "./dependencySourceRoots";
 // `subsystem-imports-use-declared-surface` in subsystemSurfaces.ts.
 const sdk = packageSourcePath.clientSdk;
 
-// The workflows/principals modules the rest of the SDK may import. Its index
-// is the public package facade, so recovery's verification context, history
-// selection, and stored stage and prefix formats stay private to it.
-const principalsWorkflowSurface = [
-  "acknowledgements/acknowledgedPrincipalPredecessor",
-  "currentPrincipalPolicyReader",
-  "externalAdminPolicy",
-  "index",
-  "historyRecovery/loadRecoveredPrincipalHistoryPage",
-  "recoveryOperation/principalCurrentRecoveryBatch",
-  "principalPolicyHistoryReader",
-  "principalPolicyService",
-  "runtimePolicyRecovery",
-].map((module) => `${sdk}/workflows/principals/${module}.ts`);
-
-// The data/principals modules the rest of the SDK may import. Organization
-// Read Models builds group policy, the group directory, membership, and
-// journaled principal mutations on them, and registration builds the
-// founding policies.
-const principalsDataSurface = [
-  "principalHistoryProtection",
-  "principalHistoryScopeProtection",
-  "principalMutationJournal",
-  "principalMutationJournalRecord",
-  "principalMutationJournalShape",
-  "principalPolicyCoordinator",
-  "principalPolicyRequest",
-  "principalPolicyVerification",
-].map((module) => `${sdk}/data/principals/${module}.ts`);
-
 export const documentStoreClientSurface = [`${sdk}/client/documents/index.ts`];
 
-// Every Principal Policy Contracts module is a contract: Keying Verification
-// verifies policies with them, and Principal Policy builds on them.
-export const principalPolicyContractsSurface = [
-  ...[
-    "organizationAuthorityDescriptor",
-    "principalIdentityCommitments",
-    "principalPolicyAdminSigners",
-    "principalPolicyStates",
-    "principalSignerKey",
-  ].map((module) => `${sdk}/data/principalContracts/${module}.ts`),
-  `${sdk}/data/persistence/principalContracts/principalGrantRetirementPersistence.ts`,
-];
 // Public stable document ID derivation helpers.
 export const documentProjectionContractsSurface = [
   `${sdk}/data/documents/shared/stableDocumentId.ts`,
@@ -130,12 +88,9 @@ export const rootConsoleSurface = [
 ];
 
 export const principalPolicySurface = [
-  ...principalsWorkflowSurface,
-  `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
-  `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
-  `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,
-  `${sdk}/data/persistence/principalPolicy/verifiedPrincipalPolicyCurrent.ts`,
-  ...principalsDataSurface,
+  `${sdk}/data/principals/principalMutationJournalRecord.ts`,
+  `${sdk}/data/principals/principalMutationJournalShape.ts`,
+  `${sdk}/data/principals/principalPolicyRequest.ts`,
 ];
 
 export const registrationSurface = [
@@ -186,19 +141,8 @@ export const purchasesSurface = [
 ];
 
 export const keyingVerificationSurface = [
-  `${sdk}/data/keyingProjectionVerification/index.ts`,
   `${sdk}/data/keying/`,
-  `${sdk}/data/keyingProjectionVerification/error.ts`,
-  `${sdk}/data/keyingProjectionVerification/principalPolicy/principalPolicyCache.ts`,
-  `${sdk}/data/keyingProjectionVerification/types.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/documentPurgeCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointAdvancePersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointRepository.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/locallyAcknowledgedCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/organizationReplacementCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/principalPolicyOrganizationPersistence.ts`,
-  `${sdk}/data/persistence/verifiedManifestBundlePersistence.ts`,
+  `${sdk}/data/keyingProjectionVerification/cancellation.ts`,
 ];
 
 export const securityIncidentClientSurface = [
