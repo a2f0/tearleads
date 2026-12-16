@@ -45,6 +45,13 @@ type BackupStreamMethodKey =
   | "finishBackupRestore"
   | "readBackupExportChunk";
 
+type SyncProtoWorkflowMethodKey =
+  | BackupStreamMethodKey
+  | "discardRecoveryFolder"
+  | "listBlobInfo"
+  | "listRecoveryFolders"
+  | "setContainerPrimaryDocument";
+
 type AsyncWorkflowMethods = {
   readonly [K in keyof EngineWorkflowMethods]: (
     ...args: Parameters<EngineWorkflowMethods[K]>
@@ -53,23 +60,13 @@ type AsyncWorkflowMethods = {
 
 export function createEngineWorkflowMethods(
   callJson: SyncCallJson,
-  runtimePeerSeed: string,
-): Omit<EngineWorkflowMethods, BackupStreamMethodKey | "listBlobInfo"> {
+): Omit<EngineWorkflowMethods, SyncProtoWorkflowMethodKey> {
   return {
     abandonPolicyJournal(params) {
       const res = callJson("abandonPolicyJournal", { ...params });
       return {
         abandoned: reqBoolean(res, "abandoned", "abandonPolicyJournal"),
       };
-    },
-    discardRecoveryFolder(containerId, organizationId, expectedRevision) {
-      return decodeDiscardRecoveryFolder(
-        callJson("discardRecoveryFolder", {
-          containerId,
-          expectedRevision,
-          organizationId,
-        }),
-      );
     },
     discardUnreadablePolicyJournal(params) {
       const res = callJson("discardUnreadablePolicyJournal", { ...params });
@@ -100,11 +97,6 @@ export function createEngineWorkflowMethods(
     listPendingDownloads() {
       return decodePendingDownloads(callJson("listPendingDownloads", {}));
     },
-    listRecoveryFolders(options) {
-      return decodeRecoveryFolders(
-        callJson("listRecoveryFolders", options ? { ...options } : {}),
-      );
-    },
     measureOrgDeviceDataUsage(organizationId) {
       return decodeOrgDeviceDataUsage(
         callJson("measureOrgDeviceDataUsage", { organizationId }),
@@ -113,14 +105,6 @@ export function createEngineWorkflowMethods(
     clearRemoteSyncState(params) {
       return decodeClearRemoteSyncState(
         callJson("clearRemoteSyncState", { ...params }),
-      );
-    },
-    setContainerPrimaryDocument(params) {
-      return decodeSetContainerPrimaryDocument(
-        callJson("setContainerPrimaryDocument", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
       );
     },
     takeRemoteWorkflowResult(workflowId, claimToken) {
@@ -269,7 +253,7 @@ export function createAsyncWorkflowMethods(
       return decodeSetContainerPrimaryDocument(
         await callJson("setContainerPrimaryDocument", {
           ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+          runtimePeerSeed,
         }),
       );
     },

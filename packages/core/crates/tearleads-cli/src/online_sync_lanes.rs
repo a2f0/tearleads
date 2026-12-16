@@ -269,6 +269,9 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        if get_document_purge_checkpoint(storage, document_id)?.is_some() {
+            return Ok(DocumentSyncPassOutcome::TerminallyPurged);
+        }
         self.executor
             .sync_document_with_prefetch(
                 storage,

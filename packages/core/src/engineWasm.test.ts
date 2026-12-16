@@ -163,7 +163,16 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       expect(host.searchDocuments("postMessage")).toEqual(["doc-1"]);
       expect(host.searchDocuments("top_secret_pw_xyz987")).toEqual([]);
       expect(() => host.readDocument("does-not-exist")).toThrow("[not_found]");
-      expect(() => host.listContainers("")).toThrow("[invalid_params]");
+      let emptyOrgErr: unknown;
+      try {
+        host.listContainers("");
+      } catch (err: unknown) {
+        emptyOrgErr = err;
+      }
+      expect(emptyOrgErr).toBeInstanceOf(TearleadsCoreError);
+      expect((emptyOrgErr as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
+      );
       let kdfErr: unknown;
       try {
         host.exportBackup({ kdfIterations: 0, password: "pw" });

@@ -73,6 +73,7 @@ impl From<VfsError> for HostError {
             | VfsError::ReadOnly(msg)
             | VfsError::NotDirectory(msg)
             | VfsError::IsDirectory(msg)
+            | VfsError::TooLarge(msg)
             | VfsError::Render(msg) => Self::Vfs(msg),
         }
     }

@@ -106,7 +106,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
             ok: true,
             responseJson: JSON.stringify({
               ok: true,
-              result: { containers: [] },
+              result: { contacts: [] },
             }),
           };
         }
@@ -139,8 +139,8 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
         version: "0.1.0",
       },
     });
-    const listRes = await client.dispatch({ method: "listContainers" });
-    expect(listRes).toEqual({ containers: [], kind: "containers" });
+    const listRes = await client.dispatch({ method: "listContacts" });
+    expect(listRes).toEqual({ contacts: [], kind: "contacts" });
     await client.close();
     expect(seenMethods).toEqual(["open", "proto", "call", "close"]);
   });

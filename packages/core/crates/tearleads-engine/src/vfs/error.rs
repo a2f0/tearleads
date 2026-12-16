@@ -26,6 +26,9 @@ pub enum VfsError {
     /// Expected a file, encountered a directory.
     #[error("is a directory: {0}")]
     IsDirectory(String),
+    /// Target file exceeds the caller's configured byte-size limit.
+    #[error("VFS file too large: {0}")]
+    TooLarge(String),
     /// Document projection serialization failed.
     #[error("VFS render error: {0}")]
     Render(String),

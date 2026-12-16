@@ -132,12 +132,82 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         (await asyncHost.finishBackupRestore(beginRes.sessionId)).tableCount,
       ).toBeGreaterThan(0);
 
+      // Container CRUD, search, tombstone, recovery, and device-first mutations
+      // route over binary Protobuf with zero JSON calls.
+      const root = await asyncHost.bootstrapLocalRootContainer({
+        containerId: "async-root",
+        organizationId: "org-async",
+      });
+      expect(root).toEqual({ containerId: "async-root", created: true });
+      const created = await asyncHost.createChildContainer({
+        name: "Async Folder",
+        organizationId: "org-async",
+        parentId: "async-root",
+      });
+      expect(created.container.name).toBe("Async Folder");
+      expect(await asyncHost.listContainers("org-async")).toHaveLength(2);
+      expect(await asyncHost.listChildContainers("async-root")).toHaveLength(1);
+      expect(await asyncHost.searchContainers("Async")).toEqual([
+        created.container.id,
+      ]);
+      const renamed = await asyncHost.renameContainer({
+        containerId: created.container.id,
+        name: "Renamed Async Folder",
+      });
+      expect(renamed.container.name).toBe("Renamed Async Folder");
+      const iconSet = await asyncHost.setContainerIcon({
+        containerId: created.container.id,
+        icon: "lucide:folder",
+      });
+      expect(iconSet.container.icon).toBe("lucide:folder");
+      const sysTrash = await asyncHost.ensureSystemContainer({
+        deferRemoteSync: true,
+        name: "Trash",
+        organizationId: "org-async",
+        parentId: "async-root",
+        systemSlot: "trash",
+      });
+      expect(sysTrash.created).toBe(true);
+      await asyncHost.upsertContainer({
+        displayName: "Async Synced",
+        id: "async-synced",
+        metadataDocumentId: "meta-async-synced",
+        organizationId: "org-async",
+        parentId: "async-root",
+        serverCreatedAt: "2026-12-15T00:00:00.000Z",
+        serverUpdatedAt: "2026-12-15T00:00:00.000Z",
+      });
+      const moved = await asyncHost.moveContainer(
+        "async-synced",
+        sysTrash.container.id,
+      );
+      expect(moved.moved).toBe(true);
+      const cancelled = await asyncHost.cancelContainerMove("async-synced");
+      expect(cancelled.cancelled).toBe(true);
+      expect(cancelled.container.parentId).toBe("async-root");
+      expect(
+        (
+          await asyncHost.recordContainerTombstone(
+            created.container.id,
+            "deleted",
+          )
+        ).reason,
+      ).toBe("deleted");
+      expect(await asyncHost.listRecoveryFolders()).toEqual([]);
+      const deletedLocal = await asyncHost.deleteContainer(
+        created.container.id,
+      );
+      expect(deletedLocal).toMatchObject({ deleted: true, mode: "local" });
+      expect(await asyncHost.getContainer(created.container.id)).toBeNull();
+      const emptyTrashRes = await asyncHost.emptyTrash(sysTrash.container.id);
+      expect(emptyTrashRes).toMatchObject({ mode: "local" });
+
       expect(jsonMethods).toEqual([]);
-      expect(protoCalls).toBeGreaterThanOrEqual(20);
+      expect(protoCalls).toBeGreaterThanOrEqual(34);
 
       // Unmigrated methods continue routing over callJson cleanly.
-      expect(await asyncHost.listContainers()).toEqual([]);
-      expect(jsonMethods).toEqual(["listContainers"]);
+      expect(await asyncHost.listContacts()).toEqual([]);
+      expect(jsonMethods).toEqual(["listContacts"]);
     } finally {
       native.close();
     }

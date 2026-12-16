@@ -6,6 +6,7 @@ use std::fmt;
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::projectors::project_document_state;
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_projections_in_container,
@@ -184,6 +185,9 @@ where
         )
     })?;
     for (doc_id, local_id) in unique_docs {
+        if get_document_purge_checkpoint(store.db_mut(), doc_id)?.is_some() {
+            continue;
+        }
         let snapshot = snapshot_from_storage(store, local_id, doc_id, account.own_peer_id)?;
         let _ = pulled.insert(doc_id.clone(), snapshot);
     }

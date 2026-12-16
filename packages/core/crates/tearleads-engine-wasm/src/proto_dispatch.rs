@@ -8,7 +8,8 @@
 #[cfg(feature = "billing")]
 use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
-    dispatch_engine_backup_service, dispatch_engine_blob_service, dispatch_engine_slice_service,
+    dispatch_engine_backup_service, dispatch_engine_blob_service,
+    dispatch_engine_container_service, dispatch_engine_slice_service,
     dispatch_engine_system_service, dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
@@ -49,12 +50,30 @@ impl EngineProtoError {
 
     pub(crate) fn from_cmd_err((tag, message): (&'static str, String)) -> Self {
         let code = match tag {
-            "invalid_params" | "local_seeding_disabled" | "unsaved_session_edits" => {
-                ErrorCode::InvalidArgument
-            }
+            "invalid_params"
+            | "invalid_input"
+            | "local_seeding_disabled"
+            | "unsaved_session_edits"
+            | "read_only"
+            | "relinked_elsewhere"
+            | "remotely_purged"
+            | "org_sync_paused"
+            | "pending_local_writes"
+            | "container_create_in_flight"
+            | "container_move_in_flight"
+            | "sync_http_busy"
+            | "sync_not_initialized"
+            | "sync_unauthenticated"
+            | "sync_credentials_missing"
+            | "session_not_open" => ErrorCode::InvalidArgument,
             "not_found" | "backup_session_not_found" => ErrorCode::NotFound,
             "resource_exhausted" | "backup_session_limit" => ErrorCode::ResourceExhausted,
             _ => ErrorCode::Internal,
+        };
+        let message = if tag.is_empty() || message.starts_with('[') {
+            message
+        } else {
+            format!("[{tag}] {message}")
         };
         Self { code, message }
     }
@@ -83,6 +102,22 @@ pub(crate) fn require_non_empty<'a>(
         )));
     }
     Ok(value)
+}
+
+/// Validates an optional positive integer limit, clamping to `max`.
+pub(crate) fn validate_opt_limit(
+    value: Option<u32>,
+    field: &str,
+    default: usize,
+    max: usize,
+) -> Result<usize, EngineProtoError> {
+    match value {
+        None => Ok(default),
+        Some(0) => Err(EngineProtoError::invalid_argument(format!(
+            "optional field '{field}' must be at least 1"
+        ))),
+        Some(n) => Ok(usize::try_from(n).unwrap_or(max).min(max)),
+    }
 }
 
 /// Validates an optional Protobuf string field: `None` is permitted, while
@@ -155,6 +190,7 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
         dispatch_engine_thumbnail_service,
         dispatch_engine_slice_service,
         dispatch_engine_backup_service,
+        dispatch_engine_container_service,
         dispatch_engine_vfs_service,
         #[cfg(feature = "billing")]
         dispatch_engine_billing_service,
