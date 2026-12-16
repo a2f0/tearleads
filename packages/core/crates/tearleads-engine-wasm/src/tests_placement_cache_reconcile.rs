@@ -232,28 +232,39 @@ fn cold_cache_realtime_eviction_during_move_replay_does_not_reconcile_or_reprime
     assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r2);
 }
 
-#[test]
-fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
+fn start_pending_doc_crawl_page(
+    local_id: &str,
+    save_container: &str,
+    text: &str,
+    create_targets: &[&str],
+    hash: &str,
+    update_count: u64,
+    has_more: bool,
+) -> (
+    NativeCallbackHost,
+    WasmEngineState,
+    String,
+    serde_json::Value,
+) {
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     for (cid, name) in [(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")] {
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
     }
-    let local_id = "local-deferred-p1";
     let saved_sync = state.sync.take();
     let _ = call_ok(
         &host,
         &mut state,
         "saveDocument",
-        &json!({ "localId": local_id, "containerId": MOVE_F3, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Deferred" }),
+        &json!({ "localId": local_id, "containerId": save_container, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": text }),
     );
     state.sync = saved_sync;
     {
         let mut storage = HostStoragePort::new(&host);
-        record_document_create_target(&mut storage, "documents", local_id, MOVE_F1).unwrap();
-        record_document_create_target(&mut storage, "documents", local_id, MOVE_F2).unwrap();
+        for target in create_targets {
+            record_document_create_target(&mut storage, "documents", local_id, target).unwrap();
+        }
     }
-
     let srv_id = derive_stable_document_id(local_id);
     state
         .sync
@@ -264,9 +275,7 @@ fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
     let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc lane page 1");
     assert!(url1.contains("/containers/documents/query"), "url={url1}");
-
-    // Page 1 lists the multi-target doc with hasMore=true -> defers create retry and wakes replay.
-    let page1_body = json!({
+    let page = json!({
         "results": [{
             "laneId": format!("docs:{MOVE_F1}"),
             "page": {
@@ -274,19 +283,34 @@ fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
                     "id": srv_id,
                     "linkedContainerIds": [MOVE_F1],
                     "currentAccessEpoch": 1,
-                    "currentAccessStateHash": "mh-p1",
+                    "currentAccessStateHash": hash,
                     "effectiveAccessLevel": "admin",
-                    "updateCount": 1,
+                    "updateCount": update_count,
                     "createdAt": "2026-06-01T00:00:01.000Z",
                     "updatedAt": "2026-06-01T00:00:01.000Z"
                 }],
                 "tombstones": [],
-                "hasMore": true,
+                "hasMore": has_more,
                 "nextWatermark": { "updatedAt": "2026-06-01T00:00:01.000Z", "id": srv_id }
             }
         }]
     });
-    let s2 = deliver_http_json(&host, &mut state, r1, 200, &page1_body);
+    let s2 = deliver_http_json(&host, &mut state, r1, 200, &page);
+    (host, state, srv_id, s2)
+}
+
+#[test]
+fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
+    // Page 1 lists the multi-target doc with hasMore=true -> defers create retry and wakes replay.
+    let (host, mut state, _, s2) = start_pending_doc_crawl_page(
+        "local-deferred-p1",
+        MOVE_F3,
+        "Deferred",
+        &[MOVE_F1, MOVE_F2],
+        "mh-p1",
+        1,
+        true,
+    );
     let (r2, _, url2, _) = find_http_effect(&s2).expect("doc lane page 2");
     assert!(url2.contains("/containers/documents/query"), "url={url2}");
 
@@ -302,5 +326,27 @@ fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
     assert!(
         body3.contains(MOVE_F3),
         "expected retry to target {MOVE_F3}, got {body3}"
+    );
+}
+
+#[test]
+fn seedless_discovery_adoption_move_wakes_local_intents_replay() {
+    // Seedless document (updateCount = 0) is adopted on discovery and queues a move F1 -> F2;
+    // even with updateCount == 0, wake_local_intents must wake LocalIntents immediately.
+    let (_, _, _, s2) = start_pending_doc_crawl_page(
+        "local-seedless-adopt",
+        MOVE_F2,
+        "",
+        &[MOVE_F1],
+        "mh-seedless",
+        0,
+        false,
+    );
+    let (_, _, url2, _) = find_http_effect(&s2).unwrap_or_else(|| {
+        panic!("expected LocalIntents move replay after seedless adoption: {s2}")
+    });
+    assert!(
+        url2.contains("/documents/writer-projections/query"),
+        "expected placement move replay doc projection fetch, got {url2}"
     );
 }

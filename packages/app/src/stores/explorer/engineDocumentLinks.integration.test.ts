@@ -166,4 +166,87 @@ describe("createEngineDocumentLinks (real WASM)", () => {
       await client.close();
     }
   });
+
+  test("cancelDocumentMove reverts a pending linkDocumentToContainer without unlinking the primary folder", async () => {
+    const client = await openWasmEngineClientForTest();
+    const tearleads = createEngineRuntimeShell({
+      apiBaseUrl: "http://localhost:3001",
+      identityProvisioning: "manual",
+    });
+    try {
+      const rootId = "root-cancel-1";
+      const draftsId = "folder-cancel-drafts";
+      const archiveId = "folder-cancel-archive";
+      await client.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "Root",
+          id: rootId,
+          organizationId: "org-cancel",
+        },
+      });
+      await upsertEngineTestContainer(client, {
+        displayName: "Drafts",
+        id: draftsId,
+        organizationId: "org-cancel",
+        parentId: rootId,
+      });
+      await upsertEngineTestContainer(client, {
+        displayName: "Archive",
+        id: archiveId,
+        organizationId: "org-cancel",
+        parentId: rootId,
+      });
+      const links = createEngineDocumentLinks(client, tearleads, {
+        dbStatus: "ready",
+        execSql: async () => [],
+      });
+
+      const linkLocalId = "doc-cancel-link";
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          containerId: draftsId,
+          documentId: "srv-cancel-link",
+          localId: linkLocalId,
+          organizationId: "org-cancel",
+          text: "Linked note",
+        },
+      });
+      const linked = await links.linkDocumentToContainer({
+        mergeDocumentSummary: () => undefined,
+        note: {
+          accessStateHash: null,
+          containerId: draftsId,
+          documentId: "srv-cancel-link",
+          documentKind: "note",
+          icon: null,
+          id: linkLocalId,
+          title: "Linked note",
+          updatedAt: new Date().toISOString(),
+        },
+        setLinkedContainerIdsForDocument: () => undefined,
+        targetContainerId: archiveId,
+      });
+      expect(linked?.id).toBe(linkLocalId);
+      const cancelLink = await links.cancelDocumentMove({
+        localId: linkLocalId,
+      });
+      expect(cancelLink).toEqual({
+        cancelled: true,
+        linkedContainerIds: [draftsId],
+        mode: "reverted",
+        restoredContainerId: draftsId,
+      });
+      const intentsAfterLink = await client.dispatch({
+        method: "listLocalIntents",
+      });
+      expect(
+        intentsAfterLink.kind === "localIntents" && intentsAfterLink.intents,
+      ).toEqual([]);
+    } finally {
+      tearleads.dispose();
+      await client.close();
+    }
+  });
 });

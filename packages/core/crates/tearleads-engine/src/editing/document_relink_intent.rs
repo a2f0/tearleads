@@ -5,10 +5,13 @@ use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_runtime::{
+    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+};
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, find_document_by_server_id, get_document,
-    get_document_projection, list_document_container_links,
+    get_document_projection, list_document_container_links, replace_document_container_links,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
@@ -183,31 +186,184 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     Ok((doc_row, proj, current_links))
 }
 
-/// Handles a pure dismiss call to `relink_document` (no target/add/remove/replace
-/// arguments): deletes a reconciled parked placement intent without requiring
-/// write access or altering local links.
-pub(crate) fn try_dismiss_reconciled_parked_relink<S: StoragePort + ?Sized>(
+pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+    server_doc_id: Option<&str>,
+    primary_container_id: &str,
+    expected_org: Option<&str>,
+    next_link_refs: &[&str],
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"UPDATE "document_projection"
+                SET container_id = ?2, organization_id = COALESCE(organization_id, ?3), updated_at = ?4
+                WHERE local_id = ?1"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(primary_container_id.to_owned()),
+            expected_org.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
+    })?;
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"UPDATE "contact_projection"
+                SET container_id = ?2, updated_at = ?3
+                WHERE local_id = ?1"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(primary_container_id.to_owned()),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
+    })?;
+    if let Some(doc_id) = server_doc_id {
+        replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
+    } else {
+        // Clear any legacy local_id-keyed link row written by `saveDocument` so
+        // the old container does not linger in `document_container_projection`.
+        replace_document_container_links(tx, local_id, &[], now_iso)?;
+    }
+    Ok(())
+}
+
+fn fallback_primary_container(
+    preferred: Option<&str>,
+    existing_primary: Option<&str>,
+    links: &BTreeSet<String>,
+) -> String {
+    preferred
+        .filter(|cid| links.contains(*cid))
+        .or_else(|| existing_primary.filter(|cid| links.contains(*cid)))
+        .or_else(|| links.iter().next().map(String::as_str))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn invert_placement_intent_links<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    prev: &LocalIntentRecord,
+    current_links: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, RepoError> {
+    let targets = list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
+        .remove(&prev.id)
+        .unwrap_or_default();
+    let mut restored = current_links.clone();
+    if targets.is_empty() {
+        if let Some(ref src) = prev.source_container_id
+            && src != &prev.target_container_id
+        {
+            let _ = restored.remove(&prev.target_container_id);
+            let _ = restored.insert(src.clone());
+        }
+        return Ok(restored);
+    }
+    for t in &targets {
+        match t.operation {
+            IntentLinkOperation::Link => {
+                let _ = restored.remove(&t.container_id);
+            }
+            IntentLinkOperation::Unlink => {
+                let _ = restored.insert(t.container_id.clone());
+            }
+            IntentLinkOperation::Keep => {}
+        }
+    }
+    Ok(restored)
+}
+
+/// Handles a pure cancel call to `relink_document` (no target/source/add/remove/replace):
+/// - If the placement intent is already `ParkedPlacementState::Reconciled`, deletes it
+///   directly without altering local links or requiring write access.
+/// - Otherwise inverts the intent's persisted `document_intent_link_targets` (`Link` ->
+///   remove, `Unlink` -> restore, `Keep` -> leave untouched; legacy fallback when empty),
+///   restores projections, deletes the intent, and recomputes effective access atomically.
+pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: Option<&str>,
     document_id: Option<&str>,
+    now_iso: &str,
 ) -> Result<RelinkDocumentResult, EditingError> {
     let (doc_row, proj, current_links) = load_relink_doc_and_links(storage, local_id, document_id)?;
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let cleared = match doc_row.document_id.as_deref() {
-        Some(server_doc_id) => clear_parked_document_placement_intent(storage, server_doc_id)?,
-        None => false,
+    let fallback_primary = fallback_primary_container(None, existing_primary, &current_links);
+    let Some(server_doc_id) = doc_row.document_id.as_deref() else {
+        return Ok(RelinkDocumentResult {
+            local_id: doc_row.local_id,
+            document_id: None,
+            primary_container_id: fallback_primary,
+            linked_container_ids: current_links.into_iter().collect(),
+            changed: false,
+            intent_enqueued: false,
+        });
     };
-    let primary_container_id = existing_primary
-        .filter(|cid| current_links.contains(*cid))
-        .or_else(|| current_links.iter().next().map(String::as_str))
-        .unwrap_or_default()
-        .to_owned();
+
+    let expected_org = proj.as_ref().and_then(|p| p.organization_id.as_deref());
+    let (changed, next_primary, next_links) =
+        run_in_savepoint(storage, "cancel_document_placement", |tx| {
+            let Some(prev) =
+                get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
+            else {
+                return Ok((
+                    false,
+                    fallback_primary.clone(),
+                    current_links.iter().cloned().collect(),
+                ));
+            };
+            if !is_replayable_placement_intent(&prev)
+                && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
+            {
+                let deleted = delete_local_intent_by_lane_subject(
+                    tx,
+                    LocalIntentLane::DocumentPlacement,
+                    server_doc_id,
+                )?;
+                return Ok((
+                    deleted,
+                    fallback_primary.clone(),
+                    current_links.iter().cloned().collect(),
+                ));
+            }
+            let restored = invert_placement_intent_links(tx, &prev, &current_links)?;
+            if restored.is_empty() {
+                return Ok((
+                    false,
+                    fallback_primary.clone(),
+                    current_links.iter().cloned().collect(),
+                ));
+            }
+            let next_primary = fallback_primary_container(
+                prev.source_container_id.as_deref(),
+                existing_primary,
+                &restored,
+            );
+            let next_links_vec: Vec<String> = restored.into_iter().collect();
+            let next_refs: Vec<&str> = next_links_vec.iter().map(String::as_str).collect();
+            write_relink_projections(
+                tx,
+                &doc_row.local_id,
+                Some(server_doc_id),
+                &next_primary,
+                expected_org,
+                &next_refs,
+                now_iso,
+            )?;
+            let _ = delete_local_intent_by_lane_subject(
+                tx,
+                LocalIntentLane::DocumentPlacement,
+                server_doc_id,
+            )?;
+            let _ = recompute_documents_effective_access_for_server_ids(tx, &[server_doc_id])?;
+            Ok((true, next_primary, next_links_vec))
+        })?;
+
     Ok(RelinkDocumentResult {
         local_id: doc_row.local_id,
         document_id: doc_row.document_id,
-        primary_container_id,
-        linked_container_ids: current_links.into_iter().collect(),
-        changed: cleared,
+        primary_container_id: next_primary,
+        linked_container_ids: next_links,
+        changed,
         intent_enqueued: false,
     })
 }

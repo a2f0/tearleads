@@ -84,57 +84,6 @@ async function applyEngineDocumentRelink(
   };
 }
 
-async function tryCancelSpecialPlacementIntent(
-  client: EngineClient,
-  input: CancelDocumentMoveInput,
-  documentId: string,
-  intent: {
-    readonly holdKind: string | null;
-    readonly intentType: string;
-    readonly sourceContainerId: string | null;
-    readonly targetContainerId: string;
-  },
-): Promise<CancelDocumentMoveResult | null> {
-  if (intent.holdKind === "placement_reconciled") {
-    const res = await applyEngineDocumentRelink(client, {
-      documentId,
-      localId: input.localId,
-      mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
-      setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
-    });
-    if (!res.linksChanged) return null;
-    const restored = res.note?.containerId ?? res.linkedContainerIds[0] ?? null;
-    return {
-      cancelled: true,
-      linkedContainerIds: res.linkedContainerIds,
-      mode:
-        restored !== null && restored === intent.sourceContainerId
-          ? "reverted"
-          : "reconciled_partial",
-      restoredContainerId: restored,
-    };
-  }
-  if (intent.sourceContainerId || intent.intentType !== "document.link") {
-    return null;
-  }
-  const res = await applyEngineDocumentRelink(client, {
-    documentId,
-    localId: input.localId,
-    mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
-    removeContainerIds: [intent.targetContainerId],
-    setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
-  });
-  return res.linksChanged
-    ? {
-        cancelled: true,
-        linkedContainerIds: res.linkedContainerIds,
-        mode: "reverted",
-        restoredContainerId:
-          res.note?.containerId ?? res.linkedContainerIds[0] ?? null,
-      }
-    : { cancelled: false };
-}
-
 async function cancelEngineDocumentMove(
   client: EngineClient,
   input: CancelDocumentMoveInput,
@@ -150,40 +99,28 @@ async function cancelEngineDocumentMove(
           intent.subjectId === summary.documentId)),
   );
   if (!pendingIntent) return { cancelled: false };
-  const documentId = summary?.documentId ?? pendingIntent.subjectId;
-  const special = await tryCancelSpecialPlacementIntent(
-    client,
-    input,
-    documentId,
-    pendingIntent,
-  );
-  if (special) return special;
-  if (
-    !pendingIntent.sourceContainerId ||
-    pendingIntent.sourceContainerId === pendingIntent.targetContainerId
-  ) {
-    return { cancelled: false };
-  }
-  // Reverting a non-replace placement intent back to its original source
-  // container coalesces the pending link/unlink diff to empty in Rust's
-  // `relink_document`, deleting the queued `document.placement` intent.
-  const reverted = await applyEngineDocumentRelink(client, {
-    addContainerIds: [pendingIntent.sourceContainerId],
+  // Pure cancel (`relinkDocument` without target/add/remove) either deletes a
+  // reconciled parked intent directly or atomically inverts the intent's
+  // `document_intent_link_targets` in Rust (preserving `Keep` targets and
+  // reverting only `Link`/`Unlink` deltas).
+  const cancelled = await applyEngineDocumentRelink(client, {
     documentId: summary?.documentId ?? pendingIntent.subjectId,
     localId: input.localId,
     mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
-    removeContainerIds: [pendingIntent.targetContainerId],
     setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
-    targetContainerId: pendingIntent.sourceContainerId,
   });
-  if (!reverted.linksChanged) {
-    return { cancelled: false };
-  }
+  if (!cancelled.linksChanged) return { cancelled: false };
+  const restoredContainerId =
+    cancelled.note?.containerId ?? cancelled.linkedContainerIds[0] ?? null;
   return {
     cancelled: true,
-    linkedContainerIds: reverted.linkedContainerIds,
-    mode: "reverted",
-    restoredContainerId: pendingIntent.sourceContainerId,
+    linkedContainerIds: cancelled.linkedContainerIds,
+    mode:
+      pendingIntent.holdKind === "placement_reconciled" &&
+      restoredContainerId !== pendingIntent.sourceContainerId
+        ? "reconciled_partial"
+        : "reverted",
+    restoredContainerId,
   };
 }
 

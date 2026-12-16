@@ -263,6 +263,32 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
     Ok((unlinked, skipped_for_placement))
 }
 
+fn reconcile_discovered_item_links<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    local_id: &str,
+    item: &ContainerDocumentSummaryWire,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let link_refs: Vec<&str> = item
+        .linked_container_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
+    mark_parked_placement_reconciled_for_doc(tx, &item.id, now_iso)?;
+    if let Some(proj) = get_document_projection(tx, local_id)? {
+        let proj_still_linked = proj
+            .container_id
+            .as_deref()
+            .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
+        if !proj_still_linked {
+            update_document_projection_container(tx, local_id, Some(container_id), now_iso)?;
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -281,7 +307,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     let mut page_unlinked = Vec::new();
     let mut settled = false;
     let mut skipped_for_placement = outcome.skipped_for_placement;
-    let mut deferred_create_retry = outcome.deferred_create_retry;
+    let mut wake_local_intents = outcome.wake_local_intents;
     let item_updated_at_by_id = StringMap::from_pairs(
         items
             .iter()
@@ -308,7 +334,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         (*rec, upd)
                     }
                     super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
-                        deferred_create_retry = true;
+                        wake_local_intents = true;
                         continue;
                     }
                     super::executor_doc_adopt::ResolvedDiscoveredDoc::Ignore => continue,
@@ -317,28 +343,17 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if update_links {
                 if has_replayable_placement_intent(tx, &item.id)? {
                     skipped_for_placement = true;
-                } else {
-                    let link_refs: Vec<&str> = item
-                        .linked_container_ids
-                        .iter()
-                        .map(String::as_str)
-                        .collect();
-                    replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-                    mark_parked_placement_reconciled_for_doc(tx, &item.id, now_iso)?;
-                    if let Some(proj) = get_document_projection(tx, &record.local_id)? {
-                        let proj_still_linked = proj
-                            .container_id
-                            .as_deref()
-                            .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
-                        if !proj_still_linked {
-                            update_document_projection_container(
-                                tx,
-                                &record.local_id,
-                                Some(container_id),
-                                now_iso,
-                            )?;
-                        }
+                    if record.local_id != item.id {
+                        wake_local_intents = true;
                     }
+                } else {
+                    reconcile_discovered_item_links(
+                        tx,
+                        container_id,
+                        &record.local_id,
+                        item,
+                        now_iso,
+                    )?;
                 }
                 if !is_discovered_doc_caught_up(tx, app_kind, &record, item)? {
                     page_discovered.push(item.id.clone());
@@ -370,7 +385,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         outcome.discovered_document_ids.extend(page_discovered);
         outcome.unlinked_document_ids.extend(page_unlinked);
         outcome.skipped_for_placement = skipped_for_placement;
-        outcome.deferred_create_retry = deferred_create_retry;
+        outcome.wake_local_intents = wake_local_intents;
         if settle_revision.is_some() {
             outcome.revalidation_settled = settled;
         }

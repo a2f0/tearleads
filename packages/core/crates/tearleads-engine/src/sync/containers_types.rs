@@ -312,9 +312,11 @@ pub struct DocumentLaneCrawlOutcome {
     /// durable lane watermark back so the skipped item is not lost.
     pub skipped_for_placement: bool,
     /// True when discovery deferred an ambiguous multi-target pending local
-    /// create to the verified 409 retry path, so the runtime should wake the
+    /// create to the verified 409 retry path, or adopted a local-only document
+    /// and queued a replayable `document.placement` intent (including for
+    /// seedless `update_count == 0` documents), so the runtime should wake the
     /// local-intent replay lane.
-    pub deferred_create_retry: bool,
+    pub wake_local_intents: bool,
 }
 
 pub(super) fn build_discovered_document_record(

@@ -400,3 +400,77 @@ test("canceling a refused move reconciled to a peer-moved folder does not re-lin
   await expectLinkedIds(bobDevice, documentId, [peerFolder.id]);
   await expectFreshFolders(world, alice, documentId, peerFolder.id, drafts.id);
 }, 240_000);
+
+// When a peer already linked Archive alongside Drafts, canceling a queued
+// Keep(Archive)+Unlink(Drafts) move via cancelDocumentMove must restore
+// [Archive, Drafts] without dropping the peer's Archive link.
+test("canceling a Keep+Unlink move preserves the peer's destination link", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const root = world.root(alice);
+  const drafts = await world.createFolder(alice, root, "Drafts");
+  const archive = await world.createFolder(alice, root, "Archive");
+  const [device] = alice.devices;
+  if (!device) throw new Error("Expected Alice's device");
+
+  const localId = crypto.randomUUID();
+  const store = device.sdk.documents.open({ containerId: drafts.id, localId });
+  await store.setText("keep plus unlink cancel");
+  await device.idle();
+  const documentId = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  )?.documentId;
+  if (!documentId) throw new Error("Expected synced documentId");
+  world.model.addDocument(documentId, drafts.id, "keep plus unlink cancel");
+
+  const peer = await world.newDevice(alice);
+  await holdDocument(world, peer, { containerId: drafts.id, documentId }, [
+    archive,
+  ]);
+  await world.linkDocument(
+    alice,
+    { containerId: drafts.id, documentId },
+    archive,
+    peer,
+  );
+  await device.sdk.containerContents.discoverContainerDocuments(archive.id);
+  await device.idle();
+  const expectedBoth = [drafts.id, archive.id].sort();
+  await expectLinkedIds(device, documentId, expectedBoth);
+
+  // Offline move to Archive with replaceLinkedContainers=true queues Keep(Archive)+Unlink(Drafts).
+  device.setOnline(false);
+  const note = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  if (!note) throw device.failure("missing note");
+  await device.sdk.containerContents.documentLinks().moveDocumentToContainer({
+    expandNode: () => undefined,
+    mergeDocumentSummary: () => undefined,
+    note,
+    replaceLinkedContainers: true,
+    setLinkedContainerIdsForDocument: () => undefined,
+    sourceContainerId: drafts.id,
+    targetContainerId: archive.id,
+  });
+  await expectLinkedIds(device, documentId, [archive.id]);
+
+  // Canceling must invert targets cleanly: Keep(Archive) stays, Unlink(Drafts) restores.
+  const cancelled = await device.sdk.containerContents
+    .documentLinks()
+    .cancelDocumentMove({ localId });
+  expect(cancelled).toEqual({
+    cancelled: true,
+    linkedContainerIds: expectedBoth,
+    mode: "reverted",
+    restoredContainerId: drafts.id,
+  });
+  device.setOnline(true);
+  await device.idle();
+  expect(device.failedLanes()).toEqual([]);
+  await expectLinkedIds(device, documentId, expectedBoth);
+  const pending = (
+    await device.sdk.containerContents.documentQueries().listPendingWrites()
+  ).filter((item) => item.localId === localId);
+  expect(pending).toEqual([]);
+}, 240_000);

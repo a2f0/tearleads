@@ -210,7 +210,7 @@ fn multi_page_crawl_holds_watermark_across_later_pages_after_placement_skip() {
 fn discovery_defers_ambiguous_multi_target_creates_to_verified_409_path() {
     // Case 1: Drafts failed offline, Archive committed, user moved to Third, and
     // an earlier retry recorded write_access_denied while the doc was out of reach.
-    // Listing Archive must clear write_access_denied, flag deferred_create_retry,
+    // Listing Archive must clear write_access_denied, flag wake_local_intents,
     // and leave local-third pending in Third with targets intact (no shell row).
     let local_third = "local-multi-third";
     let (mut conn, srv_third) = setup_unsent_moved_doc(local_third, &["drafts", "archive"]);
@@ -230,7 +230,7 @@ fn discovery_defers_ambiguous_multi_target_creates_to_verified_409_path() {
     .unwrap();
     let defer_out =
         apply_single_listed_doc_with_wm(&mut conn, "archive", &srv_third, &["archive"], None, None);
-    assert!(defer_out.deferred_create_retry);
+    assert!(defer_out.wake_local_intents);
     assert_eq!(
         get_document(&mut conn, "documents", &srv_third).unwrap(),
         None

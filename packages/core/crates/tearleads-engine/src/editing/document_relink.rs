@@ -6,11 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
-use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
@@ -19,9 +18,10 @@ use crate::sync::document_write::random_uuid_v4;
 use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, clear_parked_document_placement_intent,
-    load_relink_doc_and_links, resolve_relink_primary, try_dismiss_reconciled_parked_relink,
-    write_document_placement_intent,
+    DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
+    clear_parked_document_placement_intent, load_relink_doc_and_links, resolve_relink_primary,
+    try_cancel_document_placement_intent, write_document_placement_intent,
+    write_relink_projections,
 };
 
 use super::error::EditingError;
@@ -277,6 +277,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
         .or_else(|| {
             existing_intent
                 .as_ref()
+                .filter(|p| classify_parked_placement_state(p) != ParkedPlacementState::Reconciled)
                 .and_then(|p| p.source_container_id.clone())
         });
     let old_intent_id = existing_intent
@@ -306,49 +307,7 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
     Ok(true)
 }
 
-fn write_relink_projections<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    local_id: &str,
-    server_doc_id: Option<&str>,
-    primary_container_id: &str,
-    expected_org: Option<&str>,
-    next_link_refs: &[&str],
-    now_iso: &str,
-) -> Result<(), tearleads_client::repos::RepoError> {
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"UPDATE "document_projection"
-                SET container_id = ?2, organization_id = COALESCE(organization_id, ?3), updated_at = ?4
-                WHERE local_id = ?1"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
-            expected_org.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
-    })?;
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"UPDATE "contact_projection"
-                SET container_id = ?2, updated_at = ?3
-                WHERE local_id = ?1"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
-            SqlValue::Text(now_iso.to_owned()),
-        ],
-    })?;
-    if let Some(doc_id) = server_doc_id {
-        replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
-    } else {
-        // Clear any legacy local_id-keyed link row written by `saveDocument` so
-        // the old container does not linger in `document_container_projection`.
-        replace_document_container_links(tx, local_id, &[], now_iso)?;
-    }
-    Ok(())
-}
-
-fn is_pure_dismiss_relink(input: &RelinkDocumentInput<'_>) -> bool {
+fn is_pure_cancel_relink(input: &RelinkDocumentInput<'_>) -> bool {
     input.target_container_id.is_none()
         && input.source_container_id.is_none()
         && input.add_container_ids.is_empty()
@@ -367,8 +326,13 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     input: &RelinkDocumentInput<'_>,
 ) -> Result<RelinkDocumentResult, EditingError> {
-    if is_pure_dismiss_relink(input) {
-        return try_dismiss_reconciled_parked_relink(storage, input.local_id, input.document_id);
+    if is_pure_cancel_relink(input) {
+        return try_cancel_document_placement_intent(
+            storage,
+            input.local_id,
+            input.document_id,
+            input.now_iso,
+        );
     }
     let (doc_row, proj, current_links) =
         load_relink_doc_and_links(storage, input.local_id, input.document_id)?;

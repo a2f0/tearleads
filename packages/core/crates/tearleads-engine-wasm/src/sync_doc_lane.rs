@@ -201,9 +201,9 @@ impl WasmSyncRuntime {
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
         {
             lane.entry = entry;
-            if step_res.is_ok() && lane.entry.outcome.deferred_create_retry {
+            if step_res.is_ok() && lane.entry.outcome.wake_local_intents {
                 self.engine.request_local_intents_replay();
-                lane.entry.outcome.deferred_create_retry = false;
+                lane.entry.outcome.wake_local_intents = false;
             }
             match step_res {
                 Ok(step)
