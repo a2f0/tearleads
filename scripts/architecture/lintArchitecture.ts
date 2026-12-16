@@ -52,6 +52,7 @@ const clientSdkRootAllowedReExports = new Set([
   "./client",
   "./data/documents",
   "./engine",
+  "./engine-workflows/org/defaultProvisionedSystemContainers",
   "./stores/container-contents/types",
   "./stores/documents/types",
   "./Tearleads",
@@ -61,6 +62,7 @@ const clientSdkRootAllowedReExports = new Set([
 const clientSdkRootAllowedPrefixes = [
   "./data/backup/",
   "./data/sync/",
+  ...clientSdkRootWorkflowFacadeReExports.map((prefix) => `${prefix}/`),
 ] as const;
 const directSyncExternalStorePattern = /\buseSyncExternalStore\b/;
 // Flags raw SQL-executor handles threaded through presentation code. Coupled to

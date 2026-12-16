@@ -12,11 +12,6 @@ export const ROSTER_PROFILE_DOCUMENT_KIND = "contact";
 // exposing the founder's private roster PII.
 export const ORGANIZATION_METADATA_CONTAINER_NAME = "Organization Metadata";
 
-// The self roster-profile nickname seeded at registration when the caller does
-// not override it. The demo host passes each pane's peer-labeled self name
-// instead (e.g. "Peer 1 (You)").
-export const DEFAULT_ROSTER_PROFILE_SELF_NICKNAME = "You";
-
 export function getRosterProfileDocumentLocalId(input: {
   readonly organizationId: string;
   readonly userId: string;

@@ -190,11 +190,17 @@ function consumerTsconfig(
 }
 
 const bundleEntry = `import {
+  createDocumentSignerDeviceId,
   createEngineRuntimeShell,
-  registerIdentity,
 } from "@tearleads/client-sdk";
+import { isPlainRecord } from "@tearleads/client-sdk/engine-workflows";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
-console.log(createEngineRuntimeShell, registerIdentity, purgeOpfsSqliteDatabase);
+console.log(
+  createEngineRuntimeShell,
+  createDocumentSignerDeviceId,
+  isPlainRecord,
+  purgeOpfsSqliteDatabase,
+);
 `;
 
 function writeConsumer(projectDir: string, tarball: string) {

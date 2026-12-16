@@ -154,7 +154,7 @@ export async function createContainerReciteScenario(extraChildren = 0) {
   };
 }
 
-export function reciteResponse(
+function reciteResponse(
   head: VerifiedContainerAccessManifest,
 ): ContainerReciteResponse {
   return {

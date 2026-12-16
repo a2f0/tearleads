@@ -127,14 +127,6 @@ async function loadGrantedContainerContext(
   return { grant, projection, referencedKeyEpoch };
 }
 
-export async function buildPrincipalContainerRematerializationBatch(
-  input: PrincipalContainerRematerializationInput,
-): Promise<ContainerMutationRequest[]> {
-  return (
-    await buildPrincipalContainerRematerializationPlans(input)
-  ).entries.map((entry) => entry.planned.plan.request);
-}
-
 export interface PreparedPrincipalContainerRematerializationBatch {
   readonly preceding?: PrincipalRematerializationPredecessor | undefined;
   readonly retiredContainerIds: readonly string[];

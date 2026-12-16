@@ -459,14 +459,3 @@ export async function writeAuthoredDocumentDiscoveryHeads(
       .run();
   }
 }
-
-/** Writes authored heads inside the caller's serialized write transaction. */
-export async function primeAuthoredDocumentDiscoveryHeads(
-  execSql: ExecSql,
-  authored: readonly AuthoredDiscoveryHead[],
-): Promise<void> {
-  await writeAuthoredDocumentDiscoveryHeads(
-    getClientSQLitePersistenceRuntime(execSql).db,
-    authored,
-  );
-}
