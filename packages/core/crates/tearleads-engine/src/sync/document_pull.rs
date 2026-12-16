@@ -16,10 +16,11 @@ use tearleads_client::repos::history::{
     settle_queued_history_update,
 };
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, PullPageKind, PullPagePosition, RecordedDocumentVoid,
-    get_document_sync_progress, list_recorded_import_voids, record_document_sync_verdicts,
+    DocumentSyncVerdictInput, RecordedDocumentVoid, get_document_sync_progress,
+    list_recorded_import_voids, record_document_sync_verdicts,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
@@ -30,7 +31,8 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
-    JudgePageContext, JudgedPullPage, build_updated_document_row, judge_pulled_updates_on_scratch,
+    JudgePageContext, JudgedPullPage, build_pull_page_position, build_updated_document_row,
+    judge_pulled_updates_on_scratch,
 };
 pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{
@@ -38,6 +40,7 @@ use super::document_sync_wire::{
     MAX_DOCUMENT_PULL_BATCH_ITEMS, parse_document_sync_response, parse_pull_item_failure,
 };
 pub use super::document_sync_wire::{DocumentPullItemFailure, WriterKeyIdentity, WriterKeyMap};
+use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::http::SyncHttpClient;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -92,8 +95,7 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             "document pulls batch size must be 1..={MAX_DOCUMENT_PULL_BATCH_ITEMS}"
         )));
     }
-    let mut planned_epochs: tearleads_core::canonical::StringMap<u32> =
-        tearleads_core::canonical::StringMap::new();
+    let mut planned_epochs: StringMap<u32> = StringMap::new();
     let mut req_items = Vec::with_capacity(items.len());
     for item in items {
         if item.document_id.is_empty()
@@ -278,7 +280,7 @@ where
         .get(&input.own_peer_id)
         .copied()
         .unwrap_or(0);
-    let known_final_voids = tearleads_core::canonical::StringMap::from_pairs(
+    let known_final_voids = StringMap::from_pairs(
         list_recorded_import_voids(
             storage,
             input.app_kind,
@@ -331,29 +333,6 @@ fn build_remote_tail_rows(
             },
         })
         .collect()
-}
-
-fn build_pull_page_position(
-    response: &DocumentSyncResponseWire,
-    input: &ApplyPulledPageInput<'_>,
-    has_deferred: bool,
-) -> PullPagePosition {
-    let kind = if has_deferred {
-        PullPageKind::Held
-    } else {
-        match (input.is_first_page, response.pull_page.has_more) {
-            (true, false) => PullPageKind::Single,
-            (true, true) => PullPageKind::First,
-            (false, false) => PullPageKind::Last,
-            (false, true) => PullPageKind::Middle,
-        }
-    };
-    PullPagePosition {
-        kind,
-        sent_cursor: input.sent_processed_cursor.map(str::to_owned),
-        through_update_count: response.pull_page.through_update_count,
-        through_update_id: response.pull_page.through_update_id.clone(),
-    }
 }
 
 #[inline(never)]
@@ -411,14 +390,14 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     judged: &JudgedPullPage,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
     let final_frontier = encode_version_vector(&judged.scratch);
-    let accepted_ids: Vec<String> = judged.accepted.iter().map(|u| u.id.clone()).collect();
-    let accepted_end_vvs: Vec<&str> = judged
+    let accepted_ids: Vec<_> = judged.accepted.iter().map(|u| u.id.clone()).collect();
+    let end_vvs: Vec<_> = judged
         .accepted
         .iter()
         .map(|u| u.partial_end_vv.as_str())
         .collect();
-    let voided_ids: Vec<String> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
-    let preempted_ids: Vec<String> = judged
+    let voided_ids: Vec<_> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
+    let preempted: Vec<_> = judged
         .preemptions
         .iter()
         .map(|p| p.update_id.clone())
@@ -427,8 +406,13 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     let tail_rows = build_remote_tail_rows(input, judged);
     let pull_pos = build_pull_page_position(response, input, !judged.deferred_ids.is_empty());
 
-    run_in_savepoint(storage, "apply_pulled_page", |tx| {
+    let committed = run_in_savepoint(storage, "apply_pulled_page", |tx| {
         let existing = get_document(tx, input.app_kind, input.local_id)?;
+        if existing.is_none()
+            && is_superseded_doc_row(tx, input.app_kind, input.local_id, &response.document_id)?
+        {
+            return Ok(false);
+        }
         if let Some(bound_id) = existing.as_ref().and_then(|d| d.document_id.as_deref())
             && bound_id != response.document_id
         {
@@ -444,7 +428,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             response,
             input,
             &final_frontier,
-            &accepted_end_vvs,
+            &end_vvs,
             judged.deferred_ids.is_empty(),
         )?;
         let _ = upsert_document(tx, &doc_row)?;
@@ -479,14 +463,17 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         if let Some(proj_meta) = input.projection_metadata {
             let _ = materialize_document_projections(tx, &judged.scratch, proj_meta)?;
         }
-        Ok(())
+        Ok(true)
     })?;
+    if !committed {
+        return Ok(AppliedPullPageOutcome::default());
+    }
 
     Ok(AppliedPullPageOutcome {
         accepted_update_ids: accepted_ids,
         voided_update_ids: voided_ids,
         deferred_update_ids: judged.deferred_ids.clone(),
-        preempted_update_ids: preempted_ids,
+        preempted_update_ids: preempted,
         frontier_version_vector: final_frontier,
         has_more: has_incomplete,
     })

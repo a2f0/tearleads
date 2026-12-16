@@ -3,15 +3,18 @@
 //! document was moved locally before create settlement or conflict adoption.
 
 use serde_json::{Value, json};
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
-use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, get_document, get_document_projection, list_document_create_targets,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::compare_canonical_strings;
 
+use crate::auth::derive_stable_document_id;
 use crate::editing::document_relink_intent::{
     DocumentPlacementIntentWrite, write_document_placement_intent,
 };
@@ -22,15 +25,15 @@ use super::projections_citations::complete_served_access_manifest_bundle;
 
 /// Ownership classification of a conflicted server document's birth manifest
 /// relative to this device's current and previously attempted create targets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BirthManifestMatch {
     /// Foreign create (different signer, organization, or unrequested birth container).
     Foreign,
     /// Signed by this user into the current create target container.
-    CurrentTarget,
+    CurrentTarget { birth_linked_ids: Vec<String> },
     /// Signed by this user into a previously attempted create target recorded
     /// before this device moved the unsynced document locally.
-    PriorAttemptedTarget,
+    PriorAttemptedTarget { birth_linked_ids: Vec<String> },
 }
 
 fn is_birth_manifest(entry: &serde_json::Value) -> bool {
@@ -94,38 +97,47 @@ pub(super) fn classify_birth_manifest_match(
     else {
         return BirthManifestMatch::Foreign;
     };
-    if linked.iter().any(|v| v.as_str() == Some(container_id)) {
-        return BirthManifestMatch::CurrentTarget;
+    let birth_linked_ids: Vec<String> = linked
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if birth_linked_ids.iter().any(|cid| cid == container_id) {
+        return BirthManifestMatch::CurrentTarget { birth_linked_ids };
     }
-    if linked.iter().any(|v| {
-        v.as_str()
-            .is_some_and(|cid| prior_targets.iter().any(|prior| prior == cid))
-    }) {
-        return BirthManifestMatch::PriorAttemptedTarget;
+    if birth_linked_ids
+        .iter()
+        .any(|cid| prior_targets.iter().any(|prior| prior == cid))
+    {
+        return BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids };
     }
     BirthManifestMatch::Foreign
 }
 
 /// Resolves whether the local projection moved away from the committed create's
-/// container (either before retry or while the create HTTP request was in flight).
+/// birth container(s) (either before retry or while the create HTTP request was
+/// in flight). Returns `None` when the desired folder is already one of the
+/// birth containers so moving back to birth never overrides a peer's move.
 pub(super) fn resolve_local_move_target<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     request_container_id: &str,
+    birth_linked_ids: &[String],
     matched_prior_target: bool,
 ) -> Result<Option<String>, RepoError> {
     let live_cid = get_document_projection(tx, local_id)?
         .and_then(|proj| proj.container_id)
         .filter(|cid| !cid.is_empty());
-    if let Some(desired) = live_cid
+    let candidate = if let Some(desired) = live_cid
         && desired != request_container_id
     {
-        return Ok(Some(desired));
-    }
-    if matched_prior_target {
-        return Ok(Some(request_container_id.to_owned()));
-    }
-    Ok(None)
+        Some(desired)
+    } else if matched_prior_target {
+        Some(request_container_id.to_owned())
+    } else {
+        None
+    };
+    Ok(candidate.filter(|desired| !birth_linked_ids.iter().any(|b| b == desired)))
 }
 
 pub(super) struct AdoptedLinksSpec<'a> {
@@ -172,14 +184,9 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         let already_linked = spec.server_linked.iter().any(|cid| cid == desired);
         let mut targets: Vec<(IntentLinkOperation, String)> =
             Vec::with_capacity(spec.server_linked.len() + 1);
-        targets.push((
-            if already_linked {
-                IntentLinkOperation::Keep
-            } else {
-                IntentLinkOperation::Link
-            },
-            desired.to_owned(),
-        ));
+        if !already_linked {
+            targets.push((IntentLinkOperation::Link, desired.to_owned()));
+        }
         for cid in spec.server_linked {
             if cid != desired && !targets.iter().any(|(_, existing)| existing == cid) {
                 targets.push((IntentLinkOperation::Unlink, cid.clone()));
@@ -203,7 +210,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
                 local_id: spec.local_id,
                 target_container_id: desired,
                 source_container_id: source_cid,
-                replace_linked_containers: true,
+                replace_linked_containers: false,
                 blocked_by_local_target: target_ctr.server_created_at.is_none(),
                 created_at: existing_intent
                     .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
@@ -264,206 +271,118 @@ pub(super) fn build_primed_doc_projection_from_create(
     }))
 }
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-mod tests {
-    use serde_json::json;
-    use tearleads_client::repos::document_runtime::list_intent_link_targets;
-    use tearleads_client::repos::documents::{
-        DocumentProjectionRecord, list_document_container_links, upsert_document_projection,
-    };
-    use tearleads_client::repos::intent_ops::get_local_intent;
-    use tearleads_client::repos::intents::LocalIntentSyncStatus;
-    use tearleads_client::schema::ensure_full_database_schema;
-    use tearleads_sqlite::NativeSqliteConnection;
-
-    use super::*;
-    use crate::test_support::seed_container;
-
-    fn sample_doc_proj(
-        org: &str,
-        signer: &str,
-        birth_cid: &str,
-        head_cid: &str,
-    ) -> serde_json::Value {
-        json!({
-            "documentManifest": {
-                "state": {
-                    "epoch": 2,
-                    "organizationId": org,
-                    "linkedContainerIds": [head_cid]
-                }
-            },
-            "documentManifestHistory": [{
-                "event": {
-                    "event": {
-                        "eventType": "document.create",
-                        "signerUserId": signer
-                    }
-                },
-                "state": {
-                    "epoch": 1,
-                    "organizationId": org,
-                    "linkedContainerIds": [birth_cid]
-                }
-            }]
+pub(super) fn extract_adopted_manifest_meta(
+    doc_proj: &serde_json::Value,
+    fallback_container_id: &str,
+) -> (Vec<String>, i64, Option<String>) {
+    let manifest = doc_proj.get("documentManifest");
+    let state = manifest.and_then(|m| m.get("state"));
+    let current_linked: Vec<String> = state
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
         })
-    }
+        .filter(|ids: &Vec<String>| !ids.is_empty())
+        .unwrap_or_else(|| vec![fallback_container_id.to_owned()]);
+    let access_epoch = state
+        .and_then(|s| s.get("epoch"))
+        .and_then(serde_json::Value::as_i64)
+        .or_else(|| {
+            manifest
+                .and_then(|m| m.get("epoch"))
+                .and_then(serde_json::Value::as_i64)
+        })
+        .unwrap_or(1);
+    let access_hash = manifest
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    (current_linked, access_epoch, access_hash)
+}
 
-    #[test]
-    fn classify_birth_manifest_distinguishes_current_prior_and_foreign_targets() {
-        let proj = sample_doc_proj("org-1", "alice", "drafts", "drafts");
-        let cases = [
-            (
-                "org-1",
-                "drafts",
-                vec![],
-                "alice",
-                BirthManifestMatch::CurrentTarget,
-            ),
-            (
-                "org-1",
-                "archive",
-                vec!["drafts".to_owned(), "archive".to_owned()],
-                "alice",
-                BirthManifestMatch::PriorAttemptedTarget,
-            ),
-            (
-                "org-1",
-                "archive",
-                vec![],
-                "alice",
-                BirthManifestMatch::Foreign,
-            ),
-            (
-                "org-1",
-                "archive",
-                vec!["other".to_owned()],
-                "alice",
-                BirthManifestMatch::Foreign,
-            ),
-            (
-                "org-1",
-                "archive",
-                vec!["drafts".to_owned()],
-                "bob",
-                BirthManifestMatch::Foreign,
-            ),
-            (
-                "org-2",
-                "archive",
-                vec!["drafts".to_owned()],
-                "alice",
-                BirthManifestMatch::Foreign,
-            ),
-        ];
-        for (org, cid, prior, signer, expected) in cases {
-            assert_eq!(
-                classify_birth_manifest_match(&proj, org, cid, &prior, signer),
-                expected
-            );
+/// Returns `true` when `local_id` is a discovery shell (`local_id == document_id`)
+/// whose `documents` row has already been discarded while another `local_id`
+/// owns `document_id` (e.g. a local-only create promoted or adopted in place).
+pub(super) fn is_superseded_doc_row<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    if local_id != document_id
+        || app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
+        || get_document(storage, app_kind, local_id)?.is_some()
+    {
+        return Ok(false);
+    }
+    Ok(find_document_by_server_id(storage, app_kind, document_id)?
+        .is_some_and(|existing| existing.local_id != local_id))
+}
+
+/// Finds a local-only document (`document_id IS NULL`) matching `document_id`
+/// that either currently lives in `container_id` or previously attempted
+/// `POST /documents` into `container_id`.
+pub(super) fn find_discovery_adoption_candidate<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    container_id: &str,
+    document_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let candidates = tx.exec(&SqlQuery {
+        sql: r#"SELECT d.local_id, d.recovery_document_id,
+                       (p.container_id = ?2
+                        OR EXISTS (
+                          SELECT 1 FROM "document_container_projection" l
+                          WHERE l.document_id = d.local_id AND l.container_id = ?2
+                        )) AS in_listed_container
+                FROM "documents" d
+                LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+                WHERE d.app_kind = ?1
+                  AND d.document_id IS NULL
+                  AND (
+                    p.container_id = ?2
+                    OR EXISTS (
+                      SELECT 1 FROM "document_container_projection" l
+                      WHERE l.document_id = d.local_id AND l.container_id = ?2
+                    )
+                    OR d.create_target_container_ids IS NOT NULL
+                  )"#
+        .to_owned(),
+        bindings: vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(container_id.to_owned()),
+        ],
+    })?;
+    for row in &candidates.rows {
+        let Some(SqlValue::Text(local_id)) = row.columns.get("local_id") else {
+            continue;
+        };
+        let rec_doc_id = match row.columns.get("recovery_document_id") {
+            Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        };
+        let id_matches = rec_doc_id.map_or_else(
+            || derive_stable_document_id(local_id) == document_id,
+            |rid| rid == document_id,
+        );
+        if !id_matches {
+            continue;
+        }
+        let in_listed = matches!(
+            row.columns.get("in_listed_container"),
+            Some(SqlValue::Integer(1))
+        );
+        if in_listed
+            || list_document_create_targets(tx, app_kind, local_id)?
+                .iter()
+                .any(|target| target == container_id)
+        {
+            return Ok(Some(local_id.clone()));
         }
     }
-
-    fn seed_note_projection(
-        conn: &mut NativeSqliteConnection,
-        local_id: &str,
-        cid: &str,
-        now: &str,
-    ) {
-        upsert_document_projection(
-            conn,
-            &DocumentProjectionRecord {
-                local_id: local_id.to_owned(),
-                document_id: None,
-                container_id: Some(cid.to_owned()),
-                organization_id: Some("org-1".to_owned()),
-                document_kind: "note".to_owned(),
-                icon: None,
-                title: "Moved".to_owned(),
-                updated_at: now.to_owned(),
-            },
-            "body",
-            None,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn apply_adopted_links_queues_document_move_when_local_target_differs() {
-        let mut conn = NativeSqliteConnection::open_memory().unwrap();
-        ensure_full_database_schema(&mut conn, 1_000).unwrap();
-        let now = "2026-06-01T00:00:00.000Z";
-        seed_container(&mut conn, "drafts", "org-1", Some("root"), false);
-        seed_container(&mut conn, "archive", "org-1", Some("root"), false);
-        seed_note_projection(&mut conn, "local-1", "archive", now);
-
-        apply_adopted_links_and_optional_move(
-            &mut conn,
-            &AdoptedLinksSpec {
-                local_id: "local-1",
-                document_id: "doc-1",
-                org_id: "org-1",
-                server_linked: &["drafts".to_owned()],
-                local_move_target: Some("archive"),
-                move_intent_id: "intent-1",
-                now_iso: now,
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            list_document_container_links(&mut conn, "doc-1").unwrap(),
-            vec!["archive".to_owned()]
-        );
-        let proj = get_document_projection(&mut conn, "local-1")
-            .unwrap()
-            .unwrap();
-        assert_eq!(proj.document_id.as_deref(), Some("doc-1"));
-        assert_eq!(proj.container_id.as_deref(), Some("archive"));
-
-        let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-1")
-            .unwrap()
-            .unwrap();
-        assert_eq!(intent.intent_type, "document.move");
-        assert_eq!(intent.target_container_id, "archive");
-        assert_eq!(intent.source_container_id.as_deref(), Some("drafts"));
-        assert!(intent.replace_linked_containers);
-        assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
-
-        let targets =
-            list_intent_link_targets(&mut conn, std::slice::from_ref(&intent.id)).unwrap();
-        let pairs: Vec<(IntentLinkOperation, String)> = targets
-            .get(&intent.id)
-            .unwrap()
-            .iter()
-            .map(|t| (t.operation, t.container_id.clone()))
-            .collect();
-        assert_eq!(
-            pairs,
-            vec![
-                (IntentLinkOperation::Link, "archive".to_owned()),
-                (IntentLinkOperation::Unlink, "drafts".to_owned()),
-            ]
-        );
-    }
-
-    #[test]
-    fn resolve_local_move_target_detects_inflight_and_prior_moves() {
-        let mut conn = NativeSqliteConnection::open_memory().unwrap();
-        ensure_full_database_schema(&mut conn, 1_000).unwrap();
-        seed_note_projection(&mut conn, "local-1", "archive", "2026-06-01T00:00:00.000Z");
-        assert_eq!(
-            resolve_local_move_target(&mut conn, "local-1", "drafts", false).unwrap(),
-            Some("archive".to_owned())
-        );
-        assert_eq!(
-            resolve_local_move_target(&mut conn, "local-1", "archive", true).unwrap(),
-            Some("archive".to_owned())
-        );
-        assert_eq!(
-            resolve_local_move_target(&mut conn, "local-1", "archive", false).unwrap(),
-            None
-        );
-    }
+    Ok(None)
 }

@@ -20,6 +20,7 @@ use super::document_stale_heal_support::{
     collect_document_container_keks, try_recover_inline_dek_history,
 };
 use super::document_sync_wire::DocumentPullFrontier;
+use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
@@ -232,14 +233,16 @@ impl DocumentSyncStepMachine {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         Ok(SyncStepProgress::Done(proj)) => {
-                            super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+                            if !super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
                                 deps.storage,
                                 &self.app_kind,
                                 &self.local_id,
                                 &self.document_id,
                                 &proj,
                                 deps.env.now_iso,
-                            )?;
+                            )? {
+                                return Ok(SyncStepProgress::Done(()));
+                            }
                             self.doc_projection = Some(proj);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
@@ -328,6 +331,14 @@ impl DocumentSyncStepMachine {
                 self.document_id
             )));
         }
+        if is_superseded_doc_row(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+        )? {
+            return Ok(());
+        }
         let has_queued_local = !self.pull_only
             && !list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
                 .is_empty();
@@ -344,7 +355,7 @@ impl DocumentSyncStepMachine {
                     .flatten()
             })
         {
-            super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+            let _ = super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
                 deps.storage,
                 &self.app_kind,
                 &self.local_id,

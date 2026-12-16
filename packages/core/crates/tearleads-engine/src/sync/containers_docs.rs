@@ -305,7 +305,12 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if update_links {
                 let has_pending_placement =
                     get_local_intent(tx, LocalIntentLane::DocumentPlacement, &item.id)?
-                        .is_some_and(|intent| intent.sync_status != LocalIntentSyncStatus::Synced);
+                        .is_some_and(|intent| {
+                            matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
+                                || (matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
+                                    && intent.failure_code.is_none()
+                                    && intent.last_error.is_none())
+                        });
                 if !has_pending_placement {
                     let link_refs: Vec<&str> = item
                         .linked_container_ids

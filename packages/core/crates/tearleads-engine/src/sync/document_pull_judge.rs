@@ -14,7 +14,7 @@ use tearleads_client::ports::BulkCryptoPort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_client::repos::verdicts::{
-    DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict,
+    DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict, PullPageKind, PullPagePosition,
 };
 use zeroize::Zeroizing;
 
@@ -474,4 +474,25 @@ pub(super) fn build_updated_document_row(
     }
     input.now_iso.clone_into(&mut doc_row.updated_at);
     Ok(doc_row)
+}
+
+pub(super) fn build_pull_page_position(
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    has_deferred: bool,
+) -> PullPagePosition {
+    let p = &response.pull_page;
+    let kind = match (has_deferred, input.is_first_page, p.has_more) {
+        (true, _, _) => PullPageKind::Held,
+        (false, true, false) => PullPageKind::Single,
+        (false, true, true) => PullPageKind::First,
+        (false, false, false) => PullPageKind::Last,
+        (false, false, true) => PullPageKind::Middle,
+    };
+    PullPagePosition {
+        kind,
+        sent_cursor: input.sent_processed_cursor.map(str::to_owned),
+        through_update_count: p.through_update_count,
+        through_update_id: p.through_update_id.clone(),
+    }
 }

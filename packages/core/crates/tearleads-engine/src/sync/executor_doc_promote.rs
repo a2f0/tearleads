@@ -33,6 +33,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::resolve_verified_container_write_access_level;
 use super::executor_doc_adopt::{
     adopt_conflicted_document_manifest, discard_unedited_auto_self_contact_duplicate,
+    discard_unedited_discovery_shell,
 };
 use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, apply_adopted_links_and_optional_move,
@@ -446,11 +447,22 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             .clone_into(&mut live.effective_access_level);
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
-        let local_move_target =
-            resolve_local_move_target(tx, doc_spec.local_id, doc_spec.container_id, false)?;
+        let server_linked = vec![doc_spec.container_id.to_owned()];
+        let local_move_target = resolve_local_move_target(
+            tx,
+            doc_spec.local_id,
+            doc_spec.container_id,
+            &server_linked,
+            false,
+        )?;
+        let _ = discard_unedited_discovery_shell(
+            tx,
+            doc_spec.app_kind,
+            doc_spec.local_id,
+            document_id,
+        )?;
         let _ = upsert_document(tx, &live)?;
         clear_document_create_targets(tx, doc_spec.app_kind, doc_spec.local_id)?;
-        let server_linked = vec![doc_spec.container_id.to_owned()];
         apply_adopted_links_and_optional_move(
             tx,
             &AdoptedLinksSpec {

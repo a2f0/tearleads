@@ -177,14 +177,19 @@ test("moving an unsent document while its create is in flight settles in the new
   if (!documentId) throw new Error("Expected document id from create response");
 
   await moveUnsentDocTo(device, localId, archive.id);
+  // List Drafts while the create response is still held so discovery sees the
+  // committed document before promotion completes without creating a duplicate.
+  await device.sdk.containerContents.discoverContainerDocuments(drafts.id);
   inFlight.release();
   await device.idle();
 
-  const settled = (await device.sdk.documents.list())?.rows.find(
-    (row) => row.id === localId,
-  );
-  expect(settled?.documentId).toBe(documentId);
-  expect(settled?.containerId).toBe(archive.id);
+  const matchingRows =
+    (await device.sdk.documents.list())?.rows.filter(
+      (row) => row.documentId === documentId,
+    ) ?? [];
+  expect(
+    matchingRows.map((row) => ({ containerId: row.containerId, id: row.id })),
+  ).toEqual([{ containerId: archive.id, id: localId }]);
   expect(device.failedLanes()).toEqual([]);
   const linked = await device.sdk.containerContents
     .documentQueries()
@@ -196,6 +201,6 @@ test("moving an unsent document while its create is in flight settles in the new
     fresh.sdk.containerContents.discoverContainerDocuments(archive.id),
     fresh.sdk.containerContents.discoverContainerDocuments(drafts.id),
   ]);
-  expect(inArchive.some((row) => row.documentId === documentId)).toBe(true);
-  expect(inDrafts.some((row) => row.documentId === documentId)).toBe(false);
+  expect(inArchive?.some((row) => row.documentId === documentId)).toBe(true);
+  expect(inDrafts?.some((row) => row.documentId === documentId)).toBe(false);
 }, 240_000);

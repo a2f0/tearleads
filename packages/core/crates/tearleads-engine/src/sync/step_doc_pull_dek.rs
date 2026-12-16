@@ -129,12 +129,20 @@ pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?
     document_id: &str,
     doc_projection: &Value,
     now_iso: &str,
-) -> Result<(), SyncError> {
+) -> Result<bool, SyncError> {
     if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-        return Ok(());
+        return Ok(true);
+    }
+    if super::executor_doc_adopt_move::is_superseded_doc_row(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+    )? {
+        return Ok(false);
     }
     if tearleads_client::repos::documents::get_document_projection(storage, local_id)?.is_some() {
-        return Ok(());
+        return Ok(true);
     }
     let container_id = doc_projection
         .pointer("/documentManifest/state/linkedContainerIds")
@@ -166,7 +174,7 @@ pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?
         "",
         None,
     )?;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn begin_dek_recovery<P: StepPorts>(
