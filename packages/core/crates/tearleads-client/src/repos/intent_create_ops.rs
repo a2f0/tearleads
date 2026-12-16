@@ -170,11 +170,14 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
         Some(row) => opt_text(row, "containers", "server_created_at")?.is_none(),
         None => true,
     };
+    let Some(owed_id) = placement.owed_move_intent_id else {
+        return Err(RepoError::InvalidInput(
+            "owed_move_intent_id is required when adoption placement diverges from birth and remote parents"
+                .to_owned(),
+        ));
+    };
     let owed_move = new_container_move_intent(
-        placement
-            .owed_move_intent_id
-            .unwrap_or(input.expected_id)
-            .to_owned(),
+        owed_id.to_owned(),
         input.container_id,
         placement.desired_parent_id,
         placement.remote_parent_id.to_owned(),
@@ -411,4 +414,42 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
         }
         Ok(true)
     })
+}
+
+/// Resets non-terminal parked `container.create` intents (`Unavailable`,
+/// `Blocked`, or `Denied`, excluding terminal `foreign_container_create`) back
+/// to `Pending` inside the caller's parent-lane savepoint once discovery
+/// hydrates those containers live.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    hydrated_ids: &[String],
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    let mut woken = false;
+    for cid in hydrated_ids {
+        let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
+            continue;
+        };
+        if matches!(
+            intent.sync_status,
+            LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Synced
+        ) || intent.failure_code.as_deref() == Some("foreign_container_create")
+        {
+            continue;
+        }
+        if reset_local_intent_to_pending_cas(
+            tx,
+            LocalIntentLane::ContainerCreate,
+            cid,
+            &intent.id,
+            &intent.updated_at,
+            now_iso,
+        )? {
+            woken = true;
+        }
+    }
+    Ok(woken)
 }

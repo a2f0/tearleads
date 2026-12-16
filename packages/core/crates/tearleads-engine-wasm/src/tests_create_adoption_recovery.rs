@@ -311,3 +311,122 @@ fn adopted_create_settlement_drops_matching_queued_move_and_rebases_divergent_mo
     let moved = get_container(&mut storage, "sub-rebase").unwrap().unwrap();
     assert_eq!(moved.parent_id.as_deref(), Some("work"));
 }
+
+#[test]
+fn divergent_adopted_create_without_owed_move_id_returns_error() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    for (id, name) in [("drafts", "D"), ("archive", "A"), ("work", "W")] {
+        upsert_synced_ctr(&host, &mut state, id, Some(ROOT_ID), name, None);
+    }
+    upsert_synced_ctr(&host, &mut state, "sub-missing-id", Some("work"), "M", None);
+    let mut storage = HostStoragePort::new(&host);
+    let now = "2026-04-07T00:03:00.000Z";
+    let hash = "a".repeat(64);
+    let c3 = crate::sync_intent_reconcile::tests::seed_create_intent_only(
+        &mut storage,
+        "sub-missing-id",
+        "work",
+        LocalIntentSyncStatus::Pending,
+        None,
+        now,
+    );
+    assert!(
+        settle_container_create_intent_cas(
+            &mut storage,
+            &SettleContainerCreateInput {
+                container_id: "sub-missing-id",
+                expected_id: &c3.id,
+                expected_updated_at: &c3.updated_at,
+                remote_container_id: "sub-missing-id",
+                remote_metadata_document_id: "meta-sub-missing-id",
+                remote_metadata_access_state_hash: &hash,
+                server_timestamp: now,
+                now_iso: now,
+                adoption_placement: Some(AdoptionPlacementInput {
+                    birth_parent_id: "drafts",
+                    remote_parent_id: "archive",
+                    desired_parent_id: "work",
+                    owed_move_intent_id: None,
+                }),
+            },
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot() {
+    use crate::sync_intent_reconcile::tests::{
+        create_intent, make_ctr, parent_page, run_parent_crawl, seed_create,
+    };
+    let (host, _state) = crate::tests_mutations::setup_local_root();
+    let mut storage = HostStoragePort::new(&host);
+    let now = "2026-04-07T00:04:00.000Z";
+    tearleads_client::repos::containers::upsert_container(
+        &mut storage,
+        &make_ctr("parent-1", "root-1", None, true, now),
+    )
+    .unwrap();
+    for (id, status, code) in [
+        (
+            "wake-denied",
+            LocalIntentSyncStatus::Denied,
+            Some("write_access_denied"),
+        ),
+        (
+            "wake-blocked",
+            LocalIntentSyncStatus::Blocked,
+            Some("path_too_deep"),
+        ),
+        (
+            "wake-missing",
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+        ),
+        (
+            "stay-foreign",
+            LocalIntentSyncStatus::Blocked,
+            Some("foreign_container_create"),
+        ),
+    ] {
+        let _ = seed_create(&mut storage, id, "parent-1", 1, status, code, now);
+    }
+
+    let live_item = |id: &str, slot: serde_json::Value| {
+        json!({
+            "id": id, "organizationId": "org-1", "parentId": "parent-1",
+            "systemSlot": slot, "metadataDocumentId": format!("meta-{id}"),
+            "effectiveAccessLevel": "admin", "createdAt": now, "updatedAt": now,
+        })
+    };
+    let page = parent_page(
+        "parent:parent-1",
+        &json!([
+            live_item("wake-denied", json!("contacts")),
+            live_item("wake-blocked", serde_json::Value::Null),
+            live_item("wake-missing", serde_json::Value::Null),
+            live_item("stay-foreign", serde_json::Value::Null),
+        ]),
+        &json!([]),
+        &serde_json::Value::Null,
+    );
+    let out = run_parent_crawl(&mut storage, Some("parent-1"), vec![page], now).unwrap();
+    assert!(out.woken_create_intents);
+
+    for id in ["wake-denied", "wake-blocked", "wake-missing"] {
+        let intent = create_intent(&mut storage, id).unwrap();
+        assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending, "{id}");
+        assert!(intent.failure_code.is_none(), "{id} cleared failure_code");
+    }
+    // Terminal foreign_container_create stays parked even when listed live.
+    let foreign = create_intent(&mut storage, "stay-foreign").unwrap();
+    assert_eq!(foreign.sync_status, LocalIntentSyncStatus::Blocked);
+    assert_eq!(
+        foreign.failure_code.as_deref(),
+        Some("foreign_container_create")
+    );
+    // Unsigned listing cannot overwrite intended local system_slot on unadopted folder.
+    let hydrated = get_container(&mut storage, "wake-denied").unwrap().unwrap();
+    assert_eq!(hydrated.system_slot, None);
+    assert_eq!(hydrated.organization_id, "org-1");
+}

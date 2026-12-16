@@ -8,14 +8,15 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::containers::{
-    DiscoveryQuarantineOutcome, TombstoneReason, get_container,
+    ContainerRecord, DiscoveryQuarantineOutcome, TombstoneReason, get_container,
     has_unsynced_container_structural_intent, quarantine_containers_discovery_preserving,
     update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::{
-    get_local_intent, reset_local_intent_to_pending_cas, settle_quarantined_container_create_cas,
+    get_local_intent, settle_quarantined_container_create_cas,
+    wake_hydrated_container_creates_in_tx,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::verdicts::get_document_sync_progress;
@@ -138,6 +139,34 @@ struct ParentLanePageBuffer {
     roster_promoted: Vec<String>,
 }
 
+fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    opts: &ParentLanePageApplyOptions<'_>,
+    item: &ContainerSummaryWire,
+    existing: Option<&ContainerRecord>,
+    has_pending_structural: bool,
+    has_unsynced_create: bool,
+) -> Result<(), RepoError> {
+    let is_root_lane = opts.expected_parent_id.is_none();
+    let mut record = build_hydrated_container_record(item, existing, is_root_lane, opts.now_iso);
+    if has_pending_structural && let Some(prev) = existing {
+        record.parent_id.clone_from(&prev.parent_id);
+        record.local_updated_at.clone_from(&prev.local_updated_at);
+    }
+    if has_unsynced_create && let Some(prev) = existing {
+        record.organization_id.clone_from(&prev.organization_id);
+        record.system_slot.clone_from(&prev.system_slot);
+    }
+    if opts.paused_org_ids.contains(&item.organization_id)
+        && let Some(prev) = existing
+    {
+        record
+            .effective_access_level
+            .clone_from(&prev.effective_access_level);
+    }
+    upsert_container(tx, &record)
+}
+
 fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -165,8 +194,11 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         }
         let existing = get_container(tx, &item.id)?;
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
-        let has_pending_structural =
-            existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?;
+        let has_unsynced_create = existing.is_some()
+            && get_local_intent(tx, LocalIntentLane::ContainerCreate, &item.id)?
+                .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced));
+        let has_pending_structural = has_unsynced_create
+            || (existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?);
         let move_source_changed = has_pending_structural
             && update_unsynced_container_move_source(tx, &item.id, item.parent_id.as_deref())?;
         let effective_parent_matches = existing.as_ref().is_some_and(|e| {
@@ -210,22 +242,14 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             || access_or_parent_changed
             || root_member_gained
         {
-            let mut record = build_hydrated_container_record(
+            upsert_hydrated_container_in_tx(
+                tx,
+                opts,
                 item,
                 existing.as_ref(),
-                is_root_lane,
-                opts.now_iso,
-            );
-            if has_pending_structural && let Some(prev) = existing.as_ref() {
-                record.parent_id.clone_from(&prev.parent_id);
-                record.local_updated_at.clone_from(&prev.local_updated_at);
-            }
-            if is_paused_org && let Some(prev) = existing.as_ref() {
-                record
-                    .effective_access_level
-                    .clone_from(&prev.effective_access_level);
-            }
-            upsert_container(tx, &record)?;
+                has_pending_structural,
+                has_unsynced_create,
+            )?;
         }
         if opts.skip_watermark_write && was_held_and_synced {
             continue;
@@ -317,38 +341,6 @@ fn reconcile_quarantined_creates_in_tx<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn wake_hydrated_deleted_creates_in_tx<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    hydrated_ids: &[String],
-    now_iso: &str,
-) -> Result<bool, RepoError> {
-    let mut woken = false;
-    for cid in hydrated_ids {
-        let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
-            continue;
-        };
-        if intent.sync_status != LocalIntentSyncStatus::Unavailable
-            || !matches!(
-                intent.failure_code.as_deref(),
-                Some("destination_deleted" | "container_not_found")
-            )
-        {
-            continue;
-        }
-        if reset_local_intent_to_pending_cas(
-            tx,
-            LocalIntentLane::ContainerCreate,
-            cid,
-            &intent.id,
-            &intent.updated_at,
-            now_iso,
-        )? {
-            woken = true;
-        }
-    }
-    Ok(woken)
-}
-
 pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -408,7 +400,8 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             cleared_parent.as_ref().map(|(p, g)| (p.as_str(), *g)),
             &mut buf,
         )?;
-        buf.woken_creates |= wake_hydrated_deleted_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
+        buf.woken_creates |=
+            wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
         // Record owed document-lane revalidations BEFORE advancing parent watermark
         // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
         request_document_lane_revalidations(tx, &owed)?;

@@ -136,8 +136,9 @@ fn adopts_only_self_authored_epoch1_matching_parent_with_metadata_hash() {
         Some(&real_meta_hash),
         Some("2026-04-07T00:00:09.000Z"),
     );
-    let verified = verify_adoptable_self_authored_create(&valid, &ctr, "ctr-root", "alice")
-        .expect("self-authored matching create with real metadata manifestHash must adopt");
+    let verified =
+        verify_adoptable_self_authored_create(&valid, &ctr, "org-1", "ctr-root", "alice")
+            .expect("self-authored matching create with real metadata manifestHash must adopt");
     assert_eq!(verified.metadata_document_id, "meta-child");
     assert_eq!(verified.metadata_manifest_hash, real_meta_hash);
     assert_eq!(verified.birth_parent_id, "ctr-root");
@@ -148,7 +149,7 @@ fn adopts_only_self_authored_epoch1_matching_parent_with_metadata_hash() {
     // When server createdAt is absent, returns empty string (caller uses local clock now_iso, never event.signedAt).
     let no_server_ts = sample_projection(Some("ctr-root"), "alice", 1, Some(&real_meta_hash), None);
     let verified_no_ts =
-        verify_adoptable_self_authored_create(&no_server_ts, &ctr, "ctr-root", "alice")
+        verify_adoptable_self_authored_create(&no_server_ts, &ctr, "org-1", "ctr-root", "alice")
             .expect("missing server createdAt delegates to now_iso");
     assert_eq!(verified_no_ts.server_created_at, "");
 
@@ -156,28 +157,48 @@ fn adopts_only_self_authored_epoch1_matching_parent_with_metadata_hash() {
     // (never silently substituting the container leaf manifestHash or "").
     let missing_meta_hash = sample_projection(Some("ctr-root"), "alice", 1, None, None);
     assert!(
-        verify_adoptable_self_authored_create(&missing_meta_hash, &ctr, "ctr-root", "alice")
-            .is_err()
+        verify_adoptable_self_authored_create(
+            &missing_meta_hash,
+            &ctr,
+            "org-1",
+            "ctr-root",
+            "alice"
+        )
+        .is_err()
     );
     let empty_meta_hash = sample_projection(Some("ctr-root"), "alice", 1, Some(""), None);
     assert!(
-        verify_adoptable_self_authored_create(&empty_meta_hash, &ctr, "ctr-root", "alice").is_err()
+        verify_adoptable_self_authored_create(&empty_meta_hash, &ctr, "org-1", "ctr-root", "alice")
+            .is_err()
     );
 
     // SECURITY (#3950): foreign signer, root container, wrong systemSlot parent,
     // or epoch >= 2 without verified epoch-1 lineage must refuse adoption.
     let foreign = sample_projection(Some("ctr-root"), "mallory", 1, Some(&real_meta_hash), None);
-    assert!(verify_adoptable_self_authored_create(&foreign, &ctr, "ctr-root", "alice").is_err());
+    assert!(
+        verify_adoptable_self_authored_create(&foreign, &ctr, "org-1", "ctr-root", "alice")
+            .is_err()
+    );
     let wrong_slot_parent =
         sample_projection(Some("ctr-other"), "alice", 1, Some(&real_meta_hash), None);
     assert!(
-        verify_adoptable_self_authored_create(&wrong_slot_parent, &ctr, "ctr-root", "alice")
-            .is_err()
+        verify_adoptable_self_authored_create(
+            &wrong_slot_parent,
+            &ctr,
+            "org-1",
+            "ctr-root",
+            "alice"
+        )
+        .is_err()
     );
     let root_c = sample_projection(None, "alice", 1, Some(&real_meta_hash), None);
-    assert!(verify_adoptable_self_authored_create(&root_c, &ctr, "ctr-root", "alice").is_err());
+    assert!(
+        verify_adoptable_self_authored_create(&root_c, &ctr, "org-1", "ctr-root", "alice").is_err()
+    );
     let ep2 = sample_projection(Some("ctr-root"), "alice", 2, Some(&real_meta_hash), None);
-    assert!(verify_adoptable_self_authored_create(&ep2, &ctr, "ctr-root", "alice").is_err());
+    assert!(
+        verify_adoptable_self_authored_create(&ep2, &ctr, "org-1", "ctr-root", "alice").is_err()
+    );
 }
 
 #[test]
@@ -194,18 +215,28 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         "org-1",
         &real_meta_hash,
     );
-    let verified =
-        verify_adoptable_self_authored_create(&moved_by_peer, &folder, "ctr-drafts", "alice")
-            .expect("peer-moved self-authored folder with full epoch-1 lineage must adopt");
+    let verified = verify_adoptable_self_authored_create(
+        &moved_by_peer,
+        &folder,
+        "org-1",
+        "ctr-drafts",
+        "alice",
+    )
+    .expect("peer-moved self-authored folder with full epoch-1 lineage must adopt");
     assert_eq!(verified.birth_parent_id, "ctr-drafts");
     assert_eq!(verified.head_parent_id, "ctr-archive");
     assert_eq!(verified.metadata_document_id, "meta-child");
     assert_eq!(verified.metadata_manifest_hash, real_meta_hash);
 
     // Local user also moved the ordinary folder before hydration (expected_parent = ctr-work).
-    let verified_local_move =
-        verify_adoptable_self_authored_create(&moved_by_peer, &folder, "ctr-work", "alice")
-            .expect("local pre-hydration move on self-authored ordinary folder must adopt");
+    let verified_local_move = verify_adoptable_self_authored_create(
+        &moved_by_peer,
+        &folder,
+        "org-1",
+        "ctr-work",
+        "alice",
+    )
+    .expect("local pre-hydration move on self-authored ordinary folder must adopt");
     assert_eq!(verified_local_move.birth_parent_id, "ctr-drafts");
     assert_eq!(verified_local_move.head_parent_id, "ctr-archive");
 
@@ -219,8 +250,14 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         &real_meta_hash,
     );
     assert!(
-        verify_adoptable_self_authored_create(&foreign_birth, &folder, "ctr-drafts", "alice")
-            .is_err()
+        verify_adoptable_self_authored_create(
+            &foreign_birth,
+            &folder,
+            "org-1",
+            "ctr-drafts",
+            "alice"
+        )
+        .is_err()
     );
 
     // SECURITY: epoch-1 birth in a different organization MUST fail.
@@ -233,7 +270,13 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         &real_meta_hash,
     );
     assert!(
-        verify_adoptable_self_authored_create(&foreign_org, &folder, "ctr-drafts", "alice")
-            .is_err()
+        verify_adoptable_self_authored_create(
+            &foreign_org,
+            &folder,
+            "org-1",
+            "ctr-drafts",
+            "alice"
+        )
+        .is_err()
     );
 }

@@ -99,13 +99,17 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
         if !active_access_revoked {
             let retain_birth_seed =
                 intent.failure_code.as_deref() == Some("foreign_container_create");
-            let _ = settle_quarantined_container_create_cas(
+            if !settle_quarantined_container_create_cas(
                 storage,
                 intent,
                 None,
                 retain_birth_seed,
                 now_iso,
-            )?;
+            )? {
+                return Ok(CreateReplayPrep::Outcome(park_missing_parent_create(
+                    storage, intent, now_iso,
+                )?));
+            }
         }
         return Ok(CreateReplayPrep::Outcome(
             ContainerCreateReplayOutcome::Deferred,

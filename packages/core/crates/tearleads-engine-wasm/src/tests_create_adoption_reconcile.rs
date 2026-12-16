@@ -53,7 +53,7 @@ fn json_http(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-fn run_parent_crawl(
+pub(crate) fn run_parent_crawl(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     parent_id: Option<&str>,
     pages: Vec<HttpResponse>,
@@ -72,7 +72,12 @@ fn run_parent_crawl(
     crawl_container_parent_lane(storage, &mut client, parent_id, "rev-1", now)
 }
 
-fn parent_page(lane_id: &str, items: &Value, tombstones: &Value, next_wm: &Value) -> HttpResponse {
+pub(crate) fn parent_page(
+    lane_id: &str,
+    items: &Value,
+    tombstones: &Value,
+    next_wm: &Value,
+) -> HttpResponse {
     json_http(
         200,
         &json!({ "results": [{ "laneId": lane_id, "page": {
@@ -90,14 +95,14 @@ fn dormant_ids(storage: &mut HostStoragePort<'_, NativeCallbackHost>) -> Vec<Str
         .collect()
 }
 
-fn create_intent(
+pub(crate) fn create_intent(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     id: &str,
 ) -> Option<LocalIntentRecord> {
     get_local_intent(storage, LocalIntentLane::ContainerCreate, id).unwrap()
 }
 
-fn make_ctr(
+pub(crate) fn make_ctr(
     id: &str,
     parent_id: &str,
     slot: Option<&str>,
@@ -199,7 +204,7 @@ pub(crate) fn seed_create_intent_only(
     rec
 }
 
-fn seed_create(
+pub(crate) fn seed_create(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     id: &str,
     parent: &str,

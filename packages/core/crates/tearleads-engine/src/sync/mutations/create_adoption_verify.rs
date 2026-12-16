@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::intent_ops::{
     AdoptionPlacementInput, RecordIntentErrorCas, SettleContainerCreateInput,
     record_local_intent_error_cas, settle_container_create_intent_cas,
@@ -43,9 +43,13 @@ pub(super) struct VerifiedAdoptableContainerCreate {
 fn verify_adoptable_container_identity(
     projection: &Value,
     container: &ContainerRecord,
+    expected_org_id: &str,
     expected_parent_id: &str,
     expected_signer_user_id: &str,
 ) -> Result<(String, String, String), String> {
+    if expected_org_id.is_empty() {
+        return Err("cannot verify remote projection without intended organizationId".to_owned());
+    }
     let leaf = projection
         .get("path")
         .and_then(Value::as_array)
@@ -57,9 +61,7 @@ fn verify_adoptable_container_identity(
     if state.get("containerId").and_then(Value::as_str) != Some(container.id.as_str()) {
         return Err("remote projection containerId mismatch".to_owned());
     }
-    if state.get("organizationId").and_then(Value::as_str)
-        != Some(container.organization_id.as_str())
-    {
+    if state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
         return Err("remote projection belongs to a different organization".to_owned());
     }
     let head_parent_id = state
@@ -78,9 +80,7 @@ fn verify_adoptable_container_identity(
     let birth_state = birth
         .get("state")
         .ok_or_else(|| "birth bundle missing state".to_owned())?;
-    if birth_state.get("organizationId").and_then(Value::as_str)
-        != Some(container.organization_id.as_str())
-    {
+    if birth_state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
         return Err("remote birth manifest belongs to a different organization".to_owned());
     }
     if birth_state.get("systemSlot").and_then(Value::as_str) != container.system_slot.as_deref() {
@@ -128,6 +128,7 @@ fn verify_adoptable_container_identity(
 pub(super) fn verify_adoptable_self_authored_create(
     projection: &Value,
     container: &ContainerRecord,
+    expected_org_id: &str,
     expected_parent_id: &str,
     expected_signer_user_id: &str,
 ) -> Result<VerifiedAdoptableContainerCreate, String> {
@@ -135,6 +136,7 @@ pub(super) fn verify_adoptable_self_authored_create(
         verify_adoptable_container_identity(
             projection,
             container,
+            expected_org_id,
             expected_parent_id,
             expected_signer_user_id,
         )?;
@@ -343,10 +345,18 @@ where
         Err(err) => return park_or_propagate_create_error(storage, intent, err, now_iso),
     };
     let signer_uid = exec.author().signer_user_id.clone();
+    let expected_org_id = if container.organization_id.is_empty() {
+        get_container(storage, &intent.target_container_id)?
+            .map(|p| p.organization_id)
+            .unwrap_or_default()
+    } else {
+        container.organization_id.clone()
+    };
     if remote_proj.get("metadataDocument").is_none()
         && let Ok((meta_doc_id, _, _)) = verify_adoptable_container_identity(
             &remote_proj,
             container,
+            &expected_org_id,
             &intent.target_container_id,
             &signer_uid,
         )
@@ -375,6 +385,7 @@ where
     match verify_adoptable_self_authored_create(
         &remote_proj,
         container,
+        &expected_org_id,
         &intent.target_container_id,
         &signer_uid,
     ) {
