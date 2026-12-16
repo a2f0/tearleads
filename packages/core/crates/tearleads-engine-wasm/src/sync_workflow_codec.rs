@@ -240,6 +240,8 @@ impl WasmSyncRuntime {
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
             "lastLaneErrors": Value::Object(last_lane_errors),
+            "renewedSessionWorkflowId": self.session_renewal.renewed_workflow_id(),
+            "sessionSignInRequired": self.session_renewal.host_sign_in_required(),
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,
             "lastWorkflowResult": workflow_result,

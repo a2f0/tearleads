@@ -143,7 +143,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn release_parent_lane_page_for_offline<H: EngineHostCallbacks>(
+    pub(crate) fn requeue_parent_lane_page<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         page: ParentLanePageState,

@@ -16,6 +16,7 @@ use tearleads_engine::sync::realtime::{RealtimeEffects, RealtimeOutcomeKind};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
+use crate::session_renewal::SessionRenewal;
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -198,11 +199,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn on_ws_close<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        code: Option<u16>,
-    ) -> Vec<HostEffect> {
+    pub(crate) fn on_ws_close<H: EngineHostCallbacks>(&mut self, host: &H) -> Vec<HostEffect> {
         let now_ms = host.now_ms();
         let mut effects = Vec::new();
         self.driver.transition(
@@ -212,11 +209,7 @@ impl WasmSyncRuntime {
         if !self.online {
             return effects;
         }
-        let rt_effects = self.engine.on_ws_close(code, now_ms);
-        if rt_effects.outcome == RealtimeOutcomeKind::NeedsSessionReauth {
-            self.driver
-                .transition(DriverEvent::WsReauthRequired, &mut effects);
-        }
+        self.engine.on_ws_close(now_ms);
         if std::mem::take(&mut self.pending_ack_discovery_recovery) {
             let mut storage = HostStoragePort::new(host);
             self.enqueue_durable_discovery_syncs(&mut storage);
@@ -235,6 +228,7 @@ impl WasmSyncRuntime {
         self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
+        self.session_renewal = SessionRenewal::default();
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
@@ -284,55 +278,10 @@ impl WasmSyncRuntime {
     ) -> Option<Value> {
         let mut cancelled_workflow: Option<Value> = None;
         for op in self.driver.take_all_http() {
-            match op {
-                PendingHttpOp::ParentLanePage(page) => {
-                    self.release_parent_lane_page_for_offline(host, *page, effects);
-                }
-                PendingHttpOp::DocumentLanePage(page) => {
-                    for lane in page.lanes {
-                        self.engine
-                            .scheduler_mut()
-                            .settle_success(&lane.admitted_key, lane.admitted_token);
-                        self.engine
-                            .request_document_lane_crawl(lane.entry.container_id);
-                    }
-                }
-                PendingHttpOp::IntentReplay(op) => {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&op.admitted_key, op.admitted_token);
-                    self.engine.request_local_intents_replay();
-                }
-                PendingHttpOp::DocumentSync(op) => {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&op.admitted_key, op.admitted_token);
-                    if op.machine.app_kind()
-                        == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND
-                    {
-                        self.engine
-                            .request_metadata_document_sync(op.local_id, op.document_id);
-                    } else {
-                        self.engine
-                            .request_document_sync(op.local_id, op.document_id);
-                    }
-                }
-                PendingHttpOp::AttachmentSync(op) => {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&op.admitted_key, op.admitted_token);
-                    self.engine
-                        .request_attachment_sync(op.local_id, op.document_id);
-                }
-                PendingHttpOp::RefreshOrganizationMemberships { .. } => {
-                    self.memberships.refresh_pending = true;
-                }
-                PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. } => {}
-                other => {
-                    if cancelled_workflow.is_none() {
-                        cancelled_workflow = encode_logout_cancelled_workflow(other);
-                    }
-                }
+            if let Some(op) = self.requeue_interrupted_op(host, op, effects)
+                && cancelled_workflow.is_none()
+            {
+                cancelled_workflow = encode_logout_cancelled_workflow(op);
             }
         }
         cancelled_workflow

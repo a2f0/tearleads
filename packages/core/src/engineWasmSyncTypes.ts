@@ -276,6 +276,14 @@ export interface EngineWasmSyncStatus {
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
+  /**
+   * Set after the engine replaced a refused session by itself. Collect the new
+   * session with `takeRemoteWorkflowResult`, passing the replaced token as the
+   * claim token.
+   */
+  readonly renewedSessionWorkflowId?: number | null;
+  /** The engine cannot replace a refused session; the host must sign in. */
+  readonly sessionSignInRequired?: boolean;
 }
 
 export interface EngineWasmSyncLogoutOptions {

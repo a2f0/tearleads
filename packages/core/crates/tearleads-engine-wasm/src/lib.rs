@@ -110,6 +110,7 @@ mod proto_vfs;
 mod remote_secrets;
 mod remote_tape;
 mod remote_tape_codec;
+mod session_renewal;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
 mod slice_dirty;
@@ -125,6 +126,7 @@ mod sync_lanes;
 mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
+mod sync_requeue;
 mod sync_root_membership;
 mod sync_root_refresh;
 mod sync_root_refresh_runtime;
@@ -242,6 +244,8 @@ mod tests_root_membership_sweep;
 mod tests_security;
 #[cfg(test)]
 mod tests_seed_contacts_slot;
+#[cfg(test)]
+mod tests_session_renewal;
 #[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]

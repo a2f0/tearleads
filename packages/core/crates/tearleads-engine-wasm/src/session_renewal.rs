@@ -1,0 +1,389 @@
+//! Explicit state machine replacing an API session the server refused with
+//! `401 session_refresh_required`: the engine pauses sync, signs in again with
+//! the enrolled device key, and hands the new token to its hosts.
+
+use std::fmt;
+
+use serde_json::Value;
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_core::hash::sha256_bytes;
+use zeroize::Zeroizing;
+
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
+use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
+use crate::session_state::InstalledBlobEncryption;
+use crate::sync_runtime::WasmSyncRuntime;
+
+const SESSION_REFRESH_REQUIRED: &str = "session_refresh_required";
+const BASE_BACKOFF_MS: u64 = 2_000;
+const MAX_BACKOFF_MS: u64 = 60_000;
+/// A refusal this soon after a renewal continues that renewal's backoff, so a
+/// server that refuses every new session is not signed in to in a tight loop.
+const REPEAT_WINDOW_MS: u64 = 60_000;
+/// Attempts allowed for a failure that is neither clearly temporary nor final,
+/// such as a challenge that expired between the two sign-in requests.
+const MAX_UNCLEAR_ATTEMPTS: u32 = 3;
+
+/// The engine's last completed renewal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompletedRenewal {
+    at_ms: u64,
+    attempt: u32,
+    workflow_id: u64,
+}
+
+impl CompletedRenewal {
+    pub(crate) const fn new(at_ms: u64, attempt: u32, workflow_id: u64) -> Self {
+        Self {
+            at_ms,
+            attempt,
+            workflow_id,
+        }
+    }
+}
+
+/// Closed state of the installed session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionStanding {
+    /// Sync may use the session (or there is none yet).
+    Usable {
+        last_renewal: Option<CompletedRenewal>,
+    },
+    /// The server refused the session; sign in again at `at_ms`.
+    Due { attempt: u32, at_ms: u64 },
+    /// The replacement sign-in is in flight.
+    Renewing { attempt: u32, workflow_id: u64 },
+    /// The engine cannot sign in on its own; the host must.
+    HostSignInRequired,
+}
+
+/// Why a renewal attempt ended without a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenewalFailure {
+    Temporary,
+    Unclear,
+    Final,
+}
+
+/// Typed events transitioning [`SessionStanding`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionEvent {
+    /// The server refused a request sent under the installed session.
+    Refused {
+        now_ms: u64,
+    },
+    Started {
+        workflow_id: u64,
+    },
+    Failed {
+        failure: RenewalFailure,
+        now_ms: u64,
+    },
+    /// The renewal's request was dropped before an answer (offline).
+    Interrupted,
+    Renewed(CompletedRenewal),
+    /// Another session was installed, or the runtime logged out.
+    Replaced,
+}
+
+fn backoff_ms(attempt: u32) -> u64 {
+    if attempt == 0 {
+        return 0;
+    }
+    BASE_BACKOFF_MS
+        .saturating_mul(1_u64 << attempt.saturating_sub(1).min(16))
+        .min(MAX_BACKOFF_MS)
+}
+
+const fn due(attempt: u32, now_ms: u64, delay_ms: u64) -> SessionStanding {
+    SessionStanding::Due {
+        attempt,
+        at_ms: now_ms.saturating_add(delay_ms),
+    }
+}
+
+/// Pure transition; events that do not apply to `state` leave it unchanged.
+pub(crate) fn transition_session_standing(
+    state: SessionStanding,
+    event: SessionEvent,
+) -> SessionStanding {
+    match (state, event) {
+        (_, SessionEvent::Replaced) => SessionStanding::Usable { last_renewal: None },
+        (_, SessionEvent::Renewed(renewal)) => SessionStanding::Usable {
+            last_renewal: Some(renewal),
+        },
+        (SessionStanding::Usable { last_renewal }, SessionEvent::Refused { now_ms }) => {
+            let attempt = last_renewal
+                .filter(|last| now_ms.saturating_sub(last.at_ms) < REPEAT_WINDOW_MS)
+                .map_or(0, |last| last.attempt.saturating_add(1));
+            due(attempt, now_ms, backoff_ms(attempt))
+        }
+        (SessionStanding::Due { attempt, .. }, SessionEvent::Started { workflow_id }) => {
+            SessionStanding::Renewing {
+                attempt,
+                workflow_id,
+            }
+        }
+        (
+            SessionStanding::Due { attempt, .. } | SessionStanding::Renewing { attempt, .. },
+            SessionEvent::Failed { failure, now_ms },
+        ) => {
+            let next = attempt.saturating_add(1);
+            match failure {
+                RenewalFailure::Final => SessionStanding::HostSignInRequired,
+                RenewalFailure::Unclear if next >= MAX_UNCLEAR_ATTEMPTS => {
+                    SessionStanding::HostSignInRequired
+                }
+                RenewalFailure::Temporary | RenewalFailure::Unclear => {
+                    due(next, now_ms, backoff_ms(next))
+                }
+            }
+        }
+        (SessionStanding::Renewing { attempt, .. }, SessionEvent::Interrupted) => {
+            due(attempt, 0, 0)
+        }
+        (unchanged, _) => unchanged,
+    }
+}
+
+fn response_code(response: &HttpResponse) -> Option<String> {
+    serde_json::from_slice::<Value>(&response.body)
+        .ok()?
+        .get("code")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn classify_renewal_failure(response: &Result<HttpResponse, PortError>) -> RenewalFailure {
+    let Ok(response) = response else {
+        return RenewalFailure::Temporary;
+    };
+    let second_factor =
+        || response_code(response).is_some_and(|code| code.starts_with("two_factor_"));
+    match response.status {
+        403 | 404 => RenewalFailure::Final,
+        401 | 429 if second_factor() => RenewalFailure::Final,
+        408 | 429 | 500..=599 => RenewalFailure::Temporary,
+        _ => RenewalFailure::Unclear,
+    }
+}
+
+/// Session standing plus what a renewal needs beyond the enrolled device key.
+pub(crate) struct SessionRenewal {
+    standing: SessionStanding,
+    /// Requests below this ID were sent under an earlier session.
+    first_request_id: u64,
+    /// Trusted-device token from the last sign-in this engine ran. Without one,
+    /// a two-factor account falls back to [`SessionStanding::HostSignInRequired`].
+    two_factor_device_token: Option<Zeroizing<String>>,
+}
+
+impl fmt::Debug for SessionRenewal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionRenewal")
+            .field("standing", &self.standing)
+            .field("first_request_id", &self.first_request_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for SessionRenewal {
+    fn default() -> Self {
+        Self {
+            standing: SessionStanding::Usable { last_renewal: None },
+            first_request_id: 0,
+            two_factor_device_token: None,
+        }
+    }
+}
+
+impl SessionRenewal {
+    pub(crate) fn apply(&mut self, event: SessionEvent) {
+        self.standing = transition_session_standing(self.standing, event);
+    }
+
+    pub(crate) const fn allows_sync(&self) -> bool {
+        matches!(self.standing, SessionStanding::Usable { .. })
+    }
+
+    /// Whether a renewal is due or in flight, so callers should wait for it.
+    pub(crate) const fn is_pending(&self) -> bool {
+        matches!(
+            self.standing,
+            SessionStanding::Due { .. } | SessionStanding::Renewing { .. }
+        )
+    }
+
+    pub(crate) const fn host_sign_in_required(&self) -> bool {
+        matches!(self.standing, SessionStanding::HostSignInRequired)
+    }
+
+    /// When a due renewal should start.
+    pub(crate) const fn due_at_ms(&self) -> Option<u64> {
+        match self.standing {
+            SessionStanding::Due { at_ms, .. } => Some(at_ms),
+            _ => None,
+        }
+    }
+
+    /// Workflow whose claimable result carries the engine's own new session.
+    pub(crate) fn renewed_workflow_id(&self) -> Option<u64> {
+        match self.standing {
+            SessionStanding::Usable { last_renewal } => last_renewal.map(|r| r.workflow_id),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn in_flight_workflow_id(&self) -> Option<u64> {
+        match self.standing {
+            SessionStanding::Renewing { workflow_id, .. } => Some(workflow_id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_two_factor_device_token(&mut self, token: Option<Zeroizing<String>>) {
+        self.two_factor_device_token = token;
+    }
+
+    pub(crate) fn on_session_replaced(&mut self, first_request_id: u64) {
+        self.first_request_id = first_request_id;
+        self.apply(SessionEvent::Replaced);
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Retires an in-flight renewal, the previous handover, and lane backoff
+    /// earned under the replaced token.
+    pub(crate) fn on_session_token_replaced(&mut self) {
+        if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
+            self.driver.drop_remote_workflow(workflow_id);
+        }
+        self.sensitive_workflow_results.clear_handover();
+        self.session_renewal
+            .on_session_replaced(self.driver.next_request_id());
+        self.engine.scheduler_mut().clear_all_backoff();
+    }
+
+    /// Returns whether `response` is `401 session_refresh_required`, recording it
+    /// unless the request was sent under an earlier session.
+    pub(crate) fn note_session_refusal(
+        &mut self,
+        request_id: u64,
+        response: &Result<HttpResponse, PortError>,
+        now_ms: u64,
+    ) -> bool {
+        let refused = response.as_ref().is_ok_and(|response| {
+            response.status == 401
+                && response_code(response).as_deref() == Some(SESSION_REFRESH_REQUIRED)
+        });
+        if refused && request_id >= self.session_renewal.first_request_id {
+            self.session_renewal.apply(SessionEvent::Refused { now_ms });
+        }
+        refused
+    }
+
+    pub(crate) fn try_start_session_renewal<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if self
+            .session_renewal
+            .due_at_ms()
+            .is_none_or(|at_ms| at_ms > now_ms)
+        {
+            return;
+        }
+        let Some(session) = self.engine.session() else {
+            return;
+        };
+        // The replaced token proves that a host held this session.
+        let claim_token_digest = sha256_bytes(session.token.as_bytes());
+        let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login {
+            user_id: Some(session.user_id.clone()),
+            root_signing_key_fingerprint: None,
+            use_enrolled_device_key: true,
+            signing_public_key: None,
+            signing_secret_key: None,
+            challenge_hex: None,
+            two_factor: None,
+            two_factor_device_token: self.session_renewal.two_factor_device_token.clone(),
+            install_session: Some(true),
+        }));
+        let started = self.start_remote_tape_raw(
+            host,
+            spec,
+            false,
+            now_ms,
+            format_epoch_ms_iso(now_ms),
+            Some(claim_token_digest),
+        );
+        let event = match started {
+            Ok((start_effects, None)) => {
+                let workflow_id = start_effects.iter().find_map(|effect| match effect {
+                    HostEffect::SendHttp { request_id, .. } => Some(*request_id),
+                    _ => None,
+                });
+                effects.extend(start_effects);
+                workflow_id.map_or(
+                    SessionEvent::Failed {
+                        failure: RenewalFailure::Unclear,
+                        now_ms,
+                    },
+                    |workflow_id| SessionEvent::Started { workflow_id },
+                )
+            }
+            // Refused before any request: no usable device enrollment here.
+            Ok((_, Some(_))) => SessionEvent::Failed {
+                failure: RenewalFailure::Final,
+                now_ms,
+            },
+            Err(_) => SessionEvent::Failed {
+                failure: RenewalFailure::Temporary,
+                now_ms,
+            },
+        };
+        self.session_renewal.apply(event);
+    }
+
+    /// Advances the in-flight renewal by one response.
+    pub(crate) fn deliver_session_renewal<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        op: RemoteWorkflowOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let SessionStanding::Renewing {
+            attempt,
+            workflow_id,
+        } = self.session_renewal.standing
+        else {
+            return;
+        };
+        let failure = classify_renewal_failure(&response);
+        let Some(result) =
+            self.deliver_remote_workflow(host, blob_encryption, op, response, effects)
+        else {
+            return;
+        };
+        let now_ms = host.now_ms();
+        if result.get("ok").and_then(Value::as_bool) != Some(true) {
+            self.session_renewal
+                .apply(SessionEvent::Failed { failure, now_ms });
+            return;
+        }
+        self.sensitive_workflow_results
+            .retain_for_handover(workflow_id);
+        self.session_renewal
+            .apply(SessionEvent::Renewed(CompletedRenewal::new(
+                now_ms,
+                attempt,
+                workflow_id,
+            )));
+    }
+}

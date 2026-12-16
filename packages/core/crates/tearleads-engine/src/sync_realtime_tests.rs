@@ -237,9 +237,8 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
         RealtimeOutcomeKind::DroppedMalformed
     );
 
-    // 1008 close triggers NeedsSessionReauth + exponential backoff.
-    let close_fx = rt.on_socket_close(Some(1008), 20_000);
-    assert_eq!(close_fx.outcome, RealtimeOutcomeKind::NeedsSessionReauth);
+    // Every close arms exponential backoff.
+    rt.on_socket_close(20_000);
     assert!(matches!(
         rt.connection_state(),
         RealtimeConnectionState::Disconnected {
@@ -255,7 +254,7 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
     ]);
     let mut client2 = authed_client(&mut http_tkt, &clock);
     assert!(rt.connect_if_due(&mut client2, &mut ws, 21_000).unwrap());
-    let _ = rt.on_socket_close(Some(1006), 21_000);
+    rt.on_socket_close(21_000);
     assert!(matches!(
         rt.connection_state(),
         RealtimeConnectionState::Disconnected {
@@ -264,7 +263,7 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
         }
     ));
     assert!(rt.connect_if_due(&mut client2, &mut ws, 23_000).unwrap());
-    let _ = rt.on_socket_close(Some(1006), 23_000);
+    rt.on_socket_close(23_000);
     assert!(matches!(
         rt.connection_state(),
         RealtimeConnectionState::Disconnected {
@@ -376,7 +375,7 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
     assert_eq!(rt.catch_up_state(), &CatchUpState::Idle);
 
     // Pre-disconnect crawl tag is invalidated and refresh state resets cleanly on socket close.
-    let _ = rt.on_socket_close(Some(1006), 15_000);
+    rt.on_socket_close(15_000);
     assert_eq!(rt.reconnect_refresh_state(), ReconnectRefreshState::Idle);
 }
 
@@ -449,7 +448,7 @@ fn disconnect_reconnect_and_re_ack_before_crawl_settles_preserves_catch_up_wait_
         .unwrap();
 
     // Disconnect BEFORE crawl settles, then reconnect and re-ack!
-    let _ = rt.on_socket_close(Some(1006), 11_000);
+    rt.on_socket_close(11_000);
     assert!(rt.connect_if_due(&mut client, &mut ws, 12_000).unwrap());
     ws.mark_open();
     rt.on_socket_open(&mut ws, &nodes, true).unwrap();

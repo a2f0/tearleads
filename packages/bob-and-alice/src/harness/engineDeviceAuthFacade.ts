@@ -27,7 +27,6 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import {
-  runWithEngineForegroundLogin,
   setEngineSyncOnline,
   syncLiveEngineCredentials,
   waitForEngineIdle,
@@ -108,9 +107,10 @@ function createSessionAuthActions(
       challengeHex?: string,
       twoFactor?: Parameters<Session["login"]>[1],
     ) {
-      const ok = await runWithEngineForegroundLogin(engine, () =>
-        loginViaEngine(engine, shell, origin, { challengeHex, twoFactor }),
-      );
+      const ok = await loginViaEngine(engine, shell, origin, {
+        challengeHex,
+        twoFactor,
+      });
       if (ok) await syncAfterAuth();
       return ok;
     },
@@ -233,6 +233,7 @@ export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {
       captureSignIn(purpose: Parameters<Session["captureSignIn"]>[0]) {
         return shell.session.captureSignIn(purpose);
       },
+      renewExpired: () => shell.session.renewExpired(),
       async clearRemoteSyncState(organizationId: string) {
         const result = await engine.dispatch({
           method: "clearRemoteSyncState",

@@ -394,5 +394,7 @@ pub(crate) fn encode_sync_status_proto(
         ),
         last_workflow_result: workflow_result.and_then(encode_workflow_result),
         effects: effects.iter().filter_map(encode_host_effect).collect(),
+        renewed_session_workflow_id: rt.session_renewal.renewed_workflow_id(),
+        session_sign_in_required: rt.session_renewal.host_sign_in_required(),
     }
 }

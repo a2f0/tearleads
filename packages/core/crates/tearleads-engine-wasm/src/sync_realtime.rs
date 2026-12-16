@@ -131,9 +131,10 @@ impl WasmSyncRuntime {
         }
         let in_flight = self.driver.is_http_in_flight();
         let keep = |deadline: u64| !in_flight || deadline > now_ms;
-        let ws_reconnect = if self.driver.ws_reauth_required() {
-            None
-        } else if let RealtimeConnectionState::Disconnected {
+        if !self.session_renewal.allows_sync() {
+            return self.session_renewal.due_at_ms().filter(|&t| keep(t));
+        }
+        let ws_reconnect = if let RealtimeConnectionState::Disconnected {
             next_reconnect_at_ms,
             ..
         } = *self.engine.realtime().connection_state()

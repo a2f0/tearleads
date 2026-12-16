@@ -6,6 +6,7 @@ use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::http::SessionContext;
+use zeroize::Zeroizing;
 
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -35,6 +36,7 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
     pub(crate) inspected_pairings: StringMap<DevicePairingCandidate>,
     pub(crate) session_transition: AuthSessionTransition,
+    pub(crate) two_factor_device_token: Option<Zeroizing<String>>,
     pub(crate) mutated_pairings: bool,
     pub(crate) authenticated_root: Option<(String, String, String)>,
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
@@ -82,6 +84,7 @@ impl AuthRuntimeScratch {
                 StringMap::new()
             },
             session_transition: AuthSessionTransition::Unchanged,
+            two_factor_device_token: None,
             mutated_pairings: false,
             authenticated_root: None,
             primed_bootstrap: None,
@@ -120,6 +123,8 @@ impl AuthRuntimeScratch {
                     };
                 }
                 let _ = rt.set_session(*session);
+                rt.session_renewal
+                    .set_two_factor_device_token(self.two_factor_device_token);
                 SessionInstallOutcome::Installed
             }
             AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {

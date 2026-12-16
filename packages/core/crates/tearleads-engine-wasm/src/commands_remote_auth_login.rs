@@ -263,6 +263,11 @@ fn exec_login<H: EngineHostCallbacks>(
     if install_session.unwrap_or(true) {
         scratch.session_transition =
             AuthSessionTransition::Install(Box::new(authed.session.clone()));
+        scratch.two_factor_device_token = authed
+            .two_factor_device_token
+            .clone()
+            .map(Zeroizing::new)
+            .or_else(|| two_factor_device_token.clone());
     }
     let ws_ticket = authed
         .session

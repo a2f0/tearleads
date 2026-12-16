@@ -12,6 +12,17 @@ renewal keeps existing work current, including pending principal write receipts.
 The first sign-in adopts unclaimed device work. Later sign-ins receive fresh
 workflow scopes over the identity's saved database and attachments.
 
+The Rust engine renews its own session. When the API refuses the token with
+`session_refresh_required`, the engine pauses its other requests, signs in again
+with the enrolled device key, retries temporary failures with backoff, and then
+repeats the interrupted sync work. One engine can serve several tabs, so the
+result can be claimed by every host that held the replaced token. A host calls
+[`bindEngineSessionRenewal`](../../../packages/client-sdk/src/engine-workflows/auth/engineSessionRenewal.ts)
+to collect it. The same binding calls `session.renewExpired()` when the engine
+cannot sign in alone, for example without an enrolled device key or when a
+two-factor code is needed; that signs the user out if the host cannot renew
+either.
+
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass
 `"restore"` so an explicit login takes precedence. For confirmed logout,

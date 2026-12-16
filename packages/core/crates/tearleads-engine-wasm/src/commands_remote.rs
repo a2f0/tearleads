@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth::parse_auth_workflow_spec;
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
 use crate::commands_remote_dispatch::TapeStepInput;
 use crate::commands_remote_org::parse_org_workflow_spec;
@@ -208,7 +209,9 @@ impl WasmSyncRuntime {
                 "sync session required for authenticated remote workflows".to_owned(),
             ));
         }
-        if self.driver.is_http_in_flight() {
+        if self.driver.is_http_in_flight()
+            || (requires_session && self.session_renewal.is_pending())
+        {
             return Err((
                 "sync_http_busy",
                 "another sync HTTP operation is already in flight".to_owned(),
@@ -238,7 +241,10 @@ impl WasmSyncRuntime {
         now_iso: String,
         claim_token_digest: Option<[u8; 32]>,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-        self.ensure_remote_slot(requires_session)?;
+        // Logging out must not wait for a renewal it makes pointless.
+        let overtakes_renewal = self.session_renewal.is_pending()
+            && matches!(&spec, RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, AuthWorkflowSpec::Logout));
+        self.ensure_remote_slot(requires_session && !overtakes_renewal)?;
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
         let mut rng_tape = Zeroizing::new(Vec::new());

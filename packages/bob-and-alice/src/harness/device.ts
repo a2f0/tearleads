@@ -7,7 +7,10 @@ import {
   type SessionContext,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { renewSessionViaEngine } from "@tearleads/client-sdk/engine-workflows";
+import {
+  bindEngineSessionRenewal,
+  renewSessionViaEngine,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineCompletedDownloadItem } from "@tearleads/core/engine-wasm";
 import {
   generateKemSeedAndKeyPair,
@@ -15,7 +18,6 @@ import {
 } from "@tearleads/crypto";
 import {
   type BunExecSql,
-  bindEngineRenewalShell,
   createBunExecSql,
   createDeviceStorage,
   createEngineBackedBlobStore,
@@ -28,6 +30,7 @@ import {
   readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
   restoreDeviceBackupBytes,
+  shellByClient,
   syncLiveEngineCredentials,
   waitForEngineIdle,
 } from "./engineDeviceHost";
@@ -153,7 +156,8 @@ export class Device {
       if (keys) {
         await shell.identity.setKeyPairs(keys);
       }
-      bindEngineRenewalShell(engine, shell);
+      shellByClient.set(engine, shell);
+      bindEngineSessionRenewal(engine, shell);
       const { sdk } = assembleEngineSdk({ engine, origin, shell, storage });
       return new Device(label, sdk, engine, storage, origin, keys);
     } catch (error) {

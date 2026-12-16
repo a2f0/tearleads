@@ -378,12 +378,17 @@ export function mapProtoSyncStatus(status: SyncStatus): EngineWasmSyncStatus {
         : null,
     primaryAttention: status.primaryAttention ?? null,
     realtimeState: mapRealtimeState(status.realtimeState),
+    renewedSessionWorkflowId:
+      status.renewedSessionWorkflowId !== undefined
+        ? Number(status.renewedSessionWorkflowId)
+        : null,
     rootListingConfirmed: status.rootListingConfirmed,
     rootListingConfirmedAt: status.rootListingConfirmedAt ?? null,
     rootListingConfirmedGeneration: Number(
       status.rootListingConfirmedGeneration,
     ),
     rootRefreshInProgress: status.rootRefreshInProgress,
+    sessionSignInRequired: status.sessionSignInRequired,
     treeReady: status.treeReady,
   };
 }

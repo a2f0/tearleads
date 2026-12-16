@@ -2,7 +2,6 @@ import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   EngineShellSessionRenewalResult,
-  SessionContext,
   SessionSnapshot,
 } from "../../client";
 import {
@@ -25,6 +24,10 @@ import {
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
 import { flushEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
+import {
+  buildRenewedSessionContext,
+  claimEngineRenewedSession,
+} from "./engineSessionRenewal";
 
 const rootLoginEnrollmentInFlight = new WeakMap<EngineClient, Promise<void>>();
 
@@ -183,47 +186,6 @@ export async function dispatchEngineLoginWorkflow(input: {
   });
 }
 
-function buildRenewedSessionContext(
-  previous: SessionSnapshot,
-  data: Readonly<Record<string, unknown>>,
-): SessionContext | null {
-  const token = readNonEmptyString(readRecordField(data, "token"));
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
-  if (!token || !userId) {
-    return null;
-  }
-  if (previous.userId !== null && userId !== previous.userId) {
-    return null;
-  }
-  const serverDefault = readNonEmptyString(
-    readRecordField(data, "organizationId"),
-  );
-  const rootContainerId = readNonEmptyString(
-    readRecordField(data, "rootContainerId"),
-  );
-  const twoFactorDeviceToken = readNonEmptyString(
-    readRecordField(data, "twoFactorDeviceToken"),
-  );
-  const selected = previous.organizationId;
-  const organizationId =
-    selected && selected !== previous.defaultOrganizationId
-      ? selected
-      : (serverDefault ??
-        previous.organizationId ??
-        previous.defaultOrganizationId);
-  return {
-    authToken: token,
-    containerId: rootContainerId ?? previous.containerId,
-    defaultOrganizationId: serverDefault ?? previous.defaultOrganizationId,
-    isAuthenticated: true,
-    isRoot: readRecordField(data, "isRoot") === true,
-    organizationId,
-    pendingInitialSignIn: false,
-    ...(twoFactorDeviceToken !== null ? { twoFactorDeviceToken } : {}),
-    userId,
-  };
-}
-
 async function runEngineRenewalLogin(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
@@ -270,8 +232,8 @@ async function runEngineRenewalLogin(input: {
 }
 
 /**
- * Re-authenticates the active session through Rust `EngineClient` after an
- * HTTP 401 on the `EngineRuntimeShell` `ApiClient`. Returns the replacement
+ * Replaces the active session after the server refused it: collects the one the
+ * Rust engine already renewed, or else signs in through it. Returns the replacement
  * session context so `EngineShellSession.renewExpired` can commit a `"renewal"`
  * without triggering a session-replacement boundary.
  */
@@ -287,6 +249,13 @@ export async function renewSessionViaEngine(
     sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
   if (!previous.authToken) {
     return { status: "refused" };
+  }
+  const renewedByEngine = await claimEngineRenewedSession(client, previous);
+  if (!isCurrent()) {
+    return null;
+  }
+  if (renewedByEngine) {
+    return { context: renewedByEngine, status: "renewed" };
   }
   const keyResolution = await resolveEngineLoginKey(
     client,

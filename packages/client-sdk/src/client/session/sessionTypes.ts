@@ -167,6 +167,11 @@ export interface Session {
    * removed (locally marked `removed` or rejected as unknown by the server).
    */
   readonly deviceSignInRemoved: boolean;
+  /**
+   * Replaces a session the server refused, signing out if it cannot be. False
+   * when the session was not replaced.
+   */
+  renewExpired(): Promise<boolean>;
   readonly isAuthenticated: boolean;
   /**
    * Platform-operator flag reported by the server at login. It only decides

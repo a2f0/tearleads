@@ -203,6 +203,31 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
     assert_eq!(logout_done["lastWorkflowResult"]["data"]["loggedOut"], true);
 }
 
+/// Saves an active enrollment for `u-1` with real device keys, returning the
+/// signing key's fingerprint.
+pub(super) fn enroll_signing_device(host: &NativeCallbackHost, device_id: &str) -> String {
+    let (dev_pub, dev_priv) = ml_dsa87_keygen(&[0x41_u8; 32]).unwrap();
+    let (dev_kem_pub, dev_kem_priv) = ml_kem1024_keygen(&[0x42_u8; 64]).unwrap();
+    let dev_fp = hex_lower(&sha256_bytes(&dev_pub));
+    let row = UserDeviceEnrollment {
+        identity_trust_domain: "https://api.example".to_owned(),
+        user_id: "u-1".to_owned(),
+        status: DeviceEnrollmentStatus::Enrolled,
+        device_id: device_id.to_owned(),
+        signing_public_key: encode_canonical_base64(&dev_pub),
+        signing_private_key: encode_canonical_base64(&dev_priv),
+        encapsulation_public_key: encode_canonical_base64(&dev_kem_pub),
+        encapsulation_secret_key: encode_canonical_base64(&dev_kem_priv),
+        key_epoch_secrets: json!([encode_canonical_base64(&[0x77_u8; 32])]).to_string(),
+        chain_version: 1,
+        chain_state_hash: "c".repeat(64),
+        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    let mut storage = HostStoragePort::new(host);
+    save_user_device_enrollment(&mut storage, &row, true).unwrap();
+    dev_fp
+}
+
 #[test]
 fn remote_auth_login_with_enrolled_device_key() {
     let (host, mut state) = setup_sync(false);
@@ -222,27 +247,7 @@ fn remote_auth_login_with_enrolled_device_key() {
             "encapsulationPublicKeyBase64": encode_canonical_base64(&root_kem_pub),
         }),
     );
-    let (dev_pub, dev_priv) = ml_dsa87_keygen(&[0x41_u8; 32]).unwrap();
-    let (dev_kem_pub, dev_kem_priv) = ml_kem1024_keygen(&[0x42_u8; 64]).unwrap();
-    let dev_fp = hex_lower(&sha256_bytes(&dev_pub));
-    let row = UserDeviceEnrollment {
-        identity_trust_domain: "https://api.example".to_owned(),
-        user_id: "u-1".to_owned(),
-        status: DeviceEnrollmentStatus::Enrolled,
-        device_id: "dev-enrolled-9".to_owned(),
-        signing_public_key: encode_canonical_base64(&dev_pub),
-        signing_private_key: encode_canonical_base64(&dev_priv),
-        encapsulation_public_key: encode_canonical_base64(&dev_kem_pub),
-        encapsulation_secret_key: encode_canonical_base64(&dev_kem_priv),
-        key_epoch_secrets: json!([encode_canonical_base64(&[0x77_u8; 32])]).to_string(),
-        chain_version: 1,
-        chain_state_hash: "c".repeat(64),
-        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-    };
-    {
-        let mut storage = HostStoragePort::new(&host);
-        save_user_device_enrollment(&mut storage, &row, true).unwrap();
-    }
+    let dev_fp = enroll_signing_device(&host, "dev-enrolled-9");
 
     let dstep1 = call_ok(
         &host,

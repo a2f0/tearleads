@@ -372,14 +372,13 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncOnWsCloseRequest,
     ) -> Result<SyncOnWsCloseResponse, Self::Error> {
-        let code = match request.code {
-            None => None,
-            Some(c) => Some(u16::try_from(c).map_err(|_| {
-                EngineProtoError::invalid_argument("'code' must be a 16-bit integer")
-            })?),
-        };
+        if request.code.is_some_and(|c| u16::try_from(c).is_err()) {
+            return Err(EngineProtoError::invalid_argument(
+                "'code' must be a 16-bit integer",
+            ));
+        }
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let effects = require_sync(self.state)?.on_ws_close(self.host, code);
+        let effects = require_sync(self.state)?.on_ws_close(self.host);
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
         Ok(SyncOnWsCloseResponse { status })

@@ -74,6 +74,7 @@ export {
   runRustEngineSeedPhraseRecovery,
   startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
+export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export {
   createEngineContainerStoreOperations,
   type EngineContainerOpsContext,

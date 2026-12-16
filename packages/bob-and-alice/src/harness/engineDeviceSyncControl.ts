@@ -23,45 +23,11 @@ interface InstalledSyncState {
 }
 
 const syncControlQueueByClient = new WeakMap<EngineClient, Promise<void>>();
-export const installedSyncStateByClient = new WeakMap<
+const installedSyncStateByClient = new WeakMap<
   EngineClient,
   InstalledSyncState
 >();
-export const renewalShellByClient = new WeakMap<EngineClient, Tearleads>();
-export const renewalPromiseByClient = new WeakMap<
-  EngineClient,
-  Promise<string | null>
->();
-export const foregroundLoginCountByClient = new WeakMap<EngineClient, number>();
-
-export function bindEngineRenewalShell(
-  engine: EngineClient,
-  shell: Tearleads,
-): void {
-  renewalShellByClient.set(engine, shell);
-}
-
-export async function runWithEngineForegroundLogin<T>(
-  engine: EngineClient,
-  work: () => Promise<T>,
-): Promise<T> {
-  const pendingRenewal = renewalPromiseByClient.get(engine);
-  if (pendingRenewal) {
-    await pendingRenewal.catch(() => null);
-  }
-  const prev = foregroundLoginCountByClient.get(engine) ?? 0;
-  foregroundLoginCountByClient.set(engine, prev + 1);
-  try {
-    return await work();
-  } finally {
-    const next = (foregroundLoginCountByClient.get(engine) ?? 1) - 1;
-    if (next <= 0) {
-      foregroundLoginCountByClient.delete(engine);
-    } else {
-      foregroundLoginCountByClient.set(engine, next);
-    }
-  }
-}
+export const shellByClient = new WeakMap<EngineClient, Tearleads>();
 
 function enqueueSyncControl(
   engine: EngineClient,

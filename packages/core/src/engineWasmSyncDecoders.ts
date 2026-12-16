@@ -365,6 +365,17 @@ function decodeOrganizationMemberships(
   );
 }
 
+function decodeLastLaneErrors(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return out;
+  }
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string") out[k] = v;
+  }
+  return out;
+}
+
 export function decodeSyncStatus(
   obj: Record<string, unknown>,
 ): EngineWasmSyncStatus {
@@ -422,21 +433,20 @@ export function decodeSyncStatus(
       prop(obj, "discoveryHttpInFlight") === undefined
         ? false
         : reqBoolean(obj, "discoveryHttpInFlight", "syncStatus"),
-    lastLaneErrors: (() => {
-      const raw = prop(obj, "lastLaneErrors");
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-        return {};
-      }
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(raw)) {
-        if (typeof v === "string") out[k] = v;
-      }
-      return out;
-    })(),
+    lastLaneErrors: decodeLastLaneErrors(prop(obj, "lastLaneErrors")),
     rootRefreshInProgress:
       prop(obj, "rootRefreshInProgress") === undefined
         ? false
         : reqBoolean(obj, "rootRefreshInProgress", "syncStatus"),
+    renewedSessionWorkflowId: optNumberOrNull(
+      obj,
+      "renewedSessionWorkflowId",
+      "syncStatus",
+    ),
+    sessionSignInRequired:
+      prop(obj, "sessionSignInRequired") === undefined
+        ? false
+        : reqBoolean(obj, "sessionSignInRequired", "syncStatus"),
     treeReady: reqBoolean(obj, "treeReady", "syncStatus"),
   };
 }

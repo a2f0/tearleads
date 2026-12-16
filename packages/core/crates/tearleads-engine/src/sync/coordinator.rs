@@ -382,12 +382,8 @@ impl SyncEngine {
     }
 
     /// Handles realtime WebSocket closure and reconnect backoff scheduling.
-    pub fn on_ws_close(
-        &mut self,
-        code: Option<u16>,
-        now_ms: u64,
-    ) -> super::realtime::RealtimeEffects {
-        let effects = self.realtime.on_socket_close(code, now_ms);
+    pub fn on_ws_close(&mut self, now_ms: u64) {
+        self.realtime.on_socket_close(now_ms);
         let (next_owed, _) = transition_owed_discovery_resume(
             self.owed_resume,
             OwedDiscoveryResumeEvent::Runtime {
@@ -396,7 +392,6 @@ impl SyncEngine {
             },
         );
         self.owed_resume = next_owed;
-        effects
     }
 
     /// Executes one deterministic coordinator tick respecting `StructuralBarrier`,

@@ -139,6 +139,15 @@ pub(crate) enum PendingHttpOp {
 }
 
 impl PendingHttpOp {
+    /// Whether a live sync pass was abandoned while its request was in flight.
+    pub(crate) const fn is_cancelled(&self) -> bool {
+        match self {
+            Self::DocumentSync(op) => op.cancelled,
+            Self::AttachmentSync(op) => op.cancelled,
+            _ => false,
+        }
+    }
+
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
             Self::MintWsTicket { request_id }

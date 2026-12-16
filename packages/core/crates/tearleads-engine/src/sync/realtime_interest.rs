@@ -85,8 +85,6 @@ pub enum RealtimeOutcomeKind {
     Normal,
     /// Initial `known_containers_ack` barrier just latched.
     InitialAcknowledged,
-    /// Socket closed with `1008`/`1013` (session revoked/unverified).
-    NeedsSessionReauth,
     /// Incoming frame was malformed, binary, or unknown and dropped fail-closed.
     DroppedMalformed,
 }
@@ -95,7 +93,7 @@ pub enum RealtimeOutcomeKind {
 /// WebSocket lifecycle transitions or incoming frames.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RealtimeEffects {
-    /// Closed lifecycle/frame outcome (`Normal`, `InitialAcknowledged`, `NeedsSessionReauth`, `DroppedMalformed`).
+    /// Closed lifecycle/frame outcome (`Normal`, `InitialAcknowledged`, `DroppedMalformed`).
     pub outcome: RealtimeOutcomeKind,
     /// Whether a root-lane container crawl is owed (`SharedWithYou` or initial ack).
     pub crawl_root_lane: bool,
