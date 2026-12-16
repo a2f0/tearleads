@@ -22,9 +22,11 @@ use crate::remote_tape::{
     is_mutating_http_request, run_in_remote_savepoint,
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
+use crate::sync_intent_eligible::{
+    record_create_target_if_posting_document, record_intent_keying_incident,
+};
 use crate::sync_intent_select::{
-    SelectedIntent, dispatch_intent_replay_lane, record_create_target_if_posting_document,
-    record_intent_keying_incident, select_next_eligible_intent,
+    SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -224,12 +226,16 @@ impl WasmSyncRuntime {
         match outcome {
             RemoteStepOutcome::Yield(request) => {
                 let mut storage = HostStoragePort::new(host);
-                record_create_target_if_posting_document(
+                if let Err(repo_err) = record_create_target_if_posting_document(
                     &mut storage,
                     &self.engine.config().app_kind,
                     &op.work,
                     &request,
-                );
+                ) {
+                    let err = SyncError::from(repo_err);
+                    self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+                    return LaneStartOutcome::Settled;
+                }
                 let request_id = self.driver.alloc_request_id();
                 op.request_id = request_id;
                 op.pending_request_digest = http_request_digest(&request);

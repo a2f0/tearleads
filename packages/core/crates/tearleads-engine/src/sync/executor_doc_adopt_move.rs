@@ -365,19 +365,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn apply_adopted_links_queues_document_move_when_local_target_differs() {
-        let mut conn = NativeSqliteConnection::open_memory().unwrap();
-        ensure_full_database_schema(&mut conn, 1_000).unwrap();
-        let now = "2026-06-01T00:00:00.000Z";
-        seed_container(&mut conn, "drafts", "org-1", Some("root"), false);
-        seed_container(&mut conn, "archive", "org-1", Some("root"), false);
+    fn seed_note_projection(
+        conn: &mut NativeSqliteConnection,
+        local_id: &str,
+        cid: &str,
+        now: &str,
+    ) {
         upsert_document_projection(
-            &mut conn,
+            conn,
             &DocumentProjectionRecord {
-                local_id: "local-1".to_owned(),
+                local_id: local_id.to_owned(),
                 document_id: None,
-                container_id: Some("archive".to_owned()),
+                container_id: Some(cid.to_owned()),
                 organization_id: Some("org-1".to_owned()),
                 document_kind: "note".to_owned(),
                 icon: None,
@@ -388,6 +387,16 @@ mod tests {
             None,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn apply_adopted_links_queues_document_move_when_local_target_differs() {
+        let mut conn = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut conn, 1_000).unwrap();
+        let now = "2026-06-01T00:00:00.000Z";
+        seed_container(&mut conn, "drafts", "org-1", Some("root"), false);
+        seed_container(&mut conn, "archive", "org-1", Some("root"), false);
+        seed_note_projection(&mut conn, "local-1", "archive", now);
 
         apply_adopted_links_and_optional_move(
             &mut conn,
@@ -436,6 +445,25 @@ mod tests {
                 (IntentLinkOperation::Link, "archive".to_owned()),
                 (IntentLinkOperation::Unlink, "drafts".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn resolve_local_move_target_detects_inflight_and_prior_moves() {
+        let mut conn = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut conn, 1_000).unwrap();
+        seed_note_projection(&mut conn, "local-1", "archive", "2026-06-01T00:00:00.000Z");
+        assert_eq!(
+            resolve_local_move_target(&mut conn, "local-1", "drafts", false).unwrap(),
+            Some("archive".to_owned())
+        );
+        assert_eq!(
+            resolve_local_move_target(&mut conn, "local-1", "archive", true).unwrap(),
+            Some("archive".to_owned())
+        );
+        assert_eq!(
+            resolve_local_move_target(&mut conn, "local-1", "archive", false).unwrap(),
+            None
         );
     }
 }

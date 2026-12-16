@@ -74,40 +74,47 @@ PeerRekeyFolder ==
 
 (* This device's own user moves the still-unsent document to another       *)
 (* readable folder before the retry completes. Local placement moves at    *)
-(* once; when RecordCreateTargets is enabled, prior create targets stay    *)
-(* recorded so the retry still recognizes its own signed birth manifest.   *)
+(* once without recording the new folder as a sent create target yet;      *)
+(* when RecordCreateTargets is enabled, previously sent create targets     *)
+(* stay recorded until Retry sends POST /documents targeting desired.      *)
 LocalMove(c) ==
   /\ pending /\ localMoves < MaxLocalMoves
   /\ c \in Containers \ Unreadable /\ c # desired
   /\ desired' = c
   /\ placed' = {c}
-  /\ createTargets' = IF RecordCreateTargets THEN createTargets \cup {c} ELSE {c}
+  /\ createTargets' = IF RecordCreateTargets THEN createTargets ELSE {c}
   /\ localMoves' = localMoves + 1
   /\ UNCHANGED <<serverVars, pending, outcome, accessLost, adopted, moveOwed,
                  listingOwed, deferred>>
 
+(* Targets recorded once Retry prepares its POST /documents for desired. *)
+AttemptedTargets ==
+  IF RecordCreateTargets THEN createTargets \cup {desired} ELSE {desired}
+
 (* The create is this device's own when this user signed it into a folder  *)
-(* this device targeted for creation. A document now linked into exactly   *)
-(* the current target is accepted wherever it was born, as before. Without *)
-(* AdoptByBirth only that current placement counts.                        *)
+(* this device targeted in POST /documents. A document now linked into     *)
+(* exactly the current target is accepted wherever it was born, as before. *)
+(* Without AdoptByBirth only that current placement counts.                *)
 OwnCreate ==
   /\ CheckCreateSigner => signer = Self
-  /\ IF AdoptByBirth THEN birth \in createTargets \/ InDesired ELSE InDesired
+  /\ IF AdoptByBirth THEN birth \in AttemptedTargets \/ InDesired ELSE InDesired
 Adoptable == OwnCreate /\ (stale => AcceptStaleBundle)
 
 (* What an honest server can make of a create this device targeted. *)
-Genuine == signer = Self /\ (birth \in (createTargets \cup {Target}) \/ InDesired)
+Genuine == signer = Self /\ (birth \in (createTargets \cup {Target, desired}) \/ InDesired)
 
 NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ links # {desired}
 
-(* The retry is refused as already existing and reads the document. A read *)
-(* the server refuses says the author lost access; a document that is not  *)
-(* the device's own create, or that it will not take, fails the pass. An   *)
-(* adoption gives the record its id, makes a staged listing due, and when  *)
-(* this device moved the unsent document away from its birth folder queues *)
-(* a placement move so the user's move reaches the server.                 *)
+(* The retry records desired before sending POST /documents, is refused as *)
+(* already existing, and reads the document. A read the server refuses     *)
+(* says the author lost access; a document that is not the device's own    *)
+(* create, or that it will not take, fails the pass. An adoption gives the *)
+(* record its id, makes a staged listing due, and when this device moved   *)
+(* the unsent document away from its birth folder queues a placement move  *)
+(* so the user's move reaches the server.                                  *)
 Retry ==
   /\ pending
+  /\ createTargets' = AttemptedTargets
   /\ IF ~Readable
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
@@ -123,7 +130,7 @@ Retry ==
               /\ placed' = IF NeedsMoveReplay THEN {desired} ELSE placed
               /\ listingOwed' = (listingOwed \/ deferred)
               /\ deferred' = FALSE
-  /\ UNCHANGED <<desired, createTargets, localMoves>>
+  /\ UNCHANGED <<desired, localMoves>>
   /\ UNCHANGED serverVars
 
 (* Replays the document.placement move queued when adoption recognized a   *)

@@ -2,9 +2,11 @@
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
 };
@@ -215,14 +217,11 @@ impl WasmSyncRuntime {
                 }
                 Ok(_) => {
                     any_succeeded = true;
-                    for doc_id in &lane.entry.outcome.discovered_document_ids {
-                        if let Ok(Some(doc)) =
-                            find_document_by_server_id(&mut storage, &app_kind, doc_id)
-                        {
-                            self.engine
-                                .request_document_sync(doc.local_id, doc_id.clone());
-                        }
-                    }
+                    self.enqueue_discovered_document_followups(
+                        &mut storage,
+                        &app_kind,
+                        &lane.entry.outcome.discovered_document_ids,
+                    );
                     self.engine
                         .scheduler_mut()
                         .settle_success(&lane.admitted_key, lane.admitted_token);
@@ -260,6 +259,27 @@ impl WasmSyncRuntime {
                 request_id,
                 request,
             });
+        }
+    }
+
+    fn enqueue_discovered_document_followups<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        discovered_ids: &[String],
+    ) {
+        for doc_id in discovered_ids {
+            if let Ok(Some(doc)) = find_document_by_server_id(storage, app_kind, doc_id) {
+                self.engine
+                    .request_document_sync(doc.local_id, doc_id.clone());
+            }
+            if get_local_intent(storage, LocalIntentLane::DocumentPlacement, doc_id)
+                .ok()
+                .flatten()
+                .is_some_and(|intent| intent.sync_status == LocalIntentSyncStatus::Pending)
+            {
+                self.engine.request_local_intents_replay();
+            }
         }
     }
 

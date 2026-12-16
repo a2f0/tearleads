@@ -98,6 +98,27 @@ test("a create retried after its document left the author's reach waits for acce
   await expectRetryConverged(world, bob, lost, device, [shared]);
 }, 240_000);
 
+async function moveUnsentDocTo(
+  device: Awaited<ReturnType<typeof lostCreateInDrafts>>["lost"]["device"],
+  localId: string,
+  targetContainerId: string,
+): Promise<void> {
+  const note = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  if (!note) throw device.failure("missing unsent document");
+  const moved = await device.sdk.containerContents
+    .documentLinks()
+    .moveDocumentToContainer({
+      expandNode: () => undefined,
+      mergeDocumentSummary: () => undefined,
+      note,
+      setLinkedContainerIdsForDocument: () => undefined,
+      targetContainerId,
+    });
+  expect(moved.note?.containerId).toBe(targetContainerId);
+}
+
 // Moving an unsent document locally before its lost create is retried keeps
 // the earlier POST /documents target recorded, so adoption still proves the
 // birth manifest is this user's own create and replays the move into Archive.
@@ -107,20 +128,7 @@ async function runOwnDeviceMoveRetry(seedOnly: boolean): Promise<void> {
     world,
     seedOnly,
   );
-  const note = (await lost.device.sdk.documents.list())?.rows.find(
-    (row) => row.id === lost.localId,
-  );
-  if (!note) throw lost.device.failure("lost its unsent document");
-  const moved = await lost.device.sdk.containerContents
-    .documentLinks()
-    .moveDocumentToContainer({
-      expandNode: () => undefined,
-      mergeDocumentSummary: () => undefined,
-      note,
-      setLinkedContainerIdsForDocument: () => undefined,
-      targetContainerId: archive.id,
-    });
-  expect(moved.note?.containerId).toBe(archive.id);
+  await moveUnsentDocTo(lost.device, lost.localId, archive.id);
   await lost.device.idle();
 
   const { device } = await retryLostCreate(world, alice, lost);
@@ -140,3 +148,54 @@ test(
   () => runOwnDeviceMoveRetry(true),
   240_000,
 );
+
+// Moving an unsent document while its POST /documents is already in flight
+// must keep the local placement in Archive and queue a document.move once the
+// 200 OK create response arrives, rather than snapping back to Drafts.
+test("moving an unsent document while its create is in flight settles in the new folder", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const root = world.root(alice);
+  const drafts = await world.createFolder(alice, root, "Drafts");
+  const archive = await world.createFolder(alice, root, "Archive");
+  const [device] = alice.devices;
+  if (!device) throw new Error("Expected Alice's device");
+
+  const inFlight = device.transport.hold(
+    "after-response",
+    (req) => req.method === "POST" && req.path === "/documents",
+  );
+  const localId = crypto.randomUUID();
+  const store = device.sdk.documents.open({
+    containerId: drafts.id,
+    localId,
+  });
+  await store.setText("moved while create was in flight");
+  const committed = await inFlight.wait();
+  expect(committed.status).toBe(200);
+  const documentId = (committed.responseBody as { id?: string } | null)?.id;
+  if (!documentId) throw new Error("Expected document id from create response");
+
+  await moveUnsentDocTo(device, localId, archive.id);
+  inFlight.release();
+  await device.idle();
+
+  const settled = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  expect(settled?.documentId).toBe(documentId);
+  expect(settled?.containerId).toBe(archive.id);
+  expect(device.failedLanes()).toEqual([]);
+  const linked = await device.sdk.containerContents
+    .documentQueries()
+    .listLinkedContainerIdsByDocumentIds([documentId]);
+  expect([...(linked.get(documentId) ?? [])]).toEqual([archive.id]);
+  const fresh = await world.newDevice(alice);
+  await fresh.holdFolder(archive.id);
+  const [inArchive, inDrafts] = await Promise.all([
+    fresh.sdk.containerContents.discoverContainerDocuments(archive.id),
+    fresh.sdk.containerContents.discoverContainerDocuments(drafts.id),
+  ]);
+  expect(inArchive.some((row) => row.documentId === documentId)).toBe(true);
+  expect(inDrafts.some((row) => row.documentId === documentId)).toBe(false);
+}, 240_000);

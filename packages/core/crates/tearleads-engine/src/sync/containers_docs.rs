@@ -13,6 +13,8 @@ use tearleads_client::repos::documents::{
     update_document_projection_container, upsert_document,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, get_container_sync_watermark,
@@ -301,24 +303,29 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             };
             let _ = upsert_document(tx, &record)?;
             if update_links {
-                let link_refs: Vec<&str> = item
-                    .linked_container_ids
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-                if let Some(proj) = get_document_projection(tx, &record.local_id)? {
-                    let proj_still_linked = proj
-                        .container_id
-                        .as_deref()
-                        .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
-                    if !proj_still_linked {
-                        update_document_projection_container(
-                            tx,
-                            &record.local_id,
-                            Some(container_id),
-                            now_iso,
-                        )?;
+                let has_pending_placement =
+                    get_local_intent(tx, LocalIntentLane::DocumentPlacement, &item.id)?
+                        .is_some_and(|intent| intent.sync_status != LocalIntentSyncStatus::Synced);
+                if !has_pending_placement {
+                    let link_refs: Vec<&str> = item
+                        .linked_container_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
+                    if let Some(proj) = get_document_projection(tx, &record.local_id)? {
+                        let proj_still_linked = proj
+                            .container_id
+                            .as_deref()
+                            .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
+                        if !proj_still_linked {
+                            update_document_projection_container(
+                                tx,
+                                &record.local_id,
+                                Some(container_id),
+                                now_iso,
+                            )?;
+                        }
                     }
                 }
                 if !is_discovered_doc_caught_up(tx, app_kind, &record, item)? {

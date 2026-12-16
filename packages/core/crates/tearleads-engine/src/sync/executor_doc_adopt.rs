@@ -2,6 +2,7 @@
 //! (`documents.document_id IS NULL`) using deterministic `derive_stable_document_id`.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, clear_document_create_targets,
     delete_document_local_records, find_document_by_server_id, get_document,
@@ -411,6 +412,9 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     if doc.document_id.is_some() {
         return Ok(None);
     }
+    let prior_targets = list_document_create_targets(tx, app_kind, &local_id)?;
+    let moved_from_prior_target =
+        !prior_targets.is_empty() && !prior_targets.iter().any(|prior| prior == container_id);
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;
     doc.access_state_hash = Some(item.current_access_state_hash.clone());
@@ -418,7 +422,24 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
         .clone_from(&item.effective_access_level);
     now_iso.clone_into(&mut doc.updated_at);
     clear_document_create_targets(tx, app_kind, &local_id)?;
-    update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
+    if moved_from_prior_target && let Some(ctr) = get_container(tx, container_id)? {
+        let move_intent_id =
+            derive_stable_document_id(&format!("adopt-move:{}:{container_id}:{now_iso}", item.id));
+        apply_adopted_links_and_optional_move(
+            tx,
+            &AdoptedLinksSpec {
+                local_id: &local_id,
+                document_id: &item.id,
+                org_id: &ctr.organization_id,
+                server_linked: &item.linked_container_ids,
+                local_move_target: Some(container_id),
+                move_intent_id: &move_intent_id,
+                now_iso,
+            },
+        )?;
+    } else {
+        update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
+    }
     Ok(Some(doc))
 }
 
