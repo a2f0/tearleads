@@ -308,15 +308,12 @@ impl WasmEngineState {
         self.resolve_blob_encryption(params)?.open_store(host)
     }
 
-    /// Opens an [`EncryptedBlobStore`] using the installed session key when
-    /// present, or a raw-byte Protobuf `(blob_key, blob_namespace)` override.
-    pub(crate) fn open_encrypted_blob_store_raw<'a, H: EngineHostCallbacks>(
+    pub(crate) fn resolve_blob_encryption_raw(
         &self,
-        host: &'a H,
         override_key: Option<(&[u8], &str)>,
-    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
+    ) -> Result<InstalledBlobEncryption, (&'static str, String)> {
         if let Some(ref installed) = self.blob_encryption {
-            return installed.open_store(host);
+            return Ok(installed.clone());
         }
         let (raw_key, namespace) = override_key.ok_or_else(|| {
             (
@@ -326,7 +323,7 @@ impl WasmEngineState {
             )
         })?;
         let (key, ns) = decode_raw_blob_key(raw_key, namespace)?;
-        InstalledBlobEncryption::new(key, ns).open_store(host)
+        Ok(InstalledBlobEncryption::new(key, ns))
     }
 }
 
@@ -362,16 +359,7 @@ pub(crate) fn decode_blob_key_params(
             "blobKeyBase64 must be canonical base64".to_owned(),
         )
     })?;
-    let key_arr: [u8; 32] = if let Ok(arr) = decoded.as_slice().try_into() {
-        decoded.zeroize();
-        arr
-    } else {
-        let len = decoded.len();
-        decoded.zeroize();
-        return Err((
-            "invalid_params",
-            format!("blobKeyBase64 must decode to exactly 32 bytes (got {len})"),
-        ));
-    };
-    Ok((Zeroizing::new(key_arr), namespace.to_owned()))
+    let res = decode_raw_blob_key(&decoded, namespace);
+    decoded.zeroize();
+    res
 }

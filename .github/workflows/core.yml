@@ -53,5 +53,24 @@ jobs:
       - name: Run Rust live-API parity suite
         run: bun run test:rust-live-api
 
+  core-oss:
+    name: OSS billing isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Bun and Rust tooling
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: bun rust
+          cache: true
+
+      - name: Ensure Rust WASM targets
+        run: rustup target add wasm32-unknown-unknown wasm32-wasip1
+
       - name: Verify OSS build without billing feature
         run: bun run --cwd packages/core check:oss-billing

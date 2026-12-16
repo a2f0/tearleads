@@ -91,6 +91,7 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       "tearleads_engine_alloc",
       "tearleads_engine_call",
       "tearleads_engine_free",
+      "tearleads_engine_proto_call",
       "tearleads_engine_result_len",
       "tearleads_engine_version_len",
       "tearleads_engine_version_ptr",

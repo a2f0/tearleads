@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createEngineProtoClients,
   NativeEngineError,
   openNativeMemoryEngine,
   openNativePersistentEngine,
@@ -103,7 +104,7 @@ describe("@tearleads/core/native unified Rust engine", () => {
     expect(() => engine.version()).toThrow(NativeEngineError);
   });
 
-  test("persistent engine propagates assertWritable lock-loss errors through engine_call", () => {
+  test("persistent engine propagates assertWritable lock-loss errors through engine_call and engine_proto_call", () => {
     class CustomLockLostError extends Error {
       constructor() {
         super("store write lock lost");
@@ -116,17 +117,22 @@ describe("@tearleads/core/native unified Rust engine", () => {
     const storeKey = new Uint8Array(32).fill(0x55);
     const blobKey = new Uint8Array(32).fill(0x66);
     let writable = true;
+    let blockedGuardCalls = 0;
     try {
       mkdirSync(blobDir, { recursive: true });
       const engine = openNativePersistentEngine(dbFile, storeKey, blobDir, {
         assertWritable: () => {
-          if (!writable) throw new CustomLockLostError();
+          if (!writable) {
+            blockedGuardCalls += 1;
+            throw new CustomLockLostError();
+          }
         },
         blobEncryption: { key: blobKey, namespace: "guard-test" },
         runtimePeerSeed: "guard-seed",
       });
       try {
         engine.migrateSchema();
+        const proto = createEngineProtoClients(engine.protoTransport());
         writable = false;
         expect(() =>
           engine.saveDocument({
@@ -135,6 +141,18 @@ describe("@tearleads/core/native unified Rust engine", () => {
             text: "should fail with CustomLockLostError",
           }),
         ).toThrow(CustomLockLostError);
+        expect(() =>
+          proto.blobs.writeBlob({
+            data: new Uint8Array([1, 2, 3]),
+            storageKey: "blocked/proto-blob",
+          }),
+        ).toThrow(CustomLockLostError);
+        const beforeClear = blockedGuardCalls;
+        expect(beforeClear).toBeGreaterThan(0);
+        // ClearSession performs best-effort staging cleanup; after lock loss it
+        // must still succeed over Protobuf just like the JSON path.
+        expect(proto.system.clearSession({}).cleared).toBe(true);
+        expect(blockedGuardCalls).toBeGreaterThan(beforeClear);
       } finally {
         engine.close();
       }

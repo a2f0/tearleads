@@ -9,10 +9,14 @@ import {
 
 const REQUIRE_WELL_FORMED_OPTION = "tearleads.core.v1.require_well_formed";
 
-export interface WellFormedGuard {
+export interface GuardPathSegment {
   readonly fieldLocalName: string;
-  readonly label: string;
   readonly repeated: boolean;
+}
+
+export interface WellFormedGuard {
+  readonly path: readonly GuardPathSegment[];
+  readonly label: string;
 }
 
 export function findWellFormedExtension(
@@ -29,35 +33,75 @@ export function findWellFormedExtension(
   return undefined;
 }
 
-function toWellFormedGuard(
+function toWellFormedLeafSegment(
   message: DescMessage,
   field: DescField,
-): WellFormedGuard {
-  const label = field.name.replaceAll("_", " ");
+): GuardPathSegment {
   if (field.fieldKind === "scalar" && field.scalar === ScalarType.STRING) {
-    return { fieldLocalName: field.localName, label, repeated: false };
+    return { fieldLocalName: field.localName, repeated: false };
   }
   if (
     field.fieldKind === "list" &&
     field.listKind === "scalar" &&
     field.scalar === ScalarType.STRING
   ) {
-    return { fieldLocalName: field.localName, label, repeated: true };
+    return { fieldLocalName: field.localName, repeated: true };
   }
   throw new Error(
     `Option ${REQUIRE_WELL_FORMED_OPTION} is only supported on string or repeated string fields (${message.typeName}.${field.name})`,
   );
 }
 
-function collectUnaryInputMessageNames(
+function childMessageForField(field: DescField): {
+  readonly message: DescMessage;
+  readonly repeated: boolean;
+} | null {
+  if (field.oneof !== undefined) {
+    return null;
+  }
+  if (field.fieldKind === "message") {
+    return { message: field.message, repeated: false };
+  }
+  if (field.fieldKind === "list" && field.listKind === "message") {
+    return { message: field.message, repeated: true };
+  }
+  return null;
+}
+
+function anyChildMessageForField(field: DescField): DescMessage | null {
+  if (field.fieldKind === "message") {
+    return field.message;
+  }
+  if (field.fieldKind === "list" && field.listKind === "message") {
+    return field.message;
+  }
+  if (field.fieldKind === "map" && field.mapKind === "message") {
+    return field.message;
+  }
+  return null;
+}
+
+function collectReachableUnaryInputNames(
   files: readonly DescFile[],
 ): ReadonlySet<string> {
   const names = new Set<string>();
+  const visit = (message: DescMessage): void => {
+    if (names.has(message.typeName)) {
+      return;
+    }
+    names.add(message.typeName);
+    for (const field of message.fields) {
+      const child = childMessageForField(field);
+      if (child !== null) {
+        visit(child.message);
+      }
+    }
+  };
   for (const file of files) {
     for (const service of file.services) {
       for (const method of service.methods) {
         if (method.methodKind === "unary") {
-          names.add(method.input.typeName);
+          visit(method.input);
         }
       }
     }
@@ -65,24 +109,53 @@ function collectUnaryInputMessageNames(
   return names;
 }
 
+function messageSubtreeHasWellFormedOption(
+  message: DescMessage,
+  option: DescExtension,
+  visited: Set<string>,
+): boolean {
+  if (visited.has(message.typeName)) {
+    return false;
+  }
+  visited.add(message.typeName);
+  for (const field of message.fields) {
+    if (getOption(field, option) === true) {
+      return true;
+    }
+    const childMessage = anyChildMessageForField(field);
+    if (
+      childMessage !== null &&
+      messageSubtreeHasWellFormedOption(childMessage, option, visited)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function validateMessageAnnotations(
   message: DescMessage,
   option: DescExtension,
-  unaryInputNames: ReadonlySet<string>,
+  reachableInputNames: ReadonlySet<string>,
 ): void {
   for (const field of message.fields) {
     if (getOption(field, option) !== true) {
       continue;
     }
-    if (!unaryInputNames.has(message.typeName)) {
+    if (!reachableInputNames.has(message.typeName)) {
       throw new Error(
-        `Option ${REQUIRE_WELL_FORMED_OPTION} is only supported on direct fields of unary RPC request messages (${message.typeName}.${field.name})`,
+        `Option ${REQUIRE_WELL_FORMED_OPTION} is only supported on unary RPC request messages and nested non-map, non-oneof request messages (${message.typeName}.${field.name})`,
       );
     }
-    toWellFormedGuard(message, field);
+    if (field.oneof !== undefined) {
+      throw new Error(
+        `Option ${REQUIRE_WELL_FORMED_OPTION} is not supported on oneof field ${message.typeName}.${field.name}`,
+      );
+    }
+    toWellFormedLeafSegment(message, field);
   }
   for (const nested of message.nestedMessages) {
-    validateMessageAnnotations(nested, option, unaryInputNames);
+    validateMessageAnnotations(nested, option, reachableInputNames);
   }
 }
 
@@ -98,11 +171,88 @@ export function validateWellFormedAnnotations(
   if (option === undefined) {
     return;
   }
-  const unaryInputNames = collectUnaryInputMessageNames(files);
+  const reachableInputNames = collectReachableUnaryInputNames(files);
   for (const file of files) {
     for (const message of file.messages) {
-      validateMessageAnnotations(message, option, unaryInputNames);
+      validateMessageAnnotations(message, option, reachableInputNames);
     }
+  }
+}
+
+function rejectUnsupportedGuardContainer(
+  message: DescMessage,
+  field: DescField,
+  option: DescExtension,
+): boolean {
+  if (field.fieldKind === "map" && field.mapKind === "message") {
+    if (messageSubtreeHasWellFormedOption(field.message, option, new Set())) {
+      throw new Error(
+        `Map field ${message.typeName}.${field.name} references message ${field.message.typeName} with ${REQUIRE_WELL_FORMED_OPTION}, which is not supported`,
+      );
+    }
+    return true;
+  }
+  if (field.oneof !== undefined) {
+    if (
+      field.fieldKind === "message" &&
+      messageSubtreeHasWellFormedOption(field.message, option, new Set())
+    ) {
+      throw new Error(
+        `Oneof field ${message.typeName}.${field.name} references message ${field.message.typeName} with ${REQUIRE_WELL_FORMED_OPTION}, which is not supported`,
+      );
+    }
+    return true;
+  }
+  return false;
+}
+
+function collectGuardsForMessage(
+  message: DescMessage,
+  option: DescExtension,
+  prefixPath: readonly GuardPathSegment[],
+  prefixLabels: readonly string[],
+  ancestors: ReadonlySet<string>,
+  out: WellFormedGuard[],
+): void {
+  const nextAncestors = new Set(ancestors);
+  nextAncestors.add(message.typeName);
+
+  for (const field of message.fields) {
+    const fieldLabel = field.name.replaceAll("_", " ");
+    const nextLabels = [...prefixLabels, fieldLabel];
+    if (getOption(field, option) === true) {
+      out.push({
+        label: nextLabels.join("."),
+        path: [...prefixPath, toWellFormedLeafSegment(message, field)],
+      });
+      continue;
+    }
+    if (rejectUnsupportedGuardContainer(message, field, option)) {
+      continue;
+    }
+    const child = childMessageForField(field);
+    if (child === null) {
+      continue;
+    }
+    if (nextAncestors.has(child.message.typeName)) {
+      if (messageSubtreeHasWellFormedOption(child.message, option, new Set())) {
+        throw new Error(
+          `Recursive message ${child.message.typeName} cannot use ${REQUIRE_WELL_FORMED_OPTION}`,
+        );
+      }
+      continue;
+    }
+    collectGuardsForMessage(
+      child.message,
+      option,
+      [
+        ...prefixPath,
+        { fieldLocalName: field.localName, repeated: child.repeated },
+      ],
+      nextLabels,
+      nextAncestors,
+      out,
+    );
   }
 }
 
@@ -117,11 +267,7 @@ export function collectFileGuards(
   for (const service of file.services) {
     for (const method of service.methods) {
       const guards: WellFormedGuard[] = [];
-      for (const field of method.input.fields) {
-        if (getOption(field, option) === true) {
-          guards.push(toWellFormedGuard(method.input, field));
-        }
-      }
+      collectGuardsForMessage(method.input, option, [], [], new Set(), guards);
       if (guards.length > 0) {
         guardsByMethod.set(`${service.typeName}/${method.name}`, guards);
       }

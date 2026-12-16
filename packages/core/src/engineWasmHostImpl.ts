@@ -25,6 +25,7 @@ import {
   writeWasmMemoryBuffer,
 } from "./engineWasmState";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
+import type { CoreWasmTransport } from "./transport";
 
 export class EngineWasmHostImpl {
   private readonly nowMs: () => number;
@@ -232,6 +233,36 @@ export class EngineWasmHostImpl {
     }
   }
 
+  coreVersion(): string {
+    const exp = this.getExports();
+    const ptr = exp.tearleads_engine_version_ptr() >>> 0;
+    const len = exp.tearleads_engine_version_len() >>> 0;
+    return decodeUtf8(readWasmMemorySlice(exp, ptr, len));
+  }
+
+  callRawProto(requestBytes: Uint8Array): Uint8Array {
+    const exp = this.getExports();
+    if (requestBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+      throw new Error(
+        `[invalid_params] proto request (${requestBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES}-byte limit`,
+      );
+    }
+    return invokeWasmCommandRaw(
+      exp,
+      exp.tearleads_engine_proto_call,
+      requestBytes,
+      (e, p, l, c, err) => this.handleWasmTrap(e, p, l, c, err),
+      (e, p, l) => this.freeWasmOrPoison(e, p, l),
+    );
+  }
+
+  protoTransport(): CoreWasmTransport {
+    return {
+      coreVersion: () => this.coreVersion(),
+      dispatch: (requestBytes) => this.callRawProto(requestBytes),
+    };
+  }
+
   callJson(
     method: string,
     params: Record<string, unknown>,
@@ -247,6 +278,7 @@ export class EngineWasmHostImpl {
       }
       respBytes = invokeWasmCommandRaw(
         exp,
+        exp.tearleads_engine_call,
         reqBytes,
         (e, p, l, c, err) => this.handleWasmTrap(e, p, l, c, err),
         (e, p, l) => this.freeWasmOrPoison(e, p, l),

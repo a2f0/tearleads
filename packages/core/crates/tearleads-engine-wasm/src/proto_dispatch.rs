@@ -29,7 +29,11 @@ pub(crate) struct EngineProtoError {
 }
 
 impl EngineProtoError {
-    pub(crate) fn decode(err: &DecodeError) -> Self {
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "passed as fn(DecodeError) -> Self to generated service dispatchers"
+    )]
+    pub(crate) fn from_decode(err: DecodeError) -> Self {
         Self {
             code: ErrorCode::DecodeError,
             message: format!("failed to decode request payload: {err}"),
@@ -39,13 +43,6 @@ impl EngineProtoError {
     pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
         Self {
             code: ErrorCode::InvalidArgument,
-            message: message.into(),
-        }
-    }
-
-    pub(crate) fn resource_exhausted(message: impl Into<String>) -> Self {
-        Self {
-            code: ErrorCode::ResourceExhausted,
             message: message.into(),
         }
     }
@@ -121,8 +118,9 @@ pub fn dispatch_engine_proto_with_state<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     request_bytes: &[u8],
 ) -> Vec<u8> {
-    let response = match RpcRequest::decode(request_bytes) {
-        Ok(request) => dispatch_decoded_request(host, state, &request),
+    let mut request = RpcRequest::default();
+    let response = match request.merge(request_bytes) {
+        Ok(()) => dispatch_decoded_request(host, state, &request),
         Err(err) => error_response(
             ErrorCode::DecodeError,
             format!("failed to decode request: {err}"),
@@ -140,29 +138,35 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
     let payload = request.payload.as_slice();
     let mut ctx = EngineDispatchCtx { host, state };
 
-    let dispatched = dispatch_engine_system_service(&mut ctx, method, payload, |err| {
-        EngineProtoError::decode(&err)
-    })
-    .or_else(|| {
-        dispatch_engine_blob_service(&mut ctx, method, payload, |err| {
-            EngineProtoError::decode(&err)
-        })
-    })
-    .or_else(|| {
-        dispatch_engine_thumbnail_service(&mut ctx, method, payload, |err| {
-            EngineProtoError::decode(&err)
-        })
-    })
-    .or_else(|| {
-        dispatch_engine_slice_service(&mut ctx, method, payload, |err| {
-            EngineProtoError::decode(&err)
-        })
-    });
+    let dispatched =
+        dispatch_engine_system_service(&mut ctx, method, payload, EngineProtoError::from_decode)
+            .or_else(|| {
+                dispatch_engine_blob_service(
+                    &mut ctx,
+                    method,
+                    payload,
+                    EngineProtoError::from_decode,
+                )
+            })
+            .or_else(|| {
+                dispatch_engine_thumbnail_service(
+                    &mut ctx,
+                    method,
+                    payload,
+                    EngineProtoError::from_decode,
+                )
+            })
+            .or_else(|| {
+                dispatch_engine_slice_service(
+                    &mut ctx,
+                    method,
+                    payload,
+                    EngineProtoError::from_decode,
+                )
+            });
     #[cfg(feature = "billing")]
     let dispatched = dispatched.or_else(|| {
-        dispatch_engine_billing_service(&mut ctx, method, payload, |err| {
-            EngineProtoError::decode(&err)
-        })
+        dispatch_engine_billing_service(&mut ctx, method, payload, EngineProtoError::from_decode)
     });
 
     match dispatched {

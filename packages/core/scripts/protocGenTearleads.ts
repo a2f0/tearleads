@@ -44,6 +44,72 @@ function printServiceInterface(
   f.print();
 }
 
+function emitGuardSegment(
+  f: GeneratedFile,
+  guard: WellFormedGuard,
+  assertWellFormedImport: ImportSymbol,
+  index: number,
+  currentExpr: string,
+  indent: string,
+  loopDepth: number,
+): void {
+  const segment = guard.path[index];
+  if (segment === undefined) {
+    return;
+  }
+  const nextExpr = `${currentExpr}?.${segment.fieldLocalName}`;
+  const isLeaf = index === guard.path.length - 1;
+  if (segment.repeated) {
+    const itemVar = loopDepth === 0 ? "item" : `item${loopDepth}`;
+    f.print(indent, "for (const ", itemVar, " of ", nextExpr, " ?? []) {");
+    if (isLeaf) {
+      f.print(
+        indent,
+        "  ",
+        assertWellFormedImport,
+        "(",
+        f.string(guard.label),
+        ", ",
+        itemVar,
+        ");",
+      );
+    } else {
+      emitGuardSegment(
+        f,
+        guard,
+        assertWellFormedImport,
+        index + 1,
+        itemVar,
+        `${indent}  `,
+        loopDepth + 1,
+      );
+    }
+    f.print(indent, "}");
+    return;
+  }
+  if (isLeaf) {
+    f.print(
+      indent,
+      assertWellFormedImport,
+      "(",
+      f.string(guard.label),
+      ", ",
+      nextExpr,
+      ");",
+    );
+    return;
+  }
+  emitGuardSegment(
+    f,
+    guard,
+    assertWellFormedImport,
+    index + 1,
+    nextExpr,
+    indent,
+    loopDepth,
+  );
+}
+
 function printMethodGuards(
   f: GeneratedFile,
   guards: readonly WellFormedGuard[],
@@ -53,31 +119,15 @@ function printMethodGuards(
     return;
   }
   for (const guard of guards) {
-    if (guard.repeated) {
-      f.print(
-        "      for (const item of request?.",
-        guard.fieldLocalName,
-        " ?? []) {",
-      );
-      f.print(
-        "        ",
-        assertWellFormedImport,
-        "(",
-        f.string(guard.label),
-        ", item);",
-      );
-      f.print("      }");
-    } else {
-      f.print(
-        "      ",
-        assertWellFormedImport,
-        "(",
-        f.string(guard.label),
-        ", request?.",
-        guard.fieldLocalName,
-        ");",
-      );
-    }
+    emitGuardSegment(
+      f,
+      guard,
+      assertWellFormedImport,
+      0,
+      "request",
+      "      ",
+      0,
+    );
   }
 }
 

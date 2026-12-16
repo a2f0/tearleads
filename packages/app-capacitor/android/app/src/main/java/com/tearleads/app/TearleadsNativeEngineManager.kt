@@ -14,12 +14,12 @@ internal interface TearleadsEngineBackend {
 }
 
 /**
- * JNI bridge for the full native Rust Tearleads engine (`libtearleads_native` ABI v4).
+ * JNI bridge for the full native Rust Tearleads engine (`libtearleads_native`).
  * Loads gracefully inside `try/catch (UnsatisfiedLinkError)` so builds without bundled
  * Android native libraries compile and pass JVM unit tests cleanly.
  */
 internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
-    private const val EXPECTED_ABI_VERSION = 4
+    private const val EXPECTED_ABI_VERSION = 5
 
     val isAvailable: Boolean = loadLibraries()
 

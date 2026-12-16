@@ -21,6 +21,7 @@ import type {
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
 import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
+import type { CoreWasmTransport } from "./transport";
 
 export interface EngineDeleteDocumentResult {
   readonly localId: string;
@@ -320,5 +321,7 @@ export interface EngineWasmHostBase
   extends EngineDomainMethods,
     EngineWasmSyncMethods {
   readonly state: EngineWasmHostState;
+  callRawProto(requestBytes: Uint8Array): Uint8Array;
+  protoTransport(): CoreWasmTransport;
   dispose(): void;
 }

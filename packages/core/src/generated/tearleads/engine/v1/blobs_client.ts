@@ -24,14 +24,17 @@ export function createEngineBlobServiceClient(transport: CoreWasmTransport): Eng
   return {
     writeBlob(request) {
       assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/WriteBlob", WriteBlobRequestSchema, WriteBlobResponseSchema, request);
     },
     readBlob(request) {
       assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/ReadBlob", ReadBlobRequestSchema, ReadBlobResponseSchema, request);
     },
     deleteBlob(request) {
       assertWellFormedString("storage key", request?.storageKey);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBlobService/DeleteBlob", DeleteBlobRequestSchema, DeleteBlobResponseSchema, request);
     },
     listBlobInfo(request) {

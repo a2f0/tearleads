@@ -40,7 +40,7 @@ function encSleb(n: number): number[] {
 }
 
 /**
- * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
+ * Minimal valid WASM module matching the 7 `tearleads_engine_*` exports where
  * `tearleads_engine_call` succeeds on calls #1 (`installBlobKey`) and #2
  * (`version`) and traps via `unreachable` on call #3.
  */
@@ -80,6 +80,7 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ["tearleads_engine_alloc", 0x00, 0],
     ["tearleads_engine_call", 0x00, 1],
     ["tearleads_engine_free", 0x00, 2],
+    ["tearleads_engine_proto_call", 0x00, 1],
     ["tearleads_engine_result_len", 0x00, 3],
     ["tearleads_engine_version_ptr", 0x00, 4],
     ["tearleads_engine_version_len", 0x00, 5],

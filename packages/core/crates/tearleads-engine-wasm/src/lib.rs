@@ -230,5 +230,6 @@ const _: tracing::level_filters::LevelFilter = tracing::level_filters::STATIC_MA
 #[cfg(target_arch = "wasm32")]
 pub use wasm_abi::{
     tearleads_engine_alloc, tearleads_engine_call, tearleads_engine_free,
-    tearleads_engine_result_len, tearleads_engine_version_len, tearleads_engine_version_ptr,
+    tearleads_engine_proto_call, tearleads_engine_result_len, tearleads_engine_version_len,
+    tearleads_engine_version_ptr,
 };

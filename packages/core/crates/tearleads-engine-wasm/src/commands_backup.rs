@@ -16,7 +16,7 @@ use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::session_state::WasmEngineState;
+use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 
 /// Upper bound on backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (256 MiB).
@@ -96,6 +96,61 @@ pub(crate) fn parse_optional_kdf_iterations(
 pub(crate) type HostEncryptedBlobStore<'a, H> =
     EncryptedBlobStore<HostBlobStore<'a, H>, PureRustBulkCrypto, HostRng<'a, H>>;
 
+pub(crate) fn write_blob_with_encryption<H: EngineHostCallbacks>(
+    host: &H,
+    enc: &InstalledBlobEncryption,
+    storage_key: &str,
+    bytes: &[u8],
+) -> Result<(), (&'static str, String)> {
+    if bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
+        return Err((
+            "resource_exhausted",
+            format!(
+                "blob payload ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
+                bytes.len()
+            ),
+        ));
+    }
+    let mut blobs = enc.open_store(host)?;
+    blobs
+        .write_blob(storage_key, bytes)
+        .map_err(crate::cmd_errors::blob_err)
+}
+
+pub(crate) fn read_blob_with_encryption<H: EngineHostCallbacks>(
+    host: &H,
+    enc: &InstalledBlobEncryption,
+    storage_key: &str,
+) -> Result<Option<Vec<u8>>, (&'static str, String)> {
+    let mut blobs = enc.open_store(host)?;
+    let Some(mut plain) = blobs
+        .read_blob(storage_key)
+        .map_err(crate::cmd_errors::blob_err)?
+    else {
+        return Ok(None);
+    };
+    if plain.len() > MAX_BACKUP_ARCHIVE_BYTES {
+        let len = plain.len();
+        plain.zeroize();
+        return Err((
+            "resource_exhausted",
+            format!("blob payload ({len} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"),
+        ));
+    }
+    Ok(Some(plain))
+}
+
+pub(crate) fn delete_blob_with_encryption<H: EngineHostCallbacks>(
+    host: &H,
+    enc: &InstalledBlobEncryption,
+    storage_key: &str,
+) -> Result<(), (&'static str, String)> {
+    let mut blobs = enc.open_store(host)?;
+    blobs
+        .delete_blob(storage_key)
+        .map_err(crate::cmd_errors::blob_err)
+}
+
 pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
@@ -104,10 +159,11 @@ pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     let storage_key = req_str(params, "storageKey")?;
     let mut bytes = decode_bounded_base64(params, "dataBase64", "blob payload")?;
     let byte_length = bytes.len();
-    let mut blobs = state.open_encrypted_blob_store(host, params)?;
-    let res = blobs.write_blob(storage_key, &bytes);
+    let res = state
+        .resolve_blob_encryption(params)
+        .and_then(|enc| write_blob_with_encryption(host, &enc, storage_key, &bytes));
     bytes.zeroize();
-    res.map_err(crate::cmd_errors::blob_err)?;
+    res?;
     Ok(json!({
         "storageKey": storage_key,
         "byteLength": byte_length,
@@ -120,28 +176,23 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
-    let mut blobs = state.open_encrypted_blob_store(host, params)?;
-    let maybe_bytes = blobs
-        .read_blob(storage_key)
-        .map_err(crate::cmd_errors::blob_err)?;
-    let data_b64 = match maybe_bytes {
-        Some(mut plain) => {
-            if plain.len() > MAX_BACKUP_ARCHIVE_BYTES {
-                let len = plain.len();
-                plain.zeroize();
-                return Err((
-                    "blob_error",
-                    format!(
-                        "blob payload ({len} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"
-                    ),
-                ));
-            }
-            let encoded = encode_canonical_base64(&plain);
-            plain.zeroize();
-            Some(encoded)
-        }
-        None => None,
-    };
+    let enc = state.resolve_blob_encryption(params)?;
+    let maybe_bytes =
+        read_blob_with_encryption(host, &enc, storage_key).map_err(|(tag, msg)| {
+            (
+                if tag == "resource_exhausted" {
+                    "blob_error"
+                } else {
+                    tag
+                },
+                msg,
+            )
+        })?;
+    let data_b64 = maybe_bytes.map(|mut plain| {
+        let encoded = encode_canonical_base64(&plain);
+        plain.zeroize();
+        encoded
+    });
     Ok(json!({
         "storageKey": storage_key,
         "dataBase64": data_b64,
@@ -154,10 +205,8 @@ pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
-    let mut blobs = state.open_encrypted_blob_store(host, params)?;
-    blobs
-        .delete_blob(storage_key)
-        .map_err(crate::cmd_errors::blob_err)?;
+    let enc = state.resolve_blob_encryption(params)?;
+    delete_blob_with_encryption(host, &enc, storage_key)?;
     Ok(json!({
         "storageKey": storage_key,
         "deleted": true,

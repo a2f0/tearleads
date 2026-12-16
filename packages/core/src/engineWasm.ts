@@ -59,6 +59,17 @@ export type {
   EngineSeedVerifyLocalResult,
   EngineSetContainerIconInput,
 } from "./engineMutationTypes";
+export {
+  BlobInfoAttachmentKind,
+  BlobInfoSortDirection,
+  BlobInfoSortKey,
+  BlobThumbnailStatus,
+  createEngineProtoClients,
+  type EngineProtoClients,
+  OrganizationBillingPhaseKind,
+  OrganizationBillingStatus,
+  OrganizationBillingSubscriptionSource,
+} from "./engineProtoClients";
 export type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailCandidate,
@@ -309,7 +320,9 @@ export function createEngineWasmHost(
   return {
     ...domain,
     ...sync,
+    callRawProto: (requestBytes) => core.callRawProto(requestBytes),
     dispose: () => core.dispose(),
+    protoTransport: () => core.protoTransport(),
     get state() {
       return core.state;
     },

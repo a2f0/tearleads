@@ -1,66 +1,14 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { dirtyEngineSlicesForMethod } from "./engineSliceHelpers";
+import { createEngineWasmHost } from "./engineWasm";
 import {
-  createEngineWasmHost,
-  type EngineWasmBlobStore,
-  type EngineWasmSqliteDatabase,
-} from "./engineWasm";
+  createBunSqliteAdapter,
+  createMemoryBlobStore,
+  ENGINE_WASM_PATH,
+} from "./engineWasm.testUtils";
 import { isNativeLibraryAvailable, openNativeMemoryEngine } from "./native";
-
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../pkg/engine/tearleads_engine_wasm.wasm",
-);
-
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
-  return {
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
-    exec(sql, options) {
-      const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        const rows = stmt.values(...rawBindings);
-        if (options?.resultRows) {
-          for (const row of rows) {
-            options.resultRows.push(row as unknown[]);
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...rawBindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
-      }
-    },
-  };
-}
-
-function createMemoryBlobStore(): EngineWasmBlobStore {
-  const map = new Map<string, Uint8Array>();
-  return {
-    deleteBlob(key) {
-      map.delete(key);
-    },
-    readBlob(key) {
-      return map.get(key) ?? null;
-    },
-    writeBlob(key, bytes) {
-      map.set(key, bytes.slice());
-    },
-  };
-}
 
 describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
   test("exercises query commands on tearleads_engine_wasm.wasm", async () => {
