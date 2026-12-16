@@ -81,6 +81,7 @@ export interface EngineProjectionContainerNode {
 export interface EngineSetContainerPrimaryDocumentInput {
   readonly containerId: string;
   readonly documentId?: string | null;
+  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }
