@@ -30,20 +30,14 @@ import {
 
 export { unwrapContainerKekPath } from "../containerKek/containerKekPath";
 export { ContainerKekHistoryUnavailableError } from "../containerKek/containerKekPathHistory";
-export {
-  assertDocumentCreateSignedBy,
-  assertDocumentCreateSigner,
-  readServedDocumentCreate,
-} from "./documentCreateSigner";
+
 export { shouldRetryWithFreshProjection } from "./freshProjectionRetry";
 export {
   buildRotatedDocumentContentKeyBundle,
   collectContainerKeksForDocumentSync,
-  DocumentContentKeyUnavailableError,
   DocumentHistoryUnavailableError,
   unwrapContentKeyTargetForKind,
   unwrapDocumentContentKeyFromBundle,
-  unwrapDocumentContentKeyFromWriterProjection,
   unwrapDocumentContentKeyTarget,
   wrapDocumentContentKeyForCreate,
 } from "./projectionContentKeys";

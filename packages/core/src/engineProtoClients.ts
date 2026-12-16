@@ -15,6 +15,22 @@ import {
   createEngineContainerServiceClient,
 } from "./generated/tearleads/engine/v1/containers_client";
 import {
+  createAsyncEngineDocumentServiceClient,
+  createEngineDocumentServiceClient,
+} from "./generated/tearleads/engine/v1/documents_client";
+import {
+  createAsyncEngineOrgServiceClient,
+  createEngineOrgServiceClient,
+} from "./generated/tearleads/engine/v1/org_client";
+import {
+  createAsyncEngineQueryServiceClient,
+  createEngineQueryServiceClient,
+} from "./generated/tearleads/engine/v1/queries_client";
+import {
+  createAsyncEngineDocumentSessionServiceClient,
+  createEngineDocumentSessionServiceClient,
+} from "./generated/tearleads/engine/v1/sessions_client";
+import {
   createAsyncEngineSliceServiceClient,
   createEngineSliceServiceClient,
 } from "./generated/tearleads/engine/v1/slices_client";
@@ -47,6 +63,27 @@ export {
   ContainerTombstoneReason,
 } from "./generated/tearleads/engine/v1/containers_pb";
 export {
+  AuthoredPrincipalMutationKind,
+  IdentityPinProvenance,
+  OrgDeviceDocumentUsageCategory,
+  UnreadablePolicyJournalReason,
+} from "./generated/tearleads/engine/v1/org_pb";
+export {
+  ListAllDocumentsSort,
+  PendingDownloadObjectKind,
+  PendingDownloadReason,
+  QueryScopeKind,
+  SearchItemKind,
+  SearchSortDirection,
+  SearchSortKey,
+} from "./generated/tearleads/engine/v1/queries_pb";
+export {
+  DocumentSessionAction,
+  DocumentSessionCommitMode,
+  DocumentSessionWriteAccess,
+  TextSpliceEncoding,
+} from "./generated/tearleads/engine/v1/sessions_pb";
+export {
   RealtimeState,
   RemoteWorkflowKind,
   SyncHttpMethod,
@@ -66,6 +103,10 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
     containers: createEngineContainerServiceClient(transport),
+    documents: createEngineDocumentServiceClient(transport),
+    org: createEngineOrgServiceClient(transport),
+    queries: createEngineQueryServiceClient(transport),
+    sessions: createEngineDocumentSessionServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
@@ -91,6 +132,10 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     billing: createAsyncEngineBillingServiceClient(transport),
     blobs: createAsyncEngineBlobServiceClient(transport),
     containers: createAsyncEngineContainerServiceClient(transport),
+    documents: createAsyncEngineDocumentServiceClient(transport),
+    org: createAsyncEngineOrgServiceClient(transport),
+    queries: createAsyncEngineQueryServiceClient(transport),
+    sessions: createAsyncEngineDocumentSessionServiceClient(transport),
     slices: createAsyncEngineSliceServiceClient(transport),
     system: createAsyncEngineSystemServiceClient(transport),
     thumbnails: createAsyncEngineThumbnailServiceClient(transport),

@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
@@ -13,6 +14,7 @@ use tearleads_engine::crdt::empty_version_vector;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::step_attach::HydratedAttachmentDownload;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::session_state::WasmEngineState;
 
 /// Maximum completed download entries retained in memory (newest first).
@@ -55,6 +57,7 @@ impl CompletedDownloadItem {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn to_json(&self) -> Value {
         match self {
             Self::Document {
@@ -128,11 +131,14 @@ impl CompletedDownloadHistory {
         true
     }
 
+    pub(crate) fn items_newest_first(&self) -> impl Iterator<Item = &CompletedDownloadItem> {
+        self.entries.iter().rev().map(|(_, item)| item)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn encode_newest_first(&self) -> Vec<Value> {
-        self.entries
-            .iter()
-            .rev()
-            .map(|(_, item)| item.to_json())
+        self.items_newest_first()
+            .map(CompletedDownloadItem::to_json)
             .collect()
     }
 }
@@ -229,6 +235,7 @@ pub(crate) fn record_completed_attachment_downloads<S: StoragePort + ?Sized>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_download_history(state: &WasmEngineState) -> Value {
     let items = state
         .sync
@@ -237,6 +244,7 @@ pub(crate) fn cmd_list_download_history(state: &WasmEngineState) -> Value {
     json!({ "items": items })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_clear_download_history(state: &mut WasmEngineState) -> Value {
     let cleared = state
         .sync

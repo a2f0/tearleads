@@ -49,7 +49,7 @@ const CONTAINER_MUTATION_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
-const DELETE_PURGE_SLICES: &[SliceId] = &[
+pub(crate) const DELETE_PURGE_SLICES: &[SliceId] = &[
     SliceId::Explorer,
     SliceId::DocumentSession,
     SliceId::DocumentHistory,
@@ -336,7 +336,7 @@ pub(crate) fn handle_discard_blocked_container_create<H: EngineHostCallbacks>(
     })
 }
 
-fn bump_delete_purge_slices(
+pub(crate) fn bump_delete_purge_slices(
     state: &mut crate::session_state::WasmEngineState,
     effects: &[tearleads_client::execution::HostEffect],
 ) {

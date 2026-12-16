@@ -11,10 +11,6 @@ import { registerClientSQLiteCommitGuard } from "../../sqlite/sqliteCommitGuards
 import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, runSerializedSqlMutation } from "../../sqlite/sqlSchema";
 import { settleAttachmentRemovalMarker } from "./internal/attachmentRemovalMarkerPersistence";
-import {
-  applyContainerDocumentTombstonesWithExec,
-  type ContainerDocumentTombstonePlacementRemoval,
-} from "./internal/containerDocumentTombstones";
 import { createStoredDocumentWithHistoryCheckpoint } from "./internal/createDocumentWithHistoryCheckpoint";
 import { discardStoredDocumentToShell } from "./internal/discardDocument";
 import {
@@ -65,7 +61,6 @@ import { documentSyncQueuePersistence } from "./internal/syncQueuePersistence";
 import { settleQueuedDocumentUpdatesInTransaction } from "./records/documentPendingUpdatePersistence";
 import { installDocumentPeerRebase } from "./records/peerRebaseInstall";
 import type {
-  ContainerDocumentTombstoneInput,
   DiscardDocumentToShellResult,
   DocumentsPersistence,
   RelinkPersistedDocumentInput,
@@ -83,7 +78,6 @@ export type {
   AttachmentRemovalMarkerSettlement,
   AttachmentRemovalRows,
   AttachmentStagingRows,
-  ContainerDocumentTombstoneInput,
   DiscardDocumentToShellResult,
   DocumentPeerRebaseInstall,
   DocumentPeerRebaseRecord,
@@ -179,21 +173,6 @@ export async function upsertDiscoveredDocuments(
     assertCurrent,
   );
   return [...summaries];
-}
-
-export async function applyContainerDocumentTombstones(
-  execSql: ExecSql,
-  tombstones: ReadonlyArray<ContainerDocumentTombstoneInput>,
-  removePlacementRows: ContainerDocumentTombstonePlacementRemoval,
-): Promise<DocumentSummary[]> {
-  return runSerializedSqlMutation(execSql, async (lockedExecSql) => {
-    await sqlDocumentsPersistence.ensureSchema(lockedExecSql);
-    return applyContainerDocumentTombstonesWithExec(
-      lockedExecSql,
-      tombstones,
-      removePlacementRows,
-    );
-  });
 }
 
 // Reserves fixed binds for `documentSummaryJoin` (`app_kind`) and the hidden

@@ -16,7 +16,7 @@ function keyingVerificationErrorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-export function projectionIntegrityErrorCode(
+function projectionIntegrityErrorCode(
   error: unknown,
 ): ProjectionIntegrityErrorCode | null {
   if (

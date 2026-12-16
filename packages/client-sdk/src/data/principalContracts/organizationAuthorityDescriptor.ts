@@ -1,5 +1,5 @@
 import type { ReferencedPrincipalHead } from "@tearleads/crypto";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 
 export type OrganizationGroupHead = ReferencedPrincipalHead & {
@@ -94,22 +94,6 @@ export function normalizeOrganizationGroupHeads(
     throw new Error("Organization authority descriptor has duplicate groups");
   }
   return sorted;
-}
-
-export function encodeOrganizationAuthorityDescriptor(
-  descriptor: OrganizationAuthorityDescriptor,
-): string {
-  return bytesToBase64(
-    new TextEncoder().encode(
-      JSON.stringify({
-        version: descriptor.version,
-        organizationId: descriptor.organizationId,
-        adminGroupId: descriptor.adminGroupId,
-        memberGroupId: descriptor.memberGroupId,
-        groupHeads: normalizeOrganizationGroupHeads(descriptor.groupHeads),
-      }),
-    ),
-  );
 }
 
 export function parseOrganizationAuthorityDescriptor(

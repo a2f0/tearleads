@@ -3,18 +3,22 @@
 //! `discardUnreadablePolicyJournal`) and parameter parsers for
 //! `remoteOrgWorkflow`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
-use tearleads_engine::admin::org_usage::{
-    PendingBlobDeletionsQuery, measure_organization_device_data_usage,
-};
+use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::admin::org_usage::measure_organization_device_data_usage;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_engine::admin::policy_journal::{
-    AuthoredPrincipalMutation, DeviceSignerScope, JournalReadResult, PrincipalMutationJournalScope,
-    UnreadableJournalReason, abandon_journaled_principal_mutation,
-    discard_unreadable_journaled_principal_mutation, read_journaled_principal_mutation,
+    AuthoredPrincipalMutation, JournalReadResult, UnreadableJournalReason,
+    abandon_journaled_principal_mutation, discard_unreadable_journaled_principal_mutation,
+    read_journaled_principal_mutation,
 };
+use tearleads_engine::admin::policy_journal::{DeviceSignerScope, PrincipalMutationJournalScope};
 use tearleads_engine::admin::policy_mutations::{
     MemberEncryptionTarget, PrincipalHeadRef, PrincipalMemberEnvelope,
 };
@@ -23,7 +27,9 @@ use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands::{opt_bool, opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands::opt_bool;
+use crate::commands::{opt_str, req_str};
 use crate::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
 };
@@ -34,6 +40,7 @@ use crate::commands_remote_org_parse::{
     LeaveOrgPayload, OwnedRetirementPin, parse_extended_org_workflow_spec,
 };
 use crate::commands_remote_org_remat::GroupCommitRematSpec;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
@@ -255,6 +262,7 @@ pub(crate) fn parse_journal_scope(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_authored_mutation(
     value: &Value,
 ) -> Result<AuthoredPrincipalMutation, (&'static str, String)> {
@@ -360,6 +368,7 @@ pub(crate) fn parse_org_workflow_spec(
 }
 
 /// Pure-local command: `measureOrgDeviceDataUsage`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_measure_org_device_data_usage<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -396,6 +405,7 @@ pub(crate) fn cmd_measure_org_device_data_usage<H: EngineHostCallbacks>(
 }
 
 /// Pure-local command: `getPolicyJournalStatus`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_get_policy_journal_status<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -423,6 +433,7 @@ pub(crate) fn cmd_get_policy_journal_status<H: EngineHostCallbacks>(
 }
 
 /// Pure-local command: `abandonPolicyJournal`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_abandon_policy_journal<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -450,6 +461,7 @@ pub(crate) fn cmd_abandon_policy_journal<H: EngineHostCallbacks>(
 }
 
 /// Pure-local command: `discardUnreadablePolicyJournal`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_discard_unreadable_policy_journal<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

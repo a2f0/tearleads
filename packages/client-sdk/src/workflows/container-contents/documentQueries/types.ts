@@ -1,55 +1,32 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { SyncWatermark } from "@tearleads/validators/response";
-import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
+import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 import type {
   DiscoveredDocumentInput,
   DocumentListAvatar,
   DocumentSummary,
 } from "../../../data/documents/documentSummary";
-import type { ContainerDocumentTombstoneInput } from "../../../data/persistence/documents/documentsPersistence";
 import type { LocalSyncNotice } from "../../../data/sync/syncAttention";
-import type { ContainerDocumentListingRecord } from "../documentDiscovery/documentDiscoveryTypes";
 import type { PendingWriteQueueItem } from "../pendingWrites/pendingWritesTypes";
-import type { ContainerContentsWorkflowSqlRuntime } from "../runtime";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
-import type { PendingDownloadQueueItem } from "./pendingDownloads";
-
-export type { ContainerDocumentListingRecord, PendingDownloadQueueItem };
-
-export interface RecoveryFolder {
-  containerId: string;
-  organizationId: string;
-  name: string;
-  icon: string | null;
-  pendingUpdateCount: number;
-  hasStructuralIntent: boolean;
-  revision: string;
-}
-
-export interface RecoveryOrganizationQueryInput {
-  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  currentOrganizationId: string | null;
-}
-
-export interface RecoverySummary {
-  /** Recovery items and notices attributed to the active org or unattributed local state. */
-  readonly activeOrgItemCount: number;
-  /** Recovery items and notices attributed to organizations no longer in `accessibleOrganizationIds`. */
-  readonly detachedOrgItemCount: number;
-  readonly noticeCount: number;
-  readonly orphanedDocumentCount: number;
-  /** Queued folder moves whose target parent container is missing locally. */
-  readonly pendingFolderMoveCount: number;
-  readonly retainedFolderCount: number;
-  readonly totalCount: number;
-}
 
 export interface ContainerDocumentLinkInput {
   containerIds: ReadonlyArray<string>;
   documentId: string;
 }
 
-export type ContainerDocumentTombstone = ContainerDocumentTombstoneInput;
+export interface ContainerDocumentTombstone {
+  containerId: string;
+  documentId: string;
+  accessEpoch: number;
+  linkedContainerIds: ReadonlyArray<string>;
+  updatedAt: string;
+}
+
+export interface ContainerDocumentListingRecord {
+  readonly watermark: SyncWatermark | null;
+  readonly settled: boolean;
+}
 
 export type ContainerItemSortKey = "name" | "type" | "created" | "modified";
 export type ContainerItemSortDirection = "asc" | "desc";
@@ -71,7 +48,6 @@ export type ContainerItemRow =
       updatedAt: string | null;
     }
   | {
-      /** Null without an avatar, or until its bytes are on this device. */
       avatar: DocumentListAvatar | null;
       containerId: string | null;
       createdAt: string | null;
@@ -108,12 +84,8 @@ export interface ContainerDocumentSidebarWindow {
   totalCount: number;
 }
 
-export type ContainerDocumentQueriesRuntime =
-  ContainerContentsWorkflowSqlRuntime;
-
 export interface ListContainerItemWindowInput {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  /** Null selects the virtual orphaned-documents recovery collection. */
   containerId: string | null;
   currentOrganizationId?: string | null | undefined;
   limit: number;
@@ -123,13 +95,61 @@ export interface ListContainerItemWindowInput {
   visibleSystemSlots?: ReadonlyArray<ContainerSystemSlot> | undefined;
 }
 
+export interface RecoveryFolder {
+  containerId: string;
+  organizationId: string;
+  name: string;
+  icon: string | null;
+  pendingUpdateCount: number;
+  hasStructuralIntent: boolean;
+  revision: string;
+}
+
+export interface RecoveryOrganizationQueryInput {
+  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  currentOrganizationId: string | null;
+}
+
+export interface RecoverySummary {
+  readonly activeOrgItemCount: number;
+  readonly detachedOrgItemCount: number;
+  readonly noticeCount: number;
+  readonly orphanedDocumentCount: number;
+  readonly pendingFolderMoveCount: number;
+  readonly retainedFolderCount: number;
+  readonly totalCount: number;
+}
+
+interface PendingContentDownload {
+  localId: string;
+  documentId: string;
+  objectKind: "document" | "container";
+  title: string | null;
+  reason: "initial" | "continuation";
+  lastError: string | null;
+}
+
+interface PendingAttachmentDownload {
+  localId: string;
+  documentId: string;
+  objectKind: "attachment";
+  title: string;
+  reason: "initial";
+  lastError: string | null;
+  slotId: string;
+  fileName: string;
+}
+
+export type PendingDownloadQueueItem =
+  | PendingContentDownload
+  | PendingAttachmentDownload;
+
 export type SetLinkedContainerIdsForDocument = (
   documentId: string,
   containerIds: ReadonlyArray<string>,
 ) => void;
 
 export interface ContainerDocumentQueries {
-  /** Read a hydrated linked document by cross-device identity, never a local id. */
   loadContainerDocumentSummary(input: {
     containerId: string;
     documentId: string;
@@ -156,7 +176,6 @@ export interface ContainerDocumentQueries {
   hasOrphanedDocuments(input: RecoveryOrganizationQueryInput): Promise<boolean>;
   listContainerDocumentSidebarWindow(input: {
     accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-    /** Null selects the virtual orphaned-documents recovery collection. */
     containerId: string | null;
     currentOrganizationId?: string | null | undefined;
     documentKind?: string | undefined;

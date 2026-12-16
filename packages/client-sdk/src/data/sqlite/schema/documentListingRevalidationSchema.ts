@@ -36,7 +36,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  *   can still settle a repeated debt while newer debts stay protected.
  * - `requestedAt`: When this device last recorded the request.
  */
-export const documentListingRevalidations = sqliteTable(
+const documentListingRevalidations = sqliteTable(
   "document_listing_revalidations",
   {
     localId: text("local_id").notNull(),

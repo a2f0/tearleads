@@ -12,7 +12,6 @@ export function ensureDocumentProjectionTables(
   return ensureSqlTables(execSql, documentProjectionTables);
 }
 
-export { recordCommittedSeedProgressInTransaction } from "./committedSeedProgress";
 export { MAX_PENDING_UPDATE_REKEYS } from "./documentPendingUpdatePersistence";
 export type {
   DocumentRecord,
@@ -22,12 +21,5 @@ export type {
   QueuedPendingUpdateRecord,
 } from "./documentPersistenceTypes";
 export type { QueuedUpdateReplacement } from "./documentQueuedUpdateReplacement";
-export {
-  documentRecordSelection,
-  mapSelectedDocumentRecord,
-} from "./documentRecordPersistence";
+
 export { DocumentRecordRepository } from "./documentRecordRepository";
-export {
-  type DocumentPeerRebaseInstall,
-  installDocumentPeerRebase,
-} from "./peerRebaseInstall";

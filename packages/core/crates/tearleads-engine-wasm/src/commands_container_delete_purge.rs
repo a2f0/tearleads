@@ -18,6 +18,7 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
@@ -282,6 +283,7 @@ fn ensure_container_intents_idle(
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn remote_mode_status_json(
     state: &WasmEngineState,
     effects: &[HostEffect],
@@ -291,19 +293,6 @@ pub(crate) fn remote_mode_status_json(
         rt.status_json_with_workflow(effects, workflow)
     });
     json!({ "mode": "remote", "syncStatus": status })
-}
-
-fn start_delete_purge_tape<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    spec: ContainerDeletePurgeSpec,
-    require_creds: bool,
-    label: &str,
-    now_ms: u64,
-) -> Result<Value, (&'static str, String)> {
-    let (effects, workflow) =
-        start_delete_purge_tape_raw(host, state, spec, require_creds, label, now_ms)?;
-    Ok(remote_mode_status_json(state, &effects, workflow.as_ref()))
 }
 
 #[inline(never)]
@@ -409,14 +398,24 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
     Ok(PurgeContainerOutcome::Remote { effects, workflow })
 }
 
-#[inline(never)]
-pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
+pub(crate) enum PurgeDocumentOutcome {
+    Local {
+        deleted: bool,
+        document_id: String,
+        purged_at: String,
+    },
+    Remote {
+        effects: Vec<HostEffect>,
+        workflow: Option<Value>,
+    },
+}
+
+pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let requested_doc_id = opt_str(params, "documentId")?;
+    local_id: &str,
+    requested_doc_id: Option<&str>,
+) -> Result<PurgeDocumentOutcome, (&'static str, String)> {
     let now_ms = host.now_ms();
     let existing = {
         let mut storage = HostStoragePort::new(host);
@@ -449,15 +448,13 @@ pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
         } else {
             false
         };
-        return Ok(json!({
-            "mode": "local",
-            "deleted": deleted,
-            "documentId": local_id,
-            "purgedAt": format_epoch_ms_iso(now_ms),
-            "reclaimedBlobStorageKeys": [],
-        }));
+        return Ok(PurgeDocumentOutcome::Local {
+            deleted,
+            document_id: local_id.to_owned(),
+            purged_at: format_epoch_ms_iso(now_ms),
+        });
     };
-    start_delete_purge_tape(
+    let (effects, workflow) = start_delete_purge_tape_raw(
         host,
         state,
         ContainerDeletePurgeSpec::PurgeDocument {
@@ -467,5 +464,33 @@ pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
         true,
         "purgeDocument",
         now_ms,
-    )
+    )?;
+    Ok(PurgeDocumentOutcome::Remote { effects, workflow })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let requested_doc_id = opt_str(params, "documentId")?;
+    match purge_document_core(host, state, local_id, requested_doc_id)? {
+        PurgeDocumentOutcome::Local {
+            deleted,
+            document_id,
+            purged_at,
+        } => Ok(json!({
+            "mode": "local",
+            "deleted": deleted,
+            "documentId": document_id,
+            "purgedAt": purged_at,
+            "reclaimedBlobStorageKeys": [],
+        })),
+        PurgeDocumentOutcome::Remote { effects, workflow } => {
+            Ok(remote_mode_status_json(state, &effects, workflow.as_ref()))
+        }
+    }
 }

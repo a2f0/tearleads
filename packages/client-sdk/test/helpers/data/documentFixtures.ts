@@ -13,26 +13,15 @@ import {
 
 export {
   createAuthor,
-  createDeepNonCanonicalRecord,
   createProjection,
   createUserContainerWrap,
   fixtureHash,
-  writerKeyResolver,
 } from "./documentFixturePrimitives";
 export {
-  createLinkSetResponseFromRequest,
-  createPendingUpdateRecord,
-  createPreparedUpdate,
   createResponse,
-  createResponseFromRequest,
-  createSignedSyncResponseUpdate,
-  createSyncFixture,
-  createSyncResponse,
   FIXTURE_CONTENT_KEY_COMMITMENT,
   getOnlyTarget,
-  projectionPathRefs,
 } from "./documentResponseFixtures";
-export { writerProjectionEvidence } from "./documentWriterProjectionFixtures";
 
 async function createContainerWrap(input: {
   childContainerKeyEpochId: string;
@@ -268,102 +257,5 @@ export async function createWrappedProjection(): Promise<WrappedProjectionFixtur
     rootContainerKek,
     rootContainerKeyEpochId,
     secretKey: keyPair.secretKey,
-  };
-}
-
-export async function createSiblingProjection(input: {
-  baseProjection: ContainerWriterProjectionResponse;
-  rootContainerKek: Uint8Array;
-}): Promise<{
-  projection: ContainerWriterProjectionResponse;
-  siblingContainerKek: Uint8Array;
-  siblingContainerKeyEpochId: string;
-}> {
-  const rootManifest = input.baseProjection.path[0];
-  const rootKek = input.baseProjection.containerKeks[0];
-  if (!rootManifest || !rootKek) {
-    throw new Error("Expected root projection fixture");
-  }
-
-  const siblingContainerId = "sibling-container";
-  const siblingManifestHash = await fixtureHash("sibling-container-manifest");
-  const siblingEventHash = await fixtureHash("sibling-container-event");
-  const siblingKeyEpochHash = await fixtureHash("sibling-container-key-epoch");
-  const siblingKeyTargetHash = await fixtureHash(
-    "sibling-container-key-target",
-  );
-  const siblingContainerKek = crypto.getRandomValues(new Uint8Array(32));
-  const siblingContainerKeyEpochId = await computeContainerKekMaterialId({
-    containerId: siblingContainerId,
-    keyEpoch: 1,
-    keyMaterial: siblingContainerKek,
-  });
-  const siblingWrap = await createContainerWrap({
-    childContainerKeyEpochId: siblingContainerKeyEpochId,
-    childKek: siblingContainerKek,
-    parentContainerId: rootKek.containerId,
-    parentContainerKeyEpochId: rootKek.containerKeyEpochId,
-    parentKeyEpochHash: rootKek.keyEpochHash,
-    parentKek: input.rootContainerKek,
-    wrapManifestHash: siblingManifestHash,
-  });
-
-  return {
-    projection: {
-      policyEvidence: {
-        organization: null,
-        organizationPayloads: [],
-        groups: [],
-      },
-      containerId: siblingContainerId,
-      organizationId: input.baseProjection.organizationId,
-      path: [
-        rootManifest,
-        {
-          event: {
-            event: {},
-            body: {},
-            eventHash: siblingEventHash,
-          },
-          manifest: {},
-          manifestHash: siblingManifestHash,
-          state: {
-            containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-              containerId: siblingContainerId,
-              keyMaterial: siblingContainerKek,
-            }),
-            containerId: siblingContainerId,
-            organizationId: input.baseProjection.organizationId,
-          },
-        },
-      ],
-      containerKeks: [
-        rootKek,
-        {
-          containerId: siblingContainerId,
-          accessManifestHash: siblingManifestHash,
-          containerKeyEpochId: siblingContainerKeyEpochId,
-          containerKeyEpoch: 1,
-          keyEpoch: {
-            id: siblingContainerKeyEpochId,
-            containerId: siblingContainerId,
-            keyEpoch: 1,
-            accessManifestHash: siblingManifestHash,
-            parentContainerKeyEpochId: rootKek.containerKeyEpochId,
-            createdByEventHash: siblingEventHash,
-            createdByManifestHash: siblingManifestHash,
-          },
-          keyEpochHash: siblingKeyEpochHash,
-          keyTargetHash: siblingKeyTargetHash,
-          parentContainerKeyEpochId: rootKek.containerKeyEpochId,
-          containerManifestHistory: [],
-          keyring: null,
-          recipientTargets: [{}],
-          wraps: [siblingWrap],
-        },
-      ],
-    },
-    siblingContainerKek,
-    siblingContainerKeyEpochId,
   };
 }

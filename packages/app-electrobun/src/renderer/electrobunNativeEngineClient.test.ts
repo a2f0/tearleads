@@ -106,7 +106,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
             ok: true,
             responseJson: JSON.stringify({
               ok: true,
-              result: { contacts: [] },
+              result: { found: false, workflowId: 1 },
             }),
           };
         }
@@ -139,8 +139,15 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
         version: "0.1.0",
       },
     });
-    const listRes = await client.dispatch({ method: "listContacts" });
-    expect(listRes).toEqual({ contacts: [], kind: "contacts" });
+    const claimRes = await client.dispatch({
+      claimToken: "tok-1",
+      method: "takeRemoteWorkflowResult",
+      workflowId: 1,
+    });
+    expect(claimRes).toEqual({
+      kind: "remoteWorkflowResult",
+      result: { found: false, workflowId: 1 },
+    });
     await client.close();
     expect(seenMethods).toEqual(["open", "proto", "call", "close"]);
   });

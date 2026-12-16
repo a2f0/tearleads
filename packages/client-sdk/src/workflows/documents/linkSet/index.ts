@@ -61,17 +61,10 @@ import {
   resolveLinkSetBundleArtifacts,
 } from "./linkSetBundleArtifacts";
 import {
-  assertDocumentLinkAuthorizationPathCapacity,
-  assertDocumentLinkTargetCapacity,
   assertLinkSetWriteKeksCurrent,
   buildLinkSetTargetEnvelopes,
   deriveDocumentLinkSetTargetState,
 } from "./linkSetTargets";
-
-export {
-  assertDocumentLinkAuthorizationPathCapacity,
-  assertDocumentLinkTargetCapacity,
-};
 
 // Resolve the organization a link/unlink mutation belongs to: the document's
 // own org (from its manifest), which must equal the target container's org —

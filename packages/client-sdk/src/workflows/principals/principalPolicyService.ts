@@ -1,25 +1,15 @@
-import type { PrincipalPolicyHistoryProgressOptions } from "@tearleads/crypto";
-import type { PrincipalPolicyPageCurrent } from "@tearleads/validators/response";
 import { rethrowKeyingVerificationError } from "../../data/keyingProjectionVerification/error";
 import {
   assertProjectionVerificationCurrent,
   isProjectionVerificationCancelledError,
   type ReferencedPrincipalPolicyWarmer,
 } from "../../data/keyingProjectionVerification/types";
-import { principalPolicyReferenceFromBundle } from "../../data/principalContracts/principalPolicyAdminSigners";
-import { directoryHistoryProtection } from "../../data/principals/principalHistoryScopeProtection";
 import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import { errorMessage } from "../../data/shared/errorMessage";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
-import type { AcknowledgedPrincipalCurrentInput } from "./acknowledgements/acknowledgedPrincipalCurrents";
 import {
   createGroupPagePrefetchController,
   isOrganizationPolicyColdInSqlite,
 } from "./principalPolicyGroupPrefetch";
-import {
-  apiPrincipalPolicyPageReader,
-  type PrincipalPolicyPageReader,
-} from "./principalPolicyHistoryReader";
 import {
   createPrincipalPolicyCurrentResolver,
   type PrincipalPolicyCollaborators,
@@ -40,7 +30,7 @@ type PolicyResolver = NonNullable<
  */
 export type PrincipalPolicyOperation = object;
 
-export function createPrincipalPolicyOperation(): PrincipalPolicyOperation {
+function createPrincipalPolicyOperation(): PrincipalPolicyOperation {
   return {};
 }
 
@@ -48,16 +38,6 @@ export interface PrincipalPolicyWarmerOptions {
   readonly preferLocalCurrent?: boolean;
   readonly operation?: PrincipalPolicyOperation | undefined;
 }
-
-/** A runtime snapshot carrying the policy service its producer bound, and its executor. */
-export interface PrincipalPolicyRuntime {
-  readonly infra: { readonly execSql: ExecSql };
-  readonly principalPolicies: PrincipalPolicyService;
-}
-
-let collaboratorsOf: (
-  service: PrincipalPolicyService,
-) => PrincipalPolicyCollaborators;
 
 /**
  * Principal Policy: recovers, verifies, and prefetches the principal policy
@@ -69,10 +49,6 @@ let collaboratorsOf: (
  */
 export class PrincipalPolicyService {
   readonly #policies: PrincipalPolicyCollaborators;
-
-  static {
-    collaboratorsOf = (service) => service.#policies;
-  }
 
   constructor(collaborators: PrincipalPolicyCollaborators) {
     this.#policies = collaborators;
@@ -214,62 +190,4 @@ async function prefetchReferences(
   } finally {
     groupPrefetch.cleanup();
   }
-}
-
-export interface CurrentPrincipalMutationLeaseContext {
-  readonly protection: PrincipalPolicyHistoryProgressOptions;
-  readonly stillCurrent: () => boolean;
-  readonly resolveCurrentPolicy: PrincipalPolicyCurrentResolver;
-  readonly historyReader: PrincipalPolicyPageReader;
-  readonly directoryRecovery: (
-    current: PrincipalPolicyPageCurrent,
-  ) => AcknowledgedPrincipalCurrentInput["recovery"];
-}
-
-export type CurrentPrincipalMutationLease = <T>(
-  callerCurrent: () => boolean,
-  work: (context: CurrentPrincipalMutationLeaseContext) => Promise<T>,
-) => Promise<T>;
-
-/**
- * One lifetime fence and private custody boundary for every current-policy
- * mutation. It hands the snapshot's private history protection to `work`, so
- * it stays off the class and out of the package root: a public runtime view
- * carrying the service cannot reach it.
- */
-export function createCurrentPrincipalMutationLease(
-  service: PrincipalPolicyService,
-): CurrentPrincipalMutationLease | undefined {
-  const policies = collaboratorsOf(service);
-  const lease = policies.withPrincipalHistoryProtection;
-  const resolveCurrentPolicy = createPrincipalPolicyCurrentResolver(policies);
-  const historyReader = apiPrincipalPolicyPageReader(policies.apiClient);
-  if (!lease || !resolveCurrentPolicy || !historyReader) return undefined;
-  return async <T>(
-    callerCurrent: () => boolean,
-    work: (context: CurrentPrincipalMutationLeaseContext) => Promise<T>,
-  ): Promise<T> =>
-    lease(async ({ protection, stillCurrent: leaseCurrent }) => {
-      let active = true;
-      const stillCurrent = () => active && leaseCurrent() && callerCurrent();
-      try {
-        assertProjectionVerificationCurrent(stillCurrent);
-        const result = await work({
-          protection,
-          stillCurrent,
-          resolveCurrentPolicy,
-          historyReader,
-          directoryRecovery: (current) => ({
-            historyReader,
-            expectedHead: principalPolicyReferenceFromBundle(current),
-            protection: directoryHistoryProtection(protection),
-            resolveTrustedUserIdentity: policies.resolveTrustedUserIdentity,
-          }),
-        });
-        assertProjectionVerificationCurrent(stillCurrent);
-        return result;
-      } finally {
-        active = false;
-      }
-    });
 }

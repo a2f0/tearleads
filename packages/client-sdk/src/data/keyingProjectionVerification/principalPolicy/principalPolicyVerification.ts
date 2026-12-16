@@ -66,18 +66,11 @@ function principalPolicyReferenceLabel(
  * yet. Sync passes discriminate on this type to defer the affected container
  * and retry on a later trigger, rather than failing the whole pass.
  */
-export class PrincipalPolicyNotCachedError extends Error {
+class PrincipalPolicyNotCachedError extends Error {
   constructor(referenceLabel: string) {
     super(`Principal policy ${referenceLabel} is not cached`);
     this.name = "PrincipalPolicyNotCachedError";
   }
-}
-
-export function isPrincipalPolicyNotCachedError(error: unknown): boolean {
-  return (
-    error instanceof PrincipalPolicyNotCachedError ||
-    (error instanceof Error && error.name === "PrincipalPolicyNotCachedError")
-  );
 }
 
 type OrganizationAdminPolicyInput = {

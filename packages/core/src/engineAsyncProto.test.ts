@@ -202,12 +202,126 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       const emptyTrashRes = await asyncHost.emptyTrash(sysTrash.container.id);
       expect(emptyTrashRes).toMatchObject({ mode: "local" });
 
+      // Document & session RPCs also route over CoreAsyncTransport with 0 JSON calls.
+      const savedDoc = await asyncHost.saveDocument({
+        containerId: "async-root",
+        documentKind: "note",
+        localId: "async-doc-1",
+        organizationId: "org-async",
+        text: "Hello async proto",
+      });
+      expect(savedDoc.title).toBe("Hello async proto");
+      expect((await asyncHost.readDocument("async-doc-1")).text).toBe(
+        "Hello async proto",
+      );
+      expect(await asyncHost.listDocuments("async-root")).toHaveLength(1);
+      expect(await asyncHost.listDocumentContainerLinks("async-doc-1")).toEqual(
+        ["async-root"],
+      );
+      expect(await asyncHost.listDocumentHistory("async-doc-1")).toHaveLength(
+        1,
+      );
+      const sess = await asyncHost.openDocumentSession({
+        localId: "async-doc-1",
+      });
+      expect(sess.text).toBe("Hello async proto");
+      const edited = await asyncHost.applyDocumentSessionEdit({
+        edit: { kind: "setText", text: "Updated async proto" },
+        localId: "async-doc-1",
+      });
+      expect(edited.text).toBe("Updated async proto");
+      expect(
+        (await asyncHost.inspectDocumentHistory({ localId: "async-doc-1" }))
+          .stopCount,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        (await asyncHost.inspectDocumentBlame({ localId: "async-doc-1" })).blame
+          .documentKind,
+      ).toBe("note");
+      expect((await asyncHost.closeDocumentSession("async-doc-1")).closed).toBe(
+        true,
+      );
+      expect((await asyncHost.runIndexBackfillBatch()).done).toBe(true);
+      expect(
+        (await asyncHost.deleteDocument("async-doc-1", { force: true }))
+          .deleted,
+      ).toBe(true);
+
+      // Query + Org Protobuf methods also route over CoreAsyncTransport with zero JSON calls.
+      expect((await asyncHost.listAllDocuments()).totalCount).toBe(0);
+      expect(await asyncHost.loadDocumentSummary("missing-doc")).toBeNull();
+      expect(await asyncHost.searchDocuments("async")).toEqual([]);
+      expect(
+        (
+          await asyncHost.searchDocumentsDetailed({
+            allowEmptyQuery: true,
+            query: "",
+            scope: "global",
+          })
+        ).totalCount,
+      ).toBeGreaterThanOrEqual(0);
+      expect(await asyncHost.queryCalendar("2026-01-01", "2026-12-31")).toEqual(
+        [],
+      );
+      expect((await asyncHost.listCalendarSources()).sources).toEqual([]);
+      expect(await asyncHost.listContacts()).toEqual([]);
+      expect(await asyncHost.listContactIdentityCandidates()).toEqual([]);
+      expect(
+        (await asyncHost.listPendingWrites()).totalCount,
+      ).toBeGreaterThanOrEqual(1);
+      expect(await asyncHost.listPendingDownloads()).toEqual([]);
+      expect(await asyncHost.listDownloadHistory()).toEqual([]);
+      expect(await asyncHost.clearDownloadHistory()).toEqual({
+        cleared: false,
+      });
+      expect(await asyncHost.dismissLocalSyncNotice("missing")).toEqual({
+        dismissed: false,
+        id: "missing",
+      });
+      expect(await asyncHost.getBoundUserId("api.example", "fp-1")).toBeNull();
+      expect(
+        (await asyncHost.listLocalOrganizations()).length,
+      ).toBeGreaterThanOrEqual(1);
+      expect((await asyncHost.getOrgReadModel("org-1")).organizationId).toBe(
+        "org-1",
+      );
+      expect(
+        (await asyncHost.listOrgSyncPauses()).pausedOrganizationIds,
+      ).toEqual([]);
+      expect(await asyncHost.setOrgSyncPause("org-1", true)).toEqual({
+        organizationId: "org-1",
+        paused: true,
+        pausedCount: 1,
+      });
+      expect(await asyncHost.listLocalIntents()).toEqual([]);
+      expect(await asyncHost.listLocalSyncNotices()).toEqual([]);
+      expect(
+        await asyncHost.recordSecurityIncident({
+          code: "async_test",
+          evidenceHashes: { digest: "sha256:abcd" },
+          objectId: "doc-1",
+          objectKind: "document",
+          operation: "verify",
+          organizationId: "org-1",
+          trustDomain: "api.example",
+        }),
+      ).toMatchObject({ code: "async_test", organizationId: "org-1" });
+      expect(await asyncHost.listSecurityIncidents()).toHaveLength(1);
+      expect(
+        await asyncHost.getDeviceEnrollment("api.example", "u-1"),
+      ).toBeNull();
+      expect(
+        (await asyncHost.measureOrgDeviceDataUsage("org-1")).organizationId,
+      ).toBe("org-1");
+
       expect(jsonMethods).toEqual([]);
-      expect(protoCalls).toBeGreaterThanOrEqual(34);
+      expect(protoCalls).toBeGreaterThanOrEqual(70);
 
       // Unmigrated methods continue routing over callJson cleanly.
-      expect(await asyncHost.listContacts()).toEqual([]);
-      expect(jsonMethods).toEqual(["listContacts"]);
+      expect((await asyncHost.getSliceSnapshot("contacts")).slice).toBe(
+        "contacts",
+      );
+      expect(jsonMethods).toEqual(["getSliceSnapshot"]);
     } finally {
       native.close();
     }

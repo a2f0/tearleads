@@ -158,8 +158,6 @@ const baseConfig = {
         "src/workflows/blobs/index.ts",
         "src/workflows/containers/index.ts",
         "src/workflows/documents/index.ts",
-        "src/workflows/container-contents/index.ts",
-        "src/workflows/organizations/index.ts",
         "src/workflows/principals/index.ts",
       ],
       project: ["src/**/*.ts", "test/**/*.ts"],

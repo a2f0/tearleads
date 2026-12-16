@@ -2,7 +2,9 @@
 //! folder, pending download queue, and focused document blame command handlers
 //! for `tearleads-engine-wasm`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::repos::documents::get_document;
@@ -11,21 +13,30 @@ use tearleads_engine::editing::{
     CONTAINER_METADATA_APP_KIND, ProjectionContainerNode, RecoveryFolder, discard_recovery_folder,
     list_recovery_folders, set_container_primary_document,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::editing::{DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT};
 use tearleads_engine::editing::{
-    DOCUMENTS_APP_KIND, DocumentHistoryViewer, MAX_BLAME_CHARACTER_COUNT,
-    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
+    DocumentAttributionInterval, DocumentBlameReport, DocumentHistoryViewer,
     compute_document_blame_report, count_pending_downloads as count_engine_pending_downloads,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::editing::{
+    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
     list_pending_downloads,
 };
 use tearleads_viewmodels::slice::SliceId;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_limit, opt_str, req_str};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_container_mutations::auto_enqueue_metadata_sync;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_documents::derive_record_peer_id;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_sessions_encode::encode_blame_report;
-use crate::commands_sessions_parse::{map_editing_error, parse_attribution_segments};
+use crate::commands_sessions_parse::map_editing_error;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_sessions_parse::parse_attribution_segments;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::host_bridge::{HostRng, format_epoch_ms_iso};
@@ -64,6 +75,7 @@ fn encode_recovery_folder(folder: &RecoveryFolder) -> Value {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_pending_download(item: &PendingDownloadQueueItem) -> Value {
     match item {
         PendingDownloadQueueItem::Content {
@@ -199,6 +211,7 @@ pub(crate) fn cmd_discard_recovery_folder<H: EngineHostCallbacks>(
     }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_pending_downloads<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {
@@ -208,6 +221,36 @@ pub(crate) fn cmd_list_pending_downloads<H: EngineHostCallbacks>(
     Ok(json!({ "items": encoded }))
 }
 
+pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
+    host: &H,
+    local_id: &str,
+    app_kind: &str,
+    max_characters: usize,
+    stop_index: Option<isize>,
+    segments: &[DocumentAttributionInterval],
+) -> Result<(usize, isize, DocumentBlameReport), (&'static str, String)> {
+    let mut storage = HostStoragePort::new(host);
+    let Some(mut viewer) =
+        DocumentHistoryViewer::open_from_storage(&mut storage, app_kind, local_id)
+            .map_err(|err| map_editing_error(&err))?
+    else {
+        return Err((
+            "not_found",
+            format!("no persisted history found for document '{local_id}'"),
+        ));
+    };
+    let stop_count = viewer.stops().len();
+    let latest_index = isize::try_from(stop_count).unwrap_or(0) - 1;
+    let target_index = stop_index.unwrap_or(latest_index);
+    let doc = viewer
+        .checkout_at(target_index)
+        .map_err(|err| map_editing_error(&err))?;
+    let report = compute_document_blame_report(doc, segments, max_characters)
+        .map_err(|err| map_editing_error(&err))?;
+    Ok((stop_count, target_index, report))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -238,27 +281,9 @@ pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
             })?)
         }
     };
-
-    let mut storage = HostStoragePort::new(host);
-    let Some(mut viewer) =
-        DocumentHistoryViewer::open_from_storage(&mut storage, app_kind, local_id)
-            .map_err(|err| map_editing_error(&err))?
-    else {
-        return Err((
-            "not_found",
-            format!("no persisted history found for document '{local_id}'"),
-        ));
-    };
-    let stop_count = viewer.stops().len();
-    let latest_index = isize::try_from(stop_count).unwrap_or(0) - 1;
-    let target_index = stop_index.unwrap_or(latest_index);
-    let doc = viewer
-        .checkout_at(target_index)
-        .map_err(|err| map_editing_error(&err))?;
     let segs = segments.as_deref().unwrap_or(&[]);
-    let report = compute_document_blame_report(doc, segs, max_characters)
-        .map_err(|err| map_editing_error(&err))?;
-
+    let (stop_count, target_index, report) =
+        inspect_document_blame_core(host, local_id, app_kind, max_characters, stop_index, segs)?;
     Ok(json!({
         "localId": local_id,
         "stopCount": stop_count,

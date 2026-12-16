@@ -23,12 +23,12 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_bool, opt_str, req_str};
-use crate::commands_container_delete_purge::cmd_purge_document;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_container_delete_purge::{
-    DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core,
+    DeleteContainerOutcome, PurgeContainerOutcome, cmd_purge_document, delete_container_core,
     purge_or_empty_trash_core, remote_mode_status_json,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
 use crate::commands_documents::derive_record_peer_id;
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,8 +74,11 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
         "purgeContainer" => Some(cmd_purge_container(host, state, params)),
         #[cfg(not(target_arch = "wasm32"))]
         "emptyTrash" => Some(cmd_empty_trash(host, state, params)),
+        #[cfg(not(target_arch = "wasm32"))]
         "purgeDocument" => Some(cmd_purge_document(host, state, params)),
+        #[cfg(not(target_arch = "wasm32"))]
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
+        #[cfg(not(target_arch = "wasm32"))]
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
         "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, state, params)),

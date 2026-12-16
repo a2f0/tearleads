@@ -29,18 +29,6 @@ import type { DocumentRecord } from "../../persistence/documents/records";
 import type { DocumentDekLogApi } from "./documentDek/documentDekLogFetch";
 import type { DocumentSyncSubmitFailure } from "./sync/syncSubmitFailure";
 
-export {
-  DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-  DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
-} from "@tearleads/crypto";
-export const DOCUMENT_CONTENT_RECORD_KEY_INFO_DOMAIN =
-  "tearleads.document.content-record-key-info";
-export const DOCUMENT_CONTENT_RECORD_PLAINTEXT_HASH_KEY_INFO_DOMAIN =
-  "tearleads.document.content-record-plaintext-hash-key-info";
-export const DOCUMENT_CONTENT_RECORD_AAD_DOMAIN =
-  "tearleads.document.content-record-aad";
-export const TEXT_ENCODER = new TextEncoder();
-
 export type DocumentCreateAuthor = ContainerMutationAuthor;
 
 export interface BuildDocumentCreatePlanInput {
@@ -78,57 +66,6 @@ export interface DocumentCreatePlan {
 export interface MaterializedDocumentCreatePlan {
   contentKey: Uint8Array;
   plan: DocumentCreatePlan;
-}
-
-export interface DocumentCreateApi {
-  // Lets idempotent create inspect an expected already-exists conflict.
-  createDocumentResult(
-    input: DocumentCreateRequest,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: DocumentCreateResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  getContainerWriterProjection(
-    containerId: string,
-  ): Promise<ContainerWriterProjectionResponse | null>;
-  // Result-returning variant used by the create path so a terminal projection
-  // fetch failure (e.g. a 402 billing block or a 403 after access revocation)
-  // can be persisted to the write queue instead of collapsing to a silent
-  // null.
-  getContainerWriterProjectionResult(
-    containerId: string,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: ContainerWriterProjectionResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  // Needed to adopt an existing remote document on a create conflict: the
-  // committed manifest, content-key bundle and KEK targets are refetched here
-  // (the create response that carried them was lost).
-  // Result-returning, like the container read above: a refused read of the
-  // committed document is persisted to the write queue.
-  getDocumentWriterProjectionResult(
-    documentId: string,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: DocumentWriterProjectionResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  evictContainerWriterProjection(containerId: string): void;
-  primeDocumentWriterProjection(
-    documentId: string,
-    projection: DocumentWriterProjectionResponse,
-  ): void;
 }
 
 export interface CreateRemoteDocumentResult {

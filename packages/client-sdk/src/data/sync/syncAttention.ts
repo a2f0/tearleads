@@ -184,27 +184,6 @@ export interface SyncFailureClassificationInput {
   readonly status: number | null;
 }
 
-export const INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES = {
-  blocked: "missing_local_container",
-  denied: "move_access_denied",
-  unavailable: "destination_deleted",
-} as const satisfies Record<string, SyncRefusalCode>;
-
-export function resolveIntentSyncStatusFallbackCode(
-  syncStatus: string | null | undefined,
-): SyncRefusalCode | null {
-  switch (syncStatus) {
-    case "unavailable":
-      return INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES.unavailable;
-    case "blocked":
-      return INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES.blocked;
-    case "denied":
-      return INTENT_SYNC_STATUS_FALLBACK_REFUSAL_CODES.denied;
-    default:
-      return null;
-  }
-}
-
 /**
  * Maps a structured HTTP or workflow refusal into the closed `SyncRefusalCode`
  * taxonomy via `tearleads-client`.

@@ -70,7 +70,7 @@ async function predecessorBridgeMatchesKeyring(input: {
  * disagreement so the caller falls back cleanly to `WrapBackstop` via
  * `GET /documents/{documentId}/dek-log`.
  */
-export async function openVerifiedDocumentKeyringEntries(input: {
+async function openVerifiedDocumentKeyringEntries(input: {
   readonly bundle: Pick<
     DocumentContentKeyBundleResponse,
     "contentKeyEpoch" | "predecessorBridge" | "sealedKeyring"

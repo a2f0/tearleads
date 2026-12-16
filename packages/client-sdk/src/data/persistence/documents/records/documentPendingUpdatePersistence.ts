@@ -66,7 +66,7 @@ function mapSelectedPendingUpdate(
 }
 
 /** The ids among `localIds` (one app kind) with at least one queued update. */
-export async function listLocalIdsWithQueuedUpdates(
+async function listLocalIdsWithQueuedUpdates(
   db: QueueRead,
   appKind: string,
   localIds: readonly string[],

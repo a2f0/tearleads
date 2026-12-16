@@ -47,9 +47,17 @@ type BackupStreamMethodKey =
 
 type SyncProtoWorkflowMethodKey =
   | BackupStreamMethodKey
+  | "abandonPolicyJournal"
+  | "clearDownloadHistory"
   | "discardRecoveryFolder"
+  | "discardUnreadablePolicyJournal"
+  | "getPolicyJournalStatus"
+  | "inspectDocumentBlame"
   | "listBlobInfo"
+  | "listDownloadHistory"
+  | "listPendingDownloads"
   | "listRecoveryFolders"
+  | "measureOrgDeviceDataUsage"
   | "setContainerPrimaryDocument";
 
 type AsyncWorkflowMethods = {
@@ -62,46 +70,6 @@ export function createEngineWorkflowMethods(
   callJson: SyncCallJson,
 ): Omit<EngineWorkflowMethods, SyncProtoWorkflowMethodKey> {
   return {
-    abandonPolicyJournal(params) {
-      const res = callJson("abandonPolicyJournal", { ...params });
-      return {
-        abandoned: reqBoolean(res, "abandoned", "abandonPolicyJournal"),
-      };
-    },
-    discardUnreadablePolicyJournal(params) {
-      const res = callJson("discardUnreadablePolicyJournal", { ...params });
-      return {
-        discarded: reqBoolean(
-          res,
-          "discarded",
-          "discardUnreadablePolicyJournal",
-        ),
-      };
-    },
-    getPolicyJournalStatus(scope, signingPublicKeyBase64) {
-      return decodePolicyJournalStatus(
-        callJson("getPolicyJournalStatus", { scope, signingPublicKeyBase64 }),
-      );
-    },
-    inspectDocumentBlame(params) {
-      return decodeInspectDocumentBlame(
-        callJson("inspectDocumentBlame", { ...params }),
-      );
-    },
-    clearDownloadHistory() {
-      return decodeClearDownloadHistory(callJson("clearDownloadHistory", {}));
-    },
-    listDownloadHistory() {
-      return decodeCompletedDownloads(callJson("listDownloadHistory", {}));
-    },
-    listPendingDownloads() {
-      return decodePendingDownloads(callJson("listPendingDownloads", {}));
-    },
-    measureOrgDeviceDataUsage(organizationId) {
-      return decodeOrgDeviceDataUsage(
-        callJson("measureOrgDeviceDataUsage", { organizationId }),
-      );
-    },
     clearRemoteSyncState(params) {
       return decodeClearRemoteSyncState(
         callJson("clearRemoteSyncState", { ...params }),

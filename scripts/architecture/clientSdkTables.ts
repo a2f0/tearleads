@@ -13,7 +13,6 @@ export const documentStoreTables = [
   "documentDiscoverySequence",
   "documentHistoryCheckpoints",
   "documentHistoryUpdates",
-  "documentListingRevalidations",
   "documentLoroIsolation",
   "documentLoroWindows",
   "documentOrphanBlobReclaims",
@@ -37,7 +36,6 @@ export const containerContentsTables = [
   "containers",
   "documentContainerProjection",
   "documentIntentLinkTargets",
-  "documentLaneRevalidations",
   "dormantContainerMetadata",
   "dormantMetadataSweepRequests",
   "localIntents",
@@ -74,11 +72,6 @@ export const identityTables = [
   "trustedUserIdentityPins",
   "userDeviceChainCheckpoints",
   "userDeviceEnrollments",
-];
-
-export const syncCoordinationTables = [
-  "organizationSyncPauses",
-  "organizationSyncResumeResets",
 ];
 
 export const keyingVerificationTables = [

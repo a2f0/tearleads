@@ -41,12 +41,11 @@ or `null`. Hidden tombstone holds are excluded.
 `listContainerDocumentSidebarWindow` accepts an optional `documentKind` filter
 applied before counting and paging. Drafts without a canonical id cannot be
 selected as primary until their first sync. Hosts implementing
-[`ContainerDocumentQueries`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/index.ts)
+[`ContainerDocumentQueries`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts)
 themselves, including test doubles, must implement
 `loadContainerDocumentSummary`, a source-level change.
 `saveContainerDocumentWatermark` became `recordContainerDocumentListing`: its
-root-exported
-[`ContainerDocumentListingRecord`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryTypes.ts)
+[`ContainerDocumentListingRecord`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts)
 holds the next cursor (`null` keeps the stored one) and `settled`, written
 together; a lane never settled is
 [listed again](device-first/architecture.md#owed-document-lanes) at the next start.
@@ -118,7 +117,7 @@ Supported package entry points:
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts), zero-Loro [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts) (`EngineRuntimeShellOptions`, `EngineShellSessionRenewer`, `EngineShellSessionRenewalResult`), [`documentReadPersistence`](../../../packages/client-sdk/src/data/persistence/documents/documentReadPersistence.ts), and key-package helpers (`createIdentityKeyPackage`, `parseIdentityKeyPackage`), host-agnostic Rust ViewModel [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`, `RemoteEngineChannel`, `CreateRemoteEngineTransportOptions`; `EngineClientCommand` covers queries, device-first container/document mutations, `syncRefreshRootLane`, `seedVerifyLocal`, and opt-in local seeding (`seedLocalContinuity`/`seedLocalSyncRefusals`, disabled unless `allowLocalSeeding: true`)), [`getRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), [`rotateRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), [`verifyDocumentHistorySnapshots`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts) (`CreditedHistoryUpdate`), SDK service types, local keyring helpers (including [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts) and its `NativeBridgeKeystoreTransport` / `LegacyWrappingKeyKeystoreFallback` contracts for OS-keychain hosts with lazy legacy manifest migration), document contracts, sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration/services.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports; both `uploadDocumentAttachment` (reusing any completed stage without re-uploading bytes, dropping any carried `documentSync`, and calling optional `onAccessStateStaleRetry`) and `detachDocumentAttachment` evict the cached projection, re-wrap/re-sign, and retry up to three times on `409 attachment_access_state_stale`; failed attachment binds emit closed-vocabulary telemetry matching [`BLOB_BIND_TRACE_PATTERN`](../../../packages/client-sdk/src/workflows/blobs/upload/bindTrace.ts), composed into host report allowlists via `BLOB_BIND_TRACE_FRAGMENT`), the [`PrincipalPolicyService`](../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) type of workflow runtime views' `principalPolicies` field, [`ContainerMutationService`](configuration/services.md#container-mutation-service) (which replaced the free `createRemoteContainer`, `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and `revokeRemoteContainer` exports), [`RemoteDocumentService`](configuration/services.md#remote-document-service) (which replaced the free `syncRemoteDocument` and `createRemoteDocument` exports, with [`SyncRemoteDocumentRequest`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts) in place of `SyncRemoteDocumentInput` using client-local `historyVerification` without wire `historyMode`, 1-arg [`readPullContinuation`](../../../packages/client-sdk/src/data/documents/shared/sync/syncPagination.ts) without `baselineGroupRun`, and direct-only attribution in [`summarizeDocumentContributors`](../../../packages/client-sdk/src/data/documents/editAttribution.ts) and [`summarizeCharacterBlame`](../../../packages/client-sdk/src/data/documents/editAttributionBlame.ts); [`validateDocumentSyncUpdateImports`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts) returns [`DocumentSyncImportVerdicts`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) instead of throwing, now with `heldUpdateIds` and `runtimeFailures` and taking `knownVoids` as a map from update id to void stage, [`SyncRemoteDocumentResult`](../../../packages/client-sdk/src/data/documents/shared/sync/documentSyncTypes.ts) reports `voidedUpdates` and `hasHeldPull`, a `validateIncomingUpdates` that returns no verdicts fails the pass, and [`assertNoVoidedDocumentSyncUpdates`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) with [`VoidedDocumentSyncUpdate`](../../../packages/client-sdk/src/data/documents/shared/sync/documentUpdateVerdict.ts) restores a fail-on-void pass and returns the verdicts), [`ContainerSyncWatermarkRepository`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSyncWatermarkPersistence.ts) (which replaced `loadContainerSyncWatermark(execSql, lane)` and `saveContainerSyncWatermark(execSql, lane, watermark)` with `new ContainerSyncWatermarkRepository(execSql, now?)` and its `loadWatermark(lane)`, `saveWatermark(lane, watermark, { stillCurrent }?)` returning whether it committed, `loadWatermarkRecords`, `loadCheckRecords`, `markChecked`, `recordLaneFetch`, and `listSettledContainerDocumentLaneIds`), [`DocumentContainerProjectionRepository`](../../../packages/client-sdk/src/data/persistence/container-contents/documentContainerProjectionPersistence.ts) (which replaced the free `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks` exports), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
+| `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts), zero-Loro [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts) (`EngineRuntimeShellOptions`, `EngineShellSessionRenewer`, `EngineShellSessionRenewalResult`), [`documentReadPersistence`](../../../packages/client-sdk/src/data/persistence/documents/documentReadPersistence.ts), and key-package helpers (`createIdentityKeyPackage`, `parseIdentityKeyPackage`), host-agnostic Rust ViewModel [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`, `RemoteEngineChannel`, `CreateRemoteEngineTransportOptions`; `EngineClientCommand` covers queries, device-first container/document mutations, `syncRefreshRootLane`, `seedVerifyLocal`, and opt-in local seeding (`seedLocalContinuity`/`seedLocalSyncRefusals`, disabled unless `allowLocalSeeding: true`)), [`getRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), [`rotateRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), SDK service types, local keyring helpers (including [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts) and its `NativeBridgeKeystoreTransport` / `LegacyWrappingKeyKeystoreFallback` contracts for OS-keychain hosts with lazy legacy manifest migration), document contracts (including direct-only attribution in [`summarizeDocumentContributors`](../../../packages/client-sdk/src/data/documents/editAttribution.ts) and [`summarizeCharacterBlame`](../../../packages/client-sdk/src/data/documents/editAttributionBlame.ts)), sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration/services.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports; both `uploadDocumentAttachment` (reusing any completed stage without re-uploading bytes, dropping any carried `documentSync`, and calling optional `onAccessStateStaleRetry`) and `detachDocumentAttachment` evict the cached projection, re-wrap/re-sign, and retry up to three times on `409 attachment_access_state_stale`; failed attachment binds emit closed-vocabulary telemetry matching [`BLOB_BIND_TRACE_PATTERN`](../../../packages/client-sdk/src/workflows/blobs/upload/bindTrace.ts), composed into host report allowlists via `BLOB_BIND_TRACE_FRAGMENT`), the [`PrincipalPolicyService`](../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) type of workflow runtime views' `principalPolicies` field, [`ContainerMutationService`](configuration/services.md#container-mutation-service) (which replaced the free `createRemoteContainer`, `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and `revokeRemoteContainer` exports), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
 | `@tearleads/client-sdk/engine-workflows` | React-free typed Rust-engine workflow facades and stores over [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)) for auth, device pairing, two-factor, verified identity links, organization read models and policy mutations, container tree/sharing/links, documents, and purged-organization recovery |
 | `@tearleads/client-sdk/sqlite` | Executor contracts, [co-located Rust engine worker](../../../packages/client-sdk/src/sqlite/engine-worker/README.md) host/coordinator/OPFS blob primitives ([`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`deleteBrowserRustEngineDatabase`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`DEFAULT_RUST_ENGINE_WORKER_URL`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts) (with `subscribePushEvents` and [`CoLocatedRustWorkerPushHandlers`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustWorkerClient.ts)), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`deleteOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`deriveOpfsBlobScopeDirName`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`OPFS_BLOB_STORE_ROOT_DIR`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`ClosableEngineBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`CoLocatedSyncNetworkOptions`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts), [`CoLocatedSyncWebSocketLike`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts), [`adaptCoLocatedSqliteDatabase`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`createInMemoryEngineBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`isCoLocatedRustEngineRequest`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`isCoLocatedRustEnginePushEvent`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`transitionCoLocatedRustEngineWorkerState`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`INITIAL_ENGINE_WORKER_LEADER_STATE`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts), [`transitionEngineWorkerLeader`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts)), OPFS cleanup helpers ([`purgeOpfsSqliteDatabase`](../../../packages/sqlite-worker/src/purgeOpfsDatabase.ts), [`wipeOpfsStorage`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts)), opt-in measurement observers ([`observeClientSqlStatements`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), [`observeClientSqlMutations`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), reporting SQL text, bind counts without values, durations, and mutation-lock waits/holds), [`isDatabaseTransactionBusyError`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), [`classifyDatabaseFailure`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DatabaseFailureKind`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts)) and [`retryWhileDatabaseBusy`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DATABASE_BUSY_RUN_LIMIT`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) runs), adapter helpers, and [local schema migration](../../../packages/client-sdk/src/data/sqlite/migrations/README.md) ([`ensureLocalSchemaMigrated`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) at boot; [`withLocalSchemaMigrationLock`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`migrateLocalSchema`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`LocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) / [`isLocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), and the ledger check in a backup restore) |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located Rust engine Dedicated Worker module a host serves for `createBrowserRustEngineCoordinator` |
@@ -221,48 +220,37 @@ policies, standalone organization policies, group creation and group deletion
 before HTTP. Pending work shares one organization lane and blocks another
 mutation.
 [`AuthoredPrincipalMutation`](../../../packages/client-sdk/src/data/principals/principalMutationJournalShape.ts)
-records the kind and route;
-[`PrincipalMutationResponse`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalOperationReceipt.ts)
-covers the exact receipt variants. Advanced hosts use
-[`submitJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-and
-[`recoverJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts)
-with durable SQLite, the actor's signing key and a current-lifetime guard. Their
-`PrincipalMutationJournalContext.submit` callback must dispatch every `kind` to
-its matching API route: `compound`, `group-create`, `group-delete`, or
-`organization`. Missing or unsupported kinds are rejected. A compound-only
-adapter cannot recover the other kinds. Keep unreadable pending bytes until the
-host explicitly acknowledges the unknown outcome and discards that exact row. An
-unknown result remains pending even if a later retry receives 403 or 409. A
-recovered receipt acknowledges a past request without advancing current pins.
+records the kind and route. The Rust engine journals compound, standalone
+organization, group-create, and group-delete requests before HTTP; pending work
+shares one organization lane and blocks another mutation until resolved or
+explicitly abandoned. Keep unreadable pending bytes until the host explicitly
+acknowledges the unknown outcome and discards that exact row. An unknown result
+remains pending even if a later retry receives 403 or 409. A recovered receipt
+acknowledges a past request without advancing current pins.
 `Organizations.loadPolicyHistory(beforeVersion?)` displays verified organization
 history in pages of 32 entries. The API supplies only their directory payloads,
 one boundary predecessor and compact public group sources. Historical group
 proofs do not admit current checkpoints. Custom hosts need private paged
 recovery; older-page errors remain retryable without clearing visible entries.
-Both runtime policy API variants may throw
-[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts)
+Runtime policy mutations may throw
+[`PendingPrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
 or
-[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalSession.ts).
-[`readJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
-inspects saved work.
-[`abandonJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts)
-stops retries only after an explicit choice accepting its unknown outcome and
-matching that exact inspected request; it does not undo a remote commit. Later
-mutations still verify current policy. The organization facade exposes
-`readPendingPolicyMutation(organizationId)`,
+[`PrincipalMutationOutcomeUnknownError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts).
+The organization facade exposes `readPendingPolicyMutation(organizationId)`,
 `retryPendingPolicyMutation(organizationId)` and `abandonPendingPolicyMutation`,
 whose
 [`AbandonOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts)
-includes the inspected request. Org Manager shows saved work and requires
-confirmation before stopping retries. Unreadable inspection throws
+includes the inspected request. Stopping retries requires an explicit choice
+accepting the unknown outcome and matching that exact inspected request; it does
+not undo a remote commit, and later mutations still verify current policy. Org
+Manager shows saved work and requires confirmation before stopping retries.
+Unreadable inspection throws
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts),
-distinguishing authentication and format failures. Advanced hosts can use
-[`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts);
-the facade exposes `discardUnreadablePolicyMutation` with
-[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts).
-Both require the inspected opaque record identifier and explicit unknown-outcome
-acknowledgement. They clear only unchanged unreadable bytes, without HTTP or pin
+distinguishing authentication and format failures. The facade exposes
+`discardUnreadablePolicyMutation` with
+[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),
+requiring the inspected opaque record identifier and explicit unknown-outcome
+acknowledgement. It clears only unchanged unreadable bytes, without HTTP or pin
 changes. Org Manager offers the same confirmed discard action. See
 [principal policy outcomes](../principals/principal-policy-outcomes.md) for
 scope and limits.
@@ -291,8 +279,7 @@ it must be current, since its new grantee could not repair it; the API refuses
 one below a stale chain with `container_ancestor_rekeys_required`.
 A group policy change rematerializes the group's granted containers, and a
 rekey or revoke among them is a rotation like any other:
-[`addOrganizationGroupUser`](../../../packages/client-sdk/src/workflows/organizations/principalPolicy/index.ts),
-`removeOrganizationGroupUser`, and the other group mutations answer the same
+group-membership and group-policy mutations answer the same
 refusal through the prepared batch's `carry` step, which re-signs the whole
 batch parent-first with the named rekeys woven in (a named container the batch
 already rotates is re-planned beneath them, never rotated twice), and retry
@@ -366,9 +353,9 @@ invented default or a request origin with the API base path stripped:
 
 | Root export | Identity material used by the writer |
 | --- | --- |
-| [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts), [`buildInitialMemberGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
+| [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
 | Organization policy request ([`register_policies.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register_policies.rs)) | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
-| `createOrganizationGroup` | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
+| Group creation (`organizations.createGroup`) | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
 | Registration ([`register.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register.rs)) | The local root’s [`deriveRegistrationOrganizationId(rootContainerId)`](../../../packages/client-sdk/src/workflows/registration/registrationIds.ts) fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
 
 `TearleadsOptions.identityTrustDomain` remains an optional host override. The
@@ -456,9 +443,7 @@ do not silently clear pins or checkpoints to make obsolete data load.
 plans a remote ID, and `SELF_CONTACT_DOCUMENT_ID_PREFIX` (`"self_contact_v1_"`)
 exports the shared canonical prefix for personal "Me" contact local IDs. Sync
 prefers a stored `DocumentRecord.documentId` or
-`DocumentRecord.recoveryDocumentId`.
-[`createDocumentHeadLinkSetLoader(runtime)`](../../../packages/client-sdk/src/workflows/container-contents/tombstones/documentTombstoneEvidence.ts)
-verifies a known ID's signed links. Seed within the active organization. A
+`DocumentRecord.recoveryDocumentId`. Seed within the active organization. A
 verified purge returns `"purged"`. `documents.createSeeded` commits the initial
 content, including attachment metadata, in one online request and returns its
 verified placement.
@@ -495,12 +480,9 @@ unguarded, non-deferred patches set again, never persists on its own.
 
 ### Runtime restart
 
-[`getRuntimeHealth`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts),
-[`subscribeRuntimeHealth`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts),
-and
-[`prepareRuntimeRestart`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
-(with `RuntimeHealthStatus`) let a host offer a reload after a Loro runtime
-failure ([runtime restart](runtime-behavior.md#runtime-restart)).
+Runtime health reporting and Loro read-window draining before reload live inside
+the Rust client engine
+([runtime restart](runtime-behavior.md#runtime-restart)).
 
 ### Host-controlled mutation admission
 
@@ -544,14 +526,8 @@ create and commit persist `attachmentNames`. See
 
 ### Peer rebase
 
-`SyncRemoteDocumentRequest.rebaseOntoFreshPeer` takes a
-[`DocumentPeerRebaser`](../../../packages/client-sdk/src/workflows/documents/sync/remoteDocumentSyncPass.ts),
-receiving a
-[`PeerRefusal`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts)
-(`kind`:
-[`PeerRefusalKind`](../../../packages/client-sdk/src/data/documents/shared/sync/peerRefusalRecovery.ts),
-`peerFrontiers`) and resolving to a `DocumentPeerRebaseOutcome`
-([sync](configuration/services.md#sync-and-container-recitation),
+Peer refusal recovery and peer-rebase installation run inside the Rust client
+engine ([sync](configuration/services.md#sync-and-container-recitation),
 [peer ownership](../../sync/peer-ownership.md#billing-purge-recovery)).
 `DocumentsPersistence.installPeerRebase` takes a
 [`DocumentPeerRebaseInstall`](../../../packages/client-sdk/src/data/persistence/documents/records/peerRebaseInstall.ts)
@@ -568,7 +544,7 @@ acknowledged plus causally closed pulled spans.
 as the server counts it, and `loadLocalDataUsage()` the last copy of it cached
 on this device. `loadDeviceDataUsage()` instead measures what this device
 stores for the active organization and resolves
-[`OrganizationDeviceDataUsage`](../../../packages/client-sdk/src/workflows/organizations/readModel/deviceDataUsage.ts),
+[`OrganizationDeviceDataUsage`](../../../packages/client-sdk/src/workflows/organizations/readModel/types.ts),
 or null when no organization runtime is active; it rejects if the local read
 fails. Its fields mirror `OrganizationDataUsage` without update counts:
 `documents.breakdown` holds one
@@ -639,20 +615,15 @@ the encrypted SQLite search backing tables (`document_search_content` and
 `container_search_content`) and their external-content hybrid FTS5 virtual
 tables (`document_search_fts_word` / `container_search_fts_word` with
 `unicode61` and `document_search_fts_trigram` / `container_search_fts_trigram`
-with `trigram`), reconciling container names via
-[`syncContainerSearchIndex`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSearchIndexPersistence.ts)
-(and [`ensureContainerSearchSchema`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSearchIndexPersistence.ts))
-and incrementally syncing hydrated local documents whose `snapshot_end_version`
-or index version changed in bounded batches and single-flighting per database: a
-caller joins a run in progress unless it passes `fresh: true`, which waits out a
-run begun before the call and shares only a later one (as does
-`ensureDocumentCalendarIndex`).
-`tearleads.containerContents.searchDocuments(input)` (and the lower-level
-[`searchLocalDocuments`](../../../packages/client-sdk/src/workflows/container-contents/search/searchDocuments.ts)
-workflow) searches hydrated local documents and visible containers (folders)
-globally or within a folder subtree (excluding the currently scoped folder
-itself), ranking word/prefix matches ahead of mid-token trigram substring
-matches, returning discriminated
+with `trigram`), reconciling container names and incrementally syncing hydrated
+local documents whose `snapshot_end_version` or index version changed in bounded
+batches and single-flighting per database: a caller joins a run in progress
+unless it passes `fresh: true`, which waits out a run begun before the call and
+shares only a later one (as does `ensureDocumentCalendarIndex`).
+`tearleads.containerContents.searchDocuments(input)` searches hydrated local
+documents and visible containers (folders) globally or within a folder subtree
+(excluding the currently scoped folder itself), ranking word/prefix matches
+ahead of mid-token trigram substring matches, returning discriminated
 [`DocumentSearchResultRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
 rows ([`DocumentSearchDocumentRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
 with `itemKind: "document"` and
@@ -690,19 +661,15 @@ FTS5 virtual tables `document_calendar_items_fts_word` and
 `document_calendar_items_fts_trigram`) and incrementally backfills hydrated
 documents whose projector definition supplies `extractCalendarItems` whenever
 `snapshot_end_version` or index version changes, single-flighting per database.
-`tearleads.containerContents.listCalendarSources(input)` (and
-[`listLocalCalendarSources`](../../../packages/client-sdk/src/workflows/container-contents/calendar/queryCalendar.ts))
-lists visible hydrated calendar documents,
-`tearleads.containerContents.queryCalendarItems(input)` (and
-[`queryLocalCalendarItems`](../../../packages/client-sdk/src/workflows/container-contents/calendar/queryCalendar.ts))
+`tearleads.containerContents.listCalendarSources(input)` lists visible hydrated
+calendar documents, `tearleads.containerContents.queryCalendarItems(input)`
 queries non-repeating items and active recurring series overlapping
 `[rangeStart, rangeEnd]`, and
-`tearleads.containerContents.searchCalendarItems(input)` (and
-[`searchLocalCalendarItems`](../../../packages/client-sdk/src/workflows/container-contents/calendar/searchCalendar.ts))
-runs hybrid `unicode61` + `trigram` FTS5 search across `title`, `location`, and
-`notes` for all dates, supporting `excludedSourceLocalIds` to hide calendar
-sources in SQL without dropping enabled vault overlays (`expiration`,
-`birthday`, `todo_due`) and returning `<mark>`-ready highlight segments
+`tearleads.containerContents.searchCalendarItems(input)` runs hybrid `unicode61`
+and `trigram` FTS5 search across `title`, `location`, and `notes` for all dates,
+supporting `excludedSourceLocalIds` to hide calendar sources in SQL without
+dropping enabled vault overlays (`expiration`, `birthday`, `todo_due`) and
+returning `<mark>`-ready highlight segments
 ([`CalendarSearchResultRow`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts),
 [`SearchCalendarItemsInput`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts),
 [`SearchCalendarItemsResult`](../../../packages/client-sdk/src/workflows/container-contents/calendar/calendarTypes.ts)).

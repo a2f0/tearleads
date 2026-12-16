@@ -6,8 +6,6 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 
-export const ORGANIZATION_DATA_USAGE_PROJECTION_VERSION = 1 as const;
-
 /**
  * One server-computed usage snapshot per organization requester. The
  * per-category document breakdown is the response's own array, stored as

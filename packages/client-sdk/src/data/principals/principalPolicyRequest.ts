@@ -9,7 +9,6 @@ import {
   normalizePrincipalProjectionMembers,
   type PrincipalContainerGrant,
   type PrincipalPolicyExternalAuthority,
-  readGroupMetadata,
   type SigningKeyPair,
   signPrincipalState,
   toFingerprint,
@@ -77,73 +76,7 @@ function hasForbiddenGroupNameCharacter(name: string): boolean {
   return /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(name);
 }
 
-/**
- * The comparison key for a group display name: width- and compatibility-
- * normalized, stripped of control, format, and default-ignorable characters,
- * whitespace-collapsed, and case-folded. Two names that a user cannot tell
- * apart in a picker must compare equal, or a look-alike name would slip past
- * the share-time binding. Cross-script homoglyphs (Latin "A" against Greek
- * "Α") are not folded: that needs the UTS #39 confusables table, and both
- * names would still have to be signed groups the organization's own admins
- * created.
- */
-export function canonicalGroupNameKey(name: string): string {
-  return (
-    name
-      .normalize("NFKC")
-      .replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-      .replace(/\s+/gu, " ")
-      .trim()
-      .toLocaleLowerCase("en-US")
-      // Case folding can leave the string un-normalized (U+0130 lowercases to
-      // "i" plus a combining dot), so normalize once more after it.
-      .normalize("NFKC")
-  );
-}
-
-type GroupPolicyNameInput = Pick<
-  PrincipalPolicyBundleResponse,
-  "currentState" | "currentPayload"
->;
-
-export type GroupPolicyNameReader = (
-  bundle: GroupPolicyNameInput,
-) => Promise<string>;
-
-/** Read only after the policy and its organization-directory binding verify. */
-export async function readGroupPolicyPayloadName(
-  bundle: GroupPolicyNameInput,
-  readEncryptedName?: GroupPolicyNameReader,
-): Promise<string> {
-  const metadata = readGroupMetadata(bundle.currentPayload.ciphertext);
-  if ("role" in metadata)
-    return metadata.role === "admins" ? "Admins" : "Members";
-  if (!readEncryptedName)
-    throw new Error("Group metadata decryption context is unavailable");
-  return readEncryptedName(bundle);
-}
-
-/** One binding predicate for every operation selected by a read-model label. */
-export async function groupPolicyNameMismatch(
-  bundle: GroupPolicyNameInput,
-  expectedGroupName: string,
-  readEncryptedName?: GroupPolicyNameReader,
-): Promise<"forbidden_characters" | "name_mismatch" | null> {
-  if (hasForbiddenGroupNameCharacter(expectedGroupName)) {
-    return "forbidden_characters";
-  }
-  const signedName = await readGroupPolicyPayloadName(
-    bundle,
-    readEncryptedName,
-  );
-  if (hasForbiddenGroupNameCharacter(signedName)) return "forbidden_characters";
-  return canonicalGroupNameKey(signedName) ===
-    canonicalGroupNameKey(expectedGroupName)
-    ? null
-    : "name_mismatch";
-}
-
-export async function signedGroupPolicyRequest(input: {
+async function signedGroupPolicyRequest(input: {
   readonly currentPolicy?: Pick<PrincipalPolicyBundleResponse, "currentState">;
   readonly encapsulationPublicKey: string;
   readonly externalAuthority:
@@ -333,42 +266,4 @@ export async function buildInitialGroupPolicyRequest(
     groupId: input.groupId,
     initialGroupPolicy: policyRequest,
   };
-}
-
-/**
- * Members at bootstrap holds the registering user alone.
- *
- * It used to also contain the Admins group as a nested member, so that admins
- * were implicitly members. Principals contain only users now, so an admin is an
- * ordinary Members entry — and bootstrap has exactly one user, who is that
- * admin.
- */
-export async function buildInitialMemberGroupPolicyRequest(input: {
-  readonly identityTrustDomain: string;
-  readonly artifactSigner?:
-    | {
-        readonly deviceName: string;
-        readonly fingerprint: string;
-        readonly privateKey: Uint8Array;
-      }
-    | null
-    | undefined;
-  readonly creatorEncapsulationKeyPair?:
-    | (Pick<EncapsulationKeyPair, "publicKey"> &
-        Partial<Pick<EncapsulationKeyPair, "secretKey">>)
-    | undefined;
-  readonly creatorUserEncryptionKey: UserEncryptionKeyTarget;
-  readonly groupId: string;
-  readonly grants?: readonly PrincipalContainerGrant[] | undefined;
-  readonly signerDeviceId?: string | undefined;
-  readonly signerUserId: string;
-  readonly signingFingerprint: string;
-  readonly signingKeyPair: Pick<SigningKeyPair, "signingPublicKey"> &
-    Partial<Pick<SigningKeyPair, "signingPrivateKey">>;
-}): Promise<CreateOrganizationGroupRequest> {
-  return buildInitialGroupPolicyRequest({
-    ...input,
-    name: "Members",
-    builtinRole: "members",
-  });
 }

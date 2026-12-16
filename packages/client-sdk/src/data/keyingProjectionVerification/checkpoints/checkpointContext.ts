@@ -155,7 +155,7 @@ export function observePrincipalPolicy(
   context.policies.push(policy);
 }
 
-export async function commitProjectionCheckpoints(
+async function commitProjectionCheckpoints(
   context: ProjectionCheckpointContext,
   input?: {
     readonly documentPurgeCheckpoint?: DocumentPurgeCheckpoint | undefined;

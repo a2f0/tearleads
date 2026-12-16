@@ -38,7 +38,6 @@ import {
   principalPolicyContractsTables,
   principalPolicyTables,
   securityIncidentTables,
-  syncCoordinationTables,
 } from "./clientSdkTables";
 import { packageSourcePath } from "./dependencySourceRoots";
 import type { Subsystem } from "./subsystemTypes";
@@ -171,7 +170,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "workflows/container-contents",
     paths: [
       `${sdk}/workflows/container-contents/`,
-      `${sdk}/data/persistence/container-contents/`,
       `${sdk}/stores/container-contents/`,
     ],
     surface: containerContentsSurface,
@@ -211,10 +209,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     responsibility:
       "Org directory/groups/grants/usage/user-detail read models and their SQLite persistence, roster/profile mutations, and group container shares for the client.",
     seam: "workflows/organizations",
-    paths: [
-      `${sdk}/workflows/organizations/`,
-      `${sdk}/data/persistence/organizations/`,
-    ],
+    paths: [`${sdk}/workflows/organizations/`],
     surface: organizationReadModelSurface,
     tables: organizationReadModelTables,
   },
@@ -239,7 +234,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
       `${sdk}/data/persistence/principalHistory/`,
       `${sdk}/data/persistence/principalKeys/`,
-      `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
       `${sdk}/data/persistence/principalPolicy/`,
     ],
     surface: principalPolicySurface,
@@ -308,14 +302,9 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     package: "client-sdk",
     responsibility:
       "The per-DomainScope sync coordinator (lanes, phases, coalescing), the scope/peer-seed primitives that drive cache invalidation, outgoing-update settlement, database-unavailable classification, and organization sync pauses with their SQLite persistence.",
-    seam: "workflows/sync/coordination facade (re-exported by the workflows/sync facade); data/sync contract modules",
-    paths: [
-      `${sdk}/workflows/sync/coordination.ts`,
-      `${sdk}/data/sync/`,
-      `${sdk}/data/shared/domainScope.ts`,
-    ],
+    seam: "data/sync contract modules",
+    paths: [`${sdk}/data/sync/`, `${sdk}/data/shared/domainScope.ts`],
     surface: syncCoordinationSurface,
-    tables: syncCoordinationTables,
   },
   {
     name: "Keying Verification",
@@ -360,7 +349,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/shared/keyedQueue.ts`,
       `${sdk}/data/shared/unwrapSecretKeys.ts`,
       `${sdk}/data/shared/waitForRead.ts`,
-      `${sdk}/data/persistence/latestTimestamp.ts`,
       `${sdk}/workflows/shared/`,
     ],
   },

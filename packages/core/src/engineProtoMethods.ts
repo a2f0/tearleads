@@ -21,6 +21,26 @@ import {
   createContainerProtoMethods,
   type EngineProtoContainerMethodKey,
 } from "./engineProtoContainerMethods";
+import {
+  createAsyncDocumentProtoMethods,
+  createDocumentProtoMethods,
+  type EngineProtoDocumentMethodKey,
+} from "./engineProtoDocumentMethods";
+import {
+  createAsyncOrgProtoMethods,
+  createOrgProtoMethods,
+  type EngineProtoOrgMethodKey,
+} from "./engineProtoOrgMethods";
+import {
+  createAsyncQueryProtoMethods,
+  createQueryProtoMethods,
+  type EngineProtoQueryMethodKey,
+} from "./engineProtoQueryMethods";
+import {
+  createAsyncSessionProtoMethods,
+  createSessionProtoMethods,
+  type EngineProtoSessionMethodKey,
+} from "./engineProtoSessionMethods";
 import type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailRecord,
@@ -61,6 +81,10 @@ import type {
 export type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
   | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
+  | EngineProtoSessionMethodKey
   | "version"
   | "migrateSchema"
   | "getDatabaseCharacteristics"
@@ -266,7 +290,12 @@ function createCoreProtoMethods(
   clients: EngineProtoClients,
 ): Omit<
   EngineProtoDomainMethods,
-  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+  | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
+  | EngineProtoSessionMethodKey
 > {
   return {
     deleteBlob(storageKey) {
@@ -330,7 +359,12 @@ function createAsyncCoreProtoMethods(
   clients: AsyncEngineProtoClients,
 ): Omit<
   AsyncEngineProtoDomainMethods,
-  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+  | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoOrgMethodKey
+  | EngineProtoQueryMethodKey
+  | EngineProtoSessionMethodKey
 > {
   return {
     async deleteBlob(storageKey) {
@@ -405,6 +439,10 @@ export function createEngineProtoMethods(
     ...createBackupProtoMethods(clients),
     ...createContainerProtoMethods(clients, runtimePeerSeed),
     ...createCoreProtoMethods(clients),
+    ...createDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createOrgProtoMethods(clients),
+    ...createQueryProtoMethods(clients),
+    ...createSessionProtoMethods(clients, runtimePeerSeed),
   };
 }
 
@@ -422,5 +460,9 @@ export function createAsyncEngineProtoMethods(
     ...createAsyncBackupProtoMethods(clients),
     ...createAsyncContainerProtoMethods(clients, runtimePeerSeed),
     ...createAsyncCoreProtoMethods(clients),
+    ...createAsyncDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createAsyncOrgProtoMethods(clients),
+    ...createAsyncQueryProtoMethods(clients),
+    ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
   };
 }

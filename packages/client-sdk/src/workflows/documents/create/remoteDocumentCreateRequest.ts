@@ -1,16 +1,10 @@
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
-import type {
-  DocumentCreateApi,
-  DocumentCreateAuthor,
-} from "../../../data/documents/shared/types";
+import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
 import type {
   ProjectionUserKeyResolver,
   ReferencedPrincipalPolicyWarmer,
 } from "../../../data/keyingProjectionVerification";
 import type { PendingUpdateRecord } from "../../../data/persistence/documents/records";
-import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import type { WorkflowRuntimeUtilInput } from "../../shared/runtimeInput";
 import type { DocumentCreateTerminalFailureHandler } from "./createProjectionFetch";
 
 /** What one `RemoteDocumentService.createRemoteDocument` call varies. */
@@ -43,20 +37,3 @@ export interface CreateRemoteDocumentRequest extends DocumentCreateOptions {
   seedUpdate?: PendingUpdateRecord | undefined;
   deferredSeedUpdate?: PendingUpdateRecord | undefined;
 }
-
-export type DocumentSubmissionRequest =
-  | CreateRemoteDocumentRequest
-  | (DocumentCreateOptions & {
-      requireSeededCreate: true;
-      seedUpdate: PendingUpdateRecord;
-      deferredSeedUpdate?: undefined;
-    });
-
-/** One create call's request joined with the service's collaborators. */
-export type RemoteDocumentCreateInput = DocumentSubmissionRequest & {
-  apiClient: DocumentCreateApi;
-  execSql: ExecSql;
-  isRemoteSyncBlocked?: ((organizationId: string) => boolean) | undefined;
-  logError?: WorkflowRuntimeUtilInput["logError"] | undefined;
-  targetSecretKey: UnwrapSecretKey;
-};

@@ -109,44 +109,6 @@ export interface DocumentSyncImportVerdicts {
   readonly voided: readonly VoidedDocumentSyncUpdate[];
 }
 
-/** A page with nothing to judge, or a caller's verdict that accepts it whole. */
-export function emptyDocumentSyncImportVerdicts(): DocumentSyncImportVerdicts {
-  return {
-    deferredUpdateIds: [],
-    heldUpdateIds: [],
-    runtimeFailures: [],
-    voided: [],
-  };
-}
-
-/**
- * The verdicts a validator returned. One that returned anything else is a
- * programming error, and accepting every update for it would apply payloads
- * nobody judged, so the pass fails.
- */
-export function requireDocumentSyncImportVerdicts(
-  verdicts: unknown,
-): DocumentSyncImportVerdicts {
-  if (!isDocumentSyncImportVerdicts(verdicts)) {
-    throw new Error(
-      "Document sync update validator returned no import verdicts",
-    );
-  }
-  return verdicts;
-}
-
-function isDocumentSyncImportVerdicts(
-  value: unknown,
-): value is DocumentSyncImportVerdicts {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    ["deferredUpdateIds", "heldUpdateIds", "runtimeFailures", "voided"].every(
-      (field) => Array.isArray(Reflect.get(value, field)),
-    )
-  );
-}
-
 /** The void an attributed failure at a void stage stands for, else null. */
 export function voidedDocumentSyncUpdate(
   error: unknown,
@@ -159,50 +121,4 @@ export function voidedDocumentSyncUpdate(
     return null;
   }
   return { error, stage: error.stage, updateId: error.updateId };
-}
-
-/**
- * For callers that verify their own or a single trusted history, such as a
- * founding update: any void, or any update left unjudged, is still a failure.
- * Returns the verdicts it was given.
- */
-export function assertNoVoidedDocumentSyncUpdates<
-  Verdicts extends
-    | readonly VoidedDocumentSyncUpdate[]
-    | DocumentSyncImportVerdicts,
->(verdicts: Verdicts): Verdicts {
-  if (!("voided" in verdicts)) {
-    const [first] = verdicts;
-    if (first) throw first.error;
-    return verdicts;
-  }
-  // A page defers updates only after voiding one, so the void is thrown.
-  const [firstVoid] = verdicts.voided;
-  if (firstVoid) throw firstVoid.error;
-  const [firstRuntimeFailure] = verdicts.runtimeFailures;
-  if (firstRuntimeFailure) throw firstRuntimeFailure.error;
-  const [firstUnjudged] = [
-    ...verdicts.heldUpdateIds,
-    ...verdicts.deferredUpdateIds,
-  ];
-  if (firstUnjudged !== undefined) {
-    throw new Error(
-      `Document sync left update ${firstUnjudged} unjudged in a history that must apply whole`,
-    );
-  }
-  return verdicts;
-}
-
-/** The updates a page applies: neither voided, deferred, nor held. */
-export function withoutVoidedUpdates<Update extends { readonly id: string }>(
-  updates: readonly Update[],
-  verdicts: DocumentSyncImportVerdicts,
-): Update[] {
-  const skipped = new Set([
-    ...verdicts.voided.map((entry) => entry.updateId),
-    ...verdicts.deferredUpdateIds,
-    ...verdicts.heldUpdateIds,
-  ]);
-  if (skipped.size === 0) return [...updates];
-  return updates.filter((update) => !skipped.has(update.id));
 }

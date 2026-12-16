@@ -1,22 +1,29 @@
-import { bytesToBase64 } from "@tearleads/encoding";
-import type { PrincipalMutationJournalRow } from "../persistence/principalMutationJournalRepository";
+import { KeyingVerificationError } from "@tearleads/crypto";
 
-/** Identifies exact local bytes for an acknowledged discard, never for replay. */
-export async function principalMutationJournalRecordId(
-  row: PrincipalMutationJournalRow,
-): Promise<string> {
-  const bytes = new TextEncoder().encode(
-    JSON.stringify([
-      "tearleads.sdk.unreadable-principal-mutation.v1",
-      row.scopeId,
-      row.organizationId,
-      row.serializedRequest,
-      row.signature,
-    ]),
-  );
-  return bytesToBase64(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-  );
+export class PendingPrincipalMutationError extends Error {
+  constructor() {
+    super(
+      "Resolve the pending principal mutation or explicitly abandon its retry before submitting another",
+    );
+    this.name = "PendingPrincipalMutationError";
+  }
+}
+
+export class PrincipalMutationOutcomeUnknownError extends Error {
+  constructor(options?: ErrorOptions) {
+    super(
+      "A saved policy request may have committed; resolve its outcome or explicitly abandon its retry before another mutation",
+      options,
+    );
+    this.name = "PrincipalMutationOutcomeUnknownError";
+  }
+}
+
+export class GroupShareNameMismatchError extends KeyingVerificationError {
+  constructor(message: string) {
+    super("object_mismatch", message);
+    this.name = "GroupShareNameMismatchError";
+  }
 }
 
 export class UnreadablePrincipalMutationError extends Error {

@@ -1,18 +1,19 @@
 # Document history
 
 `documents.openHistory(localId)` resolves to a
-[`DocumentHistory`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts):
+[`DocumentHistory`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryTypes.ts):
 a read-only replay of the document's durable local history, or `null` while the
 database is not ready or the document has no history yet. Every device holds a
 document's complete operation log, so this needs no network. Internal SDK code
-with a workflow runtime uses `openDocumentHistory` in
-[`workflows/documents`](../../../packages/client-sdk/src/workflows/documents/);
+bridges to the Rust engine via `openEngineDocumentHistory` in
+[`engineDocumentHistory.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentHistory.ts)
+backed by [`history.rs`](../../../packages/core/crates/tearleads-engine/src/editing/history.rs);
 external hosts call `documents.openHistory`.
 
 ## Reading a replay
 
 - `stops` lists every change, oldest first. Each
-  [`DocumentHistoryStop`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts)
+  [`DocumentHistoryStop`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryTypes.ts)
   names the Loro `peerId` and counter range that made it and `committedAt`, the
   Unix milliseconds the writing device recorded (`null` when it recorded none).
   Resolve a stop's writer by matching `peerId` and its counters against the
@@ -43,7 +44,7 @@ external hosts call `documents.openHistory`.
 `text`, `structuredFields`, and `rows` back into the live document, and once
 that content restore has persisted, runs best-effort attachment recovery when
 `content.attachments` is provided. Pass a
-[`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts),
+[`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryTypes.ts),
 or any
 [`DocumentRestoreContent`](../../../packages/client-sdk/src/data/documents/documentRestore.ts).
 It resolves `true` when the document durably holds that restored content
@@ -117,7 +118,7 @@ call `viewAt` outside rendering.
 ## Founding update
 
 `documents.readFoundingUpdate(localId)` resolves to a
-[`DocumentFoundingUpdate`](../../../packages/client-sdk/src/workflows/documents/history/documentFoundingUpdate.ts):
+[`DocumentFoundingUpdate`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs):
 the first update the server committed for a synced document, replayed alone. A
 seeded create commits its update in the create transaction, so this is the
 content the document was created with, and no later edit changes it.
@@ -143,10 +144,10 @@ order, which this device trusts as it does for every sync page.
 `documents.verifyHistory(localId, options?)` checks the document's durable
 local history against the signed updates the server retains. It resolves to a
 `DocumentHistoryVerification`, or to `null` while the database is not ready.
-Internal SDK code with a workflow runtime uses
-[`verifyDocumentHistory`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryVerification.ts)
-in
-[`workflows/documents`](../../../packages/client-sdk/src/workflows/documents/);
+The Rust engine implements raw history verification in
+[`step_doc_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)
+and
+[`history_verify.rs`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs);
 external hosts call `documents.verifyHistory`.
 
 It needs the network. It pulls the document's whole update history from a null
@@ -173,9 +174,9 @@ has not sent is outside it. So is an update the device has not pulled, which
   this version only if it was opened from the same durable history, so
   compare it with `versionAt(stops.length - 1)` before applying a result to
   an open replay.
-- `ranges`:
-  [`DocumentHistoryVerifiedRange`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryProvenance.ts)
-  items, in the shape of
+- `ranges`: verified per-upload attribution ranges
+  ([`credit_document_history_updates`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs)),
+  in the shape of
   [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges
   but built on this device from verified write headers. Each credits a run of
   one peer's counters to the first accepted update that carried it, with
@@ -191,7 +192,7 @@ has not sent is outside it. So is an update the device has not pulled, which
 | --- | --- |
 | `offline` | The device is offline, or has no keys or signed-in author. |
 | `not_synced` | The document has no remote record, or the server holds no update of it. |
-| `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the [`DocumentRawHistoryUnavailableError`](../../../packages/client-sdk/src/workflows/documents/syncPlan/syncContentKeys.ts). |
+| `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the [`DocumentRawHistoryUnavailableError`](../../../packages/client-sdk/src/workflows/documents/syncPlan/documentRawHistoryError.ts). |
 | `rejected` | A served page failed a signature or integrity check, or the server repeated a page cursor. |
 | `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one or deferred past its rebuild budget, or a document already reading suspect updates one a page. |
 | `too_large` | The server holds more than 20,000 updates of the document ([limits](../../limits-hard.md#loro-runtime)). |

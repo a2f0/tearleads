@@ -50,37 +50,24 @@ Membership writes bind `expectedGroupName` to decrypted group metadata before
 recipient key use. Custom names require `readEncryptedName`; creation requires
 `metadataAccess`. See the [SDK guide](../../../../docs/developer/client-sdk.md).
 
-[`submitJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalSession.ts)
-saves exact principal requests before HTTP;
-[`recoverJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalSession.ts)
-resolves saved work before authoring again. The [`Tearleads`](../Tearleads.ts)
-runtime supplies this for compound and standalone organization policies, group
-creation, and group deletion.
+The [`Tearleads`](../Tearleads.ts) runtime journals exact principal requests
+before HTTP for compound and standalone organization policies, group creation,
+and group deletion, and resolves saved work before authoring again.
 [`AuthoredPrincipalMutation`](../data/principals/principalMutationJournalShape.ts)
-binds each operation kind and route;
-[`PrincipalMutationResponse`](organizations/principalMutations/principalOperationReceipt.ts)
-is the receipt union. Custom `submit` callbacks must dispatch every
-authenticated kind to its matching route: `compound`, `organization`,
-`group-create`, or `group-delete`. Missing kinds are invalid. Preserve
-unreadable work until the host explicitly discards it. Both nullable and result
-methods for all four operations may throw
-[`PendingPrincipalMutationError`](../data/persistence/principalMutationJournalRepository.ts)
+binds each operation kind and route (`compound`, `organization`, `group-create`,
+or `group-delete`). Preserve unreadable work until the host explicitly discards
+it. Runtime policy operations may throw
+[`PendingPrincipalMutationError`](../data/principals/principalMutationJournalRecord.ts)
 or
-[`PrincipalMutationOutcomeUnknownError`](organizations/principalMutations/principalMutationJournalSession.ts).
-Hosts inspect saved work with
-[`readJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts)
-and explicitly stop its retries with
-[`abandonJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts),
-acknowledging that it may have committed. `Tearleads.organizations` exposes
-`readPendingPolicyMutation`, `retryPendingPolicyMutation`, and
-`abandonPendingPolicyMutation` for host controls; Org Manager provides retry and
-explicit stop-retrying actions. Unreadable inspection throws
+[`PrincipalMutationOutcomeUnknownError`](../data/principals/principalMutationJournalRecord.ts).
+`Tearleads.organizations` exposes `readPendingPolicyMutation`,
+`retryPendingPolicyMutation`, and `abandonPendingPolicyMutation` for host
+controls; Org Manager provides retry and explicit stop-retrying actions.
+Unreadable inspection throws
 [`UnreadablePrincipalMutationError`](../data/principals/principalMutationJournalRecord.ts)
-with an opaque record identifier.
-[`discardUnreadableJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts)
-and the facade's `discardUnreadablePolicyMutation` discard only those unchanged
-local bytes after explicit unknown-outcome acknowledgement; they never submit
-unreadable work.
+with an opaque record identifier, and `discardUnreadablePolicyMutation` discards
+only those unchanged local bytes after explicit unknown-outcome acknowledgement
+without submitting unreadable work.
 
 ## Facade Taxonomy
 
@@ -88,8 +75,8 @@ unreadable work.
 | --- | --- | --- |
 | `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
 | `containers` | Platform runtime | Container mutation planning, remote operations via [`ContainerMutationService`](containers/containerMutationService.ts) (create/share/move/revoke/rekey; one per runtime snapshot), and KEK-history recovery: [`rebuildKeyringEntriesFromLog`](../data/documents/shared/containerKek/keyringLogWalk.ts) walks the kek-log bridge chain, [`recoverKeyringEntryFromWraps`](../data/documents/shared/containerKek/keyringRebuild.ts) recovers a severed epoch from a retained envelope, and `rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once ids match verified lineage (outdated overrides throw [`ContainerKeyringOverrideStaleError`](containers/child/rekey/keyringOverrideLineage.ts)). Principal rotations rematerialize group grants against the current head, wrapping only the current epoch (`principal-key-unreachable` for older epochs). Rotations refused with `container_descendant_rekeys_required` resubmit once carrying named descendant rekeys, signed parent-first; a share repairs a lazily stale chain first. [`classifyContainerWriteRefusal`](containers/writeRefusal.ts) separates retryable [`ContainerKekRepairRequiredError`](../data/documents/shared/containerKek/containerKekCurrency.ts) from [`ContainerKekRepairInaccessibleError`](../data/documents/shared/containerKek/containerKekCurrency.ts) and [`ContainerAuthorAccessError`](../data/containers/shared/authorAccess.ts). Local depth violations throw [`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts) (`container_path_too_deep`); server depth or [`ContainerCarriedRekeyLimitError`](../data/containers/shared/containerPathLimits.ts) (`container_carried_rekey_limit_reached`) refusals abandon queued container moves. |
-| `documents` | Platform runtime | Document creation, persistence, sync (including the headless `RemoteDocumentService.syncRemoteDocument` boundary, a service bound to one runtime snapshot's API client, executor, encapsulation secret key, and `isRemoteSyncBlocked`: require `validateIncomingUpdates`, normally backed by [`validateDocumentSyncUpdateImports`](../data/documents/shared/sync/documentSyncImportVerdicts.ts), before durably applying a page; the pass fails when it returns no verdicts (it returns [`DocumentSyncImportVerdicts`](../data/documents/shared/sync/documentUpdateVerdict.ts): the updates to void, which the pass skips and reports in `voidedUpdates`; the updates it deferred once its per-page rebuild budget was spent, which the pass leaves unapplied and pulls again by setting `hasIncompletePull` with no continuation; and, behind a Loro runtime failure (`runtimeFailures`, counted toward three process lifetimes), the held updates, which the pass leaves unapplied and reports with `hasHeldPull` and no continuation and no immediate pass; `knownVoids` maps updates this device already voided under the same judge and key to their void stage, and they stay void without a Loro call, while `runtimeAttempts` carries unsettled runtime failures; a caller that must apply every update fails on any void or unjudged update with [`assertNoVoidedDocumentSyncUpdates`](../data/documents/shared/sync/documentUpdateVerdict.ts), which returns the verdicts); repair ancestor KEKs parent-first before writes, using `rekeyContainer` for bounded prefixes beyond the inline limit; abandon as `inaccessible`, keeping the writes queued, when the stale ancestor is one the writer cannot re-key; `buildContainerRekeys` can override this planning; stale-policy retries rebuild signed material; schedule another bounded pass for `hasDeferredPendingUpdates` or `hasIncompletePull`; and use [`readPullContinuation(result.response)`](../data/documents/shared/sync/syncPagination.ts) as the next `pullContinuation`; built-in stores persist it), projection keys, document link-set helpers, local orphan/blob maintenance, and the discard-to-shell escape hatch for documents whose queued writes can never sync. |
-| `container-contents` | Platform query and runtime | Container tree projections, encrypted primary-document preferences (`setContainerPrimaryDocument`), membership-aware primary lookup (`loadContainerDocumentSummary`), kind-filtered sidebar windows, [container-view contracts](../../../../docs/developer/client-sdk/container-views.md), document discovery, document links ([`DocumentContainerProjectionRepository(execSql, now?)`](../data/persistence/container-contents/documentContainerProjectionPersistence.ts), whose `ensureSchema()`, `listLinkedContainerIds(documentId)`, and `replaceDocumentLinks(documentId, containerIds, options?)` replaced the removed `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks`), client-side hybrid FTS5 local document and container search ([`searchLocalDocuments`](container-contents/search/searchDocuments.ts), [`ensureContainerSearchSchema`](../data/persistence/container-contents/containerSearchIndexPersistence.ts), and [`syncContainerSearchIndex`](../data/persistence/container-contents/containerSearchIndexPersistence.ts), exposed through `containerContents.searchDocuments` and `containerContents.ensureDocumentSearchIndex`), client-side local calendar projection indexing, range queries, and hybrid FTS5 item search ([`listLocalCalendarSources`](container-contents/calendar/queryCalendar.ts), [`queryLocalCalendarItems`](container-contents/calendar/queryCalendar.ts), and [`searchLocalCalendarItems`](container-contents/calendar/searchCalendar.ts), exposed through `containerContents.ensureDocumentCalendarIndex`, `containerContents.listCalendarSources`, `containerContents.queryCalendarItems`, and `containerContents.searchCalendarItems`), identity-wide pending-write diagnostics, compact attribution diagnostics, lazy paginated attribution ranges, and sync-state helpers, including [`ContainerSyncWatermarkRepository(execSql, now?)`](../data/persistence/container-contents/containerSyncWatermarkPersistence.ts), whose `loadWatermark(lane)` and `saveWatermark(lane, watermark)` replaced the removed `loadContainerSyncWatermark` and `saveContainerSyncWatermark`. Product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
+| `documents` | Platform runtime | Document creation, persistence, projection keys, document link-set helpers, local orphan/blob maintenance, history change and raw-history error contracts ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts), [`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), and the discard-to-shell escape hatch for documents whose queued writes can never sync. Remote document sync and raw history replay/verification live in the Rust client engine. |
+| `container-contents` | Platform container contracts | Container info formatting ([`containerInfo.ts`](container-contents/info/containerInfo.ts)), remote document info ([`documentInfoRemote.ts`](container-contents/info/documentInfoRemote.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. [Container-view contracts](../../../../docs/developer/client-sdk/container-views.md) and product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
 | `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
 | `registration` | Platform runtime | Atomic bootstrap. A provisioned container’s `slotNamespace` and organization ID determine its system slot. `RegistrationApi.registerUser` requires the organization metadata container at argument 13; omitted roster arguments 11–12 and arguments 14–15 are `undefined`; argument 16 is the agreed `acceptedLegalTermsVersion`, and a refused revision throws `LegalTermsOutdatedError` when the optional `getRequestFailure` reports it. |
@@ -138,12 +125,6 @@ that head and posts nothing, so a lost response costs no second key rotation
 and does not wait for a reload.
 [`formal/tla/local-trust/ContainerMoveReplay.tla`][file-1] models the replay.
 
-Custom hosts that construct a container-contents store directly must pair
-`createContainerContentsStoreWorkflowRuntime(...)` with a
-[`ContainerContentsRootAdopter`](container-contents/runtime.ts). The narrower
-store runtime keeps stale-root recovery capability compile-time required;
-general query workflows use `createContainerContentsWorkflowRuntime(...)`.
-
 The device-first read/write/reconcile seam lives in the Rust client engine
 ([`tearleads-engine`](../../../core/crates/tearleads-engine/src/sync/mod.rs)).
 `tearleads.deviceFirst.open()` exposes the typed `DeviceFirstContainerContents`
@@ -159,8 +140,8 @@ counts of dormant metadata in the selected organization. `discardRecoveryFolder`
 requires its exact revision token and returns false after concurrent edits or
 rehydration. This explicit local action never deletes remote documents, and
 unsigned discovery never calls it.
-[`RecoveryFolder`](container-contents/recovery/folderRecovery.ts) is exported
-from the SDK root.
+[`RecoveryFolder`](container-contents/documentQueries/types.ts) is exported from
+the SDK root.
 
 `ContainerDocumentQueries.listRecoveryFolderMoveIds` lists queued folder moves
 whose local destination parent is unavailable. Recovery uses it to distinguish
@@ -168,8 +149,8 @@ local work from shared folders with inaccessible parents.
 
 `ContainerDocumentQueries.recordContainerDocumentListing` replaces
 `saveContainerDocumentWatermark`: it stores a listing's cursor and settled mark
-([`ContainerDocumentListingRecord`](container-contents/documentDiscovery/documentDiscoveryTypes.ts),
-a root export) in one statement, so a lane a reload cut short stays
+([`ContainerDocumentListingRecord`](container-contents/documentQueries/types.ts))
+in one statement, so a lane a reload cut short stays
 [owed](../../../../docs/developer/client-sdk/device-first/architecture.md#owed-document-lanes).
 
 ### Explorer hydration and pending downloads
@@ -183,7 +164,7 @@ content. `ContainerNode.metadataReady` is false for remote folders awaiting
 metadata; consumers can hide these nodes without removing their sync
 registrations. `containerContents.documentQueries()` exposes
 `listPendingDownloads()`
-([`PendingDownloadQueueItem`](container-contents/documentQueries/pendingDownloads.ts))
+([`PendingDownloadQueueItem`](container-contents/documentQueries/types.ts))
 for known document and folder metadata pulls with durable errors, and first file
 downloads: a slot a synced document records with no local row or pending upload
 (`objectKind: "attachment"`), which `documents.retryDownload` retries. The queue
@@ -197,20 +178,13 @@ shared canonical prefix for personal "Me" contact local IDs. Persisted remote
 and recovery IDs take precedence. See
 [document identity](../../../../docs/developer/client-sdk/public-api.md#document-identity).
 [`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
-document for inspection.
-[`openDocumentHistory`](documents/history/documentHistory.ts),
-`readFoundingUpdate`, `verifyHistory`, and
-[`verifyDocumentHistorySnapshots`](documents/history/documentHistoryVerification.ts)
-read [history](../../../../docs/developer/client-sdk/document-history.md). Views
+document for inspection. Document history replay, founding-update reads, and raw
+history verification run in the Rust client engine
+([history](../../../../docs/developer/client-sdk/document-history.md)). Views
 displaced by a relink go read-only (`relinkedElsewhere`) until reopened.
 
-The documents facade supports client-local `historyVerification: true` reads
-via `RemoteDocumentService.syncRemoteDocument`. Consumers must start at a null
-version vector, send no writes, validate each bounded page in scratch state,
-and publish only after the retained frontier validates. History verification
-and founding-update inspection are the reference consumers; ordinary sync omits
-the flag. Callers can handle
-[`DocumentRawHistoryUnavailableError`](documents/syncPlan/syncContentKeys.ts)
+Callers can handle
+[`DocumentRawHistoryUnavailableError`](documents/syncPlan/documentRawHistoryError.ts)
 by its stable code and numeric epoch without parsing an integrity message.
 
 Hosts creating `.env` file documents use the SDK-owned `ENV_FILE_*` kind and
@@ -254,12 +228,7 @@ removed;
 [`reclaimDocumentOrphanBlobs(runtime, persistence)`](documents/attachments/orphanBlobReclaims.ts)
 awaits the run. An adapter that implements the optional `installPeerRebase` lets
 the document store recover from a peer or dependency refusal by a rebase onto a
-fresh peer or a relay of lost operations; else the refusal is terminal. A host's
-own [`DocumentPeerRebaser`](documents/sync/remoteDocumentSyncPass.ts) receives
-the refusal as a
-[`PeerRefusal`](../data/documents/shared/sync/peerRefusalRecovery.ts), whose
-`kind` is a
-[`PeerRefusalKind`](../data/documents/shared/sync/peerRefusalRecovery.ts).
+fresh peer or a relay of lost operations; else the refusal is terminal.
 
 ### Deferred initial update
 
@@ -273,8 +242,6 @@ active organization. A verified purge returns `"purged"`.
 `documents.createSeeded` commits fields, rows and attachment metadata together.
 Upload with [`resolveDocumentCreateAuthor(runtime)`](documents/author.ts) and a
 null expected binding to require a vacant slot at commit.
-[`createDocumentHeadLinkSetLoader(runtime)`](container-contents/tombstones/documentTombstoneEvidence.ts)
-verifies placement by document ID.
 
 ### Queued local writes
 
@@ -285,9 +252,9 @@ and [`stillCurrent` admission](../../../../docs/developer/client-sdk/public-api.
 
 ### Runtime restart
 
-[`prepareRuntimeRestart`](documents/sync/runtimeRestart.ts) drains Loro read
-windows before a host's reload. See
-[runtime restart](../../../../docs/developer/client-sdk/runtime-behavior.md#runtime-restart).
+Loro read-window draining before a host's reload runs inside the Rust client
+engine
+([runtime restart](../../../../docs/developer/client-sdk/runtime-behavior.md#runtime-restart)).
 
 ### Persistence notifications
 
@@ -332,16 +299,14 @@ never admitted by the purge.
 
 ## Sync
 
-The `sync` facade exposes read-only snapshots of the scope's coordinator lanes
-([`getDomainSyncCoordinatorSnapshot`](../data/sync/syncCoordinator.ts),
-[`subscribeToDomainSyncCoordinator`](../data/sync/syncCoordinator.ts)) and
-finished downloads, newest first, recorded whether or not a view is open
+The sync contracts expose finished downloads, newest first, recorded whether or
+not a view is open
 ([`getDomainDownloadHistorySnapshot`](../data/sync/downloadHistory.ts),
 [`subscribeToDomainDownloadHistory`](../data/sync/downloadHistory.ts),
 [`clearDomainDownloadHistory`](../data/sync/downloadHistory.ts)), for host
 diagnostics and UI that must not touch coordinator internals or policy.
-[`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) mirrors
-[`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts), and
+[`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) tracks
+per-scope download history, and
 [`getRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) supplies the device-scoped
 CRDT peer seed shared between document stores and co-located Rust engine hosts,
 and [`rotateRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) rotates it whenever
@@ -458,8 +423,7 @@ prevent torn local views, but do not make presentation rows authoritative.
 `isSelf` is derived from the active user, while `isOrgAdmin` is
 requester-scoped and UI-only. Members changes never touch the organization
 profile; provisioning commits it. Directory users carry `twoFactorRequired`,
-which an administrator sets with
-[`setOrganizationRosterTwoFactorRequired`](organizations/readModel/index.ts).
+which an administrator sets through `Organizations.setUserTwoFactorRequired`.
 The API enforces it: a session of that member without a second factor gets 403
 `organization_two_factor_required` from the organization's routes. Unlike an
 access denial, that keeps the projection, and refused writes and moves stay
@@ -467,7 +431,7 @@ queued; `twoFactor.enable` re-requests the scope's sync lanes. See
 [two-factor sign-in](../../../../docs/developer/client-sdk/local-keyring.md).
 
 On-device data usage
-([`measureOrganizationDeviceDataUsage`](organizations/readModel/deviceDataUsage.ts),
+([`org_data_usage.rs`](../../../core/crates/tearleads-client/src/repos/org_data_usage.rs),
 exposed as `Organizations.loadDeviceDataUsage()`) is a read-only measurement,
 not a projection: one SQL statement sums the stored bytes of the organization's
 documents (record keys, history checkpoint and tail, projected text) and of the
@@ -570,27 +534,14 @@ material. Attachment detach, hydration, retained-wrap checks, and relinking
 accept the same private policy warmer and operation-lifetime guard; the document
 store supplies both.
 
-[`retainAcknowledgedPrincipalCurrents`](organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
-atomically retains exact policy receipts, authenticated resumable progress,
-checkpoints, and signed-grant retirements. It requires the captured predecessor
-and a consistent durable pin. An `initialGroup: true` entry instead verifies a
-genuine group genesis with version one and no predecessor, paired with its exact
-signed directory successor. Both publish atomically, and existing checkpoint or
-prefix conflicts still fail; see
-[current mutation primitives](../../../../docs/developer/principals/principal-current-mutations.md).
-
 [`captureAcknowledgedPrincipalPredecessor`](principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
 captures sealed evidence before sending the mutation. Each acknowledgement
 requires this
 [`AcknowledgedPrincipalPredecessor`](principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
 in `predecessor` (null only for a newly created group). A newer authenticated
 prefix must prove the exact receipt belongs to its history; its progress and
-checkpoint remain monotonic. Concurrent local publication retries retention
-without resubmitting the request. The public
-[`AcknowledgedPrincipalCurrentInput`](principals/acknowledgements/acknowledgedPrincipalCurrents.ts)
-and
-[`AcknowledgedPrincipalCurrentRetirement`](../data/persistence/principalCurrentAcknowledgementPersistence.ts)
-types describe batch inputs and signed-grant retirements.
+checkpoint remain monotonic. See
+[current mutation primitives](../../../../docs/developer/principals/principal-current-mutations.md).
 
 ## Devices And Pairing
 

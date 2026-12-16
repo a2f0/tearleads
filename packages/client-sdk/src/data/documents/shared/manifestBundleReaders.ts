@@ -23,7 +23,7 @@ import {
   readStringArray,
 } from "../../shared/recordReaders";
 
-export function readDocumentLinkSetManifestState(
+function readDocumentLinkSetManifestState(
   value: unknown,
   label: string,
 ): DocumentLinkSetManifestState {

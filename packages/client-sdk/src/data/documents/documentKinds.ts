@@ -29,7 +29,6 @@ import { listDocumentRows } from "./documentRowList";
 
 export {
   createDocumentProjectorRegistry,
-  DOCUMENT_FIELDS_MAP_KEY,
   defaultDocumentProjectorRegistry,
   deriveStoredDocumentTitle,
   getStoredDocumentTypeLabel,

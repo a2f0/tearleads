@@ -11,21 +11,21 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_limit, opt_str, req_str};
 use crate::commands_calendar_queries::cmd_query_calendar;
+use crate::commands_contacts::cmd_list_contacts;
 use crate::commands_containers::{
     cmd_list_containers, cmd_search_containers, encode_container_summaries,
 };
-use crate::commands_doc_lifecycle::{
-    cmd_list_contacts, cmd_list_document_container_links, cmd_list_document_history,
-};
+use crate::commands_doc_lifecycle::{cmd_list_document_container_links, cmd_list_document_history};
 use crate::commands_documents::{cmd_list_documents, cmd_read_document};
 use crate::commands_org::{
-    cmd_get_org_read_model, cmd_list_local_intents, cmd_list_local_sync_notices,
-    cmd_list_org_sync_pauses, cmd_list_security_incidents,
+    cmd_list_local_intents, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
+    cmd_list_security_incidents,
 };
+use crate::commands_org_read_model::cmd_get_org_read_model;
 use crate::commands_pending_writes::count_orphaned_documents;
 use crate::commands_projection::{count_pending_downloads, count_recovery_folders};
+use crate::commands_queries::cmd_search_documents;
 use crate::commands_queries::encode_rich_document_summaries;
-use crate::commands_search::cmd_search_documents;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
