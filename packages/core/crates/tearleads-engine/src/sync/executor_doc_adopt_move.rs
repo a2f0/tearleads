@@ -163,7 +163,8 @@ pub(super) struct AdoptedLinksSpec<'a> {
 /// birth links, preserves peer-added links alongside `desired` and queues a
 /// non-replace `document.placement` (`replace_linked_containers = false`)
 /// intent unlinking only still-linked birth containers and keeping/linking
-/// `desired`, so peer links survive and canceling coalesces cleanly.
+/// `desired`, so peer links survive and canceling an unlinked target coalesces
+/// cleanly.
 pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
     tx: &mut S,
     spec: &AdoptedLinksSpec<'_>,

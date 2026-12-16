@@ -5,16 +5,15 @@ use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::document_runtime::{
-    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
-};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, find_document_by_server_id, get_document,
     get_document_projection, list_document_container_links,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
 
@@ -50,23 +49,21 @@ pub(crate) fn is_replayable_placement_intent(intent: &LocalIntentRecord) -> bool
 /// had its local links reconciled to a full server head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParkedPlacementState {
-    /// Local links match a full server head (targets and replace flag cleared).
+    /// Local links match a full server head (`hold_kind = 'placement_reconciled'`).
     Reconciled,
     /// Local links still diverge from the server (pending link/unlink targets kept).
     Unreconciled,
 }
 
-pub(crate) fn classify_parked_placement_state<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    intent: &LocalIntentRecord,
-) -> Result<ParkedPlacementState, RepoError> {
-    if list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
-        .get(&intent.id)
-        .is_none_or(Vec::is_empty)
-    {
-        Ok(ParkedPlacementState::Reconciled)
+#[must_use]
+pub(crate) fn classify_parked_placement_state(intent: &LocalIntentRecord) -> ParkedPlacementState {
+    if matches!(
+        &intent.hold,
+        LocalIntentHold::Held { kind, .. } if kind == PLACEMENT_RECONCILED_HOLD_KIND
+    ) {
+        ParkedPlacementState::Reconciled
     } else {
-        Ok(ParkedPlacementState::Unreconciled)
+        ParkedPlacementState::Unreconciled
     }
 }
 
@@ -83,31 +80,43 @@ pub(crate) fn resolve_relink_primary(
         .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
 }
 
-/// Clears stale `document_intent_link_targets` and resets
-/// `replace_linked_containers = 0` on an intent whose local links now match a
-/// full server head, preserving `targets == local - server` for subsequent moves.
-pub(crate) fn clear_intent_targets_and_replace_flag<S: StoragePort + ?Sized>(
+/// Marks a parked `document.placement` intent as reconciled to a full server
+/// head: clears `document_intent_link_targets`, resets `replace_linked_containers = 0`,
+/// and records `hold_kind = 'placement_reconciled'` so access recomputation and
+/// cancellation treat local links as authoritative rather than a legacy live move.
+pub(crate) fn mark_parked_placement_reconciled<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent_id: &str,
+    now_iso: &str,
 ) -> Result<(), RepoError> {
     replace_intent_link_targets(tx, intent_id, intent_id, &[])?;
     let _ = tx.exec(&SqlQuery {
-        sql: r#"UPDATE "local_intents" SET replace_linked_containers = 0 WHERE id = ?1"#.to_owned(),
-        bindings: vec![SqlValue::Text(intent_id.to_owned())],
+        sql: r#"UPDATE "local_intents"
+                SET replace_linked_containers = 0,
+                    hold_kind = ?2,
+                    hold_since = ?3
+                WHERE id = ?1"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(intent_id.to_owned()),
+            SqlValue::Text(PLACEMENT_RECONCILED_HOLD_KIND.to_owned()),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
     })?;
     Ok(())
 }
 
-/// Marks a parked (non-replayable) `document.placement` intent as reconciled
-/// after a full server head (`item.linked_container_ids`) replaces local links.
-pub(crate) fn clear_parked_placement_targets_for_doc<S: StoragePort + ?Sized>(
+/// Marks any parked (non-replayable) `document.placement` intent for
+/// `server_doc_id` as reconciled after a full server head replaces local links.
+pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
+    now_iso: &str,
 ) -> Result<(), RepoError> {
     if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
         && !is_replayable_placement_intent(&prev)
     {
-        clear_intent_targets_and_replace_flag(tx, &prev.id)?;
+        mark_parked_placement_reconciled(tx, &prev.id, now_iso)?;
     }
     Ok(())
 }
@@ -122,7 +131,7 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
         if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
             && !is_replayable_placement_intent(&prev)
-            && classify_parked_placement_state(tx, &prev)? == ParkedPlacementState::Reconciled
+            && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
         {
             return delete_local_intent_by_lane_subject(
                 tx,

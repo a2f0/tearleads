@@ -93,23 +93,25 @@ impl DefaultSyncLaneExecutor {
         self.projection_cache_state.eviction_epoch
     }
 
+    /// Marks `document_id` so parked-move reconciliation during this replay turn
+    /// will not trust a cached or taped document projection fetched before a
+    /// concurrent realtime eviction.
+    pub fn mark_replay_doc_projection_evicted(&mut self, document_id: String) {
+        let _ = self
+            .projection_cache_state
+            .evicted_reconcile_doc_ids
+            .insert(document_id);
+    }
+
     /// Restores a verified document projection snapshot into `verified_doc_projections`
     /// only (without populating `prefetched_doc_projections`) for deterministic tape
-    /// replay. When `evicted_mid_replay` is true, parked-move reconciliation will not
-    /// trust this snapshot unless a fresh projection is fetched during the replay.
+    /// replay.
     pub fn restore_verified_doc_projection_snapshot(
         &mut self,
         document_id: String,
         projection: Value,
-        evicted_mid_replay: bool,
     ) {
-        self.insert_verified_doc_projection(document_id.clone(), projection);
-        if evicted_mid_replay {
-            let _ = self
-                .projection_cache_state
-                .evicted_reconcile_doc_ids
-                .insert(document_id);
-        }
+        self.insert_verified_doc_projection(document_id, projection);
     }
 
     /// Clears transient per-replay reconcile eviction guards before committing caches.
@@ -130,10 +132,6 @@ impl DefaultSyncLaneExecutor {
         {
             self.verified_doc_projections.clear();
         }
-        let _ = self
-            .projection_cache_state
-            .evicted_reconcile_doc_ids
-            .remove(&document_id);
         let _ = self
             .verified_doc_projections
             .insert(document_id, projection);

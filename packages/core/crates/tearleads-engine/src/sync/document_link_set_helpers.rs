@@ -22,7 +22,7 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
-use crate::editing::document_relink_intent::clear_intent_targets_and_replace_flag;
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled;
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
@@ -446,10 +446,10 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         if parked && let Some(links) = server_linked {
             let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
             replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
-            // Local links now match the server head, so clear stale intent targets
-            // and `replace_linked_containers` to keep `targets == local - server`
-            // for any subsequent move to another folder.
-            clear_intent_targets_and_replace_flag(tx, &intent.id)?;
+            // Local links now match the verified server head: mark the parked
+            // intent reconciled (clearing targets + replace flag + setting
+            // `hold_kind = 'placement_reconciled'`) before recomputing access.
+            mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
             let local_id = match intent.local_id.as_deref() {
                 Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
                 _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?

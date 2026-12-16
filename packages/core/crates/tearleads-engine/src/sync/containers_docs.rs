@@ -17,7 +17,7 @@ use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
-use crate::editing::document_relink_intent::clear_parked_placement_targets_for_doc;
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::containers::ContainerLanePageStep;
@@ -324,7 +324,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         .map(String::as_str)
                         .collect();
                     replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-                    clear_parked_placement_targets_for_doc(tx, &item.id)?;
+                    mark_parked_placement_reconciled_for_doc(tx, &item.id, now_iso)?;
                     if let Some(proj) = get_document_projection(tx, &record.local_id)? {
                         let proj_still_linked = proj
                             .container_id

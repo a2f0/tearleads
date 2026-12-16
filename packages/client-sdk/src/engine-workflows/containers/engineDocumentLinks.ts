@@ -84,47 +84,55 @@ async function applyEngineDocumentRelink(
   };
 }
 
-async function tryDismissParkedDocumentMove(
+async function tryCancelSpecialPlacementIntent(
   client: EngineClient,
   input: CancelDocumentMoveInput,
-  summary: DocumentSummary | null,
+  documentId: string,
   intent: {
-    readonly failureCode: string | null;
-    readonly lastError: string | null;
+    readonly holdKind: string | null;
+    readonly intentType: string;
     readonly sourceContainerId: string | null;
-    readonly subjectId: string;
-    readonly syncStatus: string;
+    readonly targetContainerId: string;
   },
 ): Promise<CancelDocumentMoveResult | null> {
-  const isParked =
-    intent.syncStatus !== "pending" &&
-    !(
-      intent.syncStatus === "blocked" &&
-      intent.failureCode === null &&
-      intent.lastError === null
-    );
-  if (!isParked) return null;
-  // Delete a parked intent whose local links already reconciled to a server
-  // head directly so cancel never re-links the old source container.
-  const dismissed = await applyEngineDocumentRelink(client, {
-    documentId: summary?.documentId ?? intent.subjectId,
+  if (intent.holdKind === "placement_reconciled") {
+    const res = await applyEngineDocumentRelink(client, {
+      documentId,
+      localId: input.localId,
+      mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
+      setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
+    });
+    if (!res.linksChanged) return null;
+    const restored = res.note?.containerId ?? res.linkedContainerIds[0] ?? null;
+    return {
+      cancelled: true,
+      linkedContainerIds: res.linkedContainerIds,
+      mode:
+        restored !== null && restored === intent.sourceContainerId
+          ? "reverted"
+          : "reconciled_partial",
+      restoredContainerId: restored,
+    };
+  }
+  if (intent.sourceContainerId || intent.intentType !== "document.link") {
+    return null;
+  }
+  const res = await applyEngineDocumentRelink(client, {
+    documentId,
     localId: input.localId,
     mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
+    removeContainerIds: [intent.targetContainerId],
     setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
   });
-  if (!dismissed.linksChanged) return null;
-  const restoredContainerId =
-    dismissed.note?.containerId ?? dismissed.linkedContainerIds[0] ?? null;
-  return {
-    cancelled: true,
-    linkedContainerIds: dismissed.linkedContainerIds,
-    mode:
-      restoredContainerId !== null &&
-      restoredContainerId === intent.sourceContainerId
-        ? "reverted"
-        : "reconciled_partial",
-    restoredContainerId,
-  };
+  return res.linksChanged
+    ? {
+        cancelled: true,
+        linkedContainerIds: res.linkedContainerIds,
+        mode: "reverted",
+        restoredContainerId:
+          res.note?.containerId ?? res.linkedContainerIds[0] ?? null,
+      }
+    : { cancelled: false };
 }
 
 async function cancelEngineDocumentMove(
@@ -132,32 +140,24 @@ async function cancelEngineDocumentMove(
   input: CancelDocumentMoveInput,
 ): Promise<CancelDocumentMoveResult> {
   const summary = await loadEngineDocumentSummary(client, input.localId);
-  const intentsRes = await client.dispatch({
-    method: "listLocalIntents",
-  });
-  if (intentsRes.kind !== "localIntents") {
-    return { cancelled: false };
-  }
+  const intentsRes = await client.dispatch({ method: "listLocalIntents" });
+  if (intentsRes.kind !== "localIntents") return { cancelled: false };
   const pendingIntent = intentsRes.intents.find(
     (intent) =>
       intent.lane === "document.placement" &&
       (intent.localId === input.localId ||
-        (summary?.documentId !== null &&
-          summary?.documentId !== undefined &&
+        (summary?.documentId != null &&
           intent.subjectId === summary.documentId)),
   );
-  if (!pendingIntent) {
-    return { cancelled: false };
-  }
-  const dismissed = await tryDismissParkedDocumentMove(
+  if (!pendingIntent) return { cancelled: false };
+  const documentId = summary?.documentId ?? pendingIntent.subjectId;
+  const special = await tryCancelSpecialPlacementIntent(
     client,
     input,
-    summary,
+    documentId,
     pendingIntent,
   );
-  if (dismissed) {
-    return dismissed;
-  }
+  if (special) return special;
   if (
     !pendingIntent.sourceContainerId ||
     pendingIntent.sourceContainerId === pendingIntent.targetContainerId

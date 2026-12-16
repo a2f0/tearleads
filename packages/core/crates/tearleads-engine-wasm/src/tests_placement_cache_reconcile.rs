@@ -178,20 +178,14 @@ fn canceling_pending_placement_move_wakes_owed_document_lane_revalidation() {
     );
 }
 
-#[test]
-fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
-    let (host, mut state, _, _) =
-        setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
-
-    // Warm cache starts replay directly at F2's container projection query.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
-    assert!(url1.contains("/containers/writer-projections/query"));
-
-    // Simulate a realtime document.link WebSocket frame evicting MOVE_DOC_ID while r1 is in flight.
+fn assert_mid_flight_document_link_eviction_skips_reconcile(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    pending_rid: u64,
+) {
     let ws_res = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "syncOnWsFrame",
         &json!({
             "text": serde_json::to_string(&json!({
@@ -210,13 +204,32 @@ fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
         "url={ws_url}"
     );
 
-    // F2 returns 403 -> parks Denied WITHOUT reconciling to the evicted F1 snapshot,
-    // and MUST NOT re-populate either verified or prefetched caches on commit.
-    let _ = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
-    assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
+    // F2 returns 403 -> parks Denied WITHOUT reconciling to the pre-eviction projection,
+    // and MUST NOT leave either verified or prefetched caches populated on commit.
+    let _ = deliver_http_json(host, state, pending_rid, 403, &json!({ "error": "denied" }));
+    assert_doc_placed_in(host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
     let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
     assert_eq!(exec.cached_verified_doc_projection(MOVE_DOC_ID), None);
     assert!(!exec.has_prefetched_doc_projection(MOVE_DOC_ID));
+}
+
+#[test]
+fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
+    let (host, mut state, _, _) =
+        setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
+
+    // Warm cache starts replay directly at F2's container projection query.
+    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
+    assert!(url1.contains("/containers/writer-projections/query"));
+    assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r1);
+}
+
+#[test]
+fn cold_cache_realtime_eviction_during_move_replay_does_not_reconcile_or_reprime() {
+    let (host, mut state, _, _, r2) =
+        start_move_f1_to(MOVE_F2, MOVE_F2, "30000000-0000-4000-8000-000000000075");
+    assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r2);
 }
 
 #[test]

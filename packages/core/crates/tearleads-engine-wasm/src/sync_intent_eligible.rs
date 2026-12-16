@@ -358,20 +358,17 @@ pub(crate) fn snapshot_placement_doc_projection<S: StoragePort + ?Sized>(
 pub(crate) fn apply_placement_doc_projection_snapshot(
     exec: &mut DefaultSyncLaneExecutor,
     snapshot: Option<&(String, Option<Value>)>,
+    evicted_mid_replay: bool,
 ) {
     if let Some((doc_id, proj)) = snapshot {
         match proj {
             Some(value) => {
-                // `exec` is freshly cloned from the live executor, so a missing
-                // entry means a realtime hint or invalidation evicted it mid-flight.
-                let evicted_mid_replay = exec.cached_verified_doc_projection(doc_id).is_none();
-                exec.restore_verified_doc_projection_snapshot(
-                    doc_id.clone(),
-                    value.clone(),
-                    evicted_mid_replay,
-                );
+                exec.restore_verified_doc_projection_snapshot(doc_id.clone(), value.clone());
             }
             None => exec.remove_verified_doc_projection(doc_id),
+        }
+        if evicted_mid_replay {
+            exec.mark_replay_doc_projection_evicted(doc_id.clone());
         }
     }
 }

@@ -8,6 +8,8 @@ use super::{
 
 /// Maximum `local_sync_notices` rows retained locally.
 pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
+/// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
+pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
 
 /// Closed lane identifiers for `local_intents`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -3,11 +3,14 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
-use tearleads_client::repos::documents::list_document_container_links;
+use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND,
+};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -17,7 +20,7 @@ use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, park_move_as_denied, relink_doc_move, setup_adopted_move,
-    sorted_intent_targets,
+    setup_adopted_move_with_links, sorted_intent_targets,
 };
 use crate::test_support::TestRng;
 
@@ -139,6 +142,122 @@ fn reconciled_parked_move_dismiss_preserves_peer_head_without_relinking_source()
             "doc-peer-head"
         )
         .unwrap(),
+        None
+    );
+}
+
+fn set_container_access(conn: &mut NativeSqliteConnection, cid: &str, level: &str) {
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "containers" SET effective_access_level = ?1 WHERE id = ?2"#.to_owned(),
+        bindings: vec![
+            SqlValue::Text(level.to_owned()),
+            SqlValue::Text(cid.to_owned()),
+        ],
+    })
+    .unwrap();
+}
+
+#[test]
+fn reconciled_parked_move_recomputes_access_from_head_not_source_or_target() {
+    // Case 1: source drafts=write, target archive=admin, reconciled head other=read.
+    // Recomputing effective access must yield "read" (not inherit "write" from drafts).
+    let mut conn = setup_adopted_move("local-acc-1", "doc-acc-1", "intent-acc-1");
+    set_container_access(&mut conn, "drafts", "write");
+    set_container_access(&mut conn, "archive", "admin");
+    set_container_access(&mut conn, "other", "read");
+    park_move_as_denied(&mut conn, "doc-acc-1");
+    apply_single_listed_doc(&mut conn, "other", "doc-acc-1", &["other"]);
+    let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-acc-1")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        intent.hold,
+        LocalIntentHold::Held { ref kind, .. } if kind == PLACEMENT_RECONCILED_HOLD_KIND
+    ));
+    let _ = recompute_documents_effective_access_for_server_ids(&mut conn, &["doc-acc-1"]).unwrap();
+    assert_eq!(
+        get_document(&mut conn, "documents", "local-acc-1")
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "read"
+    );
+
+    // Case 2: partial link succeeded (archive=admin) while unlink of drafts=read was refused.
+    // Reconciled head [drafts, archive] must yield "admin" (not ignore target archive).
+    let mut conn2 = setup_adopted_move("local-acc-2", "doc-acc-2", "intent-acc-2");
+    set_container_access(&mut conn2, "drafts", "read");
+    set_container_access(&mut conn2, "archive", "admin");
+    park_move_as_denied(&mut conn2, "doc-acc-2");
+    apply_single_listed_doc(&mut conn2, "archive", "doc-acc-2", &["drafts", "archive"]);
+    let _ =
+        recompute_documents_effective_access_for_server_ids(&mut conn2, &["doc-acc-2"]).unwrap();
+    assert_eq!(
+        get_document(&mut conn2, "documents", "local-acc-2")
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "admin"
+    );
+}
+
+#[test]
+fn adoption_queued_link_only_and_keep_unlink_intents_coalesce_as_expected() {
+    // Peer moved birth drafts->shared before author moved to archive -> document.link (no source).
+    // Removing archive cancels the pending document.link intent and restores [shared].
+    let mut conn =
+        setup_adopted_move_with_links("local-link", "doc-link", "intent-link", &["shared"]);
+    let mut rng = TestRng(11);
+    let cancelled = relink_document(
+        &mut conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some("local-link"),
+            document_id: Some("doc-link"),
+            target_container_id: None,
+            source_container_id: None,
+            add_container_ids: &[],
+            remove_container_ids: &["archive".to_owned()],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
+    )
+    .unwrap();
+    assert!(cancelled.changed);
+    assert!(!cancelled.intent_enqueued);
+    assert_eq!(cancelled.linked_container_ids, vec!["shared".to_owned()]);
+    assert_eq!(
+        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-link").unwrap(),
+        None
+    );
+
+    // Peer already linked archive alongside drafts -> Keep(archive) + Unlink(drafts).
+    // Re-adding drafts without unlinking archive cancels to empty, preserving [archive, drafts].
+    let mut conn2 = setup_adopted_move_with_links(
+        "local-keep",
+        "doc-keep",
+        "intent-keep",
+        &["drafts", "archive"],
+    );
+    let restored = relink_document(
+        &mut conn2,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some("local-keep"),
+            document_id: Some("doc-keep"),
+            target_container_id: Some("drafts"),
+            source_container_id: None,
+            add_container_ids: &["drafts".to_owned()],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
+    )
+    .unwrap();
+    assert!(restored.changed);
+    assert!(!restored.intent_enqueued);
+    assert_eq!(
+        get_local_intent(&mut conn2, LocalIntentLane::DocumentPlacement, "doc-keep").unwrap(),
         None
     );
 }

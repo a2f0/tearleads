@@ -76,6 +76,7 @@ fn server_placement_baseline_links_sql(
            JOIN "document_intent_link_targets" t ON t.intent_id = li.id
            WHERE li.lane = 'document.placement'
              AND li.sync_status <> 'synced'
+             AND COALESCE(li.hold_kind, '') <> 'placement_reconciled'
              AND t.operation IN ('unlink', 'keep')
              AND {target_filter_col} IN ({placeholders})
            UNION ALL
@@ -83,6 +84,7 @@ fn server_placement_baseline_links_sql(
            FROM "local_intents" li
            WHERE li.lane = 'document.placement'
              AND li.sync_status <> 'synced'
+             AND COALESCE(li.hold_kind, '') <> 'placement_reconciled'
              AND li.source_container_id IS NOT NULL
              AND {legacy_filter_col} IN ({placeholders})
              AND NOT EXISTS (
@@ -162,6 +164,7 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
                      WHERE li.lane = 'document.placement'
                        AND li.subject_id = dcp.document_id
                        AND li.sync_status <> 'synced'
+                       AND COALESCE(li.hold_kind, '') <> 'placement_reconciled'
                        AND (
                            EXISTS (
                                SELECT 1

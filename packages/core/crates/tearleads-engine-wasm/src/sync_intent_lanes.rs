@@ -372,7 +372,11 @@ impl WasmSyncRuntime {
         };
         let evicted_mid_replay =
             scratch_exec.cache_eviction_epoch() != initial_cache_eviction_epoch;
-        apply_placement_doc_projection_snapshot(&mut scratch_exec, initial_doc_projection_cache);
+        apply_placement_doc_projection_snapshot(
+            &mut scratch_exec,
+            initial_doc_projection_cache,
+            evicted_mid_replay,
+        );
         let mut http = StepHttpPort::tape(completed_in);
         let mut rng = HostRng::with_tape(host, rng_tape);
         let mut scratch_held = initial_held.clone();
