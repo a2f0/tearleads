@@ -18,6 +18,7 @@ use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::{expected_targets_json, req_str};
 use super::author::GroupPrincipalPolicyRef;
+use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
 };
@@ -90,6 +91,7 @@ pub(super) fn verify_container_writer_projection_with_memo(
     let verified_path = verify_container_manifest_path(
         path,
         &bundles_by_hash,
+        true,
         signer_public_keys,
         group_policies,
         memo,
@@ -138,6 +140,7 @@ pub(crate) fn verify_container_manifest_path_bundles(
     let _ = verify_container_manifest_path(
         path,
         &bundles_by_hash,
+        true,
         signer_public_keys,
         group_policies,
         &mut memo,
@@ -148,6 +151,7 @@ pub(crate) fn verify_container_manifest_path_bundles(
 pub(super) fn verify_container_manifest_path(
     path: &[Value],
     bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    served_as_current: bool,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
@@ -183,6 +187,9 @@ pub(super) fn verify_container_manifest_path(
             return Err(SyncError::crypto(
                 "container path parentContainerId linkage mismatch",
             ));
+        }
+        if served_as_current && !verified_nodes.is_empty() {
+            assert_served_ancestors_descend_from_citations(&verified, &verified_nodes, memo)?;
         }
         prev_cid = Some(verified.container_id.clone());
         verified_nodes.push(verified);

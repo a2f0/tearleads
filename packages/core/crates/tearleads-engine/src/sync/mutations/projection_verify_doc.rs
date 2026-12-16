@@ -276,9 +276,14 @@ fn verify_dependency_container_paths<'a>(
             SyncError::protocol("documentManifestContainerPaths entry must be array")
         })?;
         if !path.is_empty() {
+            // Historical `documentManifestContainerPaths` entries are creation-pin
+            // evidence bundles (`servedAsCurrent: false` in the TS verifier); current
+            // ancestor descent is enforced on `authorizingContainerPaths` and
+            // `linkedContainerPublicPaths`.
             let _ = verify_container_manifest_path(
                 path,
                 history_by_hash,
+                false,
                 signer_public_keys,
                 group_policies,
                 memo,
@@ -363,6 +368,7 @@ fn verify_linked_container_public_path(
     let verified_path = verify_container_manifest_path(
         path,
         bundles_by_hash,
+        true,
         signer_public_keys,
         group_policies,
         memo,

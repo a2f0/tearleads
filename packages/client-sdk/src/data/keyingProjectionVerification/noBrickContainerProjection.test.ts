@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
+import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
+import { fixtureHash } from "@tearleads/crypto/canonical-test-fixtures";
+import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import {
-  KeyingVerificationError,
-  type VerifiedContainerAccessManifest,
-} from "@tearleads/crypto";
-import {
-  createNativeTestExecSql,
   createNoBrickTraceRecorder,
   type NoBrickOutcome,
   type NoBrickProjection,
@@ -12,52 +10,117 @@ import {
   persistNoBrickTrace,
 } from "@tearleads/test-utils";
 import {
-  createScenario,
-  grantBy,
-  type Signer,
-  verifyPath,
-} from "../../../test/helpers/data/ancestorCitationScenario";
-import { KeyingCheckpointRepository } from "../persistence/keyingCheckpoints/keyingCheckpointRepository";
+  type ContainerLevelMeta,
+  createChildContainerFixture,
+  createContainerManifestFixture,
+  createContainerMaterialId,
+  createContainerSuccessor,
+  createDocumentAnchor,
+  createNoBrickEngineDevice,
+  createNoBrickSigner,
+  type DocumentAnchor,
+  grantUserOnContainer,
+  NO_BRICK_ORG_ID,
+  type NoBrickEngineDevice,
+  type NoBrickSigner,
+} from "../../../test/helpers/data/noBrickEngineHarness";
 
 /**
- * Projects runs of the real container-path verifier onto the NoBrickedDevice
- * model's action vocabulary. The honest root chain is the model's authority,
- * the honest child chain its dependent, and Mallory its late signer. Every
- * verification below is made by `verifyContainerManifestPath` against this
- * device's persisted checkpoints, then recorded with the outcome it
- * produced; scripts/protocol/checkNoBrickProjection.ts replays the recorded trace
- * through TLC, so a sequence or an outcome the model's rules disagree with
- * fails `check:fast`. Each scenario is one device; the model's other devices
- * are the writers the honest API accepts commits from.
+ * Projects runs of the real Rust container-path verifier
+ * (`tearleads-engine`'s `verify_container_writer_projection` +
+ * `enforce_and_advance_projection_checkpoints` inside `tearleads-engine-wasm`)
+ * onto the NoBrickedDevice model's action vocabulary. Replayed through TLC by
+ * `scripts/protocol/checkNoBrickProjection.ts`.
  */
 
 const DEVICE = "d1";
+const ROOT_ID = "ancestor-root";
+const CHILD_ID = "ancestor-child";
 
-type Scenario = Awaited<ReturnType<typeof createScenario>>;
-type ExecSql = ReturnType<typeof createNativeTestExecSql>["execSql"];
+interface Scenario {
+  readonly alice: NoBrickSigner;
+  readonly mallory: NoBrickSigner;
+  readonly peers: readonly NoBrickSigner[];
+  readonly root1: VerifiedContainerAccessManifest;
+  readonly root2: VerifiedContainerAccessManifest;
+  readonly child1: VerifiedContainerAccessManifest;
+  readonly anchor: DocumentAnchor;
+}
 
 interface World {
   readonly scenario: Scenario;
   readonly recorder: NoBrickTraceRecorder;
-  /** Honest root chain, index = epoch - 1. */
   readonly authority: VerifiedContainerAccessManifest[];
-  /** Honest child chain, index = epoch - 1. */
   readonly dependent: VerifiedContainerAccessManifest[];
-  /** Heads the honest API never committed, served by a dishonest server. */
   readonly forged: VerifiedContainerAccessManifest[];
-  /** Each grant names a fresh subject: a repeated subject is a duplicate grant. */
-  nextSubject: number;
+  nextPeer: number;
 }
 
-function freshSubject(world: World): string {
-  world.nextSubject += 1;
-  return `peer-${world.nextSubject}`;
-}
+async function createScenario(): Promise<Scenario> {
+  const alice = await createNoBrickSigner("alice");
+  const mallory = await createNoBrickSigner("mallory");
+  const peers = await Promise.all([
+    createNoBrickSigner("peer-1"),
+    createNoBrickSigner("peer-2"),
+    createNoBrickSigner("peer-3"),
+    createNoBrickSigner("peer-4"),
+    createNoBrickSigner("peer-5"),
+  ]);
+  const rootKey1 = await createContainerMaterialId(ROOT_ID, 1);
+  const rootKey2 = await createContainerMaterialId(ROOT_ID, 2);
+  const childKey1 = await createContainerMaterialId(CHILD_ID, 1);
 
-interface Device {
-  readonly execSql: ExecSql;
-  /** Highest accepted epoch per container id; absent with no history. */
-  readonly checkpoints: Map<string, number>;
+  const root1 = await createContainerManifestFixture({
+    containerId: ROOT_ID,
+    containerKeyEpochId: rootKey1,
+    directGrants: [
+      { accessLevel: "admin", subjectId: alice.userId, subjectType: "user" },
+      { accessLevel: "admin", subjectId: mallory.userId, subjectType: "user" },
+    ],
+    organizationId: NO_BRICK_ORG_ID,
+    referencedUserDeviceHeads: [
+      alice.referencedUserDeviceHead,
+      mallory.referencedUserDeviceHead,
+    ],
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const root2 = await createContainerSuccessor({
+    body: {
+      containerKeyEpochId: rootKey2,
+      containerKeyPublicKey: containerWrappingPublicKeyForTest(rootKey2),
+      eventType: "container.revoke",
+      keyringHash: await fixtureHash("root2-keyring"),
+      parentManifestHash: null,
+      predecessorBridgeHash: await fixtureHash("root2-bridge"),
+      referencedUserDeviceHeads: [alice.referencedUserDeviceHead],
+      subjectId: mallory.userId,
+      subjectType: "user",
+    },
+    cited: [root1.manifestHash],
+    previous: root1,
+    signer: alice,
+    state: () => ({
+      containerKeyEpochId: rootKey2,
+      directGrants: [
+        { accessLevel: "admin", subjectId: alice.userId, subjectType: "user" },
+      ],
+      referencedUserDeviceHeads: [alice.referencedUserDeviceHead],
+    }),
+  });
+  const child1 = await createChildContainerFixture({
+    childId: CHILD_ID,
+    keyEpochId: childKey1,
+    organizationId: NO_BRICK_ORG_ID,
+    parent: root1,
+    signer: alice,
+  });
+  const anchor = await createDocumentAnchor({
+    openingPath: [root1, child1],
+    organizationId: NO_BRICK_ORG_ID,
+    signer: alice,
+  });
+  return { alice, anchor, child1, mallory, peers, root1, root2 };
 }
 
 function createWorld(
@@ -65,13 +128,20 @@ function createWorld(
   recorder: NoBrickTraceRecorder,
 ): World {
   return {
-    scenario,
-    recorder,
     authority: [scenario.root1],
     dependent: [scenario.child1],
     forged: [],
-    nextSubject: 0,
+    nextPeer: 0,
+    recorder,
+    scenario,
   };
+}
+
+function freshPeer(world: World): NoBrickSigner {
+  const peer = world.scenario.peers[world.nextPeer];
+  if (!peer) throw new Error("ran out of test peers");
+  world.nextPeer += 1;
+  return peer;
 }
 
 function served(world: World): VerifiedContainerAccessManifest[] {
@@ -82,10 +152,9 @@ function byHash(
   manifests: readonly VerifiedContainerAccessManifest[],
   hash: string | null,
 ): VerifiedContainerAccessManifest | undefined {
-  return manifests.find((manifest) => manifest.manifestHash === hash);
+  return manifests.find((m) => m.manifestHash === hash);
 }
 
-/** The honest version through which a served head's chain is the honest one. */
 function honestPrefixOf(
   world: World,
   head: VerifiedContainerAccessManifest,
@@ -93,9 +162,7 @@ function honestPrefixOf(
   let current = head;
   while (!byHash(world.dependent, current.manifestHash)) {
     const previous = byHash(served(world), current.state.previousManifestHash);
-    if (!previous) {
-      throw new Error("a forged head must extend a served predecessor");
-    }
+    if (!previous) throw new Error("forged head must extend predecessor");
     current = previous;
   }
   return current.state.epoch;
@@ -110,132 +177,133 @@ function projectionOf(
     .map((hash) => byHash(world.authority, hash)?.state.epoch)
     .find((epoch) => epoch !== undefined);
   if (cited === undefined) {
-    throw new Error("a served head must cite an honest authority head");
+    throw new Error("served head must cite an honest authority head");
   }
   return {
+    authority: root.state.epoch,
+    cited,
     head: head.state.epoch,
     honestPrefix: honestPrefixOf(world, head),
-    cited,
     late: head.event.event.signerUserId === world.scenario.mallory.userId,
-    authority: root.state.epoch,
   };
 }
 
-async function acceptCheckpoints(
-  device: Device,
-  verifiedPath: readonly VerifiedContainerAccessManifest[],
-  verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>,
-): Promise<void> {
-  const access = verifiedPath.map((head) => {
-    const containerId = head.state.containerId;
-    const floor = device.checkpoints.get(containerId) ?? 0;
-    const predecessors = [...verifiedByHash.values()]
-      .filter(
-        (manifest) =>
-          manifest.state.containerId === containerId &&
-          manifest.state.epoch > floor &&
-          manifest.state.epoch < head.state.epoch,
-      )
-      .sort((left, right) => left.state.epoch - right.state.epoch);
-    return { head, predecessors };
-  });
-  await new KeyingCheckpointRepository(
-    device.execSql,
-  ).advanceKeyingCheckpointsAtomically({ access, policies: [] });
-  for (const head of verifiedPath) {
-    device.checkpoints.set(head.state.containerId, head.state.epoch);
-  }
+function containerLevels(
+  world: World,
+  root: VerifiedContainerAccessManifest,
+  child: VerifiedContainerAccessManifest,
+): readonly ContainerLevelMeta[] {
+  const all = served(world);
+  const rootKeyEpoch =
+    root.manifestHash === world.scenario.root2.manifestHash ? 2 : 1;
+  const rootHistory = all.filter(
+    (entry) =>
+      entry.state.containerId === ROOT_ID &&
+      entry.manifestHash !== root.manifestHash,
+  );
+  const childHistory = all.filter(
+    (entry) =>
+      entry.state.containerId === CHILD_ID &&
+      entry.manifestHash !== child.manifestHash,
+  );
+  return [
+    {
+      createdBy: root,
+      head: root,
+      history: rootHistory,
+      keyEpoch: rootKeyEpoch,
+      parentKeyEpochId: null,
+    },
+    {
+      createdBy: world.scenario.child1,
+      head: child,
+      history: childHistory,
+      keyEpoch: 1,
+      parentKeyEpochId: world.scenario.root1.state.containerKeyEpochId,
+    },
+  ];
 }
 
-/** Verify a served path as this device and persist the result exactly as production does. */
 async function verifyServed(
   world: World,
-  device: Device,
-  path: readonly [
-    VerifiedContainerAccessManifest,
-    VerifiedContainerAccessManifest,
-  ],
-): Promise<NoBrickOutcome> {
-  const verifiedByHash = new Map<string, VerifiedContainerAccessManifest>();
-  try {
-    const verified = await verifyPath(world.scenario, device.execSql, {
-      bundles: served(world),
-      path,
-      verifiedByHash,
-    });
-    await acceptCheckpoints(device, verified, verifiedByHash);
-    return "accepted";
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) {
-      return "refused";
-    }
-    throw error;
-  }
+  device: NoBrickEngineDevice,
+  root: VerifiedContainerAccessManifest,
+  child: VerifiedContainerAccessManifest,
+): Promise<{
+  readonly outcome: NoBrickOutcome;
+  readonly incidentCode: string | null;
+}> {
+  const res = await device.verifyServedPath({
+    allBundles: served(world),
+    levels: containerLevels(world, root, child),
+  });
+  return res;
 }
 
-/** The device initially holds the first root and child heads, or nothing. */
 async function createDevice(
   world: World,
-  execSql: ExecSql,
   initialCheckpoint: 0 | 1,
-): Promise<Device> {
-  const device: Device = { execSql, checkpoints: new Map() };
+): Promise<NoBrickEngineDevice> {
+  const device = createNoBrickEngineDevice({
+    anchor: world.scenario.anchor,
+    author: world.scenario.alice,
+    signers: [
+      world.scenario.alice,
+      world.scenario.mallory,
+      ...world.scenario.peers,
+    ],
+  });
   if (initialCheckpoint === 1) {
-    const outcome = await verifyServed(world, device, [
+    const res = await verifyServed(
+      world,
+      device,
       world.scenario.root1,
       world.scenario.child1,
-    ]);
-    if (outcome !== "accepted") {
-      throw new Error("the initial heads must verify");
-    }
+    );
+    expect(res).toMatchObject({ incidentCode: null, outcome: "accepted" });
   }
   return device;
 }
 
-/** The honest API commits a child head citing the current root head. */
 async function commit(
   world: World,
-  input: { readonly signer: Signer },
+  signer: NoBrickSigner,
 ): Promise<VerifiedContainerAccessManifest> {
   const root = world.authority.at(-1);
   const previous = world.dependent.at(-1);
-  if (!root || !previous) {
-    throw new Error("chains are never empty");
-  }
-  const head = await grantBy({
+  if (!root || !previous) throw new Error("chains are never empty");
+  const head = await grantUserOnContainer({
     cited: [root.manifestHash, previous.manifestHash],
     previous,
-    signer: input.signer,
-    subjectId: freshSubject(world),
+    signer,
+    subject: freshPeer(world),
   });
   world.dependent.push(head);
   world.recorder.record({
     action: "CommitDependent",
-    late: input.signer.userId === world.scenario.mallory.userId,
+    late: signer.userId === world.scenario.mallory.userId,
   });
   return head;
 }
 
-/** Alice's revoke of Mallory at the root, already signed by the scenario. */
 function revoke(world: World): void {
   world.authority.push(world.scenario.root2);
   world.recorder.record({ action: "RevokeLateSigner" });
 }
 
-/** A head the API never committed, signed by whoever the server colludes with. */
 async function forge(
   world: World,
   input: {
     readonly cited: readonly VerifiedContainerAccessManifest[];
     readonly previous: VerifiedContainerAccessManifest;
-    readonly signer: Signer;
+    readonly signer: NoBrickSigner;
   },
 ): Promise<VerifiedContainerAccessManifest> {
-  const head = await grantBy({
-    cited: input.cited.map((manifest) => manifest.manifestHash),
+  const head = await grantUserOnContainer({
+    cited: input.cited.map((entry) => entry.manifestHash),
     previous: input.previous,
     signer: input.signer,
-    subjectId: freshSubject(world),
+    subject: freshPeer(world),
   });
   world.forged.push(head);
   return head;
@@ -243,62 +311,58 @@ async function forge(
 
 async function honestSync(
   world: World,
-  device: Device,
+  device: NoBrickEngineDevice,
 ): Promise<NoBrickOutcome> {
   const root = world.authority.at(-1);
   const head = world.dependent.at(-1);
-  if (!root || !head) {
-    throw new Error("chains are never empty");
-  }
-  const outcome = await verifyServed(world, device, [root, head]);
+  if (!root || !head) throw new Error("chains are never empty");
+  const res = await verifyServed(world, device, root, head);
   world.recorder.record({
     action: "HonestSync",
     device: DEVICE,
-    observed: { outcome },
+    observed: { outcome: res.outcome },
   });
-  return outcome;
+  return res.outcome;
 }
 
 async function dishonestSync(
   world: World,
-  device: Device,
+  device: NoBrickEngineDevice,
   root: VerifiedContainerAccessManifest,
   head: VerifiedContainerAccessManifest,
-): Promise<NoBrickOutcome> {
+): Promise<{
+  readonly outcome: NoBrickOutcome;
+  readonly incidentCode: string | null;
+}> {
   const projection = projectionOf(world, root, head);
-  const outcome = await verifyServed(world, device, [root, head]);
+  const res = await verifyServed(world, device, root, head);
   world.recorder.record({
     action: "Verify",
     device: DEVICE,
+    observed: { outcome: res.outcome },
     projection,
-    observed: { outcome },
   });
-  return outcome;
+  return res;
 }
 
 test("a late-delivered head is accepted, and rollback, a revoked signer, a fork, and the residual project onto the model", async () => {
   const scenario = await createScenario();
-  const { close, execSql } = createNativeTestExecSql();
+  const recorder = createNoBrickTraceRecorder("container-late-delivery", {
+    [DEVICE]: 1,
+  });
+  const world = createWorld(scenario, recorder);
+  const device = await createDevice(world, 1);
   try {
-    const recorder = createNoBrickTraceRecorder("container-late-delivery", {
-      [DEVICE]: 1,
-    });
-    const world = createWorld(scenario, recorder);
-    const device = await createDevice(world, execSql, 1);
-
-    // Mallory's last honest event, while root1 still granted her.
-    const child2 = await commit(world, {
-      signer: scenario.mallory,
-    });
+    const child2 = await commit(world, scenario.mallory);
     revoke(world);
-    // Delivered only now: the honest shape the currency rules refused.
     expect(await honestSync(world, device)).toBe("accepted");
 
-    // The served root rolled back below this device's checkpoint.
-    expect(await dishonestSync(world, device, scenario.root1, child2)).toBe(
-      "refused",
-    );
-    // Mallory forging after her revocation, citing the head that revoked her.
+    // Root rollback below local checkpoint.
+    expect(
+      await dishonestSync(world, device, scenario.root1, child2),
+    ).toMatchObject({ incidentCode: "rollback", outcome: "refused" });
+
+    // Mallory forging after revocation, citing the head that revoked her.
     const forgedAtRoot2 = await forge(world, {
       cited: [scenario.root2, child2],
       previous: child2,
@@ -306,98 +370,86 @@ test("a late-delivered head is accepted, and rollback, a revoked signer, a fork,
     });
     expect(
       await dishonestSync(world, device, scenario.root2, forgedAtRoot2),
-    ).toBe("refused");
-    // A same-epoch fork of the head this device already holds, signed by
-    // Mallory under the root that still granted her.
+    ).toMatchObject({ incidentCode: "unauthorized", outcome: "refused" });
+
+    // Same-epoch fork of the head this device already holds.
     const fork = await forge(world, {
       cited: [scenario.root1, scenario.child1],
       previous: scenario.child1,
       signer: scenario.mallory,
     });
-    expect(await dishonestSync(world, device, scenario.root2, fork)).toBe(
-      "refused",
-    );
-    // The documented residual: a forgery citing the head that still granted
-    // Mallory, extending the honest chain. Accepted, and terminal for the
-    // device in the model.
+    expect(
+      await dishonestSync(world, device, scenario.root2, fork),
+    ).toMatchObject({ incidentCode: "equivocation", outcome: "refused" });
+
+    // Documented residual: forgery citing root1 extending child2.
     const residual = await forge(world, {
       cited: [scenario.root1, child2],
       previous: child2,
       signer: scenario.mallory,
     });
-    expect(await dishonestSync(world, device, scenario.root2, residual)).toBe(
-      "accepted",
-    );
+    expect(
+      await dishonestSync(world, device, scenario.root2, residual),
+    ).toMatchObject({ outcome: "accepted" });
 
     persistNoBrickTrace(recorder.trace());
   } finally {
-    close();
+    device.close();
   }
 });
 
 test("a chain whose middle entry cites an older root is accepted, and a regression and a stale served root are refused", async () => {
   const scenario = await createScenario();
-  const { close, execSql } = createNativeTestExecSql();
+  const recorder = createNoBrickTraceRecorder("container-late-chain", {
+    [DEVICE]: 1,
+  });
+  const world = createWorld(scenario, recorder);
+  const device = await createDevice(world, 1);
   try {
-    const recorder = createNoBrickTraceRecorder("container-late-chain", {
-      [DEVICE]: 1,
-    });
-    const world = createWorld(scenario, recorder);
-    const device = await createDevice(world, execSql, 1);
-
-    await commit(world, {
-      signer: scenario.mallory,
-    });
+    await commit(world, scenario.mallory);
     revoke(world);
-    const child3 = await commit(world, {
-      signer: scenario.alice,
-    });
-    // The #2173 shape: the chain above the checkpoint contains an entry
-    // citing root1 although root2 is served as current.
+    const child3 = await commit(world, scenario.alice);
     expect(await honestSync(world, device)).toBe("accepted");
 
-    // A head citing an older root than its predecessor established.
+    // Head citing an older root than child3 already established.
     const regressed = await forge(world, {
       cited: [scenario.root1, child3],
       previous: child3,
       signer: scenario.mallory,
     });
-    expect(await dishonestSync(world, device, scenario.root2, regressed)).toBe(
-      "refused",
-    );
-    // A served root older than the one the head's signature proves exists.
-    expect(await dishonestSync(world, device, scenario.root1, child3)).toBe(
-      "refused",
-    );
+    expect(
+      await dishonestSync(world, device, scenario.root2, regressed),
+    ).toMatchObject({ incidentCode: "rollback", outcome: "refused" });
+
+    // Served root older than the one child3's signature proves exists.
+    expect(
+      await dishonestSync(world, device, scenario.root1, child3),
+    ).toMatchObject({ incidentCode: "rollback", outcome: "refused" });
 
     persistNoBrickTrace(recorder.trace());
   } finally {
-    close();
+    device.close();
   }
 });
 
 test("a device with no history refuses a stale served root and accepts the current projection", async () => {
   const scenario = await createScenario();
-  const { close, execSql } = createNativeTestExecSql();
+  const recorder = createNoBrickTraceRecorder("container-fresh-device", {
+    [DEVICE]: 0,
+  });
+  const world = createWorld(scenario, recorder);
+  const device = await createDevice(world, 0);
   try {
-    const recorder = createNoBrickTraceRecorder("container-fresh-device", {
-      [DEVICE]: 0,
-    });
-    const world = createWorld(scenario, recorder);
-    const device = await createDevice(world, execSql, 0);
-
     revoke(world);
-    const child2 = await commit(world, {
-      signer: scenario.alice,
-    });
-    // No checkpoint to roll back against, so only the citation refuses it.
-    expect(await dishonestSync(world, device, scenario.root1, child2)).toBe(
-      "refused",
-    );
+    const child2 = await commit(world, scenario.alice);
+    // No checkpoint to roll back against: refused purely by served-ancestor descent.
+    expect(
+      await dishonestSync(world, device, scenario.root1, child2),
+    ).toMatchObject({ incidentCode: "rollback", outcome: "refused" });
     expect(await honestSync(world, device)).toBe("accepted");
 
     persistNoBrickTrace(recorder.trace());
   } finally {
-    close();
+    device.close();
   }
 });

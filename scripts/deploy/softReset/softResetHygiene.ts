@@ -45,48 +45,59 @@ function checkOpenApiIgnores(root: string) {
 }
 
 function checkSdkSchemaMigrateShims(root: string) {
-  const schemaDir = join(root, "packages/client-sdk/src/data/sqlite/schema");
+  const schemaDir = join(
+    root,
+    "packages/core/crates/tearleads-client/src/schema/tables",
+  );
   if (!lstatSync(schemaDir).isDirectory()) {
     throw new Error("Expected client SQLite schema directory.");
   }
   for (const entry of readdirSync(schemaDir, { withFileTypes: true })) {
     if (
       !entry.isFile() ||
-      !entry.name.endsWith(".ts") ||
-      entry.name.includes(".test.")
+      !entry.name.endsWith(".rs") ||
+      entry.name.includes("test")
     )
       continue;
     const content = stripComments(
       readFileSync(join(schemaDir, entry.name), "utf8"),
     );
-    if (/\bmigrate\s*[:(]/.test(content)) {
+    if (/\bfn\s+migrate\b|\bmigrate\s*[:(]/.test(content)) {
       throw new Error(
-        `Unledgered SQLite table migrate shim in ${entry.name}; use localSchemaMigrations.`,
+        `Unledgered SQLite table migrate shim in ${entry.name}; use CANONICAL_LOCAL_SCHEMA_MIGRATIONS.`,
       );
     }
   }
 }
 
 function checkLocalSchemaMigrations(root: string): number {
+  const baselineFile = join(
+    root,
+    "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
+  );
   const migrationsFile = join(
     root,
-    "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
+    "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
   );
-  if (!existsSync(migrationsFile)) {
+  if (!existsSync(baselineFile) || !existsSync(migrationsFile)) {
     throw new Error("Missing client SQLite migration registry.");
   }
-  const source = stripComments(readFileSync(migrationsFile, "utf8"));
+  const baselineSource = stripComments(readFileSync(baselineFile, "utf8"));
   if (
-    !/export\s+const\s+LOCAL_SCHEMA_BASELINE\s*:\s*LocalSchemaStep\s*=\s*\{\s*name\s*:\s*"baseline"\s*,\s*version\s*:\s*1\s*,?\s*\}/.test(
-      source,
+    !/pub\s+const\s+LOCAL_SCHEMA_BASELINE_VERSION\s*:\s*u32\s*=\s*1\s*;/.test(
+      baselineSource,
+    ) ||
+    !/pub\s+const\s+LOCAL_SCHEMA_BASELINE_NAME\s*:\s*&str\s*=\s*"baseline"\s*;/.test(
+      baselineSource,
     )
   ) {
     throw new Error(
       "Client SQLite baseline migration (version 1) is missing or altered.",
     );
   }
-  const start = source.indexOf("export const localSchemaMigrations");
-  const end = source.indexOf("export function assertLocalSchemaMigrations");
+  const source = stripComments(readFileSync(migrationsFile, "utf8"));
+  const start = source.indexOf("pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS");
+  const end = source.indexOf("pub const LOCAL_SCHEMA_LATEST_VERSION");
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("Malformed client SQLite migration registry.");
   }
@@ -104,8 +115,19 @@ function checkLocalSchemaMigrations(root: string): number {
       );
     }
   }
+  const latestMatch = source
+    .slice(end)
+    .match(
+      /pub\s+const\s+LOCAL_SCHEMA_LATEST_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;/,
+    );
+  const latest = versions.at(-1) ?? 1;
+  if (!latestMatch || Number(latestMatch[1]) !== latest) {
+    throw new Error(
+      `Client SQLite LOCAL_SCHEMA_LATEST_VERSION does not match registry tip ${latest}.`,
+    );
+  }
   checkSdkSchemaMigrateShims(root);
-  return versions.at(-1) ?? 1;
+  return latest;
 }
 
 function checkBackupFormatGuard(root: string): number {
@@ -117,40 +139,62 @@ function checkBackupFormatGuard(root: string): number {
     root,
     "packages/client-sdk/src/data/backup/backupFileHeader.ts",
   );
-  const manifestFile = join(
+  const rustHeaderFile = join(
     root,
-    "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
+    "packages/core/crates/tearleads-client/src/backup/header.rs",
+  );
+  const rustManifestFile = join(
+    root,
+    "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
   );
   if (
     !existsSync(constantsFile) ||
     !existsSync(headerFile) ||
-    !existsSync(manifestFile)
+    !existsSync(rustHeaderFile) ||
+    !existsSync(rustManifestFile)
   ) {
     throw new Error("Missing local backup format modules.");
   }
   const constantsSource = stripComments(readFileSync(constantsFile, "utf8"));
   const headerSource = stripComments(readFileSync(headerFile, "utf8"));
-  const manifestSource = stripComments(readFileSync(manifestFile, "utf8"));
-  const match = constantsSource.match(
+  const rustHeaderSource = stripComments(readFileSync(rustHeaderFile, "utf8"));
+  const rustManifestSource = stripComments(
+    readFileSync(rustManifestFile, "utf8"),
+  );
+  const tsMatch = constantsSource.match(
     /export\s+const\s+BACKUP_FORMAT_VERSION\s*=\s*(\d+)\s*;/,
   );
-  const version = match ? Number(match[1]) : Number.NaN;
-  if (!Number.isSafeInteger(version) || version < 19) {
+  const rustMatch = rustHeaderSource.match(
+    /pub\s+const\s+BACKUP_FORMAT_VERSION\s*:\s*u16\s*=\s*(\d+)\s*;/,
+  );
+  const version = tsMatch ? Number(tsMatch[1]) : Number.NaN;
+  const rustVersion = rustMatch ? Number(rustMatch[1]) : Number.NaN;
+  if (
+    !Number.isSafeInteger(version) ||
+    version < 19 ||
+    rustVersion !== version
+  ) {
     throw new Error("Invalid or downgraded BACKUP_FORMAT_VERSION.");
   }
-  const strictHeaderRefusal = /\bversion\s*!==\s*BACKUP_FORMAT_VERSION\b/.test(
-    headerSource,
-  );
-  const strictManifestRefusal =
-    /readProperty\s*\(\s*manifest\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
-      manifestSource,
+  const strictTsHeaderRefusal =
+    /\bversion\s*!==\s*BACKUP_FORMAT_VERSION\b/.test(headerSource);
+  const strictRustHeaderRefusal =
+    /\bversion\s*!=\s*BACKUP_FORMAT_VERSION\b/.test(rustHeaderSource);
+  const strictRustManifestRefusal =
+    /\breq_u64\s*\(\s*&map\s*,\s*"version"\s*,\s*"Backup manifest"\s*,?\s*\)\?\s*!=\s*u64::from\(\s*BACKUP_FORMAT_VERSION\s*\)/.test(
+      rustManifestSource,
     );
-  const combined = `${constantsSource}\n${headerSource}\n${manifestSource}`;
+  const combined = `${constantsSource}\n${headerSource}\n${rustHeaderSource}\n${rustManifestSource}`;
   const legacyComparison =
-    /(?<![!=])<=?\s*BACKUP_FORMAT_VERSION\b|\bBACKUP_FORMAT_VERSION\s*>=?/.test(
+    /(?<![!=])<=?\s*(?:u64::from\(\s*)?BACKUP_FORMAT_VERSION\b|\bBACKUP_FORMAT_VERSION\s*\)?\s*>=?/.test(
       combined,
     );
-  if (!strictHeaderRefusal || !strictManifestRefusal || legacyComparison) {
+  if (
+    !strictTsHeaderRefusal ||
+    !strictRustHeaderRefusal ||
+    !strictRustManifestRefusal ||
+    legacyComparison
+  ) {
     throw new Error(
       "Local backup format must strictly refuse obsolete versions without legacy conversion.",
     );

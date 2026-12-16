@@ -28,7 +28,6 @@ import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { LOCAL_BLOB_STORE_SCOPE_NAMESPACE } from "../local-keyring/localKeyringScopes";
 import { useLog } from "../logging/LogProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
-import { createPrincipalHistoryKeyProvider } from "./principalHistoryKeyProvider";
 import { appThumbnailOptions } from "./thumbnails/appThumbnailOptions";
 import { useThumbnailPreferenceSync } from "./thumbnails/thumbnailPreference";
 import { useSdkDiagnostics } from "./useSdkDiagnostics";
@@ -294,9 +293,6 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
         sessionExpiredRenewerRef.current?.() ?? Promise.resolve(null),
       peerScope: hostConfig.localIdentityNamespace,
       probeApiNetworkFailures: hostConfig.probeApiNetworkFailures,
-      principalHistoryKeyProvider: localKeyringLock.createLocalKeyring
-        ? createPrincipalHistoryKeyProvider(localKeyringLock.createLocalKeyring)
-        : undefined,
       // Every new organization is born with the Explorer Trash bin in the same
       // provisioning transaction as the org itself.
       provisionedSystemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS,

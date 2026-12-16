@@ -36,17 +36,17 @@ must cover its target. This abstracts the runtime remote-update signal sequence.
 | --- | --- |
 | `RemoteBodyAdvance` | peer `document_update_created` commit, whether or not its websocket hint arrives |
 | `RemoteSlotAdvance` | peer Loro update changing attachment-slot metadata and emitting the ordinary lossy invalidation (`document_update_created`) |
-| `Restart` | document-store and in-memory event teardown across process restart, re-entered through [`initializeDocumentStore`](../../../packages/client-sdk/src/stores/documents/documentStore/initialization/index.ts) on the next load |
-| `InitializeOpenedPersistedDocument` | `initializeDocumentStore` arming `remoteUpdatePending` for a loaded remote record, or, with its `defer` parameter, [`loadDocumentStoreStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) recording the connect attempt in flight (`serverEventsPendingConnectAttempt`) instead, as the `deferred` state of [`transitionStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeMachine.ts). A store first opened on demand reaches this action when a later default-mode open joins it ([`joinDocumentStoreStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts)), at its initialization or at once if it already loaded |
-| `DisconnectEvents` | server-events disconnect (`setConnected` drops the connected flag) while retaining accepted document work |
+| `Restart` | in-memory session and sync-runtime teardown across process restart ([`WasmSyncRuntime.logout_with_options`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs)), re-entered through [`WasmSyncRuntime.enqueue_durable_discovery_syncs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) and [`DocumentSessionManager.open_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs) on the next load |
+| `InitializeOpenedPersistedDocument` | [`WasmSyncRuntime.request_document_sync_if_needed`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) arming [`SyncEngine.request_document_sync`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) for an uncovered persisted remote document, or deferring discovery behind an in-flight connect attempt ([`RealtimeController.pending_connect_attempt`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) and [`transition_connect_attempt_wait`](../../../packages/core/crates/tearleads-client/src/subsystems/containers.rs)) |
+| `DisconnectEvents` | server-events disconnect ([`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) / [`WasmSyncRuntime.on_ws_close`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs)) dropping the acknowledged state while retaining accepted document work |
 | `OpenEventsSocket` | the socket `open` event entering [`RealtimeController.on_socket_open`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) without marking realtime acknowledged; the server installs no interest for it |
-| `MarkContainerTreeReady` | the `containerStore` / SQLite container tree becoming ready for interest declarations |
+| `MarkContainerTreeReady` | [`SyncEngine.on_local_tree_hydrated`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) marking the SQLite container tree ready for interest declarations via [`RealtimeController.sync_interest`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) |
 | `DeclareKnownContainers` | authoritative current set sent by [`RealtimeController.send_container_decl`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) with a fresh declaration id |
 | `AcknowledgeKnownContainers` | matching `known_containers_ack` accepted by [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs), proving coverage and queueing reconnect catch-up |
-| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement ([`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) or [`WasmSyncRuntime.on_ws_close`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs)), after which [`settleDeferredStartupProbe`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/startupProbeDeferral.ts) arms the deferred startup probe |
+| `AbandonEventsConnect` | a connect attempt ending without an acknowledgement (`RealtimeController.on_socket_close` or `WasmSyncRuntime.on_ws_close`), after which `WasmSyncRuntime.enqueue_durable_discovery_syncs` and `transition_connect_attempt_wait` release deferred startup recovery |
 | `ResumeEventsConnect` | [`RealtimeController.connect_if_due`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs) starting a later attempt; nothing obliges it to |
-| `BeginProbe` | document lane captures `remoteUpdateSignalSeq` and starts [`requestRemoteDocumentSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRequest.ts) |
-| `FinishProbe` | captured updates are applied and persisted; [`canClearRemoteUpdateSignalAfterSync`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts) preserves a newer sequence |
+| `BeginProbe` | [`WasmSyncRuntime.start_live_document_sync`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_step_lanes.rs) admitting [`DocumentSyncStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc.rs) and [`DrainPullPagesStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs) for the document lane |
+| `FinishProbe` | captured updates applied and persisted by [`commit_pulled_page_to_storage`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs); [`SyncLaneScheduler.settle_success`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs) and [`transition_sync_lane_request`](../../../packages/core/crates/tearleads-client/src/sync/lane.rs) preserve a newer queued request |
 
 Weak fairness requires initialization, tree readiness, socket open,
 declaration, acknowledgement, and continuously enabled probe actions to run.
@@ -89,38 +89,32 @@ hydration, SQLite transactionality, and Loro merge correctness are out of scope.
 ## Implementation trace projection
 
 `bun run check:protocol-projection` (part of `check:fast`) replays recorded
-implementation runs through this model. Two scenario tests drive the real
-seams with fault injection and record each run as a sequence of the model's
-actions:
+implementation runs through this model. The scenario test drives the real Rust
+`tearleads-engine` / `tearleads-engine-wasm` seams with fault injection and
+records the run as a sequence of the model's actions:
 
-- [`packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts)
-  drives the probe-signal kernels
-  ([`handleDocumentRemoteEvents`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts),
-  [`clearConsumedRemoteUpdateSignal`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncRemoteSignals.ts),
-  the arming helpers) through delivered and echoed hints, a mid-flight hint, a
-  restart, and the post-ack revalidation, recording the implementation-projected
-  `probeRequested` bit after each step. A second scenario drives the deferral
-  kernels (`loadDocumentStoreStartupProbe`, `settleDeferredStartupProbe`)
-  through a restart during a connect attempt that ends without an
-  acknowledgement. A third drives the join (`joinDocumentStoreStartupProbe`): a
-  startup open that joins a store a listing opened on demand arms the probe the
-  listing skipped.
 - [`packages/app/src/providers/engine/restartProbeProjection.test.ts`](../../../packages/app/src/providers/engine/restartProbeProjection.test.ts)
-  drives the Rust engine interest-barrier seams
+  drives the Rust `tearleads-engine` interest-barrier and hint-routing seams
   ([`RealtimeController.on_socket_open`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs),
-  [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs))
+  [`RealtimeController.send_container_decl`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs),
+  [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs),
+  [`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs),
+  and [`apply_server_hint_message`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)
+  hosted via [`WasmSyncRuntime`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs))
   through a disconnect, reconnect socket open, authoritative declaration, a
-  stale-acknowledgement refusal, and the matching acknowledgement, recording
-  the observed frame ordering.
+  stale-acknowledgement refusal, the matching acknowledgement, and a delivered
+  `document_update_created` hint, recording the observed frame ordering.
+- [`packages/app/src/providers/engine/restartProbeKernelsProjection.test.ts`](../../../packages/app/src/providers/engine/restartProbeKernelsProjection.test.ts)
+  drives the Rust `tearleads-client` lane/wait kernels
+  (`transition_sync_lane_run`, `transition_sync_lane_request`, and
+  `transition_connect_attempt_wait`) alongside live `WasmSyncRuntime`
+  durable-discovery deferral and uncovered-document open joins across
+  `probe-signal-kernels`, `startup-probe-deferral`, and `startup-probe-join`.
 
 The check generates a TLC module per trace whose next-state relation conjoins
-the model's own action (and the recorded observation bits) for each step; a
+the model's own action (and any recorded observation bits) for each step; a
 sequence or projected bit the model rejects deadlocks TLC and fails the check.
-Two negative controls run every time — a dropped declaration and a flipped
-settled-probe observation — so the oracle cannot silently go vacuous.
-Boundaries: the probe scenario scripts the interest-side transitions (the app
-scenario records them from its own seams), the restart re-initialization and
-post-acknowledgement revalidation arming calls are scripted to mirror
-`initializeDocumentStore` and the reconnect wiring (the kernels then own the
-armed signal), and each trace validates one recorded interleaving, not the
-full state space — the registered bounded model run remains the exploration.
+Negative controls run every time — including a dropped declaration — so the
+oracle cannot silently go vacuous. Boundaries: each trace validates one
+recorded interleaving against the `tearleads-engine` seams, not the full state
+space — the registered bounded model run remains the exhaustive exploration.

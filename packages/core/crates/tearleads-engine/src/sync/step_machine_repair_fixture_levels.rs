@@ -34,6 +34,7 @@ use super::step_machine_repair_fixture::TestActor;
 pub(super) struct SignedLevel {
     pub(super) id: String,
     pub(super) manifest_hash: String,
+    pub(super) ancestor_hashes: Vec<String>,
     pub(super) key_epoch_id: String,
     pub(super) key_pk_b64: String,
     pub(super) key_pk_fp: String,
@@ -62,7 +63,11 @@ pub(super) fn build_signed_level(
         "subjectType": "user", "subjectId": actor.author.signer_user_id, "accessLevel": "admin",
     }]);
     let deps: Vec<String> = parent
-        .map(|p| vec![p.manifest_hash.clone()])
+        .map(|p| {
+            let mut chain = p.ancestor_hashes.clone();
+            chain.push(p.manifest_hash.clone());
+            chain
+        })
         .unwrap_or_default();
     let ctr_body = json!({
         "eventType": "container.create",
@@ -152,6 +157,7 @@ pub(super) fn build_signed_level(
     SignedLevel {
         id: cid.to_owned(),
         manifest_hash: derived.manifest_hash,
+        ancestor_hashes: deps,
         key_epoch_id,
         key_pk_b64,
         key_pk_fp,
@@ -213,6 +219,10 @@ pub(super) fn rekey_signed_level(
     SignedLevel {
         id: leaf.id.clone(),
         manifest_hash: plan.head.manifest_hash,
+        ancestor_hashes: path_levels[..path_levels.len().saturating_sub(1)]
+            .iter()
+            .map(|l| l.manifest_hash.clone())
+            .collect(),
         key_epoch_id: plan.container_key_epoch_id,
         key_pk_b64,
         key_pk_fp: hex_lower(&sha256_bytes(&key_pk_bytes)),
