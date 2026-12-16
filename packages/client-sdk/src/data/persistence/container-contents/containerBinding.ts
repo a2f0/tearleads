@@ -47,42 +47,6 @@ export function heldContainerBinding(input: {
   };
 }
 
-/** Whether a verified binding moves a held folder to another organization or target. */
-export function rebindsHeldContainer(
-  held: HeldContainerBinding | null,
-  verified: {
-    readonly metadataDocumentId: string;
-    readonly organizationId: string;
-  },
-): boolean {
-  if (!held) return false;
-  return (
-    (held.organizationId !== "" &&
-      held.organizationId !== verified.organizationId) ||
-    (held.metadataDocumentId !== null &&
-      held.metadataDocumentId !== verified.metadataDocumentId)
-  );
-}
-
-/** Whether a listing repeats a held ordinary binding exactly. */
-export function listingRepeatsHeldOrdinaryBinding(
-  held: HeldContainerBinding | null,
-  listed: {
-    readonly metadataDocumentId: string;
-    readonly organizationId: string;
-    readonly parentId: string | null;
-    readonly systemSlot?: string | null | undefined;
-  },
-): boolean {
-  return (
-    held?.ordinary === true &&
-    held.organizationId === listed.organizationId &&
-    held.metadataDocumentId === listed.metadataDocumentId &&
-    listed.parentId !== null &&
-    (listed.systemSlot ?? null) === null
-  );
-}
-
 /**
  * Refuse a listing, response or persisted mutation that would move a held
  * folder into another organization or retarget its metadata document. The

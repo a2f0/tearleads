@@ -10,7 +10,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * paused organization keeps its grants, keys, and local copy; the device only
  * stops sending and fetching its content until the user resumes.
  */
-export const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
+const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
   /** Organization whose content sync is paused; resuming deletes the row. */
   organizationId: text("organization_id").primaryKey(),
 });
@@ -22,7 +22,7 @@ export const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
  * nonce so a crawl that started before a newer pause/resume cycle cannot clear
  * the newer cycle's owed reset.
  */
-export const organizationSyncResumeResets = sqliteTable(
+const organizationSyncResumeResets = sqliteTable(
   "organization_sync_resume_resets",
   {
     /** Resumed organization that still owes the full-tree crawl. */

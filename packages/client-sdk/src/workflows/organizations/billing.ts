@@ -18,7 +18,6 @@ import type {
   StripeCheckoutIntentResponse,
   StripeCheckoutOptionsResponse,
   StripeCheckoutSessionResponse,
-  StripePlanChange,
   StripePlanChangeResponse,
 } from "@tearleads/validators/response";
 
@@ -97,42 +96,6 @@ interface OrganizationBillingApi {
   ) => Promise<RequestResult<StripePlanChangeResponse>>;
 }
 
-export async function loadOrganizationBilling(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "getOrganizationBilling">;
-  readonly organizationId: string;
-}): Promise<OrganizationBilling | null> {
-  return input.apiClient.getOrganizationBilling(input.organizationId);
-}
-
-export async function loadOrganizationBillingHistory(input: {
-  readonly apiClient: Pick<
-    OrganizationBillingApi,
-    "getOrganizationBillingHistory"
-  >;
-  readonly organizationId: string;
-}): Promise<OrganizationBillingHistory | null> {
-  return input.apiClient.getOrganizationBillingHistory(input.organizationId);
-}
-
-export async function loadOrganizationBillingManagementUrl(input: {
-  readonly apiClient: Pick<
-    OrganizationBillingApi,
-    "getOrganizationBillingManagementUrl"
-  >;
-  readonly organizationId: string;
-}): Promise<OrganizationBillingManagementUrl | null> {
-  return input.apiClient.getOrganizationBillingManagementUrl(
-    input.organizationId,
-  );
-}
-
-export async function startOrganizationTrial(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "startOrganizationTrial">;
-  readonly organizationId: string;
-}): Promise<OrganizationBilling | null> {
-  return input.apiClient.startOrganizationTrial(input.organizationId);
-}
-
 export async function claimNativeOrganizationSubscription(input: {
   readonly apiClient: Pick<
     OrganizationBillingApi,
@@ -150,20 +113,6 @@ export async function claimNativeOrganizationSubscription(input: {
     throw Object.assign(new Error(result.message), { status: result.status });
   }
   return result.data;
-}
-
-export function checkNativePurchaseEligibility(input: {
-  readonly apiClient: Pick<
-    OrganizationBillingApi,
-    "getOrganizationNativePurchaseEligibility"
-  >;
-  readonly organizationId: string;
-  readonly store: NativeSubscriptionStore;
-}): Promise<OrganizationNativePurchaseEligibility | null> {
-  return input.apiClient.getOrganizationNativePurchaseEligibility(
-    input.organizationId,
-    input.store,
-  );
 }
 
 export async function loadStripeCheckoutOptions(input: {
@@ -237,49 +186,6 @@ export async function createStripeCheckoutSession(input: {
     { reportErrors: false },
   );
   return result.ok ? result.data : throwCheckoutRefusal(result);
-}
-
-export async function cancelStripeSubscription(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "cancelStripeSubscription">;
-  readonly organizationId: string;
-}): Promise<StripeCancelResponse | null> {
-  return input.apiClient.cancelStripeSubscription(input.organizationId);
-}
-
-/**
- * Changes the active Stripe subscription to the plan with `priceId`: the
- * server charges a larger plan's prorated difference now and schedules a
- * smaller one for renewal. Null when Stripe is unconfigured. A refusal throws
- * with the server's billing `code`; a declined upgrade or a plan that cannot
- * be changed to now is an expected outcome and is not reported.
- */
-export async function changeStripePlan(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "changeStripePlan">;
-  readonly currentSeatCount: number;
-  readonly organizationId: string;
-  readonly priceId: string;
-}): Promise<StripePlanChange | null> {
-  const result = await input.apiClient.changeStripePlan(
-    input.organizationId,
-    input.priceId,
-    input.currentSeatCount,
-    { reportErrors: false },
-  );
-  if (result.ok) {
-    return result.data.change;
-  }
-  if (result.status === 503) {
-    return null;
-  }
-  if (
-    result.code !== BILLING_ERROR_CODES.planChangePaymentFailed &&
-    result.code !== BILLING_ERROR_CODES.planChangeUnavailable
-  ) {
-    result.report();
-  }
-  throw Object.assign(new Error(result.message), {
-    ...(result.code === undefined ? {} : { code: result.code }),
-  });
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

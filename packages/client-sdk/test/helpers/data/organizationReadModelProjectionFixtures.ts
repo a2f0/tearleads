@@ -1,16 +1,14 @@
-import type { RequestFailure } from "@tearleads/api-client";
 import type {
   ListOrganizationGroupsResponse,
   OrganizationContainerGrantsResponse,
   OrganizationDirectoryUserResponse,
-  OrganizationReadModelDeltaResponse,
   OrganizationReadModelDirectoryResponse,
   OrganizationReadModelGroupMembershipsResponse,
   OrganizationReadModelOrganizationPolicyResponse,
   OrganizationReadModelSnapshotResponse,
 } from "@tearleads/validators/response";
 
-export const organizationReadModelOrganizationId = "org-1";
+const organizationReadModelOrganizationId = "org-1";
 export const organizationReadModelUserId = "user-1";
 
 const CREATED_AT = "2026-07-16T12:00:00.000Z";
@@ -205,62 +203,4 @@ export function organizationReadModelSnapshot(
       ),
     },
   };
-}
-
-export function organizationReadModelGroupsDelta(input: {
-  readonly cursor: string;
-  readonly groupName: string;
-  readonly isOrgAdmin?: boolean;
-  readonly organizationId?: string;
-}): OrganizationReadModelDeltaResponse {
-  const organizationId =
-    input.organizationId ?? organizationReadModelOrganizationId;
-  const groups = organizationReadModelGroups({
-    groupName: input.groupName,
-    organizationId,
-  });
-  return {
-    version: 6,
-    mode: "delta",
-    organizationId,
-    nextCursor: input.cursor,
-    hasMore: false,
-    currentUser: { isOrgAdmin: input.isOrgAdmin ?? true },
-    lanes: {
-      groupMemberships: organizationReadModelMemberships(groups, false),
-      groups,
-    },
-  };
-}
-
-export function organizationReadModelFailure(input: {
-  readonly code?: string | undefined;
-  readonly kind: RequestFailure["kind"];
-  readonly report?: () => void;
-  readonly status: number | null;
-}): RequestFailure {
-  return {
-    ...(input.code === undefined ? {} : { code: input.code }),
-    kind: input.kind,
-    message: `read-model ${input.kind} failure`,
-    method: "GET",
-    ok: false,
-    path: `/organizations/${organizationReadModelOrganizationId}/read-model`,
-    report: input.report ?? (() => {}),
-    status: input.status,
-    statusText: input.status === null ? "" : "failed",
-  };
-}
-
-/** A real version 6 cursor at `position`, as the API encodes it. */
-export function organizationReadModelCursorAt(
-  position: number,
-  organizationId: string = organizationReadModelOrganizationId,
-): string {
-  return btoa(
-    JSON.stringify({ version: 6, organizationId, cursor: String(position) }),
-  )
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
 }

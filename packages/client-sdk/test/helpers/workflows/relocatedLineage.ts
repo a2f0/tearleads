@@ -195,7 +195,7 @@ export async function relocatedChildHistory(
   };
 }
 
-export async function forgedEpoch1Entry(): Promise<ContainerKekKeyringEntry> {
+async function forgedEpoch1Entry(): Promise<ContainerKekKeyringEntry> {
   // Server-chosen material under an invented id: self-consistent, so the
   // per-entry material check passes.
   const keyMaterial = crypto.getRandomValues(new Uint8Array(32));

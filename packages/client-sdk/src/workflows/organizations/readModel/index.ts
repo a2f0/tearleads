@@ -7,58 +7,16 @@ import type {
   OrganizationDirectoryUserResponse,
   OrganizationProfileResponse,
 } from "@tearleads/validators/response";
-import type { OrganizationGroupPolicyHistory } from "../policyHistory/policyHistoryReadModel";
 import type {
-  OrganizationContainerGrant,
-  OrganizationContainerGrants,
-  OrganizationDirectory,
-  OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
-  OrganizationGroupContainer,
-  OrganizationGroupContainers,
-  OrganizationGroupMember,
-  OrganizationGroupMembers,
   OrganizationGroupSummary,
-  OrganizationProfile,
-  OrganizationUserDetail,
 } from "./types";
 
-export type {
-  OrganizationGroupPolicyHistory,
-  OrganizationGroupPolicyHistoryEntry,
-  OrganizationPolicyGrantChange,
-  OrganizationPolicyGroupChange,
-  OrganizationPolicyHistory,
-  OrganizationPolicyHistoryEntry,
-  OrganizationPrincipalMemberChange,
-  OrganizationPrincipalMemberChangeType,
-  OrganizationPrincipalPolicyHistory,
-  OrganizationPrincipalPolicyHistoryEntry,
-} from "../policyHistory/policyHistoryReadModel";
 export {
   buildOrganizationGroupPolicyHistory,
   buildOrganizationPolicyHistory,
 } from "../policyHistory/policyHistoryReadModel";
-export type {
-  OrganizationContainerGrant,
-  OrganizationContainerGrants,
-  OrganizationDirectory,
-  OrganizationDirectoryAndGroups,
-  OrganizationDirectoryUser,
-  OrganizationGroupContainer,
-  OrganizationGroupContainers,
-  OrganizationGroupMember,
-  OrganizationGroupMembers,
-  OrganizationGroupSummary,
-  OrganizationProfile,
-  OrganizationUserDetail,
-};
-
-export interface OrganizationGroupDetails {
-  readonly members: OrganizationGroupMembers | null;
-  readonly containers: OrganizationGroupContainers | null;
-  readonly policyHistory: OrganizationGroupPolicyHistory | null;
-}
+export type { OrganizationDirectoryUser, OrganizationGroupSummary };
 
 interface OrganizationReadApi {
   readonly updateOrganizationRosterTwoFactorResult: (
@@ -91,24 +49,6 @@ export async function updateOrganizationRosterEntry(input: {
     input.userId,
     { profileDocumentId: input.profileDocumentId },
   );
-}
-
-/** Null when the server refused, as for any other roster update. */
-export async function setOrganizationRosterTwoFactorRequired(input: {
-  readonly apiClient: Pick<
-    OrganizationReadApi,
-    "updateOrganizationRosterTwoFactorResult"
-  >;
-  readonly organizationId: string;
-  readonly required: boolean;
-  readonly userId: string;
-}): Promise<OrganizationDirectoryUser | null> {
-  const result = await input.apiClient.updateOrganizationRosterTwoFactorResult(
-    input.organizationId,
-    input.userId,
-    { required: input.required },
-  );
-  return result.ok ? result.data : null;
 }
 
 export async function updateOrganizationProfile(input: {

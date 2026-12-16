@@ -328,6 +328,7 @@ export {
   joinDocumentSearchParts,
   normalizeDocumentCalendarProjection,
   normalizeDocumentSearchText,
+  ORGANIZATION_PROFILE_DOCUMENT_KIND,
   parseEnvFileText,
   projectStoredDocumentState,
   readStoredDocumentState,
@@ -338,6 +339,14 @@ export {
   writerByPeerId,
   writeStoredDocumentFields,
 } from "./data/documents";
+export {
+  GroupShareNameMismatchError,
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+  UnreadablePrincipalMutationError,
+} from "./data/principals/principalMutationJournalRecord";
+export type { AuthoredPrincipalMutation } from "./data/principals/principalMutationJournalShape";
+export { buildInitialGroupPolicyRequest } from "./data/principals/principalPolicyRequest";
 export {
   getRuntimePeerSeed,
   rotateRuntimePeerSeed,
@@ -594,72 +603,21 @@ export {
   validateDocumentSyncUpdateImports,
   verifyDocumentHistorySnapshots,
 } from "./workflows/documents";
-// Nominal identity constructors are available only through the testing subpath
-// for low-level runtime tests.
-export type {
-  AcknowledgedPrincipalCurrentInput,
-  AcknowledgedPrincipalCurrentRetirement,
-  AuthoredPrincipalMutation,
-  OrganizationDocumentUsageCategory,
-  OrganizationGroupPolicyHistoryEntry,
-  OrganizationNativePurchaseEligibility,
-  OrganizationPrincipalMemberChange,
-  OrganizationPrincipalMemberChangeType,
-  OrganizationPrincipalPolicyHistory,
-  OrganizationPrincipalPolicyHistoryEntry,
-  PrincipalMutationJournalContext,
-  PrincipalMutationJournalScope,
-  PrincipalMutationResponse,
-  ReconcileOrganizationDataUsageInput,
-} from "./workflows/organizations";
+export { resolveOrganizationBillingView } from "./workflows/organizations/billing";
 export {
-  abandonJournaledPrincipalMutation,
-  addOrganizationGroupUser,
-  buildInitialGroupPolicyRequest,
-  buildInitialMemberGroupPolicyRequest,
-  buildOrganizationGroupPolicyHistory,
   buildOrganizationProfileDocumentPatch,
-  buildRosterProfileDocumentPatch,
-  checkNativePurchaseEligibility,
-  createInitializedRosterProfileDocument,
-  createOrganizationGroup,
   DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
+  getOrganizationProfileDocumentLocalId,
+  readOrganizationProfileName,
+} from "./workflows/organizations/profiles/organizationProfileMetadata";
+export {
+  buildRosterProfileDocumentPatch,
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationRosterProfileContainerSystemSlot,
-  discardUnreadableJournaledPrincipalMutation,
-  GroupMembershipNameMismatchError,
-  GroupShareNameMismatchError,
-  getOrganizationProfileDocumentLocalId,
   getRosterProfileDocumentLocalId,
-  loadLocalOrganizationDataUsage,
-  loadLocalOrganizationDirectoryAndGroups,
-  loadOrganizationBilling,
-  loadOrganizationBillingHistory,
-  loadOrganizationBillingManagementUrl,
-  ORGANIZATION_DOCUMENT_USAGE_CATEGORIES,
   ORGANIZATION_METADATA_CONTAINER_NAME,
-  ORGANIZATION_PROFILE_DOCUMENT_KIND,
   ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
-  PendingPrincipalMutationError,
-  PrincipalMutationOutcomeUnknownError,
-  ROSTER_PROFILE_DOCUMENT_KIND,
-  readJournaledPrincipalMutation,
-  readOrganizationProfileName,
-  reconcileOrganizationDataUsage,
-  reconcileOrganizationDirectoryAndGroups,
-  recoverJournaledPrincipalMutation,
-  removeOrganizationGroupUser,
-  resolveOrganizationBillingView,
-  retainAcknowledgedPrincipalCurrents,
-  revokeOrganizationContainerGrant,
-  shareRemoteContainerWithGroup,
-  startOrganizationTrial,
-  submitJournaledPrincipalMutation,
-  subscribeOrganizationReadModelInvalidation,
-  UnreadablePrincipalMutationError,
-  updateOrganizationProfile,
-  updateOrganizationRosterEntry,
-} from "./workflows/organizations";
+} from "./workflows/organizations/profiles/rosterProfileMetadata";
 export type {
   AcknowledgedPrincipalPredecessor,
   CacheReferencedPrincipalPoliciesOptions,

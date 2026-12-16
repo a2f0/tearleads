@@ -1,4 +1,3 @@
-import { KeyingVerificationError } from "@tearleads/crypto";
 import {
   loadVerifiedSessionRoles,
   type StoredVerifiedSessionRole,
@@ -60,7 +59,6 @@ interface DestinationRoleStore {
 type DestinationIdentity = Pick<RemoteContainer, "id" | "organizationId">;
 const storesByDatabase = new WeakMap<ExecSql, DestinationRoleStore>();
 const MAX_ROLES = 1_000;
-const MAX_REPORTED_RECONCILE_INCIDENTS = 256;
 
 function destinationKey(identity: DestinationIdentity): string {
   return JSON.stringify([identity.organizationId, identity.id]);
@@ -83,39 +81,6 @@ function getOrCreateDestinationRoleStore(
     storesByDatabase.set(canonical, store);
   }
   return store;
-}
-
-export function hasReportedReconcileIncident(
-  execSql: ExecSql,
-  key: string,
-): boolean {
-  return (
-    storesByDatabase
-      .get(resolveCanonicalExecSql(execSql))
-      ?.reportedReconcileIncidents.has(key) ?? false
-  );
-}
-
-export function recordReportedReconcileIncident(
-  execSql: ExecSql,
-  key: string,
-): void {
-  const reported =
-    getOrCreateDestinationRoleStore(execSql).reportedReconcileIncidents;
-  if (reported.size >= MAX_REPORTED_RECONCILE_INCIDENTS && !reported.has(key)) {
-    const oldest = reported.values().next().value;
-    if (oldest !== undefined) reported.delete(oldest);
-  }
-  reported.add(key);
-}
-
-export function clearReportedReconcileIncident(
-  execSql: ExecSql,
-  key: string,
-): void {
-  storesByDatabase
-    .get(resolveCanonicalExecSql(execSql))
-    ?.reportedReconcileIncidents.delete(key);
 }
 
 export function captureSessionRoleResetEpoch(
@@ -169,17 +134,6 @@ function isEligibleDurableSessionRole(
     rootCreateSignerUserId: role.rootCreateSignerUserId,
     systemSlot,
   };
-}
-
-export function needsDurableSessionRolePersist(
-  execSql: ExecSql,
-  listed: DestinationIdentity,
-  role: DestinationRole,
-): boolean {
-  return (
-    isEligibleDurableSessionRole(listed, role) !== null &&
-    cachedDurableSessionRole(execSql, listed) === undefined
-  );
 }
 
 export function rememberDestinationRole(
@@ -317,66 +271,6 @@ export function clearSessionRolesForOrganization(
   deleteKeysWithPrefix(store.durableRoles, prefix);
   deleteKeysWithPrefix(store.fixed, prefix);
   deleteKeysWithPrefix(store.ordinary, prefix);
-}
-
-/**
- * Throws a typed `KeyingVerificationError` when a verified destination role is
- * not a root whose epoch-1 `container.create` was signed by `sessionUserId`.
- */
-export function assertVerifiedSessionRootRole(
-  role: Pick<DestinationRole, "createSignerUserId" | "parentId" | "systemSlot">,
-  sessionUserId: string | null | undefined,
-): void {
-  if (role.parentId !== null) {
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "session root reconciliation target is not a verified root",
-    );
-  }
-  if (role.systemSlot !== null) {
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "acknowledged session root cannot be a system container",
-    );
-  }
-  if (!sessionUserId || role.createSignerUserId !== sessionUserId) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "acknowledged session root was not created by the session user",
-    );
-  }
-}
-
-/**
- * Whether a verified destination role belongs to a personal root whose epoch-1
- * `container.create` was signed by `sessionUserId`.
- */
-function isVerifiedSessionRootRole(
-  role: Pick<DestinationRole, "createSignerUserId" | "parentId" | "systemSlot">,
-  sessionUserId: string | null | undefined,
-): boolean {
-  try {
-    assertVerifiedSessionRootRole(role, sessionUserId);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Whether a remotely hydrated container has a verified role (from live
- * verification or durable offline `verified_session_roots`) proving it is a
- * root whose epoch-1 `container.create` was signed by `userId`.
- */
-export function isVerifiedSessionRootContainer(
-  execSql: ExecSql,
-  container: DestinationIdentity,
-  userId: string | null | undefined,
-): boolean {
-  const role =
-    cachedDestinationRole(execSql, container) ??
-    cachedDurableSessionRole(execSql, container);
-  return role !== undefined && isVerifiedSessionRootRole(role, userId);
 }
 
 /**

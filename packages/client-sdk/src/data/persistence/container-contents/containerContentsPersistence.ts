@@ -41,9 +41,7 @@ import {
 
 export type {
   ContainerContentsPersistence,
-  ContainerHydrationTombstone,
   ContainerMetadataRecord,
-  LocalRootDescendantReparentInput,
   StoredContainerState,
 } from "./containerContentsPersistenceTypes";
 export { CONTAINER_METADATA_APP_KIND } from "./dormantContainerMetadata";

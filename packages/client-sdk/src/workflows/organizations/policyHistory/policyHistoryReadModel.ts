@@ -12,15 +12,7 @@ import type {
 
 export type {
   OrganizationGroupPolicyHistory,
-  OrganizationGroupPolicyHistoryEntry,
-  OrganizationPolicyGrantChange,
-  OrganizationPolicyGroupChange,
   OrganizationPolicyHistory,
-  OrganizationPolicyHistoryEntry,
-  OrganizationPrincipalMemberChange,
-  OrganizationPrincipalMemberChangeType,
-  OrganizationPrincipalPolicyHistory,
-  OrganizationPrincipalPolicyHistoryEntry,
 } from "./policyHistoryTypes";
 
 interface PrincipalPolicyHistoryState {

@@ -6,17 +6,7 @@ container tree state into the local `container-contents` query facade.
 
 - [`types.ts`](types.ts) owns shared hydration DTOs, runtime contracts, and
   host types.
-- [`lanes/`](lanes/) holds the in-memory parent/child index
-  ([`childIndex.ts`](lanes/childIndex.ts)) and the
-  parent-lane fetch queue used during a hydration pass.
-- [`destination/`](destination/) verifies and caches destination-folder proofs,
-  and
-  [`remoteContainers/`](remoteContainers/) applies listed containers and their
-  timestamps.
-- [`reconciliation.ts`](reconciliation.ts) reconciles local-only root and
-  system containers with
-  their remote counterparts; [`rootFold/`](rootFold/) plans which local
-  descendants a root fold moves and which creates wait for a listing.
+- [`destination/`](destination/) verifies and caches destination-folder proofs.
 
 Keep API pagination and watermark orchestration in [`index.ts`](index.ts).
 Keep React-free store scheduling in

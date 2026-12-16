@@ -1,5 +1,3 @@
-export { UnverifiedUserIdentityError } from "./admission";
-
 export {
   createUserDeviceChainResolver,
   resolveCurrentUserEncryptionTarget,

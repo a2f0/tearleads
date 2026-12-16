@@ -1,12 +1,6 @@
 import type { RequestFailureKind } from "@tearleads/api-client";
-import type {
-  CommitOrganizationGroupPolicyRequest,
-  CreateOrganizationGroupWithPolicyRequest,
-} from "@tearleads/validators/request";
-import type {
-  CommitOrganizationGroupPolicyResponse,
-  CreateOrganizationGroupResponse,
-} from "@tearleads/validators/response";
+import type { CommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
+import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import type { CurrentPrincipalPolicyReader } from "../../principals/currentPrincipalPolicyReader";
 
 export interface PrincipalPolicyReadApi extends CurrentPrincipalPolicyReader {
@@ -47,11 +41,4 @@ export interface PrincipalPolicyReadWriteApi extends PrincipalPolicyReadApi {
         readonly status: number | null;
       }
   >;
-}
-
-export interface OrganizationPrincipalPolicyApi extends PrincipalPolicyReadApi {
-  createOrganizationGroup: (
-    organizationId: string,
-    input: CreateOrganizationGroupWithPolicyRequest,
-  ) => Promise<CreateOrganizationGroupResponse | null>;
 }
