@@ -41,14 +41,14 @@ import type { CreditedHistoryUpdate } from "./documentHistoryProvenance";
  * The most updates a document's server history may hold for this device to
  * verify it. It matches the bound a reader pages edit-attribution ranges to.
  */
-export const MAX_VERIFIED_HISTORY_UPDATES = 20_000;
+const MAX_VERIFIED_HISTORY_UPDATES = 20_000;
 
 /**
  * How many pages in a row may serve no update while promising more. One may
  * be honest; a server that keeps doing it would hold the verification open
  * for ever without ever reaching the update cap.
  */
-export const MAX_EMPTY_HISTORY_PAGES = 4;
+const MAX_EMPTY_HISTORY_PAGES = 4;
 
 /** How far a verification has read. */
 export interface DocumentHistoryVerificationProgress {

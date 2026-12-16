@@ -8,7 +8,6 @@ import type { PrincipalPolicyOperation } from "../../principals/principalPolicyS
 
 // Facade re-export: document stores must reach this shared sync helper
 // through this workflow boundary, not by importing data/sync directly.
-export { sequenceUnchanged } from "../../../data/sync/sequence";
 
 export type DocumentSyncLane = SyncLane;
 

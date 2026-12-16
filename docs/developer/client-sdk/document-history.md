@@ -64,7 +64,7 @@ attachments were missing.
   (`GET /documents/:documentId/attachments/recoverable*`), guarded by
   `options.attachmentStillCurrent` and reported through
   `options.onAttachmentsRestored`
-  ([`restoreContent.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/history/restoreContent.ts)).
+  ([`document_restore.rs`](../../../packages/core/crates/tearleads-engine/src/editing/document_restore.rs)).
   Attachments detached past the 24-hour grace period with no local bytes left
   cannot be recovered.
 - It is always its own stop, even in the same second as the edit before it:

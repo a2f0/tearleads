@@ -116,9 +116,6 @@ runtime helpers:
 - pending-work and idle/settle observation for tests and runtime idle helpers;
 - common "sync prerequisites regained" checks such as online/auth/key restore;
 - common teardown-error detection for destroyed database clients;
-- per-scope ids of documents this client just wrote, which the document
-  store records and reconciliation consumes so the server's echo of the
-  write is skipped once ([`originatedDocuments.ts`](originatedDocuments.ts));
 - per-scope download history, which document and container-metadata sync
   record when a queued pull drains and attachment hydration records on a
   slot's first local copy, kept like coordinator lanes for the scope's

@@ -185,7 +185,7 @@ async function unwrapHistoricalContentKey(input: {
 }
 
 /** @internal Keeps epoch-wide failures anonymous and integrity failures typed. */
-export function throwDocumentSyncContentKeyFailure(input: {
+function throwDocumentSyncContentKeyFailure(input: {
   cause: unknown;
   updates: readonly SyncResponseUpdate[];
 }): never {

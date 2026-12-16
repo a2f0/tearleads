@@ -7,10 +7,6 @@
       "./documentConstants",
       "./documentContent"
     ],
-    "packages/client-sdk/src/stores/documents/index.ts": [
-      "./documentStore",
-      "./types"
-    ],
     "packages/crypto/src/keying/index.ts": [
       "./access/accessEvent",
       "./access/accessEventTypes",
@@ -54,8 +50,8 @@
       "bytes": 16474
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 894,
-      "bytes": 69687
+      "lines": 893,
+      "bytes": 69658
     },
     "docs/limits-hard.md": {
       "lines": 313,
@@ -86,8 +82,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 766,
-      "bytes": 22977
+      "lines": 757,
+      "bytes": 22739
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 661,

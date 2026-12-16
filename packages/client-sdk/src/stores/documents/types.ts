@@ -1,22 +1,16 @@
 import type { ContainerAccessLevel } from "@tearleads/crypto";
-import type { DocumentAttachment } from "../../data/documents/documentContent";
+import type { DocumentAttachment } from "../../data/documents/documentAttachment";
 import type {
   DocumentFieldValidationIssue,
   StoredDocumentKind,
-} from "../../data/documents/documentKinds";
+} from "../../data/documents/documentKindTypes";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
-import type { DocumentRow } from "../../data/documents/documentRowList";
+import type { DocumentRow } from "../../data/documents/documentRowTypes";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
-import type { BlobByteSourceInput } from "../../workflows/blobs";
-import type {
-  DocumentsWorkflowRuntime,
-  RelinkPersistedDocumentInput,
-} from "../../workflows/documents";
-import type { DocumentsRuntime as ShellDocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
+import type { BlobByteSourceInput } from "../../workflows/shared/runtimeInput";
+import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
 
-export { DEFAULT_DOCUMENT_ID } from "../../data/documents/documentConstants";
-
-export type DocumentsRuntime = DocumentsWorkflowRuntime;
+export type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
 export type DocumentStructuredFieldPatch = Readonly<
   Record<string, string | undefined>
 >;
@@ -84,13 +78,6 @@ export interface DocumentStoreOpenOptions {
    */
   createIfMissing?: boolean | undefined;
   remoteSyncMode?: "on-demand" | "startup" | undefined;
-}
-
-/** A later open of an already-registered store, as the store takes it in. */
-export interface DocumentStoreJoiningOpen {
-  readonly initialDocumentKind: StoredDocumentKind;
-  readonly initialText: string;
-  readonly options: DocumentStoreOpenOptions;
 }
 
 export interface DocumentAttachmentUpload {
@@ -256,7 +243,7 @@ export interface DocumentStore {
   setText: (value: string) => Promise<void>;
   subscribe: (listener: () => void) => () => void;
   updateRowFields: UpdateDocumentRowFields;
-  updateRuntime(runtime: ShellDocumentsRuntime): void;
+  updateRuntime(runtime: DocumentsRuntime): void;
 }
 
 export interface DocumentStoreFacade extends DocumentStore {
@@ -272,10 +259,15 @@ export type PersistedDocumentListener = (
   change: { readonly placementChanged: boolean },
 ) => void;
 
-export interface DocumentStoreRelinkInput extends RelinkPersistedDocumentInput {
+export interface DocumentStoreRelinkInput {
+  accessEpoch: number;
+  accessStateHash?: string | null;
+  containerId: string | null;
   contentKeyBundle?: string | null | undefined;
+  documentId: string | null;
   documentKekTargets?: string | null | undefined;
   documentManifestBundle?: string | null | undefined;
+  localId: string;
   stillCurrent?: (() => boolean) | undefined;
 }
 
