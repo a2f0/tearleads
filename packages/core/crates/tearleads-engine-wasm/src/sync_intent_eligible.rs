@@ -7,6 +7,7 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, Stora
 use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::record_document_create_target;
+use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
@@ -24,6 +25,20 @@ pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
     WaitParentListing { parent_id: String },
     None,
+}
+
+/// Returns `true` when `container_id` still owns an unsynced `container.create`
+/// intent (`sync_status <> 'synced'`), so child creates, moves, placements,
+/// document creates, and metadata syncs hold off until adoption verifies the
+/// folder (`ContainerCreateAdoption.tla::NoWriteIntoUnadoptedFolder`).
+pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(
+        get_local_intent(storage, LocalIntentLane::ContainerCreate, container_id)?
+            .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced)),
+    )
 }
 
 fn select_create_intent<S: StoragePort + ?Sized>(
@@ -80,6 +95,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         }
         if get_container(storage, &intent.target_container_id)?
             .is_some_and(|p| p.server_created_at.is_none())
+            || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
         {
             continue;
         }
@@ -236,6 +252,11 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         {
             continue;
         }
+        if has_unsynced_container_create_intent(&mut storage, &intent.subject_id)?
+            || has_unsynced_container_create_intent(&mut storage, &intent.target_container_id)?
+        {
+            continue;
+        }
         if get_container(&mut storage, &intent.target_container_id)?
             .is_some_and(|dst| dst.server_created_at.is_none())
         {
@@ -257,6 +278,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         {
             continue;
         }
+        if has_unsynced_container_create_intent(&mut storage, &intent.target_container_id)? {
+            continue;
+        }
         let targets = list_intent_link_targets(&mut storage, std::slice::from_ref(&intent.id))?
             .remove(&intent.id)
             .unwrap_or_default();
@@ -265,8 +289,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
             if matches!(
                 t.operation,
                 IntentLinkOperation::Link | IntentLinkOperation::Keep
-            ) && get_container(&mut storage, &t.container_id)?
+            ) && (get_container(&mut storage, &t.container_id)?
                 .is_some_and(|c| c.server_created_at.is_none())
+                || has_unsynced_container_create_intent(&mut storage, &t.container_id)?)
             {
                 blocked_local = true;
                 break;
@@ -324,6 +349,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
         };
         if ctr.server_created_at.is_none()
             || engine.is_organization_sync_blocked(&ctr.organization_id)
+            || has_unsynced_container_create_intent(storage, container_id)?
         {
             continue;
         }

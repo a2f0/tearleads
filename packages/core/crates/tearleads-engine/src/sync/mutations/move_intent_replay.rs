@@ -88,7 +88,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
                 expected_id: &intent.id,
                 expected_updated_at: &intent.updated_at,
                 sync_status: LocalIntentSyncStatus::Unavailable,
-                failure_code: Some("container_not_found"),
+                failure_code: Some("missing_local_container"),
                 last_error: "Destination folder is missing locally",
                 hold: None,
                 now_iso,

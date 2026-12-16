@@ -2,26 +2,32 @@
 (* A pending container create whose response was lost, while a listing     *)
 (* carries the container (#2365 finding 26). The create committed under    *)
 (* CreatedParent. While the intent is pending, the user may move the       *)
-(* folder locally and another writer may move it remotely.                 *)
+(* folder locally and another writer may move or permanently delete it.    *)
 EXTENDS FiniteSets
 
 CONSTANTS Parents, Scopes, CreatedParent, IntendedScope, NoMove,
           VerifyContainerAdoption, CiteVerifiedHead, KeepQueuedMove,
-          ParkForeignCreates, HoldPendingWrites, KeepMetadataSeedOnAdoption
+          ParkForeignCreates, HoldPendingWrites, KeepMetadataSeedOnAdoption,
+          CrawlOnNotFound, CleanBirthSeedOnTombstone
 ASSUME /\ CreatedParent \in Parents /\ IntendedScope \in Scopes
        /\ IsFiniteSet(Parents) /\ IsFiniteSet(Scopes)
        /\ NoMove \notin Parents \cup [to : Parents, from : Parents]
        /\ {VerifyContainerAdoption, CiteVerifiedHead, KeepQueuedMove,
            ParkForeignCreates, HoldPendingWrites,
-           KeepMetadataSeedOnAdoption} \subseteq BOOLEAN
+           KeepMetadataSeedOnAdoption, CrawlOnNotFound,
+           CleanBirthSeedOnTombstone} \subseteq BOOLEAN
 
 VARIABLES listedScope, hydrated, pending, adoptedScope, verified, desired,
           queuedTo, queuedFrom, remoteParent, owedMove, parked, siblingSynced,
-          wroteUnadopted, seedQueued, seedCommitted
+          wroteUnadopted, seedQueued, seedCommitted, remoteDeleted,
+          unavailable, crawlRequested, tombstoned, extraEdit, dormantRetained
 vars == <<listedScope, hydrated, pending, adoptedScope, verified, desired,
           queuedTo, queuedFrom, remoteParent, owedMove, parked, siblingSynced,
-          wroteUnadopted, seedQueued, seedCommitted>>
+          wroteUnadopted, seedQueued, seedCommitted, remoteDeleted,
+          unavailable, crawlRequested, tombstoned, extraEdit, dormantRetained>>
 seedVars == <<seedQueued, seedCommitted>>
+deleteVars == <<remoteDeleted, unavailable, crawlRequested, tombstoned,
+                extraEdit, dormantRetained>>
 
 Moves == [to : Parents, from : Parents] \cup {NoMove}
 
@@ -37,15 +43,18 @@ Init ==
   (* The lost response may have been the seeded create's, which committed *)
   (* it, or a plain fallback's, which did not.                            *)
   /\ seedQueued = TRUE /\ seedCommitted \in BOOLEAN
+  /\ remoteDeleted = FALSE /\ unavailable = FALSE /\ crawlRequested = FALSE
+  /\ tombstoned = FALSE /\ extraEdit \in BOOLEAN /\ dormantRetained = FALSE
 
 (* Hydration installs the listed container's metadata, which routes the     *)
 (* intent to adoption.                                                      *)
 Hydrate ==
-  /\ pending /\ ~hydrated /\ hydrated' = TRUE
+  /\ pending /\ ~hydrated /\ ~remoteDeleted /\ ~tombstoned
+  /\ hydrated' = TRUE
   /\ UNCHANGED <<listedScope, pending, adoptedScope, verified, desired,
                   queuedTo, queuedFrom, remoteParent, owedMove, parked,
                   siblingSynced, wroteUnadopted>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 LocalParent == IF queuedTo = NoMove THEN desired ELSE queuedTo
 
@@ -53,7 +62,7 @@ LocalParent == IF queuedTo = NoMove THEN desired ELSE queuedTo
 (* after it, the folder looks remote and the move queues its own intent,   *)
 (* which keeps the parent of its first queued move as its previous one.    *)
 LocalMove(p) ==
-  /\ pending /\ p # LocalParent
+  /\ pending /\ ~tombstoned /\ p # LocalParent
   /\ IF hydrated
        THEN /\ queuedTo' = p
             /\ queuedFrom' = IF queuedTo = NoMove THEN desired ELSE queuedFrom
@@ -61,23 +70,33 @@ LocalMove(p) ==
        ELSE /\ desired' = p /\ UNCHANGED <<queuedTo, queuedFrom>>
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   remoteParent, owedMove, parked, siblingSynced, wroteUnadopted>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 RemoteMove(p) ==
-  /\ pending /\ p # remoteParent
+  /\ pending /\ ~remoteDeleted /\ p # remoteParent
   /\ remoteParent' = p
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   desired, queuedTo, queuedFrom, owedMove, parked,
                   siblingSynced, wroteUnadopted>>
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
+
+(* Another writer permanently deletes our committed folder on the server.  *)
+RemoteDelete ==
+  /\ pending /\ listedScope = IntendedScope /\ ~remoteDeleted
+  /\ remoteDeleted' = TRUE
+  /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
+                  desired, queuedTo, queuedFrom, remoteParent, owedMove,
+                  parked, siblingSynced, wroteUnadopted>>
   /\ UNCHANGED seedVars
+  /\ UNCHANGED <<unavailable, crawlRequested, tombstoned, extraEdit, dormantRetained>>
 
 (* Fault: the unsigned listing settles the intent unverified. *)
 DiscoverContainer ==
-  /\ pending /\ hydrated /\ ~VerifyContainerAdoption
+  /\ pending /\ hydrated /\ ~remoteDeleted /\ ~tombstoned /\ ~VerifyContainerAdoption
   /\ pending' = FALSE /\ adoptedScope' = listedScope
   /\ UNCHANGED <<listedScope, hydrated, verified, desired, queuedTo,
                   queuedFrom, remoteParent, owedMove, parked, siblingSynced, wroteUnadopted>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 (* The create's own owed move cites the verified head's parent. A desired  *)
 (* parent equal to the created one means the user never moved the folder   *)
@@ -103,10 +122,11 @@ SettledMove ==
          ELSE IF QueuedMove = NoMove THEN OwedMove
          ELSE [to |-> OwedMove.to, from |-> queuedFrom]
 
-(* Adoption checks the signed epoch-1 create: this user and the intended   *)
-(* organization.                                                            *)
+(* Adoption checks the signed epoch-1 create lineage: this user and the    *)
+(* intended organization, even after another writer moved the folder.      *)
 AdoptContainerCreate ==
-  /\ pending /\ hydrated /\ listedScope = IntendedScope
+  /\ pending /\ hydrated /\ ~remoteDeleted /\ ~tombstoned
+  /\ listedScope = IntendedScope
   /\ pending' = FALSE /\ adoptedScope' = listedScope /\ verified' = TRUE
   /\ owedMove' = SettledMove
   (* The committed manifest does not say whether the seed committed with  *)
@@ -115,6 +135,35 @@ AdoptContainerCreate ==
   /\ UNCHANGED <<listedScope, hydrated, desired, queuedTo, queuedFrom,
                   remoteParent, parked, siblingSynced, wroteUnadopted,
                   seedCommitted>>
+  /\ UNCHANGED deleteVars
+
+(* Retry or hydrated adoption sees 404 container_not_found after a peer    *)
+(* permanently deleted the folder: park as unavailable without dropping    *)
+(* local data on an unsigned 404 and request a parent-lane crawl.          *)
+NotFoundOnAdoption ==
+  /\ pending /\ remoteDeleted /\ ~unavailable /\ ~tombstoned
+  /\ unavailable' = TRUE
+  /\ crawlRequested' = CrawlOnNotFound
+  /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
+                  desired, queuedTo, queuedFrom, remoteParent, owedMove,
+                  parked, siblingSynced, wroteUnadopted>>
+  /\ UNCHANGED seedVars
+  /\ UNCHANGED <<remoteDeleted, tombstoned, extraEdit, dormantRetained>>
+
+(* Parent-lane discovery delivers the deletion tombstone, either before    *)
+(* retry or after NotFoundOnAdoption requested a parent-lane crawl.        *)
+(* Unedited birth metadata is cleaned; extra offline edits are retained    *)
+(* in dormant_container_metadata for Recovery Folders.                     *)
+TombstoneArrives ==
+  /\ remoteDeleted /\ ~tombstoned /\ (crawlRequested \/ ~unavailable)
+  /\ tombstoned' = TRUE /\ pending' = FALSE /\ unavailable' = FALSE
+  /\ seedQueued' = IF extraEdit THEN seedQueued
+                   ELSE (seedQueued /\ ~CleanBirthSeedOnTombstone)
+  /\ dormantRetained' = extraEdit
+  /\ UNCHANGED <<listedScope, hydrated, adoptedScope, verified, desired,
+                  queuedTo, queuedFrom, remoteParent, owedMove, parked,
+                  siblingSynced, wroteUnadopted, seedCommitted,
+                  remoteDeleted, crawlRequested, extraEdit>>
 
 (* A foreign create is refused. Parked, the intent is never read again: its *)
 (* signed facts cannot change. Unparked, the refusal stops the lane's pass. *)
@@ -124,7 +173,7 @@ RefuseForeignCreate ==
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   desired, queuedTo, queuedFrom, remoteParent, owedMove,
                   siblingSynced, wroteUnadopted>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 LaneHalted == pending /\ hydrated /\ listedScope # IntendedScope /\ ~parked
 
@@ -135,18 +184,18 @@ SiblingSync ==
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   desired, queuedTo, queuedFrom, remoteParent, owedMove,
                   parked, wroteUnadopted>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 (* A move or metadata edit written into the folder itself. Held, a folder  *)
 (* whose create is pending takes none: its listed identity is unverified,  *)
 (* or refused.                                                             *)
 WriteIntoFolder ==
-  /\ hydrated /\ (HoldPendingWrites => ~pending)
+  /\ hydrated /\ ~tombstoned /\ (HoldPendingWrites => ~pending)
   /\ wroteUnadopted' = (wroteUnadopted \/ pending)
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   desired, queuedTo, queuedFrom, remoteParent, owedMove,
                   parked, siblingSynced>>
-  /\ UNCHANGED seedVars
+  /\ UNCHANGED seedVars /\ UNCHANGED deleteVars
 
 (* Once adopted, the folder's metadata sync sends the queued seed. One    *)
 (* already stored under its id comes back encrypted again, so the server  *)
@@ -158,12 +207,15 @@ SyncMetadataSeed ==
   /\ UNCHANGED <<listedScope, hydrated, pending, adoptedScope, verified,
                   desired, queuedTo, queuedFrom, remoteParent, owedMove,
                   parked, siblingSynced, wroteUnadopted>>
+  /\ UNCHANGED deleteVars
 
 Next == \/ Hydrate \/ WriteIntoFolder \/ \E p \in Parents : LocalMove(p) \/ RemoteMove(p)
-        \/ DiscoverContainer \/ AdoptContainerCreate \/ RefuseForeignCreate
+        \/ RemoteDelete \/ DiscoverContainer \/ AdoptContainerCreate
+        \/ NotFoundOnAdoption \/ TombstoneArrives \/ RefuseForeignCreate
         \/ SiblingSync \/ SyncMetadataSeed \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
           /\ WF_vars(AdoptContainerCreate) /\ WF_vars(RefuseForeignCreate)
+          /\ WF_vars(NotFoundOnAdoption) /\ WF_vars(TombstoneArrives)
           /\ SF_vars(SiblingSync)
 
 TypeOK ==
@@ -172,8 +224,10 @@ TypeOK ==
   /\ {desired, queuedFrom, remoteParent} \subseteq Parents
   /\ queuedTo \in Parents \cup {NoMove} /\ owedMove \in Moves
   /\ {wroteUnadopted, seedQueued, seedCommitted} \subseteq BOOLEAN
+  /\ {remoteDeleted, unavailable, crawlRequested, tombstoned,
+      extraEdit, dormantRetained} \subseteq BOOLEAN
 ContainerAdoptionHasVerifiedScope ==
-  ~pending => verified /\ adoptedScope = IntendedScope
+  (~pending /\ ~tombstoned) => verified /\ adoptedScope = IntendedScope
 OwedMoveCitesCurrentParent == owedMove # NoMove => owedMove.from = remoteParent
 (* The latest local move wins; an untouched intent keeps where the folder   *)
 (* is now.                                                                  *)
@@ -183,7 +237,15 @@ SettledPlacementFollowsIntent ==
       (IF queuedTo # NoMove THEN queuedTo
        ELSE IF desired = CreatedParent THEN remoteParent ELSE desired)
 NoWriteIntoUnadoptedFolder == ~wroteUnadopted
-(* The metadata seed leaves the queue only once the server holds it. *)
-AdoptedSeedIsCommitted == ~seedQueued => seedCommitted
+(* The metadata seed leaves the queue only once the server holds it or a    *)
+(* deletion tombstone settles an unedited birth seed.                       *)
+AdoptedSeedIsCommitted == (~seedQueued /\ ~tombstoned) => seedCommitted
+(* Extra offline metadata edits survive peer deletion via dormant retention. *)
+ExtraMetadataEditSurvivesDelete ==
+  (tombstoned /\ extraEdit) => (seedQueued /\ dormantRetained)
 SiblingEventuallySyncs == <>siblingSynced
+DeletedCreateEventuallySettles ==
+  remoteDeleted ~> (~pending /\ ~unavailable
+                    /\ (extraEdit => dormantRetained)
+                    /\ (~extraEdit => ~seedQueued))
 =============================================================================

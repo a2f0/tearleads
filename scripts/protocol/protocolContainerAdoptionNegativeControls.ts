@@ -53,4 +53,20 @@ export const CONTAINER_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] =
       expect: { kind: "invariant", name: "AdoptedSeedIsCommitted" },
       why: "Adopting a container create whose response was lost must keep its metadata seed queued: the lost attempt may have been the plain fallback (#2585).",
     },
+    {
+      id: "deleted-container-create-never-crawls-parent",
+      module: MODULE,
+      config: CONFIG,
+      constants: { CrawlOnNotFound: "FALSE" },
+      expect: { kind: "liveness", name: "DeletedCreateEventuallySettles" },
+      why: "Parking a 404 container_not_found create without requesting a parent-lane crawl leaves the create stuck unavailable forever (#3959).",
+    },
+    {
+      id: "tombstoned-container-create-leaks-birth-seed",
+      module: MODULE,
+      config: CONFIG,
+      constants: { CleanBirthSeedOnTombstone: "FALSE" },
+      expect: { kind: "liveness", name: "DeletedCreateEventuallySettles" },
+      why: "Settling a tombstoned container create without clearing its unedited birth metadata seed strands a permanent pending write (#3959).",
+    },
   ];

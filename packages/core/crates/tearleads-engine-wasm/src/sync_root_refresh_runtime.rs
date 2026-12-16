@@ -108,11 +108,22 @@ impl WasmSyncRuntime {
         }
         let mut wake_intents = self.intent_replay_wait
             == crate::sync_state::IntentReplayWaitState::WaitingParentListing;
-        if let Some(ref pid) = lane.entry.parent_id {
+        {
             let mut storage = crate::host_bridge::HostStoragePort::new(host);
-            if crate::sync_intent_select::reconcile_slot_taken_intents_for_parent(
+            if let Some(ref pid) = lane.entry.parent_id
+                && crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent(
+                    &mut storage,
+                    pid,
+                    &now_iso,
+                )
+            {
+                wake_intents = true;
+            }
+            if crate::sync_intent_reconcile::reconcile_deleted_create_intents_after_parent_lane(
                 &mut storage,
-                pid,
+                lane.entry.parent_id.as_deref(),
+                &lane.entry.outcome.tombstoned_container_ids,
+                &lane.entry.outcome.hydrated_container_ids,
                 &now_iso,
             ) {
                 wake_intents = true;

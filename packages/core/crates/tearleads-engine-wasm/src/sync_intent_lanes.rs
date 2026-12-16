@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::intents::LocalIntentRecord;
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
@@ -107,6 +108,15 @@ impl WasmSyncRuntime {
         };
 
         let mut storage = HostStoragePort::new(host);
+        let initial_create_adopt_hydrated = match &work {
+            ReplayWorkItem::Intent(intent) if intent.lane == LocalIntentLane::ContainerCreate => {
+                get_container(&mut storage, &intent.subject_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|ctr| ctr.server_created_at.is_some())
+            }
+            _ => false,
+        };
         let initial_doc_projection_cache =
             snapshot_placement_doc_projection(self.executor.as_mut(), &mut storage, &work);
         let initial_cache_eviction_epoch = self.executor.as_ref().map_or(
@@ -127,6 +137,7 @@ impl WasmSyncRuntime {
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
             initial_doc_projection_cache,
             initial_cache_eviction_epoch,
+            initial_create_adopt_hydrated,
         };
         Ok(self.advance_intent_replay(host, op, effects))
     }
@@ -167,6 +178,7 @@ impl WasmSyncRuntime {
             &op.initial_held_citations,
             op.initial_doc_projection_cache.as_ref(),
             op.initial_cache_eviction_epoch,
+            op.initial_create_adopt_hydrated,
             completed_before,
             &mut op.completed,
             &mut op.rng_tape,
@@ -305,6 +317,13 @@ impl WasmSyncRuntime {
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
+        if let Some(crawl_parent) = payload
+            .get("crawlParentContainerId")
+            .and_then(Value::as_str)
+        {
+            self.engine
+                .request_container_crawl(Some(crawl_parent.to_owned()));
+        }
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         if payload.get("crawlDocumentContainerId").is_none()
             && let Ok(SelectedIntent::Run(_)) = select_next_eligible_intent(self, host)
@@ -323,6 +342,7 @@ impl WasmSyncRuntime {
         initial_held: &HeldProjectionCitations,
         initial_doc_projection_cache: Option<&(String, Option<Value>)>,
         initial_cache_eviction_epoch: u64,
+        initial_create_adopt_hydrated: bool,
         completed_in: Vec<RecordedHttpStep>,
         completed_out: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
@@ -379,6 +399,7 @@ impl WasmSyncRuntime {
                 &mut scratch_held,
                 &app_kind,
                 work,
+                initial_create_adopt_hydrated,
                 now_iso,
             );
             drop(client);

@@ -1,0 +1,381 @@
+//! Atomic `container.create` settlement, post-adoption placement reconciliation,
+//! and quarantined-create cleanup repositories for `local_intents`.
+
+use crate::ports::{SqlValue, StoragePort};
+
+use super::container_access_docs::CONTAINER_METADATA_APP_KIND;
+use super::container_reconcile::{DormantContainerMetadata, retain_dormant_container_metadata};
+use super::containers::get_container;
+use super::documents::{delete_document_local_records, get_document};
+use super::history::list_queued_history_updates;
+use super::intent_ops::{cas_intent_binds, delete_local_intent_by_lane_subject, get_local_intent};
+use super::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+};
+use super::search::delete_container_search_entry;
+use super::{RepoError, exec_sql, opt_text, run_in_savepoint};
+
+/// Verified remote placement details carried during `container.create` conflict
+/// adoption (`ContainerCreateAdoption.tla`).
+#[derive(Debug, Clone)]
+pub struct AdoptionPlacementInput<'a> {
+    /// Verified epoch-1 `container.create` birth parent id (`CreatedParent`).
+    pub birth_parent_id: &'a str,
+    /// Verified current remote head parent id (`remoteParent`).
+    pub remote_parent_id: &'a str,
+    /// Desired local parent recorded on the pending create intent (`desired`).
+    pub desired_parent_id: &'a str,
+    /// Fresh `UUIDv4` for an owed `container.move` intent when local moves moved
+    /// the folder before hydration.
+    pub owed_move_intent_id: Option<&'a str>,
+}
+
+/// Parameters for atomic CAS settlement of a `container.create` intent.
+#[derive(Debug, Clone)]
+pub struct SettleContainerCreateInput<'a> {
+    /// Container id (`subject_id`).
+    pub container_id: &'a str,
+    /// Expected intent revision id.
+    pub expected_id: &'a str,
+    /// Expected `updated_at` timestamp.
+    pub expected_updated_at: &'a str,
+    /// Accepted remote container id.
+    pub remote_container_id: &'a str,
+    /// Accepted remote metadata document id.
+    pub remote_metadata_document_id: &'a str,
+    /// Accepted remote metadata access state hash.
+    pub remote_metadata_access_state_hash: &'a str,
+    /// Server timestamp (`created_at` / `updated_at`).
+    pub server_timestamp: &'a str,
+    /// Local ISO-8601 settlement timestamp.
+    pub now_iso: &'a str,
+    /// Verified placement reconciliation data when settling via conflict adoption
+    /// (`None` on a freshly accepted create).
+    pub adoption_placement: Option<AdoptionPlacementInput<'a>>,
+}
+
+/// Builds a `container.move` [`LocalIntentRecord`] with canonical defaults.
+#[must_use]
+pub fn new_container_move_intent(
+    id: String,
+    subject_id: &str,
+    target_container_id: &str,
+    source_container_id: String,
+    target_is_local_only: bool,
+    created_at: String,
+    updated_at: &str,
+) -> LocalIntentRecord {
+    LocalIntentRecord {
+        id,
+        lane: LocalIntentLane::ContainerMove,
+        intent_type: "container.move".to_owned(),
+        subject_id: subject_id.to_owned(),
+        local_id: None,
+        target_container_id: target_container_id.to_owned(),
+        source_container_id: Some(source_container_id),
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: if target_is_local_only {
+            LocalIntentSyncStatus::Blocked
+        } else {
+            LocalIntentSyncStatus::Pending
+        },
+        hold: LocalIntentHold::None,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at,
+        updated_at: updated_at.to_owned(),
+    }
+}
+
+fn set_container_parent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    parent_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        tx,
+        r#"UPDATE "containers"
+           SET parent_id = ?2, local_updated_at = ?3
+           WHERE id = ?1"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(parent_id.to_owned()),
+            SqlValue::Text(now_iso.to_owned()),
+        ],
+    )?;
+    Ok(())
+}
+
+fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &SettleContainerCreateInput<'_>,
+    placement: &AdoptionPlacementInput<'_>,
+) -> Result<(), RepoError> {
+    let existing_move = get_local_intent(tx, LocalIntentLane::ContainerMove, input.container_id)?
+        .filter(|m| !matches!(m.sync_status, LocalIntentSyncStatus::Synced));
+    if let Some(mv) = existing_move {
+        if mv.target_container_id == placement.remote_parent_id {
+            let _ = delete_local_intent_by_lane_subject(
+                tx,
+                LocalIntentLane::ContainerMove,
+                input.container_id,
+            )?;
+            set_container_parent(
+                tx,
+                input.container_id,
+                placement.remote_parent_id,
+                input.now_iso,
+            )?;
+        } else {
+            let _ = exec_sql(
+                tx,
+                r#"UPDATE "local_intents"
+                   SET source_container_id = ?2, updated_at = ?3
+                   WHERE lane = 'container.move'
+                     AND subject_id = ?1
+                     AND sync_status <> 'synced'"#,
+                vec![
+                    SqlValue::Text(input.container_id.to_owned()),
+                    SqlValue::Text(placement.remote_parent_id.to_owned()),
+                    SqlValue::Text(input.now_iso.to_owned()),
+                ],
+            )?;
+        }
+        return Ok(());
+    }
+
+    if placement.desired_parent_id == placement.birth_parent_id
+        || placement.desired_parent_id == placement.remote_parent_id
+    {
+        set_container_parent(
+            tx,
+            input.container_id,
+            placement.remote_parent_id,
+            input.now_iso,
+        )?;
+        return Ok(());
+    }
+
+    let desired_row = exec_sql(
+        tx,
+        r#"SELECT server_created_at FROM "containers" WHERE id = ?1 LIMIT 1"#,
+        vec![SqlValue::Text(placement.desired_parent_id.to_owned())],
+    )?;
+    let target_is_local_only = match desired_row.rows.first() {
+        Some(row) => opt_text(row, "containers", "server_created_at")?.is_none(),
+        None => true,
+    };
+    let owed_move = new_container_move_intent(
+        placement
+            .owed_move_intent_id
+            .unwrap_or(input.expected_id)
+            .to_owned(),
+        input.container_id,
+        placement.desired_parent_id,
+        placement.remote_parent_id.to_owned(),
+        target_is_local_only,
+        input.now_iso.to_owned(),
+        input.now_iso,
+    );
+    upsert_local_intent(tx, &owed_move)?;
+    Ok(())
+}
+
+/// Atomically settles a `container.create` intent once accepted/adopted on the
+/// server, binding `containers.metadata_document_id`, `containers.server_*`,
+/// and the `container-metadata` document row, reconciling adopted placement,
+/// and unblocking dependent intents.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn settle_container_create_intent_cas<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &SettleContainerCreateInput<'_>,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "settle_container_create", |tx| {
+        let updated = exec_sql(
+            tx,
+            r#"UPDATE "local_intents"
+               SET sync_status = 'synced',
+                   remote_container_id = ?4,
+                   remote_metadata_document_id = ?5,
+                   remote_metadata_access_state_hash = ?6,
+                   hold_kind = NULL,
+                   hold_since = NULL,
+                   failure_code = NULL,
+                   last_error = NULL,
+                   last_attempted_at = ?7,
+                   updated_at = ?7
+               WHERE lane = 'container.create'
+                 AND subject_id = ?1
+                 AND id = ?2
+                 AND updated_at = ?3"#,
+            vec![
+                SqlValue::Text(input.container_id.to_owned()),
+                SqlValue::Text(input.expected_id.to_owned()),
+                SqlValue::Text(input.expected_updated_at.to_owned()),
+                SqlValue::Text(input.remote_container_id.to_owned()),
+                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
+                SqlValue::Text(input.remote_metadata_access_state_hash.to_owned()),
+                SqlValue::Text(input.now_iso.to_owned()),
+            ],
+        )?;
+        if updated.rows_affected == 0 {
+            return Ok(false);
+        }
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "containers"
+               SET metadata_document_id = ?2,
+                   server_created_at = COALESCE(server_created_at, ?3),
+                   server_updated_at = ?3,
+                   local_updated_at = ?4
+               WHERE id = ?1"#,
+            vec![
+                SqlValue::Text(input.container_id.to_owned()),
+                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
+                SqlValue::Text(input.server_timestamp.to_owned()),
+                SqlValue::Text(input.now_iso.to_owned()),
+            ],
+        )?;
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "documents"
+               SET document_id = ?2,
+                   access_state_hash = ?3,
+                   updated_at = ?4
+               WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
+            vec![
+                SqlValue::Text(input.container_id.to_owned()),
+                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
+                SqlValue::Text(input.remote_metadata_access_state_hash.to_owned()),
+                SqlValue::Text(input.now_iso.to_owned()),
+            ],
+        )?;
+        if let Some(ref placement) = input.adoption_placement {
+            reconcile_adopted_create_placement(tx, input, placement)?;
+        }
+        // Unblock dependent child/move/placement intents parked awaiting this parent create.
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "local_intents"
+               SET sync_status = 'pending', updated_at = ?2
+               WHERE sync_status = 'blocked'
+                 AND failure_code IS NULL
+                 AND (
+                   target_container_id = ?1
+                   OR id IN (
+                     SELECT intent_id FROM "document_intent_link_targets" WHERE container_id = ?1
+                   )
+                 )"#,
+            vec![
+                SqlValue::Text(input.container_id.to_owned()),
+                SqlValue::Text(input.now_iso.to_owned()),
+            ],
+        )?;
+        Ok(true)
+    })
+}
+
+/// Resets a parked intent back to `pending` (clearing `failure_code`,
+/// `last_error`, and any hold) via CAS once discovery confirms its target is live.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn reset_local_intent_to_pending_cas<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: LocalIntentLane,
+    subject_id: &str,
+    expected_id: &str,
+    expected_updated_at: &str,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    let mut binds = cas_intent_binds(lane, subject_id, expected_id, expected_updated_at);
+    binds.push(SqlValue::Text(now_iso.to_owned()));
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "local_intents"
+           SET sync_status = 'pending',
+               failure_code = NULL,
+               last_error = NULL,
+               hold_kind = NULL,
+               hold_since = NULL,
+               updated_at = ?5
+           WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
+        binds,
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Atomically settles a `container.create` intent whose `containers` row is
+/// already absent (quarantined by a parent-lane deletion tombstone):
+/// - Deletes the `container.create` intent via CAS.
+/// - If the local `container-metadata` document has no remote `document_id`
+///   and holds at most the single initial birth seed update (`<= 1` queued
+///   updates), removes the orphaned metadata rows and search entry so no
+///   unresolvable pending write remains.
+/// - If the user made additional post-create offline metadata edits (`> 1`
+///   queued updates), preserves them by retaining a `dormant_container_metadata`
+///   marker for Recovery Folders.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "settle_quarantined_create", |tx| {
+        if get_container(tx, &intent.subject_id)?.is_some() {
+            return Ok(false);
+        }
+        let deleted = exec_sql(
+            tx,
+            r#"DELETE FROM "local_intents"
+               WHERE lane = 'container.create'
+                 AND subject_id = ?1
+                 AND id = ?2
+                 AND updated_at = ?3"#,
+            vec![
+                SqlValue::Text(intent.subject_id.clone()),
+                SqlValue::Text(intent.id.clone()),
+                SqlValue::Text(intent.updated_at.clone()),
+            ],
+        )?;
+        if deleted.rows_affected == 0 {
+            return Ok(false);
+        }
+        if let Some(meta_doc) = get_document(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
+            && meta_doc.document_id.is_none()
+        {
+            let queued_count =
+                list_queued_history_updates(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
+                    .len();
+            if queued_count <= 1 {
+                let _ = delete_document_local_records(
+                    tx,
+                    CONTAINER_METADATA_APP_KIND,
+                    &intent.subject_id,
+                )?;
+                let _ = delete_container_search_entry(tx, &intent.subject_id)?;
+            } else if let Some(parent) = get_container(tx, &intent.target_container_id)?
+                && !parent.organization_id.is_empty()
+            {
+                retain_dormant_container_metadata(
+                    tx,
+                    &[DormantContainerMetadata {
+                        container_id: intent.subject_id.clone(),
+                        organization_id: parent.organization_id,
+                        retained_at: now_iso.to_owned(),
+                    }],
+                )?;
+            }
+        }
+        Ok(true)
+    })
+}

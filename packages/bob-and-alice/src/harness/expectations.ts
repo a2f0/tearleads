@@ -93,3 +93,25 @@ export function expectNoSecurityIncidents(world: World): void {
     }
   }
 }
+
+/** Summarizes pending-write rows for `localId` (optionally filtered by `objectKind`). */
+export async function pendingWriteSummariesFor(
+  device: Device,
+  localId: string,
+  objectKind?: "container" | "document",
+) {
+  const pending = await device.sdk.containerContents
+    .documentQueries()
+    .listPendingWrites();
+  return pending
+    .filter(
+      (item) =>
+        item.localId === localId &&
+        (objectKind === undefined || item.objectKind === objectKind),
+    )
+    .map(({ category, primaryRefusalCode, status }) => ({
+      category,
+      primaryRefusalCode,
+      status,
+    }));
+}

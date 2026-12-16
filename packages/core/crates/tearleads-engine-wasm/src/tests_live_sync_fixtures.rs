@@ -434,6 +434,23 @@ pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, V
     ))
 }
 
+pub(crate) fn install_credentials_with_foreign_signer(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    actor: &LiveActor,
+    foreign: &LiveActor,
+    runtime_seed: &str,
+) {
+    let mut creds = actor.credentials_json(runtime_seed);
+    creds["signerPublicKeys"] = json!([{
+        "userId": foreign.author.signer_user_id,
+        "deviceId": foreign.author.signer_device_id,
+        "keyFingerprint": foreign.signer_fp,
+        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
+    }]);
+    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+}
+
 pub(crate) fn deliver_http_json(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

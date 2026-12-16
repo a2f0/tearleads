@@ -118,6 +118,15 @@ impl WasmSyncRuntime {
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
+        if crate::sync_intent_eligible::has_unsynced_container_create_intent(
+            &mut storage,
+            container_id,
+        )
+        .map_err(crate::cmd_errors::sync_err)?
+        {
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
                 host,
