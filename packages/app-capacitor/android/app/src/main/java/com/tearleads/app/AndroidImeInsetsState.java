@@ -1,7 +1,7 @@
 package com.tearleads.app;
 
 /**
- * Pure state machine coordinating Android IME window insets and
+ * Explicit state machine coordinating Android IME window insets and
  * {@code WindowInsetsAnimationCompat} lifecycles.
  *
  * <p>Capacitor's built-in {@code SystemBars} listener applies the full IME
@@ -19,6 +19,7 @@ final class AndroidImeInsetsState {
     IDLE,
     PREPARING,
     DEFERRING_SHOW,
+    HIDING,
   }
 
   static final class ApplyDecision {
@@ -63,7 +64,7 @@ final class AndroidImeInsetsState {
 
   void onImeAnimationPrepare() {
     activeImeAnimations += 1;
-    if (phase == Phase.IDLE) {
+    if (phase == Phase.IDLE || phase == Phase.HIDING) {
       phase = Phase.PREPARING;
     }
   }
@@ -82,7 +83,7 @@ final class AndroidImeInsetsState {
 
     appliedImeBottom = imeBottom;
     if (!imeVisible) {
-      phase = Phase.IDLE;
+      phase = activeImeAnimations > 0 ? Phase.HIDING : Phase.IDLE;
     }
 
     Boolean immediateVisibility = null;

@@ -48,12 +48,13 @@ public class AndroidImeInsetsStateTest {
       state.onApplyWindowInsets(false, 0);
     assertFalse(hiding.deferred);
     assertEquals(0, hiding.appliedImeBottom);
-    assertEquals(AndroidImeInsetsState.Phase.IDLE, state.getPhase());
+    assertEquals(AndroidImeInsetsState.Phase.HIDING, state.getPhase());
 
     state.onImeAnimationStart(false);
     AndroidImeInsetsState.EndDecision end = state.onImeAnimationEnd(false);
     assertFalse(end.flushDeferredInsets);
     assertFalse(end.imeVisible);
+    assertEquals(AndroidImeInsetsState.Phase.IDLE, state.getPhase());
   }
 
   @Test
@@ -113,5 +114,30 @@ public class AndroidImeInsetsStateTest {
       1008,
       AndroidImeInsetsState.resolveDecorBottomPadding(false, 72, 1008)
     );
+  }
+
+  @Test
+  public void recoversAfterDetachedEndFallbackSoNextShowStillFlushes() {
+    AndroidImeInsetsState state = new AndroidImeInsetsState();
+
+    // First show animation ends while detached (null rootInsets -> imeVisible=false).
+    state.onImeAnimationPrepare();
+    state.onApplyWindowInsets(true, 1008);
+    AndroidImeInsetsState.EndDecision aborted = state.onImeAnimationEnd(false);
+    assertFalse(aborted.flushDeferredInsets);
+    assertEquals(AndroidImeInsetsState.Phase.IDLE, state.getPhase());
+
+    // Subsequent animated show must still defer and flush cleanly on end.
+    state.onImeAnimationPrepare();
+    AndroidImeInsetsState.ApplyDecision nextShow =
+      state.onApplyWindowInsets(true, 1008);
+    assertTrue(nextShow.deferred);
+    assertEquals(0, nextShow.appliedImeBottom);
+    state.onImeAnimationStart(true);
+
+    AndroidImeInsetsState.EndDecision nextEnd = state.onImeAnimationEnd(true);
+    assertTrue(nextEnd.flushDeferredInsets);
+    assertTrue(nextEnd.imeVisible);
+    assertEquals(AndroidImeInsetsState.Phase.IDLE, state.getPhase());
   }
 }

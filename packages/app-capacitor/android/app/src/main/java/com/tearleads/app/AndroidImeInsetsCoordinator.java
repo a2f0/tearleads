@@ -120,12 +120,14 @@ final class AndroidImeInsetsCoordinator {
             return;
           }
           WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(decorView);
+          boolean imeVisible =
+            rootInsets != null &&
+            rootInsets.isVisible(WindowInsetsCompat.Type.ime());
+          AndroidImeInsetsState.EndDecision decision =
+            state.onImeAnimationEnd(imeVisible);
           if (rootInsets == null) {
             return;
           }
-          boolean imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime());
-          AndroidImeInsetsState.EndDecision decision =
-            state.onImeAnimationEnd(imeVisible);
           if (decision.flushDeferredInsets) {
             ViewCompat.dispatchApplyWindowInsets(decorView, rootInsets);
           }
