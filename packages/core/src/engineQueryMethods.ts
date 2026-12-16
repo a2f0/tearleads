@@ -218,10 +218,33 @@ function buildQueryMethods<M extends CallMode>(
   };
 }
 
+type SyncProtoQueryMethodKey =
+  | "deleteBlobThumbnail"
+  | "getBlobThumbnail"
+  | "getDatabaseCharacteristics"
+  | "listBlobsNeedingThumbnails"
+  | "recordBlobThumbnail";
+
 export function createEngineQueryMethods(
   callJson: SyncCallJson,
-): EngineQueryMethods {
-  return buildQueryMethods<"sync">(callJson, finishSyncRpc);
+): Omit<EngineQueryMethods, SyncProtoQueryMethodKey> {
+  const s = QUERY_RPC_SPECS;
+  const b = <A extends readonly unknown[], R>(spec: QueryRpcSpec<A, R>) =>
+    bindQuerySpec(spec, callJson, finishSyncRpc);
+  return {
+    bootstrapLocalRootContainer: b(s.bootstrapLocalRootContainer),
+    dismissLocalSyncNotice: b(s.dismissLocalSyncNotice),
+    getBoundUserId: b(s.getBoundUserId),
+    listAllDocuments: b(s.listAllDocuments),
+    listCalendarSources: b(s.listCalendarSources),
+    listContactIdentityCandidates: b(s.listContactIdentityCandidates),
+    listLocalOrganizations: b(s.listLocalOrganizations),
+    listPendingWrites: b(s.listPendingWrites),
+    loadDocumentSummary: b(s.loadDocumentSummary),
+    queryCalendarDetailed: b(s.queryCalendarDetailed),
+    searchDocumentsDetailed: b(s.searchDocumentsDetailed),
+    setIdentityAccountBinding: b(s.setIdentityAccountBinding),
+  };
 }
 
 export function createAsyncQueryMethods(

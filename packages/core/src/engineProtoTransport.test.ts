@@ -1,6 +1,8 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import { decodeDatabaseCharacteristics } from "./engineQueryDecoders";
 import {
   BlobThumbnailStatus,
   createEngineProtoClients,
@@ -16,6 +18,7 @@ import {
   createMemoryBlobStore,
   ENGINE_WASM_PATH,
 } from "./engineWasm.testUtils";
+import { decodeVersionInfo, unwrapEnvelope } from "./engineWasmDecoders";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
 import { TearleadsCoreError } from "./rpc";
@@ -23,21 +26,21 @@ import type { CoreWasmTransport } from "./transport";
 
 function assertProtoRoundTrip(
   transport: CoreWasmTransport,
-  expectedJsonVersion: {
+  expectedVersion: {
     readonly version: string;
     readonly schemaVersion: number;
     readonly tableCount: number;
   },
-  getJsonTableCount: () => number,
+  getTableCount: () => number,
 ): EngineProtoClients {
   const clients = createEngineProtoClients(transport);
 
-  expect(transport.coreVersion()).toBe(expectedJsonVersion.version);
+  expect(transport.coreVersion()).toBe(expectedVersion.version);
 
   const ver = clients.system.getVersion({});
-  expect(ver.version).toBe(expectedJsonVersion.version);
-  expect(ver.schemaVersion).toBe(expectedJsonVersion.schemaVersion);
-  expect(ver.tableCount).toBe(expectedJsonVersion.tableCount);
+  expect(ver.version).toBe(expectedVersion.version);
+  expect(ver.schemaVersion).toBe(expectedVersion.schemaVersion);
+  expect(ver.tableCount).toBe(expectedVersion.tableCount);
   expect(ver.registeredKinds).toContain("note");
 
   const mig = clients.system.migrateSchema({});
@@ -45,7 +48,7 @@ function assertProtoRoundTrip(
   expect(mig.tableCount).toBe(ver.tableCount);
 
   const stats = clients.system.getDatabaseCharacteristics({});
-  expect(stats.tableCount).toBe(getJsonTableCount());
+  expect(stats.tableCount).toBe(getTableCount());
   expect(stats.tableCount).toBeGreaterThanOrEqual(70);
 
   // Encrypted blob round-trip via Protobuf matches real encrypted storage.
@@ -232,19 +235,156 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
     }
   });
 
-  test("NativeEngineHost.protoTransport matches WASM across all stateful engine services", () => {
+  test("NativeEngineHost.protoTransport matches WASM and raw JSON across all stateful services", () => {
     const host = openNativeMemoryEngine({
       runtimePeerSeed: "native-proto-parity-seed",
     });
     try {
-      assertProtoRoundTrip(
-        host.protoTransport(),
-        host.version(),
-        () => host.getDatabaseCharacteristics().tableCount,
+      const jsonVer = decodeVersionInfo(
+        unwrapEnvelope(
+          JSON.parse(host.callRawJson('{"method":"version","params":{}}')),
+        ),
       );
+      assertProtoRoundTrip(host.protoTransport(), jsonVer, () => {
+        const jsonStats = decodeDatabaseCharacteristics(
+          unwrapEnvelope(
+            JSON.parse(
+              host.callRawJson(
+                '{"method":"getDatabaseCharacteristics","params":{}}',
+              ),
+            ),
+          ),
+        );
+        return jsonStats.tableCount;
+      });
     } finally {
       host.close();
     }
     expect(() => host.callRawProto(new Uint8Array(0))).toThrow();
+  });
+
+  test("host.listBlobInfo maps sorting, references, and nullable fields over Protobuf", () => {
+    const host = openNativeMemoryEngine({
+      runtimePeerSeed: "native-blob-info-seed",
+    });
+    try {
+      host.migrateSchema();
+      host.upsertContainer({
+        displayName: "Files",
+        id: "ctr-files",
+        organizationId: "org-files",
+      });
+      const small = new Uint8Array(64).fill(1);
+      const large = new Uint8Array(256).fill(2);
+      host.writeBlob("blob-small", small);
+      host.writeBlob("blob-large", large);
+      const shaSmall = new Bun.CryptoHasher("sha256")
+        .update(small)
+        .digest("hex");
+      const shaLarge = new Bun.CryptoHasher("sha256")
+        .update(large)
+        .digest("hex");
+      host.saveDocument({
+        attachments: [
+          {
+            byteLength: small.byteLength,
+            contentSha256: shaSmall,
+            mimeType: "image/png",
+            name: "small.png",
+            slotId: "s1",
+            storageKey: "blob-small",
+          },
+          {
+            blobId: "remote-blob-large",
+            byteLength: large.byteLength,
+            contentSha256: shaLarge,
+            mimeType: "application/pdf",
+            name: "large.pdf",
+            slotId: "s2",
+            storageKey: "blob-large",
+          },
+        ],
+        containerId: "ctr-files",
+        localId: "doc-files",
+        organizationId: "org-files",
+        text: "files",
+      });
+
+      const bySizeAsc = host.listBlobInfo({
+        sort: { direction: "asc", key: "byteLength" },
+      });
+      expect(bySizeAsc.totalCount).toBe(2);
+      expect(bySizeAsc.rows.map((r) => r.storageKey)).toEqual([
+        "blob-small",
+        "blob-large",
+      ]);
+      expect(bySizeAsc.rows[0]?.blobId).toBeNull();
+      expect(bySizeAsc.rows[0]?.references[0]?.attachmentKind).toBe("pending");
+      expect(bySizeAsc.rows[1]?.blobId).toBe("remote-blob-large");
+      expect(bySizeAsc.rows[1]?.references[0]?.attachmentKind).toBe("local");
+
+      const bySizeDesc = host.listBlobInfo({
+        sort: { direction: "desc", key: "byteLength" },
+      });
+      expect(bySizeDesc.rows.map((r) => r.storageKey)).toEqual([
+        "blob-large",
+        "blob-small",
+      ]);
+
+      const byMimeAsc = host.listBlobInfo({
+        sort: { direction: "asc", key: "mimeType" },
+      });
+      expect(byMimeAsc.rows.map((r) => r.storageKey)).toEqual([
+        "blob-large",
+        "blob-small",
+      ]);
+
+      const byUpdatedDesc = host.listBlobInfo({
+        limit: 1,
+        offset: 0,
+        sort: { direction: "desc", key: "updated" },
+      });
+      expect(byUpdatedDesc.totalCount).toBe(2);
+      expect(byUpdatedDesc.rows).toHaveLength(1);
+    } finally {
+      host.close();
+    }
+  });
+
+  test("toOptionalBigInt and toOptionalUint32 reject out-of-range inputs with INVALID_ARGUMENT", () => {
+    const badBigInts: ReadonlyArray<[number, boolean]> = [
+      [-1, true],
+      [1.5, false],
+      [Number.NaN, false],
+      [Number.POSITIVE_INFINITY, true],
+    ];
+    for (const [value, nonNeg] of badBigInts) {
+      let caught: unknown;
+      try {
+        toOptionalBigInt(value, "totalBytes", nonNeg);
+      } catch (err: unknown) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      expect((caught as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
+      );
+    }
+    expect(toOptionalBigInt(-5, "offset", false)).toBe(-5n);
+
+    for (const badU32 of [-1, 1.5, Number.NaN, 2 ** 32]) {
+      let caught: unknown;
+      try {
+        toOptionalUint32(badU32, "limit");
+      } catch (err: unknown) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      expect((caught as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
+      );
+    }
+    expect(toOptionalUint32(0, "limit")).toBe(0);
+    expect(toOptionalUint32(0xffff_ffff, "limit")).toBe(0xffff_ffff);
   });
 });

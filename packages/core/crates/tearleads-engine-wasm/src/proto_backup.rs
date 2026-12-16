@@ -27,16 +27,12 @@ use crate::commands_backup::{
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_blobs::override_ref;
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u32, validate_opt_non_empty,
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 
 fn usize_to_u64(v: usize) -> u64 {
     u64::try_from(v).unwrap_or(u64::MAX)
-}
-
-fn usize_to_u32(v: usize) -> u32 {
-    u32::try_from(v).unwrap_or(u32::MAX)
 }
 
 impl BeginBackupExportOutcome {

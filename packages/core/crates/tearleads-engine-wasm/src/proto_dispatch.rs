@@ -67,6 +67,11 @@ pub(crate) struct EngineDispatchCtx<'a, H: EngineHostCallbacks> {
     pub(crate) state: &'a mut WasmEngineState,
 }
 
+/// Converts a `usize` to `u32`, saturating at `u32::MAX`.
+pub(crate) fn usize_to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
 /// Validates that a required Protobuf string field is non-empty.
 pub(crate) fn require_non_empty<'a>(
     value: &'a str,

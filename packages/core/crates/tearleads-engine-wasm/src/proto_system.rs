@@ -14,12 +14,8 @@ use tearleads_viewmodels::slice::SliceId;
 use crate::commands::migrate_schema_core;
 use crate::db_characteristics::collect_database_characteristics;
 use crate::host_bridge::EngineHostCallbacks;
-use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError};
+use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, usize_to_u32};
 use crate::session_state::decode_raw_blob_key;
-
-fn usize_to_u32(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
 
 impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;

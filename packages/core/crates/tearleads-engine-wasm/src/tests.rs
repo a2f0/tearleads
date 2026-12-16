@@ -359,6 +359,7 @@ fn backup_validation_blocks_silent_plaintext_export_and_restore()
         json!({ "password": 123 }),
         json!({ "password": null }),
         json!({ "password": "", "allowUnencrypted": true }),
+        json!({ "password": "pw", "allowUnencrypted": true }),
         json!({ "allowUnencrypted": false }),
     ] {
         let refused_export = call_cmd_raw(&host, "exportBackup", &bad_export);

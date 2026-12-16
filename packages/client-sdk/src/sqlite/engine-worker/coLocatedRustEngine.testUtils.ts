@@ -41,8 +41,10 @@ function encSleb(n: number): number[] {
 
 /**
  * Minimal valid WASM module matching the 7 `tearleads_engine_*` exports where
- * `tearleads_engine_call` succeeds on calls #1 (`installBlobKey`) and #2
- * (`version`) and traps via `unreachable` on call #3.
+ * `tearleads_engine_proto_call` returns valid Protobuf `RpcResponse` payloads
+ * on calls #1 (`InstallBlobKey`) and #2 (`GetVersion`), and traps via
+ * `unreachable` on call #3 (on either `tearleads_engine_call` or
+ * `tearleads_engine_proto_call`).
  */
 export function buildTrappingEngineWasm(): WebAssembly.Module {
   const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
@@ -53,17 +55,24 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
   ];
   const fnBody = (body: number[]) => [...encUleb(body.length), ...body];
 
-  const versionJson = new TextEncoder().encode(
-    JSON.stringify({
-      ok: true,
-      result: {
-        registeredKinds: ["note"],
-        schemaVersion: 25,
-        tableCount: 74,
-        version: "0.1.0",
-      },
-    }),
-  );
+  const wrapRpcPayload = (payload: number[]): number[] => [
+    0x0a,
+    ...encUleb(payload.length),
+    ...payload,
+  ];
+  // InstallBlobKeyResponse { installed = true } (field 1 varint = 1).
+  const installResp = wrapRpcPayload([0x08, 0x01]);
+  // GetVersionResponse { version = "0.1.0", schema_version = 25, table_count = 74, registered_kinds = ["note"] }.
+  const versionResp = wrapRpcPayload([
+    0x0a,
+    ...encStr("0.1.0"),
+    0x10,
+    25,
+    0x18,
+    74,
+    0x22,
+    ...encStr("note"),
+  ]);
 
   const typeSec = sec(
     1,
@@ -74,7 +83,11 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
   );
   const funcSec = sec(3, [6, 0, 1, 2, 3, 3, 3]);
   const memSec = sec(5, [1, 0x00, 1]);
-  const globalSec = sec(6, [1, 0x7f, 0x01, 0x41, 0x00, 0x0b]);
+  // global 0: call count (mut i32 = 0); global 1: last result byte length (mut i32 = 0)
+  const globalSec = sec(
+    6,
+    [2, 0x7f, 0x01, 0x41, 0x00, 0x0b, 0x7f, 0x01, 0x41, 0x00, 0x0b],
+  );
   const exportEntries: ReadonlyArray<[string, number, number]> = [
     ["memory", 0x02, 0],
     ["tearleads_engine_alloc", 0x00, 0],
@@ -94,23 +107,54 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ]),
   ]);
 
-  // if (global.get 0 < 2) { global.set 0 (global.get 0 + 1); return 256; } else { unreachable; }
-  const callPrefix = [
-    0, 0x23, 0x00, 0x41, 0x02, 0x49, 0x04, 0x7f, 0x23, 0x00, 0x41, 0x01, 0x6a,
-    0x24, 0x00, 0x41,
-  ];
+  const installPtr = 256;
+  const versionPtr = 288;
   const fnAlloc = fnBody([0, 0x41, ...encSleb(1024), 0x0b]);
+  // Call #0 -> installResp; Call #1 -> versionResp; Call #2+ -> unreachable.
   const fnCall = fnBody([
-    ...callPrefix,
-    ...encSleb(256),
-    0x05,
+    0,
+    0x23,
     0x00,
+    0x45, // global.get 0 == 0
+    0x04,
+    0x7f,
+    0x41,
+    0x01,
+    0x24,
+    0x00, // global.set 0 = 1
+    0x41,
+    ...encSleb(installResp.length),
+    0x24,
+    0x01, // global.set 1 = installResp.length
+    0x41,
+    ...encSleb(installPtr),
+    0x05,
+    0x23,
+    0x00,
+    0x41,
+    0x01,
+    0x46, // global.get 0 == 1
+    0x04,
+    0x7f,
+    0x41,
+    0x02,
+    0x24,
+    0x00, // global.set 0 = 2
+    0x41,
+    ...encSleb(versionResp.length),
+    0x24,
+    0x01, // global.set 1 = versionResp.length
+    0x41,
+    ...encSleb(versionPtr),
+    0x05,
+    0x00, // unreachable
+    0x0b,
     0x0b,
     0x0b,
   ]);
   const fnFree = fnBody([0, 0x0b]);
-  const fnResLen = fnBody([0, 0x41, ...encSleb(versionJson.length), 0x0b]);
-  const fnVerPtr = fnBody([0, 0x41, ...encSleb(256), 0x0b]);
+  const fnResLen = fnBody([0, 0x23, 0x01, 0x0b]);
+  const fnVerPtr = fnBody([0, 0x41, ...encSleb(versionPtr + 4), 0x0b]);
   const fnVerLen = fnBody([0, 0x41, 5, 0x0b]);
 
   const codeSec = sec(10, [
@@ -123,13 +167,19 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ...fnVerLen,
   ]);
   const dataSec = sec(11, [
-    1,
+    2,
     0x00,
     0x41,
-    ...encSleb(256),
+    ...encSleb(installPtr),
     0x0b,
-    ...encUleb(versionJson.length),
-    ...versionJson,
+    ...encUleb(installResp.length),
+    ...installResp,
+    0x00,
+    0x41,
+    ...encSleb(versionPtr),
+    0x0b,
+    ...encUleb(versionResp.length),
+    ...versionResp,
   ]);
 
   return new WebAssembly.Module(
