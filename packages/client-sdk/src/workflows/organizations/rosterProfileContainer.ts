@@ -9,15 +9,7 @@ import {
   ROSTER_PROFILE_DOCUMENT_KIND,
 } from "./profiles/rosterProfileMetadata";
 
-export {
-  DEFAULT_ROSTER_PROFILE_SELF_NICKNAME,
-  deriveOrganizationMetadataContainerSystemSlot,
-  deriveOrganizationRosterProfileContainerSystemSlot,
-  getRosterProfileDocumentLocalId,
-  ORGANIZATION_METADATA_CONTAINER_NAME,
-  ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
-  ROSTER_PROFILE_DOCUMENT_KIND,
-} from "./profiles/rosterProfileMetadata";
+export { deriveOrganizationMetadataContainerSystemSlot } from "./profiles/rosterProfileMetadata";
 
 export async function createInitializedRosterProfileDocument(input: {
   readonly encapsulationPublicKey: string;

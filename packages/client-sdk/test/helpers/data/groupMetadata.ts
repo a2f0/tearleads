@@ -1,10 +1,4 @@
-import { decryptGroupMetadata, readGroupMetadata } from "@tearleads/crypto";
-import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
-import {
-  buildInitialGroupPolicyRequest as buildGroup,
-  groupPolicyNameMismatch as mismatch,
-  readGroupPolicyPayloadName as readName,
-} from "../../../src/data/principals/principalPolicyRequest";
+import { buildInitialGroupPolicyRequest as buildGroup } from "../../../src/data/principals/principalPolicyRequest";
 import { createSyntheticUserEncryptionKeyTarget } from "./userEncryptionKeyFixtures";
 
 export function testGroupMetadataKey(organizationId = "organization-1") {
@@ -38,36 +32,3 @@ export async function buildInitialGroupPolicyRequest(
     metadataKey: input.metadataKey ?? testGroupMetadataKey(),
   });
 }
-
-export async function readTestGroupName(
-  bundle: Pick<
-    PrincipalPolicyBundleResponse,
-    "currentState" | "currentPayload"
-  >,
-): Promise<string> {
-  const metadata = readGroupMetadata(bundle.currentPayload.ciphertext);
-  if ("role" in metadata)
-    return metadata.role === "admins" ? "Admins" : "Members";
-  return decryptGroupMetadata({
-    key: { ...metadata, keyMaterial: testGroupMetadataKey().keyMaterial },
-    groupId: bundle.currentState.principalId,
-    payload: bundle.currentPayload.ciphertext,
-  });
-}
-export const testGroupMetadataAccess = (organizationId: string) => ({
-  readName: readTestGroupName,
-  loadEncryptionKey: async () => testGroupMetadataKey(organizationId),
-});
-export const readGroupPolicyPayloadName = (
-  bundle: Pick<
-    PrincipalPolicyBundleResponse,
-    "currentState" | "currentPayload"
-  >,
-) => readName(bundle, readTestGroupName);
-export const groupPolicyNameMismatch = (
-  bundle: Pick<
-    PrincipalPolicyBundleResponse,
-    "currentState" | "currentPayload"
-  >,
-  expectedName: string,
-) => mismatch(bundle, expectedName, readTestGroupName);

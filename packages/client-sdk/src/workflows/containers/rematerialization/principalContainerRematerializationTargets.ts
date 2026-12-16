@@ -48,7 +48,7 @@ export interface RematerializationTarget {
  * extends a head the batch itself retires. A carried rekey sits below the
  * rotation it rides for the same reason. Ties keep id order for stability.
  */
-export function orderRematerializationsParentFirst<
+function orderRematerializationsParentFirst<
   T extends {
     readonly projection: {
       readonly containerId: string;

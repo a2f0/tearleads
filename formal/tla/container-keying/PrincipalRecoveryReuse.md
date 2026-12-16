@@ -22,30 +22,30 @@ skips the confirmation read.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `ServerAdvance` | `commitOrganizationGroupPolicy` commits a group successor with its directory successor |
-| `Hint` | `applyOrganizationReadModelResponse` applies a hinted read-model change and calls its database's `PrincipalPolicyCoordinator.invalidateRecovery` |
-| `AdmitPin` | `advanceKeyingCheckpointsAtomically` admits a verified head as the durable pin |
-| `ProvisionPin` | [`persistRegistrationBootstrapFromExecSql`](../../../packages/client-sdk/src/workflows/registration/persistRegistrationBootstrap.ts) pins the acknowledged founding heads, checking identity currency inside its transaction |
-| `SwitchScope` | the host replaces the identity or database (`isIdentityCurrent`, `Database.client`, signing fingerprint) |
-| `FinishPrime` | [`createProvisionedPrincipalHistoryPrimer`](../../../packages/client-sdk/src/workflows/registration/provisionedPrincipalHistory.ts) captures the provisioning scope before any await, reads the founder's existing trust pin without writing, and passes that scope into every guarded progress write; its private batch memo is discarded |
-| `Interrupt` | `savePrincipalHistoryStage` persists an incomplete page boundary |
-| `StoreRejectedCurrent` | `acceptPage` saves a completed stage before [`verifyPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts) checks its current artifacts |
-| `BeginOperation` / `EndOperation` | a pass or workflow root mints a [`createPrincipalPolicyOperation`](../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) token, and every `PrincipalPolicyService.createWarmer` given it shares the coordinator's batch for that token; a warmer without a token is its own operation. The batch is discarded with the token |
-| `MemoUsable` | [`reusableEntry`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) checks the hint epoch and producer lease before and after [`directoryMemoValidity`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemoValidity.ts) pin coverage; [`resolveReferencedPrincipalPolicy`](../../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/resolvedPrincipalPolicy.ts) always resolves through the warmer, so this is the only reuse of scoped evidence |
-| `BeginReuse` | [`memoPrincipalRecovery`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) rechecks [`entryLive`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) synchronously and hands out the value with the consumer's and producer's lifetime |
-| `ExpireProducer` | the producing call's `stillCurrent` (lease or caller lifetime) ends |
-| `FinishReuse` / `CancelDerive` | `resolveReferencedPrincipalPolicy` registers the composite lifetime with [`observeProjectionLifetime`](../../../packages/client-sdk/src/data/keyingProjectionVerification/projectionLifetimes.ts), so [`commitProjectionCheckpoints`](../../../packages/client-sdk/src/data/keyingProjectionVerification/checkpoints/checkpointContext.ts) cancels a use whose producer expired |
-| `BeginCollect` | `memoPrincipalRecovery` observes the epoch before [`recoverPolicyDirectory`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) runs [`discoverDirectoryHead`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) |
-| `ConditionalDiscovery` / `UnchangedNamesHeld` | [`discoverConditionally`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts) sends the held verified prefix head ([`loadHeldDirectoryHead`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryDirectory.ts)) as `ifHead` and reuses it only when an `unchanged` reply's head passes [`principalHeadMatchesReference`](../../../packages/client-sdk/src/data/principalContracts/organizationAuthorityDescriptor.ts); any other reply reads the first page unconditionally |
-| `BeginDerive` | [`readMemoizedDirectory`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) and [`readMemoizedAdmins`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) derive a citation from a reused entry and pass its epoch as `sourceEpoch` |
-| `FinishCollect` | [`readRecoveryPages`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) skips the read for a completed stage of the pinned head; [`StoredPrincipalCurrentRejectedError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) discards the stage and replays online; the entry is stored with the observed epoch |
-| `AbortCollect` | [`PrincipalHistoryRecoveryRaceError`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecoveryTypes.ts) when the durable pin changes during recovery |
-| `FreshPerOperation` | the discovery read in `discoverDirectoryHead` runs once per operation, conditional or bare |
-| `NoStaleAfterHint` | `PrincipalPolicyCoordinator.recoveryEpoch` changes after a hint, so a collection that begins later rediscovers |
-| `NoRollback` | the checkpoint reload in [`finishRecovery`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/recoverPrincipalPolicyHistory.ts) and admission's pin checks in `commitProjectionCheckpoints` |
-| `ReuseCoversPin` | `directoryMemoValidity` reloads every named head's durable pin in one read through `loadPrincipalPolicyCheckpoints` and compares them in head order |
-| `NoUseAfterProducerExpiry` | [`createPrincipalRecoveryReader`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.ts) collects every handed-out lifetime into the scoped recovery's `stillCurrent` |
-| `PinCommitted` | provisioning pins and primes only after [`provisioningAcknowledgedAccessHeads`](../../../packages/client-sdk/src/workflows/registration/provisioningAcknowledgement.ts) accepts the response |
-| `NoPrimeAfterScopeSwitch` | `savePrincipalHistoryStage` and prefix publication run `guardedTransaction` with the scope-bound `stillCurrent` |
+| `Hint` | [`apply_org_read_model_response`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model_apply.rs) applies a hinted read-model change routed from `OrganizationReadModelChanged` in [`apply_server_hint_message`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) and [`WasmSyncRuntime.apply_ws_frame_effects`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs), alongside [`Events.invalidateAccessState`](../../../packages/client-sdk/src/client/runtime/events.ts) |
+| `AdmitPin` | [`advance_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) admits a verified head as the durable pin inside [`persist_verified_history_rows`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) and [`commit_warmed_group_policies`](../../../packages/core/crates/tearleads-engine/src/sync/executor_principals.rs) |
+| `ProvisionPin` | [`persist_registration_state`](../../../packages/core/crates/tearleads-engine/src/auth/register_persist.rs) and [`persist_organization_bootstrap`](../../../packages/core/crates/tearleads-engine/src/auth/register_persist.rs) pin the acknowledged founding heads atomically |
+| `SwitchScope` | the host replaces the identity or database ([`WasmSyncRuntime.set_session`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs), [`createDomainScope`](../../../packages/client-sdk/src/data/shared/domainScope.ts), `Database.client`) |
+| `FinishPrime` | [`build_primed_bootstrap_projections`](../../../packages/core/crates/tearleads-engine/src/auth/register_priming.rs) builds the founding projections and [`WasmSyncRuntime.install_credentials`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_step_setup.rs) applies `PrimedBootstrapProjections.apply_to_executor` only when the installed executor matches the provisioned user |
+| `Interrupt` | [`save_principal_history_stage`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs) persists an incomplete page boundary |
+| `StoreRejectedCurrent` | [`walk_and_verify_page`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs) stages verified history pages before [`verify_and_build_current_bundle`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs) and [`verifyPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts) check the current artifacts |
+| `BeginOperation` / `EndOperation` | [`GroupPolicyWarmupStep.for_projections`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs) scopes one `StagedGroupPolicyWarmup` batch to the pass, and [`loadEnginePrincipalPolicyHistory`](../../../packages/client-sdk/src/engine-workflows/org/enginePolicyHistoryHelpers.ts) dispatches one recovery through [`exec_load_policy_history`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_identity.rs) |
+| `MemoUsable` | [`policy_satisfies_target`](../../../packages/core/crates/tearleads-engine/src/sync/executor_principals.rs) checks cached heads before [`GroupPolicyWarmupStep.start_next_target`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs), [`GroupPolicyWarmupStep.try_load_local_group_bundle`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs), and [`GroupPolicyWarmupStep.load_group_checkpoint`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs) |
+| `BeginReuse` | [`try_load_cached_principal_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs) and `GroupPolicyWarmupStep.start_next_target` / [`verify_group_bundle_core`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs) verify and hand out a cached head against the local checkpoint |
+| `ExpireProducer` | the producing call's `stillCurrent` ends or `WasmSyncRuntime.install_credentials` retires the in-flight pass via [`WasmSyncRuntime.cancel_inflight_live_sync`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_state.rs) |
+| `FinishReuse` / `CancelDerive` | [`ProjectionVerificationCancelledError`](../../../packages/client-sdk/src/data/keyingProjectionVerification/types.ts) cancels an expired caller, and `commit_warmed_group_policies` commits warmed heads only after [`FetchVerifiedProjectionStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection.rs) finishes |
+| `BeginCollect` | [`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs) (via [`parse_policy_page`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs) and [`assert_or_pin_page_state_hash`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs)) and [`sync_principal_policy_with_resolver`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs) start an online history read |
+| `ConditionalDiscovery` / `UnchangedNamesHeld` | [`build_policy_fetch_path`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs) sends the pinned head as `ifVersion` and `ifStateHash`, and [`verify_unchanged_policy_response`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs) accepts `unchanged` only when the returned head matches the local checkpoint pin; any other reply reads pages unconditionally |
+| `BeginDerive` | [`loadOrgAndAdminsBundles`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts) (parsing the directory through `parseEngineOrgAuthorityDescriptor`) and [`GroupPolicyWarmupStep.finish_referenced_group_verify`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) derive referenced group heads from the verified directory |
+| `FinishCollect` | `try_load_cached_principal_history` skips the read for a completed stage of the pinned head, `fetch_and_verify_principal_policy_history` replays online when stored current artifacts are rejected, and [`finalize_verified_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) commits the verified prefix and pin |
+| `AbortCollect` | `save_principal_history_stage` returning `RepoError.Conflict` and `advance_principal_policy_checkpoint` returning `RepoError.RollbackDetected` or `RepoError.EquivocationDetected` when the durable pin changes during recovery |
+| `FreshPerOperation` | the discovery read in `fetch_and_verify_principal_policy_history` and `sync_principal_policy_with_resolver` runs once per operation, conditional or bare |
+| `NoStaleAfterHint` | `apply_server_hint_message` (`OrganizationReadModelChanged`), `WasmSyncRuntime.apply_ws_frame_effects`, and [`DefaultSyncLaneExecutor.clear_prefetched_doc_caches`](../../../packages/core/crates/tearleads-engine/src/sync/executor_caches.rs) drop cached state after a hint so a later collection rediscovers |
+| `NoRollback` | [`assert_no_checkpoint_rollback`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) inside `finalize_verified_history` and the durable monotonicity guard in `advance_principal_policy_checkpoint` |
+| `ReuseCoversPin` | [`check_page_principal_checkpoints`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs) and `GroupPolicyWarmupStep.load_group_checkpoint` reload durable pins through [`get_principal_policy_checkpoint`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs) and compare them in head order |
+| `NoUseAfterProducerExpiry` | [`SharedRequestScope`](../../../packages/api-client/src/sharedRequestScope.ts) tracks `stillCurrent` across requests, and [`DefaultSyncLaneExecutor.carry_over_caches_from`](../../../packages/core/crates/tearleads-engine/src/sync/executor_caches.rs) refuses cross-user cache reuse |
+| `PinCommitted` | [`register_user`](../../../packages/core/crates/tearleads-engine/src/auth/register.rs) and [`provision_organization`](../../../packages/core/crates/tearleads-engine/src/auth/register_org_create.rs) pin and prime only after [`validate_registration_response`](../../../packages/core/crates/tearleads-engine/src/auth/register_types.rs) or [`submit_organization_creation`](../../../packages/core/crates/tearleads-engine/src/admin/org_create.rs) acknowledges the commit |
+| `NoPrimeAfterScopeSwitch` | `save_principal_history_stage` and [`save_principal_history_prefix`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs) commit inside [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs), and `WasmSyncRuntime.set_session` / `WasmSyncRuntime.install_credentials` drop `WasmSyncRuntime.primed_bootstrap` on user switches |
 
 Production is not atomic. A collection reads the server and local pins, then
 stores its entry; a hint or pin change can land in between. The model splits
@@ -81,10 +81,9 @@ disable one guard each:
   server forever, the bricked-device shape `NoBrickedDevice` forbids.
 - `MemoPerOperation = FALSE` violates `FreshPerOperation`: a memo that outlives
   its operation serves a directory older than the next operation's start. A
-  caller's shared policy cache must not become a second such memo:
-  [`principalRecoveryOperation.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryOperation.test.ts)
-  shares one cache across two operations, across a hint, and past a named group
-  pin.
+  caller's shared policy cache must not become a second such memo;
+  [`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_principal_policy_tests.rs)
+  exercises per-pass caching, conditional discovery, and pin advancement.
 - `EvictOnHint = FALSE` violates `NoStaleAfterHint`: a hinted advance would not
   reach later collections of an operation already in flight.
 - `EvictOnCheckpoint = FALSE` violates `ReuseCoversPin`: another operation's
@@ -97,24 +96,21 @@ disable one guard each:
   with the epoch current when it is stored, rather than the one observed before
   its reads (or its source's), lets a hint that arrived mid-collection go
   unnoticed by later collections.
-  [`principalRecoveryMemoHintRace.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemoHintRace.test.ts)
-  reproduces this race.
 - `CarryProducerLifetime = FALSE` violates `NoUseAfterProducerExpiry`: a value
   handed out under the consumer's lifetime alone stays usable after the
-  collection that produced it expired.
-  [`principalRecoveryOperation.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryOperation.test.ts)
-  and
-  [`principalRecoveryMemo.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.test.ts)
-  expire the producer after hand-out and before the consumer's use.
+  collection that produced it expired;
+  [`ApiClient.scopeRetirement.test.ts`](../../../packages/api-client/src/ApiClient.scopeRetirement.test.ts)
+  exercises scope retirement across shared request scopes.
 - `PrimeRequiresAcknowledgement = FALSE` violates `PinCommitted`: priming a
   head the server never acknowledged pins the device past the honest server,
   whose own head every later collection then refuses as a rollback.
 - `PrimeChecksScope = FALSE` violates `NoPrimeAfterScopeSwitch`: priming that
   binds its scope late writes progress (in production, it could pin a trust
-  binding) for the replacement identity or database.
-  [`provisionedPrincipalHistoryScope.test.ts`](../../../packages/client-sdk/src/workflows/registration/provisionedPrincipalHistoryScope.test.ts)
-  switches both before and during priming and requires no durable row in either
-  database.
+  binding) for the replacement identity or database;
+  [`auth_register_tests.rs`](../../../packages/core/crates/tearleads-engine/src/auth_register_tests.rs)
+  and
+  [`repo_principal_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_principal_tests.rs)
+  cover registration bootstrap priming and scoped durable checkpoint writes.
 - `UnchangedNamesHeld = FALSE` violates `FreshPerOperation`: reusing the held
   prefix on any `unchanged` reply, whatever head it names, accepts a head older
   than the server head when the operation began, so a revocation committed
@@ -122,19 +118,18 @@ disable one guard each:
   recheck (`AbortCollect`) refuses a held head below the durable pin.
 
 Public projection sources follow the completed-stage rule:
-[`readPublicPages`](../../../packages/client-sdk/src/workflows/principals/publicHistory/recoverPublicPrincipalHistory.ts)
+[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 skips its pinned read once progress is complete, and every read that does occur
 checks the returned head artifacts against the private root. Hints are lossy, so
 `FreshPerOperation` rests on the discovery read alone; hint eviction only
 shortens reuse inside an operation. The model abstracts signatures, pages, the
 public/private split, the producer lease, and concurrent recovery writers; the
-signed SDK regressions in
-[`principalHistoryRecovery.test.ts`](../../../packages/client-sdk/src/workflows/principals/historyRecovery/principalHistoryRecovery.test.ts),
-[`principalRecoveryMemo.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemo.test.ts),
-[`principalRecoveryOperation.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryOperation.test.ts),
-[`principalRecoveryMemoHintRace.test.ts`](../../../packages/client-sdk/src/workflows/principals/recoveryOperation/principalRecoveryMemoHintRace.test.ts)
+signed engine regressions in
+[`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs),
+[`admin_policy_history_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs),
+[`sync_principal_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_principal_policy_tests.rs),
 and
-[`runtimeProjectionPolicyRecovery.test.ts`](../../../packages/client-sdk/src/workflows/principals/runtimeProjectionPolicyRecovery.test.ts)
+[`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_machine_detach_policy_security_tests.rs)
 cover those boundaries. It does not model the server's read authorization:
 dropping a confirmation read removes a refusal of evidence the device already
 verified, and writes stay authorized against live server state.

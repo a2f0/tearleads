@@ -10,9 +10,7 @@ import {
 } from "./profiles/organizationProfileMetadata";
 
 export {
-  DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
   getOrganizationProfileDocumentLocalId,
-  ORGANIZATION_PROFILE_DOCUMENT_KIND,
   readOrganizationProfileName,
 } from "./profiles/organizationProfileMetadata";
 

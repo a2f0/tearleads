@@ -367,9 +367,9 @@ invented default or a request origin with the API base path stripped:
 | Root export | Identity material used by the writer |
 | --- | --- |
 | [`buildInitialGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts), [`buildInitialMemberGroupPolicyRequest`](../../../packages/client-sdk/src/data/principals/principalPolicyRequest.ts) | `signerUserId`, `signingKeyPair`, and `creatorEncapsulationKeyPair` for the founding member |
-| [`buildInitialOrganizationPolicyRequest`](../../../packages/client-sdk/src/data/principals/organizationPolicyRequest.ts) | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
+| Organization policy request ([`register_policies.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register_policies.rs)) | `userId`, `signingKeyPair`, and `encapsulationPublicKey` |
 | `createOrganizationGroup` | Forwards the domain with the creator's signing and encapsulation keys to group-policy construction |
-| `registerIdentity` ([`RegisterIdentityInput`](../../../packages/client-sdk/src/workflows/registration/registerIdentity.ts)) | The local root’s [`deriveRegistrationOrganizationId(rootContainerId)`](../../../packages/client-sdk/src/workflows/registration/bootstrapRootContainer.ts) fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
+| Registration ([`register.rs`](../../../packages/core/crates/tearleads-engine/src/auth/register.rs)) | The local root’s [`deriveRegistrationOrganizationId(rootContainerId)`](../../../packages/client-sdk/src/workflows/registration/registrationIds.ts) fixes the personal organization ID before registration. Newly generated user ID with `signingKeyPair` and `encapsulationKeyPair`, before the first local self pin |
 
 `TearleadsOptions.identityTrustDomain` remains an optional host override. The
 client canonicalizes it; otherwise it canonicalizes an absolute `apiBaseUrl` or

@@ -138,7 +138,7 @@ function acknowledgedDocumentMutationFromPlan(input: {
   };
 }
 
-export function assertDocumentCreateResponseMatchesPlan(
+function assertDocumentCreateResponseMatchesPlan(
   plan: DocumentCreatePlan,
   response: DocumentCreateResponse,
 ): void {

@@ -62,6 +62,7 @@ function effectivePrimaryKeyColumns(table: {
  */
 const RETIRED_LEGACY_TS_TABLES = new Set([
   "contact_projection",
+  "organization_provisioning_attempts",
   "pending_personal_org_rotations",
 ]);
 
