@@ -236,7 +236,7 @@
     "packages/client-sdk/src/workflows/organizations/memberships": 194,
     "packages/client-sdk/src/workflows/organizations/principalMutations": 252,
     "packages/client-sdk/src/workflows/organizations/principalPolicy": 637,
-    "packages/client-sdk/src/workflows/organizations/readModel": 752,
+    "packages/client-sdk/src/workflows/organizations/readModel": 692,
     "packages/client-sdk/src/workflows/principals": 248,
     "packages/client-sdk/src/workflows/principals/historyRecovery": 532,
     "packages/client-sdk/src/workflows/principals/policyCache": 523,

@@ -471,6 +471,7 @@ export type {
   ContainerDocumentListingRecord,
   ContainerSystemSlotDefinition,
   PendingDownloadQueueItem,
+  PendingWriteQueueItemStatus,
   RecoveryFolder,
   RecoveryOrganizationQueryInput,
   RecoverySummary,
