@@ -48,7 +48,6 @@ export {
 } from "./container/containerProjectionVerification";
 export {
   type DocumentWriterProjectionAuthorization,
-  verifyDocumentWriterProjection,
   verifyDocumentWriterProjectionAuthorization,
 } from "./document/documentProjectionVerification";
 

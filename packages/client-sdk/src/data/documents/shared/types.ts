@@ -1,4 +1,3 @@
-import type { BlobBytesResponse } from "@tearleads/api-client";
 import type {
   AccessEvent,
   AccessManifest,
@@ -7,27 +6,15 @@ import type {
   DocumentContentKeyTarget,
   DocumentLinkAccessEventBody,
   DocumentLinkSetManifestState,
-  DocumentUnlinkAccessEventBody,
   SignedDocumentContentKeyBundle,
 } from "@tearleads/crypto";
 import type {
-  ContainerManifestRef,
   DocumentContentKeyTargetEnvelope,
   DocumentCreateRequest,
-  DocumentLinkSetMutationRequest,
-  DocumentSyncRequest,
 } from "@tearleads/validators/request";
-import type {
-  ContainerWriterProjectionResponse,
-  DocumentCreateResponse,
-  DocumentLinkSetMutationResponse,
-  DocumentWriterProjectionResponse,
-  ListDocumentAttachmentsResponse,
-} from "@tearleads/validators/response";
+import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import type { ContainerMutationAuthor } from "../../containers/shared/types";
 import type { DocumentRecord } from "../../persistence/documents/records";
-import type { DocumentDekLogApi } from "./documentDek/documentDekLogFetch";
-import type { DocumentSyncSubmitFailure } from "./sync/syncSubmitFailure";
 
 export type DocumentCreateAuthor = ContainerMutationAuthor;
 
@@ -63,185 +50,6 @@ export interface DocumentCreatePlan {
   targets: DocumentContentKeyTarget[];
 }
 
-export interface MaterializedDocumentCreatePlan {
-  contentKey: Uint8Array;
-  plan: DocumentCreatePlan;
-}
-
-export interface CreateRemoteDocumentResult {
-  contentKey: Uint8Array;
-  /** The requested `deferredSeedUpdate`, signed but unsent, for a bind. */
-  deferredSeed?: DocumentSyncRequest | undefined;
-  documentId: string;
-  persistedState: PersistedDocumentCreateState;
-  // `plan` and `response` are absent when the result was adopted from an
-  // existing remote document on a create conflict: there is no fresh create
-  // response, and the local plan does not match the committed manifest (the
-  // first attempt used a different content key). Consumers read only
-  // documentId/writerProjection/persistedState.
-  plan?: DocumentCreatePlan | undefined;
-  response?: DocumentCreateResponse | undefined;
-  writerProjection: DocumentWriterProjectionResponse;
-}
-
-export type DocumentLinkSetMutationOperation = "link" | "unlink";
-export type DocumentLinkSetMutationBody =
-  | DocumentLinkAccessEventBody
-  | DocumentUnlinkAccessEventBody;
-
-export interface DocumentLinkSetTargetState {
-  readonly currentTargets: readonly DocumentContentKeyTarget[];
-  readonly linkedContainerIds: readonly string[];
-  readonly target: DocumentContentKeyTarget;
-  readonly targets: readonly DocumentContentKeyTarget[];
-}
-
-export interface BuildDocumentLinkSetMutationPlanInput {
-  blobRewraps: DocumentLinkAccessEventBody["blobRewraps"];
-  author: DocumentCreateAuthor;
-  /**
-   * Epoch-opening bundle artifacts. Required on `unlink` (which opens a new
-   * epoch); carried from `writerProjection.contentKeyBundle` on `link` without
-   * being re-sent on the link request.
-   */
-  contentKeyArtifacts?: DocumentContentKeyBundleArtifacts | undefined;
-  /** Commits to the key `targetEnvelopes` wrap, at `contentKeyEpoch`. */
-  contentKeyCommitment: string;
-  contentKeyEpoch: number;
-  eventId?: string | undefined;
-  operation: DocumentLinkSetMutationOperation;
-  signedAt?: string | undefined;
-  targetContainerProjection: ContainerWriterProjectionResponse;
-  targetEnvelopes: readonly DocumentContentKeyTargetEnvelope[];
-  writerProjection: DocumentWriterProjectionResponse;
-}
-
-export interface DocumentLinkSetMutationPlan {
-  body: DocumentLinkSetMutationBody;
-  contentKeyArtifacts: DocumentContentKeyBundleArtifacts;
-  contentKeyEpoch: number;
-  documentId: string;
-  event: AccessEvent;
-  eventHash: string;
-  manifest: AccessManifest;
-  manifestHash: string;
-  operation: DocumentLinkSetMutationOperation;
-  request: DocumentLinkSetMutationRequest;
-  state: DocumentLinkSetManifestState;
-  targetHash: string;
-  targets: DocumentContentKeyTarget[];
-}
-
-export interface MaterializedDocumentLinkSetMutationPlan {
-  contentKey: Uint8Array;
-  contentKeyRotated: boolean;
-  plan: DocumentLinkSetMutationPlan;
-}
-
-export interface DocumentLinkSetEventPlan {
-  authorizingContainerPathRefs: ContainerManifestRef[][];
-  body: DocumentLinkSetMutationBody;
-  event: AccessEvent;
-  eventHash: string;
-}
-
-/**
- * What a failed link-set mutation could tell the caller: the HTTP status (or
- * null for network/local failures) and a short message. Threaded up to the
- * move-intent queue so a permission failure reads as one, instead of the
- * generic "rejected or unavailable".
- */
-export type DocumentLinkSetMutationFailure = Pick<
-  DocumentSyncSubmitFailure,
-  "code" | "message" | "status"
->;
-
-export type DocumentLinkSetFailureHandler = (
-  failure: DocumentLinkSetMutationFailure,
-) => void;
-
-type DocumentLinkSetMutationResult =
-  | { readonly data: DocumentLinkSetMutationResponse; readonly ok: true }
-  | (DocumentLinkSetMutationFailure & {
-      readonly ok: false;
-      /** The host report a `reportErrors: false` request withheld. */
-      readonly report?: (() => void) | undefined;
-    });
-
-export interface DocumentLinkSetMutationApi extends Partial<DocumentDekLogApi> {
-  getBlobBytes(
-    blobId: string,
-    options?: { readonly stillCurrent?: (() => boolean) | undefined },
-  ): Promise<BlobBytesResponse | null>;
-  listDocumentAttachments(
-    documentId: string,
-    options?: { readonly refresh?: boolean },
-  ): Promise<ListDocumentAttachmentsResponse | null>;
-  getContainerWriterProjection(
-    containerId: string,
-  ): Promise<ContainerWriterProjectionResponse | null>;
-  getContainerWriterProjectionResult(
-    containerId: string,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: ContainerWriterProjectionResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  getDocumentWriterProjection(
-    documentId: string,
-  ): Promise<DocumentWriterProjectionResponse | null>;
-  getDocumentWriterProjectionResult(
-    documentId: string,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: DocumentWriterProjectionResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  primeDocumentWriterProjection(
-    documentId: string,
-    projection: DocumentWriterProjectionResponse,
-  ): void;
-  linkDocumentResult(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options?: DocumentSyncRequestResultOptions,
-  ): Promise<DocumentLinkSetMutationResult>;
-  unlinkDocumentResult(
-    documentId: string,
-    input: DocumentLinkSetMutationRequest,
-    options?: DocumentSyncRequestResultOptions,
-  ): Promise<DocumentLinkSetMutationResult>;
-}
-
-export interface RelinkRemoteDocumentResult {
-  contentKey: Uint8Array;
-  contentKeyRotated: boolean;
-  documentId: string;
-  linkedContainerIds: readonly string[];
-  persistedState: PersistedDocumentCreateState;
-  plan: DocumentLinkSetMutationPlan;
-  response: DocumentLinkSetMutationResponse;
-}
-
-export interface DocumentSyncRequestResultOptions {
-  readonly stillCurrent?: (() => boolean) | undefined;
-  readonly expectedPaymentRequiredOrganizationId?: string | undefined;
-  readonly reportErrors?: boolean | undefined;
-}
-
-export type DocumentWriterPublicKeyResolver = (input: {
-  /** The header's signed device name, which says which key signed it. */
-  writerDeviceId: string;
-  writerSigningKeyFingerprint: string;
-  writerUserId: string;
-}) => Promise<Uint8Array | null>;
-
 export type PersistedDocumentCreateState = Pick<
   DocumentRecord,
   | "documentId"
@@ -249,8 +57,6 @@ export type PersistedDocumentCreateState = Pick<
   | "documentKekTargets"
   | "documentManifestBundle"
 >;
-
-export type PersistedDocumentSyncState = PersistedDocumentCreateState;
 
 export interface UnwrappedContainerKek {
   containerId: string;

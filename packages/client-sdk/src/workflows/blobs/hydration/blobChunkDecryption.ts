@@ -15,7 +15,7 @@ interface BlobChunkDecryption {
   recordKey: CryptoKey;
 }
 
-export async function decryptBlobChunk(
+async function decryptBlobChunk(
   input: BlobChunkDecryption & {
     chunk: BlobEncryptedChunk;
   },

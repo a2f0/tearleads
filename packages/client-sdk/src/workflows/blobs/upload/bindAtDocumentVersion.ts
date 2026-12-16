@@ -24,7 +24,7 @@ import {
  * its caller retries later, so a busy document delays a bind but never wedges
  * the uploader.
  */
-export const MAX_DOCUMENT_VERSION_REFRESHES = 3;
+const MAX_DOCUMENT_VERSION_REFRESHES = 3;
 
 /**
  * Projection refreshes one upload or detach call makes after binds/detaches

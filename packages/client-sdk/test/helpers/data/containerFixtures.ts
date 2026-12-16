@@ -100,7 +100,7 @@ async function signContainerEvent(input: {
   return verified.value;
 }
 
-export async function createContainerManifestFixture(input: {
+async function createContainerManifestFixture(input: {
   author: ContainerMutationAuthor;
   containerId: string;
   containerKeyEpochId: string;

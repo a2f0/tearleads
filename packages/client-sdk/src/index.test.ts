@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import * as rootEntrypoint from "./index";
 import {
-  type AttachmentRemovalMarkerSettlement,
   type BlobInfoInput,
   blobByteSourceInputLength,
   type ContainerDocumentObjectSyncState,
@@ -25,30 +24,8 @@ import {
   getDocumentClientProjectionTables,
   isPinCodeWrappedLocalSecretEnvelope,
   readBlobByteSource,
-  type SettleAttachmentRemovalMarkerInput,
   syncedContainerDocumentObjectSyncState,
 } from "./index";
-
-test("root entrypoint names the removal-marker settle contract", () => {
-  const dropped: AttachmentRemovalMarkerSettlement = {
-    marker: { status: "dropped" },
-    pending: null,
-    row: null,
-    write: "delete",
-  };
-  const input: SettleAttachmentRemovalMarkerInput = {
-    localId: "document-1",
-    settle: ({ committed, row }) =>
-      committed === undefined && row === null
-        ? { ...dropped, marker: { status: "superseded" }, write: "none" }
-        : dropped,
-    slotId: "slot-1",
-    stillCurrent: () => true,
-  };
-
-  expect(input.settle({ committed: undefined, row: null }).write).toBe("none");
-  expect(input.stillCurrent()).toBe(true);
-});
 
 test("root entrypoint exposes public facade symbols", () => {
   const upload: DocumentAttachmentUpload = {
@@ -164,14 +141,11 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "UnverifiedUserIdentityError",
   "WRAPPED_LOCAL_SECRET_FORMAT",
   "addDocumentAttachments",
-  "backfillDocumentCalendarIndex",
-  "backfillDocumentSearchIndex",
   "backupFileRequiresPassword",
   "blobByteSourceInputLength",
   "blobThumbnailNamespace",
   "buildInitialGroupPolicyRequest",
   "buildMaterializedContainerRekeyPlan",
-  "buildMaterializedDocumentCreatePlan",
   "buildOrganizationProfileDocumentPatch",
   "buildRootContainerCreatePlan",
   "buildRosterProfileDocumentPatch",
@@ -188,7 +162,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createCoLocatedRustBlobStore",
   "createContainerDocumentObjectSyncState",
   "createDirectEngineTransport",
-  "createDocumentProjectionUserKeyResolver",
   "createDocumentProjectorRegistry",
   "createDocumentSignerDeviceId",
   "createDomainScope",
@@ -215,8 +188,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
   "defaultDocumentProjectorRegistry",
-  "defaultDocumentsPersistence",
-  "deletePersistedDocument",
   "deriveContainerSystemSlot",
   "deriveOrganizationMetadataContainerSystemSlot",
   "deriveOrganizationRosterProfileContainerSystemSlot",
@@ -224,11 +195,8 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "deriveRemoteEngineBlobKey",
   "deriveStableDocumentId",
   "deriveStoredDocumentTitle",
-  "documentReadPersistence",
   "encodeLocalKeyringSqliteKey",
   "ensureDocumentAttachmentStructure",
-  "ensureDocumentCalendarSchema",
-  "ensureDocumentSearchSchema",
   "extractStoredDocumentCalendarProjection",
   "extractStoredDocumentSearchProjection",
   "fetchContainerKekLog",
@@ -274,7 +242,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "parseEnvFileText",
   "parseIdentityKeyPackage",
   "parseLocalKeyringManifest",
-  "persistedDocumentCreateStateFromResponse",
   "projectStoredDocumentState",
   "purgeOpfsBlobStore",
   "readBackupFileHeader",
@@ -287,7 +254,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "recoverPrincipalPolicyHistory",
   "recoverProjectionPolicyHistory",
   "recoverScopedPrincipalPolicyHistory",
-  "resolveDocumentCreateAuthor",
   "resolveOpIdAttribution",
   "resolveOrganizationBillingView",
   "rootContainerWriterProjectionFromCreatePlan",
@@ -297,8 +263,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "summarizeDocumentContributors",
   "suspendRootIdentity",
   "syncedContainerDocumentObjectSyncState",
-  "unwrapContainerKekPath",
-  "unwrapDocumentContentKeyTarget",
   "wrapEncryptedBlobStore",
   "writeStoredDocumentFields",
   "writerByPeerId",

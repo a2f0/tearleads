@@ -510,43 +510,6 @@ export {
   recoverKeyringEntryFromWraps,
   rootContainerWriterProjectionFromCreatePlan,
 } from "./workflows/containers";
-export type {
-  AttachmentRemovalMarkerObservation,
-  AttachmentRemovalMarkerSettlement,
-  AttachmentThumbnail,
-  CreateRemoteDocumentRequest,
-  CreateRemoteDocumentResult,
-  DocumentBirthResult,
-  DocumentCalendarBackfillOptions,
-  DocumentPeerRebaseInstall,
-  DocumentPeerRebaseRecord,
-  DocumentRecord,
-  DocumentSearchBackfillOptions,
-  DocumentsPersistence,
-  DocumentsWorkflowRuntime,
-  LocalAttachmentRecord,
-  PendingAttachmentRecord,
-  PendingUpdateInsert,
-  PendingUpdateRecord,
-  QueuedPendingUpdateRecord,
-  SettleAttachmentRemovalMarkerInput,
-} from "./workflows/documents";
-export {
-  backfillDocumentCalendarIndex,
-  backfillDocumentSearchIndex,
-  buildMaterializedDocumentCreatePlan,
-  createDocumentProjectionUserKeyResolver,
-  type DocumentReadPersistence,
-  defaultDocumentsPersistence,
-  deletePersistedDocument,
-  documentReadPersistence,
-  ensureDocumentCalendarSchema,
-  ensureDocumentSearchSchema,
-  persistedDocumentCreateStateFromResponse,
-  resolveDocumentCreateAuthor,
-  unwrapContainerKekPath,
-  unwrapDocumentContentKeyTarget,
-} from "./workflows/documents";
 export { isEmptyDocumentHistoryChange } from "./workflows/documents/history/documentHistoryChange";
 export { DOCUMENT_SYNC_TRACE_FRAGMENT } from "./workflows/documents/sync/syncTrace";
 export { DocumentRawHistoryUnavailableError } from "./workflows/documents/syncPlan/documentRawHistoryError";

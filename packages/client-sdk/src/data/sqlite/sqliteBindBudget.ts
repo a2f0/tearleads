@@ -38,15 +38,3 @@ export function sqliteRowsPerStatement(
 export function sqliteInsertBatchSize(table: SQLiteTable): number {
   return sqliteRowsPerStatement(Object.keys(getTableColumns(table)).length);
 }
-
-/** Splits `values` into consecutive batches of at most `size`. */
-export function sqliteBatches<T>(
-  values: ReadonlyArray<T>,
-  size: number,
-): T[][] {
-  const result: T[][] = [];
-  for (let offset = 0; offset < values.length; offset += size) {
-    result.push(values.slice(offset, offset + size));
-  }
-  return result;
-}

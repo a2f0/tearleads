@@ -11,25 +11,14 @@ import {
   signDocumentContentKeyBundle,
   type UnsignedAccessEvent,
 } from "@tearleads/crypto";
-import type { ContainerManifestRef } from "@tearleads/validators/request";
-import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { readCanonicalRecord } from "../../keying/canonicalJson";
 import {
-  authorizingContainerPathRefsForLinkSet,
   containerPathRefs,
   deriveDocumentCreateTargets,
   mergeTargetEnvelopes,
 } from "./projection";
 import { sortDocumentTargets, uniqueSortedStrings } from "./readers";
-import type {
-  BuildDocumentCreatePlanInput,
-  DocumentCreateAuthor,
-  DocumentCreatePlan,
-  DocumentLinkSetEventPlan,
-  DocumentLinkSetMutationBody,
-  DocumentLinkSetMutationOperation,
-  DocumentLinkSetTargetState,
-} from "./types";
+import type { BuildDocumentCreatePlanInput, DocumentCreatePlan } from "./types";
 
 function buildCreateContentKeyBundleArtifacts(input: {
   readonly author: BuildDocumentCreatePlanInput["author"];
@@ -215,70 +204,5 @@ export async function buildDocumentCreatePlan({
     state,
     targetHash,
     targets: sortDocumentTargets(targets),
-  };
-}
-
-export async function buildDocumentLinkSetEventPlan(input: {
-  blobRewraps: DocumentLinkAccessEventBody["blobRewraps"];
-  author: DocumentCreateAuthor;
-  eventId: string;
-  operation: DocumentLinkSetMutationOperation;
-  // The document's existing organization (from its manifest). Link/unlink does
-  // not change ownership, so the event keeps the document's org, which is the
-  // container's org — never the acting member's personal org.
-  organizationId: string;
-  signedAt: string;
-  targetContainerPathRefs: readonly ContainerManifestRef[];
-  targetState: DocumentLinkSetTargetState;
-  writerProjection: DocumentWriterProjectionResponse;
-}): Promise<DocumentLinkSetEventPlan> {
-  const eventType =
-    input.operation === "link" ? "document.link" : "document.unlink";
-  const body: DocumentLinkSetMutationBody = {
-    blobRewraps: input.blobRewraps,
-    eventType,
-    containerId: input.targetState.target.containerId,
-    containerManifestHash: input.targetState.target.containerManifestHash,
-  };
-  const bodyHash = await computeAccessEventBodyHash(
-    readKeyingCanonicalJson(body, "Document link-set body"),
-  );
-  const authorizingContainerPathRefs = authorizingContainerPathRefsForLinkSet({
-    operation: input.operation,
-    targetContainerId: input.targetState.target.containerId,
-    writerProjection: input.writerProjection,
-  });
-  const dependencyManifestHashes = uniqueSortedStrings(
-    [
-      ...input.targetContainerPathRefs,
-      ...authorizingContainerPathRefs.flat(),
-    ].map((ref) => ref.manifestHash),
-  );
-  const unsignedEvent: UnsignedAccessEvent = {
-    version: 1,
-    eventId: input.eventId,
-    eventType,
-    objectKind: "document",
-    objectId: input.writerProjection.documentId,
-    organizationId: input.organizationId,
-    previousManifestHash: input.writerProjection.documentManifest.manifestHash,
-    dependencyManifestHashes,
-    bodyHash,
-    signerUserId: input.author.signerUserId,
-    signerDeviceId: input.author.signerDeviceId,
-    signerKeyFingerprint: input.author.signerKeyFingerprint,
-    signedAt: input.signedAt,
-  };
-  const event = await signAccessEvent(
-    unsignedEvent,
-    input.author.signerPrivateKey,
-  );
-  const eventHash = await computeAccessEventHash(event);
-
-  return {
-    authorizingContainerPathRefs,
-    body,
-    event,
-    eventHash,
   };
 }

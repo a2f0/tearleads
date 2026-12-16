@@ -150,7 +150,7 @@ export async function unwrapContentKeyTargetForKind(input: {
   }
 }
 
-export async function unwrapDocumentContentKeyTarget(input: {
+async function unwrapDocumentContentKeyTarget(input: {
   containerKek: Uint8Array;
   contentKeyEpoch: number;
   documentId: string;

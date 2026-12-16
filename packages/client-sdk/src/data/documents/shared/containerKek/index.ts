@@ -8,10 +8,7 @@ export {
   ContainerKekRepairRequiredError,
 } from "./containerKekCurrency";
 export { verifyContainerKekEntries } from "./containerKekEntryVerification";
-export {
-  ContainerKekTargetUnreachableError,
-  unwrapContainerKekPath,
-} from "./containerKekPath";
+export { ContainerKekTargetUnreachableError } from "./containerKekPath";
 export { signedHistoryEpochIds } from "./containerKekPathHistory";
 export { assertContainerKeyPublicKeyMatchesSecret } from "./containerKekWrapping";
 export {
