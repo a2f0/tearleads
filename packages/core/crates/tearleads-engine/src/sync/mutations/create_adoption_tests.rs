@@ -458,6 +458,10 @@ fn post_hydration_move_cancel_retargets_unsynced_container_create() {
 
 #[test]
 fn moving_local_child_out_of_hydrated_foreign_folder_allows_discarding_foreign() {
+    use crate::editing::container_move::move_container;
+    use crate::sync_root_membership_tests::{T0, T1, open_test_db, seed_ctr};
+    use crate::test_support::TestRng;
+    use tearleads_client::repos::containers::count_pending_container_intents;
     use tearleads_client::repos::intent_ops::{
         discard_blocked_local_container_create, get_local_intent,
     };
@@ -465,15 +469,10 @@ fn moving_local_child_out_of_hydrated_foreign_folder_allows_discarding_foreign()
         LocalIntentLane, LocalIntentSyncStatus, upsert_local_intent,
     };
 
-    use crate::editing::container_move::move_container;
-    use crate::sync_root_membership_tests::{T0, T1, open_test_db, seed_ctr};
-    use crate::test_support::TestRng;
-
     let (_dir, mut db, _clock) = open_test_db("discard-foreign-after-child-move", 0x62);
     seed_ctr(&mut db, "root-1", None, "admin", true, None);
     seed_ctr(&mut db, "safe-dst", Some("root-1"), "admin", true, None);
     seed_local_pending_create(&mut db, "foreign-f", "root-1", "ic-for", T0);
-    // Hydrate foreign-f and block it as foreign_container_create.
     seed_ctr(&mut db, "foreign-f", Some("root-1"), "admin", false, None);
     let mut f_int = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "foreign-f")
         .expect("f")
@@ -482,18 +481,16 @@ fn moving_local_child_out_of_hydrated_foreign_folder_allows_discarding_foreign()
     f_int.failure_code = Some("foreign_container_create".to_owned());
     upsert_local_intent(&mut db, &f_int).expect("block foreign");
 
-    // Local child created under hydrated foreign-f, then moved out to safe-dst (records
-    // source_container_id = Some("foreign-f") on child's container.create intent).
     seed_local_pending_create(&mut db, "child-c", "foreign-f", "ic-child", T0);
     let mut rng = TestRng(0x62);
     let _ = move_container(&mut db, &mut rng, "child-c", "safe-dst", T1).expect("move child out");
+    let child_int = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "child-c")
+        .expect("c")
+        .expect("c");
+    assert_eq!(child_int.source_container_id.as_deref(), Some("foreign-f"));
     assert_eq!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "child-c")
-            .expect("c")
-            .expect("c")
-            .source_container_id
-            .as_deref(),
-        Some("foreign-f")
+        count_pending_container_intents(&mut db, "foreign-f").expect("cnt"),
+        0
     );
     assert!(discard_blocked_local_container_create(&mut db, "foreign-f").expect("discard foreign"));
 }

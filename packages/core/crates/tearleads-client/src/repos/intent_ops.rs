@@ -267,6 +267,29 @@ pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
     .rows_affected)
 }
 
+/// Resets `Denied` intents parked for `two_factor_required` back to `Pending`
+/// when a fresh session is installed or the user triggers manual Retry.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    now_iso: &str,
+) -> Result<u64, RepoError> {
+    Ok(exec_sql(
+        storage,
+        r#"UPDATE "local_intents"
+           SET sync_status = 'pending',
+               failure_code = NULL,
+               last_error = NULL,
+               updated_at = ?1
+           WHERE sync_status = 'denied'
+             AND failure_code = 'two_factor_required'"#,
+        vec![SqlValue::Text(now_iso.to_owned())],
+    )?
+    .rows_affected)
+}
+
 /// Retargets an unsynced `container.create` intent for `container_id` to
 /// `target_parent_id` inside an active transaction, keeping its desired parent
 /// aligned when a later `container.move` cancels back to a restored parent.

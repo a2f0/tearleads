@@ -77,6 +77,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             }),
         };
         let rt = set_sync_session_core(
+            self.host,
             self.state,
             SessionContext {
                 user_id,

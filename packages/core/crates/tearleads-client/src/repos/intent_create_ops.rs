@@ -453,9 +453,9 @@ pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
 
 /// Resets retryable parked `container.create` intents (`revalidation_refused`
 /// or non-foreign parked intents on already-hydrated containers) back to
-/// `pending` on cold startup or manual Retry so parked creates recover without
-/// waiting for a server parent re-listing. Terminal `foreign_container_create`
-/// stays blocked (greenfield deployments have no pre-lineage-adoption DBs).
+/// `pending` on cold startup so parked creates recover without waiting for a
+/// server parent re-listing. Terminal `foreign_container_create` stays blocked
+/// (greenfield deployments have no pre-lineage-adoption DBs).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] on SQLite failure.

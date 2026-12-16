@@ -288,7 +288,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     match method {
         "syncInit" => cmd_sync_init(state, params),
-        "syncSetSession" => cmd_sync_set_session(state, params),
+        "syncSetSession" => cmd_sync_set_session(host, state, params),
         "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),

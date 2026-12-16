@@ -339,7 +339,7 @@ pub fn count_pending_container_intents<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT COUNT(*) AS cnt FROM "local_intents"
            WHERE sync_status = 'pending'
-             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)"#,
+             AND (subject_id = ?1 OR target_container_id = ?1 OR (lane <> 'container.create' AND source_container_id = ?1))"#,
         vec![SqlValue::Text(container_id.to_owned())],
     )?;
     let count = res

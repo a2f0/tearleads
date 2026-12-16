@@ -441,3 +441,52 @@ fn wait_parent_listing_preserves_adoption_cooldown_wakeup() {
         ),
     }
 }
+
+#[test]
+fn unhydrated_create_denied_for_2fa_wakes_on_session_install_and_retry() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let cid = crate::tests_create_adoption_recovery::create_child_id(
+        &host,
+        &mut state,
+        ROOT_ID,
+        "Unhydrated2fa",
+    );
+    let deny_2fa = |host: &NativeCallbackHost, state: &mut WasmEngineState| {
+        let step = call_ok(host, state, "syncStep", &json!({}));
+        let (req, _, _, _) = find_http_effect(&step).expect("unhydrated create request");
+        let _ = deliver_http_json(
+            host,
+            state,
+            req,
+            403,
+            &json!({ "code": "organization_two_factor_required", "error": "2fa required" }),
+        );
+        let rec = read_create(host, &cid);
+        assert_eq!(rec.sync_status, LocalIntentSyncStatus::Denied);
+        assert_eq!(rec.failure_code.as_deref(), Some("two_factor_required"));
+    };
+    deny_2fa(&host, &mut state);
+    // Installing a fresh (2FA-verified) session wakes two_factor_required intents to Pending.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": actor.author.signer_user_id,
+            "token": "tok-2fa",
+            "issuedAtMs": host.now_ms(),
+        }),
+    );
+    assert_eq!(
+        read_create(&host, &cid).sync_status,
+        LocalIntentSyncStatus::Pending
+    );
+    deny_2fa(&host, &mut state);
+    // Manual Retry (`syncNow`) also wakes two_factor_required intents to Pending.
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    assert_eq!(
+        read_create(&host, &cid).sync_status,
+        LocalIntentSyncStatus::Pending
+    );
+}

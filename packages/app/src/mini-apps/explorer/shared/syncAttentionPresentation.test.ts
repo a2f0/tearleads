@@ -289,14 +289,14 @@ describe("resolveWriteQueueEntryCapabilities", () => {
   test("distinguishes transient container create holds from terminal container create refusals", () => {
     const cases = [
       [null, "awaiting_parent_listing", "waiting", "blocked", false, true],
-      [null, "foreign_container_create", "sync-problem", "error", true, true],
+      [null, "foreign_container_create", "sync-problem", "error", true, false],
       [
         "c-hydrated",
         "foreign_container_create",
         "sync-problem",
         "error",
         true,
-        true,
+        false,
       ],
       [
         "c-hydrated",

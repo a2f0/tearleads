@@ -368,6 +368,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "foreign_container_create",
   "foreign_document_create",
   "remotely_purged",
 ]);

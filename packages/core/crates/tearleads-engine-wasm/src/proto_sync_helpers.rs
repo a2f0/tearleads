@@ -5,6 +5,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
+use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
 use tearleads_proto::engine::v1::{
@@ -59,10 +60,11 @@ pub(crate) fn init_sync_runtime_core(
     state.sync.insert(runtime)
 }
 
-pub(crate) fn set_sync_session_core(
-    state: &mut WasmEngineState,
+pub(crate) fn set_sync_session_core<'a, H: EngineHostCallbacks>(
+    host: &H,
+    state: &'a mut WasmEngineState,
     mut session: SessionContext,
-) -> Result<&WasmSyncRuntime, (&'static str, String)> {
+) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     let runtime = state.require_sync_mut()?;
     if session.login_ws_ticket.is_none() {
         let matches = runtime
@@ -77,7 +79,7 @@ pub(crate) fn set_sync_session_core(
         }
     }
     runtime.set_session(session)?;
-    runtime.clear_adoption_retry_backoff();
+    runtime.wake_two_factor_denied_and_clear_retry(host, false)?;
     runtime.engine.scheduler_mut().clear_all_backoff();
     Ok(runtime)
 }
@@ -99,11 +101,11 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
         if parent_id.is_none() {
-            runtime.clear_adoption_retry_backoff();
-            runtime.engine.scheduler_mut().clear_backoff(
-                &tearleads_engine::sync::coordinator_lanes::SyncLaneKind::LocalIntents.key(),
-            );
-            runtime.engine.request_local_intents_replay();
+            runtime.wake_two_factor_denied_and_clear_retry(host, true)?;
+            runtime
+                .engine
+                .scheduler_mut()
+                .clear_backoff(&SyncLaneKind::LocalIntents.key());
         }
         let key = match parent_id.as_deref() {
             None => "struct:parent:root".to_owned(),

@@ -323,4 +323,23 @@ impl WasmSyncRuntime {
             _ => {}
         }
     }
+
+    pub(crate) fn wake_two_factor_denied_and_clear_retry<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        force_replay: bool,
+    ) -> Result<(), (&'static str, String)> {
+        let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let woken = tearleads_client::repos::intent_ops::wake_two_factor_denied_intents(
+            &mut storage,
+            &now_iso,
+        )
+        .map_err(crate::cmd_errors::repo_err)?;
+        self.clear_adoption_retry_backoff();
+        if force_replay || woken > 0 {
+            self.engine.request_local_intents_replay();
+        }
+        Ok(())
+    }
 }
