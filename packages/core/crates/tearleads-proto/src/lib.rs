@@ -150,7 +150,13 @@ zeroize_on_drop! {
     engine::v1::EnsureSystemContainerRequest => [runtime_peer_seed],
     engine::v1::RenameContainerRequest => [runtime_peer_seed],
     engine::v1::SetContainerIconRequest => [runtime_peer_seed],
+    engine::v1::ConnectWebSocketEffect => [url],
     engine::v1::RemoteWorkflowResult => [data_json],
+    engine::v1::SaveDocumentRequest => [runtime_peer_seed, text],
+    engine::v1::ReadDocumentResponse => [text],
+    engine::v1::RestoreDocumentContentRequest => [runtime_peer_seed],
+    engine::v1::OpenDocumentSessionRequest => [runtime_peer_seed, initial_text],
+    engine::v1::InspectDocumentHistoryRequest => [snapshot_bytes],
 }
 
 impl Drop for v1::RpcResponse {

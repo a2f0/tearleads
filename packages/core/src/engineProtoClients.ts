@@ -15,6 +15,14 @@ import {
   createEngineContainerServiceClient,
 } from "./generated/tearleads/engine/v1/containers_client";
 import {
+  createAsyncEngineDocumentServiceClient,
+  createEngineDocumentServiceClient,
+} from "./generated/tearleads/engine/v1/documents_client";
+import {
+  createAsyncEngineDocumentSessionServiceClient,
+  createEngineDocumentSessionServiceClient,
+} from "./generated/tearleads/engine/v1/sessions_client";
+import {
   createAsyncEngineSliceServiceClient,
   createEngineSliceServiceClient,
 } from "./generated/tearleads/engine/v1/slices_client";
@@ -47,6 +55,12 @@ export {
   ContainerTombstoneReason,
 } from "./generated/tearleads/engine/v1/containers_pb";
 export {
+  DocumentSessionAction,
+  DocumentSessionCommitMode,
+  DocumentSessionWriteAccess,
+  TextSpliceEncoding,
+} from "./generated/tearleads/engine/v1/sessions_pb";
+export {
   RealtimeState,
   RemoteWorkflowKind,
   SyncHttpMethod,
@@ -66,6 +80,8 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
     containers: createEngineContainerServiceClient(transport),
+    documents: createEngineDocumentServiceClient(transport),
+    sessions: createEngineDocumentSessionServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
@@ -91,6 +107,8 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     billing: createAsyncEngineBillingServiceClient(transport),
     blobs: createAsyncEngineBlobServiceClient(transport),
     containers: createAsyncEngineContainerServiceClient(transport),
+    documents: createAsyncEngineDocumentServiceClient(transport),
+    sessions: createAsyncEngineDocumentSessionServiceClient(transport),
     slices: createAsyncEngineSliceServiceClient(transport),
     system: createAsyncEngineSystemServiceClient(transport),
     thumbnails: createAsyncEngineThumbnailServiceClient(transport),

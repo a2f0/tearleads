@@ -34,10 +34,13 @@ use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
 };
+use crate::commands_doc_lifecycle::cmd_list_contacts;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_doc_lifecycle::{
-    cmd_delete_document, cmd_list_contacts, cmd_list_document_container_links,
-    cmd_list_document_history, cmd_set_document_container_links,
+    cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
+    cmd_set_document_container_links,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document};
 use crate::commands_org::{
     cmd_get_device_enrollment, cmd_get_org_read_model, cmd_list_local_intents,
@@ -46,11 +49,12 @@ use crate::commands_org::{
 };
 pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
+use crate::commands_projection::cmd_list_pending_downloads;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_projection::{
-    cmd_discard_recovery_folder, cmd_list_recovery_folders, cmd_set_container_primary_document,
+    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_recovery_folders,
+    cmd_set_container_primary_document,
 };
-use crate::commands_projection::{cmd_inspect_document_blame, cmd_list_pending_downloads};
 use crate::commands_queries::{
     cmd_list_all_documents, cmd_list_contact_identity_candidates, cmd_load_document_summary,
 };
@@ -64,6 +68,7 @@ use crate::commands_remote_org_local::{
 };
 use crate::commands_remote_reset::cmd_clear_remote_sync_state;
 use crate::commands_search::cmd_search_documents;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
     cmd_open_document_session, cmd_run_index_backfill_batch,
@@ -204,6 +209,19 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
         "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
         "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
+        "saveDocument" => cmd_save_document(host, state, params),
+        "readDocument" => cmd_read_document(host, params),
+        "deleteDocument" => cmd_delete_document(host, state, params),
+        "listDocuments" => cmd_list_documents(host, params),
+        "setDocumentContainerLinks" => cmd_set_document_container_links(host, params),
+        "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
+        "listDocumentHistory" => cmd_list_document_history(host, params),
+        "runIndexBackfillBatch" => cmd_run_index_backfill_batch(host, params),
+        "inspectDocumentBlame" => cmd_inspect_document_blame(host, params),
+        "openDocumentSession" => cmd_open_document_session(host, state, params),
+        "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
+        "closeDocumentSession" => cmd_close_document_session(state, params),
+        "inspectDocumentHistory" => cmd_inspect_document_history(host, params),
         _ => return None,
     };
     Some(outcome)
@@ -221,14 +239,6 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
         "listLocalOrganizations" => cmd_list_local_organizations,
-        "inspectDocumentBlame" => cmd_inspect_document_blame,
-        "readDocument" => cmd_read_document,
-        "inspectDocumentHistory" => cmd_inspect_document_history,
-        "runIndexBackfillBatch" => cmd_run_index_backfill_batch,
-        "setDocumentContainerLinks" => cmd_set_document_container_links,
-        "listDocumentContainerLinks" => cmd_list_document_container_links,
-        "listDocumentHistory" => cmd_list_document_history,
-        "listDocuments" => cmd_list_documents,
         "listAllDocuments" => cmd_list_all_documents,
         "loadDocumentSummary" => cmd_load_document_summary,
         "searchDocuments" => cmd_search_documents,
@@ -269,11 +279,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "listPendingDownloads" => cmd_list_pending_downloads(host),
         "listDownloadHistory" => Ok(cmd_list_download_history(state)),
         "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
-        "saveDocument" => cmd_save_document_guarded(host, state, params),
-        "deleteDocument" => cmd_delete_document(host, state, params),
-        "openDocumentSession" => cmd_open_document_session(host, state, params),
-        "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
-        "closeDocumentSession" => cmd_close_document_session(state, params),
         "clearRemoteSyncState" => cmd_clear_remote_sync_state(host, state, params),
         "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
         "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
@@ -355,27 +360,6 @@ fn finalize_command_slices<H: EngineHostCallbacks>(
     if !dirty.is_empty() {
         state.bump_slices(&dirty);
     }
-}
-
-fn cmd_save_document_guarded<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    if let Some(lid) = params.get("localId").and_then(Value::as_str)
-        && state
-            .editing_sessions
-            .get(lid)
-            .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits)
-    {
-        return Err((
-            "unsaved_session_edits",
-            format!(
-                "document session '{lid}' has unflushed stageOnly edits; flush or close it before calling saveDocument"
-            ),
-        ));
-    }
-    cmd_save_document(host, state, params)
 }
 
 fn reconcile_editing_sessions<H: EngineHostCallbacks>(

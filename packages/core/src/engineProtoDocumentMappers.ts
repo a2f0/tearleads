@@ -1,0 +1,387 @@
+import type {
+  EngineDeleteDocumentResult,
+  EngineDocumentHistoryItem,
+} from "./engineCommandTypes";
+import type {
+  EnginePurgeDocumentResult,
+  EngineRelinkDocumentInput,
+  EngineRelinkDocumentResult,
+  EngineRestoreDocumentContentInput,
+  EngineRestoreDocumentContentResult,
+} from "./engineMutationTypes";
+import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
+import {
+  encodeAttributionIntervals,
+  encodeNullableStringMap,
+  mapBlameReport,
+  toRequiredBigInt,
+} from "./engineProtoDocumentShared";
+import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
+import type { EngineIndexBackfillBatchResult } from "./engineSessionTypes";
+import type {
+  EngineWasmReadDocumentResult,
+  EngineWasmSaveDocumentInput,
+  EngineWasmSaveDocumentResult,
+} from "./engineWasmTypes";
+import type {
+  EngineInspectDocumentBlameInput,
+  EngineInspectDocumentBlameResult,
+} from "./engineWorkflowTypes";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import type {
+  DeleteDocumentResponse,
+  DocumentHistoryItem,
+  DocumentRawFieldValue,
+  InspectDocumentBlameResponse,
+  PurgeDocumentResponse,
+  ReadDocumentResponse,
+  RelinkDocumentResponse,
+  RestoreDocumentContentResponse,
+  RunIndexBackfillBatchResponse,
+  SaveDocumentResponse,
+} from "./generated/tearleads/engine/v1/documents_pb";
+import { TearleadsCoreError } from "./rpc";
+
+export function buildSaveDocumentRequest(
+  params: EngineWasmSaveDocumentInput,
+  runtimePeerSeed: string,
+) {
+  return {
+    attachments: (params.attachments ?? []).map((att) => ({
+      ...(att.blobId !== undefined ? { blobId: att.blobId } : {}),
+      byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
+      contentSha256: att.contentSha256,
+      ...(att.mimeType !== undefined ? { mimeType: att.mimeType } : {}),
+      name: att.name,
+      slotId: att.slotId,
+      ...(att.storageKey !== undefined ? { storageKey: att.storageKey } : {}),
+    })),
+    ...(params.containerId !== undefined
+      ? { containerId: params.containerId }
+      : {}),
+    ...(params.documentId !== undefined
+      ? { documentId: params.documentId }
+      : {}),
+    ...(params.documentKind !== undefined
+      ? { documentKind: params.documentKind }
+      : {}),
+    ...(params.effectiveAccessLevel !== undefined
+      ? { effectiveAccessLevel: params.effectiveAccessLevel }
+      : {}),
+    fields: params.fields ? encodeNullableStringMap(params.fields) : {},
+    ...(params.icon !== undefined ? { icon: params.icon } : {}),
+    localId: params.localId,
+    ...(params.organizationId !== undefined
+      ? { organizationId: params.organizationId }
+      : {}),
+    rows: (params.rows ?? []).map((row) => ({
+      fields: { ...row.fields },
+      id: row.id,
+    })),
+    runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
+    ...(params.text !== undefined ? { text: params.text } : {}),
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
+export function mapSaveDocumentResponse(
+  res: SaveDocumentResponse,
+): EngineWasmSaveDocumentResult {
+  return {
+    calendarChanged: res.calendarChanged,
+    calendarItemCount: Number(res.calendarItemCount),
+    contactChanged: res.contactChanged,
+    contactProjected: res.contactProjected,
+    documentKind: res.documentKind,
+    localId: res.localId,
+    queuedUpdateId: res.queuedUpdateId,
+    searchIndexed: res.searchIndexed,
+    snapshotEndVersion: res.snapshotEndVersion,
+    title: res.title,
+  };
+}
+
+function mapRawFieldValue(raw: DocumentRawFieldValue): unknown {
+  switch (raw.value.case) {
+    case "isNull":
+    case undefined:
+      return null;
+    case "stringValue":
+    case "boolValue":
+    case "floatValue":
+      return raw.value.value;
+    case "intValue":
+      return Number(raw.value.value);
+  }
+}
+
+export function mapReadDocumentResponse(
+  res: ReadDocumentResponse,
+): EngineWasmReadDocumentResult {
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(res.fields)) {
+    fields[k] = mapRawFieldValue(v);
+  }
+  return {
+    attachments: res.attachments.map((a) => ({
+      byteLength: Number(a.byteLength),
+      contentSha256: a.contentSha256,
+      mimeType: a.mimeType ?? null,
+      name: a.name,
+      slotId: a.slotId,
+    })),
+    documentKind: res.documentKind,
+    fields,
+    localId: res.localId,
+    rows: res.rows.map((r) => ({ fields: { ...r.fields }, id: r.id })),
+    text: res.text,
+    versionVector: res.versionVector,
+  };
+}
+
+export function mapDeleteDocumentResponse(
+  res: DeleteDocumentResponse,
+): EngineDeleteDocumentResult {
+  return {
+    deleted: res.deleted,
+    failedBlobKeys: [...res.failedBlobKeys],
+    localId: res.localId,
+    purgedBlobCount: Number(res.purgedBlobCount),
+  };
+}
+
+export function buildListDocumentHistoryRequest(
+  localId: string,
+  options?: { readonly includePayloads?: boolean; readonly limit?: number },
+) {
+  return {
+    includePayloads: options?.includePayloads === true,
+    ...(options?.limit !== undefined
+      ? { limit: toOptionalUint32(options.limit, "limit") }
+      : {}),
+    localId,
+  };
+}
+
+export function mapDocumentHistoryItem(
+  item: DocumentHistoryItem,
+): EngineDocumentHistoryItem {
+  return {
+    createdAt: item.createdAt,
+    id: item.id,
+    origin: item.origin ?? null,
+    rekeyCount: item.rekeyCount,
+    status: item.status,
+    ...(item.updateData !== undefined ? { updateData: item.updateData } : {}),
+    updateId: item.updateId ?? null,
+  };
+}
+
+export function mapPurgeDocumentResponse(
+  res: PurgeDocumentResponse,
+): EnginePurgeDocumentResult {
+  if (res.outcome.case === "local") {
+    return {
+      deleted: res.outcome.value.deleted,
+      documentId: res.outcome.value.documentId,
+      mode: "local",
+      purgedAt: res.outcome.value.purgedAt,
+      reclaimedBlobStorageKeys: [...res.outcome.value.reclaimedBlobStorageKeys],
+    };
+  }
+  if (res.outcome.case === "remoteSyncStatus") {
+    return {
+      mode: "remote",
+      syncStatus: mapProtoSyncStatus(res.outcome.value),
+    };
+  }
+  throw new Error("Missing outcome in purgeDocument response");
+}
+
+export function buildRelinkDocumentRequest(params: EngineRelinkDocumentInput) {
+  return {
+    addContainerIds: params.addContainerIds ? [...params.addContainerIds] : [],
+    ...(params.documentId !== undefined
+      ? { documentId: params.documentId }
+      : {}),
+    ...(params.localId !== undefined ? { localId: params.localId } : {}),
+    removeContainerIds: params.removeContainerIds
+      ? [...params.removeContainerIds]
+      : [],
+    replaceLinkedContainers: params.replaceLinkedContainers === true,
+    ...(params.sourceContainerId !== undefined
+      ? { sourceContainerId: params.sourceContainerId }
+      : {}),
+    ...(params.targetContainerId !== undefined
+      ? { targetContainerId: params.targetContainerId }
+      : {}),
+  };
+}
+
+export function mapRelinkDocumentResponse(
+  res: RelinkDocumentResponse,
+): EngineRelinkDocumentResult {
+  return {
+    changed: res.changed,
+    documentId: res.documentId ?? null,
+    intentEnqueued: res.intentEnqueued,
+    linkedContainerIds: [...res.linkedContainerIds],
+    localId: res.localId,
+    primaryContainerId: res.primaryContainerId,
+  };
+}
+
+function encodeRestoreAttachments(
+  attachments: NonNullable<
+    NonNullable<EngineRestoreDocumentContentInput["content"]>["attachments"]
+  >,
+) {
+  return {
+    attachments: attachments.map((att) => ({
+      byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
+      contentSha256: att.contentSha256,
+      ...(att.mimeType !== undefined && att.mimeType !== null
+        ? { mimeType: att.mimeType }
+        : {}),
+      name: att.name,
+      slotId: att.slotId,
+    })),
+  };
+}
+
+function encodeRestoreContentPayload(
+  content: NonNullable<EngineRestoreDocumentContentInput["content"]>,
+) {
+  const hasIcon = "icon" in content && content.icon !== undefined;
+  return {
+    ...(content.attachments !== undefined
+      ? { attachmentsList: encodeRestoreAttachments(content.attachments) }
+      : {}),
+    ...(hasIcon
+      ? { iconUpdate: content.icon === null ? {} : { icon: content.icon } }
+      : {}),
+    rows: (content.rows ?? []).map((row) => ({
+      fields: { ...row.fields },
+      id: row.id,
+    })),
+    structuredFields: content.structuredFields
+      ? { ...content.structuredFields }
+      : {},
+    text: content.text,
+  };
+}
+
+export function buildRestoreDocumentContentRequest(
+  params: EngineRestoreDocumentContentInput,
+  runtimePeerSeed: string,
+) {
+  const hasStop = params.stopIndex !== undefined;
+  const hasContent = params.content !== undefined;
+  if (hasStop && hasContent) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'",
+    );
+  }
+  const source = hasStop
+    ? {
+        case: "stopIndex" as const,
+        value: toRequiredBigInt(params.stopIndex ?? 0, "stopIndex", false),
+      }
+    : params.content !== undefined
+      ? {
+          case: "content" as const,
+          value: encodeRestoreContentPayload(params.content),
+        }
+      : { case: undefined };
+  return {
+    ...(params.authorUserId !== undefined
+      ? { authorUserId: params.authorUserId }
+      : {}),
+    localId: params.localId,
+    runtimePeerSeed,
+    source,
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
+export function mapRestoreDocumentContentResponse(
+  res: RestoreDocumentContentResponse,
+): EngineRestoreDocumentContentResult {
+  return {
+    calendarChanged: res.calendarChanged,
+    changed: res.changed,
+    contactChanged: res.contactChanged,
+    documentId: res.documentId ?? null,
+    localId: res.localId,
+    queuedUpdateId: res.queuedUpdateId ?? null,
+    versionVector: res.versionVector,
+  };
+}
+
+export function buildRunIndexBackfillBatchRequest(options?: {
+  readonly batchLimit?: number;
+  readonly readOnly?: boolean;
+  readonly afterDocumentLocalId?: string;
+}) {
+  return {
+    ...(options?.afterDocumentLocalId !== undefined
+      ? { afterDocumentLocalId: options.afterDocumentLocalId }
+      : {}),
+    ...(options?.batchLimit !== undefined
+      ? { batchLimit: toOptionalUint32(options.batchLimit, "batchLimit") }
+      : {}),
+    readOnly: options?.readOnly === true,
+  };
+}
+
+export function mapRunIndexBackfillBatchResponse(
+  res: RunIndexBackfillBatchResponse,
+): EngineIndexBackfillBatchResult {
+  return {
+    done: res.done,
+    failedDocuments: Number(res.failedDocuments),
+    nextDocumentCursor: res.nextDocumentCursor ?? null,
+    processedContainers: Number(res.processedContainers),
+    processedDocuments: Number(res.processedDocuments),
+    prunedContainerOrphans: Number(res.prunedContainerOrphans),
+    prunedDocumentOrphans: Number(res.prunedDocumentOrphans),
+    remainingContainers: Number(res.remainingContainers),
+    remainingDocuments: Number(res.remainingDocuments),
+  };
+}
+
+export function buildInspectDocumentBlameRequest(
+  params: EngineInspectDocumentBlameInput,
+) {
+  return {
+    ...(params.appKind !== undefined ? { appKind: params.appKind } : {}),
+    attributionSegments: encodeAttributionIntervals(params.attributionSegments),
+    localId: params.localId,
+    ...(params.maxCharacters !== undefined
+      ? {
+          maxCharacters: toOptionalUint32(
+            params.maxCharacters,
+            "maxCharacters",
+          ),
+        }
+      : {}),
+    ...(params.stopIndex !== undefined
+      ? { stopIndex: toOptionalBigInt(params.stopIndex, "stopIndex", false) }
+      : {}),
+  };
+}
+
+export function mapInspectDocumentBlameResponse(
+  res: InspectDocumentBlameResponse,
+): EngineInspectDocumentBlameResult {
+  if (!res.blame) {
+    throw new Error("Missing blame report in inspectDocumentBlame response");
+  }
+  return {
+    blame: mapBlameReport(res.blame),
+    localId: res.localId,
+    stopCount: Number(res.stopCount),
+    stopIndex: Number(res.stopIndex),
+  };
+}

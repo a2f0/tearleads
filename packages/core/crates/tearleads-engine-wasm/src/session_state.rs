@@ -28,6 +28,16 @@ impl InstalledBlobEncryption {
         Self { key, namespace }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn key_bytes(&self) -> &[u8; 32] {
+        &self.key
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
     pub(crate) fn open_store<'a, H: EngineHostCallbacks>(
         &self,
         host: &'a H,
@@ -300,6 +310,7 @@ impl WasmEngineState {
         Ok(InstalledBlobEncryption::new(key, namespace))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
         &self,
         host: &'a H,

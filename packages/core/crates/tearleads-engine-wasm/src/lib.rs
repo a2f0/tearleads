@@ -68,6 +68,7 @@ mod commands_remote_verify_history;
 mod commands_search;
 mod commands_seed;
 mod commands_sessions;
+#[cfg(not(target_arch = "wasm32"))]
 mod commands_sessions_encode;
 mod commands_sessions_history;
 mod commands_sessions_parse;
@@ -87,6 +88,10 @@ mod proto_containers_mutations;
 mod proto_containers_recovery;
 /// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
+mod proto_documents;
+mod proto_documents_encode;
+mod proto_documents_mutations;
+mod proto_sessions;
 mod proto_sync_status;
 mod proto_system;
 mod proto_vfs;
@@ -163,6 +168,10 @@ mod tests_proto_containers;
 mod tests_proto_containers_delete;
 #[cfg(test)]
 mod tests_proto_dispatch;
+#[cfg(test)]
+mod tests_proto_documents;
+#[cfg(test)]
+mod tests_proto_sessions;
 #[cfg(test)]
 mod tests_proto_vfs;
 #[cfg(test)]

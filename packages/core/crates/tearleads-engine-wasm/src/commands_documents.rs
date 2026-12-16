@@ -1,37 +1,43 @@
 //! Document CRUD, Loro CRDT mutation, 26-projector materialization, FTS5
 //! search, and calendar query command handlers for `tearleads-engine-wasm`.
 
+use std::collections::BTreeMap;
+
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
-use tearleads_client::repos::attachments::list_pending_attachments;
+use tearleads_client::repos::attachments::{
+    AttachmentBlobProjectionRecord, list_pending_attachments,
+};
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
-    list_document_projections_in_container, replace_document_container_links, upsert_document,
+    list_document_projections_in_container,
 };
-use tearleads_client::repos::history::append_history_updates;
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::crdt::document_shape::{
-    RawFieldValue, initialize_document_kind, list_document_attachments, list_document_rows,
-    read_document_kind, read_document_text, read_raw_structured_fields,
+    DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
+    list_document_attachments, list_document_rows, read_document_kind, read_document_text,
+    read_raw_structured_fields,
 };
 use tearleads_engine::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use tearleads_engine::editing::resolve_export_base_version;
-use tearleads_engine::materializer::{
-    DocumentMaterializationInput, materialize_document_projections,
-};
+use tearleads_engine::materializer::DocumentMaterializationSummary;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
 
-use crate::commands::{opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands::opt_str;
+use crate::commands::req_str;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_doc_mutations::parse_json_save_mutations;
 use crate::commands_doc_mutations::{
-    apply_document_mutations, build_doc_record, build_queued_history_update,
-    parse_attachment_projections, verify_attachment_blobs,
+    PersistSavedDocumentInput, SaveDocumentMutations, apply_document_mutations_core,
+    build_doc_record_core, build_queued_history_update, persist_saved_document,
+    verify_attachment_blobs_raw,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -116,10 +122,11 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
     Ok((existing_links, effective_org_id))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_save_document_response(
     local_id: &str,
     update_id: &str,
-    summary: &tearleads_engine::materializer::DocumentMaterializationSummary,
+    summary: &DocumentMaterializationSummary,
 ) -> Value {
     json!({
         "localId": local_id,
@@ -135,80 +142,126 @@ fn encode_save_document_response(
     })
 }
 
-pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
+pub(crate) struct SaveDocumentCoreInput<'a> {
+    pub(crate) local_id: &'a str,
+    pub(crate) runtime_seed: &'a str,
+    pub(crate) user_id: Option<&'a str>,
+    pub(crate) document_id: Option<&'a str>,
+    pub(crate) container_id: Option<&'a str>,
+    pub(crate) organization_id: Option<&'a str>,
+    pub(crate) document_kind: &'a str,
+    pub(crate) icon: Option<&'a str>,
+    pub(crate) effective_access_level: Option<&'a str>,
+    pub(crate) text: Option<&'a str>,
+    pub(crate) fields: Option<&'a tearleads_core::canonical::StringMap<Option<String>>>,
+    pub(crate) rows: &'a [(String, BTreeMap<String, String>)],
+    pub(crate) attachments: &'a [DocumentAttachment],
+    pub(crate) attachments_meta: &'a [AttachmentBlobProjectionRecord],
+    pub(crate) encryption: Option<(&'a [u8], &'a str)>,
+}
+
+fn ensure_no_unsaved_session_edits(
+    state: &WasmEngineState,
+    local_id: &str,
+) -> Result<(), (&'static str, String)> {
+    if state
+        .editing_sessions
+        .get(local_id)
+        .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits)
+    {
+        return Err((
+            "unsaved_session_edits",
+            format!(
+                "document session '{local_id}' has unflushed stageOnly edits; flush or close it before calling saveDocument"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?.or_else(|| {
+    input: &SaveDocumentCoreInput<'_>,
+) -> Result<(String, DocumentMaterializationSummary), (&'static str, String)> {
+    ensure_no_unsaved_session_edits(state, input.local_id)?;
+    let user_id = input.user_id.or_else(|| {
         state
             .sync
             .as_ref()
             .map(|r| r.engine.config().user_id.as_str())
     });
-    let document_kind = opt_str(params, "documentKind")?.unwrap_or("note");
-    let container_id = opt_str(params, "containerId")?;
-    let organization_id = opt_str(params, "organizationId")?;
-    let icon = opt_str(params, "icon")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
-
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-
-    let existing = load_existing_editable_document(&mut storage, local_id)?;
+    let existing = load_existing_editable_document(&mut storage, input.local_id)?;
     let peer_salt = existing.as_ref().and_then(|rec| rec.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
+    let peer_id = derive_record_peer_id(input.runtime_seed, user_id, input.local_id, peer_salt)?;
     let (doc, start_vv_b64) = load_or_init_document(
         &mut storage,
-        local_id,
-        document_kind,
+        input.local_id,
+        input.document_kind,
         peer_id,
         existing.as_ref(),
     )?;
-
-    apply_document_mutations(&doc, params, &now_iso)?;
+    apply_document_mutations_core(
+        &doc,
+        &SaveDocumentMutations {
+            text: input.text,
+            fields: input.fields,
+            rows: input.rows,
+            attachments: input.attachments,
+            user_id: input.user_id.unwrap_or("local"),
+        },
+        &now_iso,
+    )?;
     let mut update_bytes =
         export_updates_since(&doc, start_vv_b64.as_deref()).map_err(crate::cmd_errors::crdt_err)?;
     let update_b64 = encode_base64(&update_bytes);
     update_bytes.zeroize();
     let end_vv_b64 = encode_version_vector(&doc);
     let update_id = random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?;
-
-    let (existing_links, effective_org_id) =
-        resolve_container_links_and_org(&mut storage, local_id, container_id, organization_id)?;
-    let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
-
-    let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso)?;
-    let attachments_meta = parse_attachment_projections(local_id, params, &now_iso)?;
-    verify_attachment_blobs(host, state, params, &attachments_meta)?;
+    let (existing_links, effective_org_id) = resolve_container_links_and_org(
+        &mut storage,
+        input.local_id,
+        input.container_id,
+        input.organization_id,
+    )?;
+    let effective_primary = input
+        .container_id
+        .or_else(|| existing_links.first().map(String::as_str));
+    let doc_record = build_doc_record_core(
+        input.local_id,
+        input.document_id.map(str::to_owned),
+        input.effective_access_level,
+        existing.as_ref(),
+        &end_vv_b64,
+        &now_iso,
+    );
+    verify_attachment_blobs_raw(host, state, input.encryption, input.attachments_meta)?;
     let history_update = build_queued_history_update(
-        local_id,
+        input.local_id,
         &update_id,
         update_b64,
         start_vv_b64,
         end_vv_b64,
         now_iso.clone(),
     );
-
     let summary = persist_saved_document(
         &mut storage,
         &PersistSavedDocumentInput {
             doc: &doc,
             doc_record: &doc_record,
             history_update: &history_update,
-            attachments_meta: &attachments_meta,
+            attachments_meta: input.attachments_meta,
             effective_primary,
-            container_id,
+            container_id: input.container_id,
             existing_links: &existing_links,
             organization_id: effective_org_id.as_deref(),
-            icon,
+            icon: input.icon,
             now_iso: &now_iso,
         },
     )?;
-
-    let doc_id = doc_record.document_id.as_deref();
     let live_slot_ids: Vec<String> = list_document_attachments(&doc)
         .into_iter()
         .map(|a| a.slot_id)
@@ -216,70 +269,59 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     auto_enqueue_document_sync(
         state,
         &mut storage,
-        local_id,
-        doc_id,
+        input.local_id,
+        doc_record.document_id.as_deref(),
         &live_slot_ids,
-        !attachments_meta.is_empty(),
+        !input.attachments_meta.is_empty(),
     );
+    Ok((update_id, summary))
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    ensure_no_unsaved_session_edits(state, local_id)?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let parsed = parse_json_save_mutations(local_id, params, &now_iso)?;
+    let enc = if !parsed.attachments_meta.is_empty() && state.blob_encryption.is_none() {
+        let resolved = state.resolve_blob_encryption(params)?;
+        Some((
+            zeroize::Zeroizing::new(*resolved.key_bytes()),
+            resolved.namespace().to_owned(),
+        ))
+    } else {
+        None
+    };
+    let enc_ref = enc.as_ref().map(|(k, ns)| (k.as_slice(), ns.as_str()));
+    let (update_id, summary) = save_document_core(
+        host,
+        state,
+        &SaveDocumentCoreInput {
+            local_id,
+            runtime_seed,
+            user_id: opt_str(params, "userId")?,
+            document_id: opt_str(params, "documentId")?,
+            container_id: opt_str(params, "containerId")?,
+            organization_id: opt_str(params, "organizationId")?,
+            document_kind: opt_str(params, "documentKind")?.unwrap_or("note"),
+            icon: opt_str(params, "icon")?,
+            effective_access_level: opt_str(params, "effectiveAccessLevel")?,
+            text: parsed.text.as_deref(),
+            fields: parsed.fields.as_ref(),
+            rows: &parsed.rows,
+            attachments: &parsed.attachments,
+            attachments_meta: &parsed.attachments_meta,
+            encryption: enc_ref,
+        },
+    )?;
     Ok(encode_save_document_response(
         local_id, &update_id, &summary,
     ))
-}
-
-struct PersistSavedDocumentInput<'a> {
-    doc: &'a loro::LoroDoc,
-    doc_record: &'a tearleads_client::repos::documents::DocumentRecord,
-    history_update: &'a tearleads_client::repos::history::DocumentHistoryUpdate,
-    attachments_meta: &'a [tearleads_client::repos::attachments::AttachmentBlobProjectionRecord],
-    effective_primary: Option<&'a str>,
-    container_id: Option<&'a str>,
-    existing_links: &'a [String],
-    organization_id: Option<&'a str>,
-    icon: Option<&'a str>,
-    now_iso: &'a str,
-}
-
-fn persist_saved_document<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    input: &PersistSavedDocumentInput<'_>,
-) -> Result<tearleads_engine::materializer::DocumentMaterializationSummary, (&'static str, String)>
-{
-    let local_id = input.doc_record.local_id.as_str();
-    run_in_savepoint(storage, "engine_wasm_save_doc", |tx| {
-        let _ = upsert_document(tx, input.doc_record)?;
-        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
-        let mat = materialize_document_projections(
-            tx,
-            input.doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: input.doc_record.document_id.as_deref(),
-                container_id: input.effective_primary,
-                organization_id: input.organization_id,
-                icon: input.icon,
-                updated_at: input.now_iso,
-            },
-        )
-        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
-        if let Some(cid) = input.container_id {
-            let mut links = input.existing_links.to_vec();
-            if !links.iter().any(|existing_cid| existing_cid == cid) {
-                links.push(cid.to_owned());
-            }
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
-        }
-        tearleads_engine::editing::persist_attachment_projections_in_tx(
-            tx,
-            input.doc,
-            local_id,
-            input.attachments_meta,
-            input.now_iso,
-        )?;
-        Ok(mat)
-    })
-    .map_err(crate::cmd_errors::repo_err)
 }
 
 /// Derives from durable SQLite + current Loro attachment slots whether
@@ -333,11 +375,19 @@ pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     }
 }
 
-pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
+pub(crate) struct ReadDocumentCoreOutput {
+    pub(crate) document_kind: String,
+    pub(crate) text: String,
+    pub(crate) fields: Vec<(String, RawFieldValue)>,
+    pub(crate) rows: Vec<DocumentRow>,
+    pub(crate) attachments: Vec<DocumentAttachment>,
+    pub(crate) version_vector: String,
+}
+
+pub(crate) fn read_document_core<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
+    local_id: &str,
+) -> Result<ReadDocumentCoreOutput, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let Some(existing) =
         get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
@@ -356,8 +406,24 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     let rec = reconstruct_document_from_storage(&mut storage, "documents", local_id, 1)
         .map_err(crate::cmd_errors::crdt_err)?;
     let doc = &rec.doc;
+    Ok(ReadDocumentCoreOutput {
+        document_kind: read_document_kind(doc),
+        text: read_document_text(doc),
+        fields: read_raw_structured_fields(doc).into_sorted_vec(),
+        rows: list_document_rows(doc),
+        attachments: list_document_attachments(doc),
+        version_vector: encode_version_vector(doc),
+    })
+}
+
+pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let out = read_document_core(host, local_id)?;
     let mut fields = Map::new();
-    for (k, v) in read_raw_structured_fields(doc).into_sorted_vec() {
+    for (k, v) in out.fields {
         let jv = match v {
             RawFieldValue::Null | RawFieldValue::Other => Value::Null,
             RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
@@ -367,11 +433,13 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
         };
         fields.insert(k, jv);
     }
-    let rows: Vec<Value> = list_document_rows(doc)
+    let rows: Vec<Value> = out
+        .rows
         .into_iter()
         .map(|r| json!({ "id": r.id, "fields": r.fields }))
         .collect();
-    let attachments: Vec<Value> = list_document_attachments(doc)
+    let attachments: Vec<Value> = out
+        .attachments
         .into_iter()
         .map(|a| {
             json!({
@@ -385,12 +453,12 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
         .collect();
     Ok(json!({
         "localId": local_id,
-        "documentKind": read_document_kind(doc),
-        "text": read_document_text(doc),
+        "documentKind": out.document_kind,
+        "text": out.text,
         "fields": Value::Object(fields),
         "rows": rows,
         "attachments": attachments,
-        "versionVector": encode_version_vector(doc),
+        "versionVector": out.version_vector,
     }))
 }
 

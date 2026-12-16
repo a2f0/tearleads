@@ -1,16 +1,22 @@
 //! Command handlers for durable device-first document relink (`relinkDocument`)
 //! and forward-only document content restore (`restoreDocumentContent`).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_engine::crdt::document_shape::DocumentAttachment;
 use tearleads_engine::editing::{
-    DOCUMENTS_APP_KIND, RelinkDocumentInput, RestoreDocumentInput, RestoreDocumentPayload,
-    RestoreDocumentRow, RestoreDocumentSource, relink_document, restore_document_content,
+    DOCUMENTS_APP_KIND, RelinkDocumentInput, RelinkDocumentResult, RestoreDocumentInput,
+    RestoreDocumentResult, RestoreDocumentSource, relink_document, restore_document_content,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::editing::{RestoreDocumentPayload, RestoreDocumentRow};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_container_mutations::auto_enqueue_local_intents;
 use crate::commands_documents::{auto_enqueue_document_sync, derive_record_peer_id};
@@ -18,6 +24,7 @@ use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'static str, String)> {
     match params.get(field) {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -41,6 +48,7 @@ fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'sta
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_restore_attachments(
     raw: Option<&Value>,
 ) -> Result<Option<Vec<DocumentAttachment>>, (&'static str, String)> {
@@ -79,6 +87,7 @@ fn parse_restore_attachments(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'static str, String)> {
     let Some(obj) = raw.as_object() else {
         return Err(crate::cmd_errors::err_msg(
@@ -172,25 +181,27 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
     })
 }
 
+pub(crate) struct RelinkDocumentCoreInput<'a> {
+    pub(crate) local_id: Option<&'a str>,
+    pub(crate) document_id: Option<&'a str>,
+    pub(crate) target_container_id: Option<&'a str>,
+    pub(crate) source_container_id: Option<&'a str>,
+    pub(crate) add_container_ids: &'a [String],
+    pub(crate) remove_container_ids: &'a [String],
+    pub(crate) replace_linked_containers: bool,
+}
+
 #[inline(never)]
-pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
+pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = opt_str(params, "localId")?;
-    let document_id = opt_str(params, "documentId")?;
-    let target_container_id = opt_str(params, "targetContainerId")?;
-    let source_container_id = opt_str(params, "sourceContainerId")?;
-    let add_container_ids = parse_opt_str_list(params, "addContainerIds")?;
-    let remove_container_ids = parse_opt_str_list(params, "removeContainerIds")?;
-    let replace_linked_containers = opt_bool(params, "replaceLinkedContainers", false)?;
+    input: &RelinkDocumentCoreInput<'_>,
+) -> Result<RelinkDocumentResult, (&'static str, String)> {
     let now_iso = format_epoch_ms_iso(host.now_ms());
-
     let mut storage = HostStoragePort::new(host);
-    let placement_subject: Option<String> = match document_id {
+    let placement_subject: Option<String> = match input.document_id {
         Some(did) => Some(did.to_owned()),
-        None => match local_id {
+        None => match input.local_id {
             Some(lid) => {
                 tearleads_client::repos::documents::get_document(&mut storage, "documents", lid)
                     .map_err(crate::cmd_errors::repo_err)?
@@ -213,13 +224,13 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
         &mut storage,
         &mut rng,
         &RelinkDocumentInput {
-            local_id,
-            document_id,
-            target_container_id,
-            source_container_id,
-            add_container_ids: &add_container_ids,
-            remove_container_ids: &remove_container_ids,
-            replace_linked_containers,
+            local_id: input.local_id,
+            document_id: input.document_id,
+            target_container_id: input.target_container_id,
+            source_container_id: input.source_container_id,
+            add_container_ids: input.add_container_ids,
+            remove_container_ids: input.remove_container_ids,
+            replace_linked_containers: input.replace_linked_containers,
             now_iso: &now_iso,
         },
     )
@@ -227,6 +238,31 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
     if res.intent_enqueued {
         auto_enqueue_local_intents(state);
     }
+    Ok(res)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let add_container_ids = parse_opt_str_list(params, "addContainerIds")?;
+    let remove_container_ids = parse_opt_str_list(params, "removeContainerIds")?;
+    let res = relink_document_core(
+        host,
+        state,
+        &RelinkDocumentCoreInput {
+            local_id: opt_str(params, "localId")?,
+            document_id: opt_str(params, "documentId")?,
+            target_container_id: opt_str(params, "targetContainerId")?,
+            source_container_id: opt_str(params, "sourceContainerId")?,
+            add_container_ids: &add_container_ids,
+            remove_container_ids: &remove_container_ids,
+            replace_linked_containers: opt_bool(params, "replaceLinkedContainers", false)?,
+        },
+    )?;
     Ok(json!({
         "localId": res.local_id,
         "documentId": res.document_id,
@@ -238,12 +274,15 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
+pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
+    local_id: &str,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+    author_user_id: Option<&str>,
+    source: RestoreDocumentSource,
+) -> Result<RestoreDocumentResult, (&'static str, String)> {
     if state
         .editing_sessions
         .get(local_id)
@@ -256,38 +295,7 @@ pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
             ),
         ));
     }
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
-    let author_user_id = opt_str(params, "authorUserId")?
-        .or(user_id)
-        .unwrap_or("local");
-    let has_stop = params.get("stopIndex").is_some_and(|v| !v.is_null());
-    let has_content = params.get("content").is_some_and(|v| !v.is_null());
-    if has_stop == has_content {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'",
-        ));
-    }
-    let source = if has_stop {
-        let idx_i64 = params
-            .get("stopIndex")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-        let stop_index = isize::try_from(idx_i64)
-            .map_err(|_| ("invalid_params", "'stopIndex' out of range".to_owned()))?;
-        RestoreDocumentSource::HistoryStop { stop_index }
-    } else {
-        RestoreDocumentSource::Explicit(parse_restore_payload(
-            params.get("content").unwrap_or(&Value::Null),
-        )?)
-    };
-
+    let author_user_id = author_user_id.or(user_id).unwrap_or("local");
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
@@ -319,7 +327,55 @@ pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
             res.attachments_changed,
         );
     }
+    Ok(res)
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let author_user_id = opt_str(params, "authorUserId")?;
+    let has_stop = params.get("stopIndex").is_some_and(|v| !v.is_null());
+    let has_content = params.get("content").is_some_and(|v| !v.is_null());
+    if has_stop == has_content {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "restoreDocumentContent requires exactly one of 'stopIndex' or 'content'",
+        ));
+    }
+    let source = if has_stop {
+        let idx_i64 = params
+            .get("stopIndex")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "'stopIndex' must be an integer >= -1".to_owned(),
+                )
+            })?;
+        let stop_index = isize::try_from(idx_i64)
+            .map_err(|_| ("invalid_params", "'stopIndex' out of range".to_owned()))?;
+        RestoreDocumentSource::HistoryStop { stop_index }
+    } else {
+        RestoreDocumentSource::Explicit(parse_restore_payload(
+            params.get("content").unwrap_or(&Value::Null),
+        )?)
+    };
+    let res = restore_document_content_core(
+        host,
+        state,
+        local_id,
+        runtime_seed,
+        user_id,
+        author_user_id,
+        source,
+    )?;
     Ok(json!({
         "localId": res.local_id,
         "documentId": res.document_id,

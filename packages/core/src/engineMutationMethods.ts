@@ -40,7 +40,7 @@ type MethodAdapter<Async extends boolean> = <T>(
   decode: (raw: Record<string, unknown>) => T,
 ) => Async extends true ? Promise<T> : T;
 
-type ProtoMigratedContainerMutationMethod =
+type ProtoMigratedMutationMethod =
   | "cancelContainerMove"
   | "createChildContainer"
   | "deleteContainer"
@@ -49,17 +49,19 @@ type ProtoMigratedContainerMutationMethod =
   | "ensureSystemContainer"
   | "moveContainer"
   | "purgeContainer"
+  | "purgeDocument"
+  | "relinkDocument"
   | "renameContainer"
+  | "restoreDocumentContent"
   | "setContainerIcon";
 
-export type EngineSyncJsonMutationMethods = Omit<
+type EngineSyncJsonMutationMethods = Omit<
   EngineMutationMethods,
-  ProtoMigratedContainerMutationMethod
+  ProtoMigratedMutationMethod
 >;
 
-function buildNonContainerMutationMethods<Async extends boolean>(
+function buildSeedMutationMethods<Async extends boolean>(
   invoke: MethodAdapter<Async>,
-  runtimePeerSeed: string,
 ): {
   readonly [K in keyof EngineSyncJsonMutationMethods]: (
     ...args: Parameters<EngineSyncJsonMutationMethods[K]>
@@ -67,31 +69,7 @@ function buildNonContainerMutationMethods<Async extends boolean>(
     ? Promise<ReturnType<EngineSyncJsonMutationMethods[K]>>
     : ReturnType<EngineSyncJsonMutationMethods[K]>;
 } {
-  const withSeed = <P extends { readonly runtimePeerSeed?: string }>(
-    params: P,
-  ): Record<string, unknown> => ({
-    ...params,
-    runtimePeerSeed,
-  });
-
   return {
-    purgeDocument: (localId, documentId) =>
-      invoke(
-        "purgeDocument",
-        {
-          localId,
-          ...(documentId !== undefined ? { documentId } : {}),
-        },
-        decodePurgeDocument,
-      ),
-    relinkDocument: (params) =>
-      invoke("relinkDocument", { ...params }, decodeRelinkDocument),
-    restoreDocumentContent: (params) =>
-      invoke(
-        "restoreDocumentContent",
-        withSeed(params),
-        decodeRestoreDocumentContent,
-      ),
     seedLocalContinuity: (params) =>
       invoke("seedLocalContinuity", { ...params }, decodeSeedLocalContinuity),
     seedLocalSyncRefusals: (params) =>
@@ -105,11 +83,11 @@ function buildNonContainerMutationMethods<Async extends boolean>(
   };
 }
 
-function buildContainerMutationMethods<Async extends boolean>(
+function buildProtoMigratedMutationMethods<Async extends boolean>(
   invoke: MethodAdapter<Async>,
   runtimePeerSeed: string,
 ): {
-  readonly [K in ProtoMigratedContainerMutationMethod]: (
+  readonly [K in ProtoMigratedMutationMethod]: (
     ...args: Parameters<EngineMutationMethods[K]>
   ) => Async extends true
     ? Promise<ReturnType<EngineMutationMethods[K]>>
@@ -166,8 +144,25 @@ function buildContainerMutationMethods<Async extends boolean>(
       invoke("purgeContainer", { containerId }, (raw) =>
         decodePurgeContainer(raw, "purgeContainer"),
       ),
+    purgeDocument: (localId, documentId) =>
+      invoke(
+        "purgeDocument",
+        {
+          localId,
+          ...(documentId !== undefined ? { documentId } : {}),
+        },
+        decodePurgeDocument,
+      ),
+    relinkDocument: (params) =>
+      invoke("relinkDocument", { ...params }, decodeRelinkDocument),
     renameContainer: (params) =>
       invoke("renameContainer", withSeed(params), decodeContainerNodeResult),
+    restoreDocumentContent: (params) =>
+      invoke(
+        "restoreDocumentContent",
+        withSeed(params),
+        decodeRestoreDocumentContent,
+      ),
     setContainerIcon: (params) =>
       invoke("setContainerIcon", withSeed(params), decodeContainerNodeResult),
   };
@@ -175,11 +170,9 @@ function buildContainerMutationMethods<Async extends boolean>(
 
 export function createEngineMutationMethods(
   callJson: SyncCallJson,
-  runtimePeerSeed: string,
 ): EngineSyncJsonMutationMethods {
-  return buildNonContainerMutationMethods<false>(
-    (method, params, decode) => decode(callJson(method, params)),
-    runtimePeerSeed,
+  return buildSeedMutationMethods<false>((method, params, decode) =>
+    decode(callJson(method, params)),
   );
 }
 
@@ -190,7 +183,7 @@ export function createAsyncMutationMethods(
   const invoke: MethodAdapter<true> = async (method, params, decode) =>
     decode(await callJson(method, params));
   return {
-    ...buildContainerMutationMethods<true>(invoke, runtimePeerSeed),
-    ...buildNonContainerMutationMethods<true>(invoke, runtimePeerSeed),
+    ...buildProtoMigratedMutationMethods<true>(invoke, runtimePeerSeed),
+    ...buildSeedMutationMethods<true>(invoke),
   };
 }

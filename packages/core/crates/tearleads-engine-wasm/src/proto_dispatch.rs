@@ -9,7 +9,8 @@
 use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
     dispatch_engine_backup_service, dispatch_engine_blob_service,
-    dispatch_engine_container_service, dispatch_engine_slice_service,
+    dispatch_engine_container_service, dispatch_engine_document_service,
+    dispatch_engine_document_session_service, dispatch_engine_slice_service,
     dispatch_engine_system_service, dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
@@ -52,11 +53,14 @@ impl EngineProtoError {
         let code = match tag {
             "invalid_params"
             | "invalid_input"
+            | "integrity_error"
             | "local_seeding_disabled"
             | "unsaved_session_edits"
             | "read_only"
             | "relinked_elsewhere"
             | "remotely_purged"
+            | "document_remotely_purged"
+            | "document_relink_in_flight"
             | "org_sync_paused"
             | "pending_local_writes"
             | "container_create_in_flight"
@@ -191,6 +195,8 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
         dispatch_engine_slice_service,
         dispatch_engine_backup_service,
         dispatch_engine_container_service,
+        dispatch_engine_document_service,
+        dispatch_engine_document_session_service,
         dispatch_engine_vfs_service,
         #[cfg(feature = "billing")]
         dispatch_engine_billing_service,

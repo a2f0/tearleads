@@ -193,6 +193,9 @@ function mapPullResponse(
   res: DocumentPullResponse,
 ): EngineWasmDocumentPullResponse {
   const page = res.pullPage;
+  if (!page) {
+    throw new Error("Missing pullPage in proto DocumentPullResponse");
+  }
   return {
     acceptedOutgoingUpdateIds: [...res.acceptedOutgoingUpdateIds],
     commitLsn: res.commitLsn ?? null,
@@ -200,10 +203,10 @@ function mapPullResponse(
     contentKeyBundles: res.contentKeyBundlesJson.map((raw) => JSON.parse(raw)),
     documentId: res.documentId,
     pullPage: {
-      hasMore: page?.hasMore ?? false,
-      nextCursor: page?.nextCursor ?? null,
-      throughUpdateCount: Number(page?.throughUpdateCount ?? 0n),
-      throughUpdateId: page?.throughUpdateId ?? null,
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor ?? null,
+      throughUpdateCount: Number(page.throughUpdateCount),
+      throughUpdateId: page.throughUpdateId ?? null,
     },
     updates: res.updatesJson.map((raw) =>
       parseJsonRecord(raw, "documentPullPage.update"),
@@ -217,8 +220,11 @@ function mapRemoteWorkflowResult(
   const kind = mapRemoteWorkflowKind(res.kind);
   const requestId = res.requestId !== undefined ? Number(res.requestId) : null;
   if (res.ok) {
+    if (res.dataJson === undefined) {
+      throw new Error(`Missing dataJson in successful proto ${kind} result`);
+    }
     return {
-      data: parseJsonRecord(res.dataJson ?? "{}", `${kind}.data`),
+      data: parseJsonRecord(res.dataJson, `${kind}.data`),
       kind,
       ok: true,
       operation: res.operation,
