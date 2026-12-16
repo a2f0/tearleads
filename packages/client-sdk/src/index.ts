@@ -398,16 +398,7 @@ export type {
   DocumentStoreOpenOptions,
   DocumentStoreRelinkInput,
   DocumentStructuredFieldPatch,
-} from "./stores/documents";
-export {
-  createDocumentStore,
-  discardRegisteredDocumentLocalState,
-  getOrCreateDocumentStore,
-  hasPendingLocalDocumentWrites,
-  openDocumentStore,
-  requestDomainDocumentSync,
-  subscribeToPersistedDocuments,
-} from "./stores/documents";
+} from "./stores/documents/types";
 export type { Tearleads } from "./Tearleads";
 export type {
   TearleadsDatabaseOptions,

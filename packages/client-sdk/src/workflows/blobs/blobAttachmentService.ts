@@ -34,10 +34,7 @@ import {
   type RecoveredDetachedDocumentAttachmentBlob,
   recoverDetachedDocumentAttachmentBlobs,
 } from "./hydration/recoverDetached";
-import {
-  type PreparedUploadDocumentAttachmentRequest,
-  uploadPreparedDocumentAttachment,
-} from "./upload";
+import { uploadPreparedDocumentAttachment } from "./upload";
 import { MAX_ACCESS_STATE_REFRESHES } from "./upload/bindAtDocumentVersion";
 import { resolveBlobMutationWriterProjection } from "./verification/writerProjection";
 
@@ -276,19 +273,6 @@ export class BlobAttachmentService {
       ),
     });
   }
-}
-
-/**
- * Uploads a source that `inspectBlobSource` snapshotted, through a service's
- * collaborators. Document stores only: the snapshot is trusted to describe the
- * bytes, and pairing it with other bytes could reuse AES-GCM nonces, so this
- * stays off the class and out of the package root.
- */
-export function uploadInspectedDocumentAttachment(
-  service: BlobAttachmentService,
-  request: PreparedUploadDocumentAttachmentRequest,
-): Promise<UploadDocumentAttachmentResult | null> {
-  return uploadPreparedDocumentAttachment(collaboratorsOf(service), request);
 }
 
 /**

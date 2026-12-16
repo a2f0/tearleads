@@ -1,4 +1,7 @@
 import { type LoroList, LoroMap } from "@tearleads/loro";
+import type { DocumentRow, DocumentRowSummary } from "./documentRowTypes";
+
+export type { DocumentRow, DocumentRowSummary };
 
 // A document's repeated rows (e.g. a .env file's variables, a blood pressure
 // tracker's readings) live in one first-class Loro list — each row a nested
@@ -23,36 +26,6 @@ export interface DocumentRowAttribution {
   userId: string;
   // ISO-8601 timestamp of the write.
   at: string;
-}
-
-export interface DocumentRow {
-  id: string;
-  fields: Record<string, string>;
-  createdBy: string;
-  createdAt: string;
-  updatedBy: string;
-  updatedAt: string;
-  // The Loro peer id that last wrote this row (read from the last-editor register
-  // of the always-restamped "@updatedAt" key). Unlike `updatedBy` — a
-  // self-attested user id stored in the row — this peer can be resolved to a
-  // server-verified writer via the edit-attribution segments. Null when the
-  // register has no editor (e.g. a never-written row). Survives snapshot
-  // reload, so it is stable across the store's persist cycle.
-  updatedByPeer: string | null;
-  // The Loro peer that created this row (last editor of the write-once
-  // "@createdAt" key), resolvable to a verified writer like `updatedByPeer`.
-  createdByPeer: string | null;
-  // Per-cell last-editor peers, keyed identically to `fields`. Each resolves to
-  // the verified writer of that specific cell's current value — the field-level
-  // analog of `updatedByPeer`.
-  fieldEditors: Record<string, string | null>;
-}
-
-// The minimal projection of a row the document projector needs to derive a
-// title (e.g. a reading/variable count) without depending on the store.
-export interface DocumentRowSummary {
-  id: string;
-  fields: Readonly<Record<string, string>>;
 }
 
 interface RowListDocumentShape {
@@ -116,10 +89,6 @@ function parseDocumentRow(row: LoroMap): DocumentRow | null {
     updatedAt: readRowString(row, ROW_UPDATED_AT_KEY),
     updatedByPeer: readRowEditorPeer(row, ROW_UPDATED_AT_KEY),
   };
-}
-
-export function ensureDocumentRowsStructure(doc: RowListDocumentShape): void {
-  doc.getList(DOCUMENT_ROWS_LIST_KEY);
 }
 
 function findRowMap(list: LoroList, id: string): LoroMap | null {
