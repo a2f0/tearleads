@@ -429,16 +429,17 @@ describe("resolveWriteQueueEntryCapabilities", () => {
     expect(foreignDocCreate.canRetry).toBe(false);
     expect(foreignDocCreate.canSaveCopy).toBe(true);
     expect(foreignDocCreate.canDiscardLocalCopy).toBe(true);
+    const foreignState = syncStateWith({
+      category: "sync-problem",
+      pendingUpdateCount: 1,
+      refusalCode: "foreign_document_create",
+      status: "error",
+    });
     expect(
       resolveDocumentAttentionBanner(
         attentionInput({
           hasDiscardableLocalEdits: false,
-          syncState: syncStateWith({
-            category: "sync-problem",
-            pendingUpdateCount: 1,
-            refusalCode: "foreign_document_create",
-            status: "error",
-          }),
+          syncState: foreignState,
         }),
       ),
     ).toEqual({
@@ -448,6 +449,17 @@ describe("resolveWriteQueueEntryCapabilities", () => {
       title: "Cannot sync this copy",
       tone: "error",
     });
+    const orphanedForeign = resolveDocumentAttentionBanner(
+      attentionInput({ isOrphaned: true, syncState: foreignState }),
+    );
+    expect(orphanedForeign?.readOnly).toBe(true);
+    expect(orphanedForeign?.actions).toContain("move-to-folder");
+    const trashedForeign = resolveDocumentAttentionBanner(
+      attentionInput({ inTrash: true, syncState: foreignState }),
+    );
+    expect(trashedForeign?.readOnly).toBe(true);
+    expect(trashedForeign?.actions).toContain("restore");
+    expect(trashedForeign?.title).toBe("In Trash");
   });
 });
 

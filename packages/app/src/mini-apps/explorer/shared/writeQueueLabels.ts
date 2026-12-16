@@ -99,7 +99,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRefusalForeignContainerCreate:
     "This folder's remote identity belongs to another account.",
   writeQueueRefusalForeignDocumentCreate:
-    "This document's remote identity belongs to another container or organization.",
+    "This document's remote identity belongs to another account, container, or organization.",
   writeQueueRefusalIncomingUpdateQuarantined:
     "An incoming remote update failed verification and was quarantined.",
   writeQueueRefusalKeyEpochLimit:

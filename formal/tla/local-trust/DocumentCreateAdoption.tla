@@ -97,8 +97,9 @@ LocalMove(c) ==
   /\ placed' = {c}
   /\ createTargets' = IF RecordCreateTargets THEN createTargets ELSE {c}
   /\ localMoves' = localMoves + 1
+  /\ parked' = FALSE
   /\ UNCHANGED <<serverVars, pending, outcome, accessLost, adopted, moveOwed,
-                 parked, siblingSynced, listingOwed, deferred>>
+                 siblingSynced, listingOwed, deferred>>
 
 (* Targets recorded once Retry prepares its POST /documents for desired. *)
 AttemptedTargets ==

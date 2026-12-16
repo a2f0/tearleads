@@ -10,6 +10,9 @@ use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE, set_document_sync_failure,
+};
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
@@ -315,6 +318,30 @@ fn is_pure_cancel_relink(input: &RelinkDocumentInput<'_>) -> bool {
         && !input.replace_linked_containers
 }
 
+fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+    moved: bool,
+    now_iso: &str,
+) -> Result<(), tearleads_client::repos::RepoError> {
+    if moved
+        && matches!(
+            doc_row.sync_failure,
+            DocumentSyncFailure::Failed { code: Some(ref c), .. }
+                if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
+        )
+    {
+        let _ = set_document_sync_failure(
+            tx,
+            &doc_row.app_kind,
+            &doc_row.local_id,
+            &DocumentSyncFailure::None,
+            now_iso,
+        )?;
+    }
+    Ok(())
+}
+
 /// Applies a durable device-first document relink locally and queues/coalesces
 /// a `document.placement` intent when the document is synced.
 ///
@@ -398,6 +425,12 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             input.now_iso,
         )?;
         let Some(ref server_doc_id) = doc_row.document_id else {
+            clear_foreign_create_failure_on_move(
+                tx,
+                &doc_row,
+                links_changed || primary_changed,
+                input.now_iso,
+            )?;
             return Ok(false);
         };
         if !links_changed && !input.replace_linked_containers {

@@ -132,7 +132,6 @@ export interface DocumentAttentionInput {
 function resolveOrphanedOrPurgedBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
-  reason: string | null,
 ): DocumentAttentionBanner | null {
   if (input.syncState.refusalCode === "remotely_purged") {
     return {
@@ -142,18 +141,6 @@ function resolveOrphanedOrPurgedBanner(
       readOnly: true,
       title: "Permanently deleted remotely",
       tone: "warning",
-    };
-  }
-  if (input.syncState.refusalCode === "foreign_document_create") {
-    return {
-      actions: [...saveCopyActions, "discard-local-copy", "inspect-outgoing"],
-      description:
-        reason ??
-        input.syncState.lastError ??
-        "This document's remote identity belongs to another container or organization.",
-      readOnly: false,
-      title: "Cannot sync this copy",
-      tone: "error",
     };
   }
   if (!input.isOrphaned) return null;
@@ -257,6 +244,24 @@ function resolvePolicyOrLimitBanner(
   };
 }
 
+function resolveForeignCreateBanner(
+  input: DocumentAttentionInput,
+  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
+  reason: string | null,
+): DocumentAttentionBanner | null {
+  if (input.syncState.refusalCode !== "foreign_document_create") return null;
+  return {
+    actions: [...saveCopyActions, "discard-local-copy", "inspect-outgoing"],
+    description:
+      reason ??
+      input.syncState.lastError ??
+      EXPLORER_LABELS.writeQueueRefusalForeignDocumentCreate,
+    readOnly: false,
+    title: "Cannot sync this copy",
+    tone: "error",
+  };
+}
+
 function resolveMoveOrProblemBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
@@ -317,9 +322,10 @@ export function resolveDocumentAttentionBanner(
     ? getSyncRefusalReasonLabel(input.syncState.refusalCode)
     : null;
   return (
-    resolveOrphanedOrPurgedBanner(input, saveCopyActions, reason) ??
+    resolveOrphanedOrPurgedBanner(input, saveCopyActions) ??
     resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
     resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
+    resolveForeignCreateBanner(input, saveCopyActions, reason) ??
     resolveMoveOrProblemBanner(input, saveCopyActions, reason)
   );
 }

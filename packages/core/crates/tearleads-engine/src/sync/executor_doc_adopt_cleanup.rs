@@ -4,9 +4,9 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, clear_document_create_targets,
-    delete_document_local_records, find_document_by_server_id, list_document_container_links,
-    set_document_sync_failure,
+    DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
+    clear_document_create_targets, delete_document_local_records, find_document_by_server_id,
+    list_document_container_links, set_document_sync_failure,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
 
@@ -20,10 +20,6 @@ use super::SyncError;
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::tail_settlement::reconstruct_document_from_storage;
 
-/// Typed `documents.sync_failure_code` persisted when a local document create
-/// collides with a foreign remote document.
-pub(super) const FOREIGN_DOCUMENT_CREATE_CODE: &str = "foreign_document_create";
-
 const FOREIGN_DOCUMENT_CREATE_MSG: &str =
     "Document create conflict belongs to another container or organization";
 
@@ -32,7 +28,7 @@ const SELF_CONTACT_LOCAL_ID_PREFIX: &str = "self_contact_v1_";
 pub(super) fn is_foreign_document_create_failure(failure: &DocumentSyncFailure) -> bool {
     matches!(
         failure,
-        DocumentSyncFailure::Failed { code: Some(c), .. } if c == FOREIGN_DOCUMENT_CREATE_CODE
+        DocumentSyncFailure::Failed { code: Some(c), .. } if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
     )
 }
 
@@ -48,7 +44,7 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
         app_kind,
         local_id,
         &DocumentSyncFailure::Failed {
-            code: Some(FOREIGN_DOCUMENT_CREATE_CODE.to_owned()),
+            code: Some(FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE.to_owned()),
             message: FOREIGN_DOCUMENT_CREATE_MSG.to_owned(),
             attempted_at: now_iso.to_owned(),
         },

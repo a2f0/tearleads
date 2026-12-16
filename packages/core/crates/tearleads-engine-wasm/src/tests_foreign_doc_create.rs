@@ -98,6 +98,44 @@ fn assert_parked_foreign_doc(host: &NativeCallbackHost, local_id: &str) {
     );
 }
 
+fn drive_conflicted_doc_create(
+    host: &NativeCallbackHost,
+    state: &mut crate::session_state::WasmEngineState,
+    container_id: &str,
+    ctr_proj: &serde_json::Value,
+    doc_proj: &serde_json::Value,
+    expected_doc_id: Option<&str>,
+) -> serde_json::Value {
+    let step1 = call_ok(host, state, "syncStep", &json!({}));
+    let (req1, method1, url1, _) = find_http_effect(&step1).expect("fetch container projection");
+    assert_eq!(method1, "POST");
+    assert!(url1.contains("/containers/writer-projections/query"));
+    let step2 = deliver_http_json(
+        host,
+        state,
+        req1,
+        200,
+        &wrap_container_projection_batch(ctr_proj, container_id),
+    );
+    let (req2, method2, url2, body2) = find_http_effect(&step2).expect("POST /documents");
+    assert_eq!(method2, "POST");
+    assert!(url2.ends_with("/documents"), "got {url2}");
+    if let Some(doc_id) = expected_doc_id {
+        assert_eq!(body2["event"]["objectId"].as_str(), Some(doc_id));
+    }
+    let step3 = deliver_http_json(
+        host,
+        state,
+        req2,
+        409,
+        &json!({ "code": "document_manifest_already_exists", "error": "already exists" }),
+    );
+    let (req3, method3, url3, _) = find_http_effect(&step3).expect("fetch doc projection");
+    assert_eq!(method3, "POST");
+    assert!(url3.contains("/documents/writer-projections/query"));
+    deliver_http_json(host, state, req3, 200, doc_proj)
+}
+
 #[test]
 fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_recovery() {
     let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
@@ -125,37 +163,6 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
     );
     mark_transient_denied(&host, transient_local_id);
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let (req1, method1, url1, _) = find_http_effect(&step1).expect("fetch root projection");
-    assert_eq!(method1, "POST");
-    assert!(url1.contains("/containers/writer-projections/query"));
-
-    let step2 = deliver_http_json(
-        &host,
-        &mut state,
-        req1,
-        200,
-        &wrap_container_projection_batch(&root_proj.projection, ROOT_ID),
-    );
-    let (req2, method2, url2, body2) = find_http_effect(&step2).expect("POST /documents for doc A");
-    assert_eq!(method2, "POST");
-    assert!(url2.ends_with("/documents"), "got {url2}");
-    assert_eq!(
-        body2["event"]["objectId"].as_str(),
-        Some(collided_doc_id.as_str())
-    );
-
-    let step3 = deliver_http_json(
-        &host,
-        &mut state,
-        req2,
-        409,
-        &json!({ "code": "document_manifest_already_exists", "error": "already exists" }),
-    );
-    let (req3, method3, url3, _) = find_http_effect(&step3).expect("fetch foreign doc projection");
-    assert_eq!(method3, "POST");
-    assert!(url3.contains("/documents/writer-projections/query"));
-
     let foreign_doc_proj = build_doc_projection_fixture(
         &host,
         ORG_ID,
@@ -163,7 +170,14 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
         &collided_doc_id,
         &foreign,
     );
-    let step4 = deliver_http_json(&host, &mut state, req3, 200, &foreign_doc_proj.projection);
+    let step4 = drive_conflicted_doc_create(
+        &host,
+        &mut state,
+        ROOT_ID,
+        &root_proj.projection,
+        &foreign_doc_proj.projection,
+        Some(&collided_doc_id),
+    );
     let (req4, method4, url4, body4) = find_http_effect(&step4)
         .or_else(|| {
             let step4b = call_ok(&host, &mut state, "syncStep", &json!({}));
@@ -211,4 +225,77 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
         .unwrap()
         .unwrap();
     assert_eq!(transient_after.sync_failure, DocumentSyncFailure::None);
+}
+
+#[test]
+fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
+    let birth_id = "20000000-0000-4000-8000-0000000000aa";
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "upsertContainer",
+        &json!({
+            "id": birth_id,
+            "organizationId": ORG_ID,
+            "parentId": ROOT_ID,
+            "displayName": "Birth",
+            "effectiveAccessLevel": "admin",
+            "serverCreatedAt": "2026-04-07T00:00:00.000Z"
+        }),
+    );
+
+    let local_id = "00000000-0000-4000-8000-0000000000d4";
+    let doc_id = derive_stable_document_id(local_id);
+    seed_local_doc(&host, &mut state, local_id, "Own copy in wrong folder");
+    let root_proj = build_doc_projection_fixture(
+        &host,
+        ORG_ID,
+        ROOT_ID,
+        "30000000-0000-4000-8000-000000000092",
+        &actor,
+    );
+    let own_birth_proj = build_doc_projection_fixture(&host, ORG_ID, birth_id, &doc_id, &actor);
+
+    let _ = drive_conflicted_doc_create(
+        &host,
+        &mut state,
+        ROOT_ID,
+        &root_proj.projection,
+        &own_birth_proj.projection,
+        Some(&doc_id),
+    );
+    assert_parked_foreign_doc(&host, local_id);
+
+    // No-op relink to the same folder keeps the refusal parked.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": local_id, "targetContainerId": ROOT_ID, "replaceLinkedContainers": false }),
+    );
+    assert_parked_foreign_doc(&host, local_id);
+
+    // Moving the local copy into its real birth folder clears the refusal and adopts on retry.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
+    );
+    let _ = drive_conflicted_doc_create(
+        &host,
+        &mut state,
+        birth_id,
+        &own_birth_proj.projection,
+        &own_birth_proj.projection,
+        Some(&doc_id),
+    );
+
+    let mut storage = HostStoragePort::new(&host);
+    let adopted = get_document(&mut storage, "documents", local_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(adopted.document_id.as_deref(), Some(doc_id.as_str()));
+    assert_eq!(adopted.sync_failure, DocumentSyncFailure::None);
 }
