@@ -61,7 +61,9 @@ const clientSdkRootAllowedReExports = new Set([
 ]);
 const clientSdkRootAllowedPrefixes = [
   "./data/backup/",
+  "./data/documents/",
   "./data/principals/",
+  "./data/sqlite/availability/",
   "./data/sync/",
   ...clientSdkRootWorkflowFacadeReExports.map((prefix) => `${prefix}/`),
 ] as const;

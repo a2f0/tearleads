@@ -41,8 +41,6 @@ export function requireProjectionUserKeyResolver(
   return requireTrustedUserIdentityResolver(resolveProjectionUserKey);
 }
 
-export { checkWithHeldBundleRecovery } from "./checkpoints/heldBundleRecovery";
-
 export { verifyContainerKekProjectionKeyring } from "./container/containerKekKeyringVerification";
 export {
   collectContainerWriterProjectionPrincipalPolicies,
@@ -53,9 +51,6 @@ export {
   verifyDocumentWriterProjection,
   verifyDocumentWriterProjectionAuthorization,
 } from "./document/documentProjectionVerification";
-export {
-  verifyDocumentPurgeProof,
-  verifyDocumentPurgeProofBaseline,
-} from "./documentPurge/documentPurgeProofVerification";
+
 export { mergeProjectionPolicyEvidence } from "./principalPolicy/mergeProjectionPolicyEvidence";
 export { principalPolicyHeadMeetsCheckpoint } from "./principalPolicy/principalPolicyCheckpointSelection";

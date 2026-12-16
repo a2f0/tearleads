@@ -487,7 +487,4 @@ export function createRecipientIdentityResolver(input: {
   );
 }
 
-export {
-  substituteFirstProjectionUserWrapMaterial,
-  tamperFirstProjectionEventSignature,
-} from "./containerProjectionTamperFixtures";
+export { tamperFirstProjectionEventSignature } from "./containerProjectionTamperFixtures";

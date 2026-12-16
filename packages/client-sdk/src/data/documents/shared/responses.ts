@@ -4,22 +4,9 @@ import type {
   DocumentCreateResponse,
   DocumentKekTargetsResponse,
   DocumentLinkSetMutationResponse,
-  DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { serializedPersistedDocumentState } from "./readers";
-import type {
-  DocumentCreatePlan,
-  DocumentLinkSetMutationPlan,
-  PersistedDocumentCreateState,
-} from "./types";
-
-export {
-  DocumentSyncResponseUpdateContentKeyError,
-  isRetryableDocumentSyncConflict,
-  isUpstreamDeletedDocumentSyncFailure,
-  persistedDocumentSyncStateFromResponse,
-  submitDocumentSync,
-} from "./sync/syncResponses";
+import type { DocumentCreatePlan, PersistedDocumentCreateState } from "./types";
 
 type DocumentMutationPlan = Pick<
   DocumentCreatePlan,
@@ -164,26 +151,7 @@ export function acknowledgedDocumentCreate(
   });
 }
 
-/** Checks a link-set acknowledgement and returns what it committed. */
-export function acknowledgedDocumentLinkSetMutation(
-  plan: DocumentLinkSetMutationPlan,
-  response: DocumentLinkSetMutationResponse,
-): AcknowledgedDocumentMutation {
-  assertDocumentMutationAcknowledgement({
-    expectedContentKeyEpoch: plan.contentKeyEpoch,
-    label: "Document link-set response",
-    plan,
-    response,
-  });
-  return acknowledgedDocumentMutationFromPlan({
-    contentKeyCommitment: plan.request.contentKeyBundle.contentKeyCommitment,
-    contentKeyEpoch: plan.contentKeyEpoch,
-    contentKeyTargets: plan.request.contentKeyBundle.targets,
-    plan,
-  });
-}
-
-export function persistedDocumentStateFromAcknowledgement(
+function persistedDocumentStateFromAcknowledgement(
   acknowledged: AcknowledgedDocumentMutation,
 ): PersistedDocumentCreateState {
   return serializedPersistedDocumentState({
@@ -200,32 +168,5 @@ export function persistedDocumentCreateStateFromResponse(
 ): PersistedDocumentCreateState {
   return persistedDocumentStateFromAcknowledgement(
     acknowledgedDocumentCreate(plan, response),
-  );
-}
-
-/**
- * Builds the persisted create-state from a fetched writer projection, for the
- * idempotent-create adopt path where the original create response (which
- * `persistedDocumentCreateStateFromResponse` consumes) was lost. The projection
- * carries the same committed manifest, content-key bundle and KEK targets — the
- * caller must verify it with `assertDocumentWriterProjectionConsistent` first.
- */
-export function persistedDocumentCreateStateFromWriterProjection(
-  writerProjection: DocumentWriterProjectionResponse,
-): PersistedDocumentCreateState {
-  return serializedPersistedDocumentState({
-    contentKeyBundle: writerProjection.contentKeyBundle,
-    documentId: writerProjection.documentId,
-    documentKekTargets: writerProjection.documentKekTargets,
-    documentManifestBundle: writerProjection.documentManifest,
-  });
-}
-
-export function persistedDocumentLinkSetMutationStateFromResponse(
-  plan: DocumentLinkSetMutationPlan,
-  response: DocumentLinkSetMutationResponse,
-): PersistedDocumentCreateState {
-  return persistedDocumentStateFromAcknowledgement(
-    acknowledgedDocumentLinkSetMutation(plan, response),
   );
 }

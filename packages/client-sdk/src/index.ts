@@ -339,6 +339,11 @@ export {
   writerByPeerId,
   writeStoredDocumentFields,
 } from "./data/documents";
+export { DOCUMENTS_APP_KIND } from "./data/documents/documentConstants";
+export {
+  deriveStableDocumentId,
+  SELF_CONTACT_DOCUMENT_ID_PREFIX,
+} from "./data/documents/shared/stableDocumentId";
 export {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
@@ -347,6 +352,7 @@ export {
 } from "./data/principals/principalMutationJournalRecord";
 export type { AuthoredPrincipalMutation } from "./data/principals/principalMutationJournalShape";
 export { buildInitialGroupPolicyRequest } from "./data/principals/principalPolicyRequest";
+export { isDatabaseUnavailableError } from "./data/sqlite/availability/databaseUnavailable";
 export {
   getRuntimePeerSeed,
   rotateRuntimePeerSeed,
@@ -510,70 +516,40 @@ export type {
   AttachmentThumbnail,
   CreateRemoteDocumentRequest,
   CreateRemoteDocumentResult,
-  CreditedHistoryUpdate,
   DocumentBirthResult,
   DocumentCalendarBackfillOptions,
   DocumentPeerRebaseInstall,
-  DocumentPeerRebaseOutcome,
   DocumentPeerRebaseRecord,
-  DocumentPeerRebaser,
   DocumentRecord,
   DocumentSearchBackfillOptions,
-  DocumentSyncContainerRekeyBuilder,
-  DocumentSyncImportVerdicts,
-  DocumentSyncPullContinuation,
-  DocumentSyncUpdateIsolationError,
   DocumentsPersistence,
   DocumentsWorkflowRuntime,
-  IncomingDocumentSyncUpdateValidator,
   LocalAttachmentRecord,
-  PeerRefusal,
-  PeerRefusalKind,
   PendingAttachmentRecord,
   PendingUpdateInsert,
   PendingUpdateRecord,
   QueuedPendingUpdateRecord,
-  RemoteDocumentServiceApi,
-  RuntimeHealthStatus,
   SettleAttachmentRemovalMarkerInput,
-  SyncRemoteDocumentRequest,
-  SyncRemoteDocumentResult,
-  VoidedDocumentSyncUpdate,
 } from "./workflows/documents";
 export {
-  assertNoVoidedDocumentSyncUpdates,
   backfillDocumentCalendarIndex,
   backfillDocumentSearchIndex,
   buildMaterializedDocumentCreatePlan,
   createDocumentProjectionUserKeyResolver,
-  DOCUMENT_SYNC_TRACE_FRAGMENT,
-  DOCUMENT_SYNC_TRACE_PATTERN,
-  DOCUMENTS_APP_KIND,
-  DocumentRawHistoryUnavailableError,
   type DocumentReadPersistence,
   defaultDocumentsPersistence,
   deletePersistedDocument,
-  deriveStableDocumentId,
   documentReadPersistence,
   ensureDocumentCalendarSchema,
   ensureDocumentSearchSchema,
-  getRuntimeHealth,
-  isDatabaseUnavailableError,
-  isDocumentSyncUpdateIsolationError,
-  isEmptyDocumentHistoryChange,
-  loadPersistedDocumentContent,
   persistedDocumentCreateStateFromResponse,
-  prepareRuntimeRestart,
-  RemoteDocumentService,
-  readPullContinuation,
   resolveDocumentCreateAuthor,
-  SELF_CONTACT_DOCUMENT_ID_PREFIX,
-  subscribeRuntimeHealth,
   unwrapContainerKekPath,
   unwrapDocumentContentKeyTarget,
-  validateDocumentSyncUpdateImports,
-  verifyDocumentHistorySnapshots,
 } from "./workflows/documents";
+export { isEmptyDocumentHistoryChange } from "./workflows/documents/history/documentHistoryChange";
+export { DOCUMENT_SYNC_TRACE_FRAGMENT } from "./workflows/documents/sync/syncTrace";
+export { DocumentRawHistoryUnavailableError } from "./workflows/documents/syncPlan/documentRawHistoryError";
 export { resolveOrganizationBillingView } from "./workflows/organizations/billing";
 export {
   buildOrganizationProfileDocumentPatch,

@@ -187,7 +187,7 @@ export class DocumentHistoryUnavailableError extends Error {
 }
 
 /** No verified target or predecessor path can supply this content key. */
-export class DocumentContentKeyUnavailableError extends Error {
+class DocumentContentKeyUnavailableError extends Error {
   constructor() {
     super("Document content key could not be unwrapped");
     this.name = "DocumentContentKeyUnavailableError";
@@ -368,26 +368,6 @@ export async function unwrapDocumentContentKeyFromBundle(
   });
 
   return contentKey;
-}
-
-export async function unwrapDocumentContentKeyFromWriterProjection(
-  input: {
-    execSql?: ExecSql | undefined;
-    principalPolicyCache?: PrincipalPolicyCache | undefined;
-    secretKey: UnwrapSecretKey;
-    verifiedByHash?: Map<string, VerifiedContainerAccessManifest> | undefined;
-    writerProjection: DocumentWriterProjectionResponse;
-  } & ProjectionVerificationOptions,
-): Promise<Uint8Array> {
-  const collectedKeks = await collectContainerKeksForDocumentSync(input);
-
-  return unwrapDocumentContentKeyFromBundle(
-    input.writerProjection.contentKeyBundle,
-    input.writerProjection.documentId,
-    collectedKeks.keksByEpochId,
-    collectedKeks.predecessorFailuresByEpochId,
-    collectedKeks.unattributedPredecessorFailuresByContainerId,
-  );
 }
 
 /**

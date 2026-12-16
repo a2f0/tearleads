@@ -10,7 +10,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildPackage } from "./buildPackage";
-import { writeHistorySmoke } from "./packageHistorySmoke";
 
 // Installs the packed package into a fresh project, outside this workspace,
 // and uses it there: proof that what npm receives works on its own (module
@@ -265,10 +264,8 @@ function typecheckDeclarations(projectDir: string, tsconfig: string) {
 
 function checkConsumer(projectDir: string, tarball: string, installer: string) {
   writeConsumer(projectDir, tarball);
-  writeHistorySmoke(projectDir);
   run([installer, "install", "--ignore-scripts"], projectDir);
   run(["bun", "test"], projectDir);
-  run(["node", "history-smoke.mjs"], projectDir);
   run(["node", "node-imports.mjs"], projectDir);
   run(
     [

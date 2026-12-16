@@ -2,12 +2,9 @@ import {
   type AccessEvent,
   computeAccessEventHash,
   computeAccessManifestHash,
-  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   deriveDocumentLinkSetManifest,
-  type WriteHeader,
 } from "@tearleads/crypto";
 import type {
-  ContainerManifestRef,
   DocumentCreateRequest,
   DocumentLinkSetMutationRequest,
 } from "@tearleads/validators/request";
@@ -16,19 +13,11 @@ import type {
   DocumentContentKeyBundleResponse,
   DocumentCreateResponse,
   DocumentLinkSetMutationResponse,
-  DocumentSyncResponse,
 } from "@tearleads/validators/response";
-import { buildDocumentCreatePlan } from "../../../src/data/documents/shared/events";
 import { deriveDocumentCreateTargets } from "../../../src/data/documents/shared/projection";
 import { targetEnvelopeReference } from "../../../src/data/documents/shared/readers";
 import type { AcknowledgedDocumentMutation } from "../../../src/data/documents/shared/responses";
 import type { DocumentCreatePlan } from "../../../src/data/documents/shared/types";
-import type { buildDocumentSyncPlan } from "../../../src/workflows/documents/syncPlan/syncPlanIdentity";
-import {
-  createAuthor,
-  createProjection,
-  fixtureHash,
-} from "./documentFixturePrimitives";
 import { placeholderSignedDocumentContentKeyBundle } from "./signedContentKeyBundleFixture";
 
 /**
@@ -289,156 +278,6 @@ export function getOnlyTarget(
   }
   return target;
 }
-
-export async function createSyncFixture() {
-  const { author, signingPublicKey } = await createAuthor();
-  const projection = await createProjection();
-  const target = getOnlyTarget(projection);
-  const createPlan = await buildDocumentCreatePlan({
-    author,
-    containerProjection: projection,
-    contentKeyCommitment: FIXTURE_CONTENT_KEY_COMMITMENT,
-    documentId: "550e8400-e29b-41d4-a716-446655440001",
-    eventId: "event-sync",
-    signedAt: "2026-04-27T00:00:00.000Z",
-    targetEnvelopes: [
-      {
-        ...target,
-        wrappedKey: "A".repeat(64),
-        wrappingMetadata: {
-          suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
-          kemCipherText: `${"A".repeat(2091)}=`,
-        },
-      },
-    ],
-  });
-
-  return {
-    author,
-    createResponse: createResponse(createPlan),
-    projection,
-    signingPublicKey,
-  };
-}
-
-export async function createPreparedUpdate(
-  overrides: {
-    ciphertextHash?: string | undefined;
-    contentRecordId?: string | undefined;
-    dependencyVersionVector?: string | undefined;
-    encryptedData?: string | undefined;
-    id?: string | undefined;
-    metadataHash?: string | undefined;
-    partialEndVersionVector?: string | undefined;
-    partialStartVersionVector?: string | undefined;
-    plaintextHash?: string | undefined;
-    signedAt?: string | undefined;
-  } = {},
-) {
-  const partialEndVersionVector =
-    overrides.partialEndVersionVector ?? '{"actor":1}';
-  return {
-    id: overrides.id ?? "550e8400-e29b-41d4-a716-446655440111",
-    dependencyVersionVector: overrides.dependencyVersionVector ?? "{}",
-    encryptedData: overrides.encryptedData ?? "encrypted-update",
-    partialStartVersionVector: overrides.partialStartVersionVector ?? "{}",
-    partialEndVersionVector,
-    plaintextHash:
-      overrides.plaintextHash ?? (await fixtureHash("plaintext-update")),
-    metadataHash: overrides.metadataHash ?? (await fixtureHash("metadata")),
-    ciphertextHash:
-      overrides.ciphertextHash ?? (await fixtureHash("ciphertext")),
-    ...(overrides.contentRecordId === undefined
-      ? {}
-      : { contentRecordId: overrides.contentRecordId }),
-    ...(overrides.signedAt === undefined
-      ? {}
-      : { signedAt: overrides.signedAt }),
-  };
-}
-
-const FIXTURE_LORO_UPDATE_DATA =
-  "bG9ybwAAAAAAAAAAAAAAACbFJ0EABE8AEwATARABk9Mh/fGnS/0BAQAAAAAABQEAAAEABgEEAQIAAAUEdGV4dAAOAQQCAQACAQACAQUCARMAFBNtYXRlcmlhbGl6ZWQgdXBkYXRl";
-const FIXTURE_LORO_UPDATE_START_VERSION_VECTOR = "AZOnh+mf/uml/QEA";
-const FIXTURE_LORO_UPDATE_END_VERSION_VECTOR = "AZOnh+mf/uml/QEm";
-
-export function createPendingUpdateRecord(
-  overrides: {
-    id?: string | undefined;
-    partialEndVersionVector?: string | undefined;
-    partialStartVersionVector?: string | undefined;
-    updateData?: string | undefined;
-  } = {},
-) {
-  return {
-    id: overrides.id ?? "550e8400-e29b-41d4-a716-446655440444",
-    updateData: overrides.updateData ?? FIXTURE_LORO_UPDATE_DATA,
-    partialStartVersionVector:
-      overrides.partialStartVersionVector ??
-      FIXTURE_LORO_UPDATE_START_VERSION_VECTOR,
-    partialEndVersionVector:
-      overrides.partialEndVersionVector ??
-      FIXTURE_LORO_UPDATE_END_VERSION_VECTOR,
-  };
-}
-
-export function projectionPathRefs(
-  projection: ContainerWriterProjectionResponse,
-): ContainerManifestRef[] {
-  return projection.path.map((bundle) => ({
-    containerId: String(
-      (bundle.state as { containerId?: unknown }).containerId,
-    ),
-    manifestHash: bundle.manifestHash,
-  }));
-}
-
-export async function createSyncResponse(
-  plan: Awaited<ReturnType<typeof buildDocumentSyncPlan>>,
-  overrides: Partial<DocumentSyncResponse> = {},
-): Promise<DocumentSyncResponse> {
-  const updates = await Promise.all(
-    plan.request.outgoingUpdates.map(async (update) => {
-      const writeHeader = update.writeHeader as unknown as WriteHeader;
-      return {
-        accessEpoch: 1,
-        authorizationTargets: plan.sourceContentKeyBundle.targets.map(
-          targetEnvelopeReference,
-        ),
-        id: update.id,
-        documentId: plan.documentId,
-        authorFingerprint: writeHeader.writerKeyFingerprint,
-        dependencyVersionVector: update.dependencyVersionVector,
-        encryptedData: update.encryptedData,
-        partialStartVersionVector: update.partialStartVersionVector,
-        partialEndVersionVector: update.partialEndVersionVector,
-        plaintextHash: update.plaintextHash,
-        createdAt: "2026-04-27T00:00:00.000Z",
-        writeHeader: update.writeHeader,
-      };
-    }),
-  );
-
-  return {
-    acceptedOutgoingUpdateIds: plan.request.outgoingUpdates.map(
-      (update) => update.id,
-    ),
-    commitLsn: "0/16B6C50",
-    commitLsnMode: "tracked",
-    contentKeyBundles: [],
-    documentId: plan.documentId,
-    pullPage: {
-      hasMore: false,
-      nextCursor: null,
-      throughUpdateCount: 0,
-      throughUpdateId: null,
-    },
-    updates,
-    ...overrides,
-  };
-}
-
-export { createSignedSyncResponseUpdate } from "./signedSyncResponseUpdate";
 
 /**
  * The link-set manifest a request commits to by hash. The fixture does not
