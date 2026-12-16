@@ -250,8 +250,11 @@ export async function renewSessionViaEngine(
   if (!previous.authToken) {
     return { status: "refused" };
   }
+  // Signing in would revoke a renewal that this host has adopted meanwhile.
+  const needsSignIn = () =>
+    isCurrent() && tearleads.session.authToken === previous.authToken;
   const settledByEngine = await settleEngineRenewal(client, tearleads);
-  if (!isCurrent()) {
+  if (!needsSignIn()) {
     return null;
   }
   if (settledByEngine) {
@@ -263,7 +266,7 @@ export async function renewSessionViaEngine(
     tearleads,
     false,
   );
-  if (!isCurrent()) {
+  if (!needsSignIn()) {
     return null;
   }
   if (keyResolution.mode === "refused") {

@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
-import type { EngineShellSessionRenewer } from "../../client/session/engineShellSession";
+import type {
+  EngineShellSessionRenewalResult,
+  EngineShellSessionRenewer,
+} from "../../client/session/engineShellSession";
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { renewSessionViaEngine } from "./engineAuthLoginHelpers";
@@ -86,6 +89,8 @@ function createRenewedEngine() {
   };
 }
 
+type RenewedEngine = ReturnType<typeof createRenewedEngine>;
+
 function signIn(
   authToken: string,
   engine: EngineClient,
@@ -143,16 +148,10 @@ describe("bindEngineSessionRenewal", () => {
     expect(new Set(engine.methods)).toEqual(
       new Set(["syncStatus", "takeRemoteWorkflowResult"]),
     );
-    expect(engine.claimTokens).toEqual(["stale-token", "stale-token"]);
-
-    const claims = engine.claimTokens.length;
-    engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
+    // Status keeps repeating the result, which each host collects only once.
     engine.emit({ renewedSessionWorkflowId: WORKFLOW_ID });
     await Bun.sleep(5);
-    expect(engine.claimTokens.slice(claims)).toEqual([
-      "renewed-token",
-      "renewed-token",
-    ]);
+    expect(engine.claimTokens).toEqual(["stale-token", "stale-token"]);
     for (const tab of tabs) {
       expect(tab.session.authToken).toBe("renewed-token");
       tab.dispose();
@@ -214,6 +213,25 @@ describe("bindEngineSessionRenewal", () => {
     await Bun.sleep(5);
     expect(tab.session.authToken).toBe("renewed-token");
     expect(tab.session.organizationId).toBe("org-2");
+    tab.dispose();
+  });
+
+  test.each<[string, (engine: RenewedEngine, tab: Tearleads) => void]>([
+    ["a newer status", (engine) => engine.emit({ sessionStanding: "usable" })],
+    ["a new sign-in", (_, tab) => tab.session.setAuthToken("signed-in-token")],
+  ])("ignores a first status overtaken by %s", async (_name, overtake) => {
+    const engine = createRenewedEngine();
+    let renewals = 0;
+    const tab = signIn("stale-token", engine.client, async () => {
+      renewals += 1;
+      return { status: "refused" };
+    });
+    engine.setStatus({ sessionStanding: "sign_in_required" });
+    engine.duringStatusRead(() => overtake(engine, tab));
+    bindEngineSessionRenewal(engine.client, tab);
+    await Bun.sleep(5);
+    expect(renewals).toBe(0);
+    expect(tab.session.isAuthenticated).toBe(true);
     tab.dispose();
   });
 
@@ -279,23 +297,61 @@ describe("a request refused while the engine is renewing", () => {
   });
 
   test.each([
-    ["is refused", async () => ({ status: "refused" as const })],
-    ["fails", () => Promise.reject(new Error("offline"))],
-  ])("keeps a session adopted while a host sign-in %s", async (_name, end) => {
+    ["is refused", "renewed-token", { status: "refused" }],
+    ["fails", "renewed-token", null],
+    ["is still pending", "renewed-token", { status: "pending" }],
+    [
+      "returns another user",
+      "renewed-token",
+      {
+        context: { authToken: "other-token", userId: "user-2" },
+        status: "renewed",
+      },
+    ],
+    // That sign-in came last, so it revoked the adopted session.
+    [
+      "succeeds",
+      "latest-token",
+      {
+        context: { authToken: "latest-token", userId: "user-1" },
+        status: "renewed",
+      },
+    ],
+  ] satisfies [string, string, EngineShellSessionRenewalResult | null][])(
+    "holds a live session when one is adopted and the host sign-in %s",
+    async (_name, liveToken, outcome) => {
+      const engine = createRenewedEngine();
+      const signInEnds = Promise.withResolvers<void>();
+      const tab = signIn("stale-token", engine.client, async () => {
+        await signInEnds.promise;
+        if (!outcome) throw new Error("offline");
+        return outcome;
+      });
+      const renewed = tab.session.renewExpired();
+      tab.session.adoptRenewal("stale-token", {
+        authToken: "renewed-token",
+        userId: "user-1",
+      });
+      signInEnds.resolve();
+      expect(await renewed).toBe(true);
+      expect(tab.session.authToken).toBe(liveToken);
+      expect(tab.session.isAuthenticated).toBe(true);
+      tab.dispose();
+    },
+  );
+
+  test("does not sign in over a session adopted meanwhile", async () => {
     const engine = createRenewedEngine();
-    const signInEnds = Promise.withResolvers<void>();
-    const tab = signIn("stale-token", engine.client, () =>
-      signInEnds.promise.then(end),
-    );
-    const renewed = tab.session.renewExpired();
-    tab.session.adoptRenewal("stale-token", {
-      authToken: "renewed-token",
-      userId: "user-1",
+    const tab = signIn("stale-token", engine.client);
+    engine.duringStatusRead(() => {
+      tab.session.adoptRenewal("stale-token", {
+        authToken: "renewed-token",
+        userId: "user-1",
+      });
     });
-    signInEnds.resolve();
-    expect(await renewed).toBe(true);
+    expect(await tab.session.renewExpired()).toBe(true);
     expect(tab.session.authToken).toBe("renewed-token");
-    expect(tab.session.isAuthenticated).toBe(true);
+    expect(engine.methods).toEqual(["syncStatus"]);
     tab.dispose();
   });
 

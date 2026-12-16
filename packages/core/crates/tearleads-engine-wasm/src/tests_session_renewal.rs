@@ -210,6 +210,16 @@ fn logout_during_a_renewal_reports_no_cancelled_workflow() {
 }
 
 #[test]
+fn logout_refused_for_an_expired_session_renews_nothing() {
+    let mut sync = Sync::open(true, &json!({}));
+    let logout = sync.call("syncLogout", &json!({ "revokeSession": true }));
+    let (logout_id, _, url, _) = first_http(&logout);
+    assert!(url.ends_with("/auth/logout"), "{url}");
+    let done = sync.expire(logout_id);
+    assert_eq!(done["sessionStanding"], "usable", "{done}");
+}
+
+#[test]
 fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
     let mut sync = Sync::open(true, &json!({}));
     let challenge = sync.refuse_first_request();

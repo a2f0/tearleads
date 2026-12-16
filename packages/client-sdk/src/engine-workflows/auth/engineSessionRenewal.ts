@@ -181,7 +181,13 @@ export function bindEngineSessionRenewal(
     void claimRenewedSession(client, tearleads, token, workflowId).then(
       (renewed) => {
         // The host may have stopped following this engine meanwhile.
-        if (active && renewed) tearleads.session.adoptRenewal(token, renewed);
+        if (
+          active &&
+          renewed &&
+          tearleads.session.adoptRenewal(token, renewed)
+        ) {
+          handled = `${renewed.authToken}:${workflowId}`;
+        }
       },
       () => {
         // The claim did not get through; the next status tries again.
@@ -189,10 +195,24 @@ export function bindEngineSessionRenewal(
       },
     );
   };
-  const unsubscribe = client.onSyncStatus(follow);
-  // Status is not replayed, so a host that binds late has to ask for it.
+  let overtaken = false;
+  const unsubscribe = client.onSyncStatus((status) => {
+    overtaken = true;
+    follow(status);
+  });
+  // Status is not replayed, so a host that binds late has to ask for it. The
+  // answer says nothing once a newer status or another session has arrived.
+  const tokenAtStart = tearleads.session.authToken;
   void readEngineSyncStatus(client).then(
-    (status) => status && follow(status),
+    (status) => {
+      if (
+        status &&
+        !overtaken &&
+        tearleads.session.authToken === tokenAtStart
+      ) {
+        follow(status);
+      }
+    },
     () => undefined,
   );
   return () => {

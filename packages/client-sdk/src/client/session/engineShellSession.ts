@@ -281,22 +281,23 @@ export class EngineShellSession implements Session {
     if (!isCurrent()) {
       return false;
     }
-    if (outcome?.status === "pending") {
-      return false;
+    // The host's own sign-in came last, so it wins over an adopted renewal.
+    if (
+      outcome?.status === "renewed" &&
+      this.commitRenewal(snapshotAtStart, outcome.context)
+    ) {
+      return true;
     }
-    if (outcome?.status !== "renewed") {
-      if (this.authToken !== snapshotAtStart.authToken) {
-        // This refusal is about a session that was replaced meanwhile.
-        return this.isAuthenticated;
-      }
-      this.clearRenewalRefused(outcome?.signInRefusal ?? null);
-      return false;
+    if (this.authToken !== snapshotAtStart.authToken) {
+      // The outcome is about a session that was replaced meanwhile.
+      return this.isAuthenticated;
     }
-    if (!this.commitRenewal(snapshotAtStart, outcome.context)) {
-      this.clearRenewalRefused();
-      return false;
+    if (outcome?.status !== "pending") {
+      this.clearRenewalRefused(
+        outcome?.status === "refused" ? outcome.signInRefusal : null,
+      );
     }
-    return true;
+    return false;
   }
 
   adoptRenewal(replacedToken: string, renewed: SessionContext): boolean {

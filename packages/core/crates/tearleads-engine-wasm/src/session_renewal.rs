@@ -276,7 +276,8 @@ impl WasmSyncRuntime {
     }
 
     /// Returns whether `response` is `401 session_refresh_required`, recording it
-    /// unless the request was sent under an earlier session.
+    /// unless the request was sent under a session that has since been replaced
+    /// or signed out.
     pub(crate) fn note_session_refusal(
         &mut self,
         request_id: u64,
@@ -287,7 +288,10 @@ impl WasmSyncRuntime {
             response.status == 401
                 && response_code(response).as_deref() == Some(SESSION_REFRESH_REQUIRED)
         });
-        if refused && request_id >= self.session_renewal.first_request_id {
+        if refused
+            && self.engine.session().is_some()
+            && request_id >= self.session_renewal.first_request_id
+        {
             self.session_renewal.apply(SessionEvent::Refused { now_ms });
         }
         refused
