@@ -46,51 +46,6 @@ export const containerSearchContent = sqliteTable(
   (table) => [primaryKey({ columns: [table.searchRowId] })],
 );
 
-export const CONTAINER_SEARCH_CONTENT_TABLE = "container_search_content";
-export const CONTAINER_SEARCH_FTS_WORD_TABLE = "container_search_fts_word";
-export const CONTAINER_SEARCH_FTS_TRIGRAM_TABLE =
-  "container_search_fts_trigram";
-
-export const CONTAINER_SEARCH_FTS_TABLES = [
-  CONTAINER_SEARCH_FTS_WORD_TABLE,
-  CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
-] as const;
-
-/**
- * Word index over `container_search_content`: an external-content FTS5 table
- * keyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It
- * keeps no copy of the text. Search persistence writes it with each content
- * row and rebuilds it when it is created over existing rows, such as after a
- * local backup restore.
- *
- * Columns:
- * - `name` / `type_text`: Word index of the same-named
- *   `container_search_content` columns. A match reads the text back from that
- *   table's row.
- */
-export const CONTAINER_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${CONTAINER_SEARCH_FTS_WORD_TABLE}" USING fts5(
-  name,
-  type_text,
-  content='${CONTAINER_SEARCH_CONTENT_TABLE}',
-  content_rowid='search_rowid',
-  tokenize='unicode61 remove_diacritics 2'
-)`;
-
-/**
- * Substring index over `container_search_content`: the word index's shape with
- * the `trigram` tokenizer, so a query can match inside folder names.
- *
- * Columns:
- * - `name`: Trigram index of the same-named `container_search_content` column.
- *   A match reads the text back from that table's row.
- */
-export const CONTAINER_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${CONTAINER_SEARCH_FTS_TRIGRAM_TABLE}" USING fts5(
-  name,
-  content='${CONTAINER_SEARCH_CONTENT_TABLE}',
-  content_rowid='search_rowid',
-  tokenize='trigram remove_diacritics 1'
-)`;
-
 export const containerSearchTables: ReadonlyArray<SqlTableSchema> = [
   {
     ...defineSqlTableSchema(containerSearchContent),

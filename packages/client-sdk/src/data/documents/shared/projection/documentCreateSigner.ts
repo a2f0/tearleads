@@ -92,28 +92,6 @@ export function readServedDocumentCreate(
   };
 }
 
-/**
- * A retry after a lost create response can only recover the local user's own
- * create: the server serves whatever document holds the stable id we minted,
- * and an honest server only ever committed ours under it. A create event signed
- * by anyone else is a foreign document colliding on that id (a member with
- * write access on the same container, or a dishonest server), which must not be
- * adopted as if it were the pending local write.
- */
-export function assertDocumentCreateSigner(
-  input: { documentId: string; expectedSignerUserId: string },
-  writerProjection: DocumentWriterProjectionResponse,
-): void {
-  const createEvent = readAccessEvent(
-    readDocumentCreateBundle(input.documentId, writerProjection).event.event,
-    `${LABEL} create event`,
-  );
-  assertDocumentCreateSignedBy(
-    createEvent.signerUserId,
-    input.expectedSignerUserId,
-  );
-}
-
 /** Refuses a create that `expectedSignerUserId` did not sign. */
 export function assertDocumentCreateSignedBy(
   signerUserId: string,

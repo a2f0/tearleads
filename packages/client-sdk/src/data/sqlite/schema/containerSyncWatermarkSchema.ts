@@ -69,7 +69,7 @@ export const containerSyncWatermarks = sqliteTable(
  *   row was served may have been answered before the change behind it.
  * - `requestedAt`: When this device last recorded the request.
  */
-export const documentLaneRevalidations = sqliteTable(
+const documentLaneRevalidations = sqliteTable(
   "document_lane_revalidations",
   {
     containerId: text("container_id").notNull(),

@@ -1,4 +1,4 @@
-import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
+import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 
 export type BlobInfoAttachmentKind = "local" | "pending";
 export type BlobInfoSortDirection = "asc" | "desc";

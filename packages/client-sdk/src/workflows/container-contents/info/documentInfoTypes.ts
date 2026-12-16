@@ -1,5 +1,5 @@
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
-import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
+import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
 import type {
   DocumentBlameRange,

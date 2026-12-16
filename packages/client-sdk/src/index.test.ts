@@ -5,7 +5,6 @@ import {
   type BlobInfoInput,
   blobByteSourceInputLength,
   type ContainerDocumentObjectSyncState,
-  type ContainerDocumentQueriesLinkInput,
   createBlobByteSource,
   createBrowserLocalKeyring,
   createContainerDocumentObjectSyncState,
@@ -61,16 +60,11 @@ test("root entrypoint exposes public facade symbols", () => {
     createContainerDocumentObjectSyncState({
       pendingUpdateCount: 1,
     });
-  const queriesLink: ContainerDocumentQueriesLinkInput = {
-    containerIds: ["container-1"],
-    documentId: "document-1",
-  };
   const blobInfoInput: BlobInfoInput = { query: "blob-1" };
 
   expect(upload.bytes).toBeInstanceOf(Uint8Array);
   expect(blobByteSourceInputLength(upload.bytes)).toBe(1);
   expect(blobInfoInput.query).toBe("blob-1");
-  expect(queriesLink.containerIds).toEqual(["container-1"]);
   expect(DEFAULT_DOCUMENT_KIND).toBe("note");
   expect(createDocumentProjectorRegistry).toBeFunction();
   expect(createBlobByteSource).toBeFunction();
@@ -117,7 +111,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "ContainerKeyringOverrideStaleError",
   "ContainerMutationService",
   "ContainerPathTooDeepError",
-  "ContainerSyncWatermarkRepository",
   "DEFAULT_DOCUMENT_ACCESS_EPOCH",
   "DEFAULT_DOCUMENT_ID",
   "DEFAULT_DOCUMENT_KIND",
@@ -134,7 +127,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "DOCUMENT_SYNC_TRACE_PATTERN",
   "Database",
   "DirectCheckoutUnavailableError",
-  "DocumentContainerProjectionRepository",
   "DocumentPurgeCheckpointConflictError",
   "DocumentRawHistoryUnavailableError",
   "ENV_FILE_DOCUMENT_KIND",
@@ -197,13 +189,8 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createBrowserNetworkStatusSource",
   "createBrowserRustEngineClient",
   "createCoLocatedRustBlobStore",
-  "createContainerContentsDocumentsRuntime",
-  "createContainerContentsProjectionUserKeyResolver",
-  "createContainerContentsSyncLane",
   "createContainerDocumentObjectSyncState",
-  "createContainerParentSyncLane",
   "createDirectEngineTransport",
-  "createDocumentHeadLinkSetLoader",
   "createDocumentProjectionUserKeyResolver",
   "createDocumentProjectorRegistry",
   "createDocumentSignerDeviceId",
@@ -214,7 +201,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createIdentityKeyPackage",
   "createIndexedDbLocalKeyringManifestStore",
   "createIndexedDbWrappingKeyKeystore",
-  "createInitializedContainerMetadataDocument",
   "createLazyEncryptedBlobStore",
   "createLocalKeyring",
   "createLocalStorageLocalKeyringManifestStore",
@@ -231,7 +217,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createWebViewLocalKeyring",
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
-  "defaultContainerContentsPersistence",
   "defaultDocumentProjectorRegistry",
   "defaultDocumentsPersistence",
   "deletePersistedDocument",
@@ -244,7 +229,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "deriveStoredDocumentTitle",
   "documentReadPersistence",
   "encodeLocalKeyringSqliteKey",
-  "ensureContainerSearchSchema",
   "ensureDocumentAttachmentStructure",
   "ensureDocumentCalendarSchema",
   "ensureDocumentSearchSchema",
@@ -273,8 +257,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "isValidIsoCalendarDate",
   "joinDocumentSearchParts",
   "liftRootIdentitySuspension",
-  "listBlobInfo",
-  "listLocalCalendarSources",
   "listRootAuditEvents",
   "listRootDataUsageReport",
   "listRootIdentities",
@@ -285,9 +267,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "listRootOrganizationRevenuecatEvents",
   "listRootOrganizations",
   "listRootRevenuecatEventsReport",
-  "loadContainerInfo",
-  "loadDocumentAttributionRanges",
-  "loadDocumentInfo",
   "loadPersistedDocumentContent",
   "loadRootIdentity",
   "loadRootJobRun",
@@ -305,7 +284,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "prepareRuntimeRestart",
   "projectStoredDocumentState",
   "purgeOpfsBlobStore",
-  "queryLocalCalendarItems",
   "readBackupFileHeader",
   "readBlobByteSource",
   "readOrganizationProfileName",
@@ -323,13 +301,10 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "rootContainerWriterProjectionFromCreatePlan",
   "rotateRuntimePeerSeed",
   "sameDocumentAttachments",
-  "searchLocalCalendarItems",
-  "searchLocalDocuments",
   "serializeLocalKeyringManifest",
   "subscribeRuntimeHealth",
   "summarizeDocumentContributors",
   "suspendRootIdentity",
-  "syncContainerSearchIndex",
   "syncedContainerDocumentObjectSyncState",
   "unwrapContainerKekPath",
   "unwrapDocumentContentKeyTarget",

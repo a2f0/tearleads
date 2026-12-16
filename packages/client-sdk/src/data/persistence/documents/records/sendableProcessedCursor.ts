@@ -31,7 +31,7 @@ export async function readSendableProcessedCursor(
  * rules, with how many updates its pull counted through it (null when the
  * pull's count is unknown).
  */
-export async function readSendableProcessedProgress(
+async function readSendableProcessedProgress(
   db: VerdictReader,
   input: {
     readonly documentId: string;
