@@ -40,7 +40,7 @@ fn setup_two_org_hydrated_folder(
     (host, state, actor, folder_f)
 }
 
-fn read_create(host: &NativeCallbackHost, id: &str) -> LocalIntentRecord {
+pub(crate) fn read_create(host: &NativeCallbackHost, id: &str) -> LocalIntentRecord {
     let mut storage = HostStoragePort::new(host);
     get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, id)
         .unwrap()
@@ -69,7 +69,7 @@ fn spawn_other_org_sibling(
         .to_owned()
 }
 
-fn drive_two_step_adoption(
+pub(crate) fn drive_two_step_adoption(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     folder_f: &str,

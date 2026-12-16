@@ -64,17 +64,20 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         LocalIntentSyncStatus::Pending,
         MAX_INTENT_SCAN,
     )? {
-        if let Some(ctr) = get_container(storage, &intent.subject_id)? {
+        let subject_hydrated = if let Some(ctr) = get_container(storage, &intent.subject_id)? {
             if engine.is_organization_sync_blocked(&ctr.organization_id) {
                 continue;
             }
+            ctr.server_created_at.is_some()
         } else if get_container_tombstone(storage, &intent.subject_id)?
             .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked)
         {
             // LocalWorkSurvives: preserve pending creates quarantined under an
             // AccessRevoked fence (e.g. ancestor revocation) without spinning.
             continue;
-        }
+        } else {
+            false
+        };
         match &intent.hold {
             LocalIntentHold::Held { kind, .. }
                 if kind == "slot_taken" || kind == "path_too_deep" =>
@@ -111,9 +114,10 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             }
             _ => {}
         }
-        if get_container(storage, &intent.target_container_id)?
-            .is_some_and(|p| p.server_created_at.is_none())
-            || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
+        if !subject_hydrated
+            && (get_container(storage, &intent.target_container_id)?
+                .is_some_and(|p| p.server_created_at.is_none())
+                || has_unsynced_container_create_intent(storage, &intent.target_container_id)?)
         {
             continue;
         }

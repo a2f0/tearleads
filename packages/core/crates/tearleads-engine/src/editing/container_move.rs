@@ -145,17 +145,17 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             .as_ref()
             .and_then(|m| m.source_container_id.clone())
             .unwrap_or_else(|| spec.old_parent_id.to_owned());
+        retarget_unsynced_container_create_in_tx(
+            tx,
+            spec.container_id,
+            spec.target_parent_id,
+            spec.now_iso,
+        )?;
         if original_source == spec.target_parent_id {
             let _ = delete_local_intent_by_lane_subject(
                 tx,
                 LocalIntentLane::ContainerMove,
                 spec.container_id,
-            )?;
-            retarget_unsynced_container_create_in_tx(
-                tx,
-                spec.container_id,
-                spec.target_parent_id,
-                spec.now_iso,
             )?;
             return Ok(false);
         }

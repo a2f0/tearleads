@@ -170,4 +170,4 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 #[path = "tests_create_adoption_backoff.rs"]
-mod tests_backoff;
+pub(crate) mod tests_backoff;

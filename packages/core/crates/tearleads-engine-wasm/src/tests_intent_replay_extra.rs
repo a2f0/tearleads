@@ -289,9 +289,8 @@ fn step_and_refuse_create(
     code: &str,
     expected: &str,
 ) -> Value {
-    use crate::host_bridge::HostStoragePort;
-    use tearleads_client::repos::intent_ops::get_local_intent;
-    use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+    use crate::sync_intent_reconcile::tests_backoff::read_create;
+    use tearleads_client::repos::intents::LocalIntentSyncStatus;
     let step = call_ok(host, state, "syncStep", &json!({}));
     let (req, _, url, _) = find_http_effect(&step).expect("child projection query");
     assert!(
@@ -307,10 +306,7 @@ fn step_and_refuse_create(
         status,
         &json!({ "code": code, "error": code }),
     );
-    let mut storage = HostStoragePort::new(host);
-    let intent = get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, child_id)
-        .unwrap()
-        .unwrap();
+    let intent = read_create(host, child_id);
     assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(intent.failure_code.as_deref(), Some(expected));
     delivered
@@ -364,9 +360,8 @@ pub(crate) fn assert_other_org_runs_and_parks(
 
 #[test]
 fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backoff() {
-    use crate::host_bridge::HostStoragePort;
-    use tearleads_client::repos::intent_ops::get_local_intent;
-    use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+    use crate::sync_intent_reconcile::tests_backoff::read_create;
+    use tearleads_client::repos::intents::LocalIntentSyncStatus;
 
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
@@ -393,12 +388,8 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "two_factor_required",
     );
     assert_other_org_runs_and_parks(&host, &mut state, &after_403, &child_id);
-    let mut storage = HostStoragePort::new(&host);
     assert_eq!(
-        get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &sibling_id)
-            .unwrap()
-            .unwrap()
-            .sync_status,
+        read_create(&host, &sibling_id).sync_status,
         LocalIntentSyncStatus::Denied
     );
 
@@ -463,4 +454,41 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
     assert!(url3.contains("/containers/writer-projections/query"));
+}
+
+#[test]
+fn hydrated_create_targeting_parked_local_parent_adopts_and_allows_discard() {
+    use crate::host_bridge::HostStoragePort;
+    use crate::sync_intent_reconcile::tests_backoff::{drive_two_step_adoption, read_create};
+    use crate::tests_child_projection_fixtures::build_adopted_child_projection_batch;
+    use tearleads_client::repos::intents::{LocalIntentSyncStatus, upsert_local_intent};
+
+    let (host, mut state, actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let g = crate::tests_create_adoption_recovery::create_child_id(&host, &mut state, ROOT_ID, "G");
+    let f = hydrated_child(&host, &mut state, "F");
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let (mut g_int, mut f_int) = (read_create(&host, &g), read_create(&host, &f));
+        g_int.sync_status = LocalIntentSyncStatus::Blocked;
+        g_int.failure_code = Some("foreign_container_create".to_owned());
+        f_int.target_container_id.clone_from(&g);
+        upsert_local_intent(&mut storage, &g_int).unwrap();
+        upsert_local_intent(&mut storage, &f_int).unwrap();
+    }
+    upsert_synced_ctr(&host, &mut state, &f, Some(&g), "F", None);
+
+    let (ctr_b, doc_b) = build_adopted_child_projection_batch(&host, ORG_ID, ROOT_ID, &f, &actor);
+    let _ = drive_two_step_adoption(&host, &mut state, &f, &ctr_b, &doc_b);
+    assert_eq!(
+        read_create(&host, &f).sync_status,
+        LocalIntentSyncStatus::Synced
+    );
+    let mv = json!({ "containerId": f, "targetParentId": ROOT_ID });
+    let _ = call_ok(&host, &mut state, "moveContainer", &mv);
+    let disc = json!({ "containerId": g });
+    assert_eq!(
+        call_ok(&host, &mut state, "discardBlockedContainerCreate", &disc)["discarded"],
+        true
+    );
 }
