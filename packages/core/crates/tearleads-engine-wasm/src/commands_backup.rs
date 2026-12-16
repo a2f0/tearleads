@@ -19,11 +19,13 @@ use crate::session_state::InstalledBlobEncryption;
 /// Upper bound on single-call backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (256 MiB).
 ///
-/// Sync WASM and native hosts transfer archives and 4 MiB streaming chunks over
-/// binary Protobuf (`EngineBackupService`, zero base64); `AsyncEngineHost`
-/// bridges still use JSON+base64 until async Protobuf transport lands. Prefer
-/// the chunked streaming RPCs for large browser Dedicated Worker backups so
-/// WASM linear memory stays bounded.
+/// Sync WASM, native hosts, and `AsyncEngineHost` channels providing
+/// `callRawProto` (such as Electrobun's binary loopback bridge) transfer
+/// archives and 4 MiB streaming chunks over binary Protobuf
+/// (`EngineBackupService`, zero base64); channels without `callRawProto`
+/// (currently Capacitor) fall back to JSON+base64. Prefer the chunked
+/// streaming RPCs for large browser Dedicated Worker backups so WASM linear
+/// memory stays bounded.
 pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 
 pub(crate) type HostEncryptedBlobStore<'a, H> =

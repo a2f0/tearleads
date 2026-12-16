@@ -98,20 +98,25 @@ export function createElectrobunNativeBridgeClient(
 
   return {
     async postBinary(path, body, extraHeaders) {
-      const response = await fetchImpl(path, {
-        body: new Uint8Array(body),
-        headers: authHeaders({
-          ...extraHeaders,
-          "content-type": "application/octet-stream",
-        }),
-        method: "POST",
-      });
-      if (!response.ok) {
-        throw new Error(
-          `Electrobun native bridge binary request to ${path} failed (${await readErrorDetail(response)}).`,
-        );
+      const requestCopy = new Uint8Array(body);
+      try {
+        const response = await fetchImpl(path, {
+          body: requestCopy,
+          headers: authHeaders({
+            ...extraHeaders,
+            "content-type": "application/octet-stream",
+          }),
+          method: "POST",
+        });
+        if (!response.ok) {
+          throw new Error(
+            `Electrobun native bridge binary request to ${path} failed (${await readErrorDetail(response)}).`,
+          );
+        }
+        return new Uint8Array(await response.arrayBuffer());
+      } finally {
+        requestCopy.fill(0);
       }
-      return new Uint8Array(await response.arrayBuffer());
     },
     postEmpty,
     async postJson(path, payload, options) {

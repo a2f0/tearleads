@@ -278,18 +278,18 @@ export type EngineProtoBackupMethodKey =
   | "finishBackupRestore"
   | "readBackupExportChunk";
 
+export type AsyncifyMethods<T> = {
+  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<R>
+    : T[K];
+};
+
 type EngineBackupMethods = Pick<
   EngineDomainMethods & EngineWorkflowMethods,
   EngineProtoBackupMethodKey
 >;
 
-type AsyncBackupMethods = {
-  readonly [K in keyof EngineBackupMethods]: EngineBackupMethods[K] extends (
-    ...args: infer A
-  ) => infer R
-    ? (...args: A) => Promise<R>
-    : EngineBackupMethods[K];
-};
+type AsyncBackupMethods = AsyncifyMethods<EngineBackupMethods>;
 
 export function createBackupProtoMethods(
   clients: EngineProtoClients,

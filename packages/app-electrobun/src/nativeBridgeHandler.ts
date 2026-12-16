@@ -21,7 +21,7 @@ import type { NativeKeystoreManager } from "./nativeKeystoreManager";
 
 // Bounds the outer HTTP JSON RPC envelope with headroom above
 // MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for JSON string escaping.
-const MAX_ENGINE_JSON_REQUEST_BYTES = 368 * 1024 * 1024;
+export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
 // Matches MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for raw binary Protobuf
 // RpcRequest payloads sent to tearleads_native_engine_proto_call.
 const MAX_ENGINE_PROTO_REQUEST_BYTES = 360 * 1024 * 1024;
@@ -138,7 +138,7 @@ async function handleEngineRequest(
   }
   let body: object | null;
   try {
-    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+    body = await readJsonObject(req, MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES);
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       return jsonNoStore({ message: error.message, ok: false }, 413);
@@ -200,9 +200,15 @@ async function handleEngineProtoRequest(
     if (!result.ok) {
       return textNoStore(result.message, result.status);
     }
-    const body = new Uint8Array(result.responseBytes);
-    result.responseBytes.fill(0);
-    return new Response(body, {
+    // Hand the owned ArrayBuffer directly to Response to avoid doubling memory
+    // on large backup archives (takeNativeOutputBytes returns an owned buffer).
+    const responseBody: BodyInit =
+      result.responseBytes.buffer instanceof ArrayBuffer &&
+      result.responseBytes.byteOffset === 0 &&
+      result.responseBytes.byteLength === result.responseBytes.buffer.byteLength
+        ? result.responseBytes.buffer
+        : new Uint8Array(result.responseBytes);
+    return new Response(responseBody, {
       headers: {
         ...NO_STORE_HEADERS,
         "Content-Type": "application/octet-stream",

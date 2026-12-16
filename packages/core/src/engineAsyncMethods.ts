@@ -18,6 +18,7 @@ import type {
   EngineDomainMethods,
 } from "./engineCommandTypes";
 import { createAsyncMutationMethods } from "./engineMutationMethods";
+import type { AsyncifyMethods } from "./engineProtoBackupMethods";
 import { createAsyncEngineProtoMethods } from "./engineProtoMethods";
 import { createAsyncQueryMethods } from "./engineQueryMethods";
 import { createAsyncSessionMethods } from "./engineSessionMethods";
@@ -59,12 +60,6 @@ export type AsyncEngineCallJson = (
   method: string,
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
-
-type AsyncifyMethods<T> = {
-  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<R>
-    : T[K];
-};
 
 export interface AsyncEngineSliceMethods {
   listSliceRevisions(): Promise<

@@ -83,7 +83,7 @@ export function assertBoundedPayload(bytes: Uint8Array, label: string): void {
   if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
     throw new TearleadsCoreError(
       ErrorCode.INVALID_ARGUMENT,
-      `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
+      `${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
     );
   }
 }

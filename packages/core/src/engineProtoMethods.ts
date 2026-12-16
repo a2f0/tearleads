@@ -1,5 +1,6 @@
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import {
+  type AsyncifyMethods,
   createAsyncBackupProtoMethods,
   createBackupProtoMethods,
   type EngineProtoBackupMethodKey,
@@ -69,13 +70,8 @@ export type EngineProtoDomainMethods = Pick<
   EngineProtoMethodKey
 >;
 
-export type AsyncEngineProtoDomainMethods = {
-  readonly [K in keyof EngineProtoDomainMethods]: EngineProtoDomainMethods[K] extends (
-    ...args: infer A
-  ) => infer R
-    ? (...args: A) => Promise<R>
-    : EngineProtoDomainMethods[K];
-};
+export type AsyncEngineProtoDomainMethods =
+  AsyncifyMethods<EngineProtoDomainMethods>;
 
 function encodeSort(sort: EngineBlobInfoSortInput): {
   readonly direction: BlobInfoSortDirection;

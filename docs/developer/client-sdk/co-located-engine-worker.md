@@ -128,9 +128,10 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
   - [`createDirectEngineTransport`](../../../packages/client-sdk/src/engine/directEngineTransport.ts)
     for in-process `NativeEngineHost` or `EngineWasmHost` handles.
   - [`createRemoteEngineTransport`](../../../packages/client-sdk/src/engine/remoteEngineTransport.ts)
-    for WebView-to-native JSON-RPC bridges in Electrobun
-    ([`electrobunNativeEngineClient.ts`](../../../packages/app-electrobun/src/renderer/electrobunNativeEngineClient.ts))
-    and Capacitor
+    for WebView-to-native bridges in Electrobun
+    ([`electrobunNativeEngineClient.ts`](../../../packages/app-electrobun/src/renderer/electrobunNativeEngineClient.ts),
+    which routes migrated `tearleads.engine.*` services over binary Protobuf
+    via `callRawProto` and unmigrated commands over JSON-RPC) and Capacitor
     ([`capacitorNativeEngineClient.ts`](../../../packages/app-capacitor/src/native/capacitorNativeEngineClient.ts)).
 - [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx),
   [`useEngineSliceSnapshot`](../../../packages/app/src/providers/sdk/useTearleadsSubscription.ts),

@@ -40,6 +40,30 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     });
   }
 
+  function authedProtoRequest(
+    body: Uint8Array,
+    connectionId?: string,
+    extraHeaders?: Record<string, string>,
+  ): Request {
+    return new Request(
+      `http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PROTO_PATH}`,
+      {
+        body: new Uint8Array(body),
+        headers: {
+          "content-type": "application/octet-stream",
+          host: "127.0.0.1:3002",
+          origin: "http://127.0.0.1:3002",
+          [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+          ...(connectionId !== undefined
+            ? { [ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]: connectionId }
+            : {}),
+          ...extraHeaders,
+        },
+        method: "POST",
+      },
+    );
+  }
+
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-handler-"));
     token = createNativeBridgeToken();
@@ -154,42 +178,68 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     expect((await handler(oversized))?.status).toBe(413);
 
     // Binary proto endpoint rejects missing connection header, unopened handles,
-    // and oversized bodies, and echoes binary responses once opened.
+    // oversized bodies, and backend exceptions cleanly.
+    expect(
+      (await handler(authedProtoRequest(new Uint8Array([1, 2, 3]))))?.status,
+    ).toBe(400);
     expect(
       (
         await handler(
-          new Request(
-            `http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PROTO_PATH}`,
-            {
-              body: new Uint8Array([1, 2, 3]),
-              headers: {
-                "content-type": "application/octet-stream",
-                host: "127.0.0.1:3002",
-                origin: "http://127.0.0.1:3002",
-                [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
-              },
-              method: "POST",
-            },
-          ),
+          authedProtoRequest(new Uint8Array([1]), "e-proto", {
+            "content-length": String(400 * 1024 * 1024),
+          }),
+        )
+      )?.status,
+    ).toBe(413);
+    expect(
+      (
+        await handler(
+          authedProtoRequest(new Uint8Array([1, 2, 3]), "unopened-conn"),
         )
       )?.status,
     ).toBe(400);
-    const oversizedProto = new Request(
-      `http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PROTO_PATH}`,
-      {
-        body: new Uint8Array([1]),
-        headers: {
-          "content-length": String(400 * 1024 * 1024),
-          "content-type": "application/octet-stream",
-          host: "127.0.0.1:3002",
-          origin: "http://127.0.0.1:3002",
-          [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
-          [ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]: "e-proto",
+
+    const throwingManager = new NativeEngineManager({
+      backend: {
+        openMemory: () => ({
+          callRawJson: () => '{"ok":true,"result":{}}',
+          callRawProto: () => {
+            throw new Error("native proto panic");
+          },
+          close: () => undefined,
+        }),
+        openPersistent: () => {
+          throw new Error("unexpected persistent open");
         },
-        method: "POST",
       },
+      engineDir: join(rootDir, "native-engine-throw"),
+    });
+    const throwingHandler = createNativeBridgeHandler({
+      authPolicy: {
+        allowedHost: "127.0.0.1:3002",
+        allowedOrigin: "http://127.0.0.1:3002",
+        token,
+      },
+      engineManager: throwingManager,
+    });
+    await throwingHandler(
+      authedRequest(ELECTROBUN_NATIVE_ENGINE_PATH, {
+        connectionId: "boom",
+        method: "open",
+        params: {
+          cipher: "chacha20",
+          dbName: "boom",
+          key: "",
+          persistence: "memory",
+        },
+      }),
     );
-    expect((await handler(oversizedProto))?.status).toBe(413);
+    const failedProto = await throwingHandler(
+      authedProtoRequest(new Uint8Array([1]), "boom"),
+    );
+    expect(failedProto?.status).toBe(500);
+    expect(await failedProto?.text()).toContain("native proto panic");
+    throwingManager.closeAll();
   });
 
   test("reads preload bridge config, drives engine ping and wipe, and surfaces HTTP failures", async () => {
@@ -251,10 +301,23 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     await bridgeClient.wipeStorage();
     expect(existsSync(engineDir)).toBe(false);
 
+    let capturedBinaryBody: Uint8Array | undefined;
     const failingClient = createElectrobunNativeBridgeClient(
       token,
-      async () => new Response("Denied", { status: 403 }),
+      async (_path, init) => {
+        if (init?.body instanceof Uint8Array) {
+          capturedBinaryBody = init.body;
+        }
+        return new Response("Denied", { status: 403 });
+      },
     );
+    await expect(
+      failingClient.postBinary(
+        ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+        new Uint8Array([9, 8, 7]),
+      ),
+    ).rejects.toThrow("Denied");
+    expect(capturedBinaryBody).toEqual(new Uint8Array([0, 0, 0]));
     await expect(
       failingClient.postJson(ELECTROBUN_NATIVE_ENGINE_PATH, {}),
     ).rejects.toThrow("Denied");
