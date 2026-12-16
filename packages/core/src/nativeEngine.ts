@@ -1,14 +1,12 @@
 import { FFIType, JSCallback, ptr } from "bun:ffi";
 import { fromBinary } from "@bufbuild/protobuf";
-import { createEngineDomainMethods } from "./engineCommands";
 import type { EngineDomainMethods } from "./engineCommandTypes";
+import { createEngineProtoMethods } from "./engineProtoMethods";
 import type { EngineSliceMethods } from "./engineSliceTypes";
-import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
   MAX_ENGINE_WASM_REQUEST_BYTES,
   resolveBlobEncryptionConfig,
 } from "./engineWasmState";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type { EngineWasmBlobEncryption } from "./engineWasmTypes";
 import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
@@ -154,21 +152,6 @@ function toNativeError(
 function isRpcErrorResponse(respBytes: Uint8Array): boolean {
   if (tryUnwrapRpcPayload(respBytes) !== undefined) return false;
   return fromBinary(RpcResponseSchema, respBytes).result.case === "error";
-}
-
-function unwrapWithGuard(
-  parsed: unknown,
-  guard: GuardHandle | undefined,
-): Record<string, unknown> {
-  try {
-    return unwrapEnvelope(parsed);
-  } catch (error) {
-    const captured = guard?.takeError();
-    if (captured instanceof Error) {
-      throw captured;
-    }
-    throw error;
-  }
 }
 
 function defaultFillRandom(dest: Uint8Array): void {
@@ -336,15 +319,6 @@ function wrapEngineHandle(
     dispatch: callRawProto,
   });
 
-  const callJson = (
-    method: string,
-    params: Record<string, unknown> = {},
-  ): Record<string, unknown> =>
-    unwrapWithGuard(
-      JSON.parse(callRawJson(JSON.stringify({ method, params }))),
-      guard,
-    );
-
   const close = (): void => {
     if (closed) return;
     closed = true;
@@ -359,8 +333,7 @@ function wrapEngineHandle(
   installInitialBlobKey(transport, close, options);
 
   return {
-    ...createEngineDomainMethods(callJson, runtimePeerSeed, transport),
-    ...createEngineWasmSyncMethods(callJson, runtimePeerSeed),
+    ...createEngineProtoMethods(transport, runtimePeerSeed),
     callRawJson,
     callRawProto,
     close,

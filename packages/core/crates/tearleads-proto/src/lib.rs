@@ -162,18 +162,43 @@ zeroize_on_drop! {
     engine::v1::SetTextSessionEdit => [text],
     engine::v1::SpliceTextSessionEdit => [insert],
     engine::v1::SetFieldSessionEdit => [value],
-    engine::v1::DocumentHistoryView => [text],
     engine::v1::InspectDocumentHistoryRequest => [snapshot_bytes],
     engine::v1::AuthoredPrincipalMutation => [request_json],
-    engine::v1::CalendarItem => [title, location, notes],
-    engine::v1::CalendarSourceSummary => [title, description],
+    engine::v1::SearchDocumentsRequest => [query],
+    engine::v1::ContainerSearchItem => [title],
+    engine::v1::CalendarItem => [title, location, notes, document_title],
+    engine::v1::CalendarSourceSummary => [title, description, container_name],
     engine::v1::ContactSummary => [first_name, last_name, nickname, birthday],
     engine::v1::ContactIdentityCandidate => [first_name, last_name, nickname],
     engine::v1::PendingQueuedUpdateItem => [title],
     engine::v1::PendingAttachmentUploadItem => [name, title],
+    engine::v1::PendingContentDownloadItem => [title],
+    engine::v1::PendingAttachmentDownloadItem => [title, file_name],
+    engine::v1::CompletedDocumentDownloadItem => [title],
+    engine::v1::CompletedContainerDownloadItem => [title],
+    engine::v1::CompletedAttachmentDownloadItem => [file_name, title],
+    engine::v1::SyncLoginWsTicket => [ticket],
+    engine::v1::SyncSetSessionRequest => [token],
+    engine::v1::SyncAuthorCredentials => [signer_secret_key],
+    engine::v1::SyncDeliverHttpResponseRequest => [body],
+    engine::v1::SyncOnWsFrameRequest => [text],
+    engine::v1::UnwrapContainerKeksRequest => [projection_json],
+    engine::v1::RemoteContainerMutationRequest => [params_json],
+    engine::v1::RemoteAuthWorkflowRequest => [params_json],
+    engine::v1::RemoteOrgWorkflowRequest => [params_json],
+    engine::v1::RemoteRootAdminRequest => [params_json],
+    engine::v1::TakeRemoteWorkflowResultRequest => [claim_token],
+    engine::v1::TakeRemoteWorkflowResultResponse => [data_json],
+    engine::v1::SeedLocalSyncRefusalsRequest => [signing_private_key],
 }
 
 fn zeroize_string_map<S>(map: &mut std::collections::HashMap<String, String, S>) {
+    for value in map.values_mut() {
+        value.zeroize();
+    }
+}
+
+fn zeroize_bytes_map<S>(map: &mut std::collections::HashMap<String, Vec<u8>, S>) {
     for value in map.values_mut() {
         value.zeroize();
     }
@@ -236,6 +261,50 @@ impl Drop for engine::v1::DocumentSessionSnapshot {
     }
 }
 
+impl Drop for engine::v1::DocumentHistoryView {
+    fn drop(&mut self) {
+        self.title.zeroize();
+        self.text.zeroize();
+        zeroize_string_map(&mut self.structured_fields);
+    }
+}
+
+impl Drop for engine::v1::SyncCallerUnwrapKeys {
+    fn drop(&mut self) {
+        zeroize_bytes_map(&mut self.user_secret_keys_by_fingerprint);
+        zeroize_bytes_map(&mut self.group_secret_keys_by_epoch_id);
+    }
+}
+
+impl Drop for engine::v1::SyncInstallCredentialsRequest {
+    fn drop(&mut self) {
+        self.runtime_peer_seed.zeroize();
+        zeroize_bytes_map(&mut self.known_keks);
+    }
+}
+
+impl Drop for engine::v1::UnwrapContainerKeksResponse {
+    fn drop(&mut self) {
+        zeroize_bytes_map(&mut self.keys_by_epoch_id);
+    }
+}
+
+impl Drop for engine::v1::SeedLocalContinuityRequest {
+    fn drop(&mut self) {
+        self.signing_private_key.zeroize();
+        self.epoch1_user_encryption_secret_key.zeroize();
+        zeroize_bytes_map(&mut self.assets);
+    }
+}
+
+impl Drop for engine::v1::SeedVerifyLocalRequest {
+    fn drop(&mut self) {
+        self.signing_private_key.zeroize();
+        self.epoch1_user_encryption_secret_key.zeroize();
+        zeroize_bytes_map(&mut self.assets);
+    }
+}
+
 impl Drop for v1::RpcResponse {
     fn drop(&mut self) {
         if let Some(v1::rpc_response::Result::Payload(payload)) = &mut self.result {
@@ -286,8 +355,9 @@ impl Drop for engine::v1::SendWebSocketEffect {
 #[cfg(test)]
 mod tests {
     use super::engine::v1::{
-        EngineSliceServiceHandler, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
-        SliceRevisionEntry, dispatch_engine_slice_service,
+        EngineSliceServiceHandler, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
+        ListSliceRevisionsRequest, ListSliceRevisionsResponse, SliceRevisionEntry,
+        dispatch_engine_slice_service,
     };
     use prost::Message as _;
 
@@ -308,6 +378,18 @@ mod tests {
                     slice: "runtime".to_owned(),
                     revision: self.calls,
                 }],
+            })
+        }
+
+        fn get_slice_snapshot(
+            &mut self,
+            _request: GetSliceSnapshotRequest,
+        ) -> Result<GetSliceSnapshotResponse, Self::Error> {
+            self.calls += 1;
+            Ok(GetSliceSnapshotResponse {
+                slice: "runtime".to_owned(),
+                revision: self.calls,
+                state: None,
             })
         }
     }

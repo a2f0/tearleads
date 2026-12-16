@@ -70,6 +70,7 @@ pub(crate) fn opt_bool(
 }
 
 #[inline(never)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn opt_limit(
     params: &Value,
     field: &str,

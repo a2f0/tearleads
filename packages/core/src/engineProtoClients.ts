@@ -27,6 +27,10 @@ import {
   createEngineQueryServiceClient,
 } from "./generated/tearleads/engine/v1/queries_client";
 import {
+  createAsyncEngineRemoteWorkflowServiceClient,
+  createEngineRemoteWorkflowServiceClient,
+} from "./generated/tearleads/engine/v1/remote_client";
+import {
   createAsyncEngineDocumentSessionServiceClient,
   createEngineDocumentSessionServiceClient,
 } from "./generated/tearleads/engine/v1/sessions_client";
@@ -34,6 +38,10 @@ import {
   createAsyncEngineSliceServiceClient,
   createEngineSliceServiceClient,
 } from "./generated/tearleads/engine/v1/slices_client";
+import {
+  createAsyncEngineSyncServiceClient,
+  createEngineSyncServiceClient,
+} from "./generated/tearleads/engine/v1/sync_client";
 import {
   createAsyncEngineSystemServiceClient,
   createEngineSystemServiceClient,
@@ -106,8 +114,10 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     documents: createEngineDocumentServiceClient(transport),
     org: createEngineOrgServiceClient(transport),
     queries: createEngineQueryServiceClient(transport),
+    remote: createEngineRemoteWorkflowServiceClient(transport),
     sessions: createEngineDocumentSessionServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),
+    sync: createEngineSyncServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
     vfs: createEngineVfsServiceClient(transport),
@@ -135,8 +145,10 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     documents: createAsyncEngineDocumentServiceClient(transport),
     org: createAsyncEngineOrgServiceClient(transport),
     queries: createAsyncEngineQueryServiceClient(transport),
+    remote: createAsyncEngineRemoteWorkflowServiceClient(transport),
     sessions: createAsyncEngineDocumentSessionServiceClient(transport),
     slices: createAsyncEngineSliceServiceClient(transport),
+    sync: createAsyncEngineSyncServiceClient(transport),
     system: createAsyncEngineSystemServiceClient(transport),
     thumbnails: createAsyncEngineThumbnailServiceClient(transport),
     vfs: createAsyncEngineVfsServiceClient(transport),

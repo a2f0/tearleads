@@ -34,6 +34,21 @@ fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
     diff == 0
 }
 
+/// Validates and hashes a caller-supplied `claimToken` nonce (16..=256 visible ASCII chars).
+pub(crate) fn validate_claim_token_str(token: &str) -> Result<[u8; 32], (&'static str, String)> {
+    if !(MIN_CLAIM_TOKEN_LEN..=MAX_CLAIM_TOKEN_LEN).contains(&token.len())
+        || !token.bytes().all(|b| (0x21..=0x7E).contains(&b))
+    {
+        return Err((
+            "invalid_params",
+            format!(
+                "'claimToken' must be {MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} visible ASCII characters"
+            ),
+        ));
+    }
+    Ok(sha256_bytes(token.as_bytes()))
+}
+
 /// Validates and hashes an optional caller-supplied `claimToken` nonce
 /// (16..=256 characters) used to bind sensitive workflow outputs strictly to
 /// the caller that initiated the workflow.
@@ -43,10 +58,7 @@ pub(crate) fn parse_optional_claim_token_digest(
     let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    let Some(token) = raw.as_str().filter(|s| {
-        (MIN_CLAIM_TOKEN_LEN..=MAX_CLAIM_TOKEN_LEN).contains(&s.len())
-            && s.bytes().all(|b| (0x21..=0x7E).contains(&b))
-    }) else {
+    let Some(token) = raw.as_str() else {
         return Err((
             "invalid_params",
             format!(
@@ -54,7 +66,7 @@ pub(crate) fn parse_optional_claim_token_digest(
             ),
         ));
     };
-    Ok(Some(sha256_bytes(token.as_bytes())))
+    validate_claim_token_str(token).map(Some)
 }
 
 /// Returns `true` for every remote workflow operation whose output can carry
@@ -358,12 +370,34 @@ pub(crate) fn encode_step_limit_result(
     )
 }
 
+/// Core one-shot sensitive workflow claim shared by Protobuf and JSON handlers.
+pub(crate) fn take_remote_workflow_result_core(
+    state: &mut WasmEngineState,
+    workflow_id: u64,
+    claim_token: &str,
+) -> Result<Option<StoredSensitiveWorkflowResult>, (&'static str, String)> {
+    if workflow_id == 0 {
+        return Err((
+            "invalid_params",
+            "'workflowId' must be a positive integer".to_owned(),
+        ));
+    }
+    let claim_digest = validate_claim_token_str(claim_token)?;
+    let Some(sync) = state.sync.as_mut() else {
+        return Ok(None);
+    };
+    Ok(sync
+        .sensitive_workflow_results
+        .take(workflow_id, &claim_digest))
+}
+
 /// One-shot command: `takeRemoteWorkflowResult`.
 ///
 /// Requires both `workflowId` and the initiator's high-entropy `claimToken`
 /// nonce (verified via constant-time SHA-256 comparison). Pops and zeroizes
 /// the unredacted sensitive payload directly into the RPC response without
 /// broadcasting it on `syncStatus`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_take_remote_workflow_result(
     state: &mut WasmEngineState,
     params: &Value,
@@ -378,21 +412,18 @@ pub(crate) fn cmd_take_remote_workflow_result(
                 "'workflowId' must be a positive integer".to_owned(),
             )
         })?;
-    let claim_digest = parse_optional_claim_token_digest(params)?.ok_or_else(|| {
-        (
-            "invalid_params",
-            format!(
-                "missing 'claimToken' string ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)"
-            ),
-        )
-    })?;
-    let Some(sync) = state.sync.as_mut() else {
-        return Ok(json!({ "found": false, "workflowId": workflow_id }));
-    };
-    let Some(stored) = sync
-        .sensitive_workflow_results
-        .take(workflow_id, &claim_digest)
-    else {
+    let claim_token = params
+        .get("claimToken")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                format!(
+                    "missing 'claimToken' string ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)"
+                ),
+            )
+        })?;
+    let Some(stored) = take_remote_workflow_result_core(state, workflow_id, claim_token)? else {
         return Ok(json!({ "found": false, "workflowId": workflow_id }));
     };
     let data: Value = serde_json::from_slice(&stored.payload_json)

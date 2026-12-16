@@ -67,7 +67,7 @@ const DELETE_CONTAINERS_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
-fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> ContainerSummary {
+pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> ContainerSummary {
     let c = item.record;
     let sync_state = match item.sync_state {
         ContainerSyncStateKind::LocalOnly => ContainerSyncState::LocalOnly,

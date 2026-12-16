@@ -2,15 +2,20 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
-use zeroize::{Zeroize as _, Zeroizing};
+#[cfg(not(target_arch = "wasm32"))]
+use zeroize::Zeroize as _;
+use zeroize::Zeroizing;
 
 use crate::backup_stream_store::BackupStreamSessionStore;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
@@ -287,9 +292,21 @@ impl WasmEngineState {
 
     /// Snapshots observable sync-status fields (without transient effects) to
     /// detect whether a sync step actually changed runtime/queue state.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub(crate) fn sync_status_fingerprint(&self) -> Option<Value> {
         self.sync.as_ref().map(|s| s.status_json(&[]))
+    }
+
+    /// Protobuf snapshot of observable sync-status fields (without transient
+    /// effects) used to detect sync delta changes on all targets.
+    #[must_use]
+    pub(crate) fn sync_status_proto_fingerprint(
+        &self,
+    ) -> Option<tearleads_proto::engine::v1::SyncStatus> {
+        self.sync
+            .as_ref()
+            .map(|s| crate::proto_sync_status::encode_sync_status_proto(s, &[], None))
     }
 
     /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the
@@ -299,6 +316,7 @@ impl WasmEngineState {
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
     /// key and non-empty namespace are available.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resolve_blob_encryption(
         &self,
         params: &Value,
@@ -336,6 +354,35 @@ impl WasmEngineState {
         let (key, ns) = decode_raw_blob_key(raw_key, namespace, "blobKey")?;
         Ok(InstalledBlobEncryption::new(key, ns))
     }
+    pub(crate) fn require_sync_ref(&self) -> Result<&WasmSyncRuntime, (&'static str, String)> {
+        self.sync.as_ref().ok_or_else(sync_not_initialized_err)
+    }
+
+    pub(crate) fn require_sync_mut(
+        &mut self,
+    ) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
+        self.sync.as_mut().ok_or_else(sync_not_initialized_err)
+    }
+
+    pub(crate) fn split_sync_mut(
+        &mut self,
+    ) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)>
+    {
+        let Self {
+            ref blob_encryption,
+            ref mut sync,
+            ..
+        } = *self;
+        let runtime = sync.as_mut().ok_or_else(sync_not_initialized_err)?;
+        Ok((runtime, blob_encryption.as_ref()))
+    }
+}
+
+pub(crate) fn sync_not_initialized_err() -> (&'static str, String) {
+    (
+        "sync_not_initialized",
+        "sync runtime is not initialized; call syncInit first".to_owned(),
+    )
 }
 
 pub(crate) type DecodedBlobKey = (Zeroizing<[u8; 32]>, String);
@@ -363,6 +410,7 @@ pub(crate) fn decode_raw_blob_key(
     Ok((Zeroizing::new(key_arr), namespace.to_owned()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode_blob_key_params(
     params: &Value,
 ) -> Result<DecodedBlobKey, (&'static str, String)> {

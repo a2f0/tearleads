@@ -204,7 +204,7 @@ impl WasmSyncRuntime {
         confirm_root_child_listing: bool,
         include_active_root_child_lane: bool,
         organization_id: Option<&str>,
-    ) -> Result<serde_json::Value, (&'static str, String)> {
+    ) -> Result<Vec<tearleads_client::execution::HostEffect>, (&'static str, String)> {
         self.engine
             .ensure_active()
             .map_err(crate::cmd_errors::sync_err)?;

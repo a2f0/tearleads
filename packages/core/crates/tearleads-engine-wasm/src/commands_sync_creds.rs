@@ -2,7 +2,9 @@
 //! unwrap keys, optional runtime peer seed, and trust maps into
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -23,16 +25,37 @@ use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
+    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
+use zeroize::Zeroizing;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::req_str;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
     parse_signer_public_keys, parse_user_targets,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
+
+pub(crate) enum SyncAuthorInputCore {
+    Explicit(ContainerMutationAuthor),
+    Enrolled {
+        organization_id: String,
+        signer_user_id: String,
+    },
+}
+
+pub(crate) struct SyncInstallCredentialsCoreInput {
+    pub(crate) author: SyncAuthorInputCore,
+    pub(crate) caller_keys: CallerUnwrapKeys,
+    pub(crate) user_targets: StringMap<UserEncryptionTarget>,
+    pub(crate) group_policies: StringMap<GroupPrincipalPolicyRef>,
+    pub(crate) signer_public_keys: WriterKeyMap,
+    pub(crate) known_keks: StringMap<Zeroizing<[u8; 32]>>,
+    pub(crate) runtime_peer_seed: String,
+}
 
 type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
 
@@ -43,47 +66,62 @@ struct SelfEnrolledChainSeed {
     device_pk: Vec<u8>,
 }
 
-fn resolve_enrolled_author(
-    params: &Value,
+fn resolve_author_core(
+    author: SyncAuthorInputCore,
     enrolled: Option<&EnrolledDevice>,
 ) -> Result<(ContainerMutationAuthor, bool), (&'static str, String)> {
+    match author {
+        SyncAuthorInputCore::Explicit(explicit) => Ok((explicit, false)),
+        SyncAuthorInputCore::Enrolled {
+            organization_id,
+            signer_user_id,
+        } => {
+            let (row, keys) = enrolled.ok_or_else(|| {
+                (
+                    "sync_error",
+                    "useEnrolledDeviceSigner requested without an active enrolled device"
+                        .to_owned(),
+                )
+            })?;
+            let signer_device_id = device_signer_name(&keys.device_id, &row.chain_state_hash)
+                .ok_or_else(|| {
+                    (
+                        "sync_error",
+                        "enrolled device is missing a valid device signer name (deviceId/chainStateHash)"
+                            .to_owned(),
+                    )
+                })?;
+            Ok((
+                ContainerMutationAuthor {
+                    organization_id,
+                    signer_user_id,
+                    signer_device_id,
+                    signer_public_key: keys.signing_public_key.clone(),
+                    signer_secret_key: keys.signing_secret_key.clone(),
+                },
+                true,
+            ))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'static str, String)> {
     let use_enrolled = params
         .get("author")
         .and_then(|a| a.get("useEnrolledDeviceSigner"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if !use_enrolled {
-        return parse_author(params).map(|author| (author, false));
+        return parse_author(params).map(SyncAuthorInputCore::Explicit);
     }
     let obj = params
         .get("author")
         .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
-    let organization_id = req_str(obj, "organizationId")?.to_owned();
-    let signer_user_id = req_str(obj, "signerUserId")?.to_owned();
-    let (row, keys) = enrolled.ok_or_else(|| {
-        (
-            "sync_error",
-            "useEnrolledDeviceSigner requested without an active enrolled device".to_owned(),
-        )
-    })?;
-    let signer_device_id =
-        device_signer_name(&keys.device_id, &row.chain_state_hash).ok_or_else(|| {
-            (
-                "sync_error",
-                "enrolled device is missing a valid device signer name (deviceId/chainStateHash)"
-                    .to_owned(),
-            )
-        })?;
-    Ok((
-        ContainerMutationAuthor {
-            organization_id,
-            signer_user_id,
-            signer_device_id,
-            signer_public_key: keys.signing_public_key.clone(),
-            signer_secret_key: keys.signing_secret_key.clone(),
-        },
-        true,
-    ))
+    Ok(SyncAuthorInputCore::Enrolled {
+        organization_id: req_str(obj, "organizationId")?.to_owned(),
+        signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
+    })
 }
 
 fn validate_sync_author(
@@ -219,11 +257,11 @@ fn merge_root_pin_trust(
     Some(root_pk)
 }
 
-pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
+pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
+    input: SyncInstallCredentialsCoreInput,
+) -> Result<Vec<HostEffect>, (&'static str, String)> {
     let runtime = state.sync.as_mut().ok_or_else(|| {
         (
             "sync_not_initialized",
@@ -248,16 +286,15 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
         .ok()
         .flatten();
 
-    let (author, use_enrolled_author) = resolve_enrolled_author(params, enrolled.as_ref())?;
+    let (author, use_enrolled_author) = resolve_author_core(input.author, enrolled.as_ref())?;
     validate_sync_author(&author, &cfg, use_enrolled_author, enrolled.as_ref())?;
-    let mut caller_keys = parse_caller_keys(params)?;
-    let mut user_targets = parse_user_targets(params)?;
-    let group_policies = parse_group_policies(params)?;
-    let mut signer_public_keys = parse_signer_public_keys(params)?;
-    let known_keks = parse_known_keks(params)?;
-    let runtime_peer_seed = req_str(params, "runtimePeerSeed")?;
+    let mut caller_keys = input.caller_keys;
+    let mut user_targets = input.user_targets;
+    let group_policies = input.group_policies;
+    let mut signer_public_keys = input.signer_public_keys;
+    let known_keks = input.known_keks;
     let peer_id = derive_record_peer_id(
-        runtime_peer_seed,
+        &input.runtime_peer_seed,
         Some(&author.signer_user_id),
         "__executor__",
         None,
@@ -285,7 +322,7 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 
     let mut executor =
         DefaultSyncLaneExecutor::new(author, caller_keys, cfg.app_kind.clone(), peer_id);
-    executor.set_runtime_peer_seed(Some(runtime_peer_seed.to_owned()));
+    executor.set_runtime_peer_seed(Some(input.runtime_peer_seed));
     for target in user_targets.into_values_vec() {
         executor.register_user_target(target);
     }
@@ -313,7 +350,32 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 
     let mut effects = Vec::new();
     runtime.install_credentials(host, executor, &mut effects);
-    Ok(runtime.status_json(&effects))
+    Ok(effects)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let input = SyncInstallCredentialsCoreInput {
+        author: parse_author_input_json(params)?,
+        caller_keys: parse_caller_keys(params)?,
+        user_targets: parse_user_targets(params)?,
+        group_policies: parse_group_policies(params)?,
+        signer_public_keys: parse_signer_public_keys(params)?,
+        known_keks: parse_known_keks(params)?,
+        runtime_peer_seed: req_str(params, "runtimePeerSeed")?.to_owned(),
+    };
+    let effects = install_credentials_core(host, state, input)?;
+    let rt = state.sync.as_ref().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            "sync runtime is not initialized; call syncInit first".to_owned(),
+        )
+    })?;
+    Ok(rt.status_json(&effects))
 }
 
 /// Refreshes the live sync executor's enrolled user encryption keys, self
@@ -400,75 +462,4 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
             &keys.signing_public_key,
         );
     }
-}
-
-pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut crate::session_state::WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = crate::commands_params::req_str(params, "documentId")?.to_owned();
-    let checkpoint_manifest_hash =
-        crate::commands_params::opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
-    state
-        .sync
-        .as_mut()
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-        })?
-        .start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)
-}
-
-pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut crate::session_state::WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
-    };
-    if arr.is_empty() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'containerIds' must not be empty",
-        ));
-    }
-    let mut container_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every entry in 'containerIds' must be a non-empty string",
-            ));
-        };
-        container_ids.push(cid.to_owned());
-    }
-    let include_metadata =
-        crate::commands_params::opt_bool(params, "includeMetadataDocument", false)?;
-    let bypass_cache = crate::commands_params::opt_bool(params, "bypassCache", false)?;
-    state
-        .sync
-        .as_mut()
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-        })?
-        .start_container_projections_query(host, container_ids, include_metadata, bypass_cache)
-}
-
-pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut crate::session_state::WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = crate::commands_params::req_str(params, "documentId")?.to_owned();
-    state
-        .sync
-        .as_mut()
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-        })?
-        .start_document_attachments_list(host, document_id)
 }

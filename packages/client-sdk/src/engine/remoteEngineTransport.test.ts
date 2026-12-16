@@ -475,7 +475,8 @@ describe.if(hasNative)(
           method: "takeRemoteWorkflowResult",
           workflowId: 1,
         });
-        expect(jsonMethods).toEqual(["takeRemoteWorkflowResult"]);
+        expect(jsonMethods).toEqual([]);
+        expect(protoCalls).toBeGreaterThanOrEqual(7);
       } finally {
         await client.close();
       }
