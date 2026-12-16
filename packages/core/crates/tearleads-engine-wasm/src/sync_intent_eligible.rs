@@ -55,6 +55,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
     now_ms: u64,
     waiting_parent: &mut Option<String>,
     cooldown_retry_at: &mut Option<u64>,
+    expired_retry: &mut Option<LocalIntentRecord>,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
     let engine = &runtime.engine;
     for intent in list_local_intents_by_lane_status_bounded(
@@ -116,11 +117,13 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        if let Some(retry_after_ms) = runtime.adoption_retry_until_ms(&intent.subject_id)
-            && now_ms < retry_after_ms
-        {
-            *cooldown_retry_at =
-                Some(cooldown_retry_at.map_or(retry_after_ms, |prev| prev.min(retry_after_ms)));
+        if let Some(retry_after_ms) = runtime.adoption_retry_until_ms(&intent.subject_id) {
+            if now_ms < retry_after_ms {
+                *cooldown_retry_at =
+                    Some(cooldown_retry_at.map_or(retry_after_ms, |prev| prev.min(retry_after_ms)));
+            } else if expired_retry.is_none() {
+                *expired_retry = Some(intent);
+            }
             continue;
         }
         return Ok(Some(intent));
@@ -253,8 +256,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
 ) -> Result<SelectedIntent, SyncError> {
     let engine = &runtime.engine;
     let mut storage = HostStoragePort::new(host);
-    let mut waiting_parent: Option<String> = None;
-    let mut cooldown_retry_at: Option<u64> = None;
+    let (mut waiting_parent, mut cooldown_retry_at, mut expired_create_retry) = (None, None, None);
 
     if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(reconcile)));
@@ -266,6 +268,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         host.now_ms(),
         &mut waiting_parent,
         &mut cooldown_retry_at,
+        &mut expired_create_retry,
     )? {
         return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
             Box::new(intent),
@@ -336,6 +339,11 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     }
     if let Some(work) = select_local_document_create(engine, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(work)));
+    }
+    if let Some(retry_intent) = expired_create_retry {
+        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
+            Box::new(retry_intent),
+        ))));
     }
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing {

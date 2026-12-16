@@ -129,7 +129,7 @@ impl WasmSyncRuntime {
                     crate::sync_intent_reconcile::collect_widened_org_parents_for_deleted_creates(
                         &mut storage,
                         pid,
-                        &mut self.widened_deleted_create_ids,
+                        &mut self.pending_deleted_create_widening,
                     );
             }
         }

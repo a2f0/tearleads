@@ -422,32 +422,40 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);
 
-    // 3. Two slow refused creates must back off even when 2nd pass outlasts 1st cooldown.
+    // 3. Fresh child_b preempts expired child_id; once both are in retry state, a slow
+    //    refusal that outlasts the other's cooldown still backs off instead of spinning.
     let child_b = hydrated_child(&host, &mut state, "Hydrated2faSecond");
     host.advance_ms(60_000);
-    let after_a2 = step_and_refuse_create(
+    let after_b1 = step_and_refuse_create(
         &host,
         &mut state,
-        &child_id,
+        &child_b,
         403,
         "organization_two_factor_required",
         "two_factor_required",
     );
-    let (req_b, _, url_b, _) = find_http_effect(&after_a2).expect("second create runs immediately");
     assert!(
-        url_b.contains("/containers/writer-projections/query")
-            && first_http_body_utf8(&after_a2).contains(&child_b)
+        after_b1["pendingHttpRequestId"].is_null(),
+        "expired retry child_id must be paced after child_b refuses"
     );
+    host.advance_ms(2_500);
+    let step_a = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (req_a, _, url_a, _) = find_http_effect(&step_a).expect("child_id runs after cooldown");
+    assert!(
+        url_a.contains("/containers/writer-projections/query")
+            && first_http_body_utf8(&step_a).contains(&child_id)
+    );
+    // Outlast child_b's 2s cooldown during child_id's request; lane still backs off.
     host.advance_ms(10_000);
-    let after_b = deliver_http_json(
+    let after_a = deliver_http_json(
         &host,
         &mut state,
-        req_b,
+        req_a,
         403,
         &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
     );
     assert!(
-        after_b["pendingHttpRequestId"].is_null(),
+        after_a["pendingHttpRequestId"].is_null(),
         "two slow refused creates must back off"
     );
 

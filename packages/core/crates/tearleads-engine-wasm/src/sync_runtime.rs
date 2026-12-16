@@ -59,7 +59,7 @@ pub(crate) struct WasmSyncRuntime {
     /// Container IDs rejected by cryptographic creator verification in this session.
     pub(crate) rejected_reconcile_targets: BTreeSet<String>,
     /// Parked deleted-create intent revisions already widened to cached org parents.
-    pub(crate) widened_deleted_create_ids: BTreeSet<String>,
+    pub(crate) pending_deleted_create_widening: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
@@ -98,7 +98,7 @@ impl WasmSyncRuntime {
             inspected_pairings: StringMap::new(),
             session_root_binding: None,
             rejected_reconcile_targets: BTreeSet::new(),
-            widened_deleted_create_ids: BTreeSet::new(),
+            pending_deleted_create_widening: BTreeSet::new(),
             adoption_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
@@ -138,7 +138,7 @@ impl WasmSyncRuntime {
         if switched_authenticated_user {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
-            self.widened_deleted_create_ids.clear();
+            self.pending_deleted_create_widening.clear();
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();

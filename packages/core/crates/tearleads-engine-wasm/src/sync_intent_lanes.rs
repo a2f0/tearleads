@@ -343,6 +343,13 @@ impl WasmSyncRuntime {
             .get("crawlParentContainerIds")
             .and_then(Value::as_array)
         {
+            if !crawl_parents.is_empty()
+                && let ReplayWorkItem::Intent(ref intent) = op.work
+                && intent.lane == LocalIntentLane::ContainerCreate
+            {
+                self.pending_deleted_create_widening
+                    .insert(intent.subject_id.clone());
+            }
             for pid in crawl_parents.iter().filter_map(Value::as_str) {
                 self.engine.request_container_crawl(Some(pid.to_owned()));
             }

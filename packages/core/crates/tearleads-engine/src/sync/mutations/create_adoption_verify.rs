@@ -236,7 +236,10 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    if let Some((_, code)) = classify_parkable_intent_http_error(&err, "write_access_denied") {
+    let retry_code = classify_parkable_intent_http_error(&err, "write_access_denied")
+        .map(|(_, code)| code)
+        .or_else(|| matches!(err, SyncError::Protocol(_)).then_some("revalidation_refused"));
+    if let Some(code) = retry_code {
         let msg = err.to_string();
         park_create_intent_cas(
             storage,
@@ -249,10 +252,7 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
         )?;
         return Ok(ContainerCreateReplayOutcome::RetryWithBackoff);
     }
-    if matches!(
-        err,
-        SyncError::Keying(_) | SyncError::Crypto(_) | SyncError::Protocol(_)
-    ) {
+    if matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)) {
         record_keying_security_incident(
             storage,
             Some(api_origin),
