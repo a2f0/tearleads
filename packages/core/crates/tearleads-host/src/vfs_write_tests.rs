@@ -68,17 +68,22 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
     assert_eq!(updated.document_id, "srv-doc-log-1");
     assert_eq!(updated.file_name, "Daily Log.md");
     assert_eq!(updated.title, "Daily Log");
-    assert_eq!(updated.queued_update_id.len(), 36);
+    let queued_id = updated
+        .queued_update_id
+        .as_deref()
+        .ok_or("expected queued_update_id on changed note")?;
+    assert_eq!(queued_id.len(), 36);
 
-    // Multi-container links and settled `snapshot_end_version` MUST remain intact.
+    // Multi-container links MUST remain intact while `snapshot_end_version`
+    // advances to the persisted end version vector (matching `documents` schema).
     assert_eq!(
         list_document_container_links(acct.db_mut(), "srv-doc-log-1")?,
         vec!["ctr-other".to_owned(), "ctr-work".to_owned()]
     );
-    assert_eq!(
-        get_document(acct.db_mut(), "documents", "doc-log-1")?.map(|d| d.snapshot_end_version),
-        Some(settled_vv_before)
-    );
+    let updated_snapshot_vv = get_document(acct.db_mut(), "documents", "doc-log-1")?
+        .map(|d| d.snapshot_end_version)
+        .ok_or("missing doc row after update")?;
+    assert_ne!(updated_snapshot_vv, settled_vv_before);
 
     let queued = list_queued_history_updates(acct.db_mut(), "documents", "doc-log-1")?;
     assert_eq!(queued.len(), 1);
@@ -86,10 +91,13 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
         queued.first().map(|u| &u.state),
         Some(HistoryUpdateState::QueuedLocal {
             update_id,
-            partial: Some(_),
+            partial: Some(range),
             ..
-        }) if update_id == &updated.queued_update_id
+        }) if update_id == queued_id && range.end_version_vector == updated_snapshot_vv
     ));
+
+    // Re-saving identical content MUST NOT queue an empty 0-op history row.
+    assert_noop_resave(acct.db_mut())?;
 
     let (db, blobs) = acct.split_mut();
     assert_eq!(
@@ -121,6 +129,25 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
         assert!(!vfs_stat(acct.db_mut(), &format!("{dir_path}/Note.md"))?.writable);
         assert!(vfs_update_note(acct.db_mut(), &dir_path, "Note.md", "x", 77, NOW).is_err());
     }
+    Ok(())
+}
+
+fn assert_noop_resave(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let noop = vfs_update_note(
+        db,
+        "/Work",
+        "Daily Log.md",
+        "Daily Log\n\nSecond entry.",
+        77,
+        "2026-04-01T12:06:00.000Z",
+    )?;
+    assert_eq!(noop.queued_update_id, None);
+    assert_eq!(
+        list_queued_history_updates(db, "documents", "doc-log-1")?.len(),
+        1
+    );
     Ok(())
 }
 
@@ -307,5 +334,58 @@ fn vfs_update_note_refuses_unbound_readonly_and_neutralizes_hostile_ids()
         .ok_or("missing hostile-a entry")?;
     assert!(!vfs_stat(db, &format!("/Dup/{unbound_name}"))?.writable);
     assert!(vfs_update_note(db, "/Dup", &unbound_name, "Blocked", 88, NOW).is_err());
+    Ok(())
+}
+
+#[test]
+fn vfs_update_note_refuses_undownloaded_placeholder() -> Result<(), Box<dyn std::error::Error>> {
+    let mut acct =
+        NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
+    seed_container(&mut acct, "ctr-work", None, "Work", "admin")?;
+    // Seed an undownloaded remote placeholder: server document_id present,
+    // writable access, note projection present, but snapshot_end_version == "".
+    overwrite_doc_meta(acct.db_mut(), "placeholder-1", Some("srv-ph-1"), "write")?;
+    tearleads_client::repos::documents::upsert_document_projection(
+        acct.db_mut(),
+        &tearleads_client::repos::documents::DocumentProjectionRecord {
+            local_id: "placeholder-1".to_owned(),
+            document_id: Some("srv-ph-1".to_owned()),
+            container_id: Some("ctr-work".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            document_kind: "note".to_owned(),
+            title: String::new(),
+            icon: None,
+            updated_at: NOW.to_owned(),
+        },
+        "",
+        None,
+    )?;
+
+    let entries = vfs_readdir(acct.db_mut(), "/Work")?;
+    assert_eq!(entries.len(), 1);
+    let entry = entries.first().ok_or("missing placeholder entry")?;
+    assert!(!entry.attr.writable);
+    assert!(!vfs_stat(acct.db_mut(), &format!("/Work/{}", entry.name))?.writable);
+
+    let err = vfs_update_note(
+        acct.db_mut(),
+        "/Work",
+        &entry.name,
+        "Overwritten before download",
+        88,
+        NOW,
+    )
+    .expect_err("undownloaded placeholder must refuse VFS writes");
+    assert!(err.to_string().contains("downloaded"), "got: {err}");
+    assert_eq!(
+        list_queued_history_updates(acct.db_mut(), "documents", "placeholder-1")?.len(),
+        0
+    );
+    assert_eq!(
+        get_document(acct.db_mut(), "documents", "placeholder-1")?
+            .ok_or("missing placeholder row")?
+            .snapshot_end_version,
+        ""
+    );
     Ok(())
 }

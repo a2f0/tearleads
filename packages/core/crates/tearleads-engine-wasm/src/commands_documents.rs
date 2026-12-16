@@ -16,9 +16,9 @@ use tearleads_engine::crdt::document_shape::{
     read_document_kind, read_document_text, read_raw_structured_fields,
 };
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, encode_base64, encode_encoded_version_vector,
-    encode_version_vector, export_updates_since, merge_version_vectors,
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
+use tearleads_engine::editing::resolve_export_base_version;
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
@@ -63,18 +63,8 @@ fn load_or_init_document<H: EngineHostCallbacks>(
     if let Some(prev) = existing {
         let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
             .map_err(crate::cmd_errors::crdt_err)?;
-        let pending_base = prev
-            .pending_base_version
-            .as_deref()
-            .filter(|s| !s.is_empty());
-        let committed = prev.committed_version.as_deref().filter(|s| !s.is_empty());
-        let before = match (pending_base, committed) {
-            (Some(pb), Some(cv)) => {
-                merge_version_vectors(&[pb, cv]).map_err(crate::cmd_errors::crdt_err)?
-            }
-            (Some(pb), None) => pb.to_owned(),
-            (None, _) => encode_encoded_version_vector(&rec.doc.oplog_vv()),
-        };
+        let before =
+            resolve_export_base_version(prev, &rec.doc).map_err(crate::cmd_errors::crdt_err)?;
         Ok((rec.doc, Some(before)))
     } else {
         let fresh = create_document_with_peer_id(peer_id).map_err(crate::cmd_errors::crdt_err)?;

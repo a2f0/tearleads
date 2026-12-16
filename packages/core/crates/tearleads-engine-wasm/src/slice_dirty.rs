@@ -57,7 +57,11 @@ fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
     }
 }
 
-pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
+pub(crate) fn dirty_slices_for_document_write(
+    document_kind: Option<&str>,
+    calendar_touched: bool,
+    contact_touched: bool,
+) -> Vec<SliceId> {
     let mut slices = vec![
         SliceId::Explorer,
         SliceId::DocumentSession,
@@ -66,6 +70,16 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
         SliceId::SyncQueues,
         SliceId::SystemMonitor,
     ];
+    if contact_touched || document_kind == Some("contact") {
+        slices.push(SliceId::Contacts);
+    }
+    if calendar_touched || document_kind == Some("calendar") || document_kind == Some("event") {
+        slices.push(SliceId::Calendar);
+    }
+    slices
+}
+
+pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
     let kind = params
         .get("documentKind")
         .or_else(|| result.get("documentKind"))
@@ -77,11 +91,7 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
         || result
             .get("contactProjected")
             .and_then(Value::as_bool)
-            .unwrap_or(false)
-        || kind == Some("contact");
-    if contact_touched {
-        slices.push(SliceId::Contacts);
-    }
+            .unwrap_or(false);
     let calendar_touched = result
         .get("calendarChanged")
         .and_then(Value::as_bool)
@@ -89,13 +99,8 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
         || result
             .get("calendarItemCount")
             .and_then(Value::as_u64)
-            .is_some_and(|n| n > 0)
-        || kind == Some("calendar")
-        || kind == Some("event");
-    if calendar_touched {
-        slices.push(SliceId::Calendar);
-    }
-    slices
+            .is_some_and(|n| n > 0);
+    dirty_slices_for_document_write(kind, calendar_touched, contact_touched)
 }
 
 fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {

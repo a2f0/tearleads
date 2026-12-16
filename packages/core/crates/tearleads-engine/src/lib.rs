@@ -30,6 +30,9 @@ pub mod seed;
 /// Target-neutral imperative sync transport, PQC/AEAD/HKDF crypto codecs,
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
+/// Target-neutral mountable Virtual Filesystem (VFS) projection and sync-ready
+/// in-place note editing over `StoragePort` + `BlobStorePort` + `RngPort`.
+pub mod vfs;
 
 #[cfg(test)]
 mod admin_grants_billing_tests;

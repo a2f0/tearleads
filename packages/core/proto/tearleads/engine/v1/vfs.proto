@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/blobs.proto";
+
+// Mountable Virtual Filesystem (VFS) projection and sync-ready in-place note
+// edits over SQLite, encrypted blobs, and Loro CRDT.
+//
+// Host-disk export (`vfs_export_tree`), KeePass `.kdbx` interchange,
+// `matrix-secrets`, and Continuity seed runners intentionally remain in
+// `tearleads-host` / `tearleads-cli` rather than entering this target-neutral
+// engine contract.
+service EngineVfsService {
+  rpc VfsStat(VfsStatRequest) returns (VfsStatResponse);
+  rpc VfsReadDir(VfsReadDirRequest) returns (VfsReadDirResponse);
+  rpc VfsReadFile(VfsReadFileRequest) returns (VfsReadFileResponse);
+  rpc VfsUpdateNote(VfsUpdateNoteRequest) returns (VfsUpdateNoteResponse);
+}
+
+enum VfsEntryKind {
+  VFS_ENTRY_KIND_UNSPECIFIED = 0;
+  VFS_ENTRY_KIND_DIRECTORY = 1;
+  VFS_ENTRY_KIND_FILE = 2;
+}
+
+message VfsAttr {
+  // Deterministic non-zero 64-bit inode (`1` reserved for `/`).
+  uint64 inode = 1;
+  VfsEntryKind kind = 2;
+  // Byte length (`0` for directories).
+  uint64 size = 3;
+  // POSIX permission bits (`0o040700` dir rw, `0o040500` dir ro,
+  // `0o100600` file rw, `0o100400` file ro).
+  uint32 mode = 4;
+  // Whether the underlying container or note grants VFS write access.
+  bool writable = 5;
+  // ISO-8601 modification timestamp (empty for root `/`).
+  string updated_at = 6;
+  // Canonical Tearleads entity identifier (`root`, container ID, local doc ID,
+  // or `<local_id>:<slot_id>`).
+  string entity_id = 7;
+}
+
+message VfsDirEntry {
+  string name = 1;
+  VfsAttr attr = 2;
+}
+
+message VfsStatRequest {
+  string path = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message VfsStatResponse {
+  VfsAttr attr = 1;
+}
+
+message VfsReadDirRequest {
+  string path = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message VfsReadDirResponse {
+  repeated VfsDirEntry entries = 1;
+}
+
+message VfsReadFileRequest {
+  string path = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Optional blob key override when reading an attachment file without an
+  // installed session blob key.
+  optional BlobEncryptionOverride encryption = 2;
+}
+
+message VfsReadFileResponse {
+  bytes data = 1;
+}
+
+message VfsUpdateNoteRequest {
+  string folder_path = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string file_name = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string content_utf8 = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // Per-instance runtime peer seed combined with optional user_id and the
+  // document's persisted peer_salt to derive a unique non-zero Loro peer ID.
+  // Mutually exclusive with `peer_id`.
+  optional string runtime_peer_seed = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  // Optional explicit non-zero CRDT peer ID override. Mutually exclusive with
+  // `runtime_peer_seed`.
+  optional uint64 peer_id = 6;
+  // Optional ISO-8601 timestamp override; defaults to the host clock when omitted.
+  optional string now_iso = 7 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message VfsUpdateNoteResponse {
+  string local_id = 1;
+  string document_id = 2;
+  string file_name = 3;
+  string title = 4;
+  // Queued outbox update ID when the note changed; omitted when content was
+  // unchanged and no history update was queued.
+  optional string queued_update_id = 5;
+  uint64 byte_length = 6;
+}

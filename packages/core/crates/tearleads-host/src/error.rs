@@ -7,6 +7,7 @@ use tearleads_core::CoreError;
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::crdt::EngineCrdtError;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::vfs::VfsError;
 use tearleads_sqlite::NativeSqliteError;
 use thiserror::Error;
 
@@ -57,4 +58,22 @@ pub enum HostError {
     /// Virtual filesystem lookup, permission, or mutation error.
     #[error("vfs error: {0}")]
     Vfs(String),
+}
+
+impl From<VfsError> for HostError {
+    fn from(err: VfsError) -> Self {
+        match err {
+            VfsError::Repo(e) => Self::Repo(e),
+            VfsError::Blob(e) => Self::Blob(e),
+            VfsError::Crdt(e) => Self::Crdt(e),
+            VfsError::Sync(e) => Self::Sync(e),
+            VfsError::Port(e) => Self::Port(e),
+            VfsError::Invalid(msg)
+            | VfsError::NotFound(msg)
+            | VfsError::ReadOnly(msg)
+            | VfsError::NotDirectory(msg)
+            | VfsError::IsDirectory(msg)
+            | VfsError::Render(msg) => Self::Vfs(msg),
+        }
+    }
 }

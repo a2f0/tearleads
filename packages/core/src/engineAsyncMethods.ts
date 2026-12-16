@@ -18,7 +18,6 @@ import type {
   EngineDomainMethods,
 } from "./engineCommandTypes";
 import { createAsyncMutationMethods } from "./engineMutationMethods";
-import type { AsyncifyMethods } from "./engineProtoBackupMethods";
 import { createAsyncEngineProtoMethods } from "./engineProtoMethods";
 import { createAsyncQueryMethods } from "./engineQueryMethods";
 import { createAsyncSessionMethods } from "./engineSessionMethods";
@@ -54,7 +53,7 @@ import {
 } from "./engineWasmDecoders";
 import { assertBoundedPayload } from "./engineWasmState";
 import { createAsyncWorkflowMethods } from "./engineWorkflowMethods";
-import type { CoreAsyncTransport } from "./transport";
+import type { AsyncifyMethods, CoreAsyncTransport } from "./transport";
 
 export type AsyncEngineCallJson = (
   method: string,

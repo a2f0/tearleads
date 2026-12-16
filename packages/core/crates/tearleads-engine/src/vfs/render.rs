@@ -9,19 +9,21 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
 };
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document};
+use tearleads_client::repos::documents::{
+    DocumentProjectionRecord, DocumentSyncFailure, get_document,
+};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::crdt::document_shape::{
+
+use crate::crdt::document_shape::{
     DocumentRow, RawFieldValue, list_document_attachments, list_document_rows, read_document_kind,
     read_document_text, read_raw_structured_fields,
 };
-use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::hex_lower;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
-use crate::error::HostError;
-use crate::vfs::{
-    ResolvedNode, VFS_ROOT_INODE, VfsAttr, VfsEntryKind, derive_vfs_inode, document_file_extension,
-    is_writable_access, sanitize_vfs_name,
+use super::{
+    ResolvedNode, VFS_ROOT_INODE, VfsAttr, VfsEntryKind, VfsError, derive_vfs_inode,
+    document_file_extension, is_writable_access, sanitize_vfs_name,
 };
 
 const DIR_MODE_RW: u32 = 0o040_700;
@@ -32,7 +34,7 @@ const FILE_MODE_RO: u32 = 0o100_400;
 /// Produces a strictly safe `[A-Za-z0-9_-]` suffix from an untrusted entity ID
 /// (falling back to a SHA-256 hex prefix whenever the ID contains unsafe chars
 /// such as `/`, `\`, `.`, or control characters).
-pub(crate) fn safe_id_suffix(id: &str, max_len: usize) -> String {
+pub(super) fn safe_id_suffix(id: &str, max_len: usize) -> String {
     let is_safe = !id.is_empty()
         && id
             .bytes()
@@ -44,11 +46,11 @@ pub(crate) fn safe_id_suffix(id: &str, max_len: usize) -> String {
     digest.get(..max_len).unwrap_or(&digest).to_owned()
 }
 
-pub(crate) fn short_id(id: &str) -> String {
+pub(super) fn short_id(id: &str) -> String {
     safe_id_suffix(id, 8)
 }
 
-pub(crate) fn container_display_base(container: &ContainerRecord) -> String {
+pub(super) fn container_display_base(container: &ContainerRecord) -> String {
     let raw = container
         .display_name
         .as_deref()
@@ -58,7 +60,7 @@ pub(crate) fn container_display_base(container: &ContainerRecord) -> String {
     sanitize_vfs_name(raw, &format!("folder-{}", short_id(&container.id)))
 }
 
-pub(crate) fn document_file_base(doc: &DocumentProjectionRecord) -> String {
+pub(super) fn document_file_base(doc: &DocumentProjectionRecord) -> String {
     let ext = document_file_extension(&doc.document_kind);
     let stem = sanitize_vfs_name(&doc.title, &format!("doc-{}", short_id(&doc.local_id)));
     let suffix = format!(".{ext}");
@@ -69,7 +71,7 @@ pub(crate) fn document_file_base(doc: &DocumentProjectionRecord) -> String {
     }
 }
 
-pub(crate) fn assign_unique_names<T, F, G>(
+pub(super) fn assign_unique_names<T, F, G>(
     items: Vec<T>,
     base_name: F,
     entity_id: G,
@@ -119,20 +121,20 @@ fn disambiguate_name(base: &str, suffix: &str) -> String {
     format!("{base} ({suffix})")
 }
 
-pub(crate) fn list_live_attachment_projections<S: StoragePort + ?Sized>(
+pub(super) fn list_live_attachment_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
-) -> Result<Vec<AttachmentBlobProjectionRecord>, HostError> {
+) -> Result<Vec<AttachmentBlobProjectionRecord>, VfsError> {
     Ok(list_attachment_blob_projections(storage, local_id)?
         .into_iter()
         .filter(|p| p.detached_at.is_none())
         .collect())
 }
 
-pub(crate) fn list_attachment_entries<S: StoragePort + ?Sized>(
+pub(super) fn list_attachment_entries<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &DocumentProjectionRecord,
-) -> Result<Vec<(String, AttachmentBlobProjectionRecord)>, HostError> {
+) -> Result<Vec<(String, AttachmentBlobProjectionRecord)>, VfsError> {
     let live = list_live_attachment_projections(storage, &doc.local_id)?;
     let mut names_by_slot: BTreeMap<String, String> = BTreeMap::new();
     let reconstructed = reconstruct_document_from_storage(storage, "documents", &doc.local_id, 1)?;
@@ -152,10 +154,10 @@ pub(crate) fn list_attachment_entries<S: StoragePort + ?Sized>(
     ))
 }
 
-pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
+pub(super) fn render_document_bytes<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_proj: &DocumentProjectionRecord,
-) -> Result<Vec<u8>, HostError> {
+) -> Result<Vec<u8>, VfsError> {
     let reconstructed =
         reconstruct_document_from_storage(storage, "documents", &doc_proj.local_id, 1)?;
     let doc = &reconstructed.doc;
@@ -195,7 +197,7 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
                 "attachments": attachments,
             });
             serde_json::to_vec_pretty(&payload)
-                .map_err(|err| HostError::Vfs(format!("JSON render failed: {err}")))
+                .map_err(|err| VfsError::Render(format!("JSON render failed: {err}")))
         }
     }
 }
@@ -291,10 +293,10 @@ fn raw_fields_to_json(raw: tearleads_core::canonical::StringMap<RawFieldValue>) 
     Value::Object(map)
 }
 
-pub(crate) fn attr_for_node<S: StoragePort + ?Sized>(
+pub(super) fn attr_for_node<S: StoragePort + ?Sized>(
     storage: &mut S,
     node: &ResolvedNode,
-) -> Result<VfsAttr, HostError> {
+) -> Result<VfsAttr, VfsError> {
     match node {
         ResolvedNode::Root => Ok(VfsAttr {
             inode: VFS_ROOT_INODE,
@@ -325,7 +327,9 @@ pub(crate) fn attr_for_node<S: StoragePort + ?Sized>(
             let doc_writable =
                 get_document(storage, "documents", &doc.local_id)?.is_some_and(|row| {
                     row.document_id.as_deref().is_some_and(|id| !id.is_empty())
+                        && !row.snapshot_end_version.is_empty()
                         && is_writable_access(&row.effective_access_level)
+                        && !matches!(row.sync_failure, DocumentSyncFailure::RemotelyPurged { .. })
                 });
             let writable = *parent_writable && doc_writable && doc.document_kind == "note";
             Ok(VfsAttr {
