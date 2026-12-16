@@ -1,6 +1,5 @@
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import {
-  type AsyncifyMethods,
   createAsyncBackupProtoMethods,
   createBackupProtoMethods,
   type EngineProtoBackupMethodKey,
@@ -48,7 +47,11 @@ import type {
   MigrateSchemaResponse,
 } from "./generated/tearleads/engine/v1/system_pb";
 import type { ListBlobsNeedingThumbnailsResponse } from "./generated/tearleads/engine/v1/thumbnails_pb";
-import type { CoreAsyncTransport, CoreWasmTransport } from "./transport";
+import type {
+  AsyncifyMethods,
+  CoreAsyncTransport,
+  CoreWasmTransport,
+} from "./transport";
 
 export type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey

@@ -1,15 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { create, createFileRegistry, setExtension } from "@bufbuild/protobuf";
 import {
-  create,
-  createFileRegistry,
-  fromBinary,
-  setExtension,
-  toBinary,
-} from "@bufbuild/protobuf";
-import {
-  CodeGeneratorRequestSchema,
-  CodeGeneratorResponseSchema,
   DescriptorProtoSchema,
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
@@ -27,6 +18,7 @@ import {
   findWellFormedExtension,
   validateWellFormedAnnotations,
 } from "../scripts/protocGenTearleadsGuards";
+import { runProtocGenTearleads } from "./engineWasm.testUtils";
 import { file_tearleads_core_v1_identity } from "./generated/tearleads/core/v1/identity_pb";
 import {
   file_tearleads_core_v1_rpc,
@@ -462,26 +454,7 @@ describe("protocGenTearleads [(require_well_formed) = true] validation", () => {
       ".tearleads.test.v1.BatchResponse",
       [reqMsg, makeMessage("BatchResponse")],
     );
-    const reqBytes = toBinary(
-      CodeGeneratorRequestSchema,
-      create(CodeGeneratorRequestSchema, {
-        fileToGenerate: [file.proto.name],
-        parameter: "target=ts,import_extension=none",
-        protoFile: [
-          file_google_protobuf_descriptor.proto,
-          file_tearleads_core_v1_rpc.proto,
-          file.proto,
-        ],
-      }),
-    );
-    const proc = Bun.spawnSync(
-      ["bun", resolve(import.meta.dir, "../scripts/protocGenTearleads.ts")],
-      { stderr: "pipe", stdin: reqBytes, stdout: "pipe" },
-    );
-    expect(proc.exitCode).toBe(0);
-    const resp = fromBinary(CodeGeneratorResponseSchema, proc.stdout);
-    expect(resp.error ?? "").toBe("");
-    const content = resp.file[0]?.content ?? "";
+    const content = runProtocGenTearleads(file.proto);
     for (const line of [
       "for (const item of request?.tags ?? []) {",
       'assertWellFormedString("tags", item);',

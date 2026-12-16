@@ -176,9 +176,10 @@ function createRemoteAsyncEngineHost(
 }
 
 /**
- * Wraps an async remote native engine JSON-RPC channel (Electrobun loopback
- * bridge or Capacitor Android/iOS plugin bridge) as an {@link EngineTransport}
- * for {@link createEngineClient}.
+ * Wraps an async remote native engine channel (Electrobun loopback bridge or
+ * Capacitor Android/iOS plugin bridge) as an {@link EngineTransport} for
+ * {@link createEngineClient}, routing migrated RPCs over binary Protobuf when
+ * `channel.callRawProto` is supplied and falling back to JSON-RPC otherwise.
  */
 export function createRemoteEngineTransport(
   channel: RemoteEngineChannel,

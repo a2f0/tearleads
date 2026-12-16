@@ -24,7 +24,9 @@ import {
   writeWasmMemoryBuffer,
 } from "./engineWasmState";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
+import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 
 export class EngineWasmHostImpl {
@@ -241,8 +243,9 @@ export class EngineWasmHostImpl {
   callRawProto(requestBytes: Uint8Array): Uint8Array {
     const exp = this.getExports();
     if (requestBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
-      throw new Error(
-        `[invalid_params] proto request (${requestBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES}-byte limit`,
+      throw new TearleadsCoreError(
+        ErrorCode.INVALID_ARGUMENT,
+        `proto request (${requestBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES}-byte limit`,
       );
     }
     return invokeWasmCommandRaw(

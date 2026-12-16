@@ -33,6 +33,7 @@ import type {
   ReadBackupExportChunkResponse,
 } from "./generated/tearleads/engine/v1/backup_pb";
 import { TearleadsCoreError } from "./rpc";
+import type { AsyncifyMethods } from "./transport";
 
 export function toOptionalBigInt(
   value: number | undefined,
@@ -277,12 +278,6 @@ export type EngineProtoBackupMethodKey =
   | "finishBackupExport"
   | "finishBackupRestore"
   | "readBackupExportChunk";
-
-export type AsyncifyMethods<T> = {
-  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<R>
-    : T[K];
-};
 
 type EngineBackupMethods = Pick<
   EngineDomainMethods & EngineWorkflowMethods,

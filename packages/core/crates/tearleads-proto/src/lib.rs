@@ -142,6 +142,8 @@ zeroize_on_drop! {
     engine::v1::BeginBackupRestoreRequest => [password],
     engine::v1::AppendBackupRestoreChunkRequest => [data],
     engine::v1::FinishBackupRestoreRequest => [password],
+    engine::v1::VfsReadFileResponse => [data],
+    engine::v1::VfsUpdateNoteRequest => [content_utf8, runtime_peer_seed],
 }
 
 impl Drop for v1::RpcResponse {
