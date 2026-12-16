@@ -147,7 +147,7 @@ fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuu
         );
     }
 
-    // Reopen encrypted database from disk: ledger must already be Current(27).
+    // Reopen encrypted database from disk: ledger must already be Current(28).
     {
         let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let state = migrate_local_schema(&mut reopened, now_ms + 1000).unwrap();

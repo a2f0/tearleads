@@ -5,7 +5,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
@@ -30,7 +29,7 @@ use crate::sync::document_pull::{
 use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_into_outcome,
-    apply_single_listed_doc_with_wm, seed_projection, setup_adopted_move,
+    apply_single_listed_doc_with_wm, park_move_as_denied, seed_projection, setup_adopted_move,
     setup_adopted_move_with_links, setup_unsent_moved_doc, sorted_intent_targets,
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -76,14 +75,7 @@ fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
     // Once the placement intent is denied, re-crawling Other from its preserved
     // watermark converges local placement to Other, advances the watermark, and
     // settles the queued lane revalidation.
-    conn.exec(&SqlQuery {
-        sql: r#"UPDATE "local_intents"
-                SET sync_status = 'denied', failure_code = 'write_access_denied', last_error = 'denied'
-                WHERE subject_id = 'doc-deny-wm'"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+    park_move_as_denied(&mut conn, "doc-deny-wm");
     let outcome = apply_single_listed_doc_with_wm(
         &mut conn,
         "other",

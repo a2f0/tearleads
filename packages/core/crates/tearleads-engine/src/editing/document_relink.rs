@@ -10,10 +10,7 @@ use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, get_document_projection,
-    list_document_container_links, replace_document_container_links,
-};
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
@@ -23,11 +20,12 @@ use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::document_relink_intent::{
     DocumentPlacementIntentWrite, clear_parked_document_placement_intent,
+    load_relink_doc_and_links, resolve_relink_primary, try_dismiss_reconciled_parked_relink,
     write_document_placement_intent,
 };
 
 use super::error::EditingError;
-use super::session_types::{DOCUMENTS_APP_KIND, can_write_effective_access_level};
+use super::session_types::can_write_effective_access_level;
 
 /// Input for [`relink_document`].
 #[derive(Debug, Clone)]
@@ -152,31 +150,10 @@ fn coalesce_placement_targets(
         .collect()
 }
 
-fn load_writable_relink_doc<S: StoragePort + ?Sized>(
+fn ensure_writable_relink_doc<S: StoragePort + ?Sized>(
     storage: &mut S,
-    input: &RelinkDocumentInput<'_>,
-) -> Result<tearleads_client::repos::documents::DocumentRecord, EditingError> {
-    let doc_row = match (input.local_id, input.document_id) {
-        (Some(lid), _) if !lid.is_empty() => get_document(storage, DOCUMENTS_APP_KIND, lid)?,
-        (_, Some(did)) if !did.is_empty() => {
-            find_document_by_server_id(storage, DOCUMENTS_APP_KIND, did)?
-        }
-        _ => {
-            return Err(EditingError::InvalidInput(
-                "relinkDocument requires localId or documentId".to_owned(),
-            ));
-        }
-    }
-    .ok_or_else(|| {
-        EditingError::DocumentNotFound(
-            input
-                .local_id
-                .or(input.document_id)
-                .unwrap_or("<missing>")
-                .to_owned(),
-        )
-    })?;
-
+    doc_row: &tearleads_client::repos::documents::DocumentRecord,
+) -> Result<(), EditingError> {
     if let Some(ref sid) = doc_row.document_id
         && get_document_purge_checkpoint(storage, sid)?.is_some()
     {
@@ -185,7 +162,7 @@ fn load_writable_relink_doc<S: StoragePort + ?Sized>(
     if !can_write_effective_access_level(&doc_row.effective_access_level) {
         return Err(EditingError::ReadOnlyAccess(doc_row.local_id.clone()));
     }
-    Ok(doc_row)
+    Ok(())
 }
 
 fn validate_relink_targets<S: StoragePort + ?Sized>(
@@ -371,17 +348,12 @@ fn write_relink_projections<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn resolve_relink_primary(
-    target: Option<&str>,
-    existing_primary: Option<&str>,
-    next_links: &BTreeSet<String>,
-) -> Result<String, EditingError> {
-    target
-        .filter(|cid| next_links.contains(*cid))
-        .or_else(|| existing_primary.filter(|cid| next_links.contains(*cid)))
-        .or_else(|| next_links.iter().next().map(String::as_str))
-        .map(str::to_owned)
-        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
+fn is_pure_dismiss_relink(input: &RelinkDocumentInput<'_>) -> bool {
+    input.target_container_id.is_none()
+        && input.source_container_id.is_none()
+        && input.add_container_ids.is_empty()
+        && input.remove_container_ids.is_empty()
+        && !input.replace_linked_containers
 }
 
 /// Applies a durable device-first document relink locally and queues/coalesces
@@ -395,18 +367,13 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     input: &RelinkDocumentInput<'_>,
 ) -> Result<RelinkDocumentResult, EditingError> {
-    let doc_row = load_writable_relink_doc(storage, input)?;
-    let proj = get_document_projection(storage, &doc_row.local_id)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
-        Some(doc_id) => tearleads_core::canonical::collect_btree_set(
-            list_document_container_links(storage, doc_id)?,
-        ),
-        None => BTreeSet::new(),
-    };
-    if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
-        current_links.insert(primary.to_owned());
+    if is_pure_dismiss_relink(input) {
+        return try_dismiss_reconciled_parked_relink(storage, input.local_id, input.document_id);
     }
+    let (doc_row, proj, current_links) =
+        load_relink_doc_and_links(storage, input.local_id, input.document_id)?;
+    ensure_writable_relink_doc(storage, &doc_row)?;
+    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
 
     let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
     if next_links.is_empty() {

@@ -22,9 +22,8 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
 use crate::sync_intent_eligible::{
-    apply_placement_doc_projection_snapshot, enqueue_owed_document_lanes,
-    record_create_target_if_posting_document, record_intent_keying_incident,
-    snapshot_placement_doc_projection,
+    apply_placement_doc_projection_snapshot, record_create_target_if_posting_document,
+    record_intent_keying_incident, snapshot_placement_doc_projection,
 };
 use crate::sync_intent_select::{
     SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
@@ -326,7 +325,7 @@ impl WasmSyncRuntime {
             payload.get("outcome").and_then(Value::as_str),
             Some("parked" | "settled")
         ) {
-            enqueue_owed_document_lanes(&mut self.engine, &mut HostStoragePort::new(host));
+            self.enqueue_owed_document_lanes(host);
         }
         if let Some(slot_parent) = payload.get("slotTakenParentId").and_then(Value::as_str) {
             self.intent_replay_wait =

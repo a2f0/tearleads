@@ -234,7 +234,18 @@ fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane()
     assert_eq!(proj.container_id.as_deref(), Some("archive"));
 }
 
-fn relink_doc_move(
+pub(super) fn park_move_as_denied(conn: &mut NativeSqliteConnection, doc_id: &str) {
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "local_intents"
+                SET sync_status = 'denied', failure_code = 'write_access_denied', last_error = 'denied'
+                WHERE subject_id = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(doc_id.to_owned())],
+    })
+    .unwrap();
+}
+
+pub(super) fn relink_doc_move(
     conn: &mut NativeSqliteConnection,
     local_id: &str,
     doc_id: &str,
@@ -262,14 +273,7 @@ fn relink_doc_move(
 #[test]
 fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
     let mut conn = setup_adopted_move("local-denied", "doc-denied", "intent-denied");
-    conn.exec(&SqlQuery {
-        sql: r#"UPDATE "local_intents"
-                SET sync_status = 'denied', failure_code = 'write_access_denied', last_error = 'denied'
-                WHERE subject_id = 'doc-denied'"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
+    park_move_as_denied(&mut conn, "doc-denied");
 
     apply_single_listed_doc(&mut conn, "other", "doc-denied", &["other"]);
     assert_eq!(

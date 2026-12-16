@@ -84,6 +84,49 @@ async function applyEngineDocumentRelink(
   };
 }
 
+async function tryDismissParkedDocumentMove(
+  client: EngineClient,
+  input: CancelDocumentMoveInput,
+  summary: DocumentSummary | null,
+  intent: {
+    readonly failureCode: string | null;
+    readonly lastError: string | null;
+    readonly sourceContainerId: string | null;
+    readonly subjectId: string;
+    readonly syncStatus: string;
+  },
+): Promise<CancelDocumentMoveResult | null> {
+  const isParked =
+    intent.syncStatus !== "pending" &&
+    !(
+      intent.syncStatus === "blocked" &&
+      intent.failureCode === null &&
+      intent.lastError === null
+    );
+  if (!isParked) return null;
+  // Delete a parked intent whose local links already reconciled to a server
+  // head directly so cancel never re-links the old source container.
+  const dismissed = await applyEngineDocumentRelink(client, {
+    documentId: summary?.documentId ?? intent.subjectId,
+    localId: input.localId,
+    mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
+    setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
+  });
+  if (!dismissed.linksChanged) return null;
+  const restoredContainerId =
+    dismissed.note?.containerId ?? dismissed.linkedContainerIds[0] ?? null;
+  return {
+    cancelled: true,
+    linkedContainerIds: dismissed.linkedContainerIds,
+    mode:
+      restoredContainerId !== null &&
+      restoredContainerId === intent.sourceContainerId
+        ? "reverted"
+        : "reconciled_partial",
+    restoredContainerId,
+  };
+}
+
 async function cancelEngineDocumentMove(
   client: EngineClient,
   input: CancelDocumentMoveInput,
@@ -103,8 +146,20 @@ async function cancelEngineDocumentMove(
           summary?.documentId !== undefined &&
           intent.subjectId === summary.documentId)),
   );
+  if (!pendingIntent) {
+    return { cancelled: false };
+  }
+  const dismissed = await tryDismissParkedDocumentMove(
+    client,
+    input,
+    summary,
+    pendingIntent,
+  );
+  if (dismissed) {
+    return dismissed;
+  }
   if (
-    !pendingIntent?.sourceContainerId ||
+    !pendingIntent.sourceContainerId ||
     pendingIntent.sourceContainerId === pendingIntent.targetContainerId
   ) {
     return { cancelled: false };

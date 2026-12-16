@@ -242,7 +242,7 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
         && sync.engine.lifecycle()
             == tearleads_engine::sync::coordinator::SyncEngineLifecycle::Active
     {
-        crate::sync_intent_eligible::enqueue_owed_document_lanes(&mut sync.engine, &mut storage);
+        sync.enqueue_owed_document_lanes(host);
     }
     Ok(res)
 }

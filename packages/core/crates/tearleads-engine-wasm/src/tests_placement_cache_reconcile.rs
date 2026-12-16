@@ -2,8 +2,6 @@
 //! eviction before 403 reconciliation, unreconciled parked-intent preservation
 //! on no-op relink, and waking owed document-lane revalidations on move cancel.
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::record_document_create_target;
@@ -190,21 +188,31 @@ fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
     let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
     assert!(url1.contains("/containers/writer-projections/query"));
 
-    // Simulate a realtime Link/Unlink hint evicting MOVE_DOC_ID while r1 is in flight.
-    let evicted = BTreeSet::from([MOVE_DOC_ID.to_owned()]);
-    state
-        .sync
-        .as_mut()
-        .unwrap()
-        .executor
-        .as_mut()
-        .unwrap()
-        .evict_document_projections(&evicted);
+    // Simulate a realtime document.link WebSocket frame evicting MOVE_DOC_ID while r1 is in flight.
+    let ws_res = call_ok(
+        &host,
+        &mut state,
+        "syncOnWsFrame",
+        &json!({
+            "text": serde_json::to_string(&json!({
+                "type": "document_mutation_created",
+                "documentId": MOVE_DOC_ID,
+                "containerIds": [MOVE_F3],
+                "eventType": "document.link",
+            }))
+            .unwrap()
+        }),
+    );
+    let (_, _, ws_url, _) =
+        find_http_effect(&ws_res).expect("F3 reconcile crawl from document.link");
+    assert!(
+        ws_url.contains("/containers/documents/query"),
+        "url={ws_url}"
+    );
 
     // F2 returns 403 -> parks Denied WITHOUT reconciling to the evicted F1 snapshot,
     // and MUST NOT re-populate either verified or prefetched caches on commit.
-    let s2 = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
-    assert!(s2["pendingHttpRequestId"].is_null());
+    let _ = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
     let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
     assert_eq!(exec.cached_verified_doc_projection(MOVE_DOC_ID), None);

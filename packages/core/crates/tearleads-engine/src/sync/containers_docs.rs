@@ -246,7 +246,6 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
         }
         if let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
             unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
-            clear_parked_placement_targets_for_doc(tx, &tomb.document_id)?;
             let remaining = list_document_container_links(tx, &tomb.document_id)?;
             let next_primary = remaining.first().map(String::as_str);
             if let Some(proj) = get_document_projection(tx, &doc.local_id)?

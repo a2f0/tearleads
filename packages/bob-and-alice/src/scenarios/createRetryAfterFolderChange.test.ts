@@ -202,6 +202,48 @@ test("a create retried after a peer linked another folder and the author moved i
   await expectRetryConverged(world, alice, lost, device, [archive, shared]);
 }, 240_000);
 
+async function expectFreshFolders(
+  current: World,
+  actor: Parameters<World["newDevice"]>[0],
+  documentId: string,
+  presentFolderId: string,
+  absentFolderId: string,
+): Promise<void> {
+  const fresh = await current.newDevice(actor);
+  await fresh.holdFolder(presentFolderId);
+  await fresh.holdFolder(absentFolderId);
+  const [inPresent, inAbsent] = await Promise.all([
+    fresh.sdk.containerContents.discoverContainerDocuments(presentFolderId),
+    fresh.sdk.containerContents.discoverContainerDocuments(absentFolderId),
+  ]);
+  expect(inPresent?.some((row) => row.documentId === documentId)).toBe(true);
+  expect(inAbsent?.some((row) => row.documentId === documentId)).toBe(false);
+}
+
+async function createSyncedDocAndHoldMove(
+  device: Awaited<ReturnType<typeof lostCreateInDrafts>>["lost"]["device"],
+  fromId: string,
+  toId: string,
+  text: string,
+) {
+  const localId = crypto.randomUUID();
+  const store = device.sdk.documents.open({ containerId: fromId, localId });
+  await store.setText(text);
+  await device.idle();
+  const documentId = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  )?.documentId;
+  if (!documentId) throw new Error("Expected synced documentId");
+  const linkHold = device.transport.hold(
+    "before-request",
+    (req) =>
+      req.method === "POST" && req.path === `/documents/${documentId}/link`,
+  );
+  await moveUnsentDocTo(device, localId, toId);
+  await linkHold.wait();
+  return { documentId, linkHold, localId };
+}
+
 // Moving an unsent document while its POST /documents is already in flight
 // must keep the local placement in Archive and queue a document.move once the
 // 200 OK create response arrives, rather than snapping back to Drafts.
@@ -245,14 +287,7 @@ test("moving an unsent document while its create is in flight settles in the new
   ).toEqual([{ containerId: archive.id, id: localId }]);
   expect(device.failedLanes()).toEqual([]);
   await expectLinkedIds(device, documentId, [archive.id]);
-  const fresh = await world.newDevice(alice);
-  await fresh.holdFolder(archive.id);
-  const [inArchive, inDrafts] = await Promise.all([
-    fresh.sdk.containerContents.discoverContainerDocuments(archive.id),
-    fresh.sdk.containerContents.discoverContainerDocuments(drafts.id),
-  ]);
-  expect(inArchive?.some((row) => row.documentId === documentId)).toBe(true);
-  expect(inDrafts?.some((row) => row.documentId === documentId)).toBe(false);
+  await expectFreshFolders(world, alice, documentId, archive.id, drafts.id);
 }, 240_000);
 
 // If a document-lane listing was skipped while a document.placement move was
@@ -269,25 +304,12 @@ test("a refused placement move reconciles local placement after a skipped listin
   } = await setupSharedPair("Drafts", "Archive", true);
   if (!world) throw new Error("Expected world");
 
-  const localId = crypto.randomUUID();
-  const store = bobDevice.sdk.documents.open({
-    containerId: drafts.id,
-    localId,
-  });
-  await store.setText("move refused after listing skipped");
-  await bobDevice.idle();
-  const documentId = (await bobDevice.sdk.documents.list())?.rows.find(
-    (row) => row.id === localId,
-  )?.documentId;
-  if (!documentId) throw new Error("Expected synced documentId");
-
-  const linkHold = bobDevice.transport.hold(
-    "before-request",
-    (req) =>
-      req.method === "POST" && req.path === `/documents/${documentId}/link`,
+  const { documentId, linkHold, localId } = await createSyncedDocAndHoldMove(
+    bobDevice,
+    drafts.id,
+    archive.id,
+    "move refused after listing skipped",
   );
-  await moveUnsentDocTo(bobDevice, localId, archive.id);
-  await linkHold.wait();
 
   // Listing Drafts while the move to Archive is pending skips overwriting the
   // optimistic Archive placement; revoking Archive then makes replay return 403.
@@ -316,4 +338,65 @@ test("a refused placement move reconciles local placement after a skipped listin
     await bobDevice.sdk.containerContents.documentQueries().listPendingWrites()
   ).filter((item) => item.localId === localId);
   expect(pendingAfterMove).toEqual([]);
+}, 240_000);
+
+// Canceling a refused move whose local placement already reconciled to a third
+// folder moved by a peer must dismiss the parked intent without re-linking the
+// old source folder.
+test("canceling a refused move reconciled to a peer-moved folder does not re-link the old source", async () => {
+  const {
+    alice,
+    bob,
+    first: drafts,
+    member: bobDevice,
+    owner: aliceDevice,
+    second: archive,
+  } = await setupSharedPair("Drafts", "Archive", true);
+  if (!world) throw new Error("Expected world");
+  const peerFolder = await world.createFolder(
+    alice,
+    world.root(alice),
+    "PeerFolder",
+  );
+  await world.shareWithUser(alice, peerFolder, bob);
+  await bobDevice.holdFolder(peerFolder.id);
+
+  const { documentId, linkHold, localId } = await createSyncedDocAndHoldMove(
+    bobDevice,
+    drafts.id,
+    archive.id,
+    "moved by peer before cancel",
+  );
+  world.model.addDocument(documentId, drafts.id, "moved by peer before cancel");
+
+  // Owner moves the doc to PeerFolder and revokes Archive so Bob's move parks
+  // and reconciles local placement to [PeerFolder].
+  await moveDocument(
+    world,
+    aliceDevice,
+    { containerId: drafts.id, documentId },
+    drafts,
+    peerFolder,
+  );
+  await world.revoke(alice, archive, bob);
+  linkHold.release();
+  await bobDevice.idle();
+
+  expect(bobDevice.failedLanes()).toEqual([]);
+  await expectLinkedIds(bobDevice, documentId, [peerFolder.id]);
+
+  // Canceling the parked move must dismiss it while keeping [PeerFolder] only.
+  const cancelled = await bobDevice.sdk.containerContents
+    .documentLinks()
+    .cancelDocumentMove({ localId });
+  expect(cancelled).toEqual({
+    cancelled: true,
+    linkedContainerIds: [peerFolder.id],
+    mode: "reconciled_partial",
+    restoredContainerId: peerFolder.id,
+  });
+  await bobDevice.idle();
+  expect(bobDevice.failedLanes()).toEqual([]);
+  await expectLinkedIds(bobDevice, documentId, [peerFolder.id]);
+  await expectFreshFolders(world, alice, documentId, peerFolder.id, drafts.id);
 }, 240_000);

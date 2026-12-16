@@ -1,16 +1,25 @@
 //! Shared durable `document.placement` local-intent writer reused by
 //! [`super::document_relink`] and post-adoption create-retry move queueing.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_runtime::{
     IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+};
+use tearleads_client::repos::documents::{
+    DocumentProjectionRecord, DocumentRecord, find_document_by_server_id, get_document,
+    get_document_projection, list_document_container_links,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+
+use super::document_relink::RelinkDocumentResult;
+use super::{DOCUMENTS_APP_KIND, EditingError};
 
 pub(crate) struct DocumentPlacementIntentWrite<'a> {
     pub intent_id: &'a str,
@@ -37,9 +46,46 @@ pub(crate) fn is_replayable_placement_intent(intent: &LocalIntentRecord) -> bool
             && intent.last_error.is_none())
 }
 
+/// Whether a parked (non-replayable) `document.placement` intent has already
+/// had its local links reconciled to a full server head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParkedPlacementState {
+    /// Local links match a full server head (targets and replace flag cleared).
+    Reconciled,
+    /// Local links still diverge from the server (pending link/unlink targets kept).
+    Unreconciled,
+}
+
+pub(crate) fn classify_parked_placement_state<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    intent: &LocalIntentRecord,
+) -> Result<ParkedPlacementState, RepoError> {
+    if list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
+        .get(&intent.id)
+        .is_none_or(Vec::is_empty)
+    {
+        Ok(ParkedPlacementState::Reconciled)
+    } else {
+        Ok(ParkedPlacementState::Unreconciled)
+    }
+}
+
+pub(crate) fn resolve_relink_primary(
+    target: Option<&str>,
+    existing_primary: Option<&str>,
+    next_links: &BTreeSet<String>,
+) -> Result<String, EditingError> {
+    target
+        .filter(|cid| next_links.contains(*cid))
+        .or_else(|| existing_primary.filter(|cid| next_links.contains(*cid)))
+        .or_else(|| next_links.iter().next().map(String::as_str))
+        .map(str::to_owned)
+        .ok_or_else(|| EditingError::InvalidInput("empty destination container set".to_owned()))
+}
+
 /// Clears stale `document_intent_link_targets` and resets
-/// `replace_linked_containers = 0` on an intent whose local links now match the
-/// server head, preserving `targets == local - server` for subsequent moves.
+/// `replace_linked_containers = 0` on an intent whose local links now match a
+/// full server head, preserving `targets == local - server` for subsequent moves.
 pub(crate) fn clear_intent_targets_and_replace_flag<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent_id: &str,
@@ -52,9 +98,8 @@ pub(crate) fn clear_intent_targets_and_replace_flag<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Clears stale targets and `replace_linked_containers` on any parked
-/// (non-replayable) `document.placement` intent for `server_doc_id` after a
-/// server listing or tombstone overwrites local container links.
+/// Marks a parked (non-replayable) `document.placement` intent as reconciled
+/// after a full server head (`item.linked_container_ids`) replaces local links.
 pub(crate) fn clear_parked_placement_targets_for_doc<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
@@ -67,11 +112,9 @@ pub(crate) fn clear_parked_placement_targets_for_doc<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Deletes a parked (non-replayable) `document.placement` intent when a relink
-/// or cancel confirms the already-reconciled local links (`links_changed == false`),
-/// only if parking already reconciled local links back to the server head (cleared
-/// `document_intent_link_targets`). Unreconciled parked moves keep their failure
-/// visible until explicitly reverted.
+/// Deletes a parked (non-replayable) `document.placement` intent when it is in
+/// [`ParkedPlacementState::Reconciled`]. Unreconciled parked moves keep their
+/// failure visible until explicitly reverted.
 pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     server_doc_id: &str,
@@ -79,9 +122,7 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
         if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
             && !is_replayable_placement_intent(&prev)
-            && list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
-                .get(&prev.id)
-                .is_none_or(Vec::is_empty)
+            && classify_parked_placement_state(tx, &prev)? == ParkedPlacementState::Reconciled
         {
             return delete_local_intent_by_lane_subject(
                 tx,
@@ -90,6 +131,75 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
             );
         }
         Ok(false)
+    })
+}
+
+pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: Option<&str>,
+    document_id: Option<&str>,
+) -> Result<
+    (
+        DocumentRecord,
+        Option<DocumentProjectionRecord>,
+        BTreeSet<String>,
+    ),
+    EditingError,
+> {
+    let doc_row = match (local_id, document_id) {
+        (Some(lid), _) if !lid.is_empty() => get_document(storage, DOCUMENTS_APP_KIND, lid)?,
+        (_, Some(did)) if !did.is_empty() => {
+            find_document_by_server_id(storage, DOCUMENTS_APP_KIND, did)?
+        }
+        _ => {
+            return Err(EditingError::InvalidInput(
+                "relinkDocument requires localId or documentId".to_owned(),
+            ));
+        }
+    }
+    .ok_or_else(|| {
+        EditingError::DocumentNotFound(local_id.or(document_id).unwrap_or("<missing>").to_owned())
+    })?;
+    let proj = get_document_projection(storage, &doc_row.local_id)?;
+    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
+    let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
+        Some(doc_id) => tearleads_core::canonical::collect_btree_set(
+            list_document_container_links(storage, doc_id)?,
+        ),
+        None => BTreeSet::new(),
+    };
+    if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
+        current_links.insert(primary.to_owned());
+    }
+    Ok((doc_row, proj, current_links))
+}
+
+/// Handles a pure dismiss call to `relink_document` (no target/add/remove/replace
+/// arguments): deletes a reconciled parked placement intent without requiring
+/// write access or altering local links.
+pub(crate) fn try_dismiss_reconciled_parked_relink<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: Option<&str>,
+    document_id: Option<&str>,
+) -> Result<RelinkDocumentResult, EditingError> {
+    let (doc_row, proj, current_links) = load_relink_doc_and_links(storage, local_id, document_id)?;
+    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
+    let cleared = match doc_row.document_id.as_deref() {
+        Some(server_doc_id) => clear_parked_document_placement_intent(storage, server_doc_id)?,
+        None => false,
+    };
+    let primary_container_id = existing_primary
+        .filter(|cid| current_links.contains(*cid))
+        .or_else(|| current_links.iter().next().map(String::as_str))
+        .unwrap_or_default()
+        .to_owned();
+    Ok(RelinkDocumentResult {
+        local_id: doc_row.local_id,
+        document_id: doc_row.document_id,
+        primary_container_id,
+        linked_container_ids: current_links.into_iter().collect(),
+        changed: cleared,
+        intent_enqueued: false,
     })
 }
 

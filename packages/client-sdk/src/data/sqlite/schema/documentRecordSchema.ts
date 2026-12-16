@@ -66,6 +66,9 @@ const accessLevelColumn = "effective_access_level";
  *   rebase, or rotation lowers it. A remote reset and a discard clear it.
  *   `null` until the first settlement. A peer refusal is judged against it
  *   and against where the queue starts (`knownCommittedOf`).
+ * - `createTargetContainerIds`: JSON array of container ids targeted by prior
+ *   `POST /documents` attempts while `documentId` is still `null`, preserving
+ *   birth-manifest ownership across local moves before create retry.
  * - `restoredFromBackup`: `1` for remote-backed documents just restored from a
  *   `.tbu` local backup until the first verified live discovery or document
  *   sync confirms the document still exists on the server (clearing it to `0`).
