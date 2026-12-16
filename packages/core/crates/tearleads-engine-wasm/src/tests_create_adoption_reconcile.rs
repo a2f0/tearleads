@@ -399,6 +399,15 @@ fn deleted_parent_retains_offline_child_dormant_while_revoked_parent_preserves_i
         None,
         now,
     );
+    let _ = seed_create(
+        &mut storage,
+        "revoked-self",
+        "root-1",
+        1,
+        LocalIntentSyncStatus::Pending,
+        None,
+        now,
+    );
     // Previously hydrated Unavailable create on an empty parent page must NOT loop.
     let _ = seed_create(
         &mut storage,
@@ -421,6 +430,7 @@ fn deleted_parent_retains_offline_child_dormant_while_revoked_parent_preserves_i
         &json!([
             { "containerId": "drafts", "parentId": "root-1", "reason": "deleted", "updatedAt": now },
             { "containerId": "shared", "parentId": "root-1", "reason": "access_revoked", "updatedAt": now },
+            { "containerId": "revoked-self", "parentId": "root-1", "reason": "access_revoked", "updatedAt": now },
         ]),
         &Value::Null,
     );
@@ -437,10 +447,11 @@ fn deleted_parent_retains_offline_child_dormant_while_revoked_parent_preserves_i
     );
     assert_eq!(
         dormant_ids(&mut storage),
-        vec!["offline-sub", "revoked-sub"]
+        vec!["offline-sub", "revoked-self", "revoked-sub"]
     );
 
     assert!(create_intent(&mut storage, "revoked-sub").is_some());
+    assert!(create_intent(&mut storage, "revoked-self").is_some());
     assert!(
         get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "revoked-sub")
             .unwrap()

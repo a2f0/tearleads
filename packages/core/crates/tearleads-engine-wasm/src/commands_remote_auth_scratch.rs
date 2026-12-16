@@ -100,6 +100,7 @@ impl AuthRuntimeScratch {
         if let Some(binding) = self.authenticated_root {
             rt.session_root_binding = Some(binding);
             rt.rejected_reconcile_targets.clear();
+            rt.widened_deleted_create_ids.clear();
         }
         if let Some(primed) = self.primed_bootstrap {
             rt.primed_bootstrap = Some(primed);

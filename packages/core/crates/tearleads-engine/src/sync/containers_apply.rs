@@ -11,8 +11,8 @@ use tearleads_client::repos::container_reconcile::{
     DormantContainerMetadata, retain_dormant_container_metadata,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, DiscoveryQuarantineOutcome, TombstoneReason, get_container,
-    has_unsynced_container_structural_intent, quarantine_containers_discovery_preserving,
+    ContainerRecord, TombstoneReason, get_container, has_unsynced_container_structural_intent,
+    list_all_containers, quarantine_containers_discovery_preserving,
     update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
@@ -308,35 +308,45 @@ fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
 fn reconcile_quarantined_creates_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     tombstones: &[ContainerTombstoneWire],
-    quarantined: &DiscoveryQuarantineOutcome,
+    quarantined_ids: &[String],
+    pre_containers: &[ContainerRecord],
     now_iso: &str,
 ) -> Result<(), RepoError> {
-    let deleted_roots: BTreeSet<&str> = tombstones
-        .iter()
-        .filter(|t| t.reason == TombstoneReason::Deleted)
-        .map(|t| t.container_id.as_str())
-        .collect();
-    let org_by_id =
-        tearleads_core::canonical::StringMap::from_pairs(quarantined.quarantined_orgs.clone());
-    for (cid, root_id) in &quarantined.quarantined_by_root {
+    for cid in quarantined_ids {
         let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
             continue;
         };
         if matches!(intent.sync_status, LocalIntentSyncStatus::Synced) {
             continue;
         }
-        if deleted_roots.contains(root_id.as_str()) {
-            let retain_birth_seed = !deleted_roots.contains(cid.as_str())
+        let find_ctr = |id: &str| pre_containers.iter().find(|c| c.id == id);
+        let (mut cur, mut tomb, mut steps) = (Some(cid.as_str()), None, 0);
+        while let Some(id) = cur {
+            if let Some(t) = tombstones.iter().find(|t| t.container_id == id) {
+                tomb = Some(t);
+                break;
+            }
+            if steps > pre_containers.len() {
+                break;
+            }
+            steps += 1;
+            cur = find_ctr(id).and_then(|c| c.parent_id.as_deref());
+        }
+        let Some(tomb) = tomb else { continue };
+        let org_id = find_ctr(cid)
+            .map(|c| c.organization_id.as_str())
+            .filter(|s| !s.is_empty());
+        if tomb.reason == TombstoneReason::Deleted {
+            let retain_birth_seed = tomb.container_id != *cid
                 || intent.failure_code.as_deref() == Some("foreign_container_create");
             let _ = settle_quarantined_container_create_cas(
                 tx,
                 &intent,
-                org_by_id.get(cid.as_str()).map(String::as_str),
+                org_id,
                 retain_birth_seed,
                 now_iso,
             )?;
-        } else if cid != root_id
-            && let Some(org_id) = org_by_id.get(cid.as_str())
+        } else if let Some(org_id) = org_id
             && get_document(tx, crate::editing::CONTAINER_METADATA_APP_KIND, cid)?.is_some()
         {
             // LocalWorkSurvives: retain intent + dormant metadata for Recovery Folders.
@@ -344,7 +354,7 @@ fn reconcile_quarantined_creates_in_tx<S: StoragePort + ?Sized>(
                 tx,
                 &[DormantContainerMetadata {
                     container_id: cid.clone(),
-                    organization_id: org_id.clone(),
+                    organization_id: org_id.to_owned(),
                     retained_at: now_iso.to_owned(),
                 }],
             )?;
@@ -369,23 +379,11 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             ParentLaneGate::Fenced => return Ok(false),
             ParentLaneGate::Open(cleared) => cleared,
         };
-        // Unwatermarked fallback pages (`skip_watermark_write == true`) only
-        // exist to hydrate missing/structurally changed live roots during a
-        // warm catch-up where the paired watermarked `"root"` delta lane
-        // already processed all tombstones since the saved watermark. Skipping
-        // historical tombstones here prevents replaying an old ancestor
-        // tombstone over an independently shared descendant.
+        // Unwatermarked fallback pages (`skip_watermark_write == true`) only hydrate
+        // live roots; skipping tombstones avoids replaying old ancestor tombstones.
         if !opts.skip_watermark_write && !tombstones.is_empty() {
-            // Order explicit `deleted` roots before `access_revoked` roots so a
-            // deleted subtree under a revoked ancestor maps to its deleted root.
             let removals: Vec<(&str, &str)> = tombstones
                 .iter()
-                .filter(|t| t.reason == TombstoneReason::Deleted)
-                .chain(
-                    tombstones
-                        .iter()
-                        .filter(|t| t.reason != TombstoneReason::Deleted),
-                )
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
             let preserved_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
@@ -394,9 +392,16 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .map(|item| item.id.clone())
                     .chain(opts.extra_preserved_root_ids.iter().cloned()),
             );
+            let pre_containers = list_all_containers(tx)?;
             let quarantined =
                 quarantine_containers_discovery_preserving(tx, &removals, &preserved_ids)?;
-            reconcile_quarantined_creates_in_tx(tx, tombstones, &quarantined, opts.now_iso)?;
+            reconcile_quarantined_creates_in_tx(
+                tx,
+                tombstones,
+                &quarantined.quarantined_ids,
+                &pre_containers,
+                opts.now_iso,
+            )?;
             buf.tombstoned.extend(quarantined.quarantined_ids);
             if quarantined.updated_document_count > 0 {
                 buf.access_changed = true;

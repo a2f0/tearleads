@@ -101,6 +101,15 @@ impl WasmSyncRuntime {
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }
+            SelectedIntent::RetryCooldown { error } => {
+                self.fail_live_lane(
+                    &admitted.key,
+                    admitted.token,
+                    now_ms,
+                    &SyncError::Protocol(error),
+                );
+                return Ok(LaneStartOutcome::Settled);
+            }
             SelectedIntent::None => {
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
@@ -270,16 +279,7 @@ impl WasmSyncRuntime {
             });
         }
         if payload.get("outcome").and_then(Value::as_str) == Some("retry_backoff") {
-            let msg = payload
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("container create adoption refused; will retry");
-            self.fail_live_lane(
-                &op.admitted_key,
-                op.admitted_token,
-                host.now_ms(),
-                &SyncError::Protocol(msg.to_owned()),
-            );
+            self.finish_intent_replay_lane(host, op, false, Some("adoption retry"));
             return;
         }
         if let (Some(cid), Some(meta_id)) = (
@@ -337,11 +337,40 @@ impl WasmSyncRuntime {
                 self.engine.request_container_crawl(Some(pid.to_owned()));
             }
         }
-        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-        if payload.get("crawlDocumentContainerId").is_none()
-            && let Ok(SelectedIntent::Run(_)) = select_next_eligible_intent(self, host)
-        {
-            self.engine.request_local_intents_replay();
+        self.finish_intent_replay_lane(
+            host,
+            op,
+            payload.get("crawlDocumentContainerId").is_some(),
+            None,
+        );
+    }
+
+    #[inline(never)]
+    fn finish_intent_replay_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: &IntentReplayOpState,
+        skip_immediate_run: bool,
+        fallback_backoff_error: Option<&str>,
+    ) {
+        let backoff_err = match select_next_eligible_intent(self, host) {
+            Ok(SelectedIntent::Run(_)) if !skip_immediate_run => {
+                self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+                self.engine.request_local_intents_replay();
+                return;
+            }
+            Ok(SelectedIntent::RetryCooldown { error }) => Some(error),
+            _ => fallback_backoff_error.map(str::to_owned),
+        };
+        if let Some(error) = backoff_err {
+            self.fail_live_lane(
+                &op.admitted_key,
+                op.admitted_token,
+                host.now_ms(),
+                &SyncError::Protocol(error),
+            );
+        } else {
+            self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         }
     }
 

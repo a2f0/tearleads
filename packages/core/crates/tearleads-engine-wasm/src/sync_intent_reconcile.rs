@@ -1,6 +1,8 @@
 //! Parent-lane reconciliation helpers for held `slot_taken` `container.create`
 //! intents.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::intent_ops::{
@@ -20,7 +22,6 @@ use crate::sync_intent_select::MAX_INTENT_SCAN;
 ///   discardable instead of silently stuck `Pending`.
 /// - Otherwise clears the `slot_taken` hold so replay can retry cleanly,
 ///   returning `true` when at least one intent became retry-eligible.
-#[inline(never)]
 pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
     storage: &mut S,
     parent_id: &str,
@@ -94,6 +95,73 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
         }
     }
     should_replay
+}
+
+/// Phase-2 widening for `409 -> 404` parked creates: once a target/source parent
+/// lane completes without hydrating or tombstoning the folder, widens once per
+/// parked intent revision to the remaining cached synced parents in that org.
+pub(crate) fn collect_widened_org_parents_for_deleted_creates<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    finished_parent_id: &str,
+    already_widened: &mut BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut widened = BTreeSet::new();
+    let Ok(intents) = list_local_intents_by_lane_status_bounded(
+        storage,
+        LocalIntentLane::ContainerCreate,
+        LocalIntentSyncStatus::Unavailable,
+        MAX_INTENT_SCAN,
+    ) else {
+        return widened;
+    };
+    let mut all_containers = None;
+    for intent in intents {
+        if !matches!(
+            intent.failure_code.as_deref(),
+            Some("destination_deleted" | "container_not_found")
+        ) || (intent.target_container_id != finished_parent_id
+            && intent.source_container_id.as_deref() != Some(finished_parent_id))
+        {
+            continue;
+        }
+        let mut rev = intent.id;
+        rev.push(':');
+        rev.push_str(&intent.updated_at);
+        if !already_widened.insert(rev) {
+            continue;
+        }
+        let all = if let Some(ref list) = all_containers {
+            list
+        } else {
+            let Ok(list) = list_all_containers(storage) else {
+                return widened;
+            };
+            all_containers.insert(list)
+        };
+        let find_org = |cid: &str| {
+            all.iter()
+                .find(|c| c.id == cid && !c.organization_id.is_empty())
+                .map(|c| c.organization_id.as_str())
+        };
+        let Some(org_id) = find_org(&intent.subject_id)
+            .or_else(|| find_org(&intent.target_container_id))
+            .or_else(|| intent.source_container_id.as_deref().and_then(find_org))
+        else {
+            continue;
+        };
+        for ctr in all {
+            if ctr.organization_id == org_id
+                && ctr.server_created_at.is_some()
+                && ctr.id != finished_parent_id
+                && ctr.id != intent.subject_id
+                && ctr.id != intent.target_container_id
+                && Some(ctr.id.as_str()) != intent.source_container_id.as_deref()
+            {
+                widened.insert(ctr.id.clone());
+            }
+        }
+    }
+    widened
 }
 
 #[cfg(test)]

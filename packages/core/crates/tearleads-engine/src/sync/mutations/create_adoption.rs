@@ -58,10 +58,7 @@ pub enum ContainerCreateReplayOutcome {
     /// Recoverable read/policy refusal during adoption (e.g. 403/2FA, uncoded
     /// 404, 409 projection error); diagnostic refusal code is recorded while
     /// keeping `sync_status = Pending`, and the lane backs off cleanly.
-    RetryWithBackoff {
-        /// Diagnostic error string passed to the lane failure/backoff handler.
-        error: String,
-    },
+    RetryWithBackoff,
     /// Permanent 4xx / foreign-create refusal parked in `local_intents`.
     Parked,
 }

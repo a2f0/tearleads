@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
+use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::intent_ops::{
     AdoptionPlacementInput, RecordIntentErrorCas, SettleContainerCreateInput,
     record_local_intent_error_cas, settle_container_create_intent_cas,
@@ -40,6 +40,24 @@ pub(super) struct VerifiedAdoptableContainerCreate {
     pub(super) head_parent_id: String,
 }
 
+fn check_state_scope<'a>(
+    state: &'a Value,
+    expected_org_id: &str,
+    expected_slot: Option<&str>,
+) -> Result<&'a str, &'static str> {
+    if state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
+        return Err("remote projection belongs to a different organization");
+    }
+    if state.get("systemSlot").and_then(Value::as_str) != expected_slot {
+        return Err("remote projection systemSlot disagrees with local create intent");
+    }
+    state
+        .get("parentContainerId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or("remote projection is a root container, not a child folder")
+}
+
 fn verify_adoptable_container_identity(
     projection: &Value,
     container: &ContainerRecord,
@@ -54,57 +72,30 @@ fn verify_adoptable_container_identity(
         .get("path")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
-        .ok_or_else(|| "container projection missing leaf bundle".to_owned())?;
-    let state = leaf
-        .get("state")
-        .ok_or_else(|| "leaf bundle missing state".to_owned())?;
+        .ok_or("container projection missing leaf bundle")?;
+    let state = leaf.get("state").ok_or("leaf bundle missing state")?;
     if state.get("containerId").and_then(Value::as_str) != Some(container.id.as_str()) {
         return Err("remote projection containerId mismatch".to_owned());
     }
-    if state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
-        return Err("remote projection belongs to a different organization".to_owned());
-    }
-    let head_parent_id = state
-        .get("parentContainerId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "remote projection is a root container, not a child folder".to_owned())?;
-    let remote_slot = state.get("systemSlot").and_then(Value::as_str);
-    if remote_slot != container.system_slot.as_deref() {
-        return Err("remote projection systemSlot disagrees with local create intent".to_owned());
-    }
+    let head_parent_id =
+        check_state_scope(state, expected_org_id, container.system_slot.as_deref())?;
 
     let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, &container.id)
         .map_err(|err| err.to_string())?;
-    let birth_state = birth
-        .get("state")
-        .ok_or_else(|| "birth bundle missing state".to_owned())?;
-    if birth_state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
-        return Err("remote birth manifest belongs to a different organization".to_owned());
-    }
-    if birth_state.get("systemSlot").and_then(Value::as_str) != container.system_slot.as_deref() {
-        return Err(
-            "remote birth manifest systemSlot disagrees with local create intent".to_owned(),
-        );
-    }
-    let birth_parent_id = birth_state
-        .get("parentContainerId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            "remote birth manifest is a root container, not a child folder".to_owned()
-        })?;
+    let birth_state = birth.get("state").ok_or("birth bundle missing state")?;
+    let birth_parent_id = check_state_scope(
+        birth_state,
+        expected_org_id,
+        container.system_slot.as_deref(),
+    )?;
     if container.system_slot.is_some() && birth_parent_id != expected_parent_id {
-        return Err(
-            "remote projection systemSlot parentContainerId disagrees with local create intent"
-                .to_owned(),
-        );
+        return Err("remote systemSlot parentContainerId disagrees with local create".to_owned());
     }
     let birth_event = birth
         .get("event")
         .and_then(|e| e.get("event").or(Some(e)))
-        .ok_or_else(|| "birth bundle missing signed event".to_owned())?;
+        .ok_or("birth bundle missing signed event")?;
     if birth_event.get("signerUserId").and_then(Value::as_str) != Some(expected_signer_user_id) {
         return Err("container id was created by a different user".to_owned());
     }
@@ -116,7 +107,7 @@ fn verify_adoptable_container_identity(
         .or_else(|| state.get("metadataDocumentId").and_then(Value::as_str))
         .or_else(|| projection.get("metadataDocumentId").and_then(Value::as_str))
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "remote projection missing metadataDocumentId".to_owned())?
+        .ok_or("remote projection missing metadataDocumentId")?
         .to_owned();
     Ok((
         meta_doc_id,
@@ -125,30 +116,19 @@ fn verify_adoptable_container_identity(
     ))
 }
 
-pub(super) fn verify_adoptable_self_authored_create(
+fn build_verified_adoptable_create(
     projection: &Value,
-    container: &ContainerRecord,
-    expected_org_id: &str,
-    expected_parent_id: &str,
-    expected_signer_user_id: &str,
-) -> Result<VerifiedAdoptableContainerCreate, String> {
-    let (metadata_document_id, birth_parent_id, head_parent_id) =
-        verify_adoptable_container_identity(
-            projection,
-            container,
-            expected_org_id,
-            expected_parent_id,
-            expected_signer_user_id,
-        )?;
+    metadata_document_id: String,
+    birth_parent_id: String,
+    head_parent_id: String,
+) -> Result<VerifiedAdoptableContainerCreate, &'static str> {
     let meta = projection.get("metadataDocument");
     let metadata_manifest_hash = meta
         .and_then(|m| m.get("documentManifest"))
         .and_then(|m| m.get("manifestHash"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            "remote projection missing metadataDocument.documentManifest.manifestHash".to_owned()
-        })?
+        .ok_or("remote projection missing metadataDocument.documentManifest.manifestHash")?
         .to_owned();
     let server_created_at = projection
         .get("createdAt")
@@ -167,6 +147,31 @@ pub(super) fn verify_adoptable_self_authored_create(
         birth_parent_id,
         head_parent_id,
     })
+}
+
+#[cfg(test)]
+pub(super) fn verify_adoptable_self_authored_create(
+    projection: &Value,
+    container: &ContainerRecord,
+    expected_org_id: &str,
+    expected_parent_id: &str,
+    expected_signer_user_id: &str,
+) -> Result<VerifiedAdoptableContainerCreate, String> {
+    let (metadata_document_id, birth_parent_id, head_parent_id) =
+        verify_adoptable_container_identity(
+            projection,
+            container,
+            expected_org_id,
+            expected_parent_id,
+            expected_signer_user_id,
+        )?;
+    build_verified_adoptable_create(
+        projection,
+        metadata_document_id,
+        birth_parent_id,
+        head_parent_id,
+    )
+    .map_err(str::to_owned)
 }
 
 fn park_create_intent_cas<S: StoragePort + ?Sized>(
@@ -236,7 +241,6 @@ pub(super) fn park_path_too_deep_create<S: StoragePort + ?Sized>(
 fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
-    org_id: &str,
     err: &SyncError,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
@@ -252,22 +256,9 @@ fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
     let mut parent_container_ids = vec![intent.target_container_id.clone()];
     if let Some(ref src) = intent.source_container_id
         && !src.is_empty()
-        && !parent_container_ids.iter().any(|existing| existing == src)
+        && src != &intent.target_container_id
     {
         parent_container_ids.push(src.clone());
-    }
-    if !org_id.is_empty() {
-        for ctr in list_all_containers(storage)? {
-            if ctr.server_created_at.is_some()
-                && ctr.organization_id == org_id
-                && ctr.id != intent.subject_id
-                && !parent_container_ids
-                    .iter()
-                    .any(|existing| existing == &ctr.id)
-            {
-                parent_container_ids.push(ctr.id);
-            }
-        }
     }
     Ok(ContainerCreateReplayOutcome::ParentCrawlNeeded {
         parent_container_ids,
@@ -291,7 +282,7 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
             None,
             now_iso,
         )?;
-        return Ok(ContainerCreateReplayOutcome::RetryWithBackoff { error: msg });
+        return Ok(ContainerCreateReplayOutcome::RetryWithBackoff);
     }
     Err(err)
 }
@@ -349,6 +340,24 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
     }
 }
 
+fn park_foreign_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    reason: &str,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    park_create_intent_cas(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Blocked,
+        "foreign_container_create",
+        reason,
+        None,
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_adopt_existing_container_create<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -383,26 +392,23 @@ where
     ) {
         Ok(proj) => proj,
         Err(err) if is_already_deleted_container_error(&err) => {
-            return park_deleted_create_for_parent_crawl(
-                storage,
-                intent,
-                &expected_org_id,
-                &err,
-                now_iso,
-            );
+            return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
         }
         Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
     };
     let signer_uid = exec.author().signer_user_id.clone();
-    if remote_proj.get("metadataDocument").is_none()
-        && let Ok((meta_doc_id, _, _)) = verify_adoptable_container_identity(
-            &remote_proj,
-            container,
-            &expected_org_id,
-            &intent.target_container_id,
-            &signer_uid,
-        )
-    {
+    let identity = verify_adoptable_container_identity(
+        &remote_proj,
+        container,
+        &expected_org_id,
+        &intent.target_container_id,
+        &signer_uid,
+    );
+    let (meta_doc_id, birth_parent_id, head_parent_id) = match identity {
+        Ok(ids) => ids,
+        Err(reason) => return park_foreign_create(storage, intent, &reason, now_iso),
+    };
+    if remote_proj.get("metadataDocument").is_none() {
         let doc_proj = match fetch_and_verify_document_projection(
             exec,
             storage,
@@ -416,13 +422,7 @@ where
                 if is_already_deleted_container_error(&err)
                     || is_already_purged_or_missing_doc_error(&err) =>
             {
-                return park_deleted_create_for_parent_crawl(
-                    storage,
-                    intent,
-                    &expected_org_id,
-                    &err,
-                    now_iso,
-                );
+                return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
             }
             Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
         };
@@ -430,12 +430,11 @@ where
             obj.insert("metadataDocument".to_owned(), doc_proj);
         }
     }
-    match verify_adoptable_self_authored_create(
+    match build_verified_adoptable_create(
         &remote_proj,
-        container,
-        &expected_org_id,
-        &intent.target_container_id,
-        &signer_uid,
+        meta_doc_id,
+        birth_parent_id,
+        head_parent_id,
     ) {
         Ok(verified) => settle_verified_adopted_container_create(
             exec,
@@ -447,18 +446,7 @@ where
             verified,
             now_iso,
         ),
-        Err(reason) => {
-            park_create_intent_cas(
-                storage,
-                intent,
-                LocalIntentSyncStatus::Blocked,
-                "foreign_container_create",
-                &reason,
-                None,
-                now_iso,
-            )?;
-            Ok(ContainerCreateReplayOutcome::Parked)
-        }
+        Err(reason) => park_foreign_create(storage, intent, reason, now_iso),
     }
 }
 

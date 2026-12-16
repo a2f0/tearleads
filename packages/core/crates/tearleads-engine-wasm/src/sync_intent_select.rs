@@ -124,22 +124,18 @@ where
                     ContainerCreateReplayOutcome::Settled {
                         container_id,
                         metadata_document_id,
-                    } => {
-                        let needs_sync = list_queued_history_updates(
-                            self.tx,
-                            tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
-                            &container_id,
-                        )
-                        .map_or(true, |q| !q.is_empty());
-                        if needs_sync {
-                            json!({
-                                "outcome": "settled",
-                                "metadataContainerId": container_id,
-                                "metadataDocumentId": metadata_document_id,
-                            })
-                        } else {
-                            json!({ "outcome": "settled" })
-                        }
+                    } if list_queued_history_updates(
+                        self.tx,
+                        tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+                        &container_id,
+                    )
+                    .map_or(true, |q| !q.is_empty()) =>
+                    {
+                        json!({
+                            "outcome": "settled",
+                            "metadataContainerId": container_id,
+                            "metadataDocumentId": metadata_document_id,
+                        })
                     }
                     ContainerCreateReplayOutcome::SlotTaken {
                         parent_container_id,
@@ -153,12 +149,17 @@ where
                         "outcome": "parked",
                         "crawlParentContainerIds": parent_container_ids,
                     }),
-                    ContainerCreateReplayOutcome::RetryWithBackoff { error } => json!({
-                        "outcome": "retry_backoff",
-                        "error": error,
-                    }),
-                    ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
-                    ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),
+                    other => {
+                        let tag = match other {
+                            ContainerCreateReplayOutcome::Settled { .. } => "settled",
+                            ContainerCreateReplayOutcome::RetryWithBackoff => "retry_backoff",
+                            ContainerCreateReplayOutcome::Deferred => "deferred",
+                            ContainerCreateReplayOutcome::Parked
+                            | ContainerCreateReplayOutcome::SlotTaken { .. }
+                            | ContainerCreateReplayOutcome::ParentCrawlNeeded { .. } => "parked",
+                        };
+                        json!({ "outcome": tag })
+                    }
                 })
             }
             LocalIntentLane::ContainerMove => {

@@ -23,9 +23,12 @@ use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_runtime::WasmSyncRuntime;
 
+const ADOPTION_RETRY_COOLDOWN_MS: i64 = 1_000;
+
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
     WaitParentListing { parent_id: String },
+    RetryCooldown { error: String },
     None,
 }
 
@@ -46,7 +49,9 @@ pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
 fn select_create_intent<S: StoragePort + ?Sized>(
     engine: &SyncEngine,
     storage: &mut S,
+    now_ms: u64,
     waiting_parent: &mut Option<String>,
+    cooldown_error: &mut Option<String>,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
     for intent in list_local_intents_by_lane_status_bounded(
         storage,
@@ -105,6 +110,20 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             .is_some_and(|p| p.server_created_at.is_none())
             || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
         {
+            continue;
+        }
+        if intent.failure_code.is_some()
+            && let Some(ref attempted_at) = intent.last_attempted_at
+            && let Some(attempted_ms) = parse_iso_timestamp_ms(attempted_at)
+            && (0..ADOPTION_RETRY_COOLDOWN_MS).contains(
+                &i64::try_from(now_ms)
+                    .unwrap_or(i64::MAX)
+                    .saturating_sub(attempted_ms),
+            )
+        {
+            if cooldown_error.is_none() {
+                *cooldown_error = Some(intent.last_error.unwrap_or_default());
+            }
             continue;
         }
         return Ok(Some(intent));
@@ -238,12 +257,19 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     let engine = &runtime.engine;
     let mut storage = HostStoragePort::new(host);
     let mut waiting_parent: Option<String> = None;
+    let mut cooldown_error: Option<String> = None;
 
     if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(reconcile)));
     }
 
-    if let Some(intent) = select_create_intent(engine, &mut storage, &mut waiting_parent)? {
+    if let Some(intent) = select_create_intent(
+        engine,
+        &mut storage,
+        host.now_ms(),
+        &mut waiting_parent,
+        &mut cooldown_error,
+    )? {
         return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
             Box::new(intent),
         ))));
@@ -314,9 +340,13 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(work) = select_local_document_create(engine, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(work)));
     }
-    Ok(waiting_parent.map_or(SelectedIntent::None, |parent_id| {
-        SelectedIntent::WaitParentListing { parent_id }
-    }))
+    if let Some(parent_id) = waiting_parent {
+        return Ok(SelectedIntent::WaitParentListing { parent_id });
+    }
+    if let Some(error) = cooldown_error {
+        return Ok(SelectedIntent::RetryCooldown { error });
+    }
+    Ok(SelectedIntent::None)
 }
 
 pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(

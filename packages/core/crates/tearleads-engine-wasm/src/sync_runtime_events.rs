@@ -234,6 +234,7 @@ impl WasmSyncRuntime {
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
+        self.widened_deleted_create_ids.clear();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
         self.pending_org_read_model_syncs.clear();
