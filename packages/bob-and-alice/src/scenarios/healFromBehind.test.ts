@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
-import { readDocument, readText } from "../harness/documentReads";
+import {
+  readDocument,
+  readFolderName,
+  readText,
+} from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
 
@@ -47,13 +51,6 @@ function writeSyncExchanges(device: Device, from: number, path?: string) {
       sealedKeyring: hasSealedKeyringHeal(body),
       status,
     }));
-}
-
-async function folderName(device: Device, folderId: string) {
-  const tree = await device.tree();
-  await tree.refresh();
-  await device.idle();
-  return tree.getSnapshot().nodes.find((node) => node.id === folderId)?.name;
 }
 
 let world: World | null = null;
@@ -143,6 +140,11 @@ test("a folder rename behind the committed frontier heals directly with a DEK ke
   if (!device || !other) throw new Error("Expected Bob's and Carol's devices");
   await device.holdFolder(folder.id);
   await other.holdFolder(folder.id);
+  // Wait for both devices to hydrate Alice's initial metadata ("Shared") before
+  // renaming, so their renames causally follow it instead of racing at Lamport
+  // 0 where a higher random peer id on Alice could win the LWW tie.
+  expect(await readFolderName(device, folder.id)).toBe("Shared");
+  expect(await readFolderName(other, folder.id)).toBe("Shared");
 
   device.setOnline(false);
   expect(
@@ -168,9 +170,9 @@ test("a folder rename behind the committed frontier heals directly with a DEK ke
   // Both renames reached the server, so every device settles on one name.
   const fresh = await world.newDevice(alice);
   await fresh.holdFolder(folder.id);
-  const settled = await folderName(fresh, folder.id);
+  const settled = await readFolderName(fresh, folder.id);
   if (!settled) throw fresh.failure("the folder has no name");
   expect(["Bob's name", "Carol's name"]).toContain(settled);
-  expect(await folderName(device, folder.id)).toBe(settled);
+  expect(await readFolderName(device, folder.id)).toBe(settled);
   expectNoSecurityIncidents(world);
 }, 120_000);

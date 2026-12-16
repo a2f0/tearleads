@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Device } from "../harness/device";
+import { readFolderName } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   encodeVersionVectorCounters,
@@ -12,13 +12,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-async function folderName(device: Device, folderId: string) {
-  const tree = await device.tree();
-  await tree.refresh();
-  await device.idle();
-  return tree.getSnapshot().nodes.find((node) => node.id === folderId)?.name;
-}
 
 // A folder's metadata holds a rename whose declared span claims operations no
 // version holds. A reader that voided the forged rename still heals the
@@ -41,6 +34,8 @@ test("a folder whose metadata holds a false-span rename still rotates", async ()
     throw new Error("Expected Bob's and Carol's devices");
   await reader.holdFolder(folder.id);
   await offline.holdFolder(folder.id);
+  expect(await readFolderName(reader, folder.id)).toBe("Shared");
+  expect(await readFolderName(offline, folder.id)).toBe("Shared");
 
   offline.setOnline(false);
   expect(
@@ -62,7 +57,7 @@ test("a folder whose metadata holds a false-span rename still rotates", async ()
   liar.setOnline(true);
   await (await liar.tree()).refresh();
   await liar.idle();
-  expect(await folderName(reader, folder.id)).toBe("Shared");
+  expect(await readFolderName(reader, folder.id)).toBe("Shared");
 
   // Removing the liar rotates the folder's key, so the next rename of the
   // folder heals the stale content-key bundle at a fresh epoch.
@@ -74,6 +69,6 @@ test("a folder whose metadata holds a false-span rename still rotates", async ()
 
   const fresh = await world.newDevice(alice);
   await fresh.holdFolder(folder.id);
-  expect(await folderName(fresh, folder.id)).toBe("Bob's name");
+  expect(await readFolderName(fresh, folder.id)).toBe("Bob's name");
   expectNoSecurityIncidents(world);
 }, 240_000);
