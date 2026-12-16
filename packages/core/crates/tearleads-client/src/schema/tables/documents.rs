@@ -158,6 +158,11 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
 ///   and against where the queue starts (`knownCommittedOf`).
 /// - `recovery_generation`: Atomic raw-history recovery writer fence.
 /// - `recovery_document_id`: Former server id for cross-client post-purge recreation.
+/// - `create_target_container_ids`: Canonical JSON array of container ids this
+///   device targeted in `POST /documents` while `document_id` was still `NULL`,
+///   so a retried create after an own-device move still recognizes its own
+///   signed birth manifest and replays the move. Cleared to `NULL` once
+///   `document_id` is assigned or on remote reset.
 /// - `snapshot_end_version`: Encoded end version vector of the persisted content
 ///   (which lives in the durable-history tables, never on this row), written on
 ///   every content persist. Lets the pending-write queue's deferred-tail scan
@@ -204,6 +209,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
   "committed_version" TEXT,
   "recovery_generation" INTEGER NOT NULL DEFAULT 0,
   "recovery_document_id" TEXT,
+  "create_target_container_ids" TEXT,
   "snapshot_end_version" TEXT NOT NULL DEFAULT '',
   "restored_from_backup" INTEGER NOT NULL DEFAULT 0,
   "sync_failure_code" TEXT,
@@ -223,6 +229,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
         "committed_version",
         "recovery_generation",
         "recovery_document_id",
+        "create_target_container_ids",
         "restored_from_backup",
         "sync_failure_code",
         "sync_failure_message",

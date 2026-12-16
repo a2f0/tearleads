@@ -3,7 +3,7 @@
 //!
 //! Owns the 76 canonical client SQLite table definitions (68 regular client-SDK
 //! tables, 6 external-content FTS5 virtual tables, `local_schema_migrations`,
-//! and `contact_projection`) and the append-only v1–v25 local schema migration
+//! and `contact_projection`) and the append-only v1–v28 local schema migration
 //! runner. All operations execute synchronously over [`StoragePort`] inside
 //! SQLite `SAVEPOINT` boundaries so native (`tearleads-sqlite`) and browser
 //! co-located worker hosts share one zero-drift storage contract.

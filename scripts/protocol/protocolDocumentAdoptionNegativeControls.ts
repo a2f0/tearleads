@@ -44,4 +44,20 @@ export const DOCUMENT_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "PlacementFollowsHead" },
     why: "Discovery cannot bind a pending create to a listed document and the lane's watermark passes it, so acknowledging that listing leaves the adopted record where the create put it once a peer moved the document; a create whose seed already committed publishes nothing to list it again.",
   },
+  {
+    id: "document-adoption-forgets-prior-create-target",
+    module: MODULE,
+    config: CONFIG,
+    constants: { RecordCreateTargets: "FALSE" },
+    expect: { kind: "liveness", name: "OwnCreateSettles" },
+    why: "Without recording the folder an earlier POST /documents targeted, moving the still-unsent document locally makes the retry target only the new folder and refuse its own birth manifest on every pass.",
+  },
+  {
+    id: "document-adoption-drops-own-local-move",
+    module: MODULE,
+    config: CONFIG,
+    constants: { ReplayLocalMove: "FALSE" },
+    expect: { kind: "invariant", name: "OwnMoveReachesServer" },
+    why: "Adopting a create born in a prior target without queueing a placement move silently discards the user's local move and leaves the server holding the document in the old folder.",
+  },
 ];

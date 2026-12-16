@@ -8,6 +8,9 @@ use super::{
 };
 
 pub use super::document_avatar_projection::save_document_avatar_projection;
+pub use super::document_create_targets::{
+    clear_document_create_targets, list_document_create_targets, record_document_create_target,
+};
 pub use super::document_projections::{
     ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
     delete_document_projection, get_contact_projection, get_document_projection,

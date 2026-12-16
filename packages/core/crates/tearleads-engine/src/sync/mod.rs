@@ -91,6 +91,7 @@ mod executor_chains;
 mod executor_chains_merge;
 mod executor_doc;
 mod executor_doc_adopt;
+mod executor_doc_adopt_move;
 mod executor_doc_ops;
 mod executor_doc_promote;
 mod executor_doc_pull;

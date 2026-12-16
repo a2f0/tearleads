@@ -98,14 +98,15 @@ test("a create retried after its document left the author's reach waits for acce
   await expectRetryConverged(world, bob, lost, device, [shared]);
 }, 240_000);
 
-// The device does not record which folder its lost create targeted. If its
-// own user moves the still-unsent document before the retry, the retry
-// targets the new folder, the committed document was born in the old one,
-// and the adoption refuses it as a create in another container on every
-// pass. No peer is involved, and nothing the device does later recovers it.
-test("gap: a create retried after its own device moved the unsent document is refused forever", async () => {
+// Moving an unsent document locally before its lost create is retried keeps
+// the earlier POST /documents target recorded, so adoption still proves the
+// birth manifest is this user's own create and replays the move into Archive.
+async function runOwnDeviceMoveRetry(seedOnly: boolean): Promise<void> {
   world = await World.create();
-  const { alice, archive, lost } = await lostCreateInDrafts(world);
+  const { alice, archive, drafts, lost } = await lostCreateInDrafts(
+    world,
+    seedOnly,
+  );
   const note = (await lost.device.sdk.documents.list())?.rows.find(
     (row) => row.id === lost.localId,
   );
@@ -122,27 +123,20 @@ test("gap: a create retried after its own device moved the unsent document is re
   expect(moved.note?.containerId).toBe(archive.id);
   await lost.device.idle();
 
-  const { device, store } = await retryLostCreate(world, alice, lost);
-  for (const pass of [1, 2]) {
-    expect({
-      documentId: store.getSnapshot().documentId,
-      failedLanes: device.failedLanes(),
-      pass,
-    }).toEqual({
-      documentId: null,
-      failedLanes: [
-        {
-          key: `documents:${lost.localId}`,
-          lastError:
-            "Document create conflict belongs to another container or organization",
-        },
-      ],
-      pass,
-    });
-    await store
-      .requestRemoteSyncAndWait(new AbortController().signal)
-      .catch(() => false);
-    await device.idle();
-  }
-  expect((await queuedWrites(device, lost)).length).toBe(1);
-}, 240_000);
+  const { device } = await retryLostCreate(world, alice, lost);
+  world.model.linkDocument(lost.document.documentId, archive.id);
+  world.model.unlinkDocument(lost.document.documentId, drafts.id);
+  await expectRetryConverged(world, alice, lost, device, [archive]);
+}
+
+test(
+  "a create retried after its own device moved the unsent document settles in the new folder",
+  () => runOwnDeviceMoveRetry(false),
+  240_000,
+);
+
+test(
+  "a seeded create retried after its own device moved the unsent document settles in the new folder",
+  () => runOwnDeviceMoveRetry(true),
+  240_000,
+);

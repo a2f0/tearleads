@@ -210,6 +210,7 @@ fn assert_migrated_columns_and_backfills(conn: &mut NativeSqliteConnection) {
         "committed_version",
         "sync_failure_code",
         "restored_from_backup",
+        "create_target_container_ids",
     ] {
         assert!(
             doc_cols.contains(&col.to_owned()),
@@ -380,11 +381,11 @@ fn legacy_database_migrates_through_every_step_v2_to_v27() {
         .unwrap();
     assert_eq!(
         ledger_count.rows[0].columns.get("n"),
-        Some(&SqlValue::Integer(27))
+        Some(&SqlValue::Integer(28))
     );
     assert_eq!(
         migrate_local_schema(&mut conn, 1_765_000_001_000).unwrap(),
-        LocalSchemaState::Current { version: 27 }
+        LocalSchemaState::Current { version: 28 }
     );
 }
 
@@ -424,5 +425,70 @@ fn step_22_deletes_rotation_windows_while_preserving_read_windows() {
     assert_eq!(
         remaining.rows[0].columns.get("id"),
         Some(&SqlValue::Text("w-read".to_owned()))
+    );
+}
+
+#[test]
+fn step_28_adds_create_target_container_ids_and_round_trips_targets() {
+    use tearleads_client::repos::documents::{
+        clear_document_create_targets, list_document_create_targets, record_document_create_target,
+    };
+    use tearleads_client::schema::{
+        CANONICAL_LOCAL_SCHEMA_MIGRATIONS, ensure_all_client_tables, migrate_local_schema_subset,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    let prefix_v27 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..26];
+    migrate_local_schema_subset(&mut conn, prefix_v27, 1000, |_| Ok(())).unwrap();
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "documents" (
+            "app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT,
+            "updated_at" TEXT NOT NULL, PRIMARY KEY ("app_kind", "local_id")
+        )"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"INSERT INTO "documents" ("app_kind", "local_id", "document_id", "updated_at")
+           VALUES ('documents', 'local-1', NULL, '2026-01-01T00:00:00.000Z'),
+                  ('documents', 'synced-1', 'srv-1', '2026-01-01T00:00:00.000Z')"#,
+    );
+
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert!(matches!(
+        state,
+        LocalSchemaState::Behind { version: 27, .. }
+    ));
+    assert!(
+        table_columns(&mut conn, "documents").contains(&"create_target_container_ids".to_owned())
+    );
+
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", "local-1").unwrap(),
+        Vec::<String>::new()
+    );
+    record_document_create_target(&mut conn, "documents", "local-1", "drafts").unwrap();
+    record_document_create_target(&mut conn, "documents", "local-1", "drafts").unwrap();
+    record_document_create_target(&mut conn, "documents", "local-1", "archive").unwrap();
+    record_document_create_target(&mut conn, "documents", "synced-1", "drafts").unwrap();
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", "local-1").unwrap(),
+        vec!["drafts".to_owned(), "archive".to_owned()]
+    );
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", "synced-1").unwrap(),
+        Vec::<String>::new()
+    );
+    clear_document_create_targets(&mut conn, "documents", "local-1").unwrap();
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", "local-1").unwrap(),
+        Vec::<String>::new()
+    );
+
+    let mut fresh = NativeSqliteConnection::open_memory().unwrap();
+    ensure_all_client_tables(&mut fresh, 3000).unwrap();
+    assert_eq!(
+        migrate_local_schema(&mut fresh, 4000).unwrap(),
+        LocalSchemaState::Current { version: 28 }
     );
 }

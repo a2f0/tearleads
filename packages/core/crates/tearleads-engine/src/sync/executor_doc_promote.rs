@@ -7,7 +7,8 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, find_document_by_server_id, get_document, upsert_document,
+    DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id, get_document,
+    record_document_create_target, upsert_document,
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verified_manifests::{
@@ -26,13 +27,16 @@ use super::document_push::{
 };
 use super::document_push_seed::{FrozenSeedOverride, PreparedInitialSeedUpdate};
 use super::document_write::{
-    DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server,
+    DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::resolve_verified_container_write_access_level;
 use super::executor_doc_adopt::{
     adopt_conflicted_document_manifest, discard_unedited_auto_self_contact_duplicate,
-    update_local_document_projection_and_links,
+};
+use super::executor_doc_adopt_move::{
+    AdoptedLinksSpec, apply_adopted_links_and_optional_move,
+    build_primed_doc_projection_from_create, resolve_local_move_target,
 };
 use super::executor_doc_ops::{
     SignedDocumentCreatePlan, VerifiedTargetContainer, build_document_create_plan_with_id,
@@ -40,9 +44,7 @@ use super::executor_doc_ops::{
 };
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
-use super::projections_citations::{
-    HeldProjectionCitations, complete_served_access_manifest_bundle,
-};
+use super::projections_citations::HeldProjectionCitations;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,14 +95,14 @@ struct PromoteDocTarget<'a> {
     now_iso: &'a str,
 }
 
-struct PreparedPromoteAttempt {
-    ctr_proj: Value,
-    used_primed: bool,
-    effective_access: &'static str,
-    target: VerifiedTargetContainer,
-    plan: SignedDocumentCreatePlan,
-    seed: Option<PreparedInitialSeedUpdate>,
-    served_str: String,
+pub(super) struct PreparedPromoteAttempt {
+    pub(super) ctr_proj: Value,
+    pub(super) used_primed: bool,
+    pub(super) effective_access: &'static str,
+    pub(super) target: VerifiedTargetContainer,
+    pub(super) plan: SignedDocumentCreatePlan,
+    pub(super) seed: Option<PreparedInitialSeedUpdate>,
+    pub(super) served_str: String,
 }
 
 fn prepare_local_doc_promotion<S: StoragePort + ?Sized>(
@@ -237,16 +239,19 @@ where
     })
 }
 
-fn finalize_promoted_local_document<S: StoragePort + ?Sized>(
+fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
+    rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
     doc_spec: &PromoteDocTarget<'_>,
     prepared: &PreparedPromoteAttempt,
     create_ack: &DocumentCreateAck,
 ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
     held_citations.insert_served_bundle(prepared.plan.served_bundle.clone());
-    let committed_doc_id = persist_promoted_local_document(storage, doc_spec, prepared)?;
+    let move_intent_id = random_uuid_v4(rng)?;
+    let committed_doc_id =
+        persist_promoted_local_document(storage, doc_spec, prepared, &move_intent_id)?;
     if let Some(s) = &prepared.seed
         && committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
         && create_ack.accepted_seed_update_id.as_deref() == Some(s.update_id.as_str())
@@ -331,6 +336,7 @@ where
             &doc_spec,
             attempt == 0,
         )?;
+        record_document_create_target(storage, app_kind, local_id, container_id)?;
         match create_document_on_server(
             storage,
             client,
@@ -356,6 +362,7 @@ where
                     exec,
                     storage,
                     client,
+                    rng,
                     held_citations,
                     app_kind,
                     local_id,
@@ -378,6 +385,7 @@ where
     finalize_promoted_local_document(
         exec,
         storage,
+        rng,
         held_citations,
         &doc_spec,
         &prepared,
@@ -389,6 +397,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_spec: &PromoteDocTarget<'_>,
     prepared: &PreparedPromoteAttempt,
+    move_intent_id: &str,
 ) -> Result<Option<String>, SyncError> {
     let org_id = prepared.target.org_id.as_str();
     let document_id = prepared.plan.document_id.as_str();
@@ -437,57 +446,25 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             .clone_into(&mut live.effective_access_level);
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
+        let local_move_target =
+            resolve_local_move_target(tx, doc_spec.local_id, doc_spec.container_id, false)?;
         let _ = upsert_document(tx, &live)?;
-        update_local_document_projection_and_links(
+        clear_document_create_targets(tx, doc_spec.app_kind, doc_spec.local_id)?;
+        let server_linked = vec![doc_spec.container_id.to_owned()];
+        apply_adopted_links_and_optional_move(
             tx,
-            doc_spec.local_id,
-            document_id,
-            Some(org_id),
-            &[doc_spec.container_id],
-            now_iso,
+            &AdoptedLinksSpec {
+                local_id: doc_spec.local_id,
+                document_id,
+                org_id,
+                server_linked: &server_linked,
+                local_move_target: local_move_target.as_deref(),
+                move_intent_id,
+                now_iso,
+            },
         )?;
         final_doc_id = Some(document_id.to_owned());
         Ok(())
     })?;
     Ok(final_doc_id)
-}
-
-fn build_primed_doc_projection_from_create(
-    container_id: &str,
-    prepared: &PreparedPromoteAttempt,
-) -> Option<Value> {
-    let (ctr_proj, target, plan) = (&prepared.ctr_proj, &prepared.target, &prepared.plan);
-    let completed_manifest = complete_served_access_manifest_bundle(&plan.served_bundle).ok()?;
-    let ctr_path = ctr_proj.get("path")?.clone();
-    let policy_evidence = ctr_proj
-        .get("policyEvidence")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let mut ckb = plan.request.get("contentKeyBundle")?.clone();
-    if let Some(obj) = ckb.as_object_mut() {
-        obj.insert(
-            "documentId".to_owned(),
-            Value::String(plan.document_id.clone()),
-        );
-    }
-    let mut auth_entry = ctr_proj.clone();
-    if let Some(obj) = auth_entry.as_object_mut() {
-        obj.remove("policyEvidence");
-    }
-    Some(json!({
-        "documentId": plan.document_id, "organizationId": target.org_id,
-        "documentManifest": completed_manifest, "documentManifestHistory": [],
-        "documentContainerManifestHistory": [], "documentManifestContainerPaths": [ctr_path],
-        "authorizingContainerPaths": [auth_entry], "linkedContainerPublicPaths": [],
-        "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
-        "documentKekTargets": {
-            "documentId": plan.document_id, "documentKeyTargetHash": plan.target_hash,
-            "linkSetManifestHash": plan.manifest_hash, "linkedContainerKeyEpochIds": [target.ctr_ke_id],
-            "linkedContainerManifestHashes": [target.ctr_mh],
-            "targets": [{
-                "containerId": container_id, "containerManifestHash": target.ctr_mh,
-                "containerKeyEpochId": target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
-            }],
-        },
-    }))
 }

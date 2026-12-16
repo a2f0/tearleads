@@ -237,7 +237,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         ));
         assert_eq!(
             migrate_local_schema(&mut conn, 3000).unwrap(),
-            LocalSchemaState::Current { version: 27 }
+            LocalSchemaState::Current { version: 28 }
         );
     }
 
@@ -256,6 +256,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         assert!(cols.contains(&"peer_salt".to_owned()));
         assert!(cols.contains(&"committed_version".to_owned()));
         assert!(cols.contains(&"restored_from_backup".to_owned()));
+        assert!(cols.contains(&"create_target_container_ids".to_owned()));
     }
 
     // 5. Ahead (latest + 1) refusal and Diverged (renamed step) refusal.

@@ -23,7 +23,8 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
 use crate::sync_intent_select::{
-    SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
+    SelectedIntent, dispatch_intent_replay_lane, record_create_target_if_posting_document,
+    record_intent_keying_incident, select_next_eligible_intent,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -222,6 +223,13 @@ impl WasmSyncRuntime {
         );
         match outcome {
             RemoteStepOutcome::Yield(request) => {
+                let mut storage = HostStoragePort::new(host);
+                record_create_target_if_posting_document(
+                    &mut storage,
+                    &self.engine.config().app_kind,
+                    &op.work,
+                    &request,
+                );
                 let request_id = self.driver.alloc_request_id();
                 op.request_id = request_id;
                 op.pending_request_digest = http_request_digest(&request);
@@ -468,29 +476,4 @@ impl WasmSyncRuntime {
         }
         outcome
     }
-}
-
-fn record_intent_keying_incident<S: tearleads_client::ports::StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    work: &ReplayWorkItem,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    let (operation, obj_kind, obj_id) = match work {
-        ReplayWorkItem::CreateLocalDocument { local_id, .. } => {
-            ("document.sync", "document", Some(local_id.as_str()))
-        }
-        _ => ("container.destination.verify", "container", None),
-    };
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        obj_kind,
-        obj_id,
-        None,
-        err,
-        now_iso,
-    );
 }

@@ -9,21 +9,21 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
-use tearleads_client::repos::document_runtime::{
-    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
-};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document, get_document_projection,
     list_document_container_links, replace_document_container_links,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
-};
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
 
 use crate::sync::document_write::random_uuid_v4;
 use tearleads_core::canonical::{StringMap, collect_btree_set};
+
+use super::document_relink_intent::{
+    DocumentPlacementIntentWrite, write_document_placement_intent,
+};
 
 use super::error::EditingError;
 use super::session_types::{DOCUMENTS_APP_KIND, can_write_effective_access_level};
@@ -304,36 +304,27 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
     let old_intent_id = existing_intent
         .as_ref()
         .map_or_else(|| spec.next_intent_id.to_owned(), |p| p.id.clone());
-    let intent = LocalIntentRecord {
-        id: spec.next_intent_id.to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        intent_type: if has_unlink || effective_replace {
-            "document.move".to_owned()
-        } else {
-            "document.link".to_owned()
+    write_document_placement_intent(
+        tx,
+        DocumentPlacementIntentWrite {
+            intent_id: spec.next_intent_id,
+            old_intent_id: &old_intent_id,
+            intent_type: if has_unlink || effective_replace {
+                "document.move"
+            } else {
+                "document.link"
+            },
+            server_doc_id: spec.server_doc_id,
+            local_id: spec.local_id,
+            target_container_id: spec.primary_container_id,
+            source_container_id: source_cid,
+            replace_linked_containers: effective_replace,
+            blocked_by_local_target,
+            created_at: existing_intent.map_or_else(|| spec.now_iso.to_owned(), |p| p.created_at),
+            now_iso: spec.now_iso,
+            targets: &coalesced,
         },
-        subject_id: spec.server_doc_id.to_owned(),
-        local_id: Some(spec.local_id.to_owned()),
-        target_container_id: spec.primary_container_id.to_owned(),
-        source_container_id: source_cid,
-        replace_linked_containers: effective_replace,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: if blocked_by_local_target {
-            LocalIntentSyncStatus::Blocked
-        } else {
-            LocalIntentSyncStatus::Pending
-        },
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: existing_intent.map_or_else(|| spec.now_iso.to_owned(), |p| p.created_at),
-        updated_at: spec.now_iso.to_owned(),
-    };
-    upsert_local_intent(tx, &intent)?;
-    replace_intent_link_targets(tx, &old_intent_id, spec.next_intent_id, &coalesced)?;
+    )?;
     Ok(true)
 }
 

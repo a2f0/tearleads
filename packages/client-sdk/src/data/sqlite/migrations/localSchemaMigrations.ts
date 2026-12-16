@@ -451,6 +451,20 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     up: migrateAddDeviceChainProgress,
     version: 27,
   },
+  {
+    name: "add_document_create_target_container_ids",
+    up: async (execSql, context) => {
+      if (!(await context.hasTable("documents"))) return;
+      const existing = await execSql(
+        "SELECT 1 FROM pragma_table_info('documents') WHERE name = 'create_target_container_ids'",
+      );
+      if (existing.length > 0) return;
+      await execSql(
+        'ALTER TABLE "documents" ADD COLUMN "create_target_container_ids" TEXT',
+      );
+    },
+    version: 28,
+  },
 ];
 
 export function assertLocalSchemaMigrations(

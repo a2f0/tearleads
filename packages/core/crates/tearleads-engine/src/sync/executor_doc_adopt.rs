@@ -1,10 +1,11 @@
 //! Discovery-time adoption and 409 conflict adoption for local-only documents
 //! (`documents.document_id IS NULL`) using deterministic `derive_stable_document_id`.
 
-use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
-    get_document, get_document_projection, list_document_container_links,
+    DocumentRecord, DocumentSyncFailure, clear_document_create_targets,
+    delete_document_local_records, find_document_by_server_id, get_document,
+    get_document_projection, list_document_container_links, list_document_create_targets,
     replace_document_container_links, set_document_sync_failure,
     update_document_projection_container, upsert_document,
 };
@@ -21,7 +22,12 @@ use crate::materializer::delete_document_projections;
 use super::SyncError;
 use super::containers_types::build_discovered_document_record;
 use super::containers_wire::ContainerDocumentSummaryWire;
+use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_move::{
+    AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
+    classify_birth_manifest_match, resolve_local_move_target,
+};
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
@@ -152,63 +158,6 @@ pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Siz
     Ok(true)
 }
 
-fn is_birth_manifest(entry: &serde_json::Value) -> bool {
-    let is_create_event = entry
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("eventType"))
-        .and_then(serde_json::Value::as_str)
-        == Some("document.create");
-    let is_epoch_1 = entry
-        .get("state")
-        .and_then(|s| s.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .or_else(|| entry.get("epoch").and_then(serde_json::Value::as_i64))
-        == Some(1);
-    is_create_event || is_epoch_1
-}
-
-#[inline(never)]
-fn birth_manifest_matches_create(
-    doc_proj: &serde_json::Value,
-    expected_org_id: &str,
-    container_id: &str,
-    author_user_id: &str,
-) -> bool {
-    let current = doc_proj.get("documentManifest");
-    let current_org = current
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    if current_org != Some(expected_org_id) {
-        return false;
-    }
-    let birth = doc_proj
-        .get("documentManifestHistory")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
-        .or_else(|| current.filter(|m| is_birth_manifest(m)));
-    let Some(birth) = birth else {
-        return false;
-    };
-    let birth_state = birth.get("state");
-    let birth_org = birth_state
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    let born_in_container = birth_state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(container_id)));
-    let birth_signer = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(serde_json::Value::as_str);
-    birth_org == Some(expected_org_id)
-        && born_in_container
-        && birth_signer.is_none_or(|uid| uid == author_user_id)
-}
-
 fn extract_adopted_manifest_meta(
     doc_proj: &serde_json::Value,
     fallback_container_id: &str,
@@ -285,10 +234,11 @@ fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn adopt_conflicted_document_manifest<S, H, K>(
+pub(super) fn adopt_conflicted_document_manifest<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
     app_kind: &str,
     local_id: &str,
@@ -301,6 +251,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let doc_proj = match fetch_and_verify_document_projection(
         exec,
@@ -331,7 +282,15 @@ where
         Err(err) => return Err(err),
     };
     let author_user_id = exec.author().signer_user_id.clone();
-    if !birth_manifest_matches_create(&doc_proj, expected_org_id, container_id, &author_user_id) {
+    let prior_targets = list_document_create_targets(storage, app_kind, local_id)?;
+    let birth_match = classify_birth_manifest_match(
+        &doc_proj,
+        expected_org_id,
+        container_id,
+        &prior_targets,
+        &author_user_id,
+    );
+    if birth_match == BirthManifestMatch::Foreign {
         let msg = "Document create conflict belongs to another container or organization";
         let _ = set_document_sync_failure(
             storage,
@@ -358,7 +317,8 @@ where
     )? {
         return Ok(early);
     }
-    let link_refs: Vec<&str> = current_linked.iter().map(String::as_str).collect();
+    let move_intent_id = random_uuid_v4(rng)?;
+    let matched_prior = birth_match == BirthManifestMatch::PriorAttemptedTarget;
     run_in_savepoint(storage, "adopt_conflicted_local_doc", |tx| {
         let Some(mut live) = get_document(tx, app_kind, local_id)? else {
             return Ok(());
@@ -366,19 +326,26 @@ where
         if live.document_id.is_some() {
             return Ok(());
         }
+        let local_move_target =
+            resolve_local_move_target(tx, local_id, container_id, matched_prior)?;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = access_epoch;
         live.access_state_hash.clone_from(&access_hash);
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
         let _ = upsert_document(tx, &live)?;
-        update_local_document_projection_and_links(
+        clear_document_create_targets(tx, app_kind, local_id)?;
+        apply_adopted_links_and_optional_move(
             tx,
-            local_id,
-            document_id,
-            Some(expected_org_id),
-            &link_refs,
-            now_iso,
+            &AdoptedLinksSpec {
+                local_id,
+                document_id,
+                org_id: expected_org_id,
+                server_linked: &current_linked,
+                local_move_target: local_move_target.as_deref(),
+                move_intent_id: &move_intent_id,
+                now_iso,
+            },
         )
     })?;
     Ok(LocalDocumentPromoteOutcome::Created {
@@ -450,6 +417,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     doc.effective_access_level
         .clone_from(&item.effective_access_level);
     now_iso.clone_into(&mut doc.updated_at);
+    clear_document_create_targets(tx, app_kind, &local_id)?;
     update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
     Ok(Some(doc))
 }

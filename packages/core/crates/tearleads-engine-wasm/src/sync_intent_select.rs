@@ -2,8 +2,9 @@
 //! [`super::sync_intent_lanes`].
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort, HttpRequest, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::repos::documents::record_document_create_target;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, record_local_intent_error_cas, record_local_intent_hold_cas,
@@ -348,6 +349,53 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
         }
     }
     should_replay
+}
+
+pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    work: &ReplayWorkItem,
+    req: &HttpRequest,
+) {
+    if let ReplayWorkItem::CreateLocalDocument {
+        local_id,
+        container_id,
+        ..
+    } = work
+        && matches!(req.method, HttpMethod::Post)
+        && req
+            .url
+            .split(['?', '#'])
+            .next()
+            .is_some_and(|p| p.ends_with("/documents"))
+    {
+        let _ = record_document_create_target(storage, app_kind, local_id, container_id);
+    }
+}
+
+pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    work: &ReplayWorkItem,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let (operation, obj_kind, obj_id) = match work {
+        ReplayWorkItem::CreateLocalDocument { local_id, .. } => {
+            ("document.sync", "document", Some(local_id.as_str()))
+        }
+        _ => ("container.destination.verify", "container", None),
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        obj_kind,
+        obj_id,
+        None,
+        err,
+        now_iso,
+    );
 }
 
 #[cfg(test)]
