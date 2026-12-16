@@ -151,7 +151,6 @@ export type {
   LocalKeyringScope,
   LocalKeyringSession,
   LocalOrganizationSummary,
-  LocalProjectionReconciledDelta,
   LocalProjectionSnapshot,
   LocalProjectionView,
   LocalSecretContext,
@@ -312,7 +311,6 @@ export {
   type EventsListener,
   type EventsSnapshot,
   encodeLocalKeyringSqliteKey,
-  enqueueReconciliationForEvents,
   IDENTITY_KEY_PACKAGE_FORMAT,
   isPinCodeWrappedLocalSecretEnvelope,
   LOCAL_KEYRING_MANIFEST_FORMAT,
@@ -346,6 +344,24 @@ export {
   UnverifiedUserIdentityError,
   WRAPPED_LOCAL_SECRET_FORMAT,
 } from "./client";
+export {
+  BACKUP_HEADER_SIZE,
+  BACKUP_MIME_TYPE,
+} from "./data/backup/backupConstants";
+export {
+  backupFileRequiresPassword,
+  readBackupFileHeader,
+} from "./data/backup/backupFileHeader";
+export {
+  BackupRestoreConflictError,
+  DocumentPurgeCheckpointConflictError,
+  type SecurityIncidentRecordingStatus,
+} from "./data/backup/backupRestoreConflict";
+export type {
+  BackupByteSource,
+  BackupProgress,
+  BackupSummary,
+} from "./data/backup/backupTypes";
 export type {
   AttachmentRemovalMarker,
   DiscoveredDocumentInput,
@@ -502,46 +518,6 @@ export type {
   TearleadsDatabaseOptions,
   TearleadsOptions,
 } from "./TearleadsOptions";
-export type {
-  BackupByteSink,
-  BackupByteSource,
-  BackupChunkCipher,
-  BackupChunkOpenInput,
-  BackupChunkSealInput,
-  BackupHeader,
-  BackupManifest,
-  BackupProgress,
-  BackupProgressCallback,
-  BackupProgressPhase,
-  BackupSecurityIncidentRecorder,
-  BackupSourceMetadata,
-  BackupSummary,
-  ExportLocalBackupBytesResult,
-  ExportLocalBackupInput,
-  ExportLocalBackupResult,
-  ExportLocalBackupToSinkInput,
-  InspectBackupManifestInput,
-  RestoreLocalBackupBytesInput,
-  RestoreLocalBackupFromSourceInput,
-  RestoreLocalBackupResult,
-  SecurityIncidentRecordingStatus,
-} from "./workflows/backup";
-export {
-  BACKUP_FILE_EXTENSION,
-  BACKUP_FORMAT_VERSION,
-  BACKUP_HEADER_SIZE,
-  BACKUP_MIME_TYPE,
-  BackupRestoreConflictError,
-  backupFileRequiresPassword,
-  createBackupFileName,
-  DocumentPurgeCheckpointConflictError,
-  exportLocalBackupBytes,
-  exportLocalBackupToSink,
-  inspectBackupManifest,
-  readBackupFileHeader,
-  restoreLocalBackupBytes,
-  restoreLocalBackupFromSource,
-} from "./workflows/backup";
 export type {
   BlobAttachmentCollaborators,
   BlobAttachmentServiceApi,

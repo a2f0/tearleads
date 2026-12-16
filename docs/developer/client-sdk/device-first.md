@@ -15,15 +15,16 @@ same state in the background.
 Its public handle joins three parts in `client-sdk`:
 
 - **[`ContainerContentsStore`](../../../packages/client-sdk/src/stores/container-contents/types.ts)**
-  ([`stores/container-contents/`](../../../packages/client-sdk/src/stores/container-contents/)):
+  ([`engineContainerContentsStore.ts`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsStore.ts)):
   the shared locally durable tree and ordinary container mutation path.
-- **Layer A — [`LocalProjectionStore`](../../../packages/client-sdk/src/stores/local-projection/localProjectionStore.ts)**
-  ([`stores/local-projection/`](../../../packages/client-sdk/src/stores/local-projection/)):
+- **Layer A — [`LocalProjectionView`](../../../packages/client-sdk/src/client/deviceFirst/index.ts)**
+  ([`local_projection.rs`](../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs),
+  [`explorer.rs`](../../../packages/core/crates/tearleads-viewmodels/src/slices/explorer.rs)):
   the device-first, synchronously-readable view of a domain scope.
-- **Layer B — [`ReconciliationService`](../../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts)**
-  ([`sync/reconciliation/`](../../../packages/client-sdk/src/sync/reconciliation/)):
-  the sole owner of remote I/O, draining a priority queue over
-  [`DomainSyncCoordinator`](../../../packages/client-sdk/src/data/sync/syncCoordinator.ts)
+- **Layer B — [`ReconciliationService`](../../../packages/client-sdk/src/client/deviceFirst/index.ts)**
+  ([`reconciliation.rs`](../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs),
+  [`coordinator.rs`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)):
+  the sole owner of remote I/O, draining priority sync
   [lanes](../../sync/client-sync-ordering.md).
 
 [`DeviceFirstProvider`](../../../packages/app/src/stores/device-first/DeviceFirstProvider.tsx)
@@ -41,10 +42,10 @@ of blanking and re-fetching it.
 
 Local reads are network-free.
 [`workflows/container-contents/documentQueries/`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/)
-([`listContainerItemWindow`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/index.ts),
-`loadDocumentSummary`,
-`listContainerDocumentSidebarWindow`) reads purely from SQLite, and the
-projection it reads is authoritative for first paint.
+([`engineDocumentQueries.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts),
+[`engineContainerItemWindow.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineContainerItemWindow.ts))
+reads purely from SQLite, and the projection it reads is authoritative for first
+paint.
 
 Ordinary container topology/metadata writes resolve after local persistence and
 durable queueing; document-store edits follow the same rule. Operations that

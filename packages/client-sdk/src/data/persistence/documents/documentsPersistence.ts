@@ -435,5 +435,3 @@ export const sqlDocumentsPersistence: DocumentsPersistence = {
     });
   },
 };
-
-export { reconcileRestoredBackupDocumentsInStore } from "./internal/backupDocumentReconciliation";

@@ -8,45 +8,19 @@ Part of [client SDK seams](../client-sdk-seams.md).
 
 | Seam | Port or singleton | Production adapter | Other implementations |
 | --- | --- | --- | --- |
-| Reconciliation timers and lanes | [`ReconciliationHost`](../../../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts) (`clock`, `registerLane`) | [`systemReconciliationClock`](../../../../packages/client-sdk/src/sync/reconciliation/clock.ts), the domain sync coordinator | Manual clock in tests |
-| Principal policy history | [`PrincipalPolicyHistoryReader`](../../../../packages/client-sdk/src/workflows/principals/principalPolicyHistoryReader.ts) (`historyReader`) | The API client, via `apiPrincipalPolicyPageReader` | Registration's provisioned bundles; directory discovery's page replay |
-| Current principal policy | [`CurrentPrincipalPolicyReader`](../../../../packages/client-sdk/src/workflows/principals/currentPrincipalPolicyReader.ts) (`currentPolicyReader`) | The API client, as is | [`directoryPinnedPolicyReader`](../../../../packages/client-sdk/src/workflows/organizations/groupNames/organizationGroupNamePolicies.ts) for the group-name authority check |
-| Principal policy process state | [`getOrCreatePrincipalPolicyCoordinator(execSql)`](../../../../packages/client-sdk/src/data/principals/principalPolicyCoordinator.ts) | One coordinator per database | None |
-| Acknowledged principal currents | [`PrincipalAcknowledgementChecks`](../../../../packages/client-sdk/src/workflows/principals/acknowledgements/principalAcknowledgementChecks.ts), the host for [`recordAcknowledgedPrincipalCurrents`](../../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalCurrents.ts) | The organization mutation checks bound by [`retainAcknowledgedPrincipalCurrents`](../../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts) | None |
-| Document placement cleanup | [`DocumentPlacementCleanup`](../../../../packages/client-sdk/src/data/persistence/documents/documentDeletionPort.ts) (`runtime.deleteDocumentPlacements`), which document deletion runs inside its transaction to remove the document's container links, their tombstone holds, and its queued placement intents | Container Contents' `deleteDocumentPlacements`, bound by the workflow runtime for the documents facade, by the Container Contents documents runtime, and by the standalone `createDocumentsWorkflowRuntime` | None; tests bind the real cleanup |
-| Organization operations in container contents | [`ContainerContentsOrganizationHost`](../../../../packages/client-sdk/src/workflows/container-contents/container-state/organizationHost.ts) (`runtime.organizations`): group share, current group policy, group metadata name, metadata-root authority and reload | [`containerContentsOrganizationHost`](../../../../packages/client-sdk/src/workflows/organizations/containerContentsHost.ts), bound by the workflow runtime and the standalone `createContainerContentsWorkflowRuntime` | None; tests bind the real host |
-| Domain sync lanes | [`getOrCreateDomainSyncCoordinator(domainScope)`](../../../../packages/client-sdk/src/data/sync/syncCoordinator.ts) | One coordinator per domain scope | None |
-| Local document index maintenance | [`DocumentIndexesHost`](../../../../packages/client-sdk/src/client/deviceFirst/documentIndexes.ts) (`canIndex`, `runPass`, `subscribeToDocumentChanges`, `subscribeToRuntime`, `logError`) | [`createDocumentIndexesHost`](../../../../packages/client-sdk/src/client/deviceFirst/documentIndexesHost.ts), bound once per device-first scope | Fake host with deferred passes in `documentIndexes.test.ts` |
-| Container metadata writer peers | [`getOrCreateRuntimeMetadataWriterPeers(domainScope)`](../../../../packages/client-sdk/src/workflows/container-contents/metadata/metadataWriterPeers.ts), module-private to [`metadataWriterPeers.ts`](../../../../packages/client-sdk/src/workflows/container-contents/metadata/metadataWriterPeers.ts) | One peer table per domain scope, read before and after every local metadata write, so a copy borrows the writer peer only while no other document may write it, and before a sync pass imports a served page that extends the peer | A per-document table for a document on a fresh peer and its copies |
-| Document listing coverage | [`getOrCreateDocumentListingCoverage(domainScope)`](../../../../packages/client-sdk/src/stores/documents/listingCoverage.ts), which says whether the scope's listings vouch for a container's documents, so their stores need not probe on load or reconnect | One per domain scope; the device-first scope installs its `DocumentListingAuthority` (the lanes its reconciler lists) and reports each lane's listing outcome | No authority, which leaves every store probing |
+| Reactive Rust engine transport | [`EngineTransport`](../../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`dispatch`, `subscribe`, `close`) | [`workerEngineTransport.ts`](../../../../packages/client-sdk/src/engine/workerEngineTransport.ts) (browser worker), [`remoteEngineTransport.ts`](../../../../packages/client-sdk/src/engine/remoteEngineTransport.ts) (native IPC) | [`directEngineTransport.ts`](../../../../packages/client-sdk/src/engine/directEngineTransport.ts) in-process host for tests |
+| Engine runtime shell | [`createEngineRuntimeShell`](../../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts) | Wires `EngineClient` into `tearleads.*` facades via [`engineRuntimeShellFacades.ts`](../../../../packages/client-sdk/src/client/runtime/engineRuntimeShellFacades.ts) | In-memory engine hosts in [`engineClient.test.ts`](../../../../packages/client-sdk/src/engine/engineClient.test.ts) |
 | Domain download history | [`getOrCreateDomainDownloadHistory(domainScope)`](../../../../packages/client-sdk/src/data/sync/downloadHistory.ts) | One history per domain scope, recorded where document, folder-metadata, and first-copy attachment downloads finish | Host tests record through its `recordCompleted` |
 | Identity change preparation | [`IdentityChangePreparation`](../../../../packages/client-sdk/src/client/identity/index.ts) | [`Blobs`](../../../../packages/client-sdk/src/client/blobs/index.ts) prepares a store and returns a commit that only assigns state | No-op preparation in identity/session tests |
-| Blob attachment I/O | [`BlobAttachmentService`](../../../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts) (`runtime.blobAttachments`) | One per documents runtime, built by `createDocumentsWorkflowRuntime` | Constructed over a fake API in tests |
-| Remote document operations | [`RemoteDocumentService`](../../../../packages/client-sdk/src/workflows/documents/remote/remoteDocumentService.ts) | Built per call from the runtime snapshot the caller reads: Container Contents' link, purge, and metadata sync, and the document store's sync and create, which pair that snapshot's API client and executor with the key their pass read | Constructed over a fake API in tests, through `createRemoteDocumentServiceFixture` |
-| Remote container mutations | [`ContainerMutationService`](../../../../packages/client-sdk/src/workflows/containers/containerMutationService.ts) | One per runtime snapshot, built where a mutation reads it: Container Contents' writer context and the organizations grant revocation | Constructed over a fake API in tests, through `createContainerMutationServiceFixture` |
-| Principal policy recovery and warming | [`PrincipalPolicyService`](../../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) (`runtime.principalPolicies`) | One per runtime snapshot, built by `workflowInput()` with the lease that snapshot binds, or by the standalone runtime constructors from the host's lease; derived views share it | Constructed over runtime-shaped fixtures in tests, through `withPrincipalPolicies` |
-| Keying checkpoint storage | [`KeyingCheckpointRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/keyingCheckpoints/keyingCheckpointRepository.ts) | Built from the caller's executor at each call | None |
-| Principal history storage | [`PrincipalHistoryRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/principalHistory/principalHistoryRepository.ts) | Built from the caller's executor at each call | None |
-| Document move intents | [`DocumentMoveIntentRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/container-contents/documentMoveIntentPersistence.ts) | Built from the caller's executor (the relink transaction's inside its commit) at each call | None |
-| Organization data usage | [`OrganizationDataUsageRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/organizations/organizationDataUsageRepository.ts) | Built from the caller's executor at each call | None |
-| Container sync watermarks | [`ContainerSyncWatermarkRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/container-contents/containerSyncWatermarkPersistence.ts) | Built from the caller's executor (the locked one inside a mutation) at each call | None |
-| Organization provisioning attempts | [`OrganizationProvisioningAttemptRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/organizations/organizationProvisioningAttemptRepository.ts) | Built from the caller's executor at each call | None |
-| Container document tombstone holds | [`ContainerDocumentTombstoneHoldRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/documents/containerDocumentTombstoneHoldRepository.ts) | Built from the caller's executor at each call | None |
-| Reads a listing owes documents | [`DocumentListingRevalidationRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/documents/documentListingRevalidationRepository.ts) | Built from the caller's executor (the locked one inside a listing's apply) at each call | None |
-| Document discovery evidence | [`DocumentDiscoveryEvidenceRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/documents/documentDiscoveryEvidencePersistence.ts) | One per discovery pass, built by [`discoverContainerDocumentLanesForRuntime`](../../../../packages/client-sdk/src/client/containerContents/documentDiscovery.ts) | None |
-| Principal mutation journal | [`PrincipalMutationJournalRepository(execSql)`](../../../../packages/client-sdk/src/data/persistence/principalMutationJournalRepository.ts) | Built from the caller's executor at each call | None |
-| Principal policy bundle storage | [`PrincipalPolicyBundleRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/principalPolicy/principalPolicyBundleRepository.ts) | Built from the caller's executor at each call | None |
-| Principal policy bundles read by verification | [`OpenPrincipalPolicyBundleReader`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/types.ts) ([`openPrincipalPolicyBundleReader`](../../../../packages/client-sdk/src/data/persistence/principalPolicy/principalPolicyBundleRepository.ts)), the host for Keying Verification's bundle reads | `openPrincipalPolicyBundleReader`, which builds `PrincipalPolicyBundleRepository` on the executor each read uses; every verifier caller passes it | None |
-| Trusted identity pin storage | [`TrustedUserIdentityPinRepository(execSql)`](../../../../packages/client-sdk/src/data/persistence/identity/trustedUserIdentityPinRepository.ts) | Built from the caller's executor at each call | None |
-| Document container projection | [`DocumentContainerProjectionRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/container-contents/documentContainerProjectionPersistence.ts) | Built from the caller's executor (the transaction or locked handle inside a commit) at each call | None |
-| Organization read models | [`OrganizationReadModelRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/organizations/organizationReadModelRepository.ts) | Built from the caller's executor at each call | None |
-| Document records | [`DocumentRecordRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/documents/records/documentRecordRepository.ts) | Built from the caller's executor (the locked handle inside a mutation) at each call | None |
-| Organization sync pauses | [`OrganizationSyncPauseRepository(execSql)`](../../../../packages/client-sdk/src/data/sync/organizationSyncPauses.ts) and [`getOrCreateOrganizationSyncPauses(domainScope)`](../../../../packages/client-sdk/src/data/sync/organizationSyncPauses.ts) | Repository built per call; one pause cache per domain scope | None |
-| Document lane revalidations | [`DocumentLaneRevalidationRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/container-contents/documentLaneRevalidationRepository.ts) | Built from the caller's executor at each call | None |
-| Recorded attachment slots | [`RecordedAttachmentSlotRepository(execSql)`](../../../../packages/client-sdk/src/data/persistence/documents/records/recordedAttachmentSlotRepository.ts) | Built from the caller's executor at each call | None |
-| Local sync notices | [`LocalSyncNoticeRepository(execSql, now?)`](../../../../packages/client-sdk/src/data/persistence/container-contents/localSyncNoticePersistence.ts) | Built from the caller's executor for device-local recovery and refusal notices | None |
-| Container tree catch-up | [`getOrCreateTreeCatchUp(domainScope)`](../../../../packages/client-sdk/src/stores/container-contents/hydration/treeCatchUp.ts) | One catch-up state per domain scope | None |
-| Create-intent hold listings | [`getOrCreateCreateIntentHoldListings(domainScope)`](../../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createIntentHoldListings.ts) | One hold-listing tracker per domain scope, reset when the container contents store resets | None |
+| Engine document write probes | [`registerEngineDocumentWriteProbe`](../../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts) | WeakMap per `EngineClient`, queried by [`hasPendingEngineDocumentWrites`](../../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts) before restart | None |
+| Rust Sans-I/O host ports | [`ports.rs`](../../../../packages/core/crates/tearleads-client/src/ports.rs) (`StoragePort`, `BlobStorePort`, `HttpPort`, `ClockPort`, `RngPort`, `BulkCryptoPort`) | Native [`tearleads-sqlite`](../../../../packages/core/crates/tearleads-sqlite/src/storage_port.rs) & [`tearleads-host`](../../../../packages/core/crates/tearleads-host/), browser [`host_bridge.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/host_bridge.rs) | Deterministic `SimClock`, `SimRng`, and `SimServer` in [`tearleads-sim`](../../../../packages/core/crates/tearleads-sim/src/lib.rs) |
+| Reconciliation & sync lanes | [`reconciliation.rs`](../../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs), [`lane.rs`](../../../../packages/core/crates/tearleads-client/src/sync/lane.rs), [`catchup.rs`](../../../../packages/core/crates/tearleads-client/src/sync/catchup.rs) | [`SyncEngine`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) + [`coLocatedRustSyncRunner.ts`](../../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts) | Seeded simulation and step-machine tests in [`sync_coordinator_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_coordinator_tests.rs) |
+| Local document index maintenance | [`document_index.rs`](../../../../packages/core/crates/tearleads-client/src/subsystems/document_index.rs), [`backfill.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/backfill.rs) | Driven per open engine scope for search and calendar projections | Unit tests in [`document_index_tests.rs`](../../../../packages/core/crates/tearleads-client/src/subsystems/document_index_tests.rs) |
+| Principal policy & history workflows | [`policy_history.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs), [`policy_mutations.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs), [`policy_journal.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs) | Invoked through [`engineOrgPolicyWorkflows.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyWorkflows.ts) and [`enginePolicyResolution.ts`](../../../../packages/client-sdk/src/engine-workflows/org/enginePolicyResolution.ts) | Scripted HTTP tests in [`admin_policy_history_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs) |
+| Blob attachment I/O | [`attachments/upload.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload.rs), [`hydrate.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/hydrate.rs), [`detach.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/attachments/detach.rs) | Step-driven attachment lanes in [`step_attach.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_attach.rs) | Scripted upload/hydrate tests in [`sync_attachments_upload_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_attachments_upload_tests.rs) |
+| Remote container & document workflows | [`mutations/workflows.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs), [`executor_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/executor_doc.rs), [`step_doc.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/step_doc.rs) | Dispatched through [`engineContainerRemoteWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineContainerRemoteWorkflow.ts) and [`engineDocumentStore.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStore.ts) | Scripted sync and security tests in [`sync_document_flow_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_document_flow_tests.rs) |
+| SQLite repositories | [`tearleads-client/src/repos/`](../../../../packages/core/crates/tearleads-client/src/repos/mod.rs) (`checkpoints`, `containers`, `device_enrollments`, `document_discovery`, `document_projections`, `document_runtime`, `documents`, `history`, `identity_pins`, `incidents`, `intents`, `org_data_usage`, `org_ops`, `org_read_model`, `principal_history`, `principal_policy`, `principal_policy_journal`, `search`, `verdicts`, `verified_manifests`, `watermarks`) | Synchronous `SAVEPOINT`-scoped SQL over [`StoragePort`](../../../../packages/core/crates/tearleads-client/src/ports.rs) | Native SQLite repo tests in [`tearleads-sqlite`](../../../../packages/core/crates/tearleads-sqlite/src/repo_runtime_tests.rs) |
+| Organization sync pauses | [`pauses.rs`](../../../../packages/core/crates/tearleads-client/src/sync/pauses.rs) | Persisted per organization and read by [`engineOrgQueries.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgQueries.ts) and `SyncEngine` | Unit tests in `pauses.rs` |
 
 ## Where code goes
 
@@ -65,10 +39,10 @@ holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
   [`containers/`](../../../../packages/client-sdk/src/data/containers/),
   [`documents/`](../../../../packages/client-sdk/src/data/documents/),
   [`principals/`](../../../../packages/client-sdk/src/data/principals/),
-  [`principalContracts/`](../../../../packages/client-sdk/src/data/principalContracts/),
   [`sync/`](../../../../packages/client-sdk/src/data/sync/),
   [`trustedUserIdentity/`](../../../../packages/client-sdk/src/data/trustedUserIdentity/))
-  hold contracts and helpers; [`keyingProjectionVerification/`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/)
+  hold contracts and helpers;
+  [`keyingProjectionVerification/`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/)
   is entered via [`index.ts`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/index.ts),
   and [`keying/`](../../../../packages/client-sdk/src/data/keying/) holds shared
   [keying primitives](../../../keying-design.md).
@@ -81,20 +55,21 @@ holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
   record readers, User Timing marks); single-subsystem helpers stay in their
   folder.
 - [`blobs/`](../../../../packages/client-sdk/src/data/blobs/),
-  [`persistence/`](../../../../packages/client-sdk/src/data/persistence/),
   [`sqlite/`](../../../../packages/client-sdk/src/data/sqlite/), and
-  [`sync/`](../../../../packages/client-sdk/src/data/sync/) are internal to stores,
-  reached through workflow facades like
-  [`workflows/blobs`](../../../../packages/client-sdk/src/workflows/blobs/) or
-  [`workflows/sync/coordination.ts`](../../../../packages/client-sdk/src/workflows/sync/coordination.ts).
+  [`sync/`](../../../../packages/client-sdk/src/data/sync/) support local blob
+  storage, SQLite transport/availability, and sync telemetry, while canonical
+  SQLite repositories live in Rust under
+  [`tearleads-client/src/repos/`](../../../../packages/core/crates/tearleads-client/src/repos/mod.rs).
 - Top-level runtime folders sit alongside `data/`, `workflows/`, and `client/`:
-  [`stores/`](../../../../packages/client-sdk/src/stores/) holds headless
-  document, container-contents, and local-projection state stores;
-  [`sync/`](../../../../packages/client-sdk/src/sync/) holds background
-  reconciliation orchestration; and
+  [`engine/`](../../../../packages/client-sdk/src/engine/) holds the reactive
+  `EngineClient` and its worker, direct, and remote transports;
+  [`engine-workflows/`](../../../../packages/client-sdk/src/engine-workflows/)
+  holds thin TypeScript adapters dispatching commands to the Rust engine;
+  [`stores/`](../../../../packages/client-sdk/src/stores/) holds shared store
+  type contracts; and
   [`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/)
-  holds the opt-in co-located browser Rust engine Dedicated Worker and dual-pack
-  OPFS blob store.
+  holds the co-located browser Rust engine Dedicated Worker and dual-pack OPFS
+  blob store.
 
 In [`workflows/`](../../../../packages/client-sdk/src/workflows/), the root
 holds only
@@ -205,24 +180,24 @@ composition root constructs the real ones; tests pass fakes such as a manual
 clock that steps timers deterministically.
 
 A host interface also keeps dependencies pointing down when a lower component
-needs a decision only an upper one can make. Recovery records acknowledged
-principal currents, but only the organization workflows that authored a
-mutation can check its receipt, so they pass those checks in as
-[`PrincipalAcknowledgementChecks`](../../../../packages/client-sdk/src/workflows/principals/acknowledgements/principalAcknowledgementChecks.ts)
-rather than recovery importing them.
+needs a decision only an upper one can make. In the Rust core, `tearleads-client`
+declares pure Sans-I/O port traits
+([`ports.rs`](../../../../packages/core/crates/tearleads-client/src/ports.rs))
+and `tearleads-engine` composes them with storage, HTTP, and bulk-crypto
+adapters provided by native hosts, the browser worker, or deterministic test
+harnesses.
 
-Keying Verification reads cached principal policy bundles but sits below
-Principal Policy, so its callers pass
-[`openPrincipalPolicyBundleReader`](../../../../packages/client-sdk/src/data/persistence/principalPolicy/principalPolicyBundleRepository.ts)
-in. Verification opens the
-[`PrincipalPolicyBundleReader`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/types.ts)
-on the executor each read runs on, a locked transaction handle included, so
-every read keeps that executor's snapshot.
+In TypeScript, `EngineClient` receives an
+[`EngineTransport`](../../../../packages/client-sdk/src/engine/engineClientTypes.ts)
+instead of importing worker or native-bridge modules directly, so browser
+workers, native IPC bridges, and in-process test engines share the same client
+contract.
 
-State that a lower layer also writes lives in a neutral lower module, reached by
-upper layers through a [`workflows/`](../../../../packages/client-sdk/src/workflows/)
-facade. The originated-documents registry lives in
-[`data/sync/`](../../../../packages/client-sdk/src/data/sync/) for this reason.
+State that multiple subsystems share lives in a neutral lower module: for
+example, download history lives in
+[`data/sync/`](../../../../packages/client-sdk/src/data/sync/) and document
+write probes live in
+[`engine-workflows/engineDocumentWritesRegistry.ts`](../../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts).
 
 ## Scoped singletons
 
@@ -268,74 +243,61 @@ replacing option bags that thread the same collaborators through every call.
 ## Services
 
 A subsystem whose functions thread the same collaborators through option bags
-becomes one service class. The tiers run facade
-([`client/<name>`](../../../../packages/client-sdk/src/client/)) → optional
-reconciler / headless store
-([`sync/`](../../../../packages/client-sdk/src/sync/) →
-[`stores/`](../../../../packages/client-sdk/src/stores/)) → service
-([`workflows/<name>`](../../../../packages/client-sdk/src/workflows/)) →
-repository
-([`data/persistence/<name>`](../../../../packages/client-sdk/src/data/persistence/),
-[`data/sync/`](../../../../packages/client-sdk/src/data/sync/)) → `Database`
-([`data/sqlite`](../../../../packages/client-sdk/src/data/sqlite/), executing
-`ExecSql` over the SQLite worker or native Rust SQLite), with synchronous
-`@tearleads/core` RPCs via
+becomes one service class or engine runtime facade. The tiers run facade
+([`client/<name>`](../../../../packages/client-sdk/src/client/)) → engine
+adapters and reactive client
+([`engine-workflows/`](../../../../packages/client-sdk/src/engine-workflows/) →
+[`engine/`](../../../../packages/client-sdk/src/engine/)) → Rust engine &
+repositories
+([`tearleads-engine`](../../../../packages/core/crates/tearleads-engine/src/lib.rs)
+→ [`tearleads-client/src/repos/`](../../../../packages/core/crates/tearleads-client/src/repos/mod.rs))
+→ host SQLite/blob/HTTP runtime
+([`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/),
+[`tearleads-sqlite`](../../../../packages/core/crates/tearleads-sqlite/src/lib.rs),
+and [`data/sqlite`](../../../../packages/client-sdk/src/data/sqlite/)), with
+synchronous `@tearleads/core` RPCs via
 [`rustClient.ts`](../../../../packages/client-sdk/src/data/shared/rustClient.ts)
-available beside them. (The opt-in
-[co-located browser Rust engine worker](../co-located-engine-worker.md) under
-[`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/)
-is a separate coarse-command runtime rather than an `ExecSql` layer beneath TS
-repositories.)
-[`BlobAttachmentService`](../../../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts)
-is the first.
+available beside them.
 
 ![A client facade calls workflow services directly or through reconciliation and headless stores; workflow services call repositories over ExecSql SQLite runtimes and synchronous Rust core RPCs. The composition root, a scoped singleton, or a test builds the service.](../../../diagrams/client-sdk-service-tiers.svg)
 
 - **Lifetime.** Construct the service where its collaborators are fixed: in the
-  composition root, in a runtime factory, or through a
-  `getOrCreate<Name>Service(domainScope)` scoped singleton. The service lives
-  as long as the snapshot its collaborators come from. `DomainScope` changes
-  with the storage database or signing identity. A documents runtime can
-  change its executor under one scope, so
-  [`createDocumentsWorkflowRuntime`](../../../../packages/client-sdk/src/workflows/documents/runtime.ts)
-  builds a `BlobAttachmentService` for each runtime it makes.
+  composition root
+  ([`engineRuntimeShell.ts`](../../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts)),
+  in a runtime factory, or through a `getOrCreate<Name>(domainScope)` scoped
+  singleton. The service lives as long as the snapshot its collaborators come
+  from. `DomainScope` changes with the storage database or signing identity.
 - **Constructor and methods.** The constructor takes what is constant for that
-  lifetime: the API client or its slices, the executor, key material, the blob
+  lifetime: the `EngineClient` or API client slices, key material, the blob
   store, the `SecurityIncidentReporter`, loggers, and the clock. Methods take
   what varies per call: ids, an `AbortSignal`, expected heads, online state,
-  and the projection key resolver and currency checks a caller snapshots per
-  operation.
+  and per-operation currency checks.
 - **Snapshot semantics.** A call reads its collaborators once, when it starts,
   as the bag it replaced did; a value read once at call start must not become
-  a live read. A caller that captured an executor for a sync generation reads
-  the service from the same runtime in the same synchronous step, so a stale
-  generation never runs with a newer executor.
-- **Splitting a large service.** The class is the subsystem's only public
-  entry. Feature modules behind it export functions that take the service's
-  collaborators type and a per-call request. Declare that type beside the
-  subsystem's contracts, as
-  [`collaborators.ts`](../../../../packages/client-sdk/src/data/blobs/attachments/collaborators.ts)
-  does, not on the class, so the modules never import the class back.
-- **Repositories.** A repository is a class binding an executor, and a clock
-  when its writes stamp time, not an interface.
-  [`KeyingCheckpointRepository`](../../../../packages/client-sdk/src/data/persistence/keyingCheckpoints/keyingCheckpointRepository.ts)
-  is the first: each method ensures its tables and keeps the transaction shape
-  of the function it replaced (deferred, immediate, or guarded), its methods
-  keep those functions' names, and its transaction bodies stay
-  `*InTransaction(tx, …)` steps that take the locked handle per call, so a
-  caller already inside a transaction composes them instead. Callers build a
-  repository from the executor they hold, at the point they read it. Keep
-  `resolveCanonicalExecSql` keying for any state. A subsystem that owns no
-  tables, like Client Blob Storage, has no repository.
+  a live read. A caller that captured a runtime or client for a sync generation
+  reads from that same snapshot in the same synchronous step, so a stale
+  generation never runs with a newer scope.
+- **Splitting a large service.** The facade or engine entry is the subsystem's
+  public entry. Feature modules behind it export focused functions taking typed
+  input contracts declared beside the subsystem (such as
+  [`engineClientTypes.ts`](../../../../packages/client-sdk/src/engine/engineClientTypes.ts)),
+  never importing the outer facade back.
+- **Repositories.** Canonical SQLite repositories live in Rust under
+  [`tearleads-client/src/repos/`](../../../../packages/core/crates/tearleads-client/src/repos/mod.rs)
+  (for example
+  [`checkpoints.rs`](../../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs)):
+  each function takes `&mut S` (`S: StoragePort + ?Sized`), runs inside an
+  explicit `SAVEPOINT`, and composes cleanly when a caller is already inside a
+  transaction. A subsystem that owns no tables, like Client Blob Storage, has no
+  repository.
 - **What stays a function.** Pure functions stay functions: verifiers,
-  canonical encoders, hash derivations, and normalizers. So do verification
-  entry points that another caller reaches with its own keys, such as the
-  link-set rewrap's attachment checks. Convert only code that threads
-  collaborators.
-- **Tests.** Tests construct the real service over fakes; there is no
-  interface over the one implementation.
-  [`createBlobAttachmentServiceFixture`](../../../../packages/client-sdk/test/helpers/workflows/blobAttachmentServiceFixture.ts)
-  accepts a fake API with only the calls a test path makes.
+  canonical encoders, hash derivations, and normalizers. Convert only code that
+  threads collaborators.
+- **Tests.** Tests construct the real service or engine over fakes or in-memory
+  SQLite; there is no interface over a single implementation. TypeScript engine
+  tests use [`directEngineTransport.ts`](../../../../packages/client-sdk/src/engine/directEngineTransport.ts)
+  and Rust engine tests use
+  [`test_support.rs`](../../../../packages/core/crates/tearleads-engine/src/test_support.rs).
 - **Public API.** Replace the bag-taking exports with the class and delete
   them in the same pull request, migrating every caller, rather than keeping
   delegating wrappers. List each removed or renamed export in the pull request.

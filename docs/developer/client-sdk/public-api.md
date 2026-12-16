@@ -729,66 +729,31 @@ and canonically sorts `exdates`.
 ### Local document indexes
 
 `tearleads.deviceFirst.open().documentIndexes`
-([`DocumentIndexes`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexes.ts))
-keeps both indexes above current in the background for its domain scope.
-`retain()` starts it and returns a release; retains nest, and the last release
-stops indexing and cancels a running pass. While retained, it runs one pass per
-index once the scope's database is ready, and another after each document of the
-scope is saved or deleted locally, whether by a local edit or a synced update;
-changes during a pass fold into one follow-up pass. A pass rebuilds each changed
-document from its durable history, so the indexes match the saved documents
-whichever write path saved them; a write that bypasses the document stores, and
-so sends no notification, reaches them at the next pass. `getSnapshot()` returns
-a `DocumentIndexesSnapshot` holding a `search` and a `calendar`
-[`DocumentIndexSnapshot`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexMachine.ts):
-a
-[`DocumentIndexState`](../../../packages/client-sdk/src/client/deviceFirst/documentIndexMachine.ts)
-(`idle`, `indexing`, `ready`, or `error`) and a `revision` that advances when a
-finished pass may have changed query results, so hosts re-run their queries when
-it moves. An index becomes `ready` only when a pass completes, in the same
-snapshot as that pass's revision. `subscribe(listener)` reports snapshot
-changes, and `requestRefresh()` re-runs both passes and advances both revisions
-for writes this process cannot hear about, such as another tab's. Retiring the
-scope stops it. Its passes call `ensureDocumentSearchIndex` and
-`ensureDocumentCalendarIndex` with `fresh: true`, so a pass never shares a run
-that began before the save that requested it; hosts can still call either for
-one pass on demand.
+([`DocumentIndexes`](../../../packages/client-sdk/src/client/deviceFirst/index.ts))
+exposes the typed document index contract (`DocumentIndexesSnapshot`,
+`DocumentIndexSnapshot`, `DocumentIndexState`: `idle`, `indexing`, `ready`, or
+`error`, plus a monotonic `revision` that advances when a completed pass may
+have changed query results). `retain()` nests and returns a release function;
+`subscribe(listener)` observes snapshot updates and `requestRefresh()` requests
+a fresh pass. Search and calendar index maintenance runs inside the Rust client
+engine (`tearleads-client` / `tearleads-engine`).
 
 ### Local backup
 
-[`exportLocalBackupToSink`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
-[`exportLocalBackupBytes`](../../../packages/client-sdk/src/workflows/backup/exportBackup.ts),
-[`restoreLocalBackupFromSource`](../../../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
-[`restoreLocalBackupBytes`](../../../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
 [`backupFileRequiresPassword`](../../../packages/client-sdk/src/data/backup/backupFileHeader.ts),
 [`readBackupFileHeader`](../../../packages/client-sdk/src/data/backup/backupFileHeader.ts),
-[`inspectBackupManifest`](../../../packages/client-sdk/src/data/backup/backupStreamDecoder.ts),
-and
-[`createBackupFileName`](../../../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)
-(along with constants
-[`BACKUP_FORMAT_VERSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
-[`BACKUP_FILE_EXTENSION`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
 [`BACKUP_HEADER_SIZE`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
 [`BACKUP_MIME_TYPE`](../../../packages/client-sdk/src/data/backup/backupConstants.ts),
-and the `Backup*`, `ExportLocalBackup*`, and `RestoreLocalBackup*` types)
-implement the streamed `.tbu` local backup format (currently version `19`).
-Pre-v19 backups are strictly refused without legacy conversion.
-Password-protected exports derive a 256-bit AES-GCM key with PBKDF2-HMAC-SHA-256
-(`600,000` rounds) and authenticate the 56-byte file header and each 12-byte
-chunk header as AES-256-GCM AAD with per-chunk derived IVs. Native hosts may
-pass an optional synchronous `chunkCipher`
-([`BackupChunkCipher`](../../../packages/client-sdk/src/data/backup/backupCrypto.ts))
-to run per-chunk IV derivation, AAD framing, and AES-256-GCM directly in native
-Rust; on that path raw key bytes briefly live in JS memory instead of a
-non-extractable `CryptoKey`, are wiped on completion or failure, and must not be
-retained by the cipher. Restore
-authenticates the full stream through its `END` chunk, validates DDL and
-principal identity tables, and runs a dry-run security-anchor preflight before
-writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict
-records an incident and throws
-[`BackupRestoreConflictError`](../../../packages/client-sdk/src/data/backup/backupRestoreConflict.ts)
-(wrapping
-[`DocumentPurgeCheckpointConflictError`](../../../packages/client-sdk/src/data/backup/terminalSecurityAnchorBackupMerge.ts)).
+[`BackupRestoreConflictError`](../../../packages/client-sdk/src/data/backup/backupRestoreConflict.ts),
+[`DocumentPurgeCheckpointConflictError`](../../../packages/client-sdk/src/data/backup/backupRestoreConflict.ts),
+and the [`BackupByteSource`](../../../packages/client-sdk/src/data/backup/backupTypes.ts),
+[`BackupProgress`](../../../packages/client-sdk/src/data/backup/backupTypes.ts),
+and [`BackupSummary`](../../../packages/client-sdk/src/data/backup/backupTypes.ts)
+contracts describe the streamed `.tbu` local backup format (PBKDF2-HMAC-SHA-256
+and per-chunk AES-256-GCM authenticated framing, with strict format-version and
+terminal security-anchor conflict checks). Export and restore execution live in
+the Rust client engine
+([`tearleads-engine/src/backup`](../../../packages/core/crates/tearleads-engine/src/backup/mod.rs)).
 See [backup-and-restore.md](../../backup-and-restore.md).
 
 ### Two-factor sign-in

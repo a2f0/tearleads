@@ -86,7 +86,6 @@ unreadable work.
 
 | Facade | Classification | Notes |
 | --- | --- | --- |
-| `backup` | Platform runtime | Streamed `.tbu` local SQLite and attachment backup export/restore, PBKDF2-SHA-256 + per-chunk AES-256-GCM authenticated framing (with optional synchronous `chunkCipher` [`BackupChunkCipher`](../data/backup/backupCrypto.ts) for native hosts), strict format-version refusal, DDL/principal validation, and terminal security-anchor merging. |
 | `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
 | `containers` | Platform runtime | Container mutation planning, remote operations via [`ContainerMutationService`](containers/containerMutationService.ts) (create/share/move/revoke/rekey; one per runtime snapshot), and KEK-history recovery: [`rebuildKeyringEntriesFromLog`](../data/documents/shared/containerKek/keyringLogWalk.ts) walks the kek-log bridge chain, [`recoverKeyringEntryFromWraps`](../data/documents/shared/containerKek/keyringRebuild.ts) recovers a severed epoch from a retained envelope, and `rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once ids match verified lineage (outdated overrides throw [`ContainerKeyringOverrideStaleError`](containers/child/rekey/keyringOverrideLineage.ts)). Principal rotations rematerialize group grants against the current head, wrapping only the current epoch (`principal-key-unreachable` for older epochs). Rotations refused with `container_descendant_rekeys_required` resubmit once carrying named descendant rekeys, signed parent-first; a share repairs a lazily stale chain first. [`classifyContainerWriteRefusal`](containers/writeRefusal.ts) separates retryable [`ContainerKekRepairRequiredError`](../data/documents/shared/containerKek/containerKekCurrency.ts) from [`ContainerKekRepairInaccessibleError`](../data/documents/shared/containerKek/containerKekCurrency.ts) and [`ContainerAuthorAccessError`](../data/containers/shared/authorAccess.ts). Local depth violations throw [`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts) (`container_path_too_deep`); server depth or [`ContainerCarriedRekeyLimitError`](../data/containers/shared/containerPathLimits.ts) (`container_carried_rekey_limit_reached`) refusals abandon queued container moves. |
 | `documents` | Platform runtime | Document creation, persistence, sync (including the headless `RemoteDocumentService.syncRemoteDocument` boundary, a service bound to one runtime snapshot's API client, executor, encapsulation secret key, and `isRemoteSyncBlocked`: require `validateIncomingUpdates`, normally backed by [`validateDocumentSyncUpdateImports`](../data/documents/shared/sync/documentSyncImportVerdicts.ts), before durably applying a page; the pass fails when it returns no verdicts (it returns [`DocumentSyncImportVerdicts`](../data/documents/shared/sync/documentUpdateVerdict.ts): the updates to void, which the pass skips and reports in `voidedUpdates`; the updates it deferred once its per-page rebuild budget was spent, which the pass leaves unapplied and pulls again by setting `hasIncompletePull` with no continuation; and, behind a Loro runtime failure (`runtimeFailures`, counted toward three process lifetimes), the held updates, which the pass leaves unapplied and reports with `hasHeldPull` and no continuation and no immediate pass; `knownVoids` maps updates this device already voided under the same judge and key to their void stage, and they stay void without a Loro call, while `runtimeAttempts` carries unsettled runtime failures; a caller that must apply every update fails on any void or unjudged update with [`assertNoVoidedDocumentSyncUpdates`](../data/documents/shared/sync/documentUpdateVerdict.ts), which returns the verdicts); repair ancestor KEKs parent-first before writes, using `rekeyContainer` for bounded prefixes beyond the inline limit; abandon as `inaccessible`, keeping the writes queued, when the stale ancestor is one the writer cannot re-key; `buildContainerRekeys` can override this planning; stale-policy retries rebuild signed material; schedule another bounded pass for `hasDeferredPendingUpdates` or `hasIncompletePull`; and use [`readPullContinuation(result.response)`](../data/documents/shared/sync/syncPagination.ts) as the next `pullContinuation`; built-in stores persist it), projection keys, document link-set helpers, local orphan/blob maintenance, and the discard-to-shell escape hatch for documents whose queued writes can never sync. |
@@ -146,15 +145,12 @@ Custom hosts that construct a container-contents store directly must pair
 store runtime keeps stale-root recovery capability compile-time required;
 general query workflows use `createContainerContentsWorkflowRuntime(...)`.
 
-The device-first read/write/reconcile seam lives outside the workflow facades.
-`tearleads.deviceFirst.open()` binds the locally durable per-scope container
-mutation store to [`src/stores/local-projection`](../stores/local-projection/)
-(synchronous reads) and [`src/sync/reconciliation`](../sync/reconciliation/)
-(background remote discovery). Product UIs consume that unified handle rather
-than owning those modules or reopening the tree store independently. See
-[device-first reads and writes](../../../../docs/developer/client-sdk/device-first.md).
-Its `documentIndexes` runs the search and calendar backfills above whenever a
-scope document is saved or deleted; see
+The device-first read/write/reconcile seam lives in the Rust client engine
+([`tearleads-engine`](../../../core/crates/tearleads-engine/src/sync/mod.rs)).
+`tearleads.deviceFirst.open()` exposes the typed `DeviceFirstContainerContents`
+contract backed by the Rust engine shell; see
+[device-first reads and writes](../../../../docs/developer/client-sdk/device-first.md)
+and
 [local document indexes](../../../../docs/developer/client-sdk/public-api.md#local-document-indexes).
 
 ### Retained folder recovery

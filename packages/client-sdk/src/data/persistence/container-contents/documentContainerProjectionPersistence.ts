@@ -310,8 +310,6 @@ export async function replaceDocumentLinksInTransaction(
   );
 }
 
-export { deleteRestoredPurgedDocumentPlacements } from "./backupPlacementCleanup";
-
 /** The document container projection, bound to one executor and clock. */
 export class DocumentContainerProjectionRepository {
   constructor(
