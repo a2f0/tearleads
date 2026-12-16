@@ -9,11 +9,6 @@ export const BLOB_THUMBNAIL_EDGES = { small: 192, large: 640 } as const;
 
 export type BlobThumbnailSize = keyof typeof BLOB_THUMBNAIL_EDGES;
 
-export const BLOB_THUMBNAIL_SIZES: ReadonlyArray<BlobThumbnailSize> = [
-  "small",
-  "large",
-];
-
 /** A renderer reads its whole source into memory, so larger ones are skipped. */
 export const BLOB_THUMBNAIL_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 
@@ -45,14 +40,6 @@ export function isBlobThumbnailSourceType(mimeType: string | null): boolean {
  */
 export function blobThumbnailNamespace(identityNamespace: string): string {
   return `${identityNamespace}.thumbnails`;
-}
-
-/** A thumbnail's key in the thumbnail namespace: its source's key and size. */
-export function blobThumbnailStorageKey(
-  sourceStorageKey: string,
-  size: BlobThumbnailSize,
-): string {
-  return `${sourceStorageKey}@${size}`;
 }
 
 export interface BlobThumbnailRenderRequest {

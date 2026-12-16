@@ -30,7 +30,6 @@ export {
   createExecSql,
   resetConnectionSchemaMemo,
   resolveCanonicalExecSql,
-  runOncePerConnection,
   runSerializedSqlMutation,
   unavailableExecSql,
 } from "./sqlExec";

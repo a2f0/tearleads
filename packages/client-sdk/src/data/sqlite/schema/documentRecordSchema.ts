@@ -164,7 +164,7 @@ export const documents = sqliteTable(
  *   sweep deletes document checkpoints older than its cutoff that have no
  *   `documents` row.
  */
-export const documentHistoryCheckpoints = sqliteTable(
+const documentHistoryCheckpoints = sqliteTable(
   "document_history_checkpoints",
   {
     appKind: text("app_kind").notNull(),
@@ -214,7 +214,7 @@ export const documentHistoryCheckpoints = sqliteTable(
  * Invariant: compaction never deletes a queued row, so a checkpoint can cover
  * a queued update's operations without removing it from the queue.
  */
-export const documentHistoryUpdates = sqliteTable(
+const documentHistoryUpdates = sqliteTable(
   "document_history_updates",
   {
     id: text("id"),

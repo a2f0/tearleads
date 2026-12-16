@@ -122,45 +122,6 @@ function isSignedInaccessibleSiblingTarget(input: {
 }
 
 /**
- * Whether a binding has at least one linked, inaccessible sibling wrap target
- * whose manifest is absent from `authorization.containerPathByManifestHash`
- * and not already anchored by the verified head manifest's `blobRewraps`.
- * Callers such as relink retention can lazily verify the write header only
- * when this returns true.
- */
-export function needsWriteHeaderAnchorForBlobWrapScope(input: {
-  readonly authorization: DocumentWriterProjectionAuthorization;
-  readonly binding: BlobAttachmentSummary;
-  readonly documentId: string;
-  readonly writerProjection: DocumentWriterProjectionResponse;
-}): boolean {
-  const verifiedDocManifest = input.authorization.documentManifestByHash.get(
-    input.writerProjection.documentManifest.manifestHash,
-  );
-  if (!verifiedDocManifest) return false;
-  const linked = new Set(verifiedDocManifest.state.linkedContainerIds);
-  const accessible = new Set(
-    input.writerProjection.authorizingContainerPaths.map(
-      (projection) => projection.containerId,
-    ),
-  );
-  const { headRewrappedContainerIds, headRewrapKeys } =
-    collectHeadRewrapAnchors(input);
-  return input.binding.contentKeyBundle.targets.some(
-    (target) =>
-      target.bindingId === input.binding.bindingId &&
-      target.documentId === input.documentId &&
-      !input.authorization.containerPathByManifestHash.has(
-        target.containerManifestHash,
-      ) &&
-      linked.has(target.containerId) &&
-      !accessible.has(target.containerId) &&
-      !headRewrappedContainerIds.has(target.containerId) &&
-      !headRewrapKeys.has(targetTupleKey(target)),
-  );
-}
-
-/**
  * Every retained wrap accessible to this reader must name a KEK committed by
  * verified container history. An inaccessible sibling container linked by the
  * document's verified link-set head cannot be served to this reader after an

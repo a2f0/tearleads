@@ -126,7 +126,7 @@ export const documentProjection = sqliteTable(
  *   file `name` and its lower-cased `search` form. Null until the names are
  *   first projected; a backfill fills null rows.
  */
-export const documentProjectionText = sqliteTable(
+const documentProjectionText = sqliteTable(
   "document_projection_text",
   {
     localId: text("local_id"),
@@ -154,7 +154,7 @@ export const documentProjectionText = sqliteTable(
  * - `slot_id`: The avatar's attachment slot: the chosen gallery photo's
  *   current square crop, else the photo.
  */
-export const documentAvatarProjection = sqliteTable(
+const documentAvatarProjection = sqliteTable(
   "document_avatar_projection",
   {
     localId: text("local_id"),

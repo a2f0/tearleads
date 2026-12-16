@@ -36,14 +36,6 @@ type PersistedDocumentSyncPullContinuation = readonly [
   cursor: string,
 ];
 
-/**
- * Non-null durable value used after the server rejects a cursor. Readers treat
- * it like any other undecodable continuation and force page-one recovery, but
- * ordinary saves preserve it until a successful sync settlement explicitly
- * replaces or clears the continuation.
- */
-export const DOCUMENT_SYNC_PULL_RECOVERY_REQUIRED = '[0,"recovery-required"]';
-
 function isValidCheckpoint(
   mode: unknown,
   commitLsn: unknown,

@@ -38,21 +38,16 @@ export {
   DocumentHistoryUnavailableError,
   unwrapContentKeyTargetForKind,
   unwrapDocumentContentKeyFromBundle,
-  unwrapDocumentContentKeyTarget,
   wrapDocumentContentKeyForCreate,
 } from "./projectionContentKeys";
 export {
   authorizingContainerPathRefs,
-  authorizingContainerPathRefsForLinkSet,
   containerPathRefs,
-  currentDocumentTargets,
   deriveDocumentCreateTargets,
-  deriveDocumentTargetFromProjection,
   deriveDocumentTargetWithPublicKeyFromProjection,
   deriveDocumentTargetWithPublicKeyFromPublicPath,
   mergeTargetEnvelopes,
   readLinkedContainerIdsFromDocumentManifest,
-  type VerifiedDocumentWrapTarget,
   verifiedDocumentWrapTargets,
 } from "./projectionTargets";
 

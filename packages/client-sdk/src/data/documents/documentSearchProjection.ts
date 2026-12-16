@@ -1,7 +1,6 @@
 import { getRustPersistenceClient } from "../shared/rustClient";
 import type { DocumentRowSummary } from "./documentRowList";
 
-export const DOCUMENT_SEARCH_INDEX_VERSION = 2;
 export const DOCUMENT_SEARCH_MAX_BODY_CHARS = 65_536;
 export const DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS = 32_768;
 export const DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS = 8_192;

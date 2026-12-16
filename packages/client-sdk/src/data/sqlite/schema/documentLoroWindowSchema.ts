@@ -31,7 +31,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  *   counts toward the update it held alone; `history`, a history-verification
  *   pass, never counts toward sync update voids.
  */
-export const documentLoroWindows = sqliteTable(
+const documentLoroWindows = sqliteTable(
   "document_loro_windows",
   {
     appKind: text("app_kind").notNull(),
@@ -65,7 +65,7 @@ export const documentLoroWindows = sqliteTable(
  * - `suspects`: The updates, as a JSON array. A page that commits removes
  *   those it served, and a completed pull removes the rest.
  */
-export const documentLoroIsolation = sqliteTable(
+const documentLoroIsolation = sqliteTable(
   "document_loro_isolation",
   {
     appKind: text("app_kind").notNull(),
