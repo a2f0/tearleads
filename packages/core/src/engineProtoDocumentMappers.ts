@@ -121,10 +121,9 @@ function mapRawFieldValue(raw: DocumentRawFieldValue): unknown {
 export function mapReadDocumentResponse(
   res: ReadDocumentResponse,
 ): EngineWasmReadDocumentResult {
-  const fields: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(res.fields)) {
-    fields[k] = mapRawFieldValue(v);
-  }
+  const fields: Record<string, unknown> = Object.fromEntries(
+    Object.entries(res.fields).map(([k, v]) => [k, mapRawFieldValue(v)]),
+  );
   return {
     attachments: res.attachments.map((a) => ({
       byteLength: Number(a.byteLength),

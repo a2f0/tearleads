@@ -10,8 +10,9 @@ use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
     dispatch_engine_backup_service, dispatch_engine_blob_service,
     dispatch_engine_container_service, dispatch_engine_document_service,
-    dispatch_engine_document_session_service, dispatch_engine_slice_service,
-    dispatch_engine_system_service, dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
+    dispatch_engine_document_session_service, dispatch_engine_org_service,
+    dispatch_engine_query_service, dispatch_engine_slice_service, dispatch_engine_system_service,
+    dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::{DecodeError, Message as _};
@@ -69,6 +70,8 @@ impl EngineProtoError {
             | "sync_not_initialized"
             | "sync_unauthenticated"
             | "sync_credentials_missing"
+            | "equivocation_detected"
+            | "policy_journal_error"
             | "session_not_open" => ErrorCode::InvalidArgument,
             "not_found" | "backup_session_not_found" => ErrorCode::NotFound,
             "resource_exhausted" | "backup_session_limit" => ErrorCode::ResourceExhausted,
@@ -197,6 +200,8 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
         dispatch_engine_container_service,
         dispatch_engine_document_service,
         dispatch_engine_document_session_service,
+        dispatch_engine_query_service,
+        dispatch_engine_org_service,
         dispatch_engine_vfs_service,
         #[cfg(feature = "billing")]
         dispatch_engine_billing_service,

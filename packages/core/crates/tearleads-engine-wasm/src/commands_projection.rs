@@ -2,7 +2,9 @@
 //! folder, pending download queue, and focused document blame command handlers
 //! for `tearleads-engine-wasm`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::repos::documents::get_document;
@@ -15,8 +17,11 @@ use tearleads_engine::editing::{
 use tearleads_engine::editing::{DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT};
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentBlameReport, DocumentHistoryViewer,
-    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
     compute_document_blame_report, count_pending_downloads as count_engine_pending_downloads,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_engine::editing::{
+    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
     list_pending_downloads,
 };
 use tearleads_viewmodels::slice::SliceId;
@@ -70,6 +75,7 @@ fn encode_recovery_folder(folder: &RecoveryFolder) -> Value {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_pending_download(item: &PendingDownloadQueueItem) -> Value {
     match item {
         PendingDownloadQueueItem::Content {
@@ -205,6 +211,7 @@ pub(crate) fn cmd_discard_recovery_folder<H: EngineHostCallbacks>(
     }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_pending_downloads<H: EngineHostCallbacks>(
     host: &H,
 ) -> Result<Value, (&'static str, String)> {

@@ -397,5 +397,100 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
         buildApplyDocumentSessionEditRequest(badAction),
       ),
     ).toBe(ErrorCode.INVALID_ARGUMENT);
+    const badSpliceEncoding = JSON.parse(
+      JSON.stringify({
+        edit: {
+          deleteLen: 0,
+          encoding: "latin1",
+          insert: "x",
+          kind: "spliceText",
+          pos: 0,
+        },
+        localId: "d1",
+      }),
+    );
+    expect(
+      captureCoreErrorCode(() =>
+        buildApplyDocumentSessionEditRequest(badSpliceEncoding),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+
+    // `undefined` field entries in save/patch maps are omitted rather than clearing fields.
+    const fieldsWithUndefined: Record<string, string | null> = Object.assign(
+      {},
+      JSON.parse(JSON.stringify({ remove: null, set: "v" })),
+      { keep: undefined },
+    );
+    const saveWithUndefined = buildSaveDocumentRequest(
+      { fields: fieldsWithUndefined, localId: "d1" },
+      "seed",
+    );
+    expect(Object.keys(saveWithUndefined.fields).sort()).toEqual([
+      "remove",
+      "set",
+    ]);
+
+    // `__proto__` keys are preserved safely via Object.fromEntries.
+    const protoKey = ["__", "proto", "__"].join("");
+    const protoKeyFields: Record<string, string | null> = Object.fromEntries([
+      [protoKey, "safe-val"],
+    ]);
+    const saveWithProtoKey = buildSaveDocumentRequest(
+      { fields: protoKeyFields, localId: "d1" },
+      "seed",
+    );
+    expect(Object.hasOwn(saveWithProtoKey.fields, protoKey)).toBe(true);
+    expect(
+      Object.getOwnPropertyDescriptor(saveWithProtoKey.fields, protoKey)?.value,
+    ).toEqual({ value: "safe-val" });
+  });
+
+  test("covers deleteRow, settleDeferredInitialUpdate, and markRelinkedElsewhere over Protobuf", () => {
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "proto-session-extra-seed",
+    });
+    try {
+      engine.migrateSchema();
+      const root = engine.bootstrapLocalRootContainer().containerId;
+      const opened = engine.openDocumentSession({
+        containerId: root,
+        createIfMissing: true,
+        deferInitialUpdate: true,
+        documentKind: "database",
+        localId: "db-doc-1",
+      });
+      expect(opened.deferInitialUpdate).toBe(true);
+
+      const withRow = engine.applyDocumentSessionEdit({
+        edit: {
+          fields: { title: "Row 1" },
+          kind: "upsertRow",
+          rowId: "r-1",
+        },
+        localId: "db-doc-1",
+      });
+      expect(withRow.rows.map((r) => r.id)).toEqual(["r-1"]);
+
+      const afterDeleteRow = engine.applyDocumentSessionEdit({
+        edit: { kind: "deleteRow", rowId: "r-1" },
+        localId: "db-doc-1",
+      });
+      expect(afterDeleteRow.rows).toEqual([]);
+
+      const settled = engine.applyDocumentSessionEdit({
+        action: "settleDeferredInitialUpdate",
+        localId: "db-doc-1",
+      });
+      expect(settled.deferInitialUpdate).toBe(false);
+
+      const relinked = engine.applyDocumentSessionEdit({
+        action: "markRelinkedElsewhere",
+        localId: "db-doc-1",
+      });
+      expect(relinked.relinkedElsewhere).toBe(true);
+      expect(relinked.writeAccess).toBe("relinked_elsewhere");
+    } finally {
+      engine.close();
+    }
   });
 });

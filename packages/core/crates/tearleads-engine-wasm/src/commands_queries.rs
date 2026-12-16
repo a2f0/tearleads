@@ -7,10 +7,17 @@ use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands::{opt_bool, opt_limit};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands::{opt_str, req_str};
+use crate::commands_query_scope::parse_scope_params;
 pub(crate) use crate::commands_query_scope::{
-    ScopeFilter, opt_offset, parse_opt_str_list, resolve_scope_filter, sql_placeholders,
-    sql_raw_str, sql_str, sql_u64,
+    ParsedScopeParams, ScopeFilter, opt_offset, parse_opt_str_list, resolve_scope_filter_parsed,
+    sql_placeholders, sql_raw_str, sql_str, sql_u64,
+};
+use crate::commands_search::{
+    SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
+    search_documents_core,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
@@ -29,6 +36,16 @@ struct DocExtraMeta {
     avatar: Option<DocAvatarMeta>,
 }
 
+pub(crate) struct ListAllDocumentsCoreInput<'a> {
+    pub(crate) container_id: Option<&'a str>,
+    pub(crate) document_kind: Option<&'a str>,
+    pub(crate) organization_id: Option<&'a str>,
+    pub(crate) require_hydrated: bool,
+    pub(crate) sort: &'a str,
+    pub(crate) offset: usize,
+    pub(crate) limit: usize,
+}
+
 fn load_doc_extra_meta<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_ids: &[String],
@@ -43,10 +60,7 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
         let docs_res = storage
             .exec(&SqlQuery {
                 sql: format!(
-                    r#"SELECT
-                         d.local_id,
-                         d.effective_access_level,
-                         d.access_state_hash,
+                    r#"SELECT d.local_id, d.effective_access_level, d.access_state_hash,
                          (SELECT MIN(h.created_at) FROM "document_history_updates" h
                           WHERE h.app_kind = 'documents' AND h.local_id = d.local_id) AS created_at
                        FROM "documents" d
@@ -71,12 +85,10 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
         let av_res = storage
             .exec(&SqlQuery {
                 sql: format!(
-                    r#"SELECT
-                         av.local_id, ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length
+                    r#"SELECT av.local_id, ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length
                        FROM "document_avatar_projection" av
                        INNER JOIN "document_attachment_blob_projection" ab
-                         ON ab.local_id = av.local_id
-                        AND ab.slot_id = av.slot_id
+                         ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id
                         AND ab.detached_at IS NULL
                        WHERE av.local_id IN ({placeholders})"#
                 ),
@@ -107,8 +119,7 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
     Ok(map)
 }
 
-/// Encodes enriched `EngineWasmDocumentSummary` JSON objects for a slice of
-/// `DocumentProjectionRecord` rows.
+/// Encodes enriched `EngineWasmDocumentSummary` JSON objects.
 #[inline(never)]
 pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -124,30 +135,22 @@ pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
                 .and_then(|e| e.created_at.as_deref())
                 .unwrap_or(d.updated_at.as_str());
             json!({
-                "localId": d.local_id,
-                "documentId": d.document_id,
-                "containerId": d.container_id,
-                "organizationId": d.organization_id,
-                "documentKind": d.document_kind,
-                "title": d.title,
-                "icon": d.icon,
-                "createdAt": created_at,
-                "updatedAt": d.updated_at,
+                "localId": d.local_id, "documentId": d.document_id,
+                "containerId": d.container_id, "organizationId": d.organization_id,
+                "documentKind": d.document_kind, "title": d.title, "icon": d.icon,
+                "createdAt": created_at, "updatedAt": d.updated_at,
                 "effectiveAccessLevel": extra.and_then(|e| e.effective_access_level.as_deref()),
                 "accessStateHash": extra.and_then(|e| e.access_state_hash.as_deref()),
                 "avatar": extra.and_then(|e| e.avatar.as_ref()).map(|av| json!({
-                    "blobId": av.blob_id,
-                    "storageKey": av.storage_key,
-                    "mimeType": av.mime_type,
-                    "byteLength": av.byte_length,
+                    "blobId": av.blob_id, "storageKey": av.storage_key,
+                    "mimeType": av.mime_type, "byteLength": av.byte_length,
                 })),
             })
         })
         .collect())
 }
 
-/// Encodes enriched Protobuf `DocumentSummary` items for a slice of
-/// `DocumentProjectionRecord` rows.
+/// Encodes enriched Protobuf `DocumentSummary` items.
 #[inline(never)]
 pub(crate) fn encode_rich_document_summaries_proto<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -203,18 +206,11 @@ pub(crate) fn decode_proj_row(row: &SqlRow) -> Option<DocumentProjectionRecord> 
 
 /// Lists documents across containers with optional filters.
 #[inline(never)]
-pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
+pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = opt_str(params, "containerId")?;
-    let document_kind = opt_str(params, "documentKind")?;
-    let organization_id = opt_str(params, "organizationId")?;
-    let require_hydrated = opt_bool(params, "requireHydrated", false)?;
-    let offset = opt_offset(params)?;
-    let limit = opt_limit(params, "limit", 200, 2000)?;
-    let sort_raw = opt_str(params, "sort")?.unwrap_or("updated_desc");
-    let order_sql = match sort_raw {
+    input: &ListAllDocumentsCoreInput<'_>,
+) -> Result<(Vec<DocumentProjectionRecord>, u64), (&'static str, String)> {
+    let order_sql = match input.sort {
         "updated_desc" | "modified_desc" => "p.updated_at DESC, p.local_id ASC",
         "updated_asc" | "modified_asc" => "p.updated_at ASC, p.local_id ASC",
         "title_asc" | "name_asc" => "lower(p.title) ASC, p.local_id ASC",
@@ -232,7 +228,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
     let mut bindings = vec![SqlValue::Text(
         ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
     )];
-    if let Some(cid) = container_id {
+    if let Some(cid) = input.container_id {
         let idx = bindings.len() + 1;
         clauses.push(format!(
             "(p.container_id = ?{idx} OR EXISTS (SELECT 1 FROM \"document_container_projection\" l \
@@ -241,12 +237,12 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
         ));
         bindings.push(SqlValue::Text(cid.to_owned()));
     }
-    if let Some(kind) = document_kind {
+    if let Some(kind) = input.document_kind {
         let idx = bindings.len() + 1;
         clauses.push(format!("p.document_kind = ?{idx}"));
         bindings.push(SqlValue::Text(kind.to_owned()));
     }
-    if let Some(org) = organization_id {
+    if let Some(org) = input.organization_id {
         let idx = bindings.len() + 1;
         clauses.push(format!(
             "(p.organization_id = ?{idx} OR EXISTS (SELECT 1 FROM \"containers\" c \
@@ -254,7 +250,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
         ));
         bindings.push(SqlValue::Text(org.to_owned()));
     }
-    if require_hydrated {
+    if input.require_hydrated {
         clauses.push(
             "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')"
                 .to_owned(),
@@ -266,10 +262,8 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
     let count_res = storage
         .exec(&SqlQuery {
             sql: format!(
-                r#"SELECT COUNT(*) AS total
-                   FROM "document_projection" p
-                   LEFT JOIN "documents" d
-                     ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                r#"SELECT COUNT(*) AS total FROM "document_projection" p
+                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
                    WHERE {where_sql}"#
             ),
             bindings: bindings.clone(),
@@ -279,18 +273,18 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
 
     let lim_idx = bindings.len() + 1;
     let off_idx = bindings.len() + 2;
-    bindings.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-    bindings.push(SqlValue::Integer(i64::try_from(offset).unwrap_or(0)));
+    bindings.push(SqlValue::Integer(
+        i64::try_from(input.limit).unwrap_or(i64::MAX),
+    ));
+    bindings.push(SqlValue::Integer(i64::try_from(input.offset).unwrap_or(0)));
     let rows_res = storage
         .exec(&SqlQuery {
             sql: format!(
                 r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
                           p.document_kind, p.icon, p.title, p.updated_at
                    FROM "document_projection" p
-                   LEFT JOIN "documents" d
-                     ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   WHERE {where_sql}
-                   ORDER BY {order_sql}
+                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                   WHERE {where_sql} ORDER BY {order_sql}
                    LIMIT ?{lim_idx} OFFSET ?{off_idx}"#
             ),
             bindings,
@@ -298,21 +292,37 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
         .map_err(crate::cmd_errors::repo_err)?;
     let projs: Vec<DocumentProjectionRecord> =
         rows_res.rows.iter().filter_map(decode_proj_row).collect();
-    let documents = encode_rich_document_summaries(&mut storage, &projs)?;
-    Ok(json!({
-        "documents": documents,
-        "totalCount": total_count,
-    }))
+    Ok((projs, total_count))
 }
 
-/// Loads one enriched document summary by `localId`.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
-pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
+pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let require_hydrated = opt_bool(params, "requireHydrated", false)?;
+    let input = ListAllDocumentsCoreInput {
+        container_id: opt_str(params, "containerId")?,
+        document_kind: opt_str(params, "documentKind")?,
+        organization_id: opt_str(params, "organizationId")?,
+        require_hydrated: opt_bool(params, "requireHydrated", false)?,
+        sort: opt_str(params, "sort")?.unwrap_or("updated_desc"),
+        offset: opt_offset(params)?,
+        limit: opt_limit(params, "limit", 200, 2000)?,
+    };
+    let (projs, total_count) = list_all_documents_core(host, &input)?;
+    let mut storage = HostStoragePort::new(host);
+    let documents = encode_rich_document_summaries(&mut storage, &projs)?;
+    Ok(json!({ "documents": documents, "totalCount": total_count }))
+}
+
+/// Loads one document projection row by `localId`.
+#[inline(never)]
+pub(crate) fn load_document_summary_core<H: EngineHostCallbacks>(
+    host: &H,
+    local_id: &str,
+    require_hydrated: bool,
+) -> Result<Option<DocumentProjectionRecord>, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let hydrated_sql = if require_hydrated {
         "AND NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')"
@@ -325,157 +335,129 @@ pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
                 r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
                           p.document_kind, p.icon, p.title, p.updated_at
                    FROM "document_projection" p
-                   LEFT JOIN "documents" d
-                     ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   WHERE p.local_id = ?1 {hydrated_sql}
-                   LIMIT 1"#
+                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                   WHERE p.local_id = ?1 {hydrated_sql} LIMIT 1"#
             ),
             bindings: vec![SqlValue::Text(local_id.to_owned())],
         })
         .map_err(crate::cmd_errors::repo_err)?;
-    let document = match res.rows.first().and_then(decode_proj_row) {
-        Some(proj) => Some(
-            encode_rich_document_summaries(&mut storage, std::slice::from_ref(&proj))?
-                .into_iter()
-                .next()
-                .unwrap_or(Value::Null),
-        ),
+    Ok(res.rows.first().and_then(decode_proj_row))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let require_hydrated = opt_bool(params, "requireHydrated", false)?;
+    let document = match load_document_summary_core(host, local_id, require_hydrated)? {
+        Some(proj) => {
+            let mut storage = HostStoragePort::new(host);
+            Some(
+                encode_rich_document_summaries(&mut storage, std::slice::from_ref(&proj))?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(Value::Null),
+            )
+        }
         None => None,
     };
     Ok(json!({ "document": document }))
 }
 
-fn escape_sql_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
+fn parse_search_sort(params: &Value) -> (SearchSortKeyCore, SearchSortDirCore) {
+    let sort_obj = params.get("sort").filter(|v| v.is_object());
+    let key_raw = sort_obj
+        .and_then(|s| s.get("key"))
+        .and_then(Value::as_str)
+        .or_else(|| params.get("sort").and_then(Value::as_str));
+    let key = match key_raw {
+        Some("modified") => SearchSortKeyCore::Modified,
+        Some("name") => SearchSortKeyCore::Name,
+        Some("type") => SearchSortKeyCore::Type,
+        _ => SearchSortKeyCore::Relevance,
+    };
+    let dir = if sort_obj
+        .and_then(|s| s.get("direction"))
+        .and_then(Value::as_str)
+        == Some("asc")
+    {
+        SearchSortDirCore::Asc
+    } else {
+        SearchSortDirCore::Desc
+    };
+    (key, dir)
 }
 
-/// Queries contact & document identity candidates by `userId`, `alias`,
-/// `documentId`, or `localIds`.
+/// Backward-compatible structured search (`searchDocuments`) used by JSON and slices.
 #[inline(never)]
-pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
+pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let user_id = opt_str(params, "userId")?;
-    let alias = opt_str(params, "alias")?;
-    let document_id = opt_str(params, "documentId")?;
-    let local_ids = parse_opt_str_list(params, "localIds")?;
-    let limit = opt_limit(params, "limit", 100, 500)?;
-    let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut storage = HostStoragePort::new(host);
-
-    if document_id.is_some() || local_ids.is_some() {
-        let mut or_parts = Vec::new();
-        let mut bindings = Vec::new();
-        if let Some(ref lids) = local_ids
-            && !lids.is_empty()
-        {
-            let ph =
-                crate::commands_query_scope::sql_placeholders_from(bindings.len() + 1, lids.len());
-            or_parts.push(format!("d.local_id IN ({ph})"));
-            for lid in lids {
-                bindings.push(SqlValue::Text(lid.clone()));
-            }
-        }
-        if let Some(did) = document_id {
-            let idx = bindings.len() + 1;
-            or_parts.push(format!(
-                "(d.document_id = ?{idx} OR (d.document_id IS NULL AND d.recovery_document_id = ?{idx}))"
-            ));
-            bindings.push(SqlValue::Text(did.to_owned()));
-        }
-        if or_parts.is_empty() {
-            return Ok(json!({ "candidates": [] }));
-        }
-        let lim_idx = bindings.len() + 1;
-        bindings.push(SqlValue::Integer(lim_i64));
-        let res = storage
-            .exec(&SqlQuery {
-                sql: format!(
-                    r#"SELECT d.local_id, d.document_id, d.recovery_document_id,
-                              p.container_id, p.updated_at,
-                              c.user_id, c.first_name, c.last_name, c.nickname,
-                              c.encapsulation_public_key, c.is_self
-                       FROM "documents" d
-                       LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-                       LEFT JOIN "contact_projection" c ON c.local_id = d.local_id
-                       WHERE d.app_kind = 'documents' AND ({})
-                       ORDER BY p.updated_at DESC, d.local_id DESC
-                       LIMIT ?{lim_idx}"#,
-                    or_parts.join(" OR ")
-                ),
-                bindings,
-            })
-            .map_err(crate::cmd_errors::repo_err)?;
-        let candidates = res
-            .rows
-            .iter()
-            .map(encode_identity_candidate_row)
-            .collect::<Vec<_>>();
-        return Ok(json!({ "candidates": candidates }));
-    }
-
-    let mut clauses = Vec::new();
-    let mut bindings = Vec::new();
-    if let Some(uid) = user_id {
-        let idx = bindings.len() + 1;
-        clauses.push(format!("c.user_id = ?{idx}"));
-        bindings.push(SqlValue::Text(uid.to_owned()));
-    }
-    if let Some(al) = alias {
-        let idx = bindings.len() + 1;
-        let pat = format!("%{}%", escape_sql_like(&al.trim().to_lowercase()));
-        clauses.push(format!(
-            "(lower(c.nickname) LIKE ?{idx} ESCAPE '\\' OR lower(c.first_name) LIKE ?{idx} ESCAPE '\\' OR lower(c.last_name) LIKE ?{idx} ESCAPE '\\')"
-        ));
-        bindings.push(SqlValue::Text(pat));
-    }
-    let where_sql = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", clauses.join(" AND "))
+    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+    let limit = opt_limit(params, "limit", 50, 500)?;
+    let offset = opt_offset(params)?;
+    let allow_empty_query = opt_bool(params, "allowEmptyQuery", false)?;
+    let document_kinds = parse_opt_str_list(params, "documentKinds")?;
+    let item_kinds = parse_opt_str_list(params, "itemKinds")?;
+    let include_docs = item_kinds
+        .as_ref()
+        .is_none_or(|ks| ks.iter().any(|k| k == "document"));
+    let include_containers = match &item_kinds {
+        Some(ks) => ks.iter().any(|k| k == "container"),
+        None => document_kinds.is_none() && (params.get("scope").is_some() || allow_empty_query),
     };
-    let lim_idx = bindings.len() + 1;
-    bindings.push(SqlValue::Integer(lim_i64));
-    let res = storage
-        .exec(&SqlQuery {
-            sql: format!(
-                r#"SELECT c.local_id, c.document_id, d.recovery_document_id,
-                          c.container_id, c.updated_at, c.user_id, c.first_name,
-                          c.last_name, c.nickname, c.encapsulation_public_key, c.is_self
-                   FROM "contact_projection" c
-                   LEFT JOIN "documents" d
-                     ON d.app_kind = 'documents' AND d.local_id = c.local_id
-                   {where_sql}
-                   ORDER BY c.is_self DESC, c.updated_at DESC, c.local_id ASC
-                   LIMIT ?{lim_idx}"#
-            ),
-            bindings,
+    let (sort_key, sort_dir) = parse_search_sort(params);
+    let scope = parse_scope_params(params)?;
+    let res = search_documents_core(
+        host,
+        &SearchDocumentsCoreInput {
+            query,
+            limit,
+            offset,
+            allow_empty_query,
+            document_kinds: document_kinds.as_deref(),
+            include_docs,
+            include_containers,
+            sort_key,
+            sort_dir,
+            scope,
+        },
+    )?;
+    let doc_projs: Vec<DocumentProjectionRecord> = res
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SearchResultItemCore::Document(p) => Some(p.clone()),
+            SearchResultItemCore::Container(_) => None,
         })
-        .map_err(crate::cmd_errors::repo_err)?;
-    let candidates: Vec<Value> = res.rows.iter().map(encode_identity_candidate_row).collect();
-    Ok(json!({ "candidates": candidates }))
-}
-
-fn encode_identity_candidate_row(row: &SqlRow) -> Value {
-    json!({
-        "localId": sql_raw_str(row, "local_id"),
-        "documentId": sql_str(row, "document_id"),
-        "containerId": sql_str(row, "container_id"),
-        "recoveryDocumentId": sql_str(row, "recovery_document_id"),
-        "userId": sql_str(row, "user_id"),
-        "firstName": sql_str(row, "first_name"),
-        "lastName": sql_str(row, "last_name"),
-        "nickname": sql_str(row, "nickname"),
-        "encapsulationPublicKey": sql_str(row, "encapsulation_public_key"),
-        "isSelf": sql_u64(row, "is_self") != 0,
-        "updatedAt": sql_str(row, "updated_at"),
-    })
+        .collect();
+    let mut storage = HostStoragePort::new(host);
+    let mut rich_docs = encode_rich_document_summaries(&mut storage, &doc_projs)?.into_iter();
+    let (mut local_ids, mut page) = (Vec::new(), Vec::with_capacity(res.items.len()));
+    for item in res.items {
+        match item {
+            SearchResultItemCore::Document(p) => {
+                local_ids.push(p.local_id);
+                if let Some(mut obj) = rich_docs.next() {
+                    if let Some(m) = obj.as_object_mut() {
+                        m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
+                    }
+                    page.push(obj);
+                }
+            }
+            SearchResultItemCore::Container(c) => page.push(json!({
+                "itemKind": "container", "id": c.id, "parentId": c.parent_id,
+                "organizationId": c.organization_id, "title": c.title,
+                "icon": c.icon, "updatedAt": c.updated_at,
+            })),
+        }
+    }
+    Ok(json!({
+        "localIds": local_ids, "items": page,
+        "totalCount": res.total_count, "unhydratedDocumentCount": res.unhydrated_count,
+    }))
 }

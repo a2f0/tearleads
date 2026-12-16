@@ -1,5 +1,5 @@
 //! Document lifecycle (delete, container link replacement, history listing)
-//! and contact projection query commands for `tearleads-engine-wasm`.
+//! commands for `tearleads-engine-wasm`.
 
 use std::collections::BTreeSet;
 
@@ -10,9 +10,8 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, delete_document_local_records, get_document,
-    is_storage_key_referenced_by_any_attachment, list_contact_projections,
-    list_document_container_links, replace_document_container_links,
-    update_document_projection_container,
+    is_storage_key_referenced_by_any_attachment, list_document_container_links,
+    replace_document_container_links, update_document_projection_container,
 };
 use tearleads_client::repos::history::{
     HistoryUpdateState, list_history_tail_updates_bounded, list_queued_history_updates,
@@ -23,7 +22,7 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands::{opt_bool, opt_limit, req_str};
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -307,6 +306,27 @@ pub(crate) fn cmd_list_document_container_links<H: EngineHostCallbacks>(
     Ok(json!({ "containerIds": links }))
 }
 
+pub(crate) fn history_update_state_parts(
+    state: HistoryUpdateState,
+) -> (&'static str, Option<&'static str>, Option<String>, i64) {
+    match state {
+        HistoryUpdateState::QueuedLocal {
+            update_id,
+            rekey_count,
+            ..
+        } => ("queued_local", Some("local"), Some(update_id), rekey_count),
+        HistoryUpdateState::Outbox {
+            update_id,
+            rekey_count,
+            ..
+        } => ("outbox", Some("outbox"), Some(update_id), rekey_count),
+        HistoryUpdateState::SettledTail {
+            origin,
+            rekey_count,
+        } => ("settled", Some(origin.as_str()), None, rekey_count),
+    }
+}
+
 /// Lists bounded replayable document history tail updates (`origin <> 'outbox'`,
 /// so outbox rows are never returned by this query).
 pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
@@ -328,22 +348,7 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
     let items: Vec<Value> = updates
         .into_iter()
         .map(|u| {
-            let (status, origin, update_id, rekey_count) = match u.state {
-                HistoryUpdateState::QueuedLocal {
-                    update_id,
-                    rekey_count,
-                    ..
-                } => ("queued_local", Some("local"), Some(update_id), rekey_count),
-                HistoryUpdateState::Outbox {
-                    update_id,
-                    rekey_count,
-                    ..
-                } => ("outbox", Some("outbox"), Some(update_id), rekey_count),
-                HistoryUpdateState::SettledTail {
-                    origin,
-                    rekey_count,
-                } => ("settled", Some(origin.as_str()), None, rekey_count),
-            };
+            let (status, origin, update_id, rekey_count) = history_update_state_parts(u.state);
             let mut obj = json!({
                 "id": u.id,
                 "status": status,
@@ -359,34 +364,4 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
         })
         .collect();
     Ok(json!({ "updates": items }))
-}
-
-pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = opt_str(params, "containerId")?;
-    let limit = opt_limit(params, "limit", 500, 5000)?;
-    let mut storage = HostStoragePort::new(host);
-    let contacts = list_contact_projections(&mut storage, container_id, limit)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let items: Vec<Value> = contacts
-        .into_iter()
-        .map(|c| {
-            json!({
-                "localId": c.local_id,
-                "documentId": c.document_id,
-                "containerId": c.container_id,
-                "firstName": c.first_name,
-                "lastName": c.last_name,
-                "nickname": c.nickname,
-                "birthday": c.birthday,
-                "userId": c.user_id,
-                "encapsulationPublicKey": c.encapsulation_public_key,
-                "isSelf": c.is_self,
-                "updatedAt": c.updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "contacts": items }))
 }

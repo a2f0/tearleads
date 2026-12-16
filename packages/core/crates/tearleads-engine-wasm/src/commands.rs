@@ -22,19 +22,19 @@ use crate::commands_backup_stream::{
 use crate::commands_blob_info::cmd_list_blob_info;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_bootstrap::{
-    cmd_bootstrap_local_root_container, cmd_get_database_characteristics,
+    cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_get_database_characteristics,
+    cmd_set_identity_account_binding,
 };
-use crate::commands_bootstrap::{
-    cmd_get_bound_user_id, cmd_list_local_organizations, cmd_set_identity_account_binding,
-};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts};
 use crate::commands_container_mutations::dispatch_mutation_or_seed_method;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
 };
-use crate::commands_doc_lifecycle::cmd_list_contacts;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_doc_lifecycle::{
     cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
@@ -42,32 +42,36 @@ use crate::commands_doc_lifecycle::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_org::{
-    cmd_get_device_enrollment, cmd_get_org_read_model, cmd_list_local_intents,
-    cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
-    cmd_record_security_incident, cmd_set_org_sync_pause,
+    cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
+    cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
+    cmd_set_org_sync_pause,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations};
 pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
-use crate::commands_projection::cmd_list_pending_downloads;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_projection::{
-    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_recovery_folders,
-    cmd_set_container_primary_document,
+    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
+    cmd_list_recovery_folders, cmd_set_container_primary_document,
 };
-use crate::commands_queries::{
-    cmd_list_all_documents, cmd_list_contact_identity_candidates, cmd_load_document_summary,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_queries::cmd_search_documents;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands_queries::{cmd_list_all_documents, cmd_load_document_summary};
 use crate::commands_remote::{
     cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     cmd_remote_root_admin,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_remote_org_local::{
     cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
     cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
 };
 use crate::commands_remote_reset::cmd_clear_remote_sync_state;
-use crate::commands_search::cmd_search_documents;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
@@ -95,6 +99,7 @@ use crate::commands_thumbnails::{
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::sync_download_history::{cmd_clear_download_history, cmd_list_download_history};
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
@@ -222,14 +227,23 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
         "closeDocumentSession" => cmd_close_document_session(state, params),
         "inspectDocumentHistory" => cmd_inspect_document_history(host, params),
-        _ => return None,
+        "listPendingDownloads" => cmd_list_pending_downloads(host),
+        "listDownloadHistory" => Ok(cmd_list_download_history(state)),
+        "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
+        "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
+        "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
+        "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
+        other => return dispatch_host_param_method(host, other, params),
     };
     Some(outcome)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type CmdResult = Result<Value, (&'static str, String)>;
+#[cfg(not(target_arch = "wasm32"))]
 type HostParamHandler<H> = fn(&H, &Value) -> CmdResult;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_host_param_method<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
@@ -272,17 +286,8 @@ fn dispatch_method<H: EngineHostCallbacks>(
     if let Some(outcome) = dispatch_proto_migrated_method(host, state, method, params) {
         return outcome;
     }
-    if let Some(outcome) = dispatch_host_param_method(host, method, params) {
-        return outcome;
-    }
     match method {
-        "listPendingDownloads" => cmd_list_pending_downloads(host),
-        "listDownloadHistory" => Ok(cmd_list_download_history(state)),
-        "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
         "clearRemoteSyncState" => cmd_clear_remote_sync_state(host, state, params),
-        "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
-        "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
-        "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
         "getSliceSnapshot" => cmd_get_slice_snapshot(host, state, params),
         other => dispatch_sync_or_remote_method(host, state, other, params),
     }

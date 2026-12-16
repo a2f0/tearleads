@@ -61,6 +61,7 @@ export type {
 } from "./engineMutationTypes";
 export {
   type AsyncEngineProtoClients,
+  AuthoredPrincipalMutationKind,
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
@@ -73,14 +74,24 @@ export {
   DocumentSessionCommitMode,
   DocumentSessionWriteAccess,
   type EngineProtoClients,
+  IdentityPinProvenance,
+  ListAllDocumentsSort,
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
+  OrgDeviceDocumentUsageCategory,
+  PendingDownloadObjectKind,
+  PendingDownloadReason,
+  QueryScopeKind,
   RealtimeState,
   RemoteWorkflowKind,
+  SearchItemKind,
+  SearchSortDirection,
+  SearchSortKey,
   SyncHttpMethod,
   SyncLifecycle,
   TextSpliceEncoding,
+  UnreadablePolicyJournalReason,
   VfsEntryKind,
 } from "./engineProtoClients";
 export type {

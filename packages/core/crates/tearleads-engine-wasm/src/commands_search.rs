@@ -2,45 +2,80 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_client::repos::search::{search_containers_hybrid, search_documents_hybrid};
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
-use crate::commands::{opt_bool, opt_limit};
 use crate::commands_queries::{
-    decode_proj_row, encode_rich_document_summaries, opt_offset, parse_opt_str_list,
-    resolve_scope_filter, sql_placeholders, sql_u64,
+    ParsedScopeParams, decode_proj_row, resolve_scope_filter_parsed, sql_placeholders, sql_u64,
 };
 pub(crate) use crate::commands_query_scope::count_unhydrated_documents;
 use crate::commands_query_scope::sql_placeholders_from;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 const MAX_SQL_IN_CONTAINERS: usize = 400;
+const HYBRID_SEARCH_CANDIDATE_CAP: usize = 5_000;
 
-fn parse_search_sort(params: &Value) -> (Option<&str>, bool) {
-    let sort_obj = params.get("sort").filter(|v| v.is_object());
-    let key = sort_obj
-        .and_then(|s| s.get("key"))
-        .and_then(Value::as_str)
-        .or_else(|| params.get("sort").and_then(Value::as_str));
-    let asc = sort_obj
-        .and_then(|s| s.get("direction"))
-        .and_then(Value::as_str)
-        == Some("asc");
-    (key, asc)
+#[derive(Clone, Copy)]
+pub(crate) enum SearchSortKeyCore {
+    Relevance,
+    Modified,
+    Name,
+    Type,
 }
 
-fn search_doc_order_sql(params: &Value) -> &'static str {
-    let (key, asc) = parse_search_sort(params);
-    match (key, asc) {
-        (Some("modified"), true) => "updated_at ASC, local_id ASC",
-        (Some("name"), true) => "lower(title) ASC, local_id ASC",
-        (Some("name"), false) => "lower(title) DESC, local_id ASC",
-        (Some("type"), true) => "document_kind ASC, lower(title) ASC, local_id ASC",
-        (Some("type"), false) => "document_kind DESC, lower(title) DESC, local_id ASC",
+#[derive(Clone, Copy)]
+pub(crate) enum SearchSortDirCore {
+    Asc,
+    Desc,
+}
+
+pub(crate) struct SearchDocumentsCoreInput<'a> {
+    pub(crate) query: &'a str,
+    pub(crate) limit: usize,
+    pub(crate) offset: usize,
+    pub(crate) allow_empty_query: bool,
+    pub(crate) document_kinds: Option<&'a [String]>,
+    pub(crate) include_docs: bool,
+    pub(crate) include_containers: bool,
+    pub(crate) sort_key: SearchSortKeyCore,
+    pub(crate) sort_dir: SearchSortDirCore,
+    pub(crate) scope: ParsedScopeParams<'a>,
+}
+
+pub(crate) struct ContainerSearchRow {
+    pub(crate) id: String,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) organization_id: String,
+    pub(crate) title: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) updated_at: String,
+}
+
+pub(crate) enum SearchResultItemCore {
+    Document(DocumentProjectionRecord),
+    Container(ContainerSearchRow),
+}
+
+pub(crate) struct SearchDocumentsCoreResult {
+    pub(crate) items: Vec<SearchResultItemCore>,
+    pub(crate) total_count: usize,
+    pub(crate) unhydrated_count: u64,
+}
+
+const fn search_doc_order_sql(key: SearchSortKeyCore, dir: SearchSortDirCore) -> &'static str {
+    match (key, dir) {
+        (SearchSortKeyCore::Modified, SearchSortDirCore::Asc) => "updated_at ASC, local_id ASC",
+        (SearchSortKeyCore::Name, SearchSortDirCore::Asc) => "lower(title) ASC, local_id ASC",
+        (SearchSortKeyCore::Name, SearchSortDirCore::Desc) => "lower(title) DESC, local_id ASC",
+        (SearchSortKeyCore::Type, SearchSortDirCore::Asc) => {
+            "document_kind ASC, lower(title) ASC, local_id ASC"
+        }
+        (SearchSortKeyCore::Type, SearchSortDirCore::Desc) => {
+            "document_kind DESC, lower(title) DESC, local_id ASC"
+        }
         _ => "updated_at DESC, local_id ASC",
     }
 }
@@ -79,21 +114,19 @@ struct PagedDocRows {
 #[inline(never)]
 fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
     storage: &mut S,
-    params: &Value,
+    input: &SearchDocumentsCoreInput<'_>,
     allowed_containers: Option<&BTreeSet<String>>,
-    document_kinds: Option<&[String]>,
-    offset: usize,
-    limit: usize,
 ) -> Result<Option<PagedDocRows>, (&'static str, String)> {
     if allowed_containers.is_some_and(BTreeSet::is_empty)
-        || document_kinds.is_some_and(<[String]>::is_empty)
+        || input.document_kinds.is_some_and(<[String]>::is_empty)
     {
         return Ok(Some(PagedDocRows {
             docs: Vec::new(),
             total_count: 0,
         }));
     }
-    let (where_sql, bindings, in_sql) = build_doc_filter_sql(allowed_containers, document_kinds);
+    let (where_sql, bindings, in_sql) =
+        build_doc_filter_sql(allowed_containers, input.document_kinds);
     if !in_sql {
         return Ok(None);
     }
@@ -107,26 +140,28 @@ fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
         .rows
         .first()
         .map_or(0, |r| usize::try_from(sql_u64(r, "cnt")).unwrap_or(0));
-    if total_count == 0 || offset >= total_count {
+    if total_count == 0 || input.offset >= total_count {
         return Ok(Some(PagedDocRows {
             docs: Vec::new(),
             total_count,
         }));
     }
-    let lim_idx = bindings.len() + 1;
-    let off_idx = bindings.len() + 2;
+    let (lim_idx, off_idx) = (bindings.len() + 1, bindings.len() + 2);
     let mut page_binds = bindings;
-    page_binds.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-    page_binds.push(SqlValue::Integer(i64::try_from(offset).unwrap_or(i64::MAX)));
-    let order_sql = search_doc_order_sql(params);
+    page_binds.push(SqlValue::Integer(
+        i64::try_from(input.limit).unwrap_or(i64::MAX),
+    ));
+    page_binds.push(SqlValue::Integer(
+        i64::try_from(input.offset).unwrap_or(i64::MAX),
+    ));
+    let order_sql = search_doc_order_sql(input.sort_key, input.sort_dir);
     let page_res = storage
         .exec(&SqlQuery {
             sql: format!(
                 r#"SELECT local_id, document_id, container_id, organization_id,
                           document_kind, icon, title, updated_at
                    FROM "document_projection"
-                   WHERE {where_sql}
-                   ORDER BY {order_sql}
+                   WHERE {where_sql} ORDER BY {order_sql}
                    LIMIT ?{lim_idx} OFFSET ?{off_idx}"#
             ),
             bindings: page_binds,
@@ -136,160 +171,87 @@ fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
     Ok(Some(PagedDocRows { docs, total_count }))
 }
 
-fn encode_doc_only_search_response<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    paged: &PagedDocRows,
-    unhydrated_count: u64,
-) -> Result<Value, (&'static str, String)> {
-    let local_ids: Vec<String> = paged.docs.iter().map(|d| d.local_id.clone()).collect();
-    let page: Vec<Value> = encode_rich_document_summaries(storage, &paged.docs)?
-        .into_iter()
-        .map(|mut obj| {
-            if let Some(m) = obj.as_object_mut() {
-                m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
-            }
-            obj
-        })
-        .collect();
-    Ok(json!({
-        "localIds": local_ids,
-        "items": page,
-        "totalCount": paged.total_count,
-        "unhydratedDocumentCount": unhydrated_count,
-    }))
-}
-
-/// Backward-compatible structured search (`searchDocuments`): always returns
-/// `localIds` plus enriched `items`, `totalCount`, and `unhydratedDocumentCount`.
+/// Core hybrid search shared between Protobuf and JSON/slice dispatchers.
 #[inline(never)]
-pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
+pub(crate) fn search_documents_core<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let limit = opt_limit(params, "limit", 50, 500)?;
-    let offset = opt_offset(params)?;
-    let allow_empty_query = opt_bool(params, "allowEmptyQuery", false)?;
-    let document_kinds = parse_opt_str_list(params, "documentKinds")?;
-    let item_kinds = parse_opt_str_list(params, "itemKinds")?;
-    let include_docs = item_kinds
-        .as_ref()
-        .is_none_or(|ks| ks.iter().any(|k| k == "document"));
-    let include_containers = match &item_kinds {
-        Some(ks) => ks.iter().any(|k| k == "container"),
-        None => document_kinds.is_none() && (params.get("scope").is_some() || allow_empty_query),
-    };
-
+    input: &SearchDocumentsCoreInput<'_>,
+) -> Result<SearchDocumentsCoreResult, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let scope = resolve_scope_filter(&mut storage, params)?;
+    let scope = resolve_scope_filter_parsed(&mut storage, &input.scope)?;
     let unhydrated_count = count_unhydrated_documents(
         &mut storage,
         scope.allowed_container_ids.as_ref(),
-        document_kinds.as_deref(),
+        input.document_kinds,
     )?;
 
-    if query.trim().is_empty()
-        && allow_empty_query
-        && include_docs
-        && !include_containers
-        && let Some(paged) = query_empty_docs_paged_sql(
-            &mut storage,
-            params,
-            scope.allowed_container_ids.as_ref(),
-            document_kinds.as_deref(),
-            offset,
-            limit,
-        )?
+    if input.query.trim().is_empty()
+        && input.allow_empty_query
+        && input.include_docs
+        && !input.include_containers
+        && let Some(paged) =
+            query_empty_docs_paged_sql(&mut storage, input, scope.allowed_container_ids.as_ref())?
     {
-        return encode_doc_only_search_response(&mut storage, &paged, unhydrated_count);
+        return Ok(SearchDocumentsCoreResult {
+            items: paged
+                .docs
+                .into_iter()
+                .map(SearchResultItemCore::Document)
+                .collect(),
+            total_count: paged.total_count,
+            unhydrated_count,
+        });
     }
 
     let mut items: Vec<SearchCandidate> = Vec::new();
-    if include_docs {
+    if input.include_docs {
         collect_matching_doc_items(
             &mut storage,
-            query,
-            allow_empty_query,
+            input,
             scope.allowed_container_ids.as_ref(),
-            document_kinds.as_deref(),
             &mut items,
         )?;
     }
-    if include_containers {
+    if input.include_containers {
         collect_matching_container_items(
             &mut storage,
-            query,
-            allow_empty_query,
+            input.query,
+            input.allow_empty_query,
             &scope,
             &mut items,
         )?;
     }
-
-    apply_search_sort(params, &mut items);
+    apply_search_sort(input.sort_key, input.sort_dir, &mut items);
     let total_count = items.len();
-    let page_candidates: Vec<SearchCandidate> =
-        items.into_iter().skip(offset).take(limit).collect();
-    let page_doc_projs: Vec<DocumentProjectionRecord> = page_candidates
-        .iter()
-        .filter_map(|c| match &c.payload {
-            SearchPayload::Document(p) => Some(p.clone()),
-            SearchPayload::Container(_) => None,
-        })
-        .collect();
-    let mut rich_docs = encode_rich_document_summaries(&mut storage, &page_doc_projs)?.into_iter();
-    let page: Vec<Value> = page_candidates
+    let page_items = items
         .into_iter()
-        .filter_map(|c| match c.payload {
-            SearchPayload::Document(_) => {
-                let mut obj = rich_docs.next()?;
-                if let Some(m) = obj.as_object_mut() {
-                    m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
-                }
-                Some(obj)
-            }
-            SearchPayload::Container(v) => Some(v),
-        })
+        .skip(input.offset)
+        .take(input.limit)
+        .map(|c| c.payload)
         .collect();
-    let local_ids: Vec<String> = page
-        .iter()
-        .filter_map(|v| {
-            (v.get("itemKind").and_then(Value::as_str) == Some("document"))
-                .then(|| v.get("localId").and_then(Value::as_str).map(str::to_owned))
-                .flatten()
-        })
-        .collect();
-
-    Ok(json!({
-        "localIds": local_ids,
-        "items": page,
-        "totalCount": total_count,
-        "unhydratedDocumentCount": unhydrated_count,
-    }))
-}
-
-enum SearchPayload {
-    Document(DocumentProjectionRecord),
-    Container(Value),
+    Ok(SearchDocumentsCoreResult {
+        items: page_items,
+        total_count,
+        unhydrated_count,
+    })
 }
 
 struct SearchCandidate {
     updated_at: String,
     title_lower: String,
     kind: String,
-    payload: SearchPayload,
+    payload: SearchResultItemCore,
 }
-
-const HYBRID_SEARCH_CANDIDATE_CAP: usize = 5_000;
 
 #[inline(never)]
 fn collect_matching_doc_items<S: StoragePort + ?Sized>(
     storage: &mut S,
-    query: &str,
-    allow_empty_query: bool,
+    input: &SearchDocumentsCoreInput<'_>,
     allowed_containers: Option<&BTreeSet<String>>,
-    document_kinds: Option<&[String]>,
     items: &mut Vec<SearchCandidate>,
 ) -> Result<(), (&'static str, String)> {
+    let (query, allow_empty_query, document_kinds) =
+        (input.query, input.allow_empty_query, input.document_kinds);
     if allowed_containers.is_some_and(BTreeSet::is_empty)
         || document_kinds.is_some_and(<[String]>::is_empty)
     {
@@ -307,8 +269,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
                     r#"SELECT local_id, document_id, container_id, organization_id,
                               document_kind, icon, title, updated_at
                        FROM "document_projection"
-                       WHERE {where_sql}
-                       ORDER BY updated_at DESC, local_id ASC"#
+                       WHERE {where_sql} ORDER BY updated_at DESC, local_id ASC"#
                 ),
                 bindings,
             })
@@ -330,7 +291,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
                 updated_at: proj.updated_at.clone(),
                 title_lower: proj.title.to_lowercase(),
                 kind: proj.document_kind.clone(),
-                payload: SearchPayload::Document(proj),
+                payload: SearchResultItemCore::Document(proj),
             });
         }
         return Ok(());
@@ -362,7 +323,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
             updated_at: proj.updated_at.clone(),
             title_lower: proj.title.to_lowercase(),
             kind: proj.document_kind.clone(),
-            payload: SearchPayload::Document(proj),
+            payload: SearchResultItemCore::Document(proj),
         });
     }
     Ok(())
@@ -435,36 +396,41 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
             updated_at: c.local_updated_at.clone(),
             title_lower: title.to_lowercase(),
             kind: "container".to_owned(),
-            payload: SearchPayload::Container(json!({
-                "itemKind": "container",
-                "id": c.id,
-                "parentId": c.parent_id,
-                "organizationId": c.organization_id,
-                "title": title,
-                "icon": c.icon,
-                "updatedAt": c.local_updated_at,
-            })),
+            payload: SearchResultItemCore::Container(ContainerSearchRow {
+                id: c.id.clone(),
+                parent_id: c.parent_id.clone(),
+                organization_id: c.organization_id.clone(),
+                title,
+                icon: c.icon.clone(),
+                updated_at: c.local_updated_at.clone(),
+            }),
         });
     }
     Ok(())
 }
 
 #[inline(never)]
-fn apply_search_sort(params: &Value, items: &mut [SearchCandidate]) {
-    let (key, asc) = parse_search_sort(params);
-    if !matches!(key, Some("modified" | "name" | "type")) {
+fn apply_search_sort(
+    key: SearchSortKeyCore,
+    dir: SearchSortDirCore,
+    items: &mut [SearchCandidate],
+) {
+    if matches!(key, SearchSortKeyCore::Relevance) {
         return;
     }
     tearleads_core::canonical::sort_stable_by(items, |a, b| {
         let ord = match key {
-            Some("modified") => a.updated_at.cmp(&b.updated_at),
-            Some("name") => a.title_lower.cmp(&b.title_lower),
-            Some("type") => a
+            SearchSortKeyCore::Modified => a.updated_at.cmp(&b.updated_at),
+            SearchSortKeyCore::Name => a.title_lower.cmp(&b.title_lower),
+            SearchSortKeyCore::Type => a
                 .kind
                 .cmp(&b.kind)
                 .then_with(|| a.title_lower.cmp(&b.title_lower)),
-            _ => std::cmp::Ordering::Equal,
+            SearchSortKeyCore::Relevance => std::cmp::Ordering::Equal,
         };
-        if asc { ord } else { ord.reverse() }
+        match dir {
+            SearchSortDirCore::Asc => ord,
+            SearchSortDirCore::Desc => ord.reverse(),
+        }
     });
 }
