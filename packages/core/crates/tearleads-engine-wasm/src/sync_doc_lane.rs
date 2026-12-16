@@ -10,6 +10,7 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
 };
+use tearleads_engine::editing::FULL_RESCAN_REVALIDATION_PREFIX;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, SyncWatermarkWire,
@@ -73,15 +74,22 @@ impl WasmSyncRuntime {
                 continue;
             }
             let lane_key = ContainerSyncLane::Documents(cid.clone());
-            let watermark = get_container_sync_watermark(&mut storage, &lane_key)
-                .map_err(crate::cmd_errors::repo_err)?
-                .map(|wm| SyncWatermarkWire {
-                    id: wm.watermark_id,
-                    updated_at: wm.watermark_updated_at,
-                });
             let revalidation_revision = get_document_lane_revalidation(&mut storage, &cid)
                 .map_err(crate::cmd_errors::repo_err)?
                 .map(|r| r.revision);
+            let watermark = if revalidation_revision
+                .as_deref()
+                .is_some_and(|r| r.starts_with(FULL_RESCAN_REVALIDATION_PREFIX))
+            {
+                None
+            } else {
+                get_container_sync_watermark(&mut storage, &lane_key)
+                    .map_err(crate::cmd_errors::repo_err)?
+                    .map(|wm| SyncWatermarkWire {
+                        id: wm.watermark_id,
+                        updated_at: wm.watermark_updated_at,
+                    })
+            };
             let lane_id = format!("docs:{cid}");
             active_lanes.push(DocumentLaneAdmittedEntry {
                 admitted_key: lane_admitted.key,

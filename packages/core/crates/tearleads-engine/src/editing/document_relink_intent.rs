@@ -22,7 +22,8 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
-    DocumentLaneRevalidation, request_document_lane_revalidations,
+    ContainerSyncLane, DocumentLaneRevalidation, delete_container_sync_watermark,
+    request_document_lane_revalidations,
 };
 
 use super::document_relink::RelinkDocumentResult;
@@ -278,16 +279,21 @@ fn invert_placement_intent_links<S: StoragePort + ?Sized>(
     Ok(restored)
 }
 
-/// Requests durable document-lane revalidations when a refused placement intent
-/// parks without immediate head reconciliation (for example, because its cached
-/// or taped projection was evicted mid-replay or the head fetch itself failed),
-/// so `enqueue_owed_document_lanes` immediately crawls the source and linked
-/// containers instead of stranding local placement.
+/// Revision prefix for durable document-lane revalidations that must scan from
+/// `watermark: null` (even if an older in-flight crawl wrote a newer watermark).
+pub const FULL_RESCAN_REVALIDATION_PREFIX: &str = "parked-move:";
+
+/// Resets document-lane watermarks and requests durable revalidations for
+/// non-optimistic lanes when a refused placement move parks unreconciled.
 pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent: &LocalIntentRecord,
     now_iso: &str,
 ) -> Result<(), RepoError> {
+    let targets = list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
+        .remove(&intent.id)
+        .unwrap_or_default();
+    let mut optimistic_links = BTreeSet::new();
     let mut lanes = BTreeSet::new();
     if let Some(src) = intent
         .source_container_id
@@ -296,32 +302,33 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
     {
         let _ = lanes.insert(src.to_owned());
     }
+    if targets.is_empty()
+        && !intent.target_container_id.is_empty()
+        && intent.source_container_id.as_deref() != Some(intent.target_container_id.as_str())
+    {
+        let _ = optimistic_links.insert(intent.target_container_id.clone());
+    }
+    for t in targets.into_iter().filter(|t| !t.container_id.is_empty()) {
+        if t.operation == IntentLinkOperation::Link {
+            let _ = optimistic_links.insert(t.container_id);
+        } else {
+            let _ = lanes.insert(t.container_id);
+        }
+    }
     for cid in list_document_container_links(tx, &intent.subject_id)? {
-        if !cid.is_empty() {
+        if !cid.is_empty() && !optimistic_links.contains(&cid) {
             let _ = lanes.insert(cid);
         }
     }
-    if let Some(targets) =
-        list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?.remove(&intent.id)
-    {
-        for target in targets {
-            if matches!(
-                target.operation,
-                IntentLinkOperation::Unlink | IntentLinkOperation::Keep
-            ) && !target.container_id.is_empty()
-            {
-                let _ = lanes.insert(target.container_id);
-            }
-        }
-    }
-    let requests: Vec<DocumentLaneRevalidation> = lanes
-        .into_iter()
-        .map(|container_id| DocumentLaneRevalidation {
-            container_id,
-            revision: format!("parked-move:{}:{now_iso}", intent.id),
+    let mut requests = Vec::with_capacity(lanes.len());
+    for cid in lanes {
+        let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Documents(cid.clone()))?;
+        requests.push(DocumentLaneRevalidation {
+            container_id: cid,
+            revision: format!("{FULL_RESCAN_REVALIDATION_PREFIX}{}:{now_iso}", intent.id),
             requested_at: now_iso.to_owned(),
-        })
-        .collect();
+        });
+    }
     if !requests.is_empty() {
         request_document_lane_revalidations(tx, &requests)?;
     }
