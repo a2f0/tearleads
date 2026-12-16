@@ -355,14 +355,16 @@ fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     let intent_check = if allow_own_move {
         r#"SELECT 1 FROM "local_intents"
-           WHERE NOT (lane IN ('container.create', 'container.move') AND subject_id = ?1)
-             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)
+           WHERE sync_status <> 'synced'
+             AND NOT (lane IN ('container.create', 'container.move') AND subject_id = ?1)
+             AND (subject_id = ?1 OR target_container_id = ?1 OR (lane <> 'container.create' AND source_container_id = ?1))
            UNION ALL SELECT 1 FROM "document_intent_link_targets" WHERE container_id = ?1
            LIMIT 1"#
     } else {
         r#"SELECT 1 FROM "local_intents"
-           WHERE NOT (lane = 'container.create' AND subject_id = ?1)
-             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)
+           WHERE sync_status <> 'synced'
+             AND NOT (lane = 'container.create' AND subject_id = ?1)
+             AND (subject_id = ?1 OR target_container_id = ?1 OR (lane <> 'container.create' AND source_container_id = ?1))
            UNION ALL SELECT 1 FROM "document_intent_link_targets" WHERE container_id = ?1
            LIMIT 1"#
     };

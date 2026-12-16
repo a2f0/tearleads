@@ -256,8 +256,21 @@ fn hydrated_adoption_keying_failure_parks_records_incident_and_drains_sibling() 
     );
     assert_sibling_drains_denied(&host, &mut state, &after_keying, &folder_f, &sibling_id);
 
-    // Manual Retry (`syncRequestCrawl` with no id / `syncNow`) resets `revalidation_refused` to Pending.
+    // Routine syncNow (`syncRequestCrawl` with no id) must NOT re-verify a Blocked keying refusal
+    // or loop security incident recording; only cold startup resets it.
     let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    assert_eq!(
+        read_create(&host, &folder_f).sync_status,
+        LocalIntentSyncStatus::Blocked
+    );
+    assert_eq!(
+        tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
+            &mut HostStoragePort::new(&host),
+            "2026-04-07T00:05:00.000Z",
+        )
+        .unwrap(),
+        1
+    );
     assert_eq!(
         read_create(&host, &folder_f).sync_status,
         LocalIntentSyncStatus::Pending

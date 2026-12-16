@@ -405,4 +405,42 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
         Vec::new()
     );
+
+    // Access-revoked then deleted on an unedited seed must also clear the dormant marker.
+    seed_local_pending_create(&mut db, "rev-then-del", "root-1", "ic-rtd", T0);
+    seed_doc(
+        &mut db,
+        "container-metadata",
+        "rev-then-del",
+        "meta-rtd",
+        "admin",
+    );
+    crawl_parent_page_once(
+        &mut db,
+        &clock,
+        "root-1",
+        &json!([]),
+        &json!([{ "containerId": "rev-then-del", "parentId": "root-1", "reason": "access_revoked", "updatedAt": T1 }]),
+        "r3",
+        T1,
+    );
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1")
+            .unwrap()
+            .len(),
+        1
+    );
+    crawl_parent_page_once(
+        &mut db,
+        &clock,
+        "root-1",
+        &json!([]),
+        &json!([{ "containerId": "rev-then-del", "parentId": "root-1", "reason": "deleted", "updatedAt": T2 }]),
+        "r4",
+        T2,
+    );
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
+        Vec::new()
+    );
 }

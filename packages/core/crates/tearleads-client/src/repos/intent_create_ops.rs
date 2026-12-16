@@ -5,7 +5,9 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::container_access_docs::CONTAINER_METADATA_APP_KIND;
 use super::container_hierarchy::set_adopted_container_parent;
-use super::container_reconcile::{DormantContainerMetadata, retain_dormant_container_metadata};
+use super::container_reconcile::{
+    DormantContainerMetadata, clear_dormant_container_metadata, retain_dormant_container_metadata,
+};
 use super::containers::get_container;
 use super::documents::{delete_document_local_records, get_document};
 use super::history::list_queued_history_updates;
@@ -381,8 +383,13 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
                     &intent.subject_id,
                 )?;
                 let _ = delete_container_search_entry(tx, &intent.subject_id)?;
+                let _ =
+                    clear_dormant_container_metadata(tx, std::slice::from_ref(&intent.subject_id))?;
             }
-            None => {}
+            None => {
+                let _ =
+                    clear_dormant_container_metadata(tx, std::slice::from_ref(&intent.subject_id))?;
+            }
         }
         Ok(true)
     })

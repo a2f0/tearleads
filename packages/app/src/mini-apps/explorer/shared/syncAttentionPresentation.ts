@@ -455,9 +455,17 @@ export function resolveWriteQueueEntryCapabilities(params: {
       item.operations.some((op) => op.kind !== "revalidation"),
     canEnableTwoFactor: codes.has("two_factor_required"),
     canOpenBilling: billingBlocked || codes.has("billing_paused"),
-    canRetry: !Array.from(codes).some((code) =>
-      NON_RETRYABLE_REFUSALS.has(code),
-    ),
+    canRetry:
+      !Array.from(codes).some((code) => NON_RETRYABLE_REFUSALS.has(code)) &&
+      !(
+        isContainer &&
+        item.operations.some(
+          (op) =>
+            op.kind === "create" &&
+            op.status === "blocked" &&
+            op.refusalCode === "revalidation_refused",
+        )
+      ),
     canSaveCopy: isRecoveryDocument,
   };
 }
