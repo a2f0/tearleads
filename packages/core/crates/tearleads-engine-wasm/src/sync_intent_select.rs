@@ -148,10 +148,10 @@ where
                         "slotTakenParentId": parent_container_id,
                     }),
                     ContainerCreateReplayOutcome::ParentCrawlNeeded {
-                        parent_container_id,
+                        parent_container_ids,
                     } => json!({
                         "outcome": "parked",
-                        "crawlParentContainerId": parent_container_id,
+                        "crawlParentContainerIds": parent_container_ids,
                     }),
                     ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
                     ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),

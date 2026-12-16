@@ -8,7 +8,7 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::containers::{
-    get_container, has_unsynced_container_structural_intent,
+    TombstoneReason, get_container, has_unsynced_container_structural_intent,
     quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
     upsert_container,
 };
@@ -127,6 +127,7 @@ struct ParentLanePageBuffer {
     metadata_syncs: Vec<(String, String)>,
     fenced: Vec<String>,
     tombstoned: Vec<String>,
+    explicit_deleted: Vec<(String, Option<String>)>,
     observed_roots: Vec<ContainerParentIdItemWire>,
     access_changed: bool,
     updated_docs: usize,
@@ -308,6 +309,16 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             );
             let quarantined =
                 quarantine_containers_discovery_preserving(tx, &removals, &preserved_ids)?;
+            let org_by_id =
+                tearleads_core::canonical::StringMap::from_pairs(quarantined.quarantined_orgs);
+            for t in tombstones {
+                if t.reason == TombstoneReason::Deleted {
+                    buf.explicit_deleted.push((
+                        t.container_id.clone(),
+                        org_by_id.get(&t.container_id).cloned(),
+                    ));
+                }
+            }
             buf.tombstoned.extend(quarantined.quarantined_ids);
             if quarantined.updated_document_count > 0 {
                 buf.access_changed = true;
@@ -354,6 +365,9 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             .extend(buf.metadata_syncs);
         outcome.fenced_container_ids.extend(buf.fenced);
         outcome.tombstoned_container_ids.extend(buf.tombstoned);
+        outcome
+            .explicit_deleted_containers
+            .extend(buf.explicit_deleted);
         outcome.access_changed |= buf.access_changed;
         outcome.updated_document_count = outcome
             .updated_document_count

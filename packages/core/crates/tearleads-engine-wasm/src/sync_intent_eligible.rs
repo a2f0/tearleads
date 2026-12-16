@@ -4,7 +4,9 @@
 use serde_json::Value;
 use tearleads_client::backup::table::parse_iso_timestamp_ms;
 use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::containers::{
+    TombstoneReason, get_container, get_container_tombstone, list_all_containers,
+};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::record_document_create_target;
 use tearleads_client::repos::intent_ops::get_local_intent;
@@ -52,9 +54,15 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         LocalIntentSyncStatus::Pending,
         MAX_INTENT_SCAN,
     )? {
-        if let Some(ctr) = get_container(storage, &intent.subject_id)?
-            && engine.is_organization_sync_blocked(&ctr.organization_id)
+        if let Some(ctr) = get_container(storage, &intent.subject_id)? {
+            if engine.is_organization_sync_blocked(&ctr.organization_id) {
+                continue;
+            }
+        } else if get_container_tombstone(storage, &intent.subject_id)?
+            .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked)
         {
+            // LocalWorkSurvives: preserve pending creates quarantined under an
+            // AccessRevoked fence (e.g. ancestor revocation) without spinning.
             continue;
         }
         match &intent.hold {

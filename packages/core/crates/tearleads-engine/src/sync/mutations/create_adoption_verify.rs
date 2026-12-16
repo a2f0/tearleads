@@ -246,8 +246,15 @@ fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
         None,
         now_iso,
     )?;
+    let mut parent_container_ids = vec![intent.target_container_id.clone()];
+    if let Some(ref src) = intent.source_container_id
+        && !src.is_empty()
+        && src != &intent.target_container_id
+    {
+        parent_container_ids.push(src.clone());
+    }
     Ok(ContainerCreateReplayOutcome::ParentCrawlNeeded {
-        parent_container_id: intent.target_container_id.clone(),
+        parent_container_ids,
     })
 }
 

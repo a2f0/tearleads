@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container};
+use tearleads_client::repos::containers::{
+    ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
+};
 use tearleads_client::repos::intent_ops::{
     SettleContainerCreateInput, record_local_intent_hold_cas, settle_container_create_intent_cas,
     settle_quarantined_container_create_cas,
@@ -49,8 +51,9 @@ pub enum ContainerCreateReplayOutcome {
     /// intent is parked as unavailable and parent-lane discovery should crawl
     /// to observe either a deletion tombstone or live re-hydration.
     ParentCrawlNeeded {
-        /// Parent container id whose child listing should crawl.
-        parent_container_id: String,
+        /// Parent container ids whose child listings should crawl (target parent
+        /// plus original remote birth parent after a local pre-hydration move).
+        parent_container_ids: Vec<String>,
     },
     /// Permanent 4xx / foreign-create refusal parked in `local_intents`.
     Parked,
@@ -91,7 +94,11 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<CreateReplayPrep, SyncError> {
     let Some(container) = get_container(storage, &intent.subject_id)? else {
-        let _ = settle_quarantined_container_create_cas(storage, intent, now_iso)?;
+        let active_access_revoked = get_container_tombstone(storage, &intent.subject_id)?
+            .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked);
+        if !active_access_revoked {
+            let _ = settle_quarantined_container_create_cas(storage, intent, None, now_iso)?;
+        }
         return Ok(CreateReplayPrep::Outcome(
             ContainerCreateReplayOutcome::Deferred,
         ));

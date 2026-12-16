@@ -313,27 +313,59 @@ pub fn reset_local_intent_to_pending_cas<S: StoragePort + ?Sized>(
 }
 
 /// Atomically settles a `container.create` intent whose `containers` row is
-/// already absent (quarantined by a parent-lane deletion tombstone):
-/// - Deletes the `container.create` intent via CAS.
+/// already absent (quarantined by an explicit deletion tombstone):
 /// - If the local `container-metadata` document has no remote `document_id`
-///   and holds at most the single initial birth seed update (`<= 1` queued
-///   updates), removes the orphaned metadata rows and search entry so no
-///   unresolvable pending write remains.
-/// - If the user made additional post-create offline metadata edits (`> 1`
-///   queued updates), preserves them by retaining a `dormant_container_metadata`
-///   marker for Recovery Folders.
+///   and holds extra offline metadata edits (`> 1` queued updates), resolves
+///   its organization id (from `known_organization_id` captured before
+///   quarantine or the surviving parent row) BEFORE touching `local_intents`.
+///   If no organization id can be resolved, keeps the intent intact so offline
+///   edits are never stranded without a Recovery Folders marker.
+/// - Deletes the `container.create` intent via CAS.
+/// - Removes an unedited birth metadata seed (`<= 1` queued update) and its
+///   search entry, or retains `dormant_container_metadata` for `> 1` updates.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
+    known_organization_id: Option<&str>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "settle_quarantined_create", |tx| {
         if get_container(tx, &intent.subject_id)?.is_some() {
             return Ok(false);
         }
+        let unlinked_meta_queued =
+            match get_document(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)? {
+                Some(meta_doc) if meta_doc.document_id.is_none() => Some(
+                    list_queued_history_updates(
+                        tx,
+                        CONTAINER_METADATA_APP_KIND,
+                        &intent.subject_id,
+                    )?
+                    .len(),
+                ),
+                _ => None,
+            };
+        let dormant_org_id = if unlinked_meta_queued.is_some_and(|count| count > 1) {
+            let resolved = known_organization_id
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    get_container(tx, &intent.target_container_id)
+                        .ok()
+                        .flatten()
+                        .map(|parent| parent.organization_id)
+                        .filter(|s| !s.is_empty())
+                });
+            let Some(org_id) = resolved else {
+                return Ok(false);
+            };
+            Some(org_id)
+        } else {
+            None
+        };
         let deleted = exec_sql(
             tx,
             r#"DELETE FROM "local_intents"
@@ -350,31 +382,28 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
         if deleted.rows_affected == 0 {
             return Ok(false);
         }
-        if let Some(meta_doc) = get_document(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
-            && meta_doc.document_id.is_none()
-        {
-            let queued_count =
-                list_queued_history_updates(tx, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
-                    .len();
-            if queued_count <= 1 {
+        match unlinked_meta_queued {
+            Some(count) if count <= 1 => {
                 let _ = delete_document_local_records(
                     tx,
                     CONTAINER_METADATA_APP_KIND,
                     &intent.subject_id,
                 )?;
                 let _ = delete_container_search_entry(tx, &intent.subject_id)?;
-            } else if let Some(parent) = get_container(tx, &intent.target_container_id)?
-                && !parent.organization_id.is_empty()
-            {
-                retain_dormant_container_metadata(
-                    tx,
-                    &[DormantContainerMetadata {
-                        container_id: intent.subject_id.clone(),
-                        organization_id: parent.organization_id,
-                        retained_at: now_iso.to_owned(),
-                    }],
-                )?;
             }
+            Some(_) => {
+                if let Some(org_id) = dormant_org_id {
+                    retain_dormant_container_metadata(
+                        tx,
+                        &[DormantContainerMetadata {
+                            container_id: intent.subject_id.clone(),
+                            organization_id: org_id,
+                            retained_at: now_iso.to_owned(),
+                        }],
+                    )?;
+                }
+            }
+            None => {}
         }
         Ok(true)
     })

@@ -1,17 +1,12 @@
 //! Explicit deletion cascade vs unsigned discovery quarantine for containers.
 //!
 //! Aligned with `formal/tla/container-keying/ContainerTombstoneRecovery.tla`:
-//! - [`quarantine_containers_discovery`] handles unsigned listing tombstones
-//!   and unsigned `404 container_not_found` responses: it fences every removed
-//!   container and every cached descendant with [`TombstoneReason::AccessRevoked`]
-//!   (`LateProofNeverRestores`) while retaining `local_intents`, `documents`
-//!   metadata rows (`LocalWorkSurvives`), and `container_restoration` receipts.
-//!   Pure descendants (not themselves explicit removal roots) also receive a
-//!   generation-bound `container_quarantine_parent` marker binding
-//!   `(<descendant_gen>:<parent_gen>, <parent_id>)` so only a verified
-//!   restoration of that exact parent quarantine generation may unblock them.
-//! - [`delete_containers_cascade`] handles explicit user-authorized container
-//!   deletions, removing `container.create` / `container.move` intents too.
+//! - [`quarantine_containers_discovery`] fences removed containers and cached
+//!   descendants with [`TombstoneReason::AccessRevoked`] (`LateProofNeverRestores`)
+//!   while retaining `local_intents`, `documents` metadata (`LocalWorkSurvives`),
+//!   and `container_restoration` receipts; pure descendants also record a
+//!   generation-bound `container_quarantine_parent` marker.
+//! - [`delete_containers_cascade`] handles explicit deletions, removing intents too.
 
 use std::collections::BTreeSet;
 
@@ -34,16 +29,23 @@ use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
 pub struct DiscoveryQuarantineOutcome {
     /// All quarantined container IDs (explicit removal roots + fenced descendants).
     pub quarantined_ids: Vec<String>,
-    /// Number of ordinary linked `documents` rows whose `effective_access_level`
-    /// was recomputed after unlinking the quarantined containers.
+    /// Pre-deletion `(container_id, organization_id)` captured before `containers` deletion.
+    pub quarantined_orgs: Vec<(String, String)>,
+    /// Count of linked `documents` rows whose `effective_access_level` was recomputed.
     pub updated_document_count: usize,
+}
+
+struct QuarantineSubtreeRow {
+    id: String,
+    fenced_by: Option<String>,
+    org_id: Option<String>,
 }
 
 fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
     root_id: &str,
     effective_preserved: &[&str],
-) -> Result<Vec<(String, Option<String>)>, RepoError> {
+) -> Result<Vec<QuarantineSubtreeRow>, RepoError> {
     let res = exec_sql(
         tx,
         r#"WITH RECURSIVE subtree(id, fenced_by) AS (
@@ -51,15 +53,18 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
              UNION
              SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
            )
-           SELECT id, fenced_by FROM subtree"#,
+           SELECT s.id, s.fenced_by, c.organization_id
+           FROM subtree s
+           LEFT JOIN "containers" c ON c.id = s.id"#,
         vec![SqlValue::Text(root_id.to_owned())],
     )?;
     let mut rows = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        rows.push((
-            req_text(row, "containers", "id")?,
-            opt_text(row, "containers", "fenced_by")?,
-        ));
+        rows.push(QuarantineSubtreeRow {
+            id: req_text(row, "containers", "id")?,
+            fenced_by: opt_text(row, "containers", "fenced_by")?,
+            org_id: opt_text(row, "containers", "organization_id")?,
+        });
     }
     if effective_preserved.is_empty() {
         return Ok(rows);
@@ -69,19 +74,28 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
     let mut children_edges: Vec<(&str, usize)> = rows
         .iter()
         .enumerate()
-        .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
+        .filter_map(|(i, row)| row.fenced_by.as_deref().map(|p| (p, i)))
         .collect();
     children_edges.sort_unstable_by(|a, b| a.0.cmp(b.0));
 
     let mut visited = vec![false; rows.len()];
-    let mut kept: Vec<(String, Option<String>)> = Vec::with_capacity(rows.len());
+    let mut kept: Vec<QuarantineSubtreeRow> = Vec::with_capacity(rows.len());
     let mut frontier: Vec<String> = vec![root_id.to_owned()];
-    kept.push((root_id.to_owned(), None));
-    if let Some((root_idx, _)) = rows.iter().enumerate().find(|(_, (id, _))| id == root_id)
-        && let Some(slot) = visited.get_mut(root_idx)
-    {
-        *slot = true;
-    }
+    let root_org = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.id == root_id)
+        .and_then(|(root_idx, row)| {
+            if let Some(slot) = visited.get_mut(root_idx) {
+                *slot = true;
+            }
+            row.org_id.clone()
+        });
+    kept.push(QuarantineSubtreeRow {
+        id: root_id.to_owned(),
+        fenced_by: None,
+        org_id: root_org,
+    });
     let mut cursor = 0;
     while let Some(parent_id) = frontier.get(cursor).cloned() {
         cursor += 1;
@@ -93,17 +107,21 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
             if visited.get(child_idx).copied().unwrap_or(true) {
                 continue;
             }
-            let Some((cid, _)) = rows.get(child_idx) else {
+            let Some(row) = rows.get(child_idx) else {
                 continue;
             };
-            if effective_preserved.binary_search(&cid.as_str()).is_ok() {
+            if effective_preserved.binary_search(&row.id.as_str()).is_ok() {
                 continue;
             }
             if let Some(slot) = visited.get_mut(child_idx) {
                 *slot = true;
             }
-            kept.push((cid.clone(), Some(parent_id.clone())));
-            frontier.push(cid.clone());
+            kept.push(QuarantineSubtreeRow {
+                id: row.id.clone(),
+                fenced_by: Some(parent_id.clone()),
+                org_id: row.org_id.clone(),
+            });
+            frontier.push(row.id.clone());
         }
     }
     Ok(kept)
@@ -161,17 +179,19 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
+        let mut quarantined_orgs: Vec<(String, String)> = Vec::new();
         for &(root_id, updated_at) in removals {
-            for (cid, fenced_by) in
-                collect_quarantine_subtree_rows(tx, root_id, &effective_preserved)?
-            {
-                if seen.insert(cid.clone()) {
-                    let parent_link = if explicit_roots.contains(cid.as_str()) {
+            for row in collect_quarantine_subtree_rows(tx, root_id, &effective_preserved)? {
+                if seen.insert(row.id.clone()) {
+                    if let Some(org) = row.org_id.filter(|s| !s.is_empty()) {
+                        quarantined_orgs.push((row.id.clone(), org));
+                    }
+                    let parent_link = if explicit_roots.contains(row.id.as_str()) {
                         None
                     } else {
-                        fenced_by
+                        row.fenced_by
                     };
-                    entries.push((cid, parent_link, updated_at));
+                    entries.push((row.id, parent_link, updated_at));
                 }
             }
         }
@@ -213,6 +233,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
         Ok(DiscoveryQuarantineOutcome {
             quarantined_ids: quarantined,
+            quarantined_orgs,
             updated_document_count,
         })
     })

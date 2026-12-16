@@ -121,8 +121,7 @@ impl WasmSyncRuntime {
             }
             if crate::sync_intent_reconcile::reconcile_deleted_create_intents_after_parent_lane(
                 &mut storage,
-                lane.entry.parent_id.as_deref(),
-                &lane.entry.outcome.tombstoned_container_ids,
+                &lane.entry.outcome.explicit_deleted_containers,
                 &lane.entry.outcome.hydrated_container_ids,
                 &now_iso,
             ) {

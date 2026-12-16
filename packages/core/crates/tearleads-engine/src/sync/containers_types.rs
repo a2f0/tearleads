@@ -282,6 +282,10 @@ pub struct ParentLaneCrawlOutcome {
     pub fenced_container_ids: Vec<String>,
     /// Containers tombstoned and cascaded locally.
     pub tombstoned_container_ids: Vec<String>,
+    /// Containers explicitly named by a `deleted` parent-lane tombstone,
+    /// paired with their pre-deletion `organization_id` (if cached locally).
+    /// Excludes `access_revoked` tombstones and pure descendant cascades.
+    pub explicit_deleted_containers: Vec<(String, Option<String>)>,
     /// Whether any container effective access level or root-lane membership changed.
     pub access_changed: bool,
     /// Number of `documents` rows whose `effective_access_level` changed locally.

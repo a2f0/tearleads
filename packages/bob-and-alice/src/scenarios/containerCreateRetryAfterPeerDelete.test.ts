@@ -194,6 +194,42 @@ async function assertDiscoveryFirstScenario(
   return ctx;
 }
 
+function moveOfflineTo(
+  destName: string,
+): NonNullable<ScenarioOptions["offlineMutate"]> {
+  return async (tree, folderId, folders) => {
+    const destId = requireFolder(folders, destName).id;
+    expect(await tree.moveContainer(folderId, destId)).not.toBeNull();
+  };
+}
+
+async function assertRetryBeforeDiscoveryPurged(
+  opts: ScenarioOptions,
+  waitLabel: string,
+) {
+  const ctx = await setupLostCreateWithPeer(opts);
+  const restarted = await runRetryBeforeDiscovery(
+    ctx.activeWorld,
+    ctx.alice,
+    ctx.lost,
+    async (device) => {
+      await until(
+        async () =>
+          (
+            await pendingWriteSummariesFor(
+              device,
+              ctx.lost.folderId,
+              "container",
+            )
+          ).some((entry) => entry.primaryRefusalCode === "destination_deleted"),
+        waitLabel,
+      );
+    },
+  );
+  await assertContainerSettled(restarted, ctx.lost.folderId, null);
+  expectNoSecurityIncidents(ctx.activeWorld);
+}
+
 // Quadrant 1: Peer moves the folder (Drafts -> Archive) after the committed
 // create response was lost; parent-lane discovery runs alongside/before retry.
 test("a folder create retried after a peer moved the folder settles in the peer's destination (discovery-first)", async () => {
@@ -249,31 +285,14 @@ test("a folder create retried after a peer permanently deleted the folder settle
 // Quadrant 4: Peer permanently deletes (purges) the folder after the committed
 // create response was lost; create retry runs BEFORE parent-lane discovery.
 test("a folder create retried before discovery after a peer permanently deleted the folder crawls parent and settles", async () => {
-  const ctx = await setupLostCreateWithPeer({
-    folderNames: ["Drafts"],
-    lostName: "EphemeralRetryFirst",
-    peerAction: { purge: true },
-  });
-  const restarted = await runRetryBeforeDiscovery(
-    ctx.activeWorld,
-    ctx.alice,
-    ctx.lost,
-    async (device) => {
-      await until(
-        async () =>
-          (
-            await pendingWriteSummariesFor(
-              device,
-              ctx.lost.folderId,
-              "container",
-            )
-          ).some((entry) => entry.primaryRefusalCode === "destination_deleted"),
-        "retry-first 404 to park EphemeralRetryFirst as destination_deleted",
-      );
+  await assertRetryBeforeDiscoveryPurged(
+    {
+      folderNames: ["Drafts"],
+      lostName: "EphemeralRetryFirst",
+      peerAction: { purge: true },
     },
+    "retry-first 404 to park EphemeralRetryFirst as destination_deleted",
   );
-  await assertContainerSettled(restarted, ctx.lost.folderId, null);
-  expectNoSecurityIncidents(ctx.activeWorld);
 }, 240_000);
 
 // Quadrant 5: Peer moves the folder to Archive and then permanently deletes it
@@ -295,10 +314,7 @@ test("a local pre-hydration move combined with a peer move settles in the user's
     expectedParentKey: "Work",
     folderNames: ["Drafts", "Archive", "Work"],
     lostName: "BothMoved",
-    offlineMutate: async (tree, folderId, folders) => {
-      const workId = requireFolder(folders, "Work").id;
-      expect(await tree.moveContainer(folderId, workId)).not.toBeNull();
-    },
+    offlineMutate: moveOfflineTo("Work"),
     peerAction: { moveTo: "Archive" },
   });
   const workId = requireFolder(ctx.folders, "Work").id;
@@ -350,4 +366,20 @@ test("a peer delete after an extra offline metadata edit retains the folder for 
       ?.name,
   ).toBe("Offline Rename");
   expectNoSecurityIncidents(ctx.activeWorld);
+}, 240_000);
+
+// Quadrant 8: Alice moves the uncommitted folder locally (Drafts -> Work)
+// while offline, and a peer permanently deletes it from Drafts; retry runs
+// BEFORE discovery, hits 409 -> 404, crawls BOTH Work and the recorded birth
+// parent Drafts, and settles cleanly when parent:Drafts returns the tombstone.
+test("a locally moved folder create retried before discovery after peer permanent delete crawls its birth parent and settles", async () => {
+  await assertRetryBeforeDiscoveryPurged(
+    {
+      folderNames: ["Drafts", "Work"],
+      lostName: "MovedLocallyThenPurged",
+      offlineMutate: moveOfflineTo("Work"),
+      peerAction: { purge: true },
+    },
+    "retry-first 404 after local move to park as destination_deleted",
+  );
 }, 240_000);

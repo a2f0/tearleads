@@ -95,6 +95,7 @@ pub(super) fn build_create_intent(
 struct PersistMoveSpec<'a> {
     container_id: &'a str,
     old_parent_id: &'a str,
+    old_parent_is_remote: bool,
     target_parent_id: &'a str,
     is_local_only: bool,
     target_is_local_only: bool,
@@ -120,6 +121,11 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             if let Some(mut create_intent) =
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?
             {
+                if spec.old_parent_is_remote {
+                    let _ = create_intent
+                        .source_container_id
+                        .get_or_insert_with(|| spec.old_parent_id.to_owned());
+                }
                 create_intent.id = spec.next_intent_id;
                 spec.target_parent_id
                     .clone_into(&mut create_intent.target_container_id);
@@ -228,11 +234,15 @@ pub fn move_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         )));
     }
 
+    let old_parent_is_remote = by_id
+        .get(old_parent_id)
+        .is_some_and(|parent| parent.server_created_at.is_some());
     let intent_enqueued = persist_container_move_savepoint(
         storage,
         PersistMoveSpec {
             container_id,
             old_parent_id,
+            old_parent_is_remote,
             target_parent_id,
             is_local_only: container.server_created_at.is_none(),
             target_is_local_only: target_parent.server_created_at.is_none(),

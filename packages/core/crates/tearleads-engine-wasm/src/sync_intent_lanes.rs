@@ -317,12 +317,13 @@ impl WasmSyncRuntime {
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
-        if let Some(crawl_parent) = payload
-            .get("crawlParentContainerId")
-            .and_then(Value::as_str)
+        if let Some(crawl_parents) = payload
+            .get("crawlParentContainerIds")
+            .and_then(Value::as_array)
         {
-            self.engine
-                .request_container_crawl(Some(crawl_parent.to_owned()));
+            for pid in crawl_parents.iter().filter_map(Value::as_str) {
+                self.engine.request_container_crawl(Some(pid.to_owned()));
+            }
         }
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         if payload.get("crawlDocumentContainerId").is_none()
