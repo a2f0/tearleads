@@ -7,9 +7,7 @@ use tearleads_client::ports::{WebSocketFrame, WebSocketState};
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
-use tearleads_engine::sync::coordinator::{
-    SyncEngineDeps, SyncEngineLifecycle, classify_sync_error,
-};
+use tearleads_engine::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::realtime::{RealtimeEffects, RealtimeOutcomeKind};
 
@@ -60,12 +58,11 @@ impl WasmSyncRuntime {
         effects.extend(ws_effects);
         match open_res {
             Ok(()) => {
-                self.engine.record_lane_refusal("realtime:open", None);
+                self.engine.clear_lane_failure("realtime:open");
                 self.pump_effects(host, blob_encryption, &mut effects);
             }
             Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:open", Some(classify_sync_error(&err)));
+                self.engine.record_lane_failure("realtime:open", &err);
                 self.reconcile_wakeup_timer(now_ms, &mut effects);
             }
         }
@@ -105,13 +102,12 @@ impl WasmSyncRuntime {
             .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
         match frame_res {
             Ok(rt_effects) => {
-                self.engine.record_lane_refusal("realtime:frame", None);
+                self.engine.clear_lane_failure("realtime:frame");
                 self.apply_ws_frame_effects(host, &rt_effects, &mut effects);
                 self.pump_effects(host, blob_encryption, &mut effects);
             }
             Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:frame", Some(classify_sync_error(&err)));
+                self.engine.record_lane_failure("realtime:frame", &err);
                 self.reconcile_wakeup_timer(now_ms, &mut effects);
             }
         }
@@ -267,6 +263,7 @@ impl WasmSyncRuntime {
             effects.extend(ws_effects);
             return (effects, cancelled_workflow);
         }
+        self.engine.scheduler_mut().retry_failed_lanes_first();
         self.pump_effects(host, blob_encryption, &mut effects);
         (effects, None)
     }

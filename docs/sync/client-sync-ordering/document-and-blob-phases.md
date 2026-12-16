@@ -112,8 +112,11 @@ On every acknowledged reconnect, the client also clears cached writer
 projections. After every acknowledged connection the container store re-lists
 the tree and the reconciler lists the document lanes that moved, owing a read to
 each document whose count or access head moved, which closes the lossy interval
-for link changes and [rotations](../../glossary/keys.md#rotate). Native app resume
-and network-path changes deliberately replace the socket first, because
+for link changes and [rotations](../../glossary/keys.md#rotate). The native shells
+take the engine offline when the app leaves the foreground, once any remote
+workflow in flight has finished, and back online when it returns: Android
+refuses a background app's requests while still reporting the device online.
+Returning, like a network-path change, therefore opens a new socket, because
 WKWebView can retain an `OPEN` WebSocket whose underlying connection is no
 longer usable ([soft limits](../../limits-soft.md#mobile-and-desktop-shells)).
 

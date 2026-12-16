@@ -13,7 +13,7 @@ use tearleads_engine::sync::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, SyncWatermarkWire,
     step_container_document_lanes_batch,
 };
-use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind, classify_sync_error};
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind};
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 use crate::sync_effects::{
@@ -57,8 +57,7 @@ impl WasmSyncRuntime {
                 self.engine
                     .park_lane(lane_admitted.key.clone(), lane_admitted.kind.clone());
                 self.engine
-                    .scheduler_mut()
-                    .settle_success(&lane_admitted.key, lane_admitted.token);
+                    .settle_lane(&lane_admitted.key, lane_admitted.token);
                 continue;
             }
             if get_container_tombstone(&mut storage, &cid)
@@ -66,8 +65,7 @@ impl WasmSyncRuntime {
                 .is_some_and(|t| !t.cleared)
             {
                 self.engine
-                    .scheduler_mut()
-                    .settle_success(&lane_admitted.key, lane_admitted.token);
+                    .settle_lane(&lane_admitted.key, lane_admitted.token);
                 continue;
             }
             let lane_key = ContainerSyncLane::Documents(cid.clone());
@@ -224,9 +222,7 @@ impl WasmSyncRuntime {
                         }
                     }
                     self.engine
-                        .scheduler_mut()
-                        .settle_success(&lane.admitted_key, lane.admitted_token);
-                    self.engine.record_lane_refusal(&lane.admitted_key, None);
+                        .settle_lane(&lane.admitted_key, lane.admitted_token);
                 }
                 Err(err) => self.fail_single_document_lane(&lane, now_ms, &err),
             }
@@ -269,14 +265,7 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
-        self.engine
-            .record_lane_refusal(&lane.admitted_key, Some(classify_sync_error(err)));
-        self.engine.scheduler_mut().settle_failure(
-            &lane.admitted_key,
-            lane.admitted_token,
-            now_ms,
-            true,
-        );
+        self.fail_live_lane(&lane.admitted_key, lane.admitted_token, now_ms, err);
     }
 
     fn fail_document_lanes(

@@ -10,6 +10,17 @@ use crate::session_renewal::SessionEvent;
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_runtime::WasmSyncRuntime;
 
+impl PendingHttpOp {
+    /// Whether a live sync pass was abandoned while its request was in flight.
+    pub(crate) const fn is_cancelled(&self) -> bool {
+        match self {
+            Self::DocumentSync(op) => op.cancelled,
+            Self::AttachmentSync(op) => op.cancelled,
+            _ => false,
+        }
+    }
+}
+
 impl WasmSyncRuntime {
     /// Requeues `op`, or returns it when a caller is waiting for its result.
     pub(crate) fn requeue_interrupted_op<H: EngineHostCallbacks>(
@@ -26,7 +37,7 @@ impl WasmSyncRuntime {
                 for lane in page.lanes {
                     self.engine
                         .scheduler_mut()
-                        .settle_success(&lane.admitted_key, lane.admitted_token);
+                        .settle_interrupted(&lane.admitted_key, lane.admitted_token);
                     self.engine
                         .request_document_lane_crawl(lane.entry.container_id);
                 }
@@ -34,13 +45,13 @@ impl WasmSyncRuntime {
             PendingHttpOp::IntentReplay(op) => {
                 self.engine
                     .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
+                    .settle_interrupted(&op.admitted_key, op.admitted_token);
                 self.engine.request_local_intents_replay();
             }
             PendingHttpOp::DocumentSync(op) => {
                 self.engine
                     .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
+                    .settle_interrupted(&op.admitted_key, op.admitted_token);
                 if op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
                     self.engine
                         .request_metadata_document_sync(op.local_id, op.document_id);
@@ -52,7 +63,7 @@ impl WasmSyncRuntime {
             PendingHttpOp::AttachmentSync(op) => {
                 self.engine
                     .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
+                    .settle_interrupted(&op.admitted_key, op.admitted_token);
                 self.engine
                     .request_attachment_sync(op.local_id, op.document_id);
             }

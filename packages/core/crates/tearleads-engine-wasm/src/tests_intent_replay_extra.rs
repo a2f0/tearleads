@@ -37,7 +37,7 @@ fn empty_parent_page(lane: &str) -> Value {
     json!({ "results": [{ "laneId": lane, "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null } }] })
 }
 
-fn empty_parent_pages_for_request(status: &Value) -> Value {
+pub(crate) fn empty_parent_pages_for_request(status: &Value) -> Value {
     let body: Value = serde_json::from_str(&first_http_body_utf8(status)).unwrap();
     let results: Vec<Value> = body["lanes"]
         .as_array()

@@ -139,15 +139,6 @@ pub(crate) enum PendingHttpOp {
 }
 
 impl PendingHttpOp {
-    /// Whether a live sync pass was abandoned while its request was in flight.
-    pub(crate) const fn is_cancelled(&self) -> bool {
-        match self {
-            Self::DocumentSync(op) => op.cancelled,
-            Self::AttachmentSync(op) => op.cancelled,
-            _ => false,
-        }
-    }
-
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
             Self::MintWsTicket { request_id }
@@ -489,4 +480,15 @@ pub(crate) fn decode_http_response(
         headers,
         body,
     })
+}
+
+/// Types a request the host could not complete. A response the host received but
+/// rejected (over its size limit) fails the same way on every retry, so it is
+/// not a transport failure.
+pub(crate) const fn host_http_error(message: String, response_rejected: bool) -> PortError {
+    if response_rejected {
+        PortError::Io(message)
+    } else {
+        PortError::Network(message)
+    }
 }

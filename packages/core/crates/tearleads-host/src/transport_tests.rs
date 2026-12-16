@@ -243,7 +243,7 @@ fn http_port_initiates_native_tls_handshake_for_https_urls()
         headers: Vec::new(),
         body: Vec::new(),
     });
-    assert!(matches!(res, Err(PortError::Io(_))));
+    assert!(matches!(res, Err(PortError::Network(_))));
     let client_hello_prefix = observed.join().unwrap_or([0, 0]);
     assert_eq!(
         client_hello_prefix,
@@ -265,7 +265,59 @@ fn websocket_port_honors_handshake_timeout_on_stalled_server()
     });
     let mut ws = NativeWebSocketPort::with_timeout(Duration::from_millis(80));
     let res = ws.connect(&format!("ws://127.0.0.1:{port}/events"));
-    assert!(matches!(res, Err(PortError::Io(_))));
+    assert!(matches!(res, Err(PortError::Network(_))));
     assert_eq!(ws.state(), WebSocketState::Closed);
+    Ok(())
+}
+
+#[test]
+fn websocket_port_reports_dropped_connections_as_network_failures()
+-> Result<(), Box<dyn std::error::Error>> {
+    // The peer hangs up without answering the upgrade request.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let hangs_up = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.read(&mut [0_u8; 4096]);
+        }
+    });
+    let mut ws = NativeWebSocketPort::with_timeout(Duration::from_secs(2));
+    let res = ws.connect(&format!("ws://127.0.0.1:{port}/events"));
+    assert!(matches!(res, Err(PortError::Network(_))), "{res:?}");
+    assert!(hangs_up.join().is_ok());
+
+    // The peer drops an open connection; a later send finds the socket gone.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let drops = thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            drop(tungstenite::accept(stream));
+        }
+    });
+    ws.connect(&format!("ws://127.0.0.1:{port}/events"))?;
+    assert!(drops.join().is_ok());
+    let mut sent = Ok(());
+    for _ in 0..200 {
+        sent = ws.send(WebSocketFrame::Text("ping".to_owned()));
+        if sent.is_err() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(sent, Err(PortError::Network(_))), "{sent:?}");
+    assert_eq!(ws.state(), WebSocketState::Closed);
+    Ok(())
+}
+
+#[test]
+fn websocket_port_reports_a_refused_upgrade_as_a_refusal() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (origin, server) = spawn_single_http_responder(
+        b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n".to_vec(),
+    )?;
+    let mut ws = NativeWebSocketPort::with_timeout(Duration::from_secs(2));
+    let res = ws.connect(&format!("{}/events", origin.replace("http://", "ws://")));
+    assert!(matches!(res, Err(PortError::Io(_))), "{res:?}");
+    assert!(server.join().is_ok());
     Ok(())
 }

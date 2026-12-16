@@ -11,7 +11,7 @@ use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
 use crate::sync_effects::{
-    MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
+    MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response, host_http_error,
 };
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -175,9 +175,9 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let message = req_str(params, "message")?.to_owned();
+    let err = host_http_error(message, opt_bool(params, "responseRejected", false)?);
     let (runtime, blob_enc) = split_sync(state)?;
-    let (effects, workflow) =
-        runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)));
+    let (effects, workflow) = runtime.deliver_http(host, blob_enc, request_id, Err(err));
     Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 

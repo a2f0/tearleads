@@ -3,6 +3,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 const fixture: {
   listeners: {
     networkStatusChange?: () => void;
+    pause?: () => void;
     resume?: () => void;
   };
   removed: number;
@@ -27,8 +28,8 @@ function addListener(
 mock.module("@capacitor/app", () => ({ App: { addListener } }));
 mock.module("@capacitor/network", () => ({ Network: { addListener } }));
 
-const { subscribeCapacitorConnectionRefresh } = await import(
-  "./capacitorConnectionRefresh"
+const { subscribeCapacitorHostConnection } = await import(
+  "./capacitorHostConnection"
 );
 
 afterEach(() => {
@@ -36,19 +37,20 @@ afterEach(() => {
   fixture.removed = 0;
 });
 
-test("refreshes on native resume and network-path changes", async () => {
-  let refreshes = 0;
-  const unsubscribe = subscribeCapacitorConnectionRefresh(() => {
-    refreshes += 1;
+test("reports native pause, resume, and network-path changes", async () => {
+  const events: string[] = [];
+  const unsubscribe = subscribeCapacitorHostConnection((event) => {
+    events.push(event);
   });
 
+  fixture.listeners.pause?.();
   fixture.listeners.resume?.();
   fixture.listeners.networkStatusChange?.();
-  expect(refreshes).toBe(2);
+  expect(events).toEqual(["suspended", "resumed", "path-changed"]);
 
   unsubscribe();
-  fixture.listeners.resume?.();
+  fixture.listeners.pause?.();
   await Promise.resolve();
-  expect(refreshes).toBe(2);
-  expect(fixture.removed).toBe(2);
+  expect(events).toHaveLength(3);
+  expect(fixture.removed).toBe(3);
 });

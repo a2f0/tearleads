@@ -5,8 +5,18 @@ import java.io.ByteArrayOutputStream
 internal const val INSTALL_BLOB_KEY_PROTO_METHOD =
     "tearleads.engine.v1.EngineSystemService/InstallBlobKey"
 
-private class ZeroizingByteArrayOutputStream(initialCapacity: Int) :
-    ByteArrayOutputStream(initialCapacity) {
+private class ZeroizingByteArrayOutputStream(private val maxCapacity: Int) :
+    ByteArrayOutputStream(maxCapacity) {
+    override fun write(b: Int) {
+        check(count + 1 <= maxCapacity) { "Zeroizing buffer capacity exceeded." }
+        super.write(b)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        check(count + len <= maxCapacity) { "Zeroizing buffer capacity exceeded." }
+        super.write(b, off, len)
+    }
+
     fun zeroize() {
         buf.fill(0)
         count = 0
@@ -30,9 +40,10 @@ internal fun writeProtoBytesField(out: ByteArrayOutputStream, fieldNumber: Int, 
 }
 
 internal fun encodeProtoRpcRequest(method: String, payload: ByteArray): ByteArray {
-    val out = ZeroizingByteArrayOutputStream(method.length + payload.size + 16)
+    val methodBytes = method.toByteArray(Charsets.UTF_8)
+    val out = ZeroizingByteArrayOutputStream(methodBytes.size + payload.size + 16)
     return try {
-        writeProtoBytesField(out, 1, method.toByteArray(Charsets.UTF_8))
+        writeProtoBytesField(out, 1, methodBytes)
         writeProtoBytesField(out, 2, payload)
         out.toByteArray()
     } finally {
@@ -44,10 +55,11 @@ internal fun encodeInstallBlobKeyRpcRequest(
     blobKeyBytes: ByteArray,
     blobNamespace: String,
 ): ByteArray {
-    val payloadOut = ZeroizingByteArrayOutputStream(blobKeyBytes.size + blobNamespace.length + 12)
+    val nsBytes = blobNamespace.toByteArray(Charsets.UTF_8)
+    val payloadOut = ZeroizingByteArrayOutputStream(blobKeyBytes.size + nsBytes.size + 16)
     val payload = try {
         writeProtoBytesField(payloadOut, 1, blobKeyBytes)
-        writeProtoBytesField(payloadOut, 2, blobNamespace.toByteArray(Charsets.UTF_8))
+        writeProtoBytesField(payloadOut, 2, nsBytes)
         payloadOut.toByteArray()
     } finally {
         payloadOut.zeroize()
@@ -59,7 +71,7 @@ internal fun encodeInstallBlobKeyRpcRequest(
     }
 }
 
-private class ProtoCursor(private val bytes: ByteArray) {
+internal class ProtoCursor(private val bytes: ByteArray) {
     var pos: Int = 0
 
     fun hasMore(): Boolean = pos < bytes.size
@@ -134,24 +146,6 @@ private fun decodeErrorResponseMessage(errorBytes: ByteArray): String? {
         }
     }
     return message?.takeIf { it.isNotEmpty() }
-}
-
-internal fun decodeProtoRpcMethod(requestBytes: ByteArray): String? {
-    val cursor = ProtoCursor(requestBytes)
-    return try {
-        while (cursor.hasMore()) {
-            val tag = cursor.readVarint()
-            val fieldNumber = (tag ushr 3).toInt()
-            val wireType = (tag and 0x07).toInt()
-            if (fieldNumber == 1 && wireType == 2) {
-                return String(cursor.readLengthDelimited(), Charsets.UTF_8)
-            }
-            cursor.skipField(wireType)
-        }
-        null
-    } catch (_: TearleadsEngineStorageException) {
-        null
-    }
 }
 
 internal fun assertInstallBlobKeyRpcResponse(responseBytes: ByteArray) {

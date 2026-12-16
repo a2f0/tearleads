@@ -238,6 +238,9 @@ message SyncDeliverHttpResponseResponse {
 message SyncDeliverHttpErrorRequest {
   uint64 request_id = 1;
   string message = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // A response arrived but the host refused it (over its size limit), so every
+  // retry would fail the same way. False reports a transport failure.
+  bool response_rejected = 3;
 }
 
 message SyncDeliverHttpErrorResponse {

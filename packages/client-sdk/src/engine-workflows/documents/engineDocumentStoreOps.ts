@@ -15,6 +15,7 @@ import type {
   DocumentSnapshot,
   DocumentStoreRelinkInput,
 } from "../../stores/documents/types";
+import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
@@ -335,34 +336,6 @@ export async function requestEngineDocumentSync(
     );
 }
 
-function isDocSyncStatusSettled(
-  status: EngineWasmSyncStatus,
-  localId: string,
-  documentId: string | null,
-): boolean {
-  if (status.lifecycle !== "active" || !status.authenticated) {
-    return true;
-  }
-  if (
-    status.pendingHttpRequestId !== null ||
-    status.rootRefreshInProgress === true ||
-    status.discoveryHttpInFlight === true
-  ) {
-    return false;
-  }
-  if (documentId === null) {
-    return status.primaryAttention === null;
-  }
-  const matches = (entry: {
-    readonly documentId: string;
-    readonly localId: string;
-  }) => entry.localId === localId || entry.documentId === documentId;
-  return (
-    !status.pendingDocumentSyncs.some(matches) &&
-    !status.pendingAttachmentSyncs.some(matches)
-  );
-}
-
 function waitForDocSyncSettlement(
   ctx: EngineDocumentOpsContext,
   documentId: string | null,
@@ -381,7 +354,7 @@ function waitForDocSyncSettlement(
     };
     const onAbort = () => finish(false);
     const evaluate = (status: EngineWasmSyncStatus) => {
-      if (!isDocSyncStatusSettled(status, ctx.localId, documentId)) return;
+      if (!isEngineDocumentSyncSettled(status, ctx.localId, documentId)) return;
       finish(status.lifecycle === "active" && status.authenticated);
     };
     signal?.addEventListener("abort", onAbort, { once: true });

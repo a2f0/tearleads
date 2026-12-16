@@ -165,7 +165,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
       {
         body: "{}",
         headers: {
-          "content-length": String(400 * 1024 * 1024),
+          "content-length": String(100 * 1024),
           "content-type": "application/json",
           host: "127.0.0.1:3002",
           origin: "http://127.0.0.1:3002",
@@ -175,6 +175,25 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
       },
     );
     expect((await handler(oversized))?.status).toBe(413);
+
+    const oversizedNoContentLength = new Request(
+      `http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PATH}`,
+      {
+        body: JSON.stringify({
+          connectionId: "e1",
+          method: "ping",
+          pad: "x".repeat(70 * 1024),
+        }),
+        headers: {
+          "content-type": "application/json",
+          host: "127.0.0.1:3002",
+          origin: "http://127.0.0.1:3002",
+          [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+        },
+        method: "POST",
+      },
+    );
+    expect((await handler(oversizedNoContentLength))?.status).toBe(413);
 
     // Binary proto endpoint rejects missing connection header, unopened handles,
     // oversized bodies, and backend exceptions cleanly.

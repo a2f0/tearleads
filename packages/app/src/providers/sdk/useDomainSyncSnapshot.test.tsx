@@ -175,3 +175,42 @@ test("structural sync activity follows the engine's status and settles while a f
   });
   expect(view.result.current).toBe(false);
 });
+
+test("an unreachable server shows as sync still working, without an error or a busy tree", async () => {
+  const scope = createDomainScope();
+  const lastLaneErrors = {
+    "struct:parent:root": "network request failed: Failed to fetch",
+  };
+  const mockEngine = createMockEngineClient({
+    initialSyncStatus: {
+      lastLaneErrors,
+      rootRefreshInProgress: true,
+      treeReady: false,
+    },
+  });
+  spies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      mockEngine.client,
+    ),
+  );
+  const view = renderHook(() => ({
+    snapshot: useDomainSyncSnapshot(scope),
+    structuralActive: useDomainStructuralSyncActive(scope),
+  }));
+  const structuralLane = () => view.result.current.snapshot.lanes[0];
+  await waitFor(() => expect(structuralLane()?.running).toBe(true));
+  expect(structuralLane()?.lastError).toBeNull();
+  // The folder list must not spin for as long as the outage lasts.
+  await waitFor(() => expect(view.result.current.structuralActive).toBe(false));
+
+  // A backed-off lane has no request in flight, yet sync is not finished.
+  await act(async () => {
+    mockEngine.emitSyncStatus({ lastLaneErrors, treeReady: true });
+  });
+  expect(structuralLane()?.status).toBe("running");
+
+  await act(async () => {
+    mockEngine.emitSyncStatus({ lastLaneErrors: {}, treeReady: true });
+  });
+  expect(structuralLane()?.status).toBe("complete");
+});

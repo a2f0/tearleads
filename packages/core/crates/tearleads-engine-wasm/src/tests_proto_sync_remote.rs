@@ -194,6 +194,7 @@ fn exercise_sync_transport_events(h: &mut ProtoHarness) -> TestRes<()> {
         &SyncDeliverHttpErrorRequest {
             request_id: 999,
             message: "net down".to_owned(),
+            response_rejected: false,
         },
     )?;
     let _: SyncDeliverHttpResponseResponse = h.call(
@@ -330,6 +331,7 @@ fn cancel_pending_http(
         &SyncDeliverHttpErrorRequest {
             request_id: req_id,
             message: format!("cancel {label}"),
+            response_rejected: false,
         },
     )?;
     Ok(())
@@ -416,6 +418,7 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
         &SyncDeliverHttpErrorRequest {
             request_id: http_req,
             message: "abort".to_owned(),
+            response_rejected: false,
         },
     )?;
 

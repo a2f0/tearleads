@@ -24,11 +24,11 @@ use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
 pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
-use super::coordinator_types::OrganizationPauseGate;
 pub use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
     SyncLaneExecutor, SyncStepReport, classify_sync_error, load_interest_nodes,
 };
+use super::coordinator_types::{LaneFailure, OrganizationPauseGate};
 use super::document_write::random_uuid_v4;
 use super::http::SessionContext;
 use super::projections_wire::HeldProjectionCitations;
@@ -44,7 +44,7 @@ pub struct SyncEngine {
     pub(super) scheduler: SyncLaneScheduler,
     pub(super) pause_gate: OrganizationPauseGate,
     pub(super) owed_resume: OwedDiscoveryResumeState,
-    pub(super) lane_refusals: StringMap<SyncRefusalCode>,
+    pub(super) lane_failures: StringMap<LaneFailure>,
     pub(super) purge_hint_document_ids: BTreeSet<String>,
     pub(super) attempted_fenced_root_fallbacks: BTreeMap<String, i64>,
     pub(super) tree_ready: bool,
@@ -76,7 +76,7 @@ impl SyncEngine {
             scheduler: SyncLaneScheduler::new(),
             pause_gate: OrganizationPauseGate::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
-            lane_refusals: StringMap::new(),
+            lane_failures: StringMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
             attempted_fenced_root_fallbacks: BTreeMap::new(),
             tree_ready: false,
@@ -186,7 +186,11 @@ impl SyncEngine {
     /// Highest-precedence active refusal code across all sync lanes.
     #[must_use]
     pub fn primary_attention_code(&self) -> Option<SyncRefusalCode> {
-        pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
+        pick_primary_sync_refusal_code(
+            self.lane_failures
+                .values()
+                .filter_map(|failure| failure.refusal.map(SyncRefusalCode::as_str)),
+        )
     }
 
     /// Returns `true` when at least one organization is currently paused.
@@ -431,15 +435,13 @@ impl SyncEngine {
             match self.realtime.connect_if_due(&mut client, deps.ws, now_ms) {
                 Ok(started) => {
                     if started {
-                        let _ = self.lane_refusals.remove("realtime:connect");
+                        self.clear_lane_failure("realtime:connect");
                     }
                     report.realtime_connect_started = started;
                 }
                 Err(err) => {
-                    let code = classify_sync_error(&err);
-                    self.lane_refusals
-                        .insert("realtime:connect".to_owned(), code);
-                    report.realtime_connect_error = Some(code);
+                    self.record_lane_failure("realtime:connect", &err);
+                    report.realtime_connect_error = classify_sync_error(&err);
                 }
             }
             self.session = client.session().cloned();
@@ -452,22 +454,17 @@ impl SyncEngine {
             report.executed_lane_key = Some(admitted.key.clone());
             match self.execute_admitted_lane(deps, executor, &admitted, now_iso) {
                 Ok(true) => {
-                    self.scheduler.settle_success(&admitted.key, admitted.token);
-                    let _ = self.lane_refusals.remove(&admitted.key);
+                    self.settle_lane(&admitted.key, admitted.token);
                     report.lane_succeeded = Some(true);
                 }
                 Ok(false) => {
                     self.pause_gate
                         .park(admitted.key.clone(), admitted.kind.clone());
-                    let _ = self.lane_refusals.remove(&admitted.key);
-                    self.scheduler.settle_success(&admitted.key, admitted.token);
+                    self.settle_lane(&admitted.key, admitted.token);
                     report.lane_succeeded = None;
                 }
                 Err(err) => {
-                    let code = classify_sync_error(&err);
-                    self.lane_refusals.insert(admitted.key.clone(), code);
-                    self.scheduler
-                        .settle_failure(&admitted.key, admitted.token, now_ms, true);
+                    self.settle_failed_lane(&admitted.key, admitted.token, now_ms, &err);
                     report.lane_succeeded = Some(false);
                 }
             }

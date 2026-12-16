@@ -19,9 +19,13 @@ import {
 } from "./nativeKeystoreBridge";
 import type { NativeKeystoreManager } from "./nativeKeystoreManager";
 
-// Bounds the outer HTTP JSON RPC envelope with headroom above
-// MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for JSON string escaping.
+// Upper bound for the Electrobun Bun HTTP server's `maxRequestBodySize`,
+// giving headroom above MAX_ENGINE_PROTO_REQUEST_BYTES (360 MiB) for binary
+// Protobuf engine payloads on `/engine/proto`.
 export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
+// Tight cap for the JSON lifecycle endpoint (`ping`, `open`, `close`, `delete`,
+// `wipeStorage`), which no longer carries document, blob, or backup payloads.
+const MAX_ENGINE_JSON_REQUEST_BYTES = 64 * 1024;
 // Matches MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for raw binary Protobuf
 // RpcRequest payloads sent to tearleads_native_engine_proto_call.
 const MAX_ENGINE_PROTO_REQUEST_BYTES = 360 * 1024 * 1024;
@@ -137,7 +141,7 @@ async function handleEngineRequest(
   }
   let body: object | null;
   try {
-    body = await readJsonObject(req, MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES);
+    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       return jsonNoStore({ message: error.message, ok: false }, 413);

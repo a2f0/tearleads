@@ -91,7 +91,7 @@ impl HttpPort for SimHttpPort {
             .lock()
             .map_err(|_| PortError::Io("sim server lock poisoned".to_owned()))?;
         if srv.faults.partitioned_devices.contains(&self.device_id) {
-            return Err(PortError::Io("simulated network partition".to_owned()));
+            return Err(PortError::Network("simulated network partition".to_owned()));
         }
         srv.audit.total_http_requests = srv.audit.total_http_requests.saturating_add(1);
 

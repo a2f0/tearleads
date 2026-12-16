@@ -10,13 +10,14 @@ use tearleads_client::ports::{
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_container_links,
 };
-use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
 use super::coordinator_lanes::SyncLaneKind;
-use super::coordinator_types::{SyncEngineLifecycle, classify_sync_error, load_interest_nodes};
+use super::coordinator_types::{
+    LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
+};
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 use super::realtime::RealtimeEffects;
@@ -41,7 +42,7 @@ impl SyncEngine {
         self.lifecycle = SyncEngineLifecycle::LoggedOut;
         self.session = None;
         self.pause_gate.clear_parked();
-        self.lane_refusals.clear();
+        self.lane_failures.clear();
         self.purge_hint_document_ids.clear();
         self.held_citations.bundles.clear();
         self.held_citations.kek_levels.clear();
@@ -49,19 +50,48 @@ impl SyncEngine {
         self.owed_resume = OwedDiscoveryResumeState::AwaitingHydration;
     }
 
-    /// Records or clears a refusal code for `key`.
-    pub fn record_lane_refusal(&mut self, key: &str, code: Option<SyncRefusalCode>) {
-        if let Some(c) = code {
-            self.lane_refusals.insert(key.to_owned(), c);
-        } else {
-            let _ = self.lane_refusals.remove(key);
-        }
+    /// Records that the lane or realtime step `key` is failing with `err`.
+    pub fn record_lane_failure(&mut self, key: &str, err: &SyncError) {
+        let refusal = classify_sync_error(err)
+            .or_else(|| self.lane_failures.get(key).and_then(|prior| prior.refusal));
+        self.lane_failures.insert(
+            key.to_owned(),
+            LaneFailure {
+                message: err.to_string(),
+                refusal,
+            },
+        );
     }
 
-    /// Marks realtime container interest for resync and records the refusal.
+    /// Forgets the failure recorded for `key`, which is no longer failing.
+    pub fn clear_lane_failure(&mut self, key: &str) {
+        let _ = self.lane_failures.remove(key);
+    }
+
+    /// Latest error text of every lane and realtime step that is failing now.
+    pub fn lane_errors(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.lane_failures
+            .iter()
+            .map(|(key, failure)| (key.as_str(), failure.message.as_str()))
+    }
+
+    /// Settles a lane whose run ended without an error: it completed, was parked
+    /// behind a pause, or had nothing left to do.
+    pub fn settle_lane(&mut self, key: &str, token: u64) {
+        self.scheduler.settle_success(key, token);
+        self.clear_lane_failure(key);
+    }
+
+    /// Settles a lane whose run failed with `err`, backing it off for a retry.
+    pub fn settle_failed_lane(&mut self, key: &str, token: u64, now_ms: u64, err: &SyncError) {
+        self.record_lane_failure(key, err);
+        self.scheduler.settle_failure(key, token, now_ms, true);
+    }
+
+    /// Marks realtime container interest for resync and records the failure.
     pub fn record_interest_sync_error(&mut self, err: &SyncError) {
         self.realtime_mut().mark_interest_resync_needed();
-        self.record_lane_refusal("realtime:interest", Some(classify_sync_error(err)));
+        self.record_lane_failure("realtime:interest", err);
     }
 
     /// Parks a paused lane for automatic replay when pauses clear.
@@ -82,6 +112,7 @@ impl SyncEngine {
     pub fn drop_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
         self.scheduler
             .cancel_document_lanes(local_id, server_doc_id);
+        self.forget_cancelled_lane_failures();
         self.pause_gate.retain_parked(|_, kind| match kind {
             SyncLaneKind::DocumentSync {
                 local_id: lid,
@@ -102,6 +133,7 @@ impl SyncEngine {
     /// targeting any container ID in `deleted_ids`.
     pub fn drop_container_lanes(&mut self, deleted_ids: &BTreeSet<String>) {
         self.scheduler.cancel_container_lanes(deleted_ids);
+        self.forget_cancelled_lane_failures();
         self.pause_gate.retain_parked(|_, kind| match kind {
             SyncLaneKind::ContainerParent {
                 parent_id: Some(id),
@@ -115,6 +147,14 @@ impl SyncEngine {
             | SyncLaneKind::DocumentSync { .. }
             | SyncLaneKind::AttachmentSync { .. } => true,
         });
+    }
+
+    /// Drops the failures of lanes the scheduler no longer holds: they never run
+    /// again, so no success would clear them.
+    fn forget_cancelled_lane_failures(&mut self) {
+        let lanes = &self.scheduler.lanes;
+        self.lane_failures
+            .retain(|key, _| key.starts_with("realtime:") || lanes.contains_key(key));
     }
 
     /// Returns `true` when sync for a document identified by `(local_id, document_id)`

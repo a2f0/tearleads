@@ -260,6 +260,27 @@ fn temporary_failure_retries_after_backoff_without_other_requests() {
 }
 
 #[test]
+fn only_a_missing_answer_is_retried_without_limit() {
+    for (rejected, standing) in [(false, "renewing"), (true, "sign_in_required")] {
+        let mut sync = Sync::open(true, &json!({}));
+        let mut status = sync.refuse_first_request();
+        for _ in 0..4 {
+            if effect(&status, "sendHttp").is_none() {
+                break;
+            }
+            let (request_id, _, _, _) = first_http(&status);
+            sync.call(
+                "syncDeliverHttpError",
+                &json!({ "requestId": request_id, "message": "failed", "responseRejected": rejected }),
+            );
+            sync.host.advance_ms(60_000);
+            status = sync.call("syncStep", &json!({}));
+        }
+        assert_eq!(status["sessionStanding"], standing, "{status}");
+    }
+}
+
+#[test]
 fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
     for (status, body) in [
         (

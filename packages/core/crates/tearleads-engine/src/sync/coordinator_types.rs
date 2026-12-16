@@ -141,7 +141,8 @@ where
 pub struct SyncStepReport {
     /// Whether `ws.connect` was initiated on this tick.
     pub realtime_connect_started: bool,
-    /// Classified refusal code when realtime ticket minting or `ws.connect` failed on this tick.
+    /// Classified refusal code when realtime ticket minting or `ws.connect` was refused on
+    /// this tick (`None` when the server could not be reached).
     pub realtime_connect_error: Option<SyncRefusalCode>,
     /// Lane key executed on this tick, if any.
     pub executed_lane_key: Option<String>,
@@ -208,10 +209,15 @@ pub fn load_interest_nodes<S: StoragePort + ?Sized>(
         .collect())
 }
 
-/// Classifies a [`SyncError`] into a user-facing [`SyncRefusalCode`].
+/// Classifies a [`SyncError`] into a user-facing [`SyncRefusalCode`], or `None`
+/// for a transport failure: nothing refused the request, so it is retried
+/// without asking the user to act.
 #[must_use]
-pub fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
-    match err {
+pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
+    if err.is_transport_failure() {
+        return None;
+    }
+    Some(match err {
         SyncError::HttpStatus {
             status,
             code,
@@ -219,7 +225,17 @@ pub fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
             ..
         } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
         other => classify_sync_submit_refusal(None, None, &other.to_string()),
-    }
+    })
+}
+
+/// Why a lane or realtime step is failing, kept until it next succeeds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LaneFailure {
+    /// Latest error text, for diagnostics.
+    pub(super) message: String,
+    /// Latest refusal. A transport failure after it leaves it in place, since no
+    /// newer answer arrived to replace it.
+    pub(super) refusal: Option<SyncRefusalCode>,
 }
 
 #[derive(Debug)]

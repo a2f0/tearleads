@@ -21,6 +21,7 @@ import {
 } from "./generated/tearleads/engine/v1/sync_pb";
 import {
   RealtimeState,
+  SessionStanding,
   SyncLifecycle,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 
@@ -356,6 +357,7 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
                       credentialsInstalled: true,
                       lifecycle: SyncLifecycle.ACTIVE,
                       realtimeState: RealtimeState.DISCONNECTED,
+                      sessionStanding: SessionStanding.USABLE,
                       treeReady: false,
                     },
                   }),

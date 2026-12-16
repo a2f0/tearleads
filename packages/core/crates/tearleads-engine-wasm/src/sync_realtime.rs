@@ -3,7 +3,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, classify_sync_error};
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
@@ -66,8 +66,7 @@ impl WasmSyncRuntime {
             Ok(c) => c,
             Err(err) => {
                 self.engine.realtime_mut().record_connect_failure(now_ms);
-                self.engine
-                    .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
+                self.engine.record_lane_failure("realtime:connect", &err);
                 if std::mem::take(&mut self.pending_ack_discovery_recovery) {
                     let mut storage = HostStoragePort::new(host);
                     self.enqueue_durable_discovery_syncs(&mut storage);
@@ -114,10 +113,9 @@ impl WasmSyncRuntime {
             }
         };
         match outcome {
-            Ok(_) => self.engine.record_lane_refusal("realtime:connect", None),
+            Ok(_) => self.engine.clear_lane_failure("realtime:connect"),
             Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
+                self.engine.record_lane_failure("realtime:connect", &err);
             }
         }
     }

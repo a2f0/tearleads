@@ -360,6 +360,8 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
         throw new Error("expected syncStatus");
       }
       expect(after.payload.status.pendingHttpRequestId).toBeNull();
+      // Every retry would break the same limit, so it needs attention.
+      expect(after.payload.status.primaryAttention).toBe("server_rejected");
       expect(
         statusHistory.some((s) =>
           s.effects.some((e) => e.type === "scheduleTimer"),

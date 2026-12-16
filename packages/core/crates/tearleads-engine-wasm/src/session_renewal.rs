@@ -157,8 +157,11 @@ fn response_code(response: &HttpResponse) -> Option<String> {
 }
 
 fn classify_renewal_failure(response: &Result<HttpResponse, PortError>) -> RenewalFailure {
-    let Ok(response) = response else {
-        return RenewalFailure::Temporary;
+    let response = match response {
+        Ok(response) => response,
+        Err(PortError::Network(_)) => return RenewalFailure::Temporary,
+        // The host rejected the answer, as it would on every retry.
+        Err(_) => return RenewalFailure::Unclear,
     };
     let second_factor =
         || response_code(response).is_some_and(|code| code.starts_with("two_factor_"));

@@ -104,7 +104,7 @@ describe("@tearleads/core/native unified Rust engine", () => {
     expect(() => engine.version()).toThrow(NativeEngineError);
   });
 
-  test("persistent engine propagates assertWritable lock-loss errors through engine_call and engine_proto_call", () => {
+  test("persistent engine propagates assertWritable lock-loss errors through engine_proto_call", () => {
     class CustomLockLostError extends Error {
       constructor() {
         super("store write lock lost");
@@ -150,7 +150,7 @@ describe("@tearleads/core/native unified Rust engine", () => {
         const beforeClear = blockedGuardCalls;
         expect(beforeClear).toBeGreaterThan(0);
         // ClearSession performs best-effort staging cleanup; after lock loss it
-        // must still succeed over Protobuf just like the JSON path.
+        // must still succeed over Protobuf.
         expect(proto.system.clearSession({}).cleared).toBe(true);
         expect(blockedGuardCalls).toBeGreaterThan(beforeClear);
       } finally {

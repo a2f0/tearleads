@@ -21,7 +21,10 @@ import {
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import { SyncStatusSchema } from "./generated/tearleads/engine/v1/sync_types_pb";
+import {
+  SessionStanding,
+  SyncStatusSchema,
+} from "./generated/tearleads/engine/v1/sync_types_pb";
 import { openNativeMemoryEngine } from "./native";
 
 describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => {
@@ -224,6 +227,8 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
       pendingHttpRequestId: 42n,
       primaryAttention: "billing_paused",
       realtimeState: RealtimeState.ACKNOWLEDGED,
+      renewedSessionWorkflowId: 31n,
+      sessionStanding: SessionStanding.RENEWING,
       rootListingConfirmed: true,
       rootListingConfirmedAt: "2026-12-16T00:00:00.000Z",
       rootListingConfirmedGeneration: 3n,
@@ -234,6 +239,8 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
     const mapped = mapProtoSyncStatus(status);
     expect(mapped.lifecycle).toBe("active");
     expect(mapped.realtimeState).toBe("acknowledged");
+    expect(mapped.renewedSessionWorkflowId).toBe(31);
+    expect(mapped.sessionStanding).toBe("renewing");
     expect(mapped.pendingHttpRequestId).toBe(42);
     expect(mapped.lastLaneErrors).toEqual({ "doc:d1": "timeout" });
     expect(mapped.effects).toHaveLength(8);
@@ -269,6 +276,7 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
           lastWorkflowResult,
           lifecycle: SyncLifecycle.ACTIVE,
           realtimeState: RealtimeState.DISCONNECTED,
+          sessionStanding: SessionStanding.USABLE,
         }),
       ).lastWorkflowResult;
 

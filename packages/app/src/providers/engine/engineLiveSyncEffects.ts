@@ -6,10 +6,13 @@ import type {
 } from "@tearleads/client-sdk/engine-workflows";
 import {
   buildSyncCredentialsPayload,
+  type EngineLiveSyncSessionTarget,
   enqueueClientWorkflow,
   type LiveSyncSigner,
+  transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { MutableRefObject } from "react";
+import type { HostConnectionEvent } from "../../host/AppHostConfig";
 
 export interface LiveSyncRunnerRefs {
   readonly activeClientRef: MutableRefObject<EngineClient | null>;
@@ -24,7 +27,11 @@ export interface LiveSyncRunnerRefs {
     typeof setTimeout
   > | null>;
   readonly signerRef: MutableRefObject<LiveSyncSigner | null>;
+  /** The session last asked for, before `suspendedRef` is applied. */
+  readonly sessionTargetRef: MutableRefObject<EngineLiveSyncSessionTarget | null>;
   readonly stateRef: MutableRefObject<EngineLiveSyncState>;
+  /** The host app is in the background. */
+  readonly suspendedRef: MutableRefObject<boolean>;
   readonly syncStartedClientRef: MutableRefObject<EngineClient | null>;
 }
 
@@ -70,7 +77,6 @@ async function runStartEffect(
   client: EngineClient,
   effect: Extract<EngineLiveSyncEffect, { readonly type: "start" }>,
   refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
 ): Promise<void> {
   refs.syncStartedClientRef.current = client;
   try {
@@ -94,7 +100,7 @@ async function runStartEffect(
       return true;
     });
     if (started && isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
+      dispatchLiveSyncEvent(client, refs, {
         generation: effect.generation,
         type: "start-succeeded",
       });
@@ -105,7 +111,7 @@ async function runStartEffect(
     }
     logNonTeardownSyncError(refs, "Failed to start Rust engine sync", error);
     if (isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
+      dispatchLiveSyncEvent(client, refs, {
         baseRetryDelayMs: refs.retryBaseDelayMsRef.current,
         generation: effect.generation,
         type: "start-failed",
@@ -121,7 +127,6 @@ async function runInstallCredentialsEffect(
     { readonly type: "install-credentials" }
   >,
   refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
 ): Promise<void> {
   const currentSigner = refs.signerRef.current;
   const credsFp = effect.target.credentialsFingerprint;
@@ -150,7 +155,7 @@ async function runInstallCredentialsEffect(
       error,
     );
     if (isRunnerActiveFor(refs, client)) {
-      dispatchAndRun(client, {
+      dispatchLiveSyncEvent(client, refs, {
         credentialsFingerprint: credsFp,
         generation: effect.generation,
         type: "credentials-install-failed",
@@ -172,12 +177,11 @@ function isRunningOnlineFor(
 }
 
 /**
- * Forces a fresh realtime WebSocket connection on host connection-refresh
- * events (e.g., mobile resume from background or network handoff) by toggling
- * the Rust engine's online state inside the client workflow queue so any
- * in-flight remote mutation completes first.
+ * Forces a fresh realtime WebSocket connection, for example after a network
+ * handoff, by toggling the Rust engine's online state inside the client
+ * workflow queue so any in-flight remote mutation completes first.
  */
-export async function runLiveSyncConnectionRefresh(
+async function runLiveSyncConnectionRefresh(
   client: EngineClient,
   refs: LiveSyncRunnerRefs,
 ): Promise<void> {
@@ -204,11 +208,32 @@ export async function runLiveSyncConnectionRefresh(
   }
 }
 
-export async function runLiveSyncEffect(
+async function runSetOnlineEffect(
+  client: EngineClient,
+  effect: Extract<EngineLiveSyncEffect, { readonly type: "set-online" }>,
+  refs: LiveSyncRunnerRefs,
+): Promise<void> {
+  const setOnline = async () => {
+    if (!isRunnerActiveFor(refs, client, effect.generation)) return;
+    await client.dispatch({ method: "syncSetOnline", online: effect.online });
+  };
+  try {
+    await (effect.afterWorkflows
+      ? enqueueClientWorkflow(client, setOnline)
+      : setOnline());
+  } catch (error: unknown) {
+    logNonTeardownSyncError(
+      refs,
+      "Failed to update Rust engine sync online state",
+      error,
+    );
+  }
+}
+
+async function runLiveSyncEffect(
   client: EngineClient,
   effect: EngineLiveSyncEffect,
   refs: LiveSyncRunnerRefs,
-  dispatchAndRun: (client: EngineClient, event: EngineLiveSyncEvent) => void,
 ): Promise<void> {
   const requiredGen = effect.type === "logout" ? undefined : effect.generation;
   if (!isRunnerActiveFor(refs, client, requiredGen)) {
@@ -216,14 +241,14 @@ export async function runLiveSyncEffect(
   }
   switch (effect.type) {
     case "start":
-      await runStartEffect(client, effect, refs, dispatchAndRun);
+      await runStartEffect(client, effect, refs);
       return;
     case "schedule-retry":
       clearPendingRetryTimer(refs);
       refs.retryTimerRef.current = setTimeout(() => {
         refs.retryTimerRef.current = null;
         if (isRunnerActiveFor(refs, client, effect.generation)) {
-          dispatchAndRun(client, {
+          dispatchLiveSyncEvent(client, refs, {
             generation: effect.generation,
             type: "retry-start",
           });
@@ -249,21 +274,10 @@ export async function runLiveSyncEffect(
       }
       return;
     case "install-credentials":
-      await runInstallCredentialsEffect(client, effect, refs, dispatchAndRun);
+      await runInstallCredentialsEffect(client, effect, refs);
       return;
     case "set-online":
-      try {
-        await client.dispatch({
-          method: "syncSetOnline",
-          online: effect.online,
-        });
-      } catch (error: unknown) {
-        logNonTeardownSyncError(
-          refs,
-          "Failed to update Rust engine sync online state",
-          error,
-        );
-      }
+      await runSetOnlineEffect(client, effect, refs);
       return;
     case "logout":
       if (refs.syncStartedClientRef.current !== client) return;
@@ -273,5 +287,67 @@ export async function runLiveSyncEffect(
       } catch (error: unknown) {
         logNonTeardownSyncError(refs, "Failed to stop Rust engine sync", error);
       }
+  }
+}
+
+function enqueueLiveSyncWork(
+  refs: LiveSyncRunnerRefs,
+  work: () => Promise<void>,
+): void {
+  refs.queueRef.current = refs.queueRef.current.then(work).catch(() => {});
+}
+
+/** Moves the live sync state machine and queues the effects it asks for. */
+function dispatchLiveSyncEvent(
+  client: EngineClient,
+  refs: LiveSyncRunnerRefs,
+  event: EngineLiveSyncEvent,
+): ReadonlyArray<EngineLiveSyncEffect> {
+  const { effects, state } = transitionEngineLiveSyncState(
+    refs.stateRef.current,
+    event,
+  );
+  if (state.status !== "retrying") {
+    clearPendingRetryTimer(refs);
+  }
+  refs.stateRef.current = state;
+  for (const effect of effects) {
+    enqueueLiveSyncWork(refs, () => runLiveSyncEffect(client, effect, refs));
+  }
+  return effects;
+}
+
+/** Drives the active engine towards the session asked for and the host's state. */
+export function applyLiveSyncInputs(
+  refs: LiveSyncRunnerRefs,
+): ReadonlyArray<EngineLiveSyncEffect> {
+  const client = refs.activeClientRef.current;
+  if (!client) return [];
+  const session = refs.sessionTargetRef.current;
+  return dispatchLiveSyncEvent(client, refs, {
+    target: session && { ...session, suspended: refs.suspendedRef.current },
+    type: "inputs-changed",
+  });
+}
+
+/**
+ * Handles a native connection boundary as it arrives instead of on the next
+ * render: the OS can freeze the app moments after it reports `suspended`.
+ */
+export function handleHostConnectionEvent(
+  refs: LiveSyncRunnerRefs,
+  event: HostConnectionEvent,
+): void {
+  if (event !== "path-changed") {
+    refs.suspendedRef.current = event === "suspended";
+    const effects = applyLiveSyncInputs(refs);
+    // Sync pausing, resuming, or starting already replaces the connection. A
+    // start still in flight has no effects here: it may have connected before
+    // the suspension, so it is refreshed like any other.
+    if (event === "suspended" || effects.length > 0) return;
+  }
+  const client = refs.activeClientRef.current;
+  if (client) {
+    enqueueLiveSyncWork(refs, () => runLiveSyncConnectionRefresh(client, refs));
   }
 }

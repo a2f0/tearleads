@@ -35,7 +35,9 @@ pub(crate) use crate::proto_sync_helpers::{
     require_sync_started, set_sync_session_core, split_sync,
 };
 use crate::proto_sync_status::encode_sync_status_proto;
-use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
+use crate::sync_effects::{
+    MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, host_http_error,
+};
 
 impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
@@ -329,12 +331,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let prev_fp = self.state.sync_status_proto_fingerprint();
         let message = require_non_empty(&request.message, "message")?.to_owned();
         let (rt, blob_enc) = split_sync(self.state)?;
-        let (effects, workflow) = rt.deliver_http(
-            self.host,
-            blob_enc,
-            request.request_id,
-            Err(PortError::Io(message)),
-        );
+        let err = host_http_error(message, request.response_rejected);
+        let (effects, workflow) =
+            rt.deliver_http(self.host, blob_enc, request.request_id, Err(err));
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
         Ok(SyncDeliverHttpErrorResponse { status })

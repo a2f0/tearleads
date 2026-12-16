@@ -7,6 +7,7 @@ import type {
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
   buildClearRemoteSyncStateRequest,
+  buildSyncDeliverHttpErrorRequest,
   buildSyncDeliverHttpResponseRequest,
   buildSyncInitRequest,
   buildSyncInstallCredentialsRequest,
@@ -188,12 +189,11 @@ function createSyncEventMethods(
         ),
       );
     },
-    syncDeliverHttpError(requestId, message) {
+    syncDeliverHttpError(...failure) {
       return requireProtoSyncStatus(
-        clients.sync.syncDeliverHttpError({
-          message,
-          requestId: toRequiredBigInt(requestId, "requestId", true),
-        }).status,
+        clients.sync.syncDeliverHttpError(
+          buildSyncDeliverHttpErrorRequest(...failure),
+        ).status,
         "SyncDeliverHttpError",
       );
     },
@@ -401,11 +401,10 @@ function createAsyncSyncEventMethods(
         ),
       );
     },
-    async syncDeliverHttpError(requestId, message) {
-      const res = await clients.sync.syncDeliverHttpError({
-        message,
-        requestId: toRequiredBigInt(requestId, "requestId", true),
-      });
+    async syncDeliverHttpError(...failure) {
+      const res = await clients.sync.syncDeliverHttpError(
+        buildSyncDeliverHttpErrorRequest(...failure),
+      );
       return requireProtoSyncStatus(res.status, "SyncDeliverHttpError");
     },
     async syncDeliverHttpResponse(requestId, response) {

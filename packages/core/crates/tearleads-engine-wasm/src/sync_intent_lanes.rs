@@ -129,16 +129,12 @@ impl WasmSyncRuntime {
         ) {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_none() {
             self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::WaitingCredentials;
-            self.engine
-                .scheduler_mut()
-                .settle_success(&admitted.key, admitted.token);
+            self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
         self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
@@ -152,16 +148,11 @@ impl WasmSyncRuntime {
                 self.intent_replay_wait =
                     crate::sync_state::IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
+                self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::None => {
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
-                self.engine.record_lane_refusal(&admitted.key, None);
+                self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }
         };
@@ -210,7 +201,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         let completed_before = std::mem::take(&mut op.completed);
-        let outcome = self.run_intent_replay_tape_step(
+        let (outcome, replay_err) = self.run_intent_replay_tape_step(
             host,
             &op.work,
             op.now_ms,
@@ -280,7 +271,9 @@ impl WasmSyncRuntime {
                             &op.now_iso,
                         );
                     }
-                    let err = SyncError::Protocol(msg.to_owned());
+                    let err = replay_err
+                        .filter(SyncError::is_transport_failure)
+                        .unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
                     self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
                 }
                 LaneStartOutcome::Settled
@@ -356,10 +349,7 @@ impl WasmSyncRuntime {
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
-        self.engine
-            .scheduler_mut()
-            .settle_success(&op.admitted_key, op.admitted_token);
-        self.engine.record_lane_refusal(&op.admitted_key, None);
+        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         if payload.get("crawlDocumentContainerId").is_none()
             && let Ok(SelectedIntent::Run(_)) = select_next_eligible_intent(self, host)
         {
@@ -378,24 +368,25 @@ impl WasmSyncRuntime {
         completed_in: Vec<RecordedHttpStep>,
         completed_out: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
-    ) -> RemoteStepOutcome {
+    ) -> (RemoteStepOutcome, Option<SyncError>) {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
         let api_origin = self.engine.config().api_origin.clone();
         let app_kind = self.engine.config().app_kind.clone();
         let session_snapshot = self.engine.session().cloned();
         let Some(mut scratch_exec) = self.executor.clone() else {
-            return RemoteStepOutcome::Finished {
+            let outcome = RemoteStepOutcome::Finished {
                 ok: false,
                 payload: json!({ "error": "sync credentials cleared while replaying intent" }),
                 invalidate_slices: Vec::new(),
             };
+            return (outcome, None);
         };
         let mut http = StepHttpPort::tape(completed_in);
         let mut rng = HostRng::with_tape(host, rng_tape);
         let mut scratch_held = initial_held.clone();
         let mut committed_held: Option<HeldProjectionCitations> = None;
-        let mut captured_keying_err: Option<SyncError> = None;
+        let mut replay_err: Option<SyncError> = None;
 
         let outcome = run_in_remote_savepoint(&mut storage, |tx| {
             let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
@@ -447,9 +438,7 @@ impl WasmSyncRuntime {
                     }
                     Err(err) => {
                         let msg = err.to_string();
-                        if matches!(err, SyncError::Keying(_)) {
-                            captured_keying_err = Some(err);
-                        }
+                        replay_err = Some(err);
                         RemoteStepOutcome::Finished {
                             ok: false,
                             payload: json!({ "error": msg }),
@@ -459,14 +448,14 @@ impl WasmSyncRuntime {
                 },
             }
         });
-        if let Some(ref err) = captured_keying_err {
+        if let Some(err @ SyncError::Keying(_)) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, work, err, now_iso);
         }
         if let Some(new_held) = committed_held {
             *self.engine.held_citations_mut() = new_held;
             self.executor = Some(scratch_exec);
         }
-        outcome
+        (outcome, replay_err)
     }
 }
 

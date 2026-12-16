@@ -10,7 +10,7 @@ import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { createCapacitorPurchases } from "./billing/capacitorPurchases";
 import { openCapacitorSubscriptionManagement } from "./billing/capacitorSubscriptionManagement";
-import { subscribeCapacitorConnectionRefresh } from "./device/capacitorConnectionRefresh";
+import { subscribeCapacitorHostConnection } from "./device/capacitorHostConnection";
 import { subscribeCapacitorKeyboardVisibility } from "./device/capacitorKeyboardVisibility";
 import { createCapacitorNetworkStatus } from "./device/capacitorNetworkStatus";
 import { createNativePasswordKeychain } from "./device/capacitorPasswordKeychain";
@@ -132,8 +132,8 @@ if (!storageBoot.ok) {
     readNativeBuildNumber: Capacitor.isNativePlatform()
       ? readNativeBuildNumber
       : undefined,
-    subscribeConnectionRefresh: Capacitor.isNativePlatform()
-      ? subscribeCapacitorConnectionRefresh
+    subscribeHostConnection: Capacitor.isNativePlatform()
+      ? subscribeCapacitorHostConnection
       : undefined,
     subscribeKeyboardVisibility: Capacitor.isNativePlatform()
       ? subscribeCapacitorKeyboardVisibility

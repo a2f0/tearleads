@@ -77,7 +77,16 @@ export type SyncHttpFetchOutcome =
       readonly ok: true;
       readonly status: number;
     }
-  | { readonly message: string; readonly ok: false };
+  | {
+      readonly message: string;
+      readonly ok: false;
+      /** A response arrived but broke a host limit, so a retry cannot help. */
+      readonly responseRejected: boolean;
+    };
+
+class SyncHttpResponseRejectedError extends Error {
+  override readonly name = "SyncHttpResponseRejectedError";
+}
 
 export async function executeBoundedSyncHttpFetch(input: {
   readonly clearTimeoutImpl: (id: ReturnType<typeof setTimeout>) => void;
@@ -143,12 +152,18 @@ export async function executeBoundedSyncHttpFetch(input: {
     finishMetric(
       input.controller.signal.aborted && !timedOut ? "cancelled" : "failed",
     );
-    const message = timedOut
-      ? `HTTP request timed out after ${input.httpTimeoutMs}ms`
-      : error instanceof Error && error.message.length > 0
-        ? error.message
-        : String(error);
-    return { message, ok: false };
+    const responseRejected = error instanceof SyncHttpResponseRejectedError;
+    const message =
+      timedOut && !responseRejected
+        ? `HTTP request timed out after ${input.httpTimeoutMs}ms`
+        : error instanceof Error && error.message.length > 0
+          ? error.message
+          : String(error);
+    return {
+      message,
+      ok: false,
+      responseRejected,
+    };
   }
 }
 
@@ -192,7 +207,7 @@ async function assertDeclaredContentLength(
   } catch {
     // Best-effort stream cancel.
   }
-  throw new Error(
+  throw new SyncHttpResponseRejectedError(
     `HTTP response content-length (${declared} bytes) exceeds ${maxBytes}-byte limit`,
   );
 }
@@ -212,8 +227,9 @@ async function readStreamBounded(
       }
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
-        await reader.cancel();
-        throw new Error(
+        // Best effort: a failed cancel must not replace the rejection.
+        await reader.cancel().catch(() => undefined);
+        throw new SyncHttpResponseRejectedError(
           `HTTP response body (${totalBytes} bytes) exceeds ${maxBytes}-byte limit`,
         );
       }
@@ -241,7 +257,7 @@ async function readBoundedResponseBody(
   }
   const raw = new Uint8Array(await response.arrayBuffer());
   if (raw.byteLength > maxBytes) {
-    throw new Error(
+    throw new SyncHttpResponseRejectedError(
       `HTTP response body (${raw.byteLength} bytes) exceeds ${maxBytes}-byte limit`,
     );
   }

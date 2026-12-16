@@ -100,7 +100,7 @@ impl EngineHostCallbacks for NativeCallbackHost {
                     PortError::Unavailable(_) => "unavailable",
                     PortError::InvalidInput(_) => "invalid_input",
                     PortError::CryptoFailed(_) => "crypto_failed",
-                    PortError::Io(_) => "io",
+                    PortError::Io(_) | PortError::Network(_) => "io",
                 };
                 json!({"ok": false, "kind": kind, "message": err.to_string()})
                     .to_string()
