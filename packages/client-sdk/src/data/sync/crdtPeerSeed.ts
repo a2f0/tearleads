@@ -137,28 +137,6 @@ export function getRuntimePeerSeed(
 }
 
 /**
- * The seed of the peer one writer uses for one record: a runtime seed from
- * `getRuntimePeerSeed`, the signed-in user, and the record. The runtime seed
- * never leaves the device, so no other user can predict the peer before its
- * first commit on the record's document, and that commit is what claims it.
- * The user keeps two identities on one device apart, and the record keeps a
- * peer the server has seen on one document from naming this writer on
- * another. A `peerSalt` moves the record to a fresh peer after the server
- * refused its peer as another user's; the record keeps the salt, so every
- * later load derives the same fresh peer.
- */
-export function recordPeerSeed(input: {
-  readonly peerSalt?: string | undefined;
-  readonly recordId: string;
-  readonly runtimeSeed: string;
-  readonly userId: string | null;
-}): string {
-  const parts = [input.runtimeSeed, input.userId ?? "", input.recordId];
-  if (input.peerSalt !== undefined) parts.push(input.peerSalt);
-  return JSON.stringify(parts);
-}
-
-/**
  * Resolve to the device-stable seed only while this tab holds the exclusive
  * device-peer lock for `scope`; otherwise to the per-tab seed. The exclusive
  * lock guarantees at most one tab uses the device seed at a time, so two tabs
@@ -242,7 +220,7 @@ async function computeScopedPeerSeed(
   );
 }
 
-export function getScopedPeerSeed(
+function getScopedPeerSeed(
   scope: string,
   environment?: PeerSeedEnvironment,
 ): Promise<string> {

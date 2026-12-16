@@ -43,7 +43,7 @@ holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
   [`trustedUserIdentity/`](../../../../packages/client-sdk/src/data/trustedUserIdentity/))
   hold contracts and helpers;
   [`keyingProjectionVerification/`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/)
-  holds cancellation and policy-projection helpers
+  holds cancellation contracts and Rust-engine regression tests
   ([`cancellation.ts`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/cancellation.ts)),
   and [`keying/`](../../../../packages/client-sdk/src/data/keying/) holds shared
   [keying primitives](../../../keying-design.md).

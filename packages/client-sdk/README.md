@@ -1,37 +1,31 @@
 # @tearleads/client-sdk
 
-The React-free Tearleads client runtime: local SQLite persistence, keys, sync,
-encrypted blobs, and the domain workflows hosts build on. Hosts adapt platform
-behavior into the SDK rather than duplicate its setup.
+The React-free Tearleads client facade over the Rust client engine
+(`@tearleads/core`): typed worker and native transports, engine-backed runtime
+shell and workflows, local keyrings, encrypted blob stores, billing
+capabilities, and root operator lookups.
 
 ## Entry points
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/client-sdk` | `Tearleads`, SDK service types, local keyring helpers, document contracts, sync diagnostics, stores, purchase capabilities, and public workflow symbols |
-| `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), executor contracts, `isDatabaseTransactionBusyError`, `classifyDatabaseFailure` (`DatabaseFailureKind`), `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs), and adapter helpers |
+| `@tearleads/client-sdk` | `createEngineRuntimeShell`, `Tearleads` contract, `EngineClient` and transports, local keyring helpers, document/calendar/search contracts, encrypted blob stores, backup header/conflict helpers, and purchase capabilities |
+| `@tearleads/client-sdk/engine-workflows` | Typed React-free workflow facades and stores over `EngineClient` (auth, pairing, two-factor, organizations, sharing, documents, recovery) |
+| `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), `isDatabaseTransactionBusyError`, `classifyDatabaseFailure`, and `retryWhileDatabaseBusy` |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located browser Rust engine Dedicated Worker module to serve |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the SQLite files |
-| `@tearleads/client-sdk/testing` | Trusted-identity fixtures for integration tests; never production code |
 
 ## Quick start
 
 ```ts
-import { Tearleads } from "@tearleads/client-sdk";
+import {
+  createBrowserRustEngineClient,
+  createEngineRuntimeShell,
+} from "@tearleads/client-sdk";
 
-const tearleads = new Tearleads();
-```
-
-The minimal instance uses same-origin API routes, memory blob storage, default
-logging, and an idle database. Initialize SQLite, then configure the SDK before
-using persistence, sync, or identity generation. Here `localKeys` comes from the
-host's [local keyring](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/local-keyring.md#local-keyring):
-
-```ts
-import { createBrowserRustEngineClient } from "@tearleads/client-sdk";
-
+const tearleads = createEngineRuntimeShell();
 const engine = createBrowserRustEngineClient({
   workerUrl: "/engine-worker.js",
   blobKey: localKeys.blobStoreKey,
@@ -66,15 +60,14 @@ for (const file of [
 
 See
 [SQLite setup](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/sqlite-setup.md#co-located-browser-rust-engine-worker)
-for host asset and leader-coordination details.
+for host asset and leader-coordination details, and
+[local keyring](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/local-keyring.md#local-keyring)
+for deriving `localKeys`.
 
 SQLite defaults to `persistence: "memory"`, which loses the database on worker
 restart or page reload. The example opts into `"opfs-sahpool"` to persist it in
 the origin private file system (OPFS); serve the page from a secure context.
 If OPFS is unavailable, initialization fails instead of falling back to memory.
-
-Typecheck with `skipLibCheck: true`: the declarations of drizzle-orm and
-loro-crdt, which the SDK's types reference, do not typecheck without it.
 
 When restoring a session with `tearleads.session.setContext`, restore its
 `userId` together with its token. Automatic renewal replays an expired request
@@ -83,9 +76,8 @@ A login with a different or previously unknown user may install its new session,
 but cannot authorize replay of the old request.
 
 The [developer guide](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk.md)
-covers constructor options, the host contract, the local keyring, and every
-public entry point.
-For document editing and creation, start with the
+covers options, the host contract, the local keyring, and every public entry
+point. For document editing and creation, start with the
 [document creation guide](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/document-creation.md).
 
 ## Publishing
@@ -99,7 +91,7 @@ bun run --cwd packages/client-sdk package <out-dir>  # build the npm package
 bun run --cwd packages/client-sdk package:smoke      # pack, install, run, typecheck, and bundle outside the workspace
 ```
 
-The workspace packages the SDK imports (`@tearleads/crypto`,
+The workspace packages the SDK imports (`@tearleads/core`, `@tearleads/crypto`,
 `@tearleads/validators`, and the rest) export TypeScript source and are not
 published, so the build compiles them with the SDK, from its entry points, and
 ships each one under `internal/<package>/`. Imports of them become relative
@@ -107,45 +99,34 @@ paths. Only modules the entry points reach are emitted, and only declarations
 their types reach are kept. The SQLite worker files come from the same
 [`scripts/buildSqliteWorker.ts`][build-sqlite-worker] the workspace build runs,
 which every Tearleads host copies, so npm consumers serve the worker the apps run.
-The npm
-dependencies are the packages that output imports, at the versions the
-workspace pins, as caret ranges except for explicit compatibility holds. The
-Loro hold keeps its exact declared version in the published manifest; see
-[dependency maintenance](https://github.com/a2f0/tearleads/blob/main/docs/dependency-upgrades.md#current-constraints).
-Source maps carry their sources inline and name them by file name alone.
+The npm dependencies are the external packages that output imports
+(`@bufbuild/protobuf`, `zod`), at the versions the workspace pins as caret
+ranges. Source maps carry their sources inline and name them by file name alone.
 
 [`scripts/publishedPackage.test.ts`][package-tests] builds the package and checks
 its manifest, documentation links, that every module imports only its own files
 or a declared dependency, and that no build path or test module ships. The smoke
-script installs fresh consumers
-with Bun and npm, imports every entry point under Bun and Node, resolves and
-parses the SQLite worker files, and bundles the entry points for the browser.
-It also runs the source-owned history identity regressions through the installed
-compiled wrapper and checks split-commit replay under Node. These internal
-paths are test diagnostics, not public SDK exports. It typechecks a consumer
-under `bundler` and `nodenext` resolution with `skipLibCheck: true`, then again
-without it, failing
-on errors in the SDK's declarations and ignoring those in drizzle-orm's and
-loro-crdt's own. It needs the network to install the consumer's dependencies.
+script installs fresh consumers with Bun and npm, imports every entry point
+under Bun and Node, resolves and parses the SQLite worker files, typechecks
+under `bundler` and `nodenext` resolution, and bundles the entry points for the
+browser. It needs the network to install the consumer's dependencies.
 
 Merging to `main` publishes. When [`packages/client-sdk`][sdk-source] changes
 there, [`.github/workflows/client-sdk-publish.yml`][client-sdk-publish] publishes
 the version in [`package.json`][workspace-manifest] if it is a stable `x.y.z`
-newer than npm's `latest`, after the
-smoke script passes. A merge that leaves the version alone, a re-run, or a run
-that finishes after a newer release succeeds without publishing
-(`agent-tool release plan` makes that call). Pull requests do not bump
-versions, so bump the SDK's version by hand to release changes to it or to the
-workspace packages above that it ships.
+newer than npm's `latest`, after the smoke script passes. A merge that leaves
+the version alone, a re-run, or a run that finishes after a newer release
+succeeds without publishing (`agent-tool release plan` makes that call). Pull
+requests do not bump versions, so bump the SDK's version by hand to release
+changes to it or to the workspace packages above that it ships.
 
 The workflow authenticates with
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers) and
 attaches provenance to each version. On npmjs.com the package's trusted
 publisher names the `a2f0` owner, the `tearleads` repository, the
 [`client-sdk-publish.yml`][client-sdk-publish] workflow, and the `npm` environment,
-which the
-repository restricts to `main`. Renaming the workflow or the environment breaks
-publishing until that setting matches.
+which the repository restricts to `main`. Renaming the workflow or the
+environment breaks publishing until that setting matches.
 
 To publish by hand instead, run from the repository root with an account that
 owns the `@tearleads` npm scope:
@@ -157,8 +138,7 @@ bun run publish:npm client-sdk --otp 123456
 ```
 
 [`scripts/release/publishNpmPackage.sh`][publish-npm-package] rebuilds into a fresh
-temporary
-directory, publishes its generated manifest with public access to
+temporary directory, publishes its generated manifest with public access to
 `https://registry.npmjs.org`, and removes the directory on success or failure.
 A temporary `.npmrc` overrides any scope-specific registry without changing
 your npm configuration. It accepts `--dry-run`, `--tag <tag>` (default
