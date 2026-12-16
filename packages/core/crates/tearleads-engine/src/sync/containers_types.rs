@@ -292,6 +292,10 @@ pub struct ParentLaneCrawlOutcome {
     pub lane_failure: Option<ContainerLaneFailure>,
     /// Total pages consumed.
     pub pages_fetched: usize,
+    /// True once any page in this crawl skipped a listing or tombstone due to a
+    /// replayable `document.placement` intent; later pages keep holding the
+    /// durable lane watermark back so the skipped item is not lost.
+    pub skipped_for_placement: bool,
 }
 
 /// Summary returned by [`super::containers::crawl_container_document_lane`].
@@ -307,6 +311,10 @@ pub struct DocumentLaneCrawlOutcome {
     pub lane_failure: Option<ContainerLaneFailure>,
     /// Total pages consumed.
     pub pages_fetched: usize,
+    /// True once any page in this crawl skipped a listing or tombstone due to a
+    /// replayable `document.placement` intent; later pages keep holding the
+    /// durable lane watermark back so the skipped item is not lost.
+    pub skipped_for_placement: bool,
 }
 
 pub(super) fn build_discovered_document_record(

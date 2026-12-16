@@ -15,7 +15,9 @@ use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document_projection, replace_document_container_links,
     update_document_projection_container, upsert_document,
 };
-use tearleads_client::repos::intent_ops::delete_local_intent_cas;
+use tearleads_client::repos::intent_ops::{
+    RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
+};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
@@ -28,9 +30,7 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::http::SyncHttpClient;
-use super::mutations::wire_types::{
-    is_parkable_intent_http_error, park_or_propagate_intent_http_error,
-};
+use super::mutations::wire_types::classify_parkable_intent_http_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -403,19 +403,21 @@ where
     Ok(settled)
 }
 
-fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
+pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     intent: &LocalIntentRecord,
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    if !is_parkable_intent_http_error(&err) {
+    let Some((status, code)) = classify_parkable_intent_http_error(&err, "write_access_denied")
+    else {
         return Err(err);
-    }
-    // Reconcile local placement from the last verified server head held by this
-    // replay turn (with zero extra HTTP calls), while any lane skipped during
-    // pending placement stays queued in `document_lane_revalidations` for follow-up.
+    };
+    let msg = err.to_string();
+    // Reconcile local placement from the verified server head held by this
+    // replay turn inside the same CAS savepoint as parking, so a stale refusal
+    // whose intent was superseded mid-flight never overwrites a newer local move.
     let server_linked = exec
         .get_verified_doc_projection(&intent.subject_id)
         .and_then(|proj| {
@@ -424,16 +426,22 @@ fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
             (!non_empty.is_empty()).then_some(non_empty)
         });
     let app_kind = exec.default_app_kind.as_str();
-    let _ = park_or_propagate_intent_http_error(
-        storage,
-        LocalIntentLane::DocumentPlacement,
-        intent,
-        err,
-        "write_access_denied",
-        now_iso,
-    )?;
-    if let Some(links) = server_linked {
-        run_in_savepoint(storage, "reconcile_parked_doc_placement", |tx| {
+    run_in_savepoint(storage, "park_document_placement", |tx| {
+        let parked = record_local_intent_error_cas(
+            tx,
+            &RecordIntentErrorCas {
+                lane: LocalIntentLane::DocumentPlacement,
+                subject_id: &intent.subject_id,
+                expected_id: &intent.id,
+                expected_updated_at: &intent.updated_at,
+                sync_status: status,
+                failure_code: Some(code),
+                last_error: &msg,
+                hold: None,
+                now_iso,
+            },
+        )?;
+        if parked && let Some(links) = server_linked {
             let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
             replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
             let local_id = match intent.local_id.as_deref() {
@@ -456,8 +464,8 @@ fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 )?;
             }
             let _ = recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
-            Ok(())
-        })?;
-    }
+        }
+        Ok(())
+    })?;
     Ok(false)
 }

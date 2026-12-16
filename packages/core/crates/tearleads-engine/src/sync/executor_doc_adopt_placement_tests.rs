@@ -4,10 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::{
-    get_document_projection, list_document_container_links, list_document_create_targets,
-    record_document_create_target,
+    get_document, get_document_projection, list_document_container_links,
+    list_document_create_targets, record_document_create_target,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -15,14 +16,24 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
     list_owed_document_lane_containers,
 };
+use tearleads_core::canonical::StringMap;
 
+use crate::blobs::PureRustBulkCrypto;
+use crate::materializer::DocumentMaterializationInput;
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::{ContainerDocumentTombstoneWire, SyncWatermarkWire};
-use crate::sync::executor_doc_adopt_tests::{
-    NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, seed_projection,
-    setup_adopted_move, setup_unsent_moved_doc,
+use crate::sync::document_pull::{
+    ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
 };
+use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use crate::sync::executor_doc_adopt_tests::{
+    NOW, apply_single_listed_doc, apply_single_listed_doc_into_outcome,
+    apply_single_listed_doc_with_wm, seed_projection, setup_adopted_move, setup_unsent_moved_doc,
+};
+use crate::sync::projections_logs::RecoveredDocumentDeks;
+use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
+use crate::test_support::seed_container;
 
 #[test]
 fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
@@ -151,22 +162,108 @@ fn pending_placement_ignores_destination_unlink_tombstone() {
 }
 
 #[test]
-fn discovery_adoption_returning_to_birth_does_not_override_peer_move() {
-    let local_id = "local-return-to-birth";
-    let (mut conn, server_id) = setup_unsent_moved_doc(local_id, &["drafts", "archive"]);
-    // User moved the still-unsent document back to Drafts (its original birth target).
-    seed_projection(&mut conn, local_id, None, "drafts");
+fn multi_page_crawl_holds_watermark_across_later_pages_after_placement_skip() {
+    let mut conn = setup_adopted_move("local-p1", "doc-p1", "intent-p1");
+    let lane = ContainerSyncLane::Documents("other".to_owned());
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    let wm1 = SyncWatermarkWire {
+        updated_at: "2026-06-01T00:00:01.000Z".to_owned(),
+        id: "doc-p1".to_owned(),
+    };
+    let wm2 = SyncWatermarkWire {
+        updated_at: "2026-06-01T00:00:02.000Z".to_owned(),
+        id: "doc-p2".to_owned(),
+    };
 
-    // A peer moved or linked the document into Archive. Adopting on Drafts discovery
-    // must NOT queue a move out of Archive because Drafts is index 0 (birth).
-    apply_single_listed_doc(&mut conn, "drafts", &server_id, &["drafts", "archive"]);
+    // Page 1 skips doc-p1 (pending placement intent) and sets outcome.skipped_for_placement.
+    apply_single_listed_doc_into_outcome(
+        &mut conn,
+        "other",
+        "doc-p1",
+        &["other"],
+        Some(&wm1),
+        None,
+        &mut outcome,
+    );
+    assert!(outcome.skipped_for_placement);
+
+    // Page 2 has only an unrelated doc-p2 with no pending placement intent, yet
+    // MUST keep the durable watermark held back so doc-p1 on page 1 is not lost.
+    apply_single_listed_doc_into_outcome(
+        &mut conn,
+        "other",
+        "doc-p2",
+        &["other"],
+        Some(&wm2),
+        None,
+        &mut outcome,
+    );
     assert_eq!(
-        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, &server_id).unwrap(),
+        list_document_container_links(&mut conn, "doc-p2").unwrap(),
+        vec!["other".to_owned()]
+    );
+    assert_eq!(
+        get_container_sync_watermark(&mut conn, &lane).unwrap(),
         None
     );
-    let mut links = list_document_container_links(&mut conn, &server_id).unwrap();
-    links.sort();
-    assert_eq!(links, vec!["archive".to_owned(), "drafts".to_owned()]);
+    assert_eq!(
+        list_owed_document_lane_containers(&mut conn).unwrap(),
+        vec!["other".to_owned()]
+    );
+}
+
+#[test]
+fn discovery_defers_ambiguous_multi_target_creates_to_verified_409_path() {
+    // Case 1: Drafts failed offline, Archive committed, user moved to Third.
+    // Listing Archive must leave local-third pending in Third with targets intact
+    // (and no shell row) so 409 adoption decides from the signed birth manifest.
+    let local_third = "local-multi-third";
+    let (mut conn, srv_third) = setup_unsent_moved_doc(local_third, &["drafts", "archive"]);
+    seed_container(&mut conn, "third", "org-1", Some("root"), false);
+    seed_projection(&mut conn, local_third, None, "third");
+    apply_single_listed_doc(&mut conn, "archive", &srv_third, &["archive"]);
+    assert_eq!(
+        get_document(&mut conn, "documents", &srv_third).unwrap(),
+        None
+    );
+    assert_eq!(
+        get_document(&mut conn, "documents", local_third)
+            .unwrap()
+            .and_then(|d| d.document_id),
+        None
+    );
+    assert_eq!(
+        get_document_projection(&mut conn, local_third)
+            .unwrap()
+            .and_then(|p| p.container_id)
+            .as_deref(),
+        Some("third")
+    );
+    assert_eq!(
+        list_document_create_targets(&mut conn, "documents", local_third).unwrap(),
+        vec!["drafts".to_owned(), "archive".to_owned()]
+    );
+
+    // Case 2: User moved back to Drafts while a peer linked the doc into Archive;
+    // discovery must likewise defer rather than queueing a move out of Archive.
+    let local_birth = "local-return-to-birth";
+    let (mut conn2, srv_birth) = setup_unsent_moved_doc(local_birth, &["drafts", "archive"]);
+    seed_projection(&mut conn2, local_birth, None, "drafts");
+    apply_single_listed_doc(&mut conn2, "drafts", &srv_birth, &["drafts", "archive"]);
+    assert_eq!(
+        get_document(&mut conn2, "documents", &srv_birth).unwrap(),
+        None
+    );
+    assert_eq!(
+        get_local_intent(&mut conn2, LocalIntentLane::DocumentPlacement, &srv_birth).unwrap(),
+        None
+    );
+    assert_eq!(
+        get_document(&mut conn2, "documents", local_birth)
+            .unwrap()
+            .and_then(|d| d.document_id),
+        None
+    );
 }
 
 #[test]
@@ -181,4 +278,86 @@ fn document_create_target_cap_preserves_first_birth_target() {
     assert_eq!(got.first().map(String::as_str), Some("c0"));
     assert_eq!(got.get(1).map(String::as_str), Some("c4"));
     assert_eq!(got.last().map(String::as_str), Some("c34"));
+}
+
+#[test]
+fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
+    let mut conn = setup_adopted_move("local-real", "doc-real", "intent-real");
+    let proj_json = json!({
+        "documentManifest": {
+            "state": { "organizationId": "org-1", "linkedContainerIds": ["archive"] }
+        }
+    });
+    assert!(
+        !ensure_verified_document_placeholder_projection(
+            &mut conn,
+            "documents",
+            "doc-real",
+            "doc-real",
+            &proj_json,
+            NOW,
+        )
+        .unwrap()
+    );
+    assert!(
+        get_document_projection(&mut conn, "doc-real")
+            .unwrap()
+            .is_none()
+    );
+
+    let deks = RecoveredDocumentDeks::default();
+    let writers = WriterKeyMap::new();
+    let auths = StringMap::new();
+    let mat = DocumentMaterializationInput {
+        local_id: "doc-real",
+        document_id: Some("doc-real"),
+        container_id: Some("archive"),
+        organization_id: Some("org-1"),
+        icon: None,
+        updated_at: NOW,
+    };
+    let response = DocumentSyncResponseWire {
+        document_id: "doc-real".to_owned(),
+        accepted_outgoing_update_ids: Vec::new(),
+        commit_lsn: None,
+        commit_lsn_tracked: false,
+        content_key_bundles: Vec::new(),
+        pull_page: DocumentSyncPullPageWire {
+            has_more: false,
+            next_cursor: None,
+            through_update_count: 0,
+            through_update_id: None,
+        },
+        updates: Vec::new(),
+    };
+    let out = judge_and_apply_pulled_document_page(
+        &mut conn,
+        &PureRustBulkCrypto,
+        &response,
+        &ApplyPulledPageInput {
+            app_kind: "documents",
+            local_id: "doc-real",
+            organization_id: "org-1",
+            own_peer_id: 1,
+            deks: &deks,
+            writer_public_keys: &writers,
+            document_authorizations: &auths,
+            is_first_page: true,
+            sent_processed_cursor: None,
+            rebuild_budget_bytes: None,
+            projection_metadata: Some(&mat),
+            now_iso: NOW,
+        },
+    )
+    .unwrap();
+    assert!(!out.has_more);
+    assert_eq!(
+        get_document(&mut conn, "documents", "doc-real").unwrap(),
+        None
+    );
+    assert!(
+        get_document_projection(&mut conn, "doc-real")
+            .unwrap()
+            .is_none()
+    );
 }

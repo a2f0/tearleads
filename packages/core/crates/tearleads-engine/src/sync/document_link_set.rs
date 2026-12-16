@@ -446,6 +446,7 @@ where
                 &mut repaired,
             )?
         };
+        exec.prime_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
         let parsed = parse_doc_link_state(&doc_proj)?;
         if let Some(idempotent) = check_idempotent_link_set(
             storage,

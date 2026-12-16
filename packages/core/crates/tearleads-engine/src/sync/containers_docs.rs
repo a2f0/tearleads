@@ -278,6 +278,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
     let mut settled = false;
+    let mut skipped_for_placement = outcome.skipped_for_placement;
     let item_updated_at_by_id = StringMap::from_pairs(
         items
             .iter()
@@ -288,7 +289,6 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         if get_container_tombstone(tx, container_id)?.is_some_and(|t| !t.cleared) {
             return Ok(false);
         }
-        let mut skipped_for_placement = false;
         for item in items {
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
@@ -359,6 +359,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     if applied {
         outcome.discovered_document_ids.extend(page_discovered);
         outcome.unlinked_document_ids.extend(page_unlinked);
+        outcome.skipped_for_placement = skipped_for_placement;
         if settle_revision.is_some() {
             outcome.revalidation_settled = settled;
         }

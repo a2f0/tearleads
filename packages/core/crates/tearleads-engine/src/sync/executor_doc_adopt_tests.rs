@@ -15,26 +15,17 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::auth::derive_stable_document_id;
-use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{RelinkDocumentInput, relink_document};
-use crate::materializer::DocumentMaterializationInput;
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::{ContainerDocumentSummaryWire, SyncWatermarkWire};
-use crate::sync::document_pull::{
-    ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
-};
-use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
 use crate::sync::executor_doc_adopt_move::{
     AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
     classify_birth_manifest_match, resolve_local_move_target,
 };
-use crate::sync::projections_logs::RecoveredDocumentDeks;
-use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(super) const NOW: &str = "2026-06-01T00:00:00.000Z";
@@ -87,15 +78,15 @@ pub(super) fn setup_adopted_move(
     conn
 }
 
-pub(super) fn apply_single_listed_doc_with_wm(
+pub(super) fn apply_single_listed_doc_into_outcome(
     conn: &mut NativeSqliteConnection,
     lane_cid: &str,
     doc_id: &str,
     links: &[&str],
     next_wm: Option<&SyncWatermarkWire>,
     settle_rev: Option<&str>,
-) -> DocumentLaneCrawlOutcome {
-    let mut outcome = DocumentLaneCrawlOutcome::default();
+    outcome: &mut DocumentLaneCrawlOutcome,
+) {
     let item = ContainerDocumentSummaryWire {
         id: doc_id.to_owned(),
         linked_container_ids: links.iter().map(|s| (*s).to_owned()).collect(),
@@ -116,10 +107,30 @@ pub(super) fn apply_single_listed_doc_with_wm(
         next_wm,
         settle_rev,
         NOW,
-        &mut outcome,
+        outcome,
     )
     .unwrap();
     assert!(applied);
+}
+
+pub(super) fn apply_single_listed_doc_with_wm(
+    conn: &mut NativeSqliteConnection,
+    lane_cid: &str,
+    doc_id: &str,
+    links: &[&str],
+    next_wm: Option<&SyncWatermarkWire>,
+    settle_rev: Option<&str>,
+) -> DocumentLaneCrawlOutcome {
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    apply_single_listed_doc_into_outcome(
+        conn,
+        lane_cid,
+        doc_id,
+        links,
+        next_wm,
+        settle_rev,
+        &mut outcome,
+    );
     outcome
 }
 
@@ -161,8 +172,7 @@ pub(super) fn setup_unsent_moved_doc(
 #[test]
 fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane() {
     let local_id = "local-moved-before-discovery";
-    // Simulate a retry having already recorded Archive alongside the prior Drafts target.
-    let (mut conn, server_id) = setup_unsent_moved_doc(local_id, &["drafts", "archive"]);
+    let (mut conn, server_id) = setup_unsent_moved_doc(local_id, &["drafts"]);
 
     // A peer linked the committed document into Archive while it still sat in Drafts.
     apply_single_listed_doc(&mut conn, "archive", &server_id, &["drafts", "archive"]);
@@ -410,86 +420,4 @@ fn prior_target_discovery_adopts_moved_unsent_doc_without_shell_row() {
         .unwrap();
     assert_eq!(intent.target_container_id, "archive");
     assert_eq!(intent.source_container_id.as_deref(), Some("drafts"));
-}
-
-#[test]
-fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
-    let mut conn = setup_adopted_move("local-real", "doc-real", "intent-real");
-    let proj_json = json!({
-        "documentManifest": {
-            "state": { "organizationId": "org-1", "linkedContainerIds": ["archive"] }
-        }
-    });
-    assert!(
-        !ensure_verified_document_placeholder_projection(
-            &mut conn,
-            "documents",
-            "doc-real",
-            "doc-real",
-            &proj_json,
-            NOW,
-        )
-        .unwrap()
-    );
-    assert!(
-        get_document_projection(&mut conn, "doc-real")
-            .unwrap()
-            .is_none()
-    );
-
-    let deks = RecoveredDocumentDeks::default();
-    let writers = WriterKeyMap::new();
-    let auths = StringMap::new();
-    let mat = DocumentMaterializationInput {
-        local_id: "doc-real",
-        document_id: Some("doc-real"),
-        container_id: Some("archive"),
-        organization_id: Some("org-1"),
-        icon: None,
-        updated_at: NOW,
-    };
-    let response = DocumentSyncResponseWire {
-        document_id: "doc-real".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        commit_lsn: None,
-        commit_lsn_tracked: false,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
-            through_update_count: 0,
-            through_update_id: None,
-        },
-        updates: Vec::new(),
-    };
-    let out = judge_and_apply_pulled_document_page(
-        &mut conn,
-        &PureRustBulkCrypto,
-        &response,
-        &ApplyPulledPageInput {
-            app_kind: "documents",
-            local_id: "doc-real",
-            organization_id: "org-1",
-            own_peer_id: 1,
-            deks: &deks,
-            writer_public_keys: &writers,
-            document_authorizations: &auths,
-            is_first_page: true,
-            sent_processed_cursor: None,
-            rebuild_budget_bytes: None,
-            projection_metadata: Some(&mat),
-            now_iso: NOW,
-        },
-    )
-    .unwrap();
-    assert!(!out.has_more);
-    assert_eq!(
-        get_document(&mut conn, "documents", "doc-real").unwrap(),
-        None
-    );
-    assert!(
-        get_document_projection(&mut conn, "doc-real")
-            .unwrap()
-            .is_none()
-    );
 }

@@ -355,42 +355,64 @@ where
     })
 }
 
+pub(super) enum DiscoveryAdoption {
+    NoMatch,
+    Adopted(Box<DocumentRecord>),
+    /// Multiple or unlinked attempted create targets make the birth folder
+    /// ambiguous without reading the signed birth manifest; leave the local
+    /// create pending so the verified 409 path decides without creating a shell.
+    DeferToCreateRetry,
+}
+
 /// Checks whether a discovered remote document matches an existing local-only
 /// document in `container_id` (via `recovery_document_id` or deterministic
-/// `derive_stable_document_id(local_id)`), and if so returns the updated
-/// `DocumentRecord` that adopts `item.id` without duplicating the local row.
+/// `derive_stable_document_id(local_id)`), adopting `item.id` in place when the
+/// birth container is unambiguous or deferring to the verified 409 create-retry
+/// path when multiple or unlinked create targets make the birth folder unclear.
 pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
     container_id: &str,
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
-) -> Result<Option<DocumentRecord>, RepoError> {
+) -> Result<DiscoveryAdoption, RepoError> {
     let Some(local_id) = find_discovery_adoption_candidate(tx, app_kind, container_id, &item.id)?
     else {
-        return Ok(None);
+        return Ok(DiscoveryAdoption::NoMatch);
     };
     let Some(mut doc) = get_document(tx, app_kind, &local_id)? else {
-        return Ok(None);
+        return Ok(DiscoveryAdoption::NoMatch);
     };
     if doc.document_id.is_some() {
-        return Ok(None);
+        return Ok(DiscoveryAdoption::NoMatch);
     }
     let prior_targets = list_document_create_targets(tx, app_kind, &local_id)?;
     let live_cid = get_document_projection(tx, &local_id)?
         .and_then(|proj| proj.container_id)
         .filter(|cid| !cid.is_empty());
     let desired_cid = live_cid.as_deref().unwrap_or(container_id);
-    // Treat index 0 (the first attempted create target) as the likely birth
-    // folder so returning the document to its original folder after a retry
-    // does not override a peer's move into a later attempted target.
-    let moved_from_prior_target = prior_targets.first().is_some_and(|birth| {
-        birth != desired_cid
-            && item
+    // Discovery carries unsigned listing fields, not the signed birth manifest.
+    // When multiple targets were attempted (so an earlier attempt may have
+    // failed offline) or the sole attempted target differs from `desired_cid`
+    // and is not linked in the listing, leave the create pending for the 409
+    // path to verify the birth manifest instead of guessing.
+    let moved_from_prior_target = match prior_targets.as_slice() {
+        [] => false,
+        [only_target] => {
+            if only_target == desired_cid {
+                false
+            } else if item
                 .linked_container_ids
                 .iter()
-                .any(|linked| linked == birth)
-    });
+                .any(|linked| linked == only_target)
+            {
+                true
+            } else {
+                return Ok(DiscoveryAdoption::DeferToCreateRetry);
+            }
+        }
+        _ => return Ok(DiscoveryAdoption::DeferToCreateRetry),
+    };
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;
     doc.access_state_hash = Some(item.current_access_state_hash.clone());
@@ -416,7 +438,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     } else {
         update_local_document_projection_and_links(tx, &local_id, &item.id, None, &[], now_iso)?;
     }
-    Ok(Some(doc))
+    Ok(DiscoveryAdoption::Adopted(Box::new(doc)))
 }
 
 /// Resolves the upserted `DocumentRecord` and whether to refresh links for a
@@ -440,10 +462,10 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
         now_iso.clone_into(&mut doc.updated_at);
         return Ok(Some((doc, is_fresh)));
     }
-    if let Some(adopted) =
-        adopt_local_only_document_on_discovery(tx, app_kind, container_id, item, now_iso)?
-    {
-        return Ok(Some((adopted, true)));
+    match adopt_local_only_document_on_discovery(tx, app_kind, container_id, item, now_iso)? {
+        DiscoveryAdoption::Adopted(adopted) => return Ok(Some((*adopted, true))),
+        DiscoveryAdoption::DeferToCreateRetry => return Ok(None),
+        DiscoveryAdoption::NoMatch => {}
     }
     if get_document(tx, app_kind, &item.id)?.is_some() {
         return Ok(None);
