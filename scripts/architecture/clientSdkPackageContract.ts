@@ -73,10 +73,8 @@ const clientSdkSupportedAssetExports = {
 export const clientSdkRootWorkflowFacadeReExports = [
   "./workflows/blobs",
   "./workflows/container-contents",
-  "./workflows/containers",
   "./workflows/documents",
   "./workflows/organizations",
-  "./workflows/principals",
   "./workflows/registration",
   "./workflows/root",
 ] as const;

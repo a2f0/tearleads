@@ -4,83 +4,15 @@ import { packageSourcePath } from "./dependencySourceRoots";
 // `subsystem-imports-use-declared-surface` in subsystemSurfaces.ts.
 const sdk = packageSourcePath.clientSdk;
 
-// The workflows/principals modules the rest of the SDK may import. Its index
-// is the public package facade, so recovery's verification context, history
-// selection, and stored stage and prefix formats stay private to it.
-const principalsWorkflowSurface = [
-  "acknowledgements/acknowledgedPrincipalPredecessor",
-  "currentPrincipalPolicyReader",
-  "externalAdminPolicy",
-  "index",
-  "historyRecovery/loadRecoveredPrincipalHistoryPage",
-  "policyRepair",
-  "policyRepairBudget",
-  "recoveryOperation/principalCurrentRecoveryBatch",
-  "principalPolicyHistoryReader",
-  "principalPolicyService",
-  "runtimePolicyRecovery",
-].map((module) => `${sdk}/workflows/principals/${module}.ts`);
-
-// The data/principals modules the rest of the SDK may import. Organization
-// Read Models builds group policy, the group directory, membership, and
-// journaled principal mutations on them, and registration builds the
-// founding policies.
-const principalsDataSurface = [
-  "currentPolicyReferenceResolver",
-  "principalHistoryProtection",
-  "principalHistoryScopeProtection",
-  "principalMutationJournal",
-  "principalMutationJournalRecord",
-  "principalMutationJournalShape",
-  "principalPolicyCoordinator",
-  "principalPolicyCrypto",
-  "principalPolicyRequest",
-  "principalPolicyVerification",
-].map((module) => `${sdk}/data/principals/${module}.ts`);
-
 export const documentStoreClientSurface = [`${sdk}/client/documents/index.ts`];
 
-// Every Principal Policy Contracts module is a contract: Keying Verification
-// verifies policies with them, and Principal Policy builds on them.
-export const principalPolicyContractsSurface = [
-  ...[
-    "organizationAuthorityDescriptor",
-    "principalIdentityCommitments",
-    "principalPolicyAdminSigners",
-    "principalPolicyEvidence",
-    "principalPolicyStates",
-    "principalSignerKey",
-  ].map((module) => `${sdk}/data/principalContracts/${module}.ts`),
-  `${sdk}/data/persistence/principalContracts/principalGrantRetirementPersistence.ts`,
-];
-// The document projection, container KEK path, reader, and sync contracts that
-// Container Data, Client Blob Storage, and Document Store & Sync build on.
-// Document sync also uses the KEK currency, content crypto, event, outgoing
-// batch, pagination, decryption, import, verdict, Loro runtime-failure ledger,
-// runtime health, Loro lifetime and read-window, content-key commitment,
-// acknowledgement, and submit-failure contracts.
+// Public stable document ID derivation helpers.
 export const documentProjectionContractsSurface = [
-  `${sdk}/data/documents/shared/containerKek/index.ts`,
-  `${sdk}/data/documents/shared/documentDek/index.ts`,
-  `${sdk}/data/documents/shared/projection/index.ts`,
-  `${sdk}/data/documents/shared/containerKek/containerKekCurrency.ts`,
-  `${sdk}/data/documents/shared/containerKek/containerKekPath.ts`,
-  `${sdk}/data/documents/shared/contentRecordKeys.ts`,
-  `${sdk}/data/documents/shared/events.ts`,
-  `${sdk}/data/documents/shared/projection/freshProjectionRetry.ts`,
-  `${sdk}/data/documents/shared/projection/projectionVerificationOptions.ts`,
-  `${sdk}/data/documents/shared/readers.ts`,
-  `${sdk}/data/documents/shared/responses.ts`,
   `${sdk}/data/documents/shared/stableDocumentId.ts`,
-  `${sdk}/data/documents/shared/sync/contentKeyCommitment.ts`,
-  `${sdk}/data/documents/shared/sync/mutationAcknowledgement.ts`,
-  `${sdk}/data/documents/shared/sync/pullContinuation.ts`,
-  `${sdk}/data/documents/shared/types.ts`,
 ];
 
 export const documentStoreSurface = [
   `${sdk}/data/documents/index.ts`,
-  `${sdk}/data/persistence/documents/records/index.ts`,
   `${sdk}/data/documents/documentCalendarProjection.ts`,
   `${sdk}/data/documents/documentConstants.ts`,
   `${sdk}/data/documents/documentKindRegistry.ts`,
@@ -116,15 +48,7 @@ export const containerContentsSurface = [
 ];
 
 export const containerDataSurface = [
-  `${sdk}/workflows/containers/index.ts`,
-  `${sdk}/data/containers/shared/authorAccess.ts`,
   `${sdk}/data/containers/shared/containerPathLimits.ts`,
-  `${sdk}/data/containers/shared/mutationAcknowledgement.ts`,
-  `${sdk}/data/containers/shared/mutationFailures.ts`,
-  `${sdk}/data/containers/shared/projection.ts`,
-  `${sdk}/data/containers/shared/types.ts`,
-  `${sdk}/workflows/containers/child/create/createSubmission.ts`,
-  `${sdk}/workflows/containers/child/mutationSubmit.ts`,
 ];
 
 export const localBackupSurface = [
@@ -137,14 +61,14 @@ export const localBackupSurface = [
 export const blobStorageClientSurface = [`${sdk}/client/blobs/index.ts`];
 
 export const blobStorageSurface = [
-  `${sdk}/workflows/blobs/index.ts`,
-  `${sdk}/workflows/blobs/upload/index.ts`,
   `${sdk}/data/blobs/blobContracts.ts`,
   `${sdk}/data/blobs/blobThumbnails.ts`,
-  `${sdk}/workflows/blobs/blobAttachmentService.ts`,
-  `${sdk}/workflows/blobs/verification/attachmentDecryptor.ts`,
+  `${sdk}/data/blobs/coLocatedRustBlobStore.ts`,
   `${sdk}/data/blobs/createBlobStore.ts`,
+  `${sdk}/data/blobs/encryptedBlobStore.ts`,
   `${sdk}/data/blobs/memoryBlobStore.ts`,
+  `${sdk}/data/blobs/opfsBlobStore.ts`,
+  `${sdk}/workflows/blobs/upload/bindTrace.ts`,
 ];
 
 export const organizationClientSurface = [
@@ -164,12 +88,9 @@ export const rootConsoleSurface = [
 ];
 
 export const principalPolicySurface = [
-  ...principalsWorkflowSurface,
-  `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
-  `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
-  `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,
-  `${sdk}/data/persistence/principalPolicy/verifiedPrincipalPolicyCurrent.ts`,
-  ...principalsDataSurface,
+  `${sdk}/data/principals/principalMutationJournalRecord.ts`,
+  `${sdk}/data/principals/principalMutationJournalShape.ts`,
+  `${sdk}/data/principals/principalPolicyRequest.ts`,
 ];
 
 export const registrationSurface = [
@@ -220,23 +141,8 @@ export const purchasesSurface = [
 ];
 
 export const keyingVerificationSurface = [
-  `${sdk}/data/keyingProjectionVerification/index.ts`,
   `${sdk}/data/keying/`,
-  `${sdk}/data/keyingProjectionVerification/checkpoints/heldContainerHeads.ts`,
-  `${sdk}/data/keyingProjectionVerification/document/documentContainerProjections.ts`,
-  `${sdk}/data/keyingProjectionVerification/error.ts`,
-  `${sdk}/data/keyingProjectionVerification/principalPolicy/principalPolicyCache.ts`,
-  `${sdk}/data/keyingProjectionVerification/readers.ts`,
-  `${sdk}/data/keyingProjectionVerification/types.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/documentPurgeCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointAdvancePersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/keyingCheckpointRepository.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/locallyAcknowledgedCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/organizationReplacementCheckpointPersistence.ts`,
-  `${sdk}/data/persistence/keyingCheckpoints/principalPolicyOrganizationPersistence.ts`,
-  `${sdk}/data/persistence/organizationFounderPersistence.ts`,
-  `${sdk}/data/persistence/verifiedManifestBundlePersistence.ts`,
+  `${sdk}/data/keyingProjectionVerification/cancellation.ts`,
 ];
 
 export const securityIncidentClientSurface = [

@@ -82,7 +82,7 @@ function keyingVerificationErrorInCauseChain(
   return null;
 }
 
-export async function reportKeyingVerificationErrorInCauseChain(
+async function reportKeyingVerificationErrorInCauseChain(
   error: unknown,
   reporter: SecurityIncidentReporter | undefined,
   context: SecurityIncidentContext,
@@ -115,17 +115,4 @@ export async function reportAndRethrowKeyingVerificationError(
   );
   if (!reported) return;
   throw error;
-}
-
-export async function runWithSecurityIncidentReporting<T>(
-  reporter: SecurityIncidentReporter | undefined,
-  context: SecurityIncidentContext,
-  operation: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    await reportAndRethrowKeyingVerificationError(error, reporter, context);
-    throw error;
-  }
 }

@@ -20,7 +20,7 @@ local writes, failed lane runs, and thrown container shares retain the original
 change an outcome. Hosts filter their own catches with the exported
 [`isDatabaseUnavailableError`](../../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts)
 and
-[`isProjectionVerificationCancelledError`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/types.ts).
+[`isProjectionVerificationCancelledError`](../../../../packages/client-sdk/src/data/keyingProjectionVerification/cancellation.ts).
 
 `auth.defaultOrganizationId` moves after local reset and finalization in
 [billing-purge recovery](../../billing/billing-purge-recovery.md).

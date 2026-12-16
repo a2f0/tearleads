@@ -254,6 +254,43 @@ export type {
   BackupProgress,
   BackupSummary,
 } from "./data/backup/backupTypes";
+export {
+  type BlobByteSource,
+  type BlobByteSourceInput,
+  type BlobBytes,
+  type BlobStore,
+  blobByteSourceInputLength,
+  createBlobByteSource,
+  readBlobByteSource,
+} from "./data/blobs/blobContracts";
+export {
+  BLOB_THUMBNAIL_EDGES,
+  type BlobThumbnailRefusal,
+  type BlobThumbnailRenderer,
+  type BlobThumbnailRenderRequest,
+  type BlobThumbnailSize,
+  blobThumbnailNamespace,
+  isBlobThumbnailSourceType,
+  type RenderedBlobThumbnails,
+  type ThumbnailDraw,
+} from "./data/blobs/blobThumbnails";
+export {
+  type CoLocatedRustBlobExecutor,
+  type CreateCoLocatedRustBlobStoreOptions,
+  createCoLocatedRustBlobStore,
+} from "./data/blobs/coLocatedRustBlobStore";
+export { createBlobStore } from "./data/blobs/createBlobStore";
+export {
+  createEncryptedBlobStore,
+  createLazyEncryptedBlobStore,
+  type EncryptedBlobStoreKey,
+  type EncryptedBlobStoreOptions,
+  type WrapEncryptedBlobStoreOptions,
+  wrapEncryptedBlobStore,
+} from "./data/blobs/encryptedBlobStore";
+export { createMemoryBlobStore } from "./data/blobs/memoryBlobStore";
+export { purgeOpfsBlobStore } from "./data/blobs/opfsBlobStore";
+export { ContainerPathTooDeepError } from "./data/containers/shared/containerPathLimits";
 export type {
   AttachmentRemovalMarker,
   DiscoveredDocumentInput,
@@ -344,6 +381,7 @@ export {
   deriveStableDocumentId,
   SELF_CONTACT_DOCUMENT_ID_PREFIX,
 } from "./data/documents/shared/stableDocumentId";
+export { isProjectionVerificationCancelledError } from "./data/keyingProjectionVerification/cancellation";
 export {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
@@ -420,56 +458,7 @@ export type {
   TearleadsDatabaseOptions,
   TearleadsOptions,
 } from "./TearleadsOptions";
-export type {
-  BlobAttachmentCollaborators,
-  BlobAttachmentServiceApi,
-  BlobByteSource,
-  BlobByteSourceInput,
-  BlobBytes,
-  BlobChunkAeadCipher,
-  BlobStore,
-  BlobThumbnailRefusal,
-  BlobThumbnailRefusalReason,
-  BlobThumbnailRenderer,
-  BlobThumbnailRenderRequest,
-  BlobThumbnailSize,
-  CoLocatedRustBlobExecutor,
-  CreateCoLocatedRustBlobStoreOptions,
-  DecryptDocumentAttachmentBlobRequest,
-  DetachDocumentAttachmentRequest,
-  DetachDocumentAttachmentResult,
-  EncryptedBlobStoreCipher,
-  EncryptedBlobStoreKey,
-  EncryptedBlobStoreOptions,
-  HydrateDocumentAttachmentBlobsRequest,
-  HydratedDocumentAttachmentBlob,
-  RenderedBlobThumbnails,
-  ThumbnailDraw,
-  ThumbnailDrawStage,
-  ThumbnailDrawTrigger,
-  ThumbnailNotDrawnReason,
-  UploadDocumentAttachmentRequest,
-  UploadDocumentAttachmentResult,
-  WrapEncryptedBlobStoreOptions,
-} from "./workflows/blobs";
-export {
-  BLOB_BIND_TRACE_FRAGMENT,
-  BLOB_BIND_TRACE_PATTERN,
-  BLOB_THUMBNAIL_EDGES,
-  BlobAttachmentService,
-  blobByteSourceInputLength,
-  blobThumbnailNamespace,
-  createBlobByteSource,
-  createBlobStore,
-  createCoLocatedRustBlobStore,
-  createEncryptedBlobStore,
-  createLazyEncryptedBlobStore,
-  createMemoryBlobStore,
-  isBlobThumbnailSourceType,
-  purgeOpfsBlobStore,
-  readBlobByteSource,
-  wrapEncryptedBlobStore,
-} from "./workflows/blobs";
+export { BLOB_BIND_TRACE_FRAGMENT } from "./workflows/blobs/upload/bindTrace";
 export type {
   PendingDownloadQueueItem,
   RecoveryFolder,
@@ -480,36 +469,6 @@ export {
   type ContainerSystemSlotDefinition,
   deriveContainerSystemSlot,
 } from "./workflows/container-contents/systemSlot";
-export type {
-  AggregatedContainerKekLog,
-  ContainerMutationAuthor,
-  ContainerMutationCollaborators,
-  ContainerReciteApi,
-  ContainerWriteRefusal,
-  KeyringRebuildResult,
-  MaterializedContainerRekeyPlan,
-  UserEncryptionKeyTarget,
-} from "./workflows/containers";
-export {
-  buildMaterializedContainerRekeyPlan,
-  buildRootContainerCreatePlan,
-  ContainerAuthorAccessError,
-  ContainerCarriedRekeyLimitError,
-  ContainerKekRepairInaccessibleError,
-  ContainerKekRepairRequiredError,
-  ContainerKeyringOverrideStaleError,
-  ContainerMutationService,
-  ContainerPathTooDeepError,
-  classifyContainerWriteRefusal,
-  containerWriterProjectionFromRekeyPlan,
-  fetchContainerKekLog,
-  HistoricalWrapUnavailableError,
-  type HistoricalWrapUnavailableReason,
-  isProjectionVerificationCancelledError,
-  rebuildKeyringEntriesFromLog,
-  recoverKeyringEntryFromWraps,
-  rootContainerWriterProjectionFromCreatePlan,
-} from "./workflows/containers";
 export { isEmptyDocumentHistoryChange } from "./workflows/documents/history/documentHistoryChange";
 export { DOCUMENT_SYNC_TRACE_FRAGMENT } from "./workflows/documents/sync/syncTrace";
 export { DocumentRawHistoryUnavailableError } from "./workflows/documents/syncPlan/documentRawHistoryError";
@@ -528,25 +487,6 @@ export {
   ORGANIZATION_METADATA_CONTAINER_NAME,
   ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
 } from "./workflows/organizations/profiles/rosterProfileMetadata";
-export type {
-  AcknowledgedPrincipalPredecessor,
-  CacheReferencedPrincipalPoliciesOptions,
-  PrincipalHistoryProtectionLease,
-  PrincipalPolicyService,
-  ProjectionPolicyHistoryRecoveryOptions,
-  RecoveredPrincipalPolicyHistory,
-  RecoveredScopedPrincipalPolicyHistory,
-  RecoverPrincipalPolicyHistoryOptions,
-  RecoverScopedPrincipalPolicyHistoryOptions,
-} from "./workflows/principals";
-export {
-  cacheReferencedPrincipalPolicies,
-  captureAcknowledgedPrincipalPredecessor,
-  PrincipalPolicyHistoryReadError,
-  recoverPrincipalPolicyHistory,
-  recoverProjectionPolicyHistory,
-  recoverScopedPrincipalPolicyHistory,
-} from "./workflows/principals";
 export { LegalTermsOutdatedError } from "./workflows/registration/legalTermsOutdatedError";
 export { deriveRegistrationOrganizationId } from "./workflows/registration/registrationIds";
 export type {

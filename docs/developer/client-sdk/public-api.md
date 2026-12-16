@@ -57,11 +57,6 @@ together; a lane never settled is
 See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
-[`buildRootContainerCreatePlan`](../../../packages/client-sdk/src/workflows/containers/root/create.ts)
-takes `recipientUserEncryptionKey`
-([`UserEncryptionKeyTarget`](../../../packages/client-sdk/src/data/trustedUserIdentity/types.ts))
-for the recipient's active user encryption key epoch instead of the removed
-`recipientEncapsulationPublicKey` option.
 
 ## Document history restore
 
@@ -117,7 +112,7 @@ Supported package entry points:
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts), zero-Loro [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts) (`EngineRuntimeShellOptions`, `EngineShellSessionRenewer`, `EngineShellSessionRenewalResult`), and key-package helpers (`createIdentityKeyPackage`, `parseIdentityKeyPackage`), host-agnostic Rust ViewModel [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`, `RemoteEngineChannel`, `CreateRemoteEngineTransportOptions`; `EngineClientCommand` covers queries, device-first container/document mutations, `syncRefreshRootLane`, `seedVerifyLocal`, and opt-in local seeding (`seedLocalContinuity`/`seedLocalSyncRefusals`, disabled unless `allowLocalSeeding: true`)), [`getRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), [`rotateRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), SDK service types, local keyring helpers (including [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts) and its `NativeBridgeKeystoreTransport` / `LegacyWrappingKeyKeystoreFallback` contracts for OS-keychain hosts with lazy legacy manifest migration), document contracts (including direct-only attribution in [`summarizeDocumentContributors`](../../../packages/client-sdk/src/data/documents/editAttribution.ts) and [`summarizeCharacterBlame`](../../../packages/client-sdk/src/data/documents/editAttributionBlame.ts)), sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration/services.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports; both `uploadDocumentAttachment` (reusing any completed stage without re-uploading bytes, dropping any carried `documentSync`, and calling optional `onAccessStateStaleRetry`) and `detachDocumentAttachment` evict the cached projection, re-wrap/re-sign, and retry up to three times on `409 attachment_access_state_stale`; failed attachment binds emit closed-vocabulary telemetry matching [`BLOB_BIND_TRACE_PATTERN`](../../../packages/client-sdk/src/workflows/blobs/upload/bindTrace.ts), composed into host report allowlists via `BLOB_BIND_TRACE_FRAGMENT`), the [`PrincipalPolicyService`](../../../packages/client-sdk/src/workflows/principals/principalPolicyService.ts) type of workflow runtime views' `principalPolicies` field, [`ContainerMutationService`](configuration/services.md#container-mutation-service) (which replaced the free `createRemoteContainer`, `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and `revokeRemoteContainer` exports), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
+| `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts), zero-Loro [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts) (`EngineRuntimeShellOptions`, `EngineShellSessionRenewer`, `EngineShellSessionRenewalResult`), and key-package helpers (`createIdentityKeyPackage`, `parseIdentityKeyPackage`), host-agnostic Rust ViewModel [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`, `RemoteEngineChannel`, `CreateRemoteEngineTransportOptions`; `EngineClientCommand` covers queries, device-first container/document mutations, `syncRefreshRootLane`, `seedVerifyLocal`, and opt-in local seeding (`seedLocalContinuity`/`seedLocalSyncRefusals`, disabled unless `allowLocalSeeding: true`)), [`getRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), [`rotateRuntimePeerSeed`](../../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts), SDK service types, local keyring helpers (including [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts) and its `NativeBridgeKeystoreTransport` / `LegacyWrappingKeyKeystoreFallback` contracts for OS-keychain hosts with lazy legacy manifest migration), document contracts (including direct-only attribution in [`summarizeDocumentContributors`](../../../packages/client-sdk/src/data/documents/editAttribution.ts) and [`summarizeCharacterBlame`](../../../packages/client-sdk/src/data/documents/editAttributionBlame.ts)), sync diagnostics, stores, purchase capabilities, [`BlobAttachmentService`](configuration/services.md#blob-attachment-service) (`uploadDocumentAttachment` requires `verifiedDocumentVersion` and `detachDocumentAttachment` requires `documentVersionVector`, the version the caller checked the slot at; the service adds the document's processed cursor itself; use `withExpectedDownloads(documentId, sizesBySlot)` for bounded fixture verification; the service replaced the free `uploadDocumentAttachment`, `hydrateDocumentAttachmentBlobs`, and `decryptDocumentAttachmentBlob` exports; both `uploadDocumentAttachment` (reusing any completed stage without re-uploading bytes, dropping any carried `documentSync`, and calling optional `onAccessStateStaleRetry`) and `detachDocumentAttachment` evict the cached projection, re-wrap/re-sign, and retry up to three times on `409 attachment_access_state_stale`; failed attachment binds emit closed-vocabulary telemetry matching [`BLOB_BIND_TRACE_PATTERN`](../../../packages/client-sdk/src/workflows/blobs/upload/bindTrace.ts), composed into host report allowlists via `BLOB_BIND_TRACE_FRAGMENT`), and public workflow symbols. `containerContents.discoverContainerDocuments` accepts an `onPendingDiscovery` callback with the retry delay in milliseconds. A disposable client can set `verificationDeadline` when constructed, pass `requestSignal` to cancel command work while still allowing logout, or set `automaticSessionRenewal` to false to use one sign-in for a bounded command. |
 | `@tearleads/client-sdk/engine-workflows` | React-free typed Rust-engine workflow facades and stores over [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)) for auth, device pairing, two-factor, verified identity links, organization read models and policy mutations, container tree/sharing/links, documents, and purged-organization recovery |
 | `@tearleads/client-sdk/sqlite` | Executor contracts, [co-located Rust engine worker](../../../packages/client-sdk/src/sqlite/engine-worker/README.md) host/coordinator/OPFS blob primitives ([`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`deleteBrowserRustEngineDatabase`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`DEFAULT_RUST_ENGINE_WORKER_URL`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts) (with `subscribePushEvents` and [`CoLocatedRustWorkerPushHandlers`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustWorkerClient.ts)), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`deleteOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`deriveOpfsBlobScopeDirName`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`OPFS_BLOB_STORE_ROOT_DIR`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts), [`ClosableEngineBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`CoLocatedSyncNetworkOptions`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts), [`CoLocatedSyncWebSocketLike`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts), [`adaptCoLocatedSqliteDatabase`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`createInMemoryEngineBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`isCoLocatedRustEngineRequest`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`isCoLocatedRustEnginePushEvent`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`transitionCoLocatedRustEngineWorkerState`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineProtocol.ts), [`INITIAL_ENGINE_WORKER_LEADER_STATE`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts), [`transitionEngineWorkerLeader`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts)), OPFS cleanup helpers ([`purgeOpfsSqliteDatabase`](../../../packages/sqlite-worker/src/purgeOpfsDatabase.ts), [`wipeOpfsStorage`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts)), opt-in measurement observers ([`observeClientSqlStatements`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), [`observeClientSqlMutations`](../../../packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts), reporting SQL text, bind counts without values, durations, and mutation-lock waits/holds), [`isDatabaseTransactionBusyError`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), [`classifyDatabaseFailure`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DatabaseFailureKind`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts)) and [`retryWhileDatabaseBusy`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) ([`DATABASE_BUSY_RUN_LIMIT`](../../../packages/client-sdk/src/data/sqlite/availability/databaseBusyRetry.ts) runs), adapter helpers, and [local schema migration](../../../packages/client-sdk/src/data/sqlite/migrations/README.md) ([`ensureLocalSchemaMigrated`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) at boot; [`withLocalSchemaMigrationLock`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`migrateLocalSchema`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), [`LocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts) / [`isLocalSchemaMigrationLockTimeoutError`](../../../packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts), and the ledger check in a backup restore) |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located Rust engine Dedicated Worker module a host serves for `createBrowserRustEngineCoordinator` |
@@ -145,20 +140,13 @@ cached rows immediately. Root and workflow types have distinct names when
 their meanings differ, as with the high-level `ContainerDocumentLinkInput`
 and the query's `ContainerDocumentQueriesLinkInput`.
 
-Container KEK-history recovery is public workflow surface:
-`ContainerMutationService.rekeyRemoteContainer` performs an explicit rotation
-(and, with `keyringEntriesOverride`, the repair that replaces a poisoned
-[keyring snapshot](../../glossary/keys.md#container-kek-keyring)),
-[`rebuildKeyringEntriesFromLog`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringLogWalk.ts)
-reconstructs history from the `GET /containers/:id/kek-log` [bridge
-log](../../glossary/keys.md#container-kek-predecessor-bridge), and
-`recoverKeyringEntryFromWraps` recovers a bridge-severed epoch from the caller's
-retained recipient envelope. An override must name exactly the epoch ids of the
-container's verified signed lineage: a foreign id is refused as
-`object_mismatch`. An omitted one throws
-[`ContainerKeyringOverrideStaleError`](../../../packages/client-sdk/src/workflows/containers/child/rekey/keyringOverrideLineage.ts),
-not a verification error, since that is how a rebuild that predates a concurrent
-rotation fails: rebuild and retry.
+Container KEK-history recovery, container rekeying, and keyring rebuilds run in
+the Rust client engine
+([`tearleads-engine`](../../../packages/core/crates/tearleads-engine/)), walking
+the `GET /containers/:id/kek-log`
+[bridge log](../../glossary/keys.md#container-kek-predecessor-bridge) and
+[keyring snapshots](../../glossary/keys.md#container-kek-keyring) while
+verifying signed lineage.
 
 Document sync automatically plans ancestor KEK repairs before a queued write.
 It repairs parent-first, shares repaired ancestors across linked paths, and
@@ -188,11 +176,10 @@ returns null; another authorized member completes it), and proactively carried
 rekeys remain subject to batch authorization checks. Most rotations carry
 nothing. Share, move, and multi-container link enforce the 256-rekey cap
 (`container_carried_rekey_limit_reached`, never revoke/rekey/unlink/purge),
-leaving no lazy remainder: direct user shares and container moves throw
-[`ContainerCarriedRekeyLimitError`](../../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts)
-(abandoning queued moves); queued document moves park until freed.
-Custom adapters supply `rekeyContainerResult`, `revokeContainerResult`, or
-`moveContainerResult` and `getContainerWriterProjection`.
+leaving no lazy remainder: direct user shares and container moves fail on
+carried-rekey limits (abandoning queued moves); queued document moves park until
+freed. Custom adapters supply `rekeyContainerResult`, `revokeContainerResult`,
+or `moveContainerResult` and `getContainerWriterProjection`.
 
 A user share whose path advanced in flight, most often under this device's own
 held-descendant re-citation, is planned once more from a fresh projection that
@@ -294,8 +281,7 @@ nothing more. `ContainerMutationService.shareRemoteContainer` and
 included, because a grant cites the parent's current epoch and the container's
 key epoch must pin it. An adapter without `rekeyContainer` cannot make that
 repair and gets a plain error, not one that names another member; a sharer who
-cannot reach a stale level gets
-[`ContainerKekRepairInaccessibleError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts).
+cannot reach a stale level receives a KEK-repair-inaccessible failure.
 Under this rule a stale container is never above a granted or multi-linked
 container, so an honest inline repair never strands anything. The API still
 checks: a document write refused that way fails with
@@ -311,28 +297,19 @@ reason and reports `document_ancestor_repair_inaccessible` to
 its message, not the code, on the
 [write-queue row](../../sync/edge-cases/model-and-statuses.md#queue-statuses).
 Its writes stay queued, and built-in stores re-run the pass on the next
-`container_path_changed` hint. Hosts that author container-scoped writes
-directly can call
-[`classifyContainerWriteRefusal`](../../../packages/client-sdk/src/workflows/containers/writeRefusal.ts)
-on a thrown error: `repair-required` is retryable, `repair-inaccessible` waits
-on another member and names the container, and `unauthorized` is a
-[`ContainerAuthorAccessError`](../../../packages/client-sdk/src/data/containers/shared/authorAccess.ts).
-[`ContainerKekRepairRequiredError`](../../../packages/client-sdk/src/data/documents/shared/containerKek/containerKekCurrency.ts)
-and its subclass `ContainerKekRepairInaccessibleError` are exported for
-`instanceof` checks. A local create or move whose path would exceed the readable
-length throws
+`container_path_changed` hint. A local create or move whose path would exceed
+the readable length throws
 [`ContainerPathTooDeepError`](../../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts)
 (`code` `container_path_too_deep`) before anything is queued; hosts can map that
 code to a specific message. A queued move the API refuses with that code is
 abandoned and its previous placement restored.
 
 Principal rotations and membership changes rematerialize every retained group
-grant against the new current principal head in the same transaction, so
-[`recoverKeyringEntryFromWraps`](../../../packages/client-sdk/src/data/documents/shared/containerKek/keyringRebuild.ts)
-resolves group-addressed anchors through current verified principal policies.
+grant against the new current principal head in the same transaction, resolving
+group-addressed anchors through current verified principal policies.
 Rematerialization wraps only a container's current epoch: an older epoch whose
 only anchor is a group wrap from before a principal key rotation fails with
-`HistoricalWrapUnavailableError` (`principal-key-unreachable`). See
+`principal-key-unreachable`. See
 [keying-design.md](../../keying-design/container-keks.md#container-key-epoch-database-row).
 
 ### Principal identity contracts
@@ -412,9 +389,9 @@ bounds, self-admission, cycles, and forward-only chains cannot establish trust.
 An otherwise valid but unauthenticated target raises
 [`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts)
 before the mutation; availability errors propagate separately. For group adds,
-Members advancing between proof and mutation raises retryable
-[`ProjectionDependencyUnavailableError`](../../../packages/client-sdk/src/data/shared/dependencyUnavailable.ts);
-the caller must retry against the new head. Share admission is checked against
+Members advancing between proof and mutation raises a retryable projection
+dependency unavailable error; the caller must retry against the new head. Share
+admission is checked against
 the head current at admission and is not rechecked before the share. Bundle and
 current or signed-root-verified historical envelope contradictions raise
 `hash_mismatch`. Signer-pin conflicts remain hard verification failures; policy

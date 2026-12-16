@@ -50,16 +50,12 @@
       "bytes": 16474
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 837,
-      "bytes": 62194
+      "lines": 814,
+      "bytes": 59717
     },
     "docs/limits-hard.md": {
       "lines": 313,
       "bytes": 52242
-    },
-    "docs/subsystems.md": {
-      "lines": 154,
-      "bytes": 42023
     },
     "formal/tla/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -82,12 +78,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 613,
-      "bytes": 18838
+      "lines": 553,
+      "bytes": 17301
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 601,
-      "bytes": 41661
+      "lines": 564,
+      "bytes": 37238
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,
@@ -128,9 +124,6 @@
       "biomeIgnore": 1
     },
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
-      "biomeIgnore": 1
-    },
-    "packages/client-sdk/src/workflows/containers/child/revoke.ts": {
       "biomeIgnore": 1
     }
   }

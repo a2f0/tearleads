@@ -15,7 +15,6 @@ import {
   localKeyringSurface,
   organizationClientSurface,
   organizationReadModelSurface,
-  principalPolicyContractsSurface,
   principalPolicySurface,
   purchasesSurface,
   registrationSurface,
@@ -35,7 +34,6 @@ import {
   identityTables,
   keyingVerificationTables,
   organizationReadModelTables,
-  principalPolicyContractsTables,
   principalPolicyTables,
   securityIncidentTables,
 } from "./clientSdkTables";
@@ -49,9 +47,8 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
   {
     name: "Document Projection Contracts",
     package: "client-sdk",
-    responsibility:
-      "Verified document projection reads, container KEK path resolution and wrapping, content-record keys and crypto, document readers and response decoding, and the document sync wire contracts that container, blob, and document workflows share.",
-    seam: "data/documents/shared/projection; data/documents/shared/containerKek",
+    responsibility: "Public stable document ID derivation helpers.",
+    seam: "data/documents/shared/stableDocumentId",
     paths: [`${sdk}/data/documents/shared/`],
     surface: documentProjectionContractsSurface,
   },
@@ -226,16 +223,9 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Principal Policy (client)",
     package: "client-sdk",
     responsibility:
-      "Client-side principal policy workflow operations, admin-signer resolution, principal-policy crypto helpers, and their SQLite persistence.",
-    seam: "workflows/principals",
-    paths: [
-      `${sdk}/workflows/principals/`,
-      `${sdk}/data/principals/`,
-      `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
-      `${sdk}/data/persistence/principalHistory/`,
-      `${sdk}/data/persistence/principalKeys/`,
-      `${sdk}/data/persistence/principalPolicy/`,
-    ],
+      "Principal mutation journal error/shape contracts and initial group policy request builders.",
+    seam: "data/principals",
+    paths: [`${sdk}/data/principals/`],
     surface: principalPolicySurface,
     tables: principalPolicyTables,
   },
@@ -285,19 +275,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     paths: [`${sdk}/data/sqlite/`, `${sdk}/sqlite/`],
   },
   {
-    name: "Principal Policy Contracts",
-    package: "client-sdk",
-    responsibility:
-      "The principal-policy contracts verification builds on: organization authority descriptors, policy evidence and state selection, full member identity commitment checks, admin-signer resolution, and the grant retirements acknowledged policies record.",
-    seam: "data/principalContracts modules; principalGrantRetirementPersistence",
-    paths: [
-      `${sdk}/data/principalContracts/`,
-      `${sdk}/data/persistence/principalContracts/`,
-    ],
-    surface: principalPolicyContractsSurface,
-    tables: principalPolicyContractsTables,
-  },
-  {
     name: "Sync Coordination",
     package: "client-sdk",
     responsibility:
@@ -310,16 +287,9 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Keying Verification",
     package: "client-sdk",
     responsibility:
-      "Client-side cryptographic verification of server writer/access-manifest/link-set projections, canonical-record decode, access-level helpers, stable resource-id derivation, and the checkpoints and bindings it persists.",
-    seam: "data/keyingProjectionVerification facade",
-    paths: [
-      `${sdk}/data/keyingProjectionVerification/`,
-      `${sdk}/data/keying/`,
-      `${sdk}/data/persistence/keyingCheckpoints/`,
-      `${sdk}/data/persistence/organizationFounderPersistence.ts`,
-      `${sdk}/data/persistence/verifiedManifestBundlePersistence.ts`,
-      `${sdk}/data/persistence/verifiedCitations/`,
-    ],
+      "Stable UUID derivation and projection verification cancellation error contracts.",
+    seam: "data/keying; data/keyingProjectionVerification/cancellation",
+    paths: [`${sdk}/data/keyingProjectionVerification/`, `${sdk}/data/keying/`],
     surface: keyingVerificationSurface,
     tables: keyingVerificationTables,
   },
@@ -337,18 +307,15 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "SDK Shared Utilities",
     package: "client-sdk",
     responsibility:
-      "Helpers every layer uses with no subsystem of their own: error messages, record readers, synchronous @tearleads/core RPC clients, User Timing measures, the listener-set subscription primitive, per-key work queues, cancellable reads, timestamp selection, and the workflow runtime input contract.",
+      "Helpers every layer uses with no subsystem of their own: error messages, record readers, synchronous @tearleads/core RPC clients, User Timing measures, the listener-set subscription primitive, per-key work queues, and the workflow runtime input contract.",
     seam: "direct import",
     paths: [
-      `${sdk}/data/shared/dependencyUnavailable.ts`,
       `${sdk}/data/shared/errorMessage.ts`,
       `${sdk}/data/shared/recordReaders.ts`,
       `${sdk}/data/shared/rustClient.ts`,
       `${sdk}/data/shared/userTiming.ts`,
       `${sdk}/data/shared/listenerSet.ts`,
       `${sdk}/data/shared/keyedQueue.ts`,
-      `${sdk}/data/shared/unwrapSecretKeys.ts`,
-      `${sdk}/data/shared/waitForRead.ts`,
       `${sdk}/workflows/shared/`,
     ],
   },

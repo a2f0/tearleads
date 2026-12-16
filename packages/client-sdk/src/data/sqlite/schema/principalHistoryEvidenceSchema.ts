@@ -69,7 +69,7 @@ export const principalHistoryPrefixes = sqliteTable(
 );
 
 /** Match the held-state query to its expression index, including corrupt rows. */
-export function principalHistoryEntryStateHashJson(column: SQLWrapper) {
+function principalHistoryEntryStateHashJson(column: SQLWrapper) {
   return sql<string>`json_extract(CASE WHEN json_valid(${column}) THEN ${column} END, '$.state.stateHash')`;
 }
 
