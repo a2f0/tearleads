@@ -19,6 +19,10 @@ import {
   ENGINE_WASM_PATH,
 } from "./engineWasm.testUtils";
 import { decodeVersionInfo, unwrapEnvelope } from "./engineWasmDecoders";
+import {
+  assertBoundedPayload,
+  assertStreamChunkBounds,
+} from "./engineWasmState";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
 import { TearleadsCoreError } from "./rpc";
@@ -386,5 +390,30 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
     }
     expect(toOptionalUint32(0, "limit")).toBe(0);
     expect(toOptionalUint32(0xffff_ffff, "limit")).toBe(0xffff_ffff);
+
+    let chunkErr: unknown;
+    try {
+      assertStreamChunkBounds(new Uint8Array(0));
+    } catch (err: unknown) {
+      chunkErr = err;
+    }
+    expect(chunkErr).toBeInstanceOf(TearleadsCoreError);
+    expect((chunkErr as TearleadsCoreError).code).toBe(
+      ErrorCode.INVALID_ARGUMENT,
+    );
+
+    let payloadErr: unknown;
+    try {
+      assertBoundedPayload(
+        { byteLength: 256 * 1024 * 1024 + 1 } as Uint8Array,
+        "blob payload",
+      );
+    } catch (err: unknown) {
+      payloadErr = err;
+    }
+    expect(payloadErr).toBeInstanceOf(TearleadsCoreError);
+    expect((payloadErr as TearleadsCoreError).code).toBe(
+      ErrorCode.INVALID_ARGUMENT,
+    );
   });
 });

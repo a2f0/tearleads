@@ -18,6 +18,7 @@ import type {
   EngineDomainMethods,
 } from "./engineCommandTypes";
 import { createAsyncMutationMethods } from "./engineMutationMethods";
+import { createAsyncEngineProtoMethods } from "./engineProtoMethods";
 import { createAsyncQueryMethods } from "./engineQueryMethods";
 import { createAsyncSessionMethods } from "./engineSessionMethods";
 import {
@@ -52,6 +53,7 @@ import {
 } from "./engineWasmDecoders";
 import { assertBoundedPayload } from "./engineWasmState";
 import { createAsyncWorkflowMethods } from "./engineWorkflowMethods";
+import type { CoreAsyncTransport } from "./transport";
 
 export type AsyncEngineCallJson = (
   method: string,
@@ -423,11 +425,14 @@ function createAsyncBlobAndBackupMethods(
 /**
  * Builds an async typed Rust engine client over any remote `callJson` channel
  * (such as Electrobun's loopback native bridge or Capacitor's Android/iOS
- * plugin bridge invoking `tearleads_native_engine_call`).
+ * plugin bridge invoking `tearleads_native_engine_call`). When `protoTransport`
+ * is provided, all migrated `tearleads.engine.*` methods dispatch over binary
+ * Protobuf (`tearleads_native_engine_proto_call`) with zero base64 encoding.
  */
 export function createAsyncEngineHost(
   callJson: AsyncEngineCallJson,
   runtimePeerSeed?: string,
+  protoTransport?: CoreAsyncTransport,
 ): AsyncEngineHost {
   const peerSeed =
     runtimePeerSeed && runtimePeerSeed.length > 0
@@ -443,5 +448,6 @@ export function createAsyncEngineHost(
     ...createAsyncWorkflowMethods(callJson, peerSeed),
     ...createAsyncProjectionAndOrgMethods(callJson),
     ...createAsyncSyncMethods(callJson, peerSeed),
+    ...(protoTransport ? createAsyncEngineProtoMethods(protoTransport) : {}),
   };
 }

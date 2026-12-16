@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ResolveBillingViewResponse } from "./billing_pb";
 import { ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema } from "./billing_pb";
-import type { CoreWasmTransport } from "../../../../../transport";
-import { assertWellFormedString, callCoreRpc } from "../../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../../transport";
+import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../../rpc";
 
 /**
  * Optional commercial billing service for hosted builds, gated behind the
@@ -24,6 +24,26 @@ export function createEngineBillingServiceClient(transport: CoreWasmTransport): 
     resolveBillingView(request) {
       assertWellFormedString("billing.organization id", request?.billing?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView", ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * Optional commercial billing service for hosted builds, gated behind the
+ * Cargo `billing` feature so open-source builds compile and ship with zero
+ * billing, Stripe, or RevenueCat code or symbols.
+ *
+ * @generated from service tearleads.engine.billing.v1.EngineBillingService
+ */
+export interface AsyncEngineBillingServiceClient {
+  readonly resolveBillingView: (request?: MessageInitShape<typeof ResolveBillingViewRequestSchema>) => Promise<ResolveBillingViewResponse>;
+}
+
+export function createAsyncEngineBillingServiceClient(transport: CoreAsyncTransport): AsyncEngineBillingServiceClient {
+  return {
+    async resolveBillingView(request) {
+      assertWellFormedString("billing.organization id", request?.billing?.organizationId);
+      return callCoreRpcAsync(transport, "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView", ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema, request);
     },
   };
 }

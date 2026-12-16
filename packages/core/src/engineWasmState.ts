@@ -1,3 +1,6 @@
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { TearleadsCoreError } from "./rpc";
+
 /** Exported 7-symbol C ABI surface of `tearleads_engine_wasm.wasm`. */
 export interface TearleadsEngineWasmExports {
   readonly memory: WebAssembly.Memory;
@@ -78,7 +81,8 @@ export const MAX_ENGINE_WASM_REQUEST_BYTES = 360 * 1024 * 1024;
 
 export function assertBoundedPayload(bytes: Uint8Array, label: string): void {
   if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
-    throw new Error(
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
       `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
     );
   }
@@ -89,7 +93,8 @@ export function assertStreamChunkBounds(bytes: Uint8Array): void {
     bytes.byteLength === 0 ||
     bytes.byteLength > MAX_BACKUP_STREAM_CHUNK_BYTES
   ) {
-    throw new Error(
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
       `Backup stream chunk byteLength (${bytes.byteLength}) must be in 1..=${MAX_BACKUP_STREAM_CHUNK_BYTES}.`,
     );
   }

@@ -42,9 +42,11 @@ use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::req_b64_bytes;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::db_characteristics::collect_database_characteristics;
 
 /// JSON command wrapper around [`collect_database_characteristics`].
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
     host: &H,

@@ -265,4 +265,4 @@ export { SliceId } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { TearleadsCoreError } from "./rpc";
-export type { CoreWasmTransport } from "./transport";
+export type { CoreAsyncTransport, CoreWasmTransport } from "./transport";

@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { AbortBackupSessionResponse, AppendBackupRestoreChunkResponse, BeginBackupExportResponse, BeginBackupRestoreResponse, ExportBackupResponse, FinishBackupExportResponse, FinishBackupRestoreResponse, InspectBackupResponse, ReadBackupExportChunkResponse, RestoreBackupResponse } from "./backup_pb";
 import { AbortBackupSessionRequestSchema, AbortBackupSessionResponseSchema, AppendBackupRestoreChunkRequestSchema, AppendBackupRestoreChunkResponseSchema, BeginBackupExportRequestSchema, BeginBackupExportResponseSchema, BeginBackupRestoreRequestSchema, BeginBackupRestoreResponseSchema, ExportBackupRequestSchema, ExportBackupResponseSchema, FinishBackupExportRequestSchema, FinishBackupExportResponseSchema, FinishBackupRestoreRequestSchema, FinishBackupRestoreResponseSchema, InspectBackupRequestSchema, InspectBackupResponseSchema, ReadBackupExportChunkRequestSchema, ReadBackupExportChunkResponseSchema, RestoreBackupRequestSchema, RestoreBackupResponseSchema } from "./backup_pb";
-import type { CoreWasmTransport } from "../../../../transport";
-import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
+import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
  * Synchronous and chunked-streaming `.tbu` v19 backup export, manifest
@@ -81,6 +81,83 @@ export function createEngineBackupServiceClient(transport: CoreWasmTransport): E
     abortBackupSession(request) {
       assertWellFormedString("session id", request?.sessionId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineBackupService/AbortBackupSession", AbortBackupSessionRequestSchema, AbortBackupSessionResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * Synchronous and chunked-streaming `.tbu` v19 backup export, manifest
+ * inspection, and verified restore over binary Protobuf (zero base64).
+ *
+ * @generated from service tearleads.engine.v1.EngineBackupService
+ */
+export interface AsyncEngineBackupServiceClient {
+  readonly exportBackup: (request?: MessageInitShape<typeof ExportBackupRequestSchema>) => Promise<ExportBackupResponse>;
+  readonly inspectBackup: (request?: MessageInitShape<typeof InspectBackupRequestSchema>) => Promise<InspectBackupResponse>;
+  readonly restoreBackup: (request?: MessageInitShape<typeof RestoreBackupRequestSchema>) => Promise<RestoreBackupResponse>;
+  readonly beginBackupExport: (request?: MessageInitShape<typeof BeginBackupExportRequestSchema>) => Promise<BeginBackupExportResponse>;
+  readonly readBackupExportChunk: (request?: MessageInitShape<typeof ReadBackupExportChunkRequestSchema>) => Promise<ReadBackupExportChunkResponse>;
+  readonly finishBackupExport: (request?: MessageInitShape<typeof FinishBackupExportRequestSchema>) => Promise<FinishBackupExportResponse>;
+  readonly beginBackupRestore: (request?: MessageInitShape<typeof BeginBackupRestoreRequestSchema>) => Promise<BeginBackupRestoreResponse>;
+  readonly appendBackupRestoreChunk: (request?: MessageInitShape<typeof AppendBackupRestoreChunkRequestSchema>) => Promise<AppendBackupRestoreChunkResponse>;
+  readonly finishBackupRestore: (request?: MessageInitShape<typeof FinishBackupRestoreRequestSchema>) => Promise<FinishBackupRestoreResponse>;
+  readonly abortBackupSession: (request?: MessageInitShape<typeof AbortBackupSessionRequestSchema>) => Promise<AbortBackupSessionResponse>;
+}
+
+export function createAsyncEngineBackupServiceClient(transport: CoreAsyncTransport): AsyncEngineBackupServiceClient {
+  return {
+    async exportBackup(request) {
+      assertWellFormedString("password", request?.password);
+      assertWellFormedString("database id", request?.databaseId);
+      assertWellFormedString("signing fingerprint", request?.signingFingerprint);
+      assertWellFormedString("user agent", request?.userAgent);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/ExportBackup", ExportBackupRequestSchema, ExportBackupResponseSchema, request);
+    },
+    async inspectBackup(request) {
+      assertWellFormedString("password", request?.password);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/InspectBackup", InspectBackupRequestSchema, InspectBackupResponseSchema, request);
+    },
+    async restoreBackup(request) {
+      assertWellFormedString("password", request?.password);
+      assertWellFormedString("trust domain", request?.trustDomain);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/RestoreBackup", RestoreBackupRequestSchema, RestoreBackupResponseSchema, request);
+    },
+    async beginBackupExport(request) {
+      assertWellFormedString("password", request?.password);
+      assertWellFormedString("database id", request?.databaseId);
+      assertWellFormedString("signing fingerprint", request?.signingFingerprint);
+      assertWellFormedString("user agent", request?.userAgent);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/BeginBackupExport", BeginBackupExportRequestSchema, BeginBackupExportResponseSchema, request);
+    },
+    async readBackupExportChunk(request) {
+      assertWellFormedString("session id", request?.sessionId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/ReadBackupExportChunk", ReadBackupExportChunkRequestSchema, ReadBackupExportChunkResponseSchema, request);
+    },
+    async finishBackupExport(request) {
+      assertWellFormedString("session id", request?.sessionId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/FinishBackupExport", FinishBackupExportRequestSchema, FinishBackupExportResponseSchema, request);
+    },
+    async beginBackupRestore(request) {
+      assertWellFormedString("password", request?.password);
+      assertWellFormedString("trust domain", request?.trustDomain);
+      assertWellFormedString("encryption.blob namespace", request?.encryption?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/BeginBackupRestore", BeginBackupRestoreRequestSchema, BeginBackupRestoreResponseSchema, request);
+    },
+    async appendBackupRestoreChunk(request) {
+      assertWellFormedString("session id", request?.sessionId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/AppendBackupRestoreChunk", AppendBackupRestoreChunkRequestSchema, AppendBackupRestoreChunkResponseSchema, request);
+    },
+    async finishBackupRestore(request) {
+      assertWellFormedString("session id", request?.sessionId);
+      assertWellFormedString("password", request?.password);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/FinishBackupRestore", FinishBackupRestoreRequestSchema, FinishBackupRestoreResponseSchema, request);
+    },
+    async abortBackupSession(request) {
+      assertWellFormedString("session id", request?.sessionId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineBackupService/AbortBackupSession", AbortBackupSessionRequestSchema, AbortBackupSessionResponseSchema, request);
     },
   };
 }

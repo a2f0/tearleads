@@ -17,6 +17,7 @@ import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
   ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
 } from "./nativeBridgeProtocol";
 import { NativeEngineManager } from "./nativeEngineManager";
@@ -145,6 +146,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let keystoreManager: NativeKeystoreManager;
   let handler: (req: Request) => Promise<Response | null>;
   let bridgeClient: ReturnType<typeof createElectrobunNativeBridgeClient>;
+  let seenPaths: string[] = [];
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-e2e-"));
@@ -178,9 +180,11 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       keystoreManager,
     });
 
+    seenPaths = [];
     bridgeClient = createElectrobunNativeBridgeClient(
       token,
       async (path, init) => {
+        seenPaths.push(path);
         const headers = new Headers(init?.headers);
         headers.set("host", "127.0.0.1:3002");
         headers.set("origin", "http://127.0.0.1:3002");
@@ -248,6 +252,30 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
         storageKey: "eb/slot-1",
       });
       expect(readRes).toEqual({ bytes: blobPayload, kind: "blobRead" });
+
+      const exported = await client.dispatch({
+        method: "exportBackup",
+        options: { password: "electrobun-proto-backup-pass" },
+      });
+      expect(exported.kind).toBe("backupExported");
+      if (exported.kind === "backupExported") {
+        const inspected = await client.dispatch({
+          archiveBytes: exported.result.bytes,
+          method: "inspectBackup",
+          password: "electrobun-proto-backup-pass",
+        });
+        expect(inspected.kind).toBe("backupInspected");
+        if (inspected.kind === "backupInspected") {
+          expect(inspected.result.encrypted).toBe(true);
+          expect(inspected.result.rowCount).toBeGreaterThanOrEqual(2);
+        }
+      }
+      // Migrated RPCs (migrateSchema, listSliceRevisions, writeBlob, readBlob,
+      // exportBackup, inspectBackup) must route over the binary Protobuf path.
+      expect(
+        seenPaths.filter((p) => p === ELECTROBUN_NATIVE_ENGINE_PROTO_PATH)
+          .length,
+      ).toBeGreaterThanOrEqual(6);
     } finally {
       await client.close();
     }
@@ -312,6 +340,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   test("rejects unauthenticated requests at the bridge handler", async () => {
     for (const path of [
       ELECTROBUN_NATIVE_ENGINE_PATH,
+      ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
       ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
     ]) {
       const response = await handler(

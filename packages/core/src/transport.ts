@@ -19,3 +19,19 @@ export interface CoreWasmTransport {
   readonly dispatch: (requestBytes: Uint8Array) => Uint8Array;
   readonly coreVersion: () => string;
 }
+
+/**
+ * Asynchronous binary transport contract for remote stateful engine hosts
+ * (Electrobun loopback bridge, Capacitor native plugin bridge, or future
+ * out-of-process transports) executing `tearleads.core.v1.RpcRequest` bytes
+ * against `tearleads_native_engine_proto_call`.
+ *
+ * Buffer ownership matches {@link CoreWasmTransport}: `callCoreRpcAsync`
+ * zeroes `requestBytes` after `dispatch` settles and zeroes the returned
+ * response buffer after copying decoded fields. Implementations must not
+ * retain references to `requestBytes` after resolving and must resolve to a
+ * freshly owned `Uint8Array`.
+ */
+export interface CoreAsyncTransport {
+  readonly dispatch: (requestBytes: Uint8Array) => Promise<Uint8Array>;
+}

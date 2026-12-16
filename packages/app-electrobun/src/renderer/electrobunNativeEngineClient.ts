@@ -8,7 +8,11 @@ import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
 } from "app/host/AppHostConfig";
-import { ELECTROBUN_NATIVE_ENGINE_PATH } from "../nativeBridgeProtocol";
+import {
+  ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+} from "../nativeBridgeProtocol";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 function encodeSmallBytesBase64(bytes: Uint8Array): string {
@@ -111,6 +115,13 @@ export async function createElectrobunNativeEngineClient(
           );
         }
         return envelope.responseJson;
+      },
+      callRawProto(requestBytes) {
+        return bridge.postBinary(
+          ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+          requestBytes,
+          { [ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]: connectionId },
+        );
       },
       async close() {
         await bridge.postJson(

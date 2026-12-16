@@ -16,8 +16,11 @@ function printServiceInterface(
   f: GeneratedFile,
   service: DescService,
   messageInitShape: ImportSymbol,
+  isAsync: boolean,
 ): void {
-  const clientInterfaceName = `${service.name}Client`;
+  const clientInterfaceName = isAsync
+    ? `Async${service.name}Client`
+    : `${service.name}Client`;
   f.print(f.jsDoc(service));
   f.print(f.export("interface", clientInterfaceName), " {");
   for (const method of service.methods) {
@@ -36,7 +39,7 @@ function printServiceInterface(
       "<typeof ",
       reqSchema,
       ">) => ",
-      respShape,
+      ...(isAsync ? ["Promise<", respShape, ">"] : [respShape]),
       ";",
     );
   }
@@ -138,9 +141,14 @@ function printServiceFactory(
   rpcImport: ImportSymbol,
   assertWellFormedImport: ImportSymbol | undefined,
   guardsByMethod: ReadonlyMap<string, readonly WellFormedGuard[]>,
+  isAsync: boolean,
 ): void {
-  const clientInterfaceName = `${service.name}Client`;
-  const factoryName = `create${service.name}Client`;
+  const clientInterfaceName = isAsync
+    ? `Async${service.name}Client`
+    : `${service.name}Client`;
+  const factoryName = isAsync
+    ? `createAsync${service.name}Client`
+    : `create${service.name}Client`;
   f.print(
     f.export("function", factoryName),
     "(transport: ",
@@ -154,12 +162,10 @@ function printServiceFactory(
     const reqSchema = f.importSchema(method.input);
     const respSchema = f.importSchema(method.output);
     const fullMethod = `${service.typeName}/${method.name}`;
-    f.print("    ", method.localName, "(request) {");
-    printMethodGuards(
-      f,
-      guardsByMethod.get(fullMethod) ?? [],
-      assertWellFormedImport,
-    );
+    const guards = guardsByMethod.get(fullMethod) ?? [];
+    const asyncPrefix = isAsync && guards.length > 0 ? "async " : "";
+    f.print("    ", asyncPrefix, method.localName, "(request) {");
+    printMethodGuards(f, guards, assertWellFormedImport);
     f.print(
       "      return ",
       rpcImport,
@@ -202,6 +208,13 @@ const plugin = createEcmaScriptPlugin({
         "../transport",
         true,
       );
+      const emitAsync = file.proto.package.startsWith("tearleads.engine.");
+      const asyncRpcImport = emitAsync
+        ? f.import("callCoreRpcAsync", "../rpc")
+        : undefined;
+      const asyncTransportImport = emitAsync
+        ? f.import("CoreAsyncTransport", "../transport", true)
+        : undefined;
       const guardsByMethod = collectFileGuards(file, requireWellFormedExt);
       const assertWellFormedImport =
         guardsByMethod.size > 0
@@ -209,7 +222,7 @@ const plugin = createEcmaScriptPlugin({
           : undefined;
 
       for (const service of file.services) {
-        printServiceInterface(f, service, messageInitShape);
+        printServiceInterface(f, service, messageInitShape, false);
         printServiceFactory(
           f,
           service,
@@ -217,7 +230,20 @@ const plugin = createEcmaScriptPlugin({
           rpcImport,
           assertWellFormedImport,
           guardsByMethod,
+          false,
         );
+        if (asyncTransportImport && asyncRpcImport) {
+          printServiceInterface(f, service, messageInitShape, true);
+          printServiceFactory(
+            f,
+            service,
+            asyncTransportImport,
+            asyncRpcImport,
+            assertWellFormedImport,
+            guardsByMethod,
+            true,
+          );
+        }
       }
     }
   },

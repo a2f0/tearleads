@@ -38,6 +38,7 @@ fn take_field(mut obj: Value, key: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_slice_revisions(state: &WasmEngineState) -> Value {
     let entries: Vec<Value> = state
         .all_slice_revisions()

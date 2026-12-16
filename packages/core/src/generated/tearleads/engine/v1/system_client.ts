@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ClearSessionResponse, GetDatabaseCharacteristicsResponse, GetVersionResponse, InstallBlobKeyResponse, MigrateSchemaResponse } from "./system_pb";
 import { ClearSessionRequestSchema, ClearSessionResponseSchema, GetDatabaseCharacteristicsRequestSchema, GetDatabaseCharacteristicsResponseSchema, GetVersionRequestSchema, GetVersionResponseSchema, InstallBlobKeyRequestSchema, InstallBlobKeyResponseSchema, MigrateSchemaRequestSchema, MigrateSchemaResponseSchema } from "./system_pb";
-import type { CoreWasmTransport } from "../../../../transport";
-import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
+import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
+import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
  * Engine runtime lifecycle, schema migration, blob-key installation, and
@@ -39,6 +39,41 @@ export function createEngineSystemServiceClient(transport: CoreWasmTransport): E
     },
     getDatabaseCharacteristics(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSystemService/GetDatabaseCharacteristics", GetDatabaseCharacteristicsRequestSchema, GetDatabaseCharacteristicsResponseSchema, request);
+    },
+  };
+}
+
+/**
+ * Engine runtime lifecycle, schema migration, blob-key installation, and
+ * local SQLite diagnostics.
+ *
+ * @generated from service tearleads.engine.v1.EngineSystemService
+ */
+export interface AsyncEngineSystemServiceClient {
+  readonly getVersion: (request?: MessageInitShape<typeof GetVersionRequestSchema>) => Promise<GetVersionResponse>;
+  readonly migrateSchema: (request?: MessageInitShape<typeof MigrateSchemaRequestSchema>) => Promise<MigrateSchemaResponse>;
+  readonly installBlobKey: (request?: MessageInitShape<typeof InstallBlobKeyRequestSchema>) => Promise<InstallBlobKeyResponse>;
+  readonly clearSession: (request?: MessageInitShape<typeof ClearSessionRequestSchema>) => Promise<ClearSessionResponse>;
+  readonly getDatabaseCharacteristics: (request?: MessageInitShape<typeof GetDatabaseCharacteristicsRequestSchema>) => Promise<GetDatabaseCharacteristicsResponse>;
+}
+
+export function createAsyncEngineSystemServiceClient(transport: CoreAsyncTransport): AsyncEngineSystemServiceClient {
+  return {
+    getVersion(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSystemService/GetVersion", GetVersionRequestSchema, GetVersionResponseSchema, request);
+    },
+    migrateSchema(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSystemService/MigrateSchema", MigrateSchemaRequestSchema, MigrateSchemaResponseSchema, request);
+    },
+    async installBlobKey(request) {
+      assertWellFormedString("blob namespace", request?.blobNamespace);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSystemService/InstallBlobKey", InstallBlobKeyRequestSchema, InstallBlobKeyResponseSchema, request);
+    },
+    clearSession(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSystemService/ClearSession", ClearSessionRequestSchema, ClearSessionResponseSchema, request);
+    },
+    getDatabaseCharacteristics(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSystemService/GetDatabaseCharacteristics", GetDatabaseCharacteristicsRequestSchema, GetDatabaseCharacteristicsResponseSchema, request);
     },
   };
 }

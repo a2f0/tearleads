@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { ErrorCode, TearleadsCoreError } from "@tearleads/core";
 import {
   buildTrappingEngineWasm,
   createFakeDb,
   createScopeBridge,
   createTrackingBackend,
 } from "./coLocatedRustEngine.testUtils";
+import { describeWorkerError } from "./coLocatedRustEngineDispatch";
 import {
   type CoLocatedRustEngineWorkerMessage,
   transitionCoLocatedRustEngineWorkerState,
@@ -383,5 +385,17 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     expect(result.ok).toBe(false);
     expect(counts).toEqual({ closed: 1, deleted: 0, opened: 1 });
     expect(host.state.status).toBe("closed");
+  });
+
+  test("describeWorkerError preserves TearleadsCoreError error code alongside message", () => {
+    expect(
+      describeWorkerError(
+        new TearleadsCoreError(ErrorCode.INVALID_ARGUMENT, "bad chunk size"),
+      ),
+    ).toBe("[INVALID_ARGUMENT] bad chunk size");
+    expect(
+      describeWorkerError(new TearleadsCoreError(ErrorCode.NOT_FOUND, "")),
+    ).toBe("[NOT_FOUND]");
+    expect(describeWorkerError(new Error("plain error"))).toBe("plain error");
   });
 });

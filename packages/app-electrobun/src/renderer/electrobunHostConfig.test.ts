@@ -12,6 +12,10 @@ function createStubBridgeClient(): {
   const postedPaths: string[] = [];
   let wipeCount = 0;
   const bridge: ElectrobunNativeBridgeClient = {
+    async postBinary(path) {
+      postedPaths.push(path);
+      return new Uint8Array();
+    },
     async postEmpty(path) {
       postedPaths.push(path);
     },

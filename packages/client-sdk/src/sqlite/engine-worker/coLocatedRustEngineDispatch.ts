@@ -1,3 +1,4 @@
+import { ErrorCode, TearleadsCoreError } from "@tearleads/core";
 import type {
   EngineDomainMethods,
   EngineSliceMethods,
@@ -155,6 +156,12 @@ export type CoLocatedRustEngineCommandRequest = OmitCommandId<
 >;
 
 export function describeWorkerError(error: unknown): string {
+  if (error instanceof TearleadsCoreError) {
+    const codeName = ErrorCode[error.code] ?? String(error.code);
+    return error.message.length > 0
+      ? `[${codeName}] ${error.message}`
+      : `[${codeName}]`;
+  }
   return error instanceof Error && error.message.length > 0
     ? error.message
     : String(error);

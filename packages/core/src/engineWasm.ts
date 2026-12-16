@@ -60,10 +60,12 @@ export type {
   EngineSetContainerIconInput,
 } from "./engineMutationTypes";
 export {
+  type AsyncEngineProtoClients,
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
   BlobThumbnailStatus,
+  createAsyncEngineProtoClients,
   createEngineProtoClients,
   type EngineProtoClients,
   OrganizationBillingPhaseKind,
@@ -301,6 +303,7 @@ export type {
   EngineSetContainerPrimaryDocumentResult,
   EngineWorkflowMethods,
 } from "./engineWorkflowTypes";
+export type { CoreAsyncTransport } from "./transport";
 
 /**
  * Instantiates `tearleads_engine_wasm.wasm` synchronously inside a browser

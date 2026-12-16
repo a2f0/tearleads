@@ -13,6 +13,12 @@ import {
 
 const hasNativeLibrary = isNativeLibraryAvailable();
 
+const stubEngineHandle = () => ({
+  callRawJson: () => "{}",
+  callRawProto: () => new Uint8Array(),
+  close() {},
+});
+
 describe("NativeEngineManager (stub backend)", () => {
   let rootDir = "";
 
@@ -29,6 +35,7 @@ describe("NativeEngineManager (stub backend)", () => {
     const backend: NativeEngineBackend = {
       openMemory: () => ({
         callRawJson: (req) => JSON.stringify({ ok: true, result: { req } }),
+        callRawProto: (req) => new Uint8Array(req),
         close: () => {
           closedCount += 1;
         },
@@ -89,6 +96,12 @@ describe("NativeEngineManager (stub backend)", () => {
       params: { requestJson: '{"method":"version","params":{}}' },
     });
     expect(callRes.ok).toBe(true);
+    expect(
+      await manager.handleProtoCall("mem-1", new Uint8Array([7, 8, 9])),
+    ).toEqual({ ok: true, responseBytes: new Uint8Array([7, 8, 9]) });
+    expect(
+      await manager.handleProtoCall("missing", new Uint8Array([1])),
+    ).toMatchObject({ ok: false, status: 400 });
     manager.closeAll();
   });
 
@@ -96,14 +109,11 @@ describe("NativeEngineManager (stub backend)", () => {
     const events: string[] = [];
     const manager = new NativeEngineManager({
       backend: {
-        openMemory: () => ({
-          callRawJson: () => '{"ok":true,"result":{}}',
-          close: () => undefined,
-        }),
+        openMemory: stubEngineHandle,
         openPersistent: (dbFile) => {
           events.push(`open:${dbFile}`);
           return {
-            callRawJson: () => '{"ok":true,"result":{}}',
+            ...stubEngineHandle(),
             close: () => {
               events.push(`close:${dbFile}`);
             },
@@ -150,8 +160,8 @@ describe("NativeEngineManager (stub backend)", () => {
   test("counts queued persistent opens as active so sibling wipeStorage refuses the race", async () => {
     const manager = new NativeEngineManager({
       backend: {
-        openMemory: () => ({ callRawJson: () => "{}", close() {} }),
-        openPersistent: () => ({ callRawJson: () => "{}", close() {} }),
+        openMemory: stubEngineHandle,
+        openPersistent: stubEngineHandle,
       },
       engineDir: join(rootDir, "native-engine-queued"),
     });
@@ -216,8 +226,8 @@ describe("NativeEngineManager (stub backend)", () => {
     const engineDir = join(rootDir, "native-engine-unopened-delete");
     const manager = new NativeEngineManager({
       backend: {
-        openMemory: () => ({ callRawJson: () => "{}", close() {} }),
-        openPersistent: () => ({ callRawJson: () => "{}", close() {} }),
+        openMemory: stubEngineHandle,
+        openPersistent: stubEngineHandle,
       },
       engineDir,
     });
