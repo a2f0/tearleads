@@ -79,11 +79,21 @@ impl ProtoHarness {
         request: &Req,
         expected: ErrorCode,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let _ = self.expect_err_message(method, request, expected)?;
+        Ok(())
+    }
+
+    pub(crate) fn expect_err_message<Req: tearleads_proto::Message>(
+        &mut self,
+        method: &str,
+        request: &Req,
+        expected: ErrorCode,
+    ) -> Result<String, Box<dyn std::error::Error>> {
         let resp = self.call_raw(method, request)?;
         match &resp.result {
             Some(rpc_response::Result::Error(err)) => {
                 assert_eq!(err.code, i32::from(expected));
-                Ok(())
+                Ok(err.message.clone())
             }
             other => Err(format!("expected error {expected:?}, got {other:?}").into()),
         }

@@ -1,28 +1,16 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import {
   createAsyncEngineHost,
-  createEngineWasmHost,
   dirtyEngineSlicesForMethod,
 } from "./engineWasm";
-import {
-  createBunSqliteAdapter,
-  createMemoryBlobStore,
-  ENGINE_WASM_PATH,
-} from "./engineWasm.testUtils";
+import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
 
 describe("engine-wasm interactive sessions, history/blame, and backfill", () => {
   test("open, edit, inspect history/blame, backfill, and close over live WASM", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const db = new Database(":memory:");
     let fakeNowMs = 1_775_044_800_000;
-    const host = createEngineWasmHost({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
+    const { close, db, host } = await openMemoryEngineWasmHost({
       nowMs: () => fakeNowMs,
       runtimePeerSeed: "ts-test-seed",
-      wasmModule: wasmBytes,
     });
 
     try {
@@ -133,8 +121,7 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
         localId: "doc-ts-1",
       });
     } finally {
-      host.dispose();
-      db.close();
+      close();
     }
   });
 
@@ -230,13 +217,8 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
   });
 
   test("syncInstallCredentials sets credentialsInstalled, defaults runtimePeerSeed, and clears on logout", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const db = new Database(":memory:");
-    const host = createEngineWasmHost({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
+    const { close, host } = await openMemoryEngineWasmHost({
       runtimePeerSeed: "ts-creds-seed",
-      wasmModule: wasmBytes,
     });
     const fakePubB64 = Buffer.from(new Uint8Array(2592).fill(1)).toString(
       "base64",
@@ -295,8 +277,7 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       const loggedOut = host.syncLogout();
       expect(loggedOut.credentialsInstalled).toBe(false);
     } finally {
-      host.dispose();
-      db.close();
+      close();
     }
 
     const calls: Array<{ method: string; params: Record<string, unknown> }> =

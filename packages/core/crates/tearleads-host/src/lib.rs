@@ -38,7 +38,6 @@ mod store_lock_sys;
 pub mod targets;
 /// Mountable Virtual Filesystem read projection over SQLite + blobs + Loro.
 pub mod vfs;
-mod vfs_render;
 /// Virtual Filesystem sync-ready in-place note updates (`vfs_update_note`) and tree export.
 pub mod vfs_write;
 /// Native WebSocket transport port (`tungstenite` + OS-native TLS + non-blocking poll).

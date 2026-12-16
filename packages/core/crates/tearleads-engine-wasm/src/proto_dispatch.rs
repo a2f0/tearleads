@@ -9,7 +9,7 @@
 use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
     dispatch_engine_backup_service, dispatch_engine_blob_service, dispatch_engine_slice_service,
-    dispatch_engine_system_service, dispatch_engine_thumbnail_service,
+    dispatch_engine_system_service, dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::{DecodeError, Message as _};
@@ -134,6 +134,13 @@ pub fn dispatch_engine_proto_with_state<H: EngineHostCallbacks>(
     response.encode_to_vec()
 }
 
+type EngineServiceDispatcher<'ctx, H> = fn(
+    &mut EngineDispatchCtx<'ctx, H>,
+    &str,
+    &[u8],
+    fn(DecodeError) -> EngineProtoError,
+) -> Option<Result<Vec<u8>, EngineProtoError>>;
+
 fn dispatch_decoded_request<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -142,45 +149,19 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
     let method = request.method.as_str();
     let payload = request.payload.as_slice();
     let mut ctx = EngineDispatchCtx { host, state };
-
-    let dispatched =
-        dispatch_engine_system_service(&mut ctx, method, payload, EngineProtoError::from_decode)
-            .or_else(|| {
-                dispatch_engine_blob_service(
-                    &mut ctx,
-                    method,
-                    payload,
-                    EngineProtoError::from_decode,
-                )
-            })
-            .or_else(|| {
-                dispatch_engine_thumbnail_service(
-                    &mut ctx,
-                    method,
-                    payload,
-                    EngineProtoError::from_decode,
-                )
-            })
-            .or_else(|| {
-                dispatch_engine_slice_service(
-                    &mut ctx,
-                    method,
-                    payload,
-                    EngineProtoError::from_decode,
-                )
-            })
-            .or_else(|| {
-                dispatch_engine_backup_service(
-                    &mut ctx,
-                    method,
-                    payload,
-                    EngineProtoError::from_decode,
-                )
-            });
-    #[cfg(feature = "billing")]
-    let dispatched = dispatched.or_else(|| {
-        dispatch_engine_billing_service(&mut ctx, method, payload, EngineProtoError::from_decode)
-    });
+    let dispatchers: &[EngineServiceDispatcher<'_, H>] = &[
+        dispatch_engine_system_service,
+        dispatch_engine_blob_service,
+        dispatch_engine_thumbnail_service,
+        dispatch_engine_slice_service,
+        dispatch_engine_backup_service,
+        dispatch_engine_vfs_service,
+        #[cfg(feature = "billing")]
+        dispatch_engine_billing_service,
+    ];
+    let dispatched = dispatchers
+        .iter()
+        .find_map(|dispatch| dispatch(&mut ctx, method, payload, EngineProtoError::from_decode));
 
     match dispatched {
         Some(Ok(bytes)) => RpcResponse {

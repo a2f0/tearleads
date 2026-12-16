@@ -84,13 +84,17 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 peer_id,
                 &now_iso,
             )?;
-            io.write_stdout_line(&printable(&format!(
-                "Updated {} ({}, {} bytes, queued update {}).",
-                outcome.file_name,
-                outcome.document_id,
-                outcome.byte_length,
-                outcome.queued_update_id
-            )))?;
+            let summary = match outcome.queued_update_id {
+                Some(ref update_id) => format!(
+                    "Updated {} ({}, {} bytes, queued update {update_id}).",
+                    outcome.file_name, outcome.document_id, outcome.byte_length
+                ),
+                None => format!(
+                    "Unchanged {} ({}, {} bytes, no update queued).",
+                    outcome.file_name, outcome.document_id, outcome.byte_length
+                ),
+            };
+            io.write_stdout_line(&printable(&summary))?;
             Ok(())
         }
     };

@@ -1,12 +1,9 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import { decodeDatabaseCharacteristics } from "./engineQueryDecoders";
 import {
   BlobThumbnailStatus,
   createEngineProtoClients,
-  createEngineWasmHost,
   type EngineProtoClients,
   EngineWasmTrappedError,
   OrganizationBillingPhaseKind,
@@ -14,9 +11,8 @@ import {
   OrganizationBillingSubscriptionSource,
 } from "./engineWasm";
 import {
-  createBunSqliteAdapter,
-  createMemoryBlobStore,
-  ENGINE_WASM_PATH,
+  captureCoreErrorCode,
+  openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
 import { decodeVersionInfo, unwrapEnvelope } from "./engineWasmDecoders";
 import {
@@ -25,7 +21,6 @@ import {
 } from "./engineWasmState";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
-import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 
 function assertProtoRoundTrip(
@@ -67,20 +62,15 @@ function assertProtoRoundTrip(
   // Blob key is already installed by host open; attempting to escalate the
   // local seeding latch policy must fail closed with INVALID_ARGUMENT without
   // overwriting the installed key (previously written blob remains readable).
-  let escalationErr: unknown;
-  try {
-    clients.system.installBlobKey({
-      allowLocalSeeding: true,
-      blobKey: new Uint8Array(32).fill(9),
-      blobNamespace: "duplicate-ns",
-    });
-  } catch (err: unknown) {
-    escalationErr = err;
-  }
-  expect(escalationErr).toBeInstanceOf(TearleadsCoreError);
-  expect((escalationErr as TearleadsCoreError).code).toBe(
-    ErrorCode.INVALID_ARGUMENT,
-  );
+  expect(
+    captureCoreErrorCode(() =>
+      clients.system.installBlobKey({
+        allowLocalSeeding: true,
+        blobKey: new Uint8Array(32).fill(9),
+        blobNamespace: "duplicate-ns",
+      }),
+    ),
+  ).toBe(ErrorCode.INVALID_ARGUMENT);
 
   const read = clients.blobs.readBlob({ storageKey: "proto/test-blob" });
   expect(read.data).toEqual(payload);
@@ -188,15 +178,7 @@ function assertProtoRoundTrip(
 
 describe("stateful engine Protobuf binary transport (WASM & native parity)", () => {
   test("EngineWasmHost.protoTransport executes all stateful engine services live", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const wasmModule = new WebAssembly.Module(wasmBytes);
-    const db = new Database(":memory:");
-    const host = createEngineWasmHost({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
-      nowMs: () => 1_775_520_000_000,
-      wasmModule,
-    });
+    const { close, host } = await openMemoryEngineWasmHost();
     try {
       assertProtoRoundTrip(
         host.protoTransport(),
@@ -204,27 +186,20 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
         () => host.getDatabaseCharacteristics().tableCount,
       );
     } finally {
-      host.dispose();
-      db.close();
+      close();
     }
     expect(() => host.callRawProto(new Uint8Array(0))).toThrow();
   });
 
   test("EngineWasmHost.callRawProto poisons the host with EngineWasmTrappedError on host import trap", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const wasmModule = new WebAssembly.Module(wasmBytes);
-    const db = new Database(":memory:");
     let trapNowMs = false;
-    const host = createEngineWasmHost({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
+    const { close, host } = await openMemoryEngineWasmHost({
       nowMs: () => {
         if (trapNowMs) {
           throw new Error("simulated wasm host nowMs trap");
         }
         return 1_775_520_000_000;
       },
-      wasmModule,
     });
     try {
       const clients = createEngineProtoClients(host.protoTransport());
@@ -234,8 +209,7 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
       );
       expect(host.state.status).toBe("disposed");
     } finally {
-      host.dispose();
-      db.close();
+      close();
     }
   });
 
@@ -363,57 +337,32 @@ describe("stateful engine Protobuf binary transport (WASM & native parity)", () 
       [Number.POSITIVE_INFINITY, true],
     ];
     for (const [value, nonNeg] of badBigInts) {
-      let caught: unknown;
-      try {
-        toOptionalBigInt(value, "totalBytes", nonNeg);
-      } catch (err: unknown) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      expect((caught as TearleadsCoreError).code).toBe(
-        ErrorCode.INVALID_ARGUMENT,
-      );
+      expect(
+        captureCoreErrorCode(() =>
+          toOptionalBigInt(value, "totalBytes", nonNeg),
+        ),
+      ).toBe(ErrorCode.INVALID_ARGUMENT);
     }
     expect(toOptionalBigInt(-5, "offset", false)).toBe(-5n);
 
     for (const badU32 of [-1, 1.5, Number.NaN, 2 ** 32]) {
-      let caught: unknown;
-      try {
-        toOptionalUint32(badU32, "limit");
-      } catch (err: unknown) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TearleadsCoreError);
-      expect((caught as TearleadsCoreError).code).toBe(
-        ErrorCode.INVALID_ARGUMENT,
-      );
+      expect(
+        captureCoreErrorCode(() => toOptionalUint32(badU32, "limit")),
+      ).toBe(ErrorCode.INVALID_ARGUMENT);
     }
     expect(toOptionalUint32(0, "limit")).toBe(0);
     expect(toOptionalUint32(0xffff_ffff, "limit")).toBe(0xffff_ffff);
 
-    let chunkErr: unknown;
-    try {
-      assertStreamChunkBounds(new Uint8Array(0));
-    } catch (err: unknown) {
-      chunkErr = err;
-    }
-    expect(chunkErr).toBeInstanceOf(TearleadsCoreError);
-    expect((chunkErr as TearleadsCoreError).code).toBe(
-      ErrorCode.INVALID_ARGUMENT,
-    );
-
-    let payloadErr: unknown;
-    try {
-      assertBoundedPayload(
-        { byteLength: 256 * 1024 * 1024 + 1 } as Uint8Array,
-        "blob payload",
-      );
-    } catch (err: unknown) {
-      payloadErr = err;
-    }
-    expect(payloadErr).toBeInstanceOf(TearleadsCoreError);
-    expect((payloadErr as TearleadsCoreError).code).toBe(
-      ErrorCode.INVALID_ARGUMENT,
-    );
+    expect(
+      captureCoreErrorCode(() => assertStreamChunkBounds(new Uint8Array(0))),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
+    expect(
+      captureCoreErrorCode(() =>
+        assertBoundedPayload(
+          { byteLength: 256 * 1024 * 1024 + 1 } as Uint8Array,
+          "blob payload",
+        ),
+      ),
+    ).toBe(ErrorCode.INVALID_ARGUMENT);
   });
 });

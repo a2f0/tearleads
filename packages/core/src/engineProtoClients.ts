@@ -22,6 +22,10 @@ import {
   createAsyncEngineThumbnailServiceClient,
   createEngineThumbnailServiceClient,
 } from "./generated/tearleads/engine/v1/thumbnails_client";
+import {
+  createAsyncEngineVfsServiceClient,
+  createEngineVfsServiceClient,
+} from "./generated/tearleads/engine/v1/vfs_client";
 import type { CoreAsyncTransport, CoreWasmTransport } from "./transport";
 
 export {
@@ -35,6 +39,7 @@ export {
   BlobInfoSortKey,
 } from "./generated/tearleads/engine/v1/blobs_pb";
 export { BlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_pb";
+export { VfsEntryKind } from "./generated/tearleads/engine/v1/vfs_pb";
 
 /**
  * Creates stateful `tearleads.engine.*` Protobuf service clients over a single
@@ -49,6 +54,7 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     slices: createEngineSliceServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
+    vfs: createEngineVfsServiceClient(transport),
   });
 }
 
@@ -72,6 +78,7 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     slices: createAsyncEngineSliceServiceClient(transport),
     system: createAsyncEngineSystemServiceClient(transport),
     thumbnails: createAsyncEngineThumbnailServiceClient(transport),
+    vfs: createAsyncEngineVfsServiceClient(transport),
   });
 }
 

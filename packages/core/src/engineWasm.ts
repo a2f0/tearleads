@@ -71,6 +71,7 @@ export {
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
+  VfsEntryKind,
 } from "./engineProtoClients";
 export type {
   EngineBlobsNeedingThumbnailsResult,

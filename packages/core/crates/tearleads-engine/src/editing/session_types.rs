@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 
 use loro::{LoroDoc, LoroValue, PeerID, ValueOrContainer};
 
-use crate::crdt::EngineCrdtError;
 use crate::crdt::document_shape::{
     DEFAULT_DOCUMENT_KIND, DOCUMENT_METADATA_MAP_KEY, DocumentAttachment, DocumentRow,
     DocumentRowAttribution,
 };
+use crate::crdt::{EngineCrdtError, encode_encoded_version_vector, merge_version_vectors};
 use crate::materializer::ProjectionSliceChanges;
 use crate::projectors::DocumentFieldValidationIssue;
+use tearleads_client::repos::documents::DocumentRecord;
 
 /// Default local app kind for ordinary user documents.
 pub const DOCUMENTS_APP_KIND: &str = "documents";
@@ -26,6 +27,32 @@ const MAX_ICON_ID_LENGTH: usize = 96;
 #[must_use]
 pub fn can_write_effective_access_level(level: &str) -> bool {
     matches!(level, "write" | "admin")
+}
+
+/// Resolves the outgoing-delta export base version vector for an existing
+/// persisted document, preserving unexported `deferRemoteSync` operations by
+/// starting from `pending_base_version` (merged with `committed_version` when
+/// both are set) and falling back to `doc.oplog_vv()` when unset.
+///
+/// # Errors
+/// Returns [`EngineCrdtError`] if merging persisted version vectors fails.
+pub fn resolve_export_base_version(
+    existing: &DocumentRecord,
+    doc: &LoroDoc,
+) -> Result<String, EngineCrdtError> {
+    let pending_base = existing
+        .pending_base_version
+        .as_deref()
+        .filter(|s| !s.is_empty());
+    let committed = existing
+        .committed_version
+        .as_deref()
+        .filter(|s| !s.is_empty());
+    match (pending_base, committed) {
+        (Some(pb), Some(cv)) => merge_version_vectors(&[pb, cv]),
+        (Some(pb), None) => Ok(pb.to_owned()),
+        (None, _) => Ok(encode_encoded_version_vector(&doc.oplog_vv())),
+    }
 }
 
 fn is_valid_icon_segment(seg: &str) -> bool {

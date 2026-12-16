@@ -85,6 +85,7 @@ mod proto_blobs;
 /// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
 mod proto_system;
+mod proto_vfs;
 mod remote_secrets;
 mod remote_tape;
 mod remote_tape_codec;
@@ -154,6 +155,8 @@ mod tests_proto_backup;
 mod tests_proto_blobs;
 #[cfg(test)]
 mod tests_proto_dispatch;
+#[cfg(test)]
+mod tests_proto_vfs;
 #[cfg(test)]
 mod tests_query_edge_cases;
 #[cfg(test)]

@@ -35,3 +35,10 @@ export interface CoreWasmTransport {
 export interface CoreAsyncTransport {
   readonly dispatch: (requestBytes: Uint8Array) => Promise<Uint8Array>;
 }
+
+/** Transforms a synchronous method record into an async Promise-returning equivalent. */
+export type AsyncifyMethods<T> = {
+  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<R>
+    : T[K];
+};

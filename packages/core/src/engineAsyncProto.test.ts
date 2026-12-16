@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import { create, toBinary } from "@bufbuild/protobuf";
 import {
   createAsyncEngineHost,
   createAsyncEngineProtoClients,
 } from "./engineWasm";
+import { runProtocGenTearleads } from "./engineWasm.testUtils";
 import { unwrapEnvelope } from "./engineWasmDecoders";
+import {
+  ErrorCode,
+  RpcResponseSchema,
+} from "./generated/tearleads/core/v1/rpc_pb";
+import {
+  ReadBlobRequestSchema,
+  ReadBlobResponseSchema,
+} from "./generated/tearleads/engine/v1/blobs_pb";
+import { file_tearleads_engine_v1_system } from "./generated/tearleads/engine/v1/system_pb";
 import { openNativeMemoryEngine } from "./native";
-import { TearleadsCoreError } from "./rpc";
+import { callCoreRpcAsync, TearleadsCoreError } from "./rpc";
+import type { CoreAsyncTransport } from "./transport";
 
 describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
   test("createAsyncEngineHost and createAsyncEngineProtoClients route migrated RPCs over CoreAsyncTransport", async () => {
@@ -129,5 +141,118 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
     } finally {
       native.close();
     }
+  });
+
+  test("callCoreRpcAsync zeroes wire buffers after settlement on resolve, reject, RPC error, and malformed wire", async () => {
+    const native = openNativeMemoryEngine({
+      runtimePeerSeed: "async-zeroize-seed",
+    });
+    const secretPayload = new TextEncoder().encode("top-secret-async-blob");
+    const callReadBlob = (transport: CoreAsyncTransport) =>
+      callCoreRpcAsync(
+        transport,
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        ReadBlobRequestSchema,
+        ReadBlobResponseSchema,
+        { storageKey: "zero/blob" },
+      );
+    try {
+      native.writeBlob("zero/blob", secretPayload);
+
+      // 1. Resolved dispatch: buffers stay live until dispatch settles, then are
+      //    zeroized while detached decoded Uint8Array fields remain intact.
+      let capturedReq: Uint8Array | undefined;
+      let resolveDispatch: ((bytes: Uint8Array) => void) | undefined;
+      const pending = callReadBlob({
+        dispatch(requestBytes) {
+          capturedReq = requestBytes;
+          return new Promise<Uint8Array>((resolvePromise) => {
+            resolveDispatch = resolvePromise;
+          });
+        },
+      });
+      expect(capturedReq?.some((b) => b !== 0)).toBe(true);
+      const rawResp = native.callRawProto(capturedReq ?? new Uint8Array(0));
+      resolveDispatch?.(rawResp);
+      const decoded = await pending;
+      expect(decoded.data).toEqual(secretPayload);
+      expect(capturedReq?.every((b) => b === 0)).toBe(true);
+      expect(rawResp.every((b) => b === 0)).toBe(true);
+
+      // 2-4. Rejected dispatch, RPC error response, and malformed wire response
+      //      all zeroize request (and any response) wire buffers on settlement.
+      const errorCases: ReadonlyArray<{
+        readonly dispatch: () => Promise<Uint8Array>;
+        readonly expectedError: string | typeof TearleadsCoreError | undefined;
+      }> = [
+        {
+          dispatch: async () => {
+            throw new Error("bridge offline");
+          },
+          expectedError: "bridge offline",
+        },
+        {
+          dispatch: async () =>
+            toBinary(
+              RpcResponseSchema,
+              create(RpcResponseSchema, {
+                result: {
+                  case: "error",
+                  value: {
+                    code: ErrorCode.NOT_FOUND,
+                    message: "missing key",
+                  },
+                },
+              }),
+            ),
+          expectedError: TearleadsCoreError,
+        },
+        {
+          dispatch: async () =>
+            new Uint8Array([0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
+          expectedError: undefined,
+        },
+      ];
+      for (const testCase of errorCases) {
+        let reqBuf: Uint8Array | undefined;
+        let respBuf: Uint8Array | undefined;
+        const call = callReadBlob({
+          async dispatch(requestBytes) {
+            reqBuf = requestBytes;
+            respBuf = await testCase.dispatch();
+            return respBuf;
+          },
+        });
+        if (testCase.expectedError !== undefined) {
+          await expect(call).rejects.toThrow(testCase.expectedError);
+        } else {
+          await expect(call).rejects.toThrow();
+        }
+        expect(reqBuf?.every((b) => b === 0)).toBe(true);
+        if (respBuf !== undefined) {
+          expect(respBuf.every((b) => b === 0)).toBe(true);
+        }
+      }
+    } finally {
+      native.close();
+    }
+  });
+
+  test("protocGenTearleads emits AsyncEngine*ServiceClient with async only on guarded methods", () => {
+    const content = runProtocGenTearleads(
+      file_tearleads_engine_v1_system.proto,
+    );
+    expect(content).toContain(
+      "export interface AsyncEngineSystemServiceClient",
+    );
+    expect(content).toContain(
+      "export function createAsyncEngineSystemServiceClient(transport: CoreAsyncTransport)",
+    );
+    expect(content).toContain("Promise<GetVersionResponse>");
+    expect(content).toContain("callCoreRpcAsync(");
+    // Guarded method emits `async` so assertWellFormedString rejects instead of throwing synchronously.
+    expect(content).toContain("async installBlobKey(request) {");
+    // Unguarded method returns the callCoreRpcAsync Promise directly without redundant `async`.
+    expect(content).not.toContain("async getVersion(request)");
   });
 });
