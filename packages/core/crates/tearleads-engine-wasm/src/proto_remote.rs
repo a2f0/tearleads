@@ -45,14 +45,17 @@ fn parse_params_json_object(raw: &str) -> Result<Value, EngineProtoError> {
     Ok(parsed)
 }
 
-fn encode_remote_kind_proto(kind: &str) -> i32 {
+fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
     match kind {
-        "remoteContainerMutation" => RemoteWorkflowKind::RemoteContainerMutation.into(),
-        "remoteAuthWorkflow" => RemoteWorkflowKind::RemoteAuthWorkflow.into(),
-        "remoteOrgWorkflow" => RemoteWorkflowKind::RemoteOrgWorkflow.into(),
-        "remoteRootAdmin" => RemoteWorkflowKind::RemoteRootAdmin.into(),
-        "containerDeletePurge" => RemoteWorkflowKind::ContainerDeletePurge.into(),
-        _ => RemoteWorkflowKind::Unspecified.into(),
+        "remoteContainerMutation" => Ok(RemoteWorkflowKind::RemoteContainerMutation.into()),
+        "remoteAuthWorkflow" => Ok(RemoteWorkflowKind::RemoteAuthWorkflow.into()),
+        "remoteOrgWorkflow" => Ok(RemoteWorkflowKind::RemoteOrgWorkflow.into()),
+        "remoteRootAdmin" => Ok(RemoteWorkflowKind::RemoteRootAdmin.into()),
+        "containerDeletePurge" => Ok(RemoteWorkflowKind::ContainerDeletePurge.into()),
+        _ => Err(EngineProtoError::from_cmd_err((
+            "encode_error",
+            format!("unsupported remote workflow kind '{kind}'"),
+        ))),
     }
 }
 
@@ -60,12 +63,10 @@ fn finish_remote_workflow_proto<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     (effects, workflow): RemoteTapeRawOutput,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let rt = ctx.state.sync.as_ref().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        ))
-    })?;
+    let rt = ctx
+        .state
+        .require_sync_ref()
+        .map_err(EngineProtoError::from_cmd_err)?;
     let status = Some(encode_sync_status_proto(rt, &effects, workflow.as_ref()));
     finalize_sync_workflow_slices(ctx, &effects, false);
     Ok(status)
@@ -134,16 +135,19 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
                 data_json: None,
             });
         };
-        let data_json = String::from_utf8(stored.payload_json.to_vec()).map_err(|err| {
-            EngineProtoError::from_cmd_err((
-                "decode_error",
-                format!("corrupted workflow payload: {err}"),
-            ))
-        })?;
+        let kind = encode_remote_kind_proto(stored.kind)?;
+        let data_json = std::str::from_utf8(&stored.payload_json)
+            .map(str::to_owned)
+            .map_err(|err| {
+                EngineProtoError::from_cmd_err((
+                    "decode_error",
+                    format!("corrupted workflow payload: {err}"),
+                ))
+            })?;
         Ok(TakeRemoteWorkflowResultResponse {
             found: true,
             workflow_id: stored.workflow_id,
-            kind: Some(encode_remote_kind_proto(stored.kind)),
+            kind: Some(kind),
             operation: Some(stored.operation.to_owned()),
             data_json: Some(data_json),
         })

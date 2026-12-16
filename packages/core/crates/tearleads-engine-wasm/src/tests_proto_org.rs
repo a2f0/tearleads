@@ -467,3 +467,23 @@ fn org_service_policy_journal_pending_abandon_and_unreadable_discard() -> TestRe
     assert!(h.state.slice_revision(SliceId::OrgManager).0 > rev_before_discard);
     Ok(())
 }
+
+#[test]
+fn org_service_rejects_unspecified_identity_pin_provenance() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let (sign_pub, _) = ml_dsa87_keygen(&[0x63; 32])?;
+    let (enc_pub, _) = tearleads_core::pqc::ml_kem1024_keygen(&[0x64; 64])?;
+    h.expect_err(
+        &org_rpc("SetIdentityAccountBinding"),
+        &SetIdentityAccountBindingRequest {
+            identity_trust_domain: "api.example".to_owned(),
+            user_id: "alice".to_owned(),
+            signing_public_key: sign_pub,
+            encapsulation_public_key: enc_pub,
+            provenance: IdentityPinProvenance::Unspecified as i32,
+            first_seen_at: None,
+        },
+        ErrorCode::InvalidArgument,
+    )?;
+    Ok(())
+}

@@ -63,12 +63,7 @@ pub(crate) fn set_sync_session_core(
     state: &mut WasmEngineState,
     mut session: SessionContext,
 ) -> Result<&WasmSyncRuntime, (&'static str, String)> {
-    let runtime = state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })?;
+    let runtime = state.require_sync_mut()?;
     if session.login_ws_ticket.is_none() {
         let matches = runtime
             .pending_login_ws_ticket
@@ -98,12 +93,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
             "specify either 'parentId' or 'containerId', not both",
         ));
     }
-    let runtime = state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })?;
+    let runtime = state.require_sync_mut()?;
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
@@ -120,12 +110,9 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
 pub(crate) fn require_sync(
     state: &mut WasmEngineState,
 ) -> Result<&mut WasmSyncRuntime, EngineProtoError> {
-    state.sync.as_mut().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        ))
-    })
+    state
+        .require_sync_mut()
+        .map_err(EngineProtoError::from_cmd_err)
 }
 
 pub(crate) fn require_sync_started(
@@ -142,18 +129,9 @@ pub(crate) fn require_sync_started(
 pub(crate) fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), EngineProtoError> {
-    let WasmEngineState {
-        ref blob_encryption,
-        ref mut sync,
-        ..
-    } = *state;
-    let runtime = sync.as_mut().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        ))
-    })?;
-    Ok((runtime, blob_encryption.as_ref()))
+    state
+        .split_sync_mut()
+        .map_err(EngineProtoError::from_cmd_err)
 }
 
 pub(crate) fn decode_http_response_proto(
@@ -235,12 +213,9 @@ pub(crate) fn encode_current_status(
     effects: &[HostEffect],
     workflow: Option<&Value>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let rt = state.sync.as_ref().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        ))
-    })?;
+    let rt = state
+        .require_sync_ref()
+        .map_err(EngineProtoError::from_cmd_err)?;
     Ok(Some(encode_sync_status_proto(rt, effects, workflow)))
 }
 
@@ -304,4 +279,205 @@ pub(crate) fn handle_unwrap_container_keks<H: EngineHostCallbacks>(
         .map(|(epoch_id, kek)| (epoch_id, kek.to_vec()))
         .collect();
     Ok(UnwrapContainerKeksResponse { keys_by_epoch_id })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tearleads_proto::engine::v1::{
+        RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, SyncDeliverHttpResponseRequest,
+        SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
+        SyncSetSessionRequest, SyncSetSessionResponse, sync_workflow_result,
+    };
+
+    use super::decode_http_response_proto;
+    use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
+    use crate::tests_proto_containers::TestRes;
+    use crate::tests_proto_dispatch::ProtoHarness;
+
+    #[test]
+    fn decode_http_response_proto_rejects_bad_status_headers_and_body_limits() -> TestRes<()> {
+        for bad_status in [0, 99, 600] {
+            let Err(err) = decode_http_response_proto(
+                SyncDeliverHttpResponseRequest {
+                    request_id: 1,
+                    status: bad_status,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                },
+                MAX_SYNC_HTTP_BODY_BYTES,
+            ) else {
+                return Err(format!("expected status {bad_status} rejection").into());
+            };
+            assert!(err.contains("100..=599"), "unexpected error: {err}");
+        }
+
+        let Err(header_err) = decode_http_response_proto(
+            SyncDeliverHttpResponseRequest {
+                request_id: 1,
+                status: 200,
+                headers: vec![SyncHttpHeader {
+                    name: String::new(),
+                    value: "v".to_owned(),
+                }],
+                body: Vec::new(),
+            },
+            MAX_SYNC_HTTP_BODY_BYTES,
+        ) else {
+            return Err("expected empty header name rejection".into());
+        };
+        assert!(
+            header_err.contains("name"),
+            "unexpected error: {header_err}"
+        );
+
+        let over_normal = vec![0x41u8; MAX_SYNC_HTTP_BODY_BYTES + 1];
+        let Err(norm_err) = decode_http_response_proto(
+            SyncDeliverHttpResponseRequest {
+                request_id: 1,
+                status: 200,
+                headers: Vec::new(),
+                body: over_normal.clone(),
+            },
+            MAX_SYNC_HTTP_BODY_BYTES,
+        ) else {
+            return Err("expected normal body-limit rejection".into());
+        };
+        assert!(norm_err.contains("exceeds"), "unexpected error: {norm_err}");
+
+        let ok_blob = decode_http_response_proto(
+            SyncDeliverHttpResponseRequest {
+                request_id: 1,
+                status: 200,
+                headers: Vec::new(),
+                body: over_normal,
+            },
+            MAX_SYNC_HTTP_BLOB_BODY_BYTES,
+        )?;
+        assert_eq!(ok_blob.body.len(), MAX_SYNC_HTTP_BODY_BYTES + 1);
+
+        let Err(blob_err) = decode_http_response_proto(
+            SyncDeliverHttpResponseRequest {
+                request_id: 1,
+                status: 200,
+                headers: Vec::new(),
+                body: vec![0x42u8; MAX_SYNC_HTTP_BLOB_BODY_BYTES + 1],
+            },
+            MAX_SYNC_HTTP_BLOB_BODY_BYTES,
+        ) else {
+            return Err("expected blob body-limit rejection".into());
+        };
+        assert!(blob_err.contains("exceeds"), "unexpected error: {blob_err}");
+        Ok(())
+    }
+
+    fn open_authed_http_harness() -> TestRes<ProtoHarness> {
+        let mut h = ProtoHarness::open_migrated()?;
+        let _: SyncInitResponse = h.call(
+            "tearleads.engine.v1.EngineSyncService/SyncInit",
+            &SyncInitRequest {
+                api_origin: "https://api.example".to_owned(),
+                app_kind: Some("documents".to_owned()),
+                user_id: "alice".to_owned(),
+                device_id: "dev-http".to_owned(),
+            },
+        )?;
+        let _: SyncSetSessionResponse = h.call(
+            "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+            &SyncSetSessionRequest {
+                user_id: "alice".to_owned(),
+                token: "tok-http".to_owned(),
+                issued_at_ms: 1_775_044_800_000,
+                login_ws_ticket: None,
+            },
+        )?;
+        Ok(h)
+    }
+
+    #[test]
+    fn sync_deliver_http_response_settles_inflight_workflow_on_valid_and_invalid_responses()
+    -> TestRes<()> {
+        let mut h = open_authed_http_harness()?;
+
+        // 1. Invalid HTTP status (600) delivered to an active workflow fails the workflow cleanly.
+        let wf1: RemoteAuthWorkflowResponse = h.call(
+            "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+            &RemoteAuthWorkflowRequest {
+                params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
+            },
+        )?;
+        let req1 = wf1
+            .status
+            .as_ref()
+            .and_then(|s| s.pending_http_request_id)
+            .ok_or("expected pending_http_request_id for wf1")?;
+        let delivered_bad: SyncDeliverHttpResponseResponse = h.call(
+            "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+            &SyncDeliverHttpResponseRequest {
+                request_id: req1,
+                status: 600,
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )?;
+        let bad_wf = delivered_bad
+            .status
+            .as_ref()
+            .and_then(|s| s.last_workflow_result.as_ref())
+            .and_then(|w| match &w.result {
+                Some(sync_workflow_result::Result::RemoteWorkflow(r)) => Some(r),
+                _ => None,
+            })
+            .ok_or("expected settled remote workflow error")?;
+        assert!(!bad_wf.ok);
+        assert!(
+            bad_wf
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("100..=599"))
+        );
+
+        // 2. Valid 200 JSON response delivered to an active workflow settles ok with decoded data.
+        let mut h2 = open_authed_http_harness()?;
+        let wf2: RemoteAuthWorkflowResponse = h2.call(
+            "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+            &RemoteAuthWorkflowRequest {
+                params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
+            },
+        )?;
+        let req2 = wf2
+            .status
+            .as_ref()
+            .and_then(|s| s.pending_http_request_id)
+            .ok_or("expected pending_http_request_id for wf2")?;
+        let delivered_ok: SyncDeliverHttpResponseResponse = h2.call(
+            "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+            &SyncDeliverHttpResponseRequest {
+                request_id: req2,
+                status: 200,
+                headers: vec![SyncHttpHeader {
+                    name: "content-type".to_owned(),
+                    value: "application/json".to_owned(),
+                }],
+                body: br#"{"enabled":false,"recoveryCodesRemaining":0,"requiredByOrganizationIds":[],"sessionVerified":false}"#.to_vec(),
+            },
+        )?;
+        let ok_wf = delivered_ok
+            .status
+            .as_ref()
+            .and_then(|s| s.last_workflow_result.as_ref())
+            .and_then(|w| match &w.result {
+                Some(sync_workflow_result::Result::RemoteWorkflow(r)) => Some(r),
+                _ => None,
+            })
+            .ok_or("expected settled remote workflow success")?;
+        assert!(ok_wf.ok);
+        assert!(
+            ok_wf
+                .data_json
+                .as_deref()
+                .is_some_and(|j| j.contains("\"enabled\":false"))
+        );
+        Ok(())
+    }
 }

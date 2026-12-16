@@ -30,12 +30,7 @@ use crate::sync_state::DriverEvent;
 fn require_sync(
     state: &mut WasmEngineState,
 ) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
-    state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })
+    state.require_sync_mut()
 }
 
 fn resolve_now_iso(params: &Value, now_ms: u64) -> Result<String, (&'static str, String)> {

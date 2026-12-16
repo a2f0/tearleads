@@ -396,5 +396,32 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
         expect(err.code).toBe(ErrorCode.INVALID_ARGUMENT);
       }
     }
+
+    // Runtime `{ useEnrolledDeviceSigner: false, ...explicitKeys }` must not drop explicit keys.
+    const explicitWithFalseFlag = JSON.parse(
+      JSON.stringify({
+        organizationId: "org-1",
+        signerDeviceId: "dev-1",
+        signerPublicKeyBase64: keys.publicKeyBase64,
+        signerSecretKeyBase64: keys.secretKeyBase64,
+        signerUserId: "alice",
+        useEnrolledDeviceSigner: false,
+      }),
+    );
+    const built = buildSyncInstallCredentialsRequest(
+      { author: explicitWithFalseFlag },
+      "seed",
+    );
+    try {
+      expect(built.request.author.useEnrolledDeviceSigner).toBe(false);
+      expect(built.request.author.signerPublicKey?.byteLength).toBeGreaterThan(
+        0,
+      );
+      expect(built.request.author.signerSecretKey?.byteLength).toBeGreaterThan(
+        0,
+      );
+    } finally {
+      for (const s of built.secrets) s.fill(0);
+    }
   });
 });

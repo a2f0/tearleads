@@ -354,6 +354,35 @@ impl WasmEngineState {
         let (key, ns) = decode_raw_blob_key(raw_key, namespace, "blobKey")?;
         Ok(InstalledBlobEncryption::new(key, ns))
     }
+    pub(crate) fn require_sync_ref(&self) -> Result<&WasmSyncRuntime, (&'static str, String)> {
+        self.sync.as_ref().ok_or_else(sync_not_initialized_err)
+    }
+
+    pub(crate) fn require_sync_mut(
+        &mut self,
+    ) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
+        self.sync.as_mut().ok_or_else(sync_not_initialized_err)
+    }
+
+    pub(crate) fn split_sync_mut(
+        &mut self,
+    ) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)>
+    {
+        let Self {
+            ref blob_encryption,
+            ref mut sync,
+            ..
+        } = *self;
+        let runtime = sync.as_mut().ok_or_else(sync_not_initialized_err)?;
+        Ok((runtime, blob_encryption.as_ref()))
+    }
+}
+
+pub(crate) fn sync_not_initialized_err() -> (&'static str, String) {
+    (
+        "sync_not_initialized",
+        "sync runtime is not initialized; call syncInit first".to_owned(),
+    )
 }
 
 pub(crate) type DecodedBlobKey = (Zeroizing<[u8; 32]>, String);

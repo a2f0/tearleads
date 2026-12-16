@@ -27,29 +27,13 @@ fn req_u64(params: &Value, field: &str) -> Result<u64, (&'static str, String)> {
 fn require_sync(
     state: &mut WasmEngineState,
 ) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
-    state.sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })
+    state.require_sync_mut()
 }
 
 fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)> {
-    let WasmEngineState {
-        ref blob_encryption,
-        ref mut sync,
-        ..
-    } = *state;
-    let runtime = sync.as_mut().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })?;
-    Ok((runtime, blob_encryption.as_ref()))
+    state.split_sync_mut()
 }
 
 pub(crate) fn cmd_install_blob_key(

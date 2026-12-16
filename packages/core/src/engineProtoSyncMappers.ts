@@ -89,11 +89,23 @@ function encodeCallerUnwrapKeys(
   };
 }
 
+function isEnrolledDeviceAuthor(
+  author: EngineWasmSyncAuthorInput,
+): author is Extract<
+  EngineWasmSyncAuthorInput,
+  { readonly useEnrolledDeviceSigner: true }
+> {
+  return (
+    "useEnrolledDeviceSigner" in author &&
+    author.useEnrolledDeviceSigner === true
+  );
+}
+
 function encodeAuthorCredentials(
   author: EngineWasmSyncAuthorInput,
   secrets: Uint8Array[],
 ) {
-  if ("useEnrolledDeviceSigner" in author) {
+  if (isEnrolledDeviceAuthor(author)) {
     return {
       organizationId: author.organizationId,
       ...(author.signerDeviceId !== undefined
