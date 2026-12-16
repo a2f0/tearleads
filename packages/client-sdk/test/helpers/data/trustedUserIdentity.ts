@@ -2,7 +2,6 @@ import {
   computeUserIdentityBundleFingerprint,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
-  type PrincipalProjectionMember,
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
@@ -43,18 +42,4 @@ export async function createFixtureUserIdentity(input: {
   };
 }
 
-export function fixtureProjectionMember(
-  fixture: Awaited<ReturnType<typeof createFixtureUserIdentity>>,
-  role: PrincipalProjectionMember["role"],
-): PrincipalProjectionMember {
-  return {
-    userId: fixture.identity.userId,
-    role,
-    identityBundleFingerprint: fixture.identityBundleFingerprint,
-  };
-}
-
-export {
-  createTestTrustedUserIdentity,
-  createTestTrustedUserIdentityResolver,
-} from "../../../src/data/trustedUserIdentity/testFixtures";
+export { createTestTrustedUserIdentity } from "../../../src/data/trustedUserIdentity/testFixtures";

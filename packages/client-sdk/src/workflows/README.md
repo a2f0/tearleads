@@ -17,17 +17,13 @@ returned by `deviceFirst.open()` reports local readiness and background folder
 listings separately. Folder creation commits its metadata in the same request.
 Create, document link/unlink, writer-projection, and sync adapters provide the
 structured `Result` methods, including complete transport failures; nullable
-mutation methods the SDK does not call are not required. Direct-user root
-container plans ([`buildRootContainerCreatePlan`](containers/root/create.ts))
-take a [`UserEncryptionKeyTarget`](../data/trustedUserIdentity/types.ts)
-(`recipientUserEncryptionKey`) targeting the recipient's active user encryption
-key epoch rather than a root recovery key. Container persistence provides atomic
-`saveContainerWithPendingUpdate` and revision-checked create/move settlement and
-error recording. Saving an accepted create or move settles its intent in the
-same transaction; an acknowledgment without that settlement is rejected, and
-settlement is never unconditional. Reconciliation takes container- or
-document-scoped hints; `enqueueIdleBackfill()` only queues known containers for
-catch-up.
+mutation methods the SDK does not call are not required. Container persistence
+provides atomic `saveContainerWithPendingUpdate` and revision-checked
+create/move settlement and error recording. Saving an accepted create or move
+settles its intent in the same transaction; an acknowledgment without that
+settlement is rejected, and settlement is never unconditional. Reconciliation
+takes container- or document-scoped hints; `enqueueIdleBackfill()` only queues
+known containers for catch-up.
 
 Startup performs no schema upgrades: a local database whose document tables lack
 the required columns must be reset. Principal-policy warming verifies and
@@ -73,8 +69,7 @@ without submitting unreadable work.
 
 | Facade | Classification | Notes |
 | --- | --- | --- |
-| `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
-| `containers` | Platform runtime | Container mutation planning, remote operations via [`ContainerMutationService`](containers/containerMutationService.ts) (create/share/move/revoke/rekey; one per runtime snapshot), and KEK-history recovery: [`rebuildKeyringEntriesFromLog`](../data/documents/shared/containerKek/keyringLogWalk.ts) walks the kek-log bridge chain, [`recoverKeyringEntryFromWraps`](../data/documents/shared/containerKek/keyringRebuild.ts) recovers a severed epoch from a retained envelope, and `rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once ids match verified lineage (outdated overrides throw [`ContainerKeyringOverrideStaleError`](containers/child/rekey/keyringOverrideLineage.ts)). Principal rotations rematerialize group grants against the current head, wrapping only the current epoch (`principal-key-unreachable` for older epochs). Rotations refused with `container_descendant_rekeys_required` resubmit once carrying named descendant rekeys, signed parent-first; a share repairs a lazily stale chain first. [`classifyContainerWriteRefusal`](containers/writeRefusal.ts) separates retryable [`ContainerKekRepairRequiredError`](../data/documents/shared/containerKek/containerKekCurrency.ts) from [`ContainerKekRepairInaccessibleError`](../data/documents/shared/containerKek/containerKekCurrency.ts) and [`ContainerAuthorAccessError`](../data/containers/shared/authorAccess.ts). Local depth violations throw [`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts) (`container_path_too_deep`); server depth or [`ContainerCarriedRekeyLimitError`](../data/containers/shared/containerPathLimits.ts) (`container_carried_rekey_limit_reached`) refusals abandon queued container moves. |
+| `blobs` | Platform storage diagnostics | Closed-vocabulary blob bind trace telemetry constants ([`bindTrace.ts`](blobs/upload/bindTrace.ts)). |
 | `documents` | Platform document diagnostics | History change helpers ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts)), raw history unavailability error ([`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), thumbnail draw logging ([`thumbnailDrawLog.ts`](documents/attachments/thumbnailDrawLog.ts)), and history type contracts. |
 | `container-contents` | Platform container contracts | Container info formatting ([`containerInfo.ts`](container-contents/info/containerInfo.ts)), remote document info ([`documentInfoRemote.ts`](container-contents/info/documentInfoRemote.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. [Container-view contracts](../../../../docs/developer/client-sdk/container-views.md) and product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
@@ -93,18 +88,19 @@ workflow facade aggregated by the root SDK entry point once.
 
 ## Containers
 
-Container mutation API implementations must provide
-[`ContainerReciteApi`](../data/containers/shared/reciteApi.ts). Acknowledged
-mutations schedule a bounded, best-effort pass over already-held verified
-descendants: eight attempts per pass, spaced 250 ms apart, with no fetches,
-retries, or blocking of the original operation. A re-cite advances the manifest,
-not key material or grants. The pass is process-local and cancellation-aware.
-Container mutation facades require `reportSecurityIncident` for contradictory
-background acknowledgements. Re-citation stops at prior epoch 512, reserving
-half of the API's 1,024-entry same-KEK history for ordinary writes. Organization
-grant revocation requires a live `stillCurrent` guard. The client facade binds
-it, and group rematerialization cascades, to the captured session, organization,
-signing identity, and database lifetime.
+Container mutation planning, remote create/share/move/revoke/rekey operations,
+KEK-history recovery, and held-descendant re-citation run in the Rust client
+engine
+([`tearleads-engine`](../../../core/crates/tearleads-engine/)). Local depth
+violations throw
+[`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts)
+(`container_path_too_deep`). Acknowledged mutations schedule a bounded,
+best-effort pass over already-held verified descendants: eight attempts per
+pass, spaced 250 ms apart, with no fetches, retries, or blocking of the
+original operation. A re-cite advances the manifest, not key material or
+grants. Re-citation stops at prior epoch 512, reserving half of the API's
+1,024-entry same-KEK history for ordinary writes. Organization grant revocation
+requires a live `stillCurrent` guard.
 
 Container purge and Empty Trash first wait for the container and document moves
 this device queued inside their scope: until the server accepts a move, the
@@ -313,29 +309,20 @@ network detection and any manual online/offline override belong to the SDK
 
 ## Blobs, Keys, and Identity
 
-Document stores use the `blobs` facade's
-[`BlobAttachmentService`](blobs/blobAttachmentService.ts) through
-`runtime.blobAttachments`. Its `withExpectedDownloads(documentId, sizesBySlot)`
-bounds verification reads to known file sizes. The facade also exports
+Attachment encryption, multipart uploads, hydration, and decryption run in the
+Rust client engine. The SDK exports
 [`createCoLocatedRustBlobStore`](../data/blobs/coLocatedRustBlobStore.ts) for
 co-located Rust engine workers,
 [`createLazyEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts) for async
-keyring providers and [`wrapEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts)
+keyring providers, and [`wrapEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts)
 with an optional synchronous `aead` ([`BlobChunkAeadCipher`](../data/blobs/encryptedBlobByteSource.ts))
 backend for native hosts using a raw 32-byte key (call `blobStore.close?.()` on
 teardown to wipe copied key bytes). Stores implement
 [`BlobByteSource`](../data/blobs/blobContracts.ts) through `openByteSource` and
 `writeByteSource` for replayable range reads and multipart uploads bounded by
-the 5 MiB chunk size. Pass an abort signal to `withExpectedDownloads` to cancel
-the verification transfers. Both `uploadDocumentAttachment` (reusing the
-completed DEK-encrypted stage without re-uploading bytes, dropping any carried
-`documentSync`, and firing `onAccessStateStaleRetry`) and
-`detachDocumentAttachment` evict the cached writer projection, re-sign, and
-retry up to `MAX_ACCESS_STATE_REFRESHES` times on
-`409 attachment_access_state_stale`. Failed attachment binds emit
-closed-vocabulary trace lines matching
-[`BLOB_BIND_TRACE_PATTERN`](blobs/upload/bindTrace.ts) (composed via
-`BLOB_BIND_TRACE_FRAGMENT`) through `BlobAttachmentCollaborators.log`.
+the 5 MiB chunk size. Failed attachment binds emit closed-vocabulary trace lines
+matching [`BLOB_BIND_TRACE_PATTERN`](blobs/upload/bindTrace.ts) (composed via
+`BLOB_BIND_TRACE_FRAGMENT`).
 
 The `blobs` facade exports the thumbnail contracts, and the
 `documents` facade draws, reads, and backfills

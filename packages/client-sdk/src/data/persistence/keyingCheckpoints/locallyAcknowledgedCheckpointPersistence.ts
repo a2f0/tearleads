@@ -1,7 +1,5 @@
 import {
-  type AccessManifest,
   type AccessManifestCheckpoint,
-  accessManifestCheckpointFromManifest,
   KeyingVerificationError,
   type PrincipalPolicyCheckpoint,
   verifyAccessManifestLocalCheckpoint,
@@ -9,12 +7,6 @@ import {
 import type { ContainerKekWireLevel } from "@tearleads/validators/response";
 import type { ServedAccessManifestBundleWireResponse } from "@tearleads/validators/util";
 import type { ClientSQLiteTransactionScope } from "../../sqlite/sqlitePersistenceRuntime";
-import {
-  type AuthoredManifestBundle,
-  acknowledgedAuthoredBundle,
-} from "../verifiedCitations/authoredBundleCitation";
-
-export type { AuthoredManifestBundle } from "../verifiedCitations/authoredBundleCitation";
 
 import { loadContainerRetirementCheck } from "../principalContracts/principalGrantRetirementPersistence";
 import {
@@ -39,33 +31,6 @@ export interface LocallyAcknowledgedAccessManifestHead {
    * stored for `k:` citation in the same transaction as its checkpoint.
    */
   readonly kekLevel?: ContainerKekWireLevel | null;
-}
-
-export function locallyAuthoredAccessManifestHead(plan: {
-  readonly manifest: AccessManifest;
-  readonly manifestHash: string;
-}): LocallyAcknowledgedAccessManifestHead {
-  return {
-    checkpoint: accessManifestCheckpointFromManifest({
-      manifest: plan.manifest,
-      manifestHash: plan.manifestHash,
-    }),
-    previousManifestHash: plan.manifest.previousManifestHash,
-  };
-}
-
-/**
- * An authored head with its served bundle for citation, when the
- * acknowledgement's digest names exactly the bundle the plan builds.
- */
-export async function locallyAcknowledgedAuthoredHead(
-  plan: AuthoredManifestBundle,
-  bundleDigest: string,
-): Promise<LocallyAcknowledgedAccessManifestHead> {
-  return {
-    ...locallyAuthoredAccessManifestHead(plan),
-    servedBundle: await acknowledgedAuthoredBundle(plan, bundleDigest),
-  };
 }
 
 function validateAcknowledgedHead(

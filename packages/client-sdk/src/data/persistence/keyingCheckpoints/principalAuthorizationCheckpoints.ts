@@ -12,7 +12,7 @@ import {
   storedPrincipalPolicyCheckpoints,
 } from "./keyingCheckpointPersistence";
 
-export class PrincipalAuthorizationCheckpointUnavailableError extends KeyingVerificationError {
+class PrincipalAuthorizationCheckpointUnavailableError extends KeyingVerificationError {
   constructor() {
     super(
       "missing_dependency",

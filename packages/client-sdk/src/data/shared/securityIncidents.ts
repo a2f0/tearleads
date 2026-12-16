@@ -82,7 +82,7 @@ function keyingVerificationErrorInCauseChain(
   return null;
 }
 
-export async function reportKeyingVerificationErrorInCauseChain(
+async function reportKeyingVerificationErrorInCauseChain(
   error: unknown,
   reporter: SecurityIncidentReporter | undefined,
   context: SecurityIncidentContext,

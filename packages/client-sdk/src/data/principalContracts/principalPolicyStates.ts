@@ -26,7 +26,7 @@ export function principalPolicyBundleStates(
  * agree on this definition of "the same state": a check that dropped a field
  * would accept a forged or stale head that the others reject.
  */
-export function principalStateMatchesReference(
+function principalStateMatchesReference(
   state: PrincipalPolicyStateHead,
   reference: ReferencedPrincipalHead,
 ): boolean {
