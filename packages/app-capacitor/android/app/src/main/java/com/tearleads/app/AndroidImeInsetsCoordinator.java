@@ -197,7 +197,7 @@ final class AndroidImeInsetsCoordinator {
           systemBarsInsets.left,
           systemBarsInsets.top,
           systemBarsInsets.right,
-          imeVisible ? 0 : systemBarsInsets.bottom
+          decision.appliedImeBottom > 0 ? 0 : systemBarsInsets.bottom
         )
       );
     } else {

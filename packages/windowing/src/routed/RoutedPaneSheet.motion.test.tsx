@@ -221,6 +221,43 @@ test("dismissing with an active search query retargets close to the unfiltered s
   ]);
 });
 
+test("reduced motion skips animations and cancels an in-flight slide", () => {
+  const { animations, pane, sheet, view } = mountMobileMotionSheet();
+  setElementGeometry(pane, { clientHeight: 952 });
+  setElementGeometry(sheet, { offsetHeight: 685, offsetTop: 267 });
+
+  let reduced = false;
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = ((query: string) =>
+    ({
+      addEventListener: () => {},
+      matches: query.includes("prefers-reduced-motion") && reduced,
+      media: query,
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  cleanup.push(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  // Start an open animation while reduced motion is off, then toggle it on
+  // before closing: the in-flight animation is cancelled and no new one starts.
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  expect(animations).toHaveLength(1);
+  expect(sheet.getAttribute("data-animating")).toBe("true");
+
+  reduced = true;
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+  expect(animations[0]?.cancelled).toBe(true);
+  expect(animations).toHaveLength(1);
+  expect(sheet.hasAttribute("data-animating")).toBe(false);
+
+  // Subsequent open and close with reduced motion enabled never animate.
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+  expect(animations).toHaveLength(1);
+  expect(sheet.hasAttribute("data-animating")).toBe(false);
+});
+
 test("opening and closing the launcher sheet does not re-render the active mini-app", () => {
   cleanup.push(forceMobileRoutedTier());
   let renderCount = 0;

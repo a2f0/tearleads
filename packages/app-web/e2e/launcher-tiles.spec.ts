@@ -213,6 +213,13 @@ function measureMidSlideKeyboardJump(page: Page) {
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
+    // Freeze the open slide deterministically mid-flight so slow frames never
+    // advance the sheet between sampling `beforeTop` and the keyboard commit.
+    const openAnim = sheetEl.getAnimations()[0];
+    if (openAnim) {
+      openAnim.currentTime = 40;
+      openAnim.pause();
+    }
     const beforeTop = sheetEl.getBoundingClientRect().top;
     const keyboardCommitted = new Promise<void>((resolve) => {
       const observer = new MutationObserver(() => {

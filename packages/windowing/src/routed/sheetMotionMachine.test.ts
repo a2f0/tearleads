@@ -5,6 +5,7 @@ import {
   planSheetMotion,
   type SheetMotionSnapshot,
   type SheetMotionState,
+  settleSheetMotion,
 } from "./sheetMotionMachine";
 
 function makeSnapshot(
@@ -242,4 +243,43 @@ test("interrupting a close animation re-opens from the current visual position",
     kind: "open",
     toY: 0,
   });
+});
+
+test("settleSheetMotion maps directly to resting dragging, open, or closed state", () => {
+  expect(
+    settleSheetMotion({
+      dragOffset: 32,
+      dragging: true,
+      drawerOpen: true,
+      layoutTop: 236,
+      raised: false,
+    }),
+  ).toEqual({
+    dragOffset: 32,
+    layoutTop: 236,
+    raised: false,
+    status: "dragging",
+  });
+  expect(
+    settleSheetMotion({
+      dragOffset: 0,
+      dragging: false,
+      drawerOpen: true,
+      layoutTop: 68,
+      raised: true,
+    }),
+  ).toEqual({
+    layoutTop: 68,
+    raised: true,
+    status: "open",
+  });
+  expect(
+    settleSheetMotion({
+      dragOffset: 0,
+      dragging: false,
+      drawerOpen: false,
+      layoutTop: 236,
+      raised: false,
+    }),
+  ).toEqual({ status: "closed" });
 });

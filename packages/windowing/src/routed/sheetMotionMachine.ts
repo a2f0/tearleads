@@ -238,6 +238,30 @@ export function finishSheetMotion(state: SheetMotionState): SheetMotionState {
 }
 
 /**
+ * Transitions the sheet motion machine directly to a resting state when
+ * animations are disabled (e.g. `prefers-reduced-motion: reduce` or missing
+ * Web Animations support).
+ */
+export function settleSheetMotion(
+  snapshot: Pick<
+    SheetMotionSnapshot,
+    "dragOffset" | "dragging" | "drawerOpen" | "layoutTop" | "raised"
+  >,
+): SheetMotionState {
+  if (snapshot.dragging) {
+    return {
+      dragOffset: snapshot.dragOffset,
+      layoutTop: snapshot.layoutTop,
+      raised: snapshot.raised,
+      status: "dragging",
+    };
+  }
+  return snapshot.drawerOpen
+    ? { layoutTop: snapshot.layoutTop, raised: snapshot.raised, status: "open" }
+    : { status: "closed" };
+}
+
+/**
  * Computes the next motion state and, when motion should animate, the FLIP
  * `translateY` endpoints that keep the sheet's visual top continuous across
  * open, close, drag release, and mid-flight keyboard/viewport shifts.

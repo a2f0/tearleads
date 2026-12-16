@@ -5,6 +5,7 @@ import {
   planSheetMotion,
   type SheetMotionAnimation,
   type SheetMotionState,
+  settleSheetMotion,
 } from "./sheetMotionMachine";
 
 const OPEN_DURATION_MS = 220;
@@ -105,23 +106,6 @@ function ensureLayoutObservers(
   };
 }
 
-function settleWithoutAnimation(
-  current: SheetMotionProps,
-  layoutTop: number,
-): SheetMotionState {
-  if (current.dragging) {
-    return {
-      dragOffset: current.dragOffset,
-      layoutTop,
-      raised: current.raised,
-      status: "dragging",
-    };
-  }
-  return current.drawerOpen
-    ? { layoutTop, raised: current.raised, status: "open" }
-    : { status: "closed" };
-}
-
 function runSheetAnimation(
   sheet: HTMLElement,
   spec: SheetMotionAnimation,
@@ -177,7 +161,7 @@ function syncSheetMotion(
   if (typeof sheet.animate !== "function" || prefersReducedMotion()) {
     stopAnimation(refs.animationRef, sheet);
     disconnectObservers(refs.cleanupObserversRef);
-    refs.stateRef.current = settleWithoutAnimation(current, layoutTop);
+    refs.stateRef.current = settleSheetMotion({ ...current, layoutTop });
     return;
   }
 
