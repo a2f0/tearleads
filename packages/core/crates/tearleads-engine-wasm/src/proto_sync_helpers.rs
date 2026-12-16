@@ -77,6 +77,7 @@ pub(crate) fn set_sync_session_core(
         }
     }
     runtime.set_session(session)?;
+    runtime.clear_adoption_retry_backoff();
     runtime.engine.scheduler_mut().clear_all_backoff();
     Ok(runtime)
 }

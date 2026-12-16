@@ -113,18 +113,16 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
                 input.now_iso,
             )?;
         } else {
-            let _ = exec_sql(
+            let _ = super::intent_ops::exec_sql_text3(
                 tx,
                 r#"UPDATE "local_intents"
                    SET source_container_id = ?2, updated_at = ?3
                    WHERE lane = 'container.move'
                      AND subject_id = ?1
                      AND sync_status <> 'synced'"#,
-                vec![
-                    SqlValue::Text(input.container_id.to_owned()),
-                    SqlValue::Text(placement.remote_parent_id.to_owned()),
-                    SqlValue::Text(input.now_iso.to_owned()),
-                ],
+                input.container_id,
+                placement.remote_parent_id,
+                input.now_iso,
             )?;
         }
         return Ok(());

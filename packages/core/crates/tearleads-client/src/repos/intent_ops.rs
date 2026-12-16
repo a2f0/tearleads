@@ -248,6 +248,51 @@ pub fn record_local_intent_hold_cas<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    sql: &str,
+    p1: &str,
+    p2: &str,
+    p3: &str,
+) -> Result<u64, RepoError> {
+    Ok(exec_sql(
+        tx,
+        sql,
+        vec![
+            SqlValue::Text(p1.to_owned()),
+            SqlValue::Text(p2.to_owned()),
+            SqlValue::Text(p3.to_owned()),
+        ],
+    )?
+    .rows_affected)
+}
+
+/// Retargets an unsynced `container.create` intent for `container_id` to
+/// `target_parent_id` inside an active transaction, keeping its desired parent
+/// aligned when a later `container.move` cancels back to a restored parent.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn retarget_unsynced_container_create_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    target_parent_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql_text3(
+        tx,
+        r#"UPDATE "local_intents"
+           SET target_container_id = ?2, updated_at = ?3
+           WHERE lane = 'container.create'
+             AND subject_id = ?1
+             AND sync_status <> 'synced'"#,
+        container_id,
+        target_parent_id,
+        now_iso,
+    )?;
+    Ok(())
+}
+
 /// Atomically deletes a `container.move` intent, restores `containers.parent_id`
 /// to `previous_parent_id`, and optionally records a `local_sync_notices` entry.
 ///
@@ -259,18 +304,16 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "abandon_container_move", |tx| {
         validate_container_reparent(tx, input.container_id, input.previous_parent_id)?;
-        let deleted = if let (Some(eid), Some(eupd)) =
+        let rows_affected = if let (Some(eid), Some(eupd)) =
             (input.expected_id, input.expected_updated_at)
         {
-            exec_sql(
+            exec_sql_text3(
                 tx,
                 r#"DELETE FROM "local_intents"
                    WHERE lane = 'container.move' AND subject_id = ?1 AND id = ?2 AND updated_at = ?3"#,
-                vec![
-                    SqlValue::Text(input.container_id.to_owned()),
-                    SqlValue::Text(eid.to_owned()),
-                    SqlValue::Text(eupd.to_owned()),
-                ],
+                input.container_id,
+                eid,
+                eupd,
             )?
         } else {
             exec_sql(
@@ -278,20 +321,25 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
                 r#"DELETE FROM "local_intents" WHERE lane = 'container.move' AND subject_id = ?1"#,
                 vec![SqlValue::Text(input.container_id.to_owned())],
             )?
+            .rows_affected
         };
-        if deleted.rows_affected == 0 {
+        if rows_affected == 0 {
             return Ok(false);
         }
-        let _ = exec_sql(
+        let _ = exec_sql_text3(
             tx,
             r#"UPDATE "containers"
                SET parent_id = ?2, local_updated_at = ?3
                WHERE id = ?1"#,
-            vec![
-                SqlValue::Text(input.container_id.to_owned()),
-                SqlValue::Text(input.previous_parent_id.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
-            ],
+            input.container_id,
+            input.previous_parent_id,
+            input.now_iso,
+        )?;
+        retarget_unsynced_container_create_in_tx(
+            tx,
+            input.container_id,
+            input.previous_parent_id,
+            input.now_iso,
         )?;
         if let Some(notice) = input.notice {
             record_local_sync_notice(tx, notice)?;

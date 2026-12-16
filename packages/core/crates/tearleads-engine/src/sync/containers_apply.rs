@@ -8,7 +8,7 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::container_reconcile::{
-    DormantContainerMetadata, retain_dormant_container_metadata,
+    DormantContainerMetadata, clear_dormant_container_metadata, retain_dormant_container_metadata,
 };
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, has_unsynced_container_structural_intent,
@@ -419,6 +419,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
         )?;
         buf.woken_creates |=
             wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
+        let _ = clear_dormant_container_metadata(tx, &buf.hydrated)?;
         // Record owed document-lane revalidations BEFORE advancing parent watermark
         // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
         request_document_lane_revalidations(tx, &owed)?;

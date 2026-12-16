@@ -350,3 +350,59 @@ fn pending_replace_placement_preserves_server_links_across_trash_keep_and_chains
     assert_doc_lvl(&mut db, "documents", "loc-keep", "write");
     assert_doc_lvl(&mut db, "documents", "loc-multi", "write");
 }
+
+#[test]
+fn rehydration_clears_dormant_metadata_for_revoked_create() {
+    use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
+
+    use super::super::mutations::create_adoption::tests::{
+        crawl_parent_page_once, seed_local_pending_create,
+    };
+
+    let (_dir, mut db, clock) = open_test_db("rehydrate-clears-dormant", 0x60);
+    seed_ctr(&mut db, "root-1", None, "admin", true, None);
+    seed_local_pending_create(&mut db, "revoked-f", "root-1", "ic-rev", T0);
+    seed_doc(
+        &mut db,
+        "container-metadata",
+        "revoked-f",
+        "meta-rev",
+        "admin",
+    );
+
+    crawl_parent_page_once(
+        &mut db,
+        &clock,
+        "root-1",
+        &json!([]),
+        &json!([{ "containerId": "revoked-f", "parentId": "root-1", "reason": "access_revoked", "updatedAt": T1 }]),
+        "r1",
+        T1,
+    );
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.container_id)
+            .collect::<Vec<_>>(),
+        vec!["revoked-f"]
+    );
+
+    let mut live = full_item("revoked-f", "admin", None);
+    live["parentId"] = json!("root-1");
+    live["updatedAt"] = json!(T2);
+    live["restorationId"] = json!("a".repeat(64));
+    crawl_parent_page_once(
+        &mut db,
+        &clock,
+        "root-1",
+        &json!([live]),
+        &json!([]),
+        "r2",
+        T2,
+    );
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
+        Vec::new()
+    );
+}

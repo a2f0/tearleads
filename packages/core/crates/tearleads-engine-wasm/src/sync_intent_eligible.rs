@@ -25,8 +25,13 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
-    WaitParentListing { parent_id: String },
-    RetryCooldown { retry_at_ms: u64 },
+    WaitParentListing {
+        parent_id: String,
+        cooldown_retry_at: Option<u64>,
+    },
+    RetryCooldown {
+        retry_at_ms: u64,
+    },
     None,
 }
 
@@ -333,7 +338,10 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         return Ok(SelectedIntent::Run(Box::new(work)));
     }
     if let Some(parent_id) = waiting_parent {
-        return Ok(SelectedIntent::WaitParentListing { parent_id });
+        return Ok(SelectedIntent::WaitParentListing {
+            parent_id,
+            cooldown_retry_at,
+        });
     }
     if let Some(retry_at_ms) = cooldown_retry_at {
         return Ok(SelectedIntent::RetryCooldown { retry_at_ms });

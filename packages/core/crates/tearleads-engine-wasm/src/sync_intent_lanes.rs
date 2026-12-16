@@ -27,18 +27,11 @@ use crate::sync_intent_eligible::{
     record_intent_keying_incident, snapshot_placement_doc_projection,
 };
 use crate::sync_intent_select::{
-    SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
+    ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReplayFollowup {
-    Normal,
-    AwaitDocCrawl,
-    AdoptionRefused,
-}
 
 /// Work item executed on the structural `LocalIntents` replay lane.
 #[derive(Debug)]
@@ -101,11 +94,17 @@ impl WasmSyncRuntime {
             select_next_eligible_intent(self, host).map_err(crate::cmd_errors::repo_err)?;
         let work = match selected {
             SelectedIntent::Run(work) => *work,
-            SelectedIntent::WaitParentListing { parent_id } => {
+            SelectedIntent::WaitParentListing {
+                parent_id,
+                cooldown_retry_at,
+            } => {
                 self.intent_replay_wait =
                     crate::sync_state::IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine.settle_lane(&admitted.key, admitted.token);
+                if let Some(retry_at_ms) = cooldown_retry_at {
+                    self.engine.request_local_intents_replay_after(retry_at_ms);
+                }
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::RetryCooldown { retry_at_ms } => {
@@ -354,33 +353,6 @@ impl WasmSyncRuntime {
             ReplayFollowup::Normal
         };
         self.finish_intent_replay_lane(host, op, followup);
-    }
-
-    #[inline(never)]
-    fn finish_intent_replay_lane<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        op: &IntentReplayOpState,
-        followup: ReplayFollowup,
-    ) {
-        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-        let now_ms = host.now_ms();
-        match select_next_eligible_intent(self, host) {
-            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
-                if !(followup == ReplayFollowup::AdoptionRefused
-                    && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
-                {
-                    self.engine.request_local_intents_replay();
-                }
-            }
-            Ok(SelectedIntent::RetryCooldown { retry_at_ms }) => {
-                self.engine.request_local_intents_replay_after(retry_at_ms);
-            }
-            _ if followup == ReplayFollowup::AdoptionRefused => {
-                let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
-            }
-            _ => {}
-        }
     }
 
     #[allow(clippy::too_many_arguments)]

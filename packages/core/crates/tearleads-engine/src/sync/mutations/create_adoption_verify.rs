@@ -23,10 +23,11 @@ use super::super::local_root_reconcile::{
     collect_projection_bundles_by_hash, trace_create_manifest_bundle,
 };
 use super::super::projections_citations::HeldProjectionCitations;
+use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::create_adoption::ContainerCreateReplayOutcome;
 use super::wire_types::{
     classify_parkable_intent_http_error, is_already_deleted_container_error,
-    is_already_purged_or_missing_doc_error, park_or_propagate_intent_http_error,
+    is_already_purged_or_missing_doc_error,
 };
 
 /// Verified remote container identity and lineage facts extracted from a
@@ -174,7 +175,7 @@ pub(super) fn verify_adoptable_self_authored_create(
     .map_err(str::to_owned)
 }
 
-fn park_create_intent_cas<S: StoragePort + ?Sized>(
+pub(super) fn park_create_intent_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
     sync_status: LocalIntentSyncStatus,
@@ -198,44 +199,6 @@ fn park_create_intent_cas<S: StoragePort + ?Sized>(
         },
     )?;
     Ok(())
-}
-
-pub(super) fn park_missing_parent_create<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    park_create_intent_cas(
-        storage,
-        intent,
-        LocalIntentSyncStatus::Unavailable,
-        "missing_local_container",
-        "Parent container is missing locally",
-        None,
-        now_iso,
-    )?;
-    Ok(ContainerCreateReplayOutcome::Parked)
-}
-
-pub(super) fn park_path_too_deep_create<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    let depth_hold = LocalIntentHold::Held {
-        kind: "path_too_deep".to_owned(),
-        since: now_iso.to_owned(),
-    };
-    park_create_intent_cas(
-        storage,
-        intent,
-        LocalIntentSyncStatus::Blocked,
-        "path_too_deep",
-        "Folder depth exceeds maximum server path length",
-        Some(&depth_hold),
-        now_iso,
-    )?;
-    Ok(ContainerCreateReplayOutcome::Parked)
 }
 
 fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
@@ -267,6 +230,8 @@ fn park_deleted_create_for_parent_crawl<S: StoragePort + ?Sized>(
 
 fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
     storage: &mut S,
+    api_origin: &str,
+    expected_org_id: &str,
     intent: &LocalIntentRecord,
     err: SyncError,
     now_iso: &str,
@@ -283,6 +248,32 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
             now_iso,
         )?;
         return Ok(ContainerCreateReplayOutcome::RetryWithBackoff);
+    }
+    if matches!(
+        err,
+        SyncError::Keying(_) | SyncError::Crypto(_) | SyncError::Protocol(_)
+    ) {
+        record_keying_security_incident(
+            storage,
+            Some(api_origin),
+            "container.destination.verify",
+            "container",
+            Some(&intent.subject_id),
+            (!expected_org_id.is_empty()).then_some(expected_org_id),
+            &err,
+            now_iso,
+        );
+        let msg = err.to_string();
+        park_create_intent_cas(
+            storage,
+            intent,
+            LocalIntentSyncStatus::Blocked,
+            "revalidation_refused",
+            &msg,
+            None,
+            now_iso,
+        )?;
+        return Ok(ContainerCreateReplayOutcome::Parked);
     }
     Err(err)
 }
@@ -400,7 +391,7 @@ where
         container.organization_id.clone()
     };
     if expected_org_id.is_empty() {
-        return park_missing_parent_create(storage, intent, now_iso);
+        return super::create_adoption::park_missing_parent_create(storage, intent, now_iso);
     }
     let mut remote_proj = match fetch_and_verify_container_projection(
         exec,
@@ -414,7 +405,16 @@ where
         Err(err) if is_already_deleted_container_error(&err) => {
             return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
         }
-        Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
+        Err(err) => {
+            return record_adoption_read_error_and_retry(
+                storage,
+                client.api_origin(),
+                &expected_org_id,
+                intent,
+                err,
+                now_iso,
+            );
+        }
     };
     let signer_uid = exec.author().signer_user_id.clone();
     let identity = verify_adoptable_container_identity(
@@ -444,7 +444,16 @@ where
             {
                 return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
             }
-            Err(err) => return record_adoption_read_error_and_retry(storage, intent, err, now_iso),
+            Err(err) => {
+                return record_adoption_read_error_and_retry(
+                    storage,
+                    client.api_origin(),
+                    &expected_org_id,
+                    intent,
+                    err,
+                    now_iso,
+                );
+            }
         };
         if let Some(obj) = remote_proj.as_object_mut() {
             obj.insert("metadataDocument".to_owned(), doc_proj);
@@ -468,21 +477,4 @@ where
         ),
         Err(reason) => park_foreign_create(storage, intent, reason, now_iso),
     }
-}
-
-pub(super) fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    err: SyncError,
-    now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    let _ = park_or_propagate_intent_http_error(
-        storage,
-        LocalIntentLane::ContainerCreate,
-        intent,
-        err,
-        "write_access_denied",
-        now_iso,
-    )?;
-    Ok(ContainerCreateReplayOutcome::Parked)
 }

@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::containers::ContainerRecord;
 
 use super::verify_adoptable_self_authored_create;
@@ -278,5 +278,170 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
             "alice"
         )
         .is_err()
+    );
+}
+
+pub(crate) fn seed_local_pending_create(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    id: &str,
+    parent_id: &str,
+    intent_id: &str,
+    now: &str,
+) {
+    use tearleads_client::repos::containers::upsert_container;
+    use tearleads_client::repos::intents::{
+        LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+        upsert_local_intent,
+    };
+    let mut rec = sample_container(None);
+    rec.id = id.to_owned();
+    rec.parent_id = Some(parent_id.to_owned());
+    rec.local_created_at = now.to_owned();
+    rec.local_updated_at = now.to_owned();
+    upsert_container(db, &rec).expect("seed local container");
+    upsert_local_intent(
+        db,
+        &LocalIntentRecord {
+            id: intent_id.to_owned(),
+            lane: LocalIntentLane::ContainerCreate,
+            subject_id: id.to_owned(),
+            intent_type: "container.create".to_owned(),
+            local_id: None,
+            target_container_id: parent_id.to_owned(),
+            source_container_id: None,
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: LocalIntentSyncStatus::Pending,
+            hold: LocalIntentHold::None,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            created_at: now.to_owned(),
+            updated_at: now.to_owned(),
+        },
+    )
+    .expect("seed pending create intent");
+}
+
+pub(crate) fn crawl_parent_page_once(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    clock: &crate::test_support::FixedClock,
+    parent_id: &str,
+    items: &Value,
+    tombstones: &Value,
+    rev: &str,
+    ts: &str,
+) {
+    use crate::sync::containers::crawl_container_parent_lane;
+    use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+
+    let page = json!({
+        "results": [{
+            "laneId": format!("parent:{parent_id}"),
+            "page": { "items": items, "tombstones": tombstones, "hasMore": false, "nextWatermark": Value::Null }
+        }]
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &page)]);
+    let mut client = authed_client(&mut http, clock);
+    let _ = crawl_container_parent_lane(db, &mut client, Some(parent_id), rev, ts)
+        .expect("crawl parent");
+}
+
+#[test]
+fn post_hydration_move_cancel_retargets_unsynced_container_create() {
+    use tearleads_client::repos::containers::get_container;
+    use tearleads_client::repos::intent_ops::{
+        AdoptionPlacementInput, SettleContainerCreateInput, get_local_intent,
+        settle_container_create_intent_cas,
+    };
+    use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
+
+    use crate::editing::container_move::{cancel_container_move, move_container};
+    use crate::sync_root_membership_tests::{T0, T1, T2, full_item, open_test_db, seed_ctr};
+    use crate::test_support::TestRng;
+
+    let (_dir, mut db, clock) = open_test_db("move-cancel-retargets-create", 0x5f);
+    for id in ["drafts", "work", "home"] {
+        seed_ctr(&mut db, id, None, "admin", true, None);
+    }
+    seed_local_pending_create(&mut db, "folder-f", "drafts", "ic-f", T0);
+
+    let mut rng = TestRng(0x5f);
+    let _ = move_container(&mut db, &mut rng, "folder-f", "work", T0).expect("drafts->work");
+    let mut item = full_item("folder-f", "admin", None);
+    item["parentId"] = json!("drafts");
+    let (items, empty) = (json!([item]), json!([]));
+    crawl_parent_page_once(&mut db, &clock, "drafts", &items, &empty, "r1", T1);
+    let _ = move_container(&mut db, &mut rng, "folder-f", "home", T1).expect("work->home");
+    crawl_parent_page_once(&mut db, &clock, "drafts", &items, &empty, "r2", T2);
+    let mv = get_local_intent(&mut db, LocalIntentLane::ContainerMove, "folder-f")
+        .expect("mv")
+        .expect("mv");
+    assert_eq!(mv.source_container_id.as_deref(), Some("drafts"));
+
+    // Move Home -> Drafts cancels container.move AND retargets container.create to Drafts.
+    let back = move_container(&mut db, &mut rng, "folder-f", "drafts", T2).expect("move back");
+    assert!(!back.intent_enqueued);
+    assert!(
+        get_local_intent(&mut db, LocalIntentLane::ContainerMove, "folder-f")
+            .expect("m")
+            .is_none()
+    );
+    let create = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "folder-f")
+        .expect("c")
+        .expect("c");
+    assert_eq!(create.target_container_id, "drafts");
+
+    // Explicit cancel_container_move also retargets an unsynced container.create.
+    let _ = move_container(&mut db, &mut rng, "folder-f", "work", T2).expect("drafts->work");
+    let mut stale = create;
+    stale.target_container_id = "home".to_owned();
+    upsert_local_intent(&mut db, &stale).expect("stale target");
+    assert!(
+        cancel_container_move(&mut db, "folder-f", "2026-04-01T00:03:00.000Z")
+            .expect("cancel")
+            .cancelled
+    );
+    let create = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "folder-f")
+        .expect("c")
+        .expect("c");
+    assert_eq!(create.target_container_id, "drafts");
+
+    assert!(
+        settle_container_create_intent_cas(
+            &mut db,
+            &SettleContainerCreateInput {
+                container_id: "folder-f",
+                expected_id: &create.id,
+                expected_updated_at: &create.updated_at,
+                remote_container_id: "folder-f",
+                remote_metadata_document_id: "meta-f",
+                remote_metadata_access_state_hash: "mh-f",
+                server_timestamp: T1,
+                now_iso: "2026-04-01T00:04:00.000Z",
+                adoption_placement: Some(AdoptionPlacementInput {
+                    birth_parent_id: "drafts",
+                    remote_parent_id: "drafts",
+                    desired_parent_id: &create.target_container_id,
+                    owed_move_intent_id: None,
+                }),
+            },
+        )
+        .expect("settle create")
+    );
+    assert_eq!(
+        get_container(&mut db, "folder-f")
+            .expect("f")
+            .expect("f")
+            .parent_id
+            .as_deref(),
+        Some("drafts")
+    );
+    assert!(
+        get_local_intent(&mut db, LocalIntentLane::ContainerMove, "folder-f")
+            .expect("m")
+            .is_none()
     );
 }

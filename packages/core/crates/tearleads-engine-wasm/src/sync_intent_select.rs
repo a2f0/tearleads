@@ -19,8 +19,18 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+use crate::host_bridge::EngineHostCallbacks;
+use crate::sync_effects::IntentReplayOpState;
 pub(crate) use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_runtime::WasmSyncRuntime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplayFollowup {
+    Normal,
+    AwaitDocCrawl,
+    AdoptionRefused,
+}
 
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
 
@@ -277,5 +287,40 @@ where
             container_id,
             frozen_seed,
         } => ctx.promote_local_document(app_kind, local_id, container_id, frozen_seed.as_ref()),
+    }
+}
+
+impl WasmSyncRuntime {
+    #[inline(never)]
+    pub(crate) fn finish_intent_replay_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: &IntentReplayOpState,
+        followup: ReplayFollowup,
+    ) {
+        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+        let now_ms = host.now_ms();
+        match select_next_eligible_intent(self, host) {
+            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
+                if !(followup == ReplayFollowup::AdoptionRefused
+                    && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
+                {
+                    self.engine.request_local_intents_replay();
+                }
+            }
+            Ok(
+                SelectedIntent::RetryCooldown { retry_at_ms }
+                | SelectedIntent::WaitParentListing {
+                    cooldown_retry_at: Some(retry_at_ms),
+                    ..
+                },
+            ) => {
+                self.engine.request_local_intents_replay_after(retry_at_ms);
+            }
+            _ if followup == ReplayFollowup::AdoptionRefused => {
+                let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
+            }
+            _ => {}
+        }
     }
 }

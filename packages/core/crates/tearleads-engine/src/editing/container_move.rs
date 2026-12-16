@@ -10,7 +10,7 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container, list_a
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
     delete_local_intent_by_lane_subject, discard_blocked_local_container_create, get_local_intent,
-    new_container_move_intent,
+    new_container_move_intent, retarget_unsynced_container_create_in_tx,
 };
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
@@ -150,6 +150,12 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
                 tx,
                 LocalIntentLane::ContainerMove,
                 spec.container_id,
+            )?;
+            retarget_unsynced_container_create_in_tx(
+                tx,
+                spec.container_id,
+                spec.target_parent_id,
+                spec.now_iso,
             )?;
             return Ok(false);
         }

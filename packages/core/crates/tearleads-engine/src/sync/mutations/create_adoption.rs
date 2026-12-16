@@ -10,7 +10,9 @@ use tearleads_client::repos::intent_ops::{
     SettleContainerCreateInput, record_local_intent_hold_cas, settle_container_create_intent_cas,
     settle_quarantined_container_create_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+};
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
@@ -19,11 +21,11 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
-use super::create_adoption_verify::{
-    park_missing_parent_create, park_or_propagate_create_error, park_path_too_deep_create,
-    try_adopt_existing_container_create,
+use super::create_adoption_verify::{park_create_intent_cas, try_adopt_existing_container_create};
+use super::wire_types::{
+    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP,
+    park_or_propagate_intent_http_error,
 };
-use super::wire_types::{CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP};
 use super::workflows::{CreatedContainerResult, create_container};
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
@@ -414,7 +416,62 @@ where
     }
 }
 
+pub(super) fn park_missing_parent_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    park_create_intent_cas(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Unavailable,
+        "missing_local_container",
+        "Parent container is missing locally",
+        None,
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
+fn park_path_too_deep_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let depth_hold = LocalIntentHold::Held {
+        kind: "path_too_deep".to_owned(),
+        since: now_iso.to_owned(),
+    };
+    park_create_intent_cas(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Blocked,
+        "path_too_deep",
+        "Folder depth exceeds maximum server path length",
+        Some(&depth_hold),
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
+fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    err: SyncError,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let _ = park_or_propagate_intent_http_error(
+        storage,
+        LocalIntentLane::ContainerCreate,
+        intent,
+        err,
+        "write_access_denied",
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 #[path = "create_adoption_tests.rs"]
-mod tests;
+pub(crate) mod tests;
