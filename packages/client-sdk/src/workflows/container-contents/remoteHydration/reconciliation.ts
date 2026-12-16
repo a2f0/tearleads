@@ -15,7 +15,7 @@ import type {
   RemoteContainerHydrationState,
 } from "./types";
 
-export function hasRemoteContainerMetadataState(
+function hasRemoteContainerMetadataState(
   containerState: ContainerState,
 ): boolean {
   return (

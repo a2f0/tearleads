@@ -383,7 +383,7 @@ export async function persistContainerMetadataStateFromRuntime(
   return persisted;
 }
 
-export async function writeContainerMetadataPatch(input: {
+async function writeContainerMetadataPatch(input: {
   execSql: ExecSql;
   metadataState: ContainerMetadataState;
   patch: Partial<
@@ -424,22 +424,6 @@ export async function renameContainerMetadataStateFromRuntime(input: {
     execSql: input.runtime.infra.execSql,
     metadataState: input.metadataState,
     patch: { name: trimmedName },
-    persistence: input.persistence,
-    stillCurrent: input.stillCurrent,
-  });
-}
-
-export async function setContainerIconMetadataStateFromRuntime(input: {
-  icon: string | null;
-  metadataState: ContainerMetadataState;
-  persistence: ContainerContentsPersistence;
-  runtime: ContainerMetadataPersistenceRuntime;
-  stillCurrent?: (() => boolean) | undefined;
-}): Promise<PersistedContainerMetadataState | null> {
-  return writeContainerMetadataPatch({
-    execSql: input.runtime.infra.execSql,
-    metadataState: input.metadataState,
-    patch: { icon: input.icon?.trim() || null },
     persistence: input.persistence,
     stillCurrent: input.stillCurrent,
   });

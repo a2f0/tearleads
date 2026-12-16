@@ -7,12 +7,6 @@
       "./documentConstants",
       "./documentContent"
     ],
-    "packages/client-sdk/src/stores/container-contents/index.ts": [
-      "./containerContentsStore",
-      "./state",
-      "./syncAgent",
-      "./types"
-    ],
     "packages/client-sdk/src/stores/documents/index.ts": [
       "./documentStore",
       "./types"
@@ -68,8 +62,8 @@
       "bytes": 52242
     },
     "docs/subsystems.md": {
-      "lines": 155,
-      "bytes": 43400
+      "lines": 154,
+      "bytes": 42883
     },
     "formal/tla/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -92,12 +86,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 803,
-      "bytes": 24068
+      "lines": 766,
+      "bytes": 22977
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 668,
-      "bytes": 50005
+      "lines": 661,
+      "bytes": 49288
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

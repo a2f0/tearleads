@@ -50,7 +50,6 @@ export {
   installContainerMetadataRecord,
   persistContainerMetadataStateFromRuntime,
   renameContainerMetadataStateFromRuntime,
-  setContainerIconMetadataStateFromRuntime,
 } from "./metadataPersistence";
 
 import { invalidateContainerMetadataPullContinuation } from "./metadataPullContinuationInvalidation";
@@ -65,7 +64,6 @@ import type {
   SyncedContainerMetadataState,
 } from "./metadataTypes";
 
-export { needsContainerMetadataSyncPass } from "./metadataSyncEligibility";
 export {
   cleanupContainerMetadataRegistrationsOnFailure,
   preRegisterMaterializedContainerMetadataUpdateIds,

@@ -15,21 +15,6 @@ import {
 } from "../syncState";
 import type { ContainerDocumentSidebarRow, ContainerItemRow } from "./types";
 
-export function compareContainerContentsDocumentSummaries(
-  left: DocumentSummary,
-  right: DocumentSummary,
-): number {
-  if (right.updatedAt !== left.updatedAt) {
-    return right.updatedAt > left.updatedAt ? 1 : -1;
-  }
-
-  if (right.id !== left.id) {
-    return right.id > left.id ? 1 : -1;
-  }
-
-  return 0;
-}
-
 function parseContainerContentsContainerItemDocumentKind(
   value: unknown,
 ): StoredDocumentKind {

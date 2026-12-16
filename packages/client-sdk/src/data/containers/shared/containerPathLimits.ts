@@ -35,7 +35,7 @@ export class ContainerCarriedRekeyLimitError extends Error {
 }
 
 /** Refuse a container path of more than `MAX_CONTAINER_PATH_LENGTH` entries. */
-export function assertContainerPathLengthFits(pathLength: number): void {
+function assertContainerPathLengthFits(pathLength: number): void {
   if (pathLength > MAX_CONTAINER_PATH_LENGTH)
     throw new ContainerPathTooDeepError();
 }

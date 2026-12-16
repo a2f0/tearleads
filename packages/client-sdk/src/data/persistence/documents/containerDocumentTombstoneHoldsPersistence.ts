@@ -1,9 +1,7 @@
 export {
-  containerDocumentPlacementKey,
   deleteContainerDocumentTombstoneHoldRowsForLinks,
   deleteContainerDocumentTombstoneHoldsForContainers,
   deleteContainerDocumentTombstoneHoldsForDocuments,
-  type HeldContainerDocumentTombstone,
   placementPairsMatch,
 } from "./internal/containerDocumentTombstoneHolds";
 
@@ -14,7 +12,7 @@ export {
  * document, or it was purged elsewhere) would otherwise cost a head fetch on
  * every discovery of its container for as long as the container exists.
  */
-export const HELD_TOMBSTONE_RETRY_INTERVAL_MS = 15 * 60 * 1000;
+const HELD_TOMBSTONE_RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const HELD_TOMBSTONE_MAX_BACKOFF_DOUBLINGS = 7;
 
 export function heldTombstoneRetryDelayMs(attempts: number): number {

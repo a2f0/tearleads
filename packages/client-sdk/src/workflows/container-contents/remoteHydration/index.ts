@@ -12,33 +12,12 @@ import type {
   RemoteContainerIngestQueue,
 } from "./types";
 
-export {
-  checkSessionSystemContainerVerification,
-  isVerifiedSessionRootContainer,
-} from "./destination/destinationRoleCache";
 export { hydrateRemoteContainers } from "./hydrateRemoteContainers";
-export { hasRemoteContainerMetadataState } from "./reconciliation";
-export { loadPendingOrganizationSyncResumeResets } from "./remoteContainers/organizationSyncPauseFilter";
-export {
-  acknowledgedRootNeedsVerification,
-  checkLocalRootReconciliationTargetSync,
-  checkLocalSystemReconciliationTargetSync,
-  isVerifiedLocalRootReconciliationTarget,
-  isVerifiedLocalSystemReconciliationTarget,
-  sessionRootChildLaneNeedsVerification,
-} from "./rootFold/reconciliationTargets";
-export type {
-  ContainerState,
-  HydrationOutcome,
-  PersistContainerStateResult,
-  ReconnectCrawl,
-  RemoteContainer,
-  RemoteContainerHydrationHost,
-} from "./types";
+export type { ContainerState, RemoteContainerHydrationHost } from "./types";
 
-export class StaleRemoteHydrationError extends Error {}
+class StaleRemoteHydrationError extends Error {}
 
-export function createGenerationGuardedHydrationHost(input: {
+function createGenerationGuardedHydrationHost(input: {
   host: RemoteContainerHydrationHost;
   isCurrent: () => boolean;
 }): RemoteContainerHydrationHost {

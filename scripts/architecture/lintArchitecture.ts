@@ -52,13 +52,16 @@ const clientSdkRootAllowedReExports = new Set([
   "./client",
   "./data/documents",
   "./engine",
-  "./stores/container-contents",
+  "./stores/container-contents/types",
   "./stores/documents",
   "./Tearleads",
   "./TearleadsOptions",
   ...clientSdkRootWorkflowFacadeReExports,
 ]);
-const clientSdkRootAllowedPrefixes = ["./data/backup/"] as const;
+const clientSdkRootAllowedPrefixes = [
+  "./data/backup/",
+  "./data/sync/",
+] as const;
 const directSyncExternalStorePattern = /\buseSyncExternalStore\b/;
 // Flags raw SQL-executor handles threaded through presentation code. Coupled to
 // the `ExecSql`/`execSql` names by design: if those symbols are renamed this
