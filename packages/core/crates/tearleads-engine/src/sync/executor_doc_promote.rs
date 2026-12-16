@@ -469,6 +469,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
                 local_id: doc_spec.local_id,
                 document_id,
                 org_id,
+                birth_linked: &server_linked,
                 server_linked: &server_linked,
                 local_move_target: local_move_target.as_deref(),
                 move_intent_id,

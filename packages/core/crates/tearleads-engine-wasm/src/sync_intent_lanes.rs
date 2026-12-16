@@ -3,12 +3,11 @@
 
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::intents::LocalIntentRecord;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine};
+use tearleads_engine::sync::coordinator::AdmittedLane;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
@@ -23,8 +22,9 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
 use crate::sync_intent_eligible::{
-    enqueue_owed_document_lanes, record_create_target_if_posting_document,
-    record_intent_keying_incident,
+    apply_placement_doc_projection_snapshot, enqueue_owed_document_lanes,
+    record_create_target_if_posting_document, record_intent_keying_incident,
+    snapshot_placement_doc_projection,
 };
 use crate::sync_intent_select::{
     SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
@@ -54,60 +54,6 @@ pub(crate) enum ReplayWorkItem {
         container_id: String,
         frozen_seed: Option<tearleads_engine::sync::document_push::FrozenInitialSeed>,
     },
-}
-
-pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
-    engine: &SyncEngine,
-    storage: &mut S,
-) -> Result<Option<ReplayWorkItem>, SyncError> {
-    let app_kind = &engine.config().app_kind;
-    let res = storage.exec(&SqlQuery {
-        sql: concat!(
-            r#"SELECT d.local_id, COALESCE(NULLIF(p.container_id, ''), ("#,
-            r#"SELECT l.container_id FROM "document_container_projection" l "#,
-            r#"WHERE l.document_id = d.local_id ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1"#,
-            r#")) AS container_id FROM "documents" d "#,
-            r#"LEFT JOIN "document_projection" p ON p.local_id = d.local_id "#,
-            r#"WHERE d.app_kind = ?1 AND d.document_id IS NULL "#,
-            r#"AND d.sync_failure_code IS NULL AND d.sync_failure_message IS NULL "#,
-            r#"AND (EXISTS (SELECT 1 FROM "document_history_updates" u "#,
-            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id AND u.update_id IS NOT NULL) "#,
-            r#"OR NOT EXISTS (SELECT 1 FROM "document_history_updates" u "#,
-            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id)) "#,
-            r#"ORDER BY d.updated_at ASC, d.local_id ASC LIMIT 256"#,
-        )
-        .to_owned(),
-        bindings: vec![SqlValue::Text(app_kind.clone())],
-    })?;
-    for row in &res.rows {
-        let Some(SqlValue::Text(local_id)) = row.columns.get("local_id") else {
-            continue;
-        };
-        let Some(SqlValue::Text(container_id)) = row.columns.get("container_id") else {
-            continue;
-        };
-        if container_id.is_empty() {
-            continue;
-        }
-        let Some(ctr) = get_container(storage, container_id)? else {
-            continue;
-        };
-        if ctr.server_created_at.is_none()
-            || engine.is_organization_sync_blocked(&ctr.organization_id)
-        {
-            continue;
-        }
-        let frozen_seed =
-            tearleads_engine::sync::document_push::snapshot_initial_seed_for_local_doc(
-                storage, app_kind, local_id,
-            )?;
-        return Ok(Some(ReplayWorkItem::CreateLocalDocument {
-            local_id: local_id.clone(),
-            container_id: container_id.clone(),
-            frozen_seed,
-        }));
-    }
-    Ok(None)
 }
 
 const INTENT_REPLAY_SLICES: [&str; 6] = [
@@ -170,6 +116,9 @@ impl WasmSyncRuntime {
             }
         };
 
+        let mut storage = HostStoragePort::new(host);
+        let initial_doc_projection_cache =
+            snapshot_placement_doc_projection(self.executor.as_mut(), &mut storage, &work);
         let op = IntentReplayOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -182,6 +131,7 @@ impl WasmSyncRuntime {
             pending_request_digest: [0_u8; 32],
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
+            initial_doc_projection_cache,
         };
         Ok(self.advance_intent_replay(host, op, effects))
     }
@@ -220,6 +170,7 @@ impl WasmSyncRuntime {
             op.now_ms,
             &op.now_iso,
             &op.initial_held_citations,
+            op.initial_doc_projection_cache.as_ref(),
             completed_before,
             &mut op.completed,
             &mut op.rng_tape,
@@ -396,6 +347,7 @@ impl WasmSyncRuntime {
         now_ms: u64,
         now_iso: &str,
         initial_held: &HeldProjectionCitations,
+        initial_doc_projection_cache: Option<&(String, Option<Value>)>,
         completed_in: Vec<RecordedHttpStep>,
         completed_out: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
@@ -412,6 +364,7 @@ impl WasmSyncRuntime {
                 invalidate_slices: Vec::new(),
             };
         };
+        apply_placement_doc_projection_snapshot(&mut scratch_exec, initial_doc_projection_cache);
         let mut http = StepHttpPort::tape(completed_in);
         let mut rng = HostRng::with_tape(host, rng_tape);
         let mut scratch_held = initial_held.clone();

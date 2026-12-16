@@ -3,7 +3,9 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
+use tearleads_client::repos::document_runtime::{
+    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+};
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
@@ -36,14 +38,20 @@ pub(crate) fn is_replayable_placement_intent(intent: &LocalIntentRecord) -> bool
 }
 
 /// Deletes a parked (non-replayable) `document.placement` intent when a relink
-/// or cancel confirms the already-reconciled local links (`links_changed == false`).
+/// or cancel confirms the already-reconciled local links (`links_changed == false`),
+/// only if parking already reconciled local links back to the server head (cleared
+/// `document_intent_link_targets`). Unreconciled parked moves keep their failure
+/// visible until explicitly reverted.
 pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     server_doc_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
-        if get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
-            .is_some_and(|prev| !is_replayable_placement_intent(&prev))
+        if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
+            && !is_replayable_placement_intent(&prev)
+            && list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
+                .get(&prev.id)
+                .is_none_or(Vec::is_empty)
         {
             return delete_local_intent_by_lane_subject(
                 tx,

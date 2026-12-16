@@ -320,6 +320,7 @@ where
                 local_id,
                 document_id,
                 org_id: expected_org_id,
+                birth_linked: &birth_linked_ids,
                 server_linked: &current_linked,
                 local_move_target: local_move_target.as_deref(),
                 move_intent_id: &move_intent_id,
@@ -413,7 +414,7 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
         .clone_from(&item.effective_access_level);
     now_iso.clone_into(&mut doc.updated_at);
     clear_document_create_targets(tx, app_kind, &local_id)?;
-    if moved_from_prior_target && let Some(ctr) = get_container(tx, desired_cid)? {
+    if moved_from_prior_target && let Some(listed_ctr) = get_container(tx, container_id)? {
         let move_intent_id =
             derive_stable_document_id(&format!("adopt-move:{}:{desired_cid}:{now_iso}", item.id));
         apply_adopted_links_and_optional_move(
@@ -421,7 +422,8 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
             &AdoptedLinksSpec {
                 local_id: &local_id,
                 document_id: &item.id,
-                org_id: &ctr.organization_id,
+                org_id: &listed_ctr.organization_id,
+                birth_linked: &prior_targets,
                 server_linked: &item.linked_container_ids,
                 local_move_target: Some(desired_cid),
                 move_intent_id: &move_intent_id,

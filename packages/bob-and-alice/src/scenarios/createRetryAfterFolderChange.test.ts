@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { World } from "../harness/world";
 import {
   expectRetryConverged,
+  holdDocument,
   loseCommittedCreate,
   lostCreateInDrafts,
   moveDocument,
@@ -176,6 +177,30 @@ test(
   () => runOwnDeviceMoveRetry(true),
   240_000,
 );
+
+// If a peer linked the committed document into another folder while this device
+// moved its unsent copy to Archive, adoption preserves the peer's link while
+// replaying the move out of Drafts into Archive.
+test("a create retried after a peer linked another folder and the author moved it preserves both", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const root = world.root(alice);
+  const drafts = await world.createFolder(alice, root, "Drafts");
+  const archive = await world.createFolder(alice, root, "Archive");
+  const shared = await world.createFolder(alice, root, "Shared");
+  const lost = await loseCommittedCreate(world, alice, drafts);
+  const peer = await world.newDevice(alice);
+  await holdDocument(world, peer, lost.document, [shared]);
+  await world.linkDocument(alice, lost.document, shared, peer);
+
+  await moveUnsentDocTo(lost.device, lost.localId, archive.id);
+  await lost.device.idle();
+
+  const { device } = await retryLostCreate(world, alice, lost);
+  world.model.linkDocument(lost.document.documentId, archive.id);
+  world.model.unlinkDocument(lost.document.documentId, drafts.id);
+  await expectRetryConverged(world, alice, lost, device, [archive, shared]);
+}, 240_000);
 
 // Moving an unsent document while its POST /documents is already in flight
 // must keep the local placement in Archive and queue a document.move once the

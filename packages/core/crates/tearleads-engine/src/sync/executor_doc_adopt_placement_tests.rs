@@ -6,6 +6,7 @@
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
     list_document_create_targets, record_document_create_target, set_document_sync_failure,
@@ -29,7 +30,8 @@ use crate::sync::document_pull::{
 use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_into_outcome,
-    apply_single_listed_doc_with_wm, seed_projection, setup_adopted_move, setup_unsent_moved_doc,
+    apply_single_listed_doc_with_wm, seed_projection, setup_adopted_move,
+    setup_adopted_move_with_links, setup_unsent_moved_doc, sorted_intent_targets,
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
@@ -373,5 +375,54 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
         get_document_projection(&mut conn, "doc-real")
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn adoption_move_preserves_peer_added_links_and_keeps_already_linked_target() {
+    let run_case = |server_linked: &[&str]| {
+        let mut conn = setup_adopted_move_with_links("local-p", "doc-p", "intent-p", server_linked);
+        let links = list_document_container_links(&mut conn, "doc-p").unwrap();
+        let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-p")
+            .unwrap()
+            .unwrap();
+        let targets = sorted_intent_targets(&mut conn, &intent.id);
+        (links, intent, targets)
+    };
+
+    // Case 1: Peer linked Shared while doc stayed in Drafts -> Link Archive, Unlink Drafts, keep Shared.
+    let (links1, intent1, targets1) = run_case(&["drafts", "shared"]);
+    assert_eq!(links1, vec!["archive".to_owned(), "shared".to_owned()]);
+    assert!(!intent1.replace_linked_containers);
+    assert_eq!(intent1.intent_type, "document.move");
+    assert_eq!(intent1.source_container_id.as_deref(), Some("drafts"));
+    assert_eq!(
+        targets1,
+        vec![
+            (IntentLinkOperation::Link, "archive".to_owned()),
+            (IntentLinkOperation::Unlink, "drafts".to_owned()),
+        ]
+    );
+
+    // Case 2: Peer already moved Drafts -> Shared -> Link Archive only, keep Shared.
+    let (links2, intent2, targets2) = run_case(&["shared"]);
+    assert_eq!(links2, vec!["archive".to_owned(), "shared".to_owned()]);
+    assert_eq!(intent2.intent_type, "document.link");
+    assert_eq!(intent2.source_container_id, None);
+    assert_eq!(
+        targets2,
+        vec![(IntentLinkOperation::Link, "archive".to_owned())]
+    );
+
+    // Case 3: Peer linked Archive while keeping Drafts -> Keep Archive + Unlink Drafts.
+    let (links3, intent3, targets3) = run_case(&["drafts", "archive"]);
+    assert_eq!(links3, vec!["archive".to_owned()]);
+    assert_eq!(intent3.intent_type, "document.move");
+    assert_eq!(
+        targets3,
+        vec![
+            (IntentLinkOperation::Keep, "archive".to_owned()),
+            (IntentLinkOperation::Unlink, "drafts".to_owned()),
+        ]
     );
 }

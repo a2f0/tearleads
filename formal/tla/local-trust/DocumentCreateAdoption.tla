@@ -102,18 +102,22 @@ AttemptedTargets ==
   IF RecordCreateTargets THEN createTargets \cup {desired} ELSE {desired}
 
 (* The create is this device's own when this user signed it into a folder  *)
-(* this device targeted in POST /documents. A document now linked into     *)
-(* exactly the current target is accepted wherever it was born, as before. *)
-(* Without AdoptByBirth only that current placement counts.                *)
+(* this device targeted in POST /documents. Without AdoptByBirth only the  *)
+(* current placement counts.                                               *)
 OwnCreate ==
   /\ CheckCreateSigner => signer = Self
-  /\ IF AdoptByBirth THEN birth \in AttemptedTargets \/ InDesired ELSE InDesired
+  /\ IF AdoptByBirth THEN birth \in AttemptedTargets ELSE InDesired
 Adoptable == OwnCreate /\ (stale => AcceptStaleBundle)
 
-(* What an honest server can make of a create this device targeted. *)
-Genuine == signer = Self /\ (birth \in (createTargets \cup {Target, desired}) \/ InDesired)
+(* What an honest server can make of a create this device targeted. Under  *)
+(* the AdoptByBirth = FALSE negative control, the legacy current-placement *)
+(* rule is treated as genuine so TLC checks its liveness failure.          *)
+Genuine ==
+  signer = Self /\ (birth \in (createTargets \cup {Target, desired})
+                    \/ (~AdoptByBirth /\ InDesired))
 
-NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ links # {desired}
+MovedLinks == (links \ {birth}) \cup {desired}
+NeedsMoveReplay == ReplayLocalMove /\ birth # desired /\ MovedLinks # links
 
 (* The retry records desired before sending POST /documents, is refused as *)
 (* already existing, and reads the document. A read the server refuses     *)
@@ -137,7 +141,7 @@ Retry ==
               /\ accessLost' = FALSE
               /\ adopted' = IF Genuine THEN "own" ELSE "foreign"
               /\ moveOwed' = NeedsMoveReplay
-              /\ placed' = IF NeedsMoveReplay THEN {desired} ELSE placed
+              /\ placed' = IF NeedsMoveReplay THEN MovedLinks ELSE placed
               /\ listingOwed' = (listingOwed \/ deferred)
               /\ deferred' = FALSE
   /\ UNCHANGED <<desired, localMoves>>
@@ -160,8 +164,8 @@ ReplayMove ==
               /\ accessLost' = (accessLost \/ ReportRefusedRead)
               /\ placed' = IF ReconcileParkedMove THEN links ELSE placed
               /\ UNCHANGED <<links, listingOwed>>
-         ELSE /\ links' = {desired}
-              /\ placed' = {desired}
+         ELSE /\ links' = MovedLinks
+              /\ placed' = MovedLinks
               /\ listingOwed' = TRUE
               /\ UNCHANGED <<outcome, accessLost>>
   /\ UNCHANGED <<signer, birth, stale, targetDenied, changes,
@@ -202,8 +206,8 @@ TypeOK ==
   /\ {stale, targetDenied, pending, accessLost, moveOwed, listingOwed, deferred} \subseteq BOOLEAN
   /\ outcome \in {"none", "denied", "refused", "adopted"}
   /\ adopted \in {"none", "own", "foreign"}
-(* Another user's create, or one in a folder the device neither targeted   *)
-(* nor finds the document in, never becomes this device's document.        *)
+(* Another user's create, or one in a folder the device never targeted     *)
+(* for creation, never becomes this device's document.                     *)
 AdoptedCreateIsOwn == adopted # "foreign"
 (* A create whose document the author cannot read says so in the queue.    *)
 UnreadableCreateIsReported == outcome = "denied" => accessLost

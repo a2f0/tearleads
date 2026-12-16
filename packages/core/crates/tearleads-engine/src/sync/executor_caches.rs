@@ -83,8 +83,40 @@ impl DefaultSyncLaneExecutor {
             .insert(document_id, projection);
     }
 
-    pub(super) fn remove_verified_doc_projection(&mut self, document_id: &str) {
+    /// Removes any cached verified document projection for `document_id`.
+    pub fn remove_verified_doc_projection(&mut self, document_id: &str) {
         let _ = self.verified_doc_projections.remove(document_id);
+    }
+
+    /// Snapshots a cached verified document projection when its manifest epoch
+    /// and hash are still at least as recent as the local `documents` row;
+    /// otherwise evicts the stale cache entry and returns `None`.
+    pub fn snapshot_fresh_doc_projection<S: tearleads_client::ports::StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        document_id: &str,
+    ) -> Option<Value> {
+        let proj = self.verified_doc_projections.get(document_id)?;
+        let fresh = match tearleads_client::repos::documents::find_document_by_server_id(
+            storage,
+            &self.default_app_kind,
+            document_id,
+        ) {
+            Ok(Some(row)) => {
+                let (_, cached_epoch, cached_hash) =
+                    super::executor_doc_adopt_move::extract_adopted_manifest_meta(proj, "");
+                cached_epoch >= row.access_epoch
+                    && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
+            }
+            _ => true,
+        };
+        if fresh {
+            Some(proj.clone())
+        } else {
+            let _ = self.verified_doc_projections.remove(document_id);
+            let _ = self.prefetched_doc_projections.remove(document_id);
+            None
+        }
     }
 
     pub(super) fn get_verified_container_projection(&self, container_id: &str) -> Option<&Value> {

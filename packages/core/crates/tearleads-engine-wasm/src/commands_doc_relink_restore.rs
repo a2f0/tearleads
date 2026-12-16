@@ -226,6 +226,12 @@ pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
     .map_err(|e| map_editing_error(&e))?;
     if res.intent_enqueued {
         auto_enqueue_local_intents(state);
+    } else if res.changed
+        && let Some(ref mut sync) = state.sync
+        && sync.engine.lifecycle()
+            == tearleads_engine::sync::coordinator::SyncEngineLifecycle::Active
+    {
+        crate::sync_intent_eligible::enqueue_owed_document_lanes(&mut sync.engine, &mut storage);
     }
     Ok(json!({
         "localId": res.local_id,

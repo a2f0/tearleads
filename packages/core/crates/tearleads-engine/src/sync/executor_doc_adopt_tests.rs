@@ -50,25 +50,28 @@ pub(super) fn seed_projection(
     .unwrap();
 }
 
-pub(super) fn setup_adopted_move(
+pub(super) fn setup_adopted_move_with_links(
     local_id: &str,
     doc_id: &str,
     intent_id: &str,
+    server_linked: &[&str],
 ) -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, 1_000).unwrap();
-    for cid in ["drafts", "archive", "other"] {
+    for cid in ["drafts", "archive", "other", "shared"] {
         seed_container(&mut conn, cid, "org-1", Some("root"), false);
     }
     seed_document_stub(&mut conn, "documents", local_id, doc_id);
     seed_projection(&mut conn, local_id, None, "archive");
+    let server_vec: Vec<String> = server_linked.iter().map(|s| (*s).to_owned()).collect();
     apply_adopted_links_and_optional_move(
         &mut conn,
         &AdoptedLinksSpec {
             local_id,
             document_id: doc_id,
             org_id: "org-1",
-            server_linked: &["drafts".to_owned()],
+            birth_linked: &["drafts".to_owned()],
+            server_linked: &server_vec,
             local_move_target: Some("archive"),
             move_intent_id: intent_id,
             now_iso: NOW,
@@ -76,6 +79,30 @@ pub(super) fn setup_adopted_move(
     )
     .unwrap();
     conn
+}
+
+pub(super) fn setup_adopted_move(
+    local_id: &str,
+    doc_id: &str,
+    intent_id: &str,
+) -> NativeSqliteConnection {
+    setup_adopted_move_with_links(local_id, doc_id, intent_id, &["drafts"])
+}
+
+pub(super) fn sorted_intent_targets(
+    conn: &mut NativeSqliteConnection,
+    intent_id: &str,
+) -> Vec<(IntentLinkOperation, String)> {
+    let mut pairs: Vec<(IntentLinkOperation, String)> =
+        list_intent_link_targets(conn, &[intent_id.to_owned()])
+            .unwrap()
+            .remove(intent_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.operation, t.container_id))
+            .collect();
+    pairs.sort_by(|a, b| a.1.cmp(&b.1));
+    pairs
 }
 
 pub(super) fn apply_single_listed_doc_into_outcome(
@@ -186,6 +213,13 @@ fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane()
     assert_eq!(intent.target_container_id, "archive");
     assert_eq!(intent.source_container_id.as_deref(), Some("drafts"));
     assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!(
+        sorted_intent_targets(&mut conn, &intent.id),
+        vec![
+            (IntentLinkOperation::Keep, "archive".to_owned()),
+            (IntentLinkOperation::Unlink, "drafts".to_owned()),
+        ]
+    );
 
     // A stale Drafts listing arriving before the placement move replays must not
     // overwrite either document_container_projection or document_projection.container_id.

@@ -92,7 +92,7 @@ fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
     ));
 }
 
-fn setup_placement_doc_and_folders(
+pub(crate) fn setup_placement_doc_and_folders(
     folders: &[(&str, &str)],
     doc_id: &str,
     initial_cid: &str,
@@ -125,7 +125,7 @@ fn setup_placement_doc_and_folders(
     (host, state, doc_fix, target_fix)
 }
 
-fn assert_doc_placed_in(
+pub(crate) fn assert_doc_placed_in(
     host: &NativeCallbackHost,
     doc_id: &str,
     expected_cid: &str,
@@ -224,10 +224,10 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
     );
 }
 
-const MOVE_F1: &str = "20000000-0000-4000-8000-000000000061";
-const MOVE_F2: &str = "20000000-0000-4000-8000-000000000062";
-const MOVE_F3: &str = "20000000-0000-4000-8000-000000000063";
-const MOVE_DOC_ID: &str = "30000000-0000-4000-8000-000000000061";
+pub(crate) const MOVE_F1: &str = "20000000-0000-4000-8000-000000000061";
+pub(crate) const MOVE_F2: &str = "20000000-0000-4000-8000-000000000062";
+pub(crate) const MOVE_F3: &str = "20000000-0000-4000-8000-000000000063";
+pub(crate) const MOVE_DOC_ID: &str = "30000000-0000-4000-8000-000000000061";
 
 fn start_move_f1_to_f2() -> (
     NativeCallbackHost,

@@ -26,7 +26,6 @@ use crate::editing::document_relink_intent::{
 };
 
 use super::containers_wire::SyncWatermarkWire;
-use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt::update_local_document_projection_and_links;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::projections_citations::complete_served_access_manifest_bundle;
@@ -152,6 +151,7 @@ pub(super) struct AdoptedLinksSpec<'a> {
     pub local_id: &'a str,
     pub document_id: &'a str,
     pub org_id: &'a str,
+    pub birth_linked: &'a [String],
     pub server_linked: &'a [String],
     pub local_move_target: Option<&'a str>,
     pub move_intent_id: &'a str,
@@ -160,75 +160,94 @@ pub(super) struct AdoptedLinksSpec<'a> {
 
 /// Applies local document links inside a promotion/adoption savepoint. When
 /// `local_move_target` names a same-org local folder that differs from the
-/// server's current link set, preserves the local placement and queues a
-/// non-replace `document.placement` (`document.move`,
-/// `replace_linked_containers = false`) intent with explicit `Link`/`Unlink`
-/// targets so the user's move converges on the server and canceling it
-/// coalesces to empty.
+/// birth links, preserves peer-added links alongside `desired` and queues a
+/// non-replace `document.placement` (`replace_linked_containers = false`)
+/// intent unlinking only still-linked birth containers and keeping/linking
+/// `desired`, so peer links survive and canceling coalesces cleanly.
 pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
     tx: &mut S,
     spec: &AdoptedLinksSpec<'_>,
 ) -> Result<(), RepoError> {
-    let already_at_desired = spec.local_move_target.is_some_and(|desired| {
-        spec.server_linked.len() == 1
-            && spec.server_linked.first().map(String::as_str) == Some(desired)
-    });
     if let Some(desired) = spec.local_move_target
-        && !already_at_desired
         && let Some(target_ctr) = get_container(tx, desired)?
         && target_ctr.organization_id == spec.org_id
     {
-        update_local_document_projection_and_links(
-            tx,
-            spec.local_id,
-            spec.document_id,
-            Some(spec.org_id),
-            &[desired],
-            spec.now_iso,
-        )?;
-        let existing_intent =
-            get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
-        let old_intent_id = existing_intent
-            .as_ref()
-            .map_or_else(|| spec.move_intent_id.to_owned(), |prev| prev.id.clone());
         let already_linked = spec.server_linked.iter().any(|cid| cid == desired);
-        let mut targets: Vec<(IntentLinkOperation, String)> =
-            Vec::with_capacity(spec.server_linked.len() + 1);
-        if !already_linked {
-            targets.push((IntentLinkOperation::Link, desired.to_owned()));
-        }
-        for cid in spec.server_linked {
-            if cid != desired && !targets.iter().any(|(_, existing)| existing == cid) {
-                targets.push((IntentLinkOperation::Unlink, cid.clone()));
+        let mut unlink_cids: Vec<String> = Vec::new();
+        for cid in spec.birth_linked {
+            if cid != desired
+                && spec.server_linked.iter().any(|linked| linked == cid)
+                && !unlink_cids.iter().any(|u| u == cid)
+            {
+                unlink_cids.push(cid.clone());
             }
         }
-        tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
-            compare_canonical_strings(&a.1, &b.1)
-        });
-        let source_cid = spec
-            .server_linked
-            .iter()
-            .find(|cid| cid.as_str() != desired)
-            .cloned();
-        write_document_placement_intent(
-            tx,
-            DocumentPlacementIntentWrite {
-                intent_id: spec.move_intent_id,
-                old_intent_id: &old_intent_id,
-                intent_type: "document.move",
-                server_doc_id: spec.document_id,
-                local_id: spec.local_id,
-                target_container_id: desired,
-                source_container_id: source_cid,
-                replace_linked_containers: false,
-                blocked_by_local_target: target_ctr.server_created_at.is_none(),
-                created_at: existing_intent
-                    .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
-                now_iso: spec.now_iso,
-                targets: &targets,
-            },
-        )?;
-        return Ok(());
+        if !already_linked || !unlink_cids.is_empty() {
+            let mut local_links: Vec<&str> = vec![desired];
+            for cid in spec.server_linked {
+                if cid != desired
+                    && !unlink_cids.iter().any(|u| u == cid)
+                    && !local_links.contains(&cid.as_str())
+                {
+                    local_links.push(cid.as_str());
+                }
+            }
+            update_local_document_projection_and_links(
+                tx,
+                spec.local_id,
+                spec.document_id,
+                Some(spec.org_id),
+                &local_links,
+                spec.now_iso,
+            )?;
+            let existing_intent =
+                get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
+            let old_intent_id = existing_intent
+                .as_ref()
+                .map_or_else(|| spec.move_intent_id.to_owned(), |prev| prev.id.clone());
+            let mut targets: Vec<(IntentLinkOperation, String)> =
+                Vec::with_capacity(unlink_cids.len() + 1);
+            // Always include `desired` (`Link` when absent, `Keep` when already linked)
+            // so replay ensures `desired` is linked before executing any `Unlink`.
+            targets.push((
+                if already_linked {
+                    IntentLinkOperation::Keep
+                } else {
+                    IntentLinkOperation::Link
+                },
+                desired.to_owned(),
+            ));
+            for cid in &unlink_cids {
+                targets.push((IntentLinkOperation::Unlink, cid.clone()));
+            }
+            tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
+                compare_canonical_strings(&a.1, &b.1)
+            });
+            let source_cid = unlink_cids.first().cloned();
+            write_document_placement_intent(
+                tx,
+                DocumentPlacementIntentWrite {
+                    intent_id: spec.move_intent_id,
+                    old_intent_id: &old_intent_id,
+                    intent_type: if source_cid.is_some() {
+                        "document.move"
+                    } else {
+                        "document.link"
+                    },
+                    server_doc_id: spec.document_id,
+                    local_id: spec.local_id,
+                    target_container_id: desired,
+                    source_container_id: source_cid,
+                    replace_linked_containers: false,
+                    blocked_by_local_target: target_ctr.server_created_at.is_none(),
+                    created_at: existing_intent
+                        .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
+                    now_iso: spec.now_iso,
+                    targets: &targets,
+                },
+            )?;
+            return Ok(());
+        }
     }
     let link_refs: Vec<&str> = spec.server_linked.iter().map(String::as_str).collect();
     update_local_document_projection_and_links(
@@ -334,26 +353,6 @@ pub(super) fn record_adopt_failure<S: StoragePort + ?Sized>(
         now_iso,
     )?;
     Ok(())
-}
-
-/// Returns the cached verified document projection only when it is at least as
-/// fresh as the local `documents` row (`access_epoch` and `access_state_hash`),
-/// preventing a stale cross-turn cache from hiding a peer's already-listed link.
-pub(super) fn get_fresh_cached_doc_projection<S: StoragePort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    document_id: &str,
-) -> Option<Value> {
-    let cached = exec.get_verified_doc_projection(document_id)?;
-    let (_, cached_epoch, cached_hash) = extract_adopted_manifest_meta(cached, "");
-    let is_fresh = find_document_by_server_id(storage, &exec.default_app_kind, document_id)
-        .ok()
-        .flatten()
-        .is_none_or(|row| {
-            cached_epoch >= row.access_epoch
-                && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
-        });
-    is_fresh.then(|| cached.clone())
 }
 
 /// Returns `true` when `document_id` has an active, replayable

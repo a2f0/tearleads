@@ -108,6 +108,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,
+    pub(crate) initial_doc_projection_cache: Option<(String, Option<Value>)>,
 }
 
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
