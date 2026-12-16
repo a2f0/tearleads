@@ -8,10 +8,11 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, get_document_projection, list_document_create_targets,
+    DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
+    list_document_create_targets, set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
@@ -21,10 +22,11 @@ use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::auth::derive_stable_document_id;
 use crate::editing::document_relink_intent::{
-    DocumentPlacementIntentWrite, write_document_placement_intent,
+    DocumentPlacementIntentWrite, is_replayable_placement_intent, write_document_placement_intent,
 };
 
 use super::containers_wire::SyncWatermarkWire;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt::update_local_document_projection_and_links;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::projections_citations::complete_served_access_manifest_bundle;
@@ -312,6 +314,48 @@ pub(super) fn extract_adopted_manifest_meta(
     (current_linked, access_epoch, access_hash)
 }
 
+pub(super) fn record_adopt_failure<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    code: Option<&str>,
+    message: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = set_document_sync_failure(
+        storage,
+        app_kind,
+        local_id,
+        &DocumentSyncFailure::Failed {
+            code: code.map(str::to_owned),
+            message: message.to_owned(),
+            attempted_at: now_iso.to_owned(),
+        },
+        now_iso,
+    )?;
+    Ok(())
+}
+
+/// Returns the cached verified document projection only when it is at least as
+/// fresh as the local `documents` row (`access_epoch` and `access_state_hash`),
+/// preventing a stale cross-turn cache from hiding a peer's already-listed link.
+pub(super) fn get_fresh_cached_doc_projection<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    document_id: &str,
+) -> Option<Value> {
+    let cached = exec.get_verified_doc_projection(document_id)?;
+    let (_, cached_epoch, cached_hash) = extract_adopted_manifest_meta(cached, "");
+    let is_fresh = find_document_by_server_id(storage, &exec.default_app_kind, document_id)
+        .ok()
+        .flatten()
+        .is_none_or(|row| {
+            cached_epoch >= row.access_epoch
+                && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
+        });
+    is_fresh.then(|| cached.clone())
+}
+
 /// Returns `true` when `document_id` has an active, replayable
 /// `document.placement` intent (`Pending`, or `Blocked` solely on a local
 /// parent without a recorded refusal or error).
@@ -320,14 +364,9 @@ pub(super) fn has_replayable_placement_intent<S: StoragePort + ?Sized>(
     document_id: &str,
 ) -> Result<bool, RepoError> {
     Ok(
-        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?.is_some_and(
-            |intent| {
-                matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
-                    || (matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
-                        && intent.failure_code.is_none()
-                        && intent.last_error.is_none())
-            },
-        ),
+        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?
+            .as_ref()
+            .is_some_and(is_replayable_placement_intent),
     )
 }
 

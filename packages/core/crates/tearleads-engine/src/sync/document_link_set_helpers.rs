@@ -5,12 +5,16 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort,
+};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::document_runtime::{
+    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document_projection, replace_document_container_links,
     update_document_projection_container, upsert_document,
@@ -444,6 +448,15 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         if parked && let Some(links) = server_linked {
             let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
             replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
+            // Local links now match the server head, so clear stale intent targets
+            // and `replace_linked_containers` to keep `targets == local - server`
+            // for any subsequent move to another folder.
+            replace_intent_link_targets(tx, &intent.id, &intent.id, &[])?;
+            let _ = tx.exec(&SqlQuery {
+                sql: r#"UPDATE "local_intents" SET replace_linked_containers = 0 WHERE id = ?1"#
+                    .to_owned(),
+                bindings: vec![SqlValue::Text(intent.id.clone())],
+            })?;
             let local_id = match intent.local_id.as_deref() {
                 Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
                 _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?

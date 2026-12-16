@@ -217,6 +217,9 @@ impl WasmSyncRuntime {
                 }
                 Ok(_) => {
                     any_succeeded = true;
+                    if lane.entry.outcome.deferred_create_retry {
+                        self.engine.request_local_intents_replay();
+                    }
                     self.enqueue_discovered_document_followups(
                         &mut storage,
                         &app_kind,

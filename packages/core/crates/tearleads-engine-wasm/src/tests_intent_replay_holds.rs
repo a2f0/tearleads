@@ -4,6 +4,7 @@
 
 use serde_json::json;
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
@@ -223,75 +224,69 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
     );
 }
 
-#[test]
-fn cold_cache_409_retry_and_superseded_move_placement_refusal_semantics() {
-    let f1 = "20000000-0000-4000-8000-000000000061";
-    let f2 = "20000000-0000-4000-8000-000000000062";
-    let f3 = "20000000-0000-4000-8000-000000000063";
-    let doc_id = "30000000-0000-4000-8000-000000000061";
-    let start_move_f1_to_f2 = || {
-        let (host, mut state, doc_fix, f2_fix) = setup_placement_doc_and_folders(
-            &[(f1, "F1"), (f2, "F2"), (f3, "F3")],
-            doc_id,
-            f1,
-            &json!({ "localId": "doc-pl", "targetContainerId": f2, "addContainerIds": [f2], "removeContainerIds": [f1] }),
-            f2,
-            "30000000-0000-4000-8000-000000000069",
-        );
-        let (r1, _, _, _) =
-            find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).expect("doc");
-        let (r2, _, _, _) = find_http_effect(&deliver_http_json(
-            &host,
-            &mut state,
-            r1,
-            200,
-            &doc_fix.projection,
-        ))
-        .expect("f2 ctr");
-        (host, state, doc_fix, f2_fix, r2)
-    };
+const MOVE_F1: &str = "20000000-0000-4000-8000-000000000061";
+const MOVE_F2: &str = "20000000-0000-4000-8000-000000000062";
+const MOVE_F3: &str = "20000000-0000-4000-8000-000000000063";
+const MOVE_DOC_ID: &str = "30000000-0000-4000-8000-000000000061";
 
-    // 1. Cold cache: verified doc projection fetched during replay reconciles f2 -> f1 on 403.
+fn start_move_f1_to_f2() -> (
+    NativeCallbackHost,
+    WasmEngineState,
+    crate::tests_live_sync_fixtures::DocProjectionFixture,
+    crate::tests_live_sync_fixtures::DocProjectionFixture,
+    u64,
+) {
+    let (host, mut state, doc_fix, f2_fix) = setup_placement_doc_and_folders(
+        &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
+        MOVE_DOC_ID,
+        MOVE_F1,
+        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2], "removeContainerIds": [MOVE_F1] }),
+        MOVE_F2,
+        "30000000-0000-4000-8000-000000000069",
+    );
+    let (r1, _, _, _) =
+        find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).expect("doc");
+    let (r2, _, _, _) = find_http_effect(&deliver_http_json(
+        &host,
+        &mut state,
+        r1,
+        200,
+        &doc_fix.projection,
+    ))
+    .expect("f2 ctr");
+    (host, state, doc_fix, f2_fix, r2)
+}
+
+#[test]
+fn cold_cache_refused_move_reconciles_cancels_and_respects_supersede() {
+    // 1. Cold cache: verified doc projection fetched during replay reconciles f2 -> f1 on 403,
+    //    and canceling the refused move deletes the parked intent with changed=true.
     {
         let (host, mut state, _, _, r2) = start_move_f1_to_f2();
         let s3 = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
         assert!(s3["pendingHttpRequestId"].is_null());
-        assert_doc_placed_in(&host, doc_id, f1, LocalIntentSyncStatus::Denied);
+        assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
+        let cancel = call_ok(
+            &host,
+            &mut state,
+            "relinkDocument",
+            &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F1, "addContainerIds": [MOVE_F1], "removeContainerIds": [MOVE_F2] }),
+        );
+        assert_eq!(cancel["changed"], json!(true));
+        assert_eq!(cancel["intentEnqueued"], json!(false));
+        let mut storage = HostStoragePort::new(&host);
+        assert_eq!(
+            get_local_intent(
+                &mut storage,
+                LocalIntentLane::DocumentPlacement,
+                MOVE_DOC_ID
+            )
+            .unwrap(),
+            None
+        );
     }
 
-    // 2. 409 retry evicts cached doc projection, refetches it, then reconciles f2 -> f1 on 403.
-    {
-        let (host, mut state, doc_fix, f2_fix, r2) = start_move_f1_to_f2();
-        let (r3, _, _, _) = find_http_effect(&deliver_http_json(
-            &host,
-            &mut state,
-            r2,
-            200,
-            &wrap_container_projection_batch(&f2_fix.projection, f2),
-        ))
-        .expect("POST /link");
-        let (r4, _, _, _) = find_http_effect(&deliver_http_json(
-            &host,
-            &mut state,
-            r3,
-            409,
-            &json!({ "error": "stale" }),
-        ))
-        .expect("refetched doc");
-        let (r5, _, _, _) = find_http_effect(&deliver_http_json(
-            &host,
-            &mut state,
-            r4,
-            200,
-            &doc_fix.projection,
-        ))
-        .expect("f2 ctr 2");
-        let s6 = deliver_http_json(&host, &mut state, r5, 403, &json!({ "error": "denied" }));
-        assert!(s6["pendingHttpRequestId"].is_null());
-        assert_doc_placed_in(&host, doc_id, f1, LocalIntentSyncStatus::Denied);
-    }
-
-    // 3. Mid-flight superseded move (f2 -> f3) is not overwritten by stale f2 403 refusal.
+    // 2. Mid-flight superseded move (f2 -> f3) is not overwritten by stale f2 403 refusal.
     {
         let (host, mut state, _, _, r2) = start_move_f1_to_f2();
         // Bypass the runtime in-flight guard to exercise the SQLite CAS directly.
@@ -300,12 +295,78 @@ fn cold_cache_409_retry_and_superseded_move_placement_refusal_semantics() {
             &host,
             &mut state,
             "relinkDocument",
-            &json!({ "localId": "doc-pl", "targetContainerId": f3, "addContainerIds": [f3], "removeContainerIds": [f2] }),
+            &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F3, "addContainerIds": [MOVE_F3], "removeContainerIds": [MOVE_F2] }),
         );
         state.sync = saved_sync;
         let _ = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
-        assert_doc_placed_in(&host, doc_id, f3, LocalIntentSyncStatus::Pending);
+        assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F3, LocalIntentSyncStatus::Pending);
     }
+}
+
+#[test]
+fn retried_409_refused_move_reconciles_and_allows_subsequent_move() {
+    let (host, mut state, doc_fix, f2_fix, r2) = start_move_f1_to_f2();
+    let (r3, _, _, _) = find_http_effect(&deliver_http_json(
+        &host,
+        &mut state,
+        r2,
+        200,
+        &wrap_container_projection_batch(&f2_fix.projection, MOVE_F2),
+    ))
+    .expect("POST /link");
+    let (r4, _, _, _) = find_http_effect(&deliver_http_json(
+        &host,
+        &mut state,
+        r3,
+        409,
+        &json!({ "error": "stale" }),
+    ))
+    .expect("refetched doc");
+    let (r5, _, _, _) = find_http_effect(&deliver_http_json(
+        &host,
+        &mut state,
+        r4,
+        200,
+        &doc_fix.projection,
+    ))
+    .expect("f2 ctr 2");
+    let s6 = deliver_http_json(&host, &mut state, r5, 403, &json!({ "error": "denied" }));
+    assert!(s6["pendingHttpRequestId"].is_null());
+    assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
+
+    let moved = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F3, "addContainerIds": [MOVE_F3], "removeContainerIds": [MOVE_F1] }),
+    );
+    assert_eq!(moved["changed"], json!(true));
+    assert_eq!(moved["intentEnqueued"], json!(true));
+    assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F3, LocalIntentSyncStatus::Pending);
+    let mut storage = HostStoragePort::new(&host);
+    let next_intent = get_local_intent(
+        &mut storage,
+        LocalIntentLane::DocumentPlacement,
+        MOVE_DOC_ID,
+    )
+    .unwrap()
+    .unwrap();
+    let mut pairs: Vec<(IntentLinkOperation, String)> =
+        list_intent_link_targets(&mut storage, std::slice::from_ref(&next_intent.id))
+            .unwrap()
+            .remove(&next_intent.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.operation, t.container_id))
+            .collect();
+    pairs.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        pairs,
+        vec![
+            (IntentLinkOperation::Unlink, MOVE_F1.to_owned()),
+            (IntentLinkOperation::Link, MOVE_F3.to_owned()),
+        ]
+    );
 }
 
 #[test]

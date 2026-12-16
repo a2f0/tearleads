@@ -279,6 +279,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     let mut page_unlinked = Vec::new();
     let mut settled = false;
     let mut skipped_for_placement = outcome.skipped_for_placement;
+    let mut deferred_create_retry = outcome.deferred_create_retry;
     let item_updated_at_by_id = StringMap::from_pairs(
         items
             .iter()
@@ -293,17 +294,23 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
             }
-            let Some((record, update_links)) =
-                super::executor_doc_adopt::resolve_discovered_doc_record(
+            let (record, update_links) =
+                match super::executor_doc_adopt::resolve_discovered_doc_record(
                     tx,
                     app_kind,
                     container_id,
                     item,
                     now_iso,
-                )?
-            else {
-                continue;
-            };
+                )? {
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Upsert(rec, upd) => {
+                        (*rec, upd)
+                    }
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
+                        deferred_create_retry = true;
+                        continue;
+                    }
+                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Ignore => continue,
+                };
             let _ = upsert_document(tx, &record)?;
             if update_links {
                 if has_replayable_placement_intent(tx, &item.id)? {
@@ -360,6 +367,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         outcome.discovered_document_ids.extend(page_discovered);
         outcome.unlinked_document_ids.extend(page_unlinked);
         outcome.skipped_for_placement = skipped_for_placement;
+        outcome.deferred_create_retry = deferred_create_retry;
         if settle_revision.is_some() {
             outcome.revalidation_settled = settled;
         }

@@ -4,9 +4,11 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
+use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
+use tearleads_client::repos::run_in_savepoint;
 
 pub(crate) struct DocumentPlacementIntentWrite<'a> {
     pub intent_id: &'a str,
@@ -21,6 +23,36 @@ pub(crate) struct DocumentPlacementIntentWrite<'a> {
     pub created_at: String,
     pub now_iso: &'a str,
     pub targets: &'a [(IntentLinkOperation, String)],
+}
+
+/// Returns `true` when `intent` is still actively replayable (`Pending`, or
+/// `Blocked` solely on an unsynced local target without a recorded failure).
+#[must_use]
+pub(crate) fn is_replayable_placement_intent(intent: &LocalIntentRecord) -> bool {
+    matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
+        || (matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
+            && intent.failure_code.is_none()
+            && intent.last_error.is_none())
+}
+
+/// Deletes a parked (non-replayable) `document.placement` intent when a relink
+/// or cancel confirms the already-reconciled local links (`links_changed == false`).
+pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    server_doc_id: &str,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
+        if get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
+            .is_some_and(|prev| !is_replayable_placement_intent(&prev))
+        {
+            return delete_local_intent_by_lane_subject(
+                tx,
+                LocalIntentLane::DocumentPlacement,
+                server_doc_id,
+            );
+        }
+        Ok(false)
+    })
 }
 
 pub(crate) fn write_document_placement_intent<S: StoragePort + ?Sized>(

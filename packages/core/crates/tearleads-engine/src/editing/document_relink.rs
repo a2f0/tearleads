@@ -22,7 +22,8 @@ use crate::sync::document_write::random_uuid_v4;
 use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, write_document_placement_intent,
+    DocumentPlacementIntentWrite, clear_parked_document_placement_intent,
+    write_document_placement_intent,
 };
 
 use super::error::EditingError;
@@ -433,12 +434,16 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
     let primary_changed = existing_primary != Some(primary_container_id.as_str());
     if !links_changed && !primary_changed && !input.replace_linked_containers {
+        let cleared_parked = match doc_row.document_id.as_deref() {
+            Some(server_doc_id) => clear_parked_document_placement_intent(storage, server_doc_id)?,
+            None => false,
+        };
         return Ok(RelinkDocumentResult {
             local_id: doc_row.local_id,
             document_id: doc_row.document_id,
             primary_container_id,
             linked_container_ids: next_links.into_iter().collect(),
-            changed: false,
+            changed: cleared_parked,
             intent_enqueued: false,
         });
     }

@@ -7,8 +7,8 @@
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::{
-    get_document, get_document_projection, list_document_container_links,
-    list_document_create_targets, record_document_create_target,
+    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
+    list_document_create_targets, record_document_create_target, set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -214,24 +214,38 @@ fn multi_page_crawl_holds_watermark_across_later_pages_after_placement_skip() {
 
 #[test]
 fn discovery_defers_ambiguous_multi_target_creates_to_verified_409_path() {
-    // Case 1: Drafts failed offline, Archive committed, user moved to Third.
-    // Listing Archive must leave local-third pending in Third with targets intact
-    // (and no shell row) so 409 adoption decides from the signed birth manifest.
+    // Case 1: Drafts failed offline, Archive committed, user moved to Third, and
+    // an earlier retry recorded write_access_denied while the doc was out of reach.
+    // Listing Archive must clear write_access_denied, flag deferred_create_retry,
+    // and leave local-third pending in Third with targets intact (no shell row).
     let local_third = "local-multi-third";
     let (mut conn, srv_third) = setup_unsent_moved_doc(local_third, &["drafts", "archive"]);
     seed_container(&mut conn, "third", "org-1", Some("root"), false);
     seed_projection(&mut conn, local_third, None, "third");
-    apply_single_listed_doc(&mut conn, "archive", &srv_third, &["archive"]);
+    let _ = set_document_sync_failure(
+        &mut conn,
+        "documents",
+        local_third,
+        &DocumentSyncFailure::Failed {
+            code: Some("write_access_denied".to_owned()),
+            message: "Write access to this document was lost".to_owned(),
+            attempted_at: NOW.to_owned(),
+        },
+        NOW,
+    )
+    .unwrap();
+    let defer_out =
+        apply_single_listed_doc_with_wm(&mut conn, "archive", &srv_third, &["archive"], None, None);
+    assert!(defer_out.deferred_create_retry);
     assert_eq!(
         get_document(&mut conn, "documents", &srv_third).unwrap(),
         None
     );
-    assert_eq!(
-        get_document(&mut conn, "documents", local_third)
-            .unwrap()
-            .and_then(|d| d.document_id),
-        None
-    );
+    let pending_doc = get_document(&mut conn, "documents", local_third)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending_doc.document_id, None);
+    assert_eq!(pending_doc.sync_failure, DocumentSyncFailure::None);
     assert_eq!(
         get_document_projection(&mut conn, local_third)
             .unwrap()

@@ -28,7 +28,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
     classify_birth_manifest_match, extract_adopted_manifest_meta,
-    find_discovery_adoption_candidate, resolve_local_move_target,
+    find_discovery_adoption_candidate, record_adopt_failure, resolve_local_move_target,
 };
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
@@ -218,28 +218,6 @@ fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
     }))
 }
 
-fn record_adopt_failure<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    code: Option<&str>,
-    message: &str,
-    now_iso: &str,
-) -> Result<(), RepoError> {
-    let _ = set_document_sync_failure(
-        storage,
-        app_kind,
-        local_id,
-        &DocumentSyncFailure::Failed {
-            code: code.map(str::to_owned),
-            message: message.to_owned(),
-            attempted_at: now_iso.to_owned(),
-        },
-        now_iso,
-    )?;
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn adopt_conflicted_document_manifest<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -396,6 +374,21 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     // failed offline) or the sole attempted target differs from `desired_cid`
     // and is not linked in the listing, leave the create pending for the 409
     // path to verify the birth manifest instead of guessing.
+    let defer_retry = |tx: &mut S| -> Result<DiscoveryAdoption, RepoError> {
+        if matches!(
+            doc.sync_failure,
+            DocumentSyncFailure::Failed { code: Some(ref c), .. } if c == "write_access_denied"
+        ) {
+            let _ = set_document_sync_failure(
+                tx,
+                app_kind,
+                &local_id,
+                &DocumentSyncFailure::None,
+                now_iso,
+            )?;
+        }
+        Ok(DiscoveryAdoption::DeferToCreateRetry)
+    };
     let moved_from_prior_target = match prior_targets.as_slice() {
         [] => false,
         [only_target] => {
@@ -408,10 +401,10 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
             {
                 true
             } else {
-                return Ok(DiscoveryAdoption::DeferToCreateRetry);
+                return defer_retry(tx);
             }
         }
-        _ => return Ok(DiscoveryAdoption::DeferToCreateRetry),
+        _ => return defer_retry(tx),
     };
     doc.document_id = Some(item.id.clone());
     doc.access_epoch = item.current_access_epoch;
@@ -441,6 +434,12 @@ pub(super) fn adopt_local_only_document_on_discovery<S: StoragePort + ?Sized>(
     Ok(DiscoveryAdoption::Adopted(Box::new(doc)))
 }
 
+pub(super) enum ResolvedDiscoveredDoc {
+    Upsert(Box<DocumentRecord>, bool),
+    DeferredCreateRetry,
+    Ignore,
+}
+
 /// Resolves the upserted `DocumentRecord` and whether to refresh links for a
 /// discovered document summary on `container_id`, adopting matching local-only
 /// documents by `recovery_document_id` or `derive_stable_document_id(local_id)`.
@@ -450,7 +449,7 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     container_id: &str,
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
-) -> Result<Option<(DocumentRecord, bool)>, RepoError> {
+) -> Result<ResolvedDiscoveredDoc, RepoError> {
     if let Some(mut doc) = find_document_by_server_id(tx, app_kind, &item.id)? {
         let is_fresh = item.current_access_epoch >= doc.access_epoch;
         if is_fresh {
@@ -460,18 +459,27 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
                 .clone_from(&item.effective_access_level);
         }
         now_iso.clone_into(&mut doc.updated_at);
-        return Ok(Some((doc, is_fresh)));
+        return Ok(ResolvedDiscoveredDoc::Upsert(Box::new(doc), is_fresh));
     }
     match adopt_local_only_document_on_discovery(tx, app_kind, container_id, item, now_iso)? {
-        DiscoveryAdoption::Adopted(adopted) => return Ok(Some((*adopted, true))),
-        DiscoveryAdoption::DeferToCreateRetry => return Ok(None),
+        DiscoveryAdoption::Adopted(adopted) => {
+            return Ok(ResolvedDiscoveredDoc::Upsert(adopted, true));
+        }
+        DiscoveryAdoption::DeferToCreateRetry => {
+            return Ok(ResolvedDiscoveredDoc::DeferredCreateRetry);
+        }
         DiscoveryAdoption::NoMatch => {}
     }
     if get_document(tx, app_kind, &item.id)?.is_some() {
-        return Ok(None);
+        return Ok(ResolvedDiscoveredDoc::Ignore);
     }
-    Ok(Some((
-        build_discovered_document_record(app_kind, item.id.clone(), item, now_iso),
+    Ok(ResolvedDiscoveredDoc::Upsert(
+        Box::new(build_discovered_document_record(
+            app_kind,
+            item.id.clone(),
+            item,
+            now_iso,
+        )),
         true,
-    )))
+    ))
 }

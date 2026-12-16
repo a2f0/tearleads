@@ -277,4 +277,18 @@ test("a refused placement move reconciles local placement after a skipped listin
   );
   expect(after?.containerId).toBe(drafts.id);
   await expectLinkedIds(bobDevice, documentId, [drafts.id]);
+
+  // Moving to another writable folder after the refusal must not re-attempt
+  // the refused Archive target and must settle cleanly in Third.
+  const third = await world.createFolder(alice, world.root(alice), "Third");
+  await world.shareWithUser(alice, third, bob);
+  await bobDevice.holdFolder(third.id);
+  await moveUnsentDocTo(bobDevice, localId, third.id);
+  await bobDevice.idle();
+  expect(bobDevice.failedLanes()).toEqual([]);
+  await expectLinkedIds(bobDevice, documentId, [third.id]);
+  const pendingAfterMove = (
+    await bobDevice.sdk.containerContents.documentQueries().listPendingWrites()
+  ).filter((item) => item.localId === localId);
+  expect(pendingAfterMove).toEqual([]);
 }, 240_000);

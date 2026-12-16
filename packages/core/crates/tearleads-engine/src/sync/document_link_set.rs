@@ -21,6 +21,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_move::get_fresh_cached_doc_projection;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
@@ -418,9 +419,9 @@ where
     loop {
         attempt += 1;
         let doc_proj_raw = if attempt == 1
-            && let Some(cached) = exec.get_verified_doc_projection(document_id)
+            && let Some(cached) = get_fresh_cached_doc_projection(exec, storage, document_id)
         {
-            cached.clone()
+            cached
         } else {
             fetch_and_verify_document_projection(exec, storage, client, held, document_id, now_iso)?
         };
