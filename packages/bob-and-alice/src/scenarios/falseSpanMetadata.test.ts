@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { readFolderName } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   encodeVersionVectorCounters,
@@ -17,13 +18,6 @@ const VOIDED = "Documents: sync update voided";
 
 function voidReports(device: Device) {
   return device.errors.filter(({ message }) => message === VOIDED).length;
-}
-
-async function folderName(device: Device, folderId: string) {
-  const tree = await device.tree();
-  await tree.refresh();
-  await device.idle();
-  return tree.getSnapshot().nodes.find((node) => node.id === folderId)?.name;
 }
 
 /** Each update id a device's sync responses serve it, once per serving. */
@@ -103,7 +97,7 @@ async function voidedForgedRename() {
   if (!reader) throw new Error("Expected Bob's device");
   const served = observeServedUpdates(reader);
   await reader.holdFolder(folder.id);
-  expect(await folderName(reader, folder.id)).toBe("Shared");
+  expect(await readFolderName(reader, folder.id)).toBe("Shared");
 
   const offline = alice.devices[0];
   if (!offline) throw new Error("Expected Alice's device");
@@ -135,7 +129,7 @@ async function voidedForgedRename() {
   if (!metadataSyncPath) throw new Error("Expected the rename's sync path");
 
   for (let pass = 0; pass < 3; pass += 1) {
-    expect(await folderName(reader, folder.id)).toBe("Shared");
+    expect(await readFolderName(reader, folder.id)).toBe("Shared");
   }
   expect(voidReports(reader)).toBe(1);
   return {
@@ -164,8 +158,8 @@ test("a reader voids a false-span folder rename and keeps syncing the folder", a
     expect(await readerTree.renameContainer(folder.id, name)).not.toBeNull();
     await reader.idle();
   }
-  expect(await folderName(liar, folder.id)).toBe("Bob's name");
-  expect(await folderName(reader, folder.id)).toBe("Bob's name");
+  expect(await readFolderName(liar, folder.id)).toBe("Bob's name");
+  expect(await readFolderName(reader, folder.id)).toBe("Bob's name");
   expect(voidReports(reader)).toBe(1);
   expect(served.filter((id) => id === forgedId)).toHaveLength(1);
   expectNoSecurityIncidents(created);
@@ -182,7 +176,7 @@ test("a listing after a voided folder rename owes no further metadata read", asy
   // A write into the folder touches its row without editing its metadata.
   await created.createDocument(alice, folder, "Touch");
   for (let pass = 0; pass < 3; pass += 1) {
-    expect(await folderName(reader, folder.id)).toBe("Shared");
+    expect(await readFolderName(reader, folder.id)).toBe("Shared");
   }
   expect(listed.length).toBeGreaterThan(0);
   expect(

@@ -87,3 +87,18 @@ export async function readText(
   const store = await readDocument(device, document);
   return store?.getSnapshot().text ?? null;
 }
+
+/**
+ * Refreshes `device`'s container tree, waits for metadata sync to settle, and
+ * reads the latest SQLite-projected name of `folderId`.
+ */
+export async function readFolderName(
+  device: Device,
+  folderId: string,
+): Promise<string | undefined> {
+  const tree = await device.tree();
+  await tree.refresh();
+  await device.idle();
+  await tree.refreshLocalContainers();
+  return tree.getSnapshot().nodes.find((node) => node.id === folderId)?.name;
+}
