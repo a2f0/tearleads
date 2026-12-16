@@ -54,7 +54,7 @@ export interface ReconciledPrincipalCurrentPublication
 }
 
 /** A local writer won the CAS; retry the same authenticated receipt without HTTP. */
-export class PrincipalAcknowledgementChangedError extends Error {
+class PrincipalAcknowledgementChangedError extends Error {
   constructor() {
     super(
       "Authenticated principal progress changed during acknowledgement; retry retention",

@@ -14,8 +14,6 @@ export interface PrincipalMutationJournalScope {
   readonly signingFingerprint: string;
 }
 
-export type { AuthoredPrincipalMutation } from "./principalMutationJournalShape";
-
 const journalDomain = "tearleads.sdk.principal-mutation.v1";
 const encoder = new TextEncoder();
 

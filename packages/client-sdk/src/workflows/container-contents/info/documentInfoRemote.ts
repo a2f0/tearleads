@@ -56,7 +56,7 @@ export interface DocumentInfoComputedBlame {
   readonly fieldBlame: DocumentFieldBlame[] | null;
 }
 
-export function readRecordString(value: unknown, key: string): string | null {
+function readRecordString(value: unknown, key: string): string | null {
   if (!value || typeof value !== "object") {
     return null;
   }

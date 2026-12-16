@@ -21,7 +21,7 @@ import { principalHistoryVerificationContext } from "../historyRecovery/principa
 export type AcknowledgedPrincipalPredecessor = Readonly<PrincipalHistoryPrefix>;
 
 /** Authenticate the entire prefix, including its scope and current artifacts. */
-export async function restoreAcknowledgedPrincipalPrefix(
+async function restoreAcknowledgedPrincipalPrefix(
   options: RecoverPrincipalPolicyHistoryOptions,
   saved: AcknowledgedPrincipalPredecessor | null,
 ) {
@@ -118,22 +118,4 @@ export async function captureAcknowledgedPrincipalPredecessor(
   } finally {
     protection.localKey.fill(0);
   }
-}
-
-export async function restoreAcknowledgedPrincipalPredecessor(
-  options: RecoverPrincipalPolicyHistoryOptions,
-  saved: AcknowledgedPrincipalPredecessor | null,
-) {
-  const restored = await restoreAcknowledgedPrincipalPrefix(options, saved);
-  if (
-    !principalHeadMatchesReference(
-      restored.previous.state,
-      options.expectedHead,
-    )
-  )
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "Acknowledgement predecessor does not match the authored request",
-    );
-  return restored;
 }

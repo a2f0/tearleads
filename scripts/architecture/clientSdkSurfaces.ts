@@ -8,9 +8,7 @@ const sdk = packageSourcePath.clientSdk;
 // is the public package facade, so recovery's verification context, history
 // selection, and stored stage and prefix formats stay private to it.
 const principalsWorkflowSurface = [
-  "acknowledgements/acknowledgedPrincipalCurrents",
   "acknowledgements/acknowledgedPrincipalPredecessor",
-  "acknowledgements/principalAcknowledgementChecks",
   "currentPrincipalPolicyReader",
   "externalAdminPolicy",
   "index",
@@ -29,16 +27,13 @@ const principalsWorkflowSurface = [
 // founding policies.
 const principalsDataSurface = [
   "currentPolicyReferenceResolver",
-  "organizationGroupDirectoryRequest",
   "principalHistoryProtection",
   "principalHistoryScopeProtection",
-  "principalKeyValidation",
   "principalMutationJournal",
   "principalMutationJournalRecord",
   "principalMutationJournalShape",
   "principalPolicyCoordinator",
   "principalPolicyCrypto",
-  "principalPolicyRecipients",
   "principalPolicyRequest",
   "principalPolicyVerification",
 ].map((module) => `${sdk}/data/principals/${module}.ts`);
@@ -107,6 +102,7 @@ export const documentStoreSurface = [
   `${sdk}/data/documents/index.ts`,
   `${sdk}/data/persistence/documents/records/index.ts`,
   `${sdk}/workflows/documents/index.ts`,
+  `${sdk}/data/documents/documentCalendarProjection.ts`,
   `${sdk}/data/documents/documentConstants.ts`,
   `${sdk}/data/documents/documentKindRegistry.ts`,
   `${sdk}/data/documents/documentKinds.ts`,
@@ -119,11 +115,9 @@ export const documentStoreSurface = [
   `${sdk}/data/persistence/documents/containerDocumentTombstoneHoldsPersistence.ts`,
   `${sdk}/data/persistence/documents/documentDiscoveryEvidencePersistence.ts`,
   `${sdk}/data/persistence/documents/documentPlacement.ts`,
-  `${sdk}/data/persistence/documents/documentProjectionContainers.ts`,
   `${sdk}/data/persistence/documents/documentReadPersistence.ts`,
   `${sdk}/data/persistence/documents/documentsPersistence.ts`,
   `${sdk}/data/persistence/documents/records/documentCommittedVersionPersistence.ts`,
-  `${sdk}/data/persistence/documents/records/documentRowsInTransaction.ts`,
   `${sdk}/data/persistence/documents/records/documentPendingUpdatePersistence.ts`,
   `${sdk}/data/persistence/documents/records/documentSyncFailurePersistence.ts`,
   `${sdk}/stores/documents/types.ts`,
@@ -135,7 +129,6 @@ export const documentStoreSurface = [
   `${sdk}/workflows/documents/purge/subtreePurgeScope.ts`,
   `${sdk}/workflows/documents/sync/initialSync.ts`,
   `${sdk}/workflows/documents/sync/processedCursor.ts`,
-  `${sdk}/workflows/documents/sync/reportDocumentSyncQuarantine.ts`,
   `${sdk}/workflows/documents/syncFailures/syncFailureClassification.ts`,
   `${sdk}/data/persistence/documents/types.ts`,
 ];
@@ -145,44 +138,23 @@ export const containerContentsClientSurface = [
 ];
 
 export const containerContentsSurface = [
-  `${sdk}/workflows/container-contents/index.ts`,
-  `${sdk}/workflows/container-contents/pendingWrites/index.ts`,
   `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
-  `${sdk}/data/persistence/container-contents/containerContentsPersistence.ts`,
-  `${sdk}/data/persistence/container-contents/containerPersistence.ts`,
-  `${sdk}/data/persistence/container-contents/documentContainerProjectionPersistence.ts`,
   `${sdk}/stores/container-contents/types.ts`,
-  `${sdk}/workflows/container-contents/metadata/containerMetadataDocument.ts`,
-  `${sdk}/workflows/container-contents/remoteHydration/destination/destinationRoleCache.ts`,
-  `${sdk}/workflows/container-contents/attribution/attributionVoids.ts`,
-  `${sdk}/workflows/container-contents/attribution/documentAttributionRanges.ts`,
-  `${sdk}/workflows/container-contents/documentDiscovery/documentDiscoveryTypes.ts`,
-  `${sdk}/workflows/container-contents/documentQueries/documentStructure.ts`,
-  `${sdk}/workflows/container-contents/documentQueries/index.ts`,
   `${sdk}/workflows/container-contents/documentQueries/types.ts`,
-  `${sdk}/workflows/container-contents/info/blobInfo.ts`,
   `${sdk}/workflows/container-contents/info/blobInfoTypes.ts`,
   `${sdk}/workflows/container-contents/info/containerInfo.ts`,
-  `${sdk}/workflows/container-contents/info/documentInfo.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoRemote.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/projectionKeys.ts`,
-  `${sdk}/workflows/container-contents/runtime.ts`,
   `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
-  `${sdk}/workflows/container-contents/calendar/index.ts`,
-  `${sdk}/workflows/container-contents/search/index.ts`,
   `${sdk}/workflows/container-contents/search/searchTypes.ts`,
   `${sdk}/workflows/container-contents/syncState.ts`,
-  `${sdk}/workflows/container-contents/tombstones/documentPurge.ts`,
-  `${sdk}/workflows/container-contents/tombstones/documentTombstoneEvidence.ts`,
+  `${sdk}/workflows/container-contents/systemSlot.ts`,
 ];
 
 export const containerDataSurface = [
   `${sdk}/workflows/containers/index.ts`,
-  `${sdk}/workflows/containers/rematerialization/index.ts`,
   `${sdk}/data/containers/shared/authorAccess.ts`,
   `${sdk}/data/containers/shared/containerPathLimits.ts`,
-  `${sdk}/data/containers/shared/createIntentHoldMachine.ts`,
   `${sdk}/data/containers/shared/mutationAcknowledgement.ts`,
   `${sdk}/data/containers/shared/mutationFailures.ts`,
   `${sdk}/data/containers/shared/projection.ts`,
@@ -219,21 +191,9 @@ export const organizationClientSurface = [
 
 export const organizationReadModelSurface = [
   `${sdk}/workflows/organizations/billing.ts`,
-  `${sdk}/workflows/organizations/groupShare/index.ts`,
-  `${sdk}/workflows/organizations/principalPolicy/index.ts`,
   `${sdk}/workflows/organizations/profiles/organizationProfileMetadata.ts`,
   `${sdk}/workflows/organizations/profiles/rosterProfileMetadata.ts`,
-  `${sdk}/workflows/organizations/readModel/index.ts`,
   `${sdk}/workflows/organizations/readModel/types.ts`,
-  `${sdk}/workflows/organizations/groupPolicy/groupPolicyMutationHead.ts`,
-  `${sdk}/workflows/organizations/principalMutations/principalMutationJournalManagement.ts`,
-  `${sdk}/workflows/organizations/currentOrganizationAuthority.ts`,
-  `${sdk}/workflows/organizations/groupMetadata/currentGroupMetadataAuthority.ts`,
-  `${sdk}/workflows/organizations/groupMetadata/groupMetadataRuntime.ts`,
-  `${sdk}/workflows/organizations/groupPolicy/commitCurrentGroupPolicyMutation.ts`,
-  `${sdk}/workflows/organizations/groupPolicy/groupPolicyRequests.ts`,
-  `${sdk}/workflows/organizations/principalMutations/runtimeCurrentGroupMutation.ts`,
-  `${sdk}/workflows/organizations/trustedOrganizationUsers.ts`,
 ];
 
 export const rootConsoleSurface = [

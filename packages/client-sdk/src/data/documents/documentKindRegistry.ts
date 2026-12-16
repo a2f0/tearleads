@@ -25,7 +25,7 @@ import {
 } from "./documentSearchProjection";
 
 const DOCUMENT_METADATA_MAP_KEY = "metadata";
-export const DOCUMENT_FIELDS_MAP_KEY = "fields";
+const DOCUMENT_FIELDS_MAP_KEY = "fields";
 const DOCUMENT_KIND_KEY = "kind";
 const DOCUMENT_SCHEMA_VERSION_KEY = "schemaVersion";
 const STRUCTURED_DOCUMENT_SCHEMA_VERSION = 1;

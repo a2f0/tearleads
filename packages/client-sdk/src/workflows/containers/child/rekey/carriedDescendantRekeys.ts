@@ -65,7 +65,7 @@ export type SpeculativePath = Pick<
  * container's own path, when the batch rotates it too, is not an ancestor: the
  * caller is re-planning that rotation, and it extends what sits above.
  */
-export function rebaseOnDeepestAncestor(
+function rebaseOnDeepestAncestor(
   served: ContainerWriterProjectionResponse,
   speculativePaths: readonly SpeculativePath[],
 ): {
@@ -97,7 +97,7 @@ export function rebaseOnDeepestAncestor(
  * and is signed only if this signer holds its key and write access — which a
  * member able to rotate the ancestor always does, since both inherit downward.
  */
-export async function planCarriedDescendantRekey(
+async function planCarriedDescendantRekey(
   input: CarriedRekeyPlanningInput & {
     readonly rotated: readonly SpeculativePath[];
     readonly served: ContainerWriterProjectionResponse;

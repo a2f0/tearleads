@@ -170,7 +170,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "workflows/container-contents",
     paths: [
       `${sdk}/workflows/container-contents/`,
-      `${sdk}/data/persistence/container-contents/`,
       `${sdk}/stores/container-contents/`,
     ],
     surface: containerContentsSurface,
@@ -350,7 +349,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/shared/keyedQueue.ts`,
       `${sdk}/data/shared/unwrapSecretKeys.ts`,
       `${sdk}/data/shared/waitForRead.ts`,
-      `${sdk}/data/persistence/latestTimestamp.ts`,
       `${sdk}/workflows/shared/`,
     ],
   },

@@ -1,9 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
-import {
-  documentDiscoveryHeads,
-  documentDiscoverySequence,
-  pendingDocumentDiscoveries,
-} from "../../sqlite/schema/documentDiscoveryEvidenceSchema";
+import { documentDiscoverySequence } from "../../sqlite/schema/documentDiscoveryEvidenceSchema";
 import type { ClientSQLiteTransactionScope } from "../../sqlite/sqlitePersistenceRuntime";
 
 export async function isDocumentDiscoveryGenerationCurrent(
@@ -24,39 +19,4 @@ export async function readDocumentDiscoveryEvictionMark(
 ): Promise<number> {
   const [row] = await db.select().from(documentDiscoverySequence).limit(1);
   return row?.invalidatedThrough ?? 0;
-}
-
-export async function clearDocumentDiscoveryEvidenceOnRemoteReset(
-  tx: ClientSQLiteTransactionScope,
-  input: { containerIds: readonly string[]; documentIds: readonly string[] },
-): Promise<void> {
-  // Cache eviction is global because the request sequence is process-wide. It
-  // only costs a re-verification in other organizations; their queues survive.
-  await tx.delete(documentDiscoveryHeads).run();
-  // Keep local request ordinals monotone. Reusing ordinals would let a request
-  // started before the trust reset repopulate the verified cache afterward.
-  // The eviction takes an ordinal of its own, so each one raises the mark
-  // past every earlier one, even with no request begun in between.
-  await tx
-    .insert(documentDiscoverySequence)
-    .values({ id: "requests", generation: 1, invalidatedThrough: 1 })
-    .onConflictDoUpdate({
-      target: documentDiscoverySequence.id,
-      set: {
-        generation: sql`${documentDiscoverySequence.generation} + 1`,
-        invalidatedThrough: sql`${documentDiscoverySequence.generation} + 1`,
-      },
-    })
-    .run();
-  for (const [ids, column] of [
-    [input.containerIds, pendingDocumentDiscoveries.containerId],
-    [input.documentIds, pendingDocumentDiscoveries.documentId],
-  ] as const) {
-    for (let offset = 0; offset < ids.length; offset += 400) {
-      await tx
-        .delete(pendingDocumentDiscoveries)
-        .where(inArray(column, ids.slice(offset, offset + 400)))
-        .run();
-    }
-  }
 }

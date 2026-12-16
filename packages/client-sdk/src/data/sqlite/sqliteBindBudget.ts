@@ -55,7 +55,7 @@ export function sqliteBatches<T>(
 // below SQLite's common 999-bind and expression-depth limits. Some queued rows
 // consume more than ten binds each, so one conservative size covers every
 // reset statement.
-export const REMOTE_RESET_SQL_BATCH_SIZE = 50;
+const REMOTE_RESET_SQL_BATCH_SIZE = 50;
 
 export function remoteResetBatches<T>(
   values: readonly T[],
