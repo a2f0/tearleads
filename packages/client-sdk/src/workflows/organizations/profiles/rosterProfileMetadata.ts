@@ -4,7 +4,6 @@ export {
 } from "@tearleads/crypto";
 
 export const ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME = "Roster Profiles";
-export const ROSTER_PROFILE_DOCUMENT_KIND = "contact";
 
 // Dedicated container for org-wide public metadata (the organization display
 // name today; logo/color later). Distinct from the Admins-scoped roster profile

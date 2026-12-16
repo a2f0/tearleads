@@ -10,11 +10,7 @@ import {
 
 export type {
   ContainerContentsPersistence,
-  ContainerHydrationTombstone,
-  ContainerMetadataRecord,
   ContainerMetadataRecord as ContainerDocumentRecord,
-  LocalRootDescendantReparentInput,
-  StoredContainerState,
 } from "../../data/persistence/container-contents/containerContentsPersistence";
 export type { ContainerRecord } from "../../data/persistence/container-contents/containerPersistence";
 export {
@@ -53,15 +49,4 @@ export function resolveAtomicContainerSave(
   return inheritedSqlAtomicSave
     ? null
     : saveContainerWithPendingUpdate.bind(persistence);
-}
-
-export function requireAtomicContainerSave(
-  persistence: ContainerContentsPersistence,
-) {
-  const save = resolveAtomicContainerSave(persistence);
-  if (!save)
-    throw new Error(
-      "Container persistence must implement saveContainerWithPendingUpdate to repair pending metadata",
-    );
-  return save;
 }

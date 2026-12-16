@@ -1,6 +1,3 @@
-import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "../../../data/documents/documentConstants";
-
-export { ORGANIZATION_PROFILE_DOCUMENT_KIND };
 export const DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME = "Personal Org";
 
 export function getOrganizationProfileDocumentLocalId(input: {

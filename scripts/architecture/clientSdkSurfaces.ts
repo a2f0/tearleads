@@ -30,7 +30,6 @@ const principalsWorkflowSurface = [
 const principalsDataSurface = [
   "currentPolicyReferenceResolver",
   "organizationGroupDirectoryRequest",
-  "organizationGroupRoles",
   "principalHistoryProtection",
   "principalHistoryScopeProtection",
   "principalKeyValidation",
@@ -221,25 +220,19 @@ export const organizationClientSurface = [
 export const organizationReadModelSurface = [
   `${sdk}/workflows/organizations/billing.ts`,
   `${sdk}/workflows/organizations/groupShare/index.ts`,
-  `${sdk}/workflows/organizations/index.ts`,
   `${sdk}/workflows/organizations/principalPolicy/index.ts`,
   `${sdk}/workflows/organizations/profiles/organizationProfileMetadata.ts`,
+  `${sdk}/workflows/organizations/profiles/rosterProfileMetadata.ts`,
   `${sdk}/workflows/organizations/readModel/index.ts`,
   `${sdk}/workflows/organizations/readModel/types.ts`,
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyMutationHead.ts`,
-  `${sdk}/workflows/organizations/organizationProfile.ts`,
   `${sdk}/workflows/organizations/principalMutations/principalMutationJournalManagement.ts`,
-  `${sdk}/workflows/organizations/rosterProfileContainer.ts`,
-  `${sdk}/data/persistence/organizations/organizationReadModelRepository.ts`,
   `${sdk}/workflows/organizations/currentOrganizationAuthority.ts`,
   `${sdk}/workflows/organizations/groupMetadata/currentGroupMetadataAuthority.ts`,
   `${sdk}/workflows/organizations/groupMetadata/groupMetadataRuntime.ts`,
-  `${sdk}/workflows/organizations/groupNames/groupMembershipName.ts`,
   `${sdk}/workflows/organizations/groupPolicy/commitCurrentGroupPolicyMutation.ts`,
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyRequests.ts`,
-  `${sdk}/workflows/organizations/memberships/leaveRequestVerification.ts`,
   `${sdk}/workflows/organizations/principalMutations/runtimeCurrentGroupMutation.ts`,
-  `${sdk}/workflows/organizations/readModel/organizationPresentationAccessState.ts`,
   `${sdk}/workflows/organizations/trustedOrganizationUsers.ts`,
 ];
 
@@ -251,7 +244,6 @@ export const rootConsoleSurface = [
 export const principalPolicySurface = [
   ...principalsWorkflowSurface,
   `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
-  `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,
   `${sdk}/data/persistence/principalPolicy/verifiedPrincipalPolicyCurrent.ts`,
@@ -266,11 +258,9 @@ export const registrationSurface = [
 export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];
 
 export const syncCoordinationSurface = [
-  `${sdk}/workflows/sync/coordination.ts`,
   `${sdk}/data/shared/domainScope.ts`,
   `${sdk}/data/sync/crdtPeerSeed.ts`,
   `${sdk}/data/sync/downloadHistory.ts`,
-  `${sdk}/data/sync/organizationSyncPauses.ts`,
   `${sdk}/data/sync/outgoingUpdateSettlement.ts`,
   `${sdk}/data/sync/syncAttention.ts`,
   `${sdk}/data/sync/syncCoordinator.ts`,

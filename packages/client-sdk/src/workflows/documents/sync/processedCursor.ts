@@ -32,7 +32,6 @@ import { readProcessedCursorCoveredBy } from "../../../data/persistence/document
 import {
   hasWithheldProcessedCursor,
   readSendableProcessedCursor,
-  readSendableProcessedProgress,
 } from "../../../data/persistence/documents/records/sendableProcessedCursor";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
@@ -79,28 +78,6 @@ export async function readProcessedCursorForSync(
     getClientSQLitePersistenceRuntime(execSql).db,
     { ...input, judge: documentVerdictJudge() },
   );
-}
-
-/**
- * How many updates the pull behind `readProcessedCursorForSync`'s cursor
- * counted, or null when there is no sendable cursor or its count is unknown.
- * A listing count at or below it was read before that pull's bound, so it
- * owes no read.
- */
-export async function readProcessedUpdateCountForSync(
-  execSql: ExecSql,
-  input: {
-    readonly documentId: string;
-    readonly frontier: string;
-    readonly scope: DocumentScope;
-  },
-): Promise<number | null> {
-  await ensureDocumentTables(execSql);
-  const progress = await readSendableProcessedProgress(
-    getClientSQLitePersistenceRuntime(execSql).db,
-    { ...input, judge: documentVerdictJudge() },
-  );
-  return progress?.updateCount ?? null;
 }
 
 /**

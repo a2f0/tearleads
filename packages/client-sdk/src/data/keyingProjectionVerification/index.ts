@@ -42,8 +42,7 @@ export function requireProjectionUserKeyResolver(
 }
 
 export { checkWithHeldBundleRecovery } from "./checkpoints/heldBundleRecovery";
-export { verifiedContainerCreateManifest } from "./container/containerCreateManifest";
-export { verifyContainerDestinationProjection } from "./container/containerDestinationVerification";
+
 export { verifyContainerKekProjectionKeyring } from "./container/containerKekKeyringVerification";
 export {
   collectContainerWriterProjectionPrincipalPolicies,

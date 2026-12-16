@@ -46,7 +46,6 @@ import {
 import { submitGroupPolicyCommit } from "./submitGroupPolicyCommit";
 
 export type {
-  OrganizationPrincipalPolicyApi,
   PrincipalPolicyReadApi,
   PrincipalPolicyReadWriteApi,
 } from "../principalPolicy/principalPolicyApi";

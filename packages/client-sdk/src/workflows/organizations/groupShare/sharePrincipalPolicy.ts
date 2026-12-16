@@ -1,9 +1,8 @@
 import type { ApiClient } from "@tearleads/api-client";
-import {
-  KeyingVerificationError,
-  type PrincipalPolicyCheckpoint,
-  type ReferencedPrincipalHead,
-  type VerifiedPrincipalPolicy,
+import type {
+  PrincipalPolicyCheckpoint,
+  ReferencedPrincipalHead,
+  VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import type { CommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import type {
@@ -22,6 +21,10 @@ import {
   principalPolicyReferenceFromBundle,
   verifyPrincipalPolicyBundleWithExternalOrganizationAdmins,
 } from "../../../data/principalContracts/principalPolicyAdminSigners";
+import { GroupShareNameMismatchError } from "../../../data/principals/principalMutationJournalRecord";
+
+export { GroupShareNameMismatchError };
+
 import {
   type GroupPolicyNameReader,
   groupPolicyNameMismatch,
@@ -207,19 +210,6 @@ async function loadGroupSharePolicyBundle(input: {
     );
   }
   return bundle;
-}
-
-/**
- * The chosen group label does not match the name in the group's verified
- * policy. A KeyingVerificationError (so it is reported as an incident), with
- * its own class so a caller can tell this refusal from every other
- * `object_mismatch` and say what happened.
- */
-export class GroupShareNameMismatchError extends KeyingVerificationError {
-  constructor(message: string) {
-    super("object_mismatch", message);
-    this.name = "GroupShareNameMismatchError";
-  }
 }
 
 /**

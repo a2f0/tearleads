@@ -25,8 +25,7 @@ export interface OrganizationPrincipalPolicyHistoryEntry {
   readonly stateHash: string;
   readonly version: number;
 }
-export type OrganizationGroupPolicyHistoryEntry =
-  OrganizationPrincipalPolicyHistoryEntry;
+
 export interface OrganizationPrincipalPolicyHistory {
   readonly entries: OrganizationPrincipalPolicyHistoryEntry[];
   readonly principalId: string;

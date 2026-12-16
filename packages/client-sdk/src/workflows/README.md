@@ -50,37 +50,24 @@ Membership writes bind `expectedGroupName` to decrypted group metadata before
 recipient key use. Custom names require `readEncryptedName`; creation requires
 `metadataAccess`. See the [SDK guide](../../../../docs/developer/client-sdk.md).
 
-[`submitJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalSession.ts)
-saves exact principal requests before HTTP;
-[`recoverJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalSession.ts)
-resolves saved work before authoring again. The [`Tearleads`](../Tearleads.ts)
-runtime supplies this for compound and standalone organization policies, group
-creation, and group deletion.
+The [`Tearleads`](../Tearleads.ts) runtime journals exact principal requests
+before HTTP for compound and standalone organization policies, group creation,
+and group deletion, and resolves saved work before authoring again.
 [`AuthoredPrincipalMutation`](../data/principals/principalMutationJournalShape.ts)
-binds each operation kind and route;
-[`PrincipalMutationResponse`](organizations/principalMutations/principalOperationReceipt.ts)
-is the receipt union. Custom `submit` callbacks must dispatch every
-authenticated kind to its matching route: `compound`, `organization`,
-`group-create`, or `group-delete`. Missing kinds are invalid. Preserve
-unreadable work until the host explicitly discards it. Both nullable and result
-methods for all four operations may throw
-[`PendingPrincipalMutationError`](../data/persistence/principalMutationJournalRepository.ts)
+binds each operation kind and route (`compound`, `organization`, `group-create`,
+or `group-delete`). Preserve unreadable work until the host explicitly discards
+it. Runtime policy operations may throw
+[`PendingPrincipalMutationError`](../data/principals/principalMutationJournalRecord.ts)
 or
-[`PrincipalMutationOutcomeUnknownError`](organizations/principalMutations/principalMutationJournalSession.ts).
-Hosts inspect saved work with
-[`readJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts)
-and explicitly stop its retries with
-[`abandonJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts),
-acknowledging that it may have committed. `Tearleads.organizations` exposes
-`readPendingPolicyMutation`, `retryPendingPolicyMutation`, and
-`abandonPendingPolicyMutation` for host controls; Org Manager provides retry and
-explicit stop-retrying actions. Unreadable inspection throws
+[`PrincipalMutationOutcomeUnknownError`](../data/principals/principalMutationJournalRecord.ts).
+`Tearleads.organizations` exposes `readPendingPolicyMutation`,
+`retryPendingPolicyMutation`, and `abandonPendingPolicyMutation` for host
+controls; Org Manager provides retry and explicit stop-retrying actions.
+Unreadable inspection throws
 [`UnreadablePrincipalMutationError`](../data/principals/principalMutationJournalRecord.ts)
-with an opaque record identifier.
-[`discardUnreadableJournaledPrincipalMutation`](organizations/principalMutations/principalMutationJournalManagement.ts)
-and the facade's `discardUnreadablePolicyMutation` discard only those unchanged
-local bytes after explicit unknown-outcome acknowledgement; they never submit
-unreadable work.
+with an opaque record identifier, and `discardUnreadablePolicyMutation` discards
+only those unchanged local bytes after explicit unknown-outcome acknowledgement
+without submitting unreadable work.
 
 ## Facade Taxonomy
 
@@ -458,8 +445,7 @@ prevent torn local views, but do not make presentation rows authoritative.
 `isSelf` is derived from the active user, while `isOrgAdmin` is
 requester-scoped and UI-only. Members changes never touch the organization
 profile; provisioning commits it. Directory users carry `twoFactorRequired`,
-which an administrator sets with
-[`setOrganizationRosterTwoFactorRequired`](organizations/readModel/index.ts).
+which an administrator sets through `Organizations.setUserTwoFactorRequired`.
 The API enforces it: a session of that member without a second factor gets 403
 `organization_two_factor_required` from the organization's routes. Unlike an
 access denial, that keeps the projection, and refused writes and moves stay
@@ -467,7 +453,7 @@ queued; `twoFactor.enable` re-requests the scope's sync lanes. See
 [two-factor sign-in](../../../../docs/developer/client-sdk/local-keyring.md).
 
 On-device data usage
-([`measureOrganizationDeviceDataUsage`](organizations/readModel/deviceDataUsage.ts),
+([`org_data_usage.rs`](../../../core/crates/tearleads-client/src/repos/org_data_usage.rs),
 exposed as `Organizations.loadDeviceDataUsage()`) is a read-only measurement,
 not a projection: one SQL statement sums the stored bytes of the organization's
 documents (record keys, history checkpoint and tail, projected text) and of the

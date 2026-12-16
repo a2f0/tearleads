@@ -1,5 +1,3 @@
-export { createOrganizationGroup } from "../groups/groupCreation";
-
 import type {
   PrincipalPolicyExternalAuthority,
   ReferencedPrincipalHead,
@@ -18,16 +16,9 @@ import {
   buildOrganizationGroupDirectoryPolicyRequest,
   replaceOrganizationGroupHead,
 } from "../../../data/principals/organizationGroupDirectoryRequest";
-import type { GroupPolicyNameReader } from "../../../data/principals/principalPolicyRequest";
-import {
-  buildInitialGroupPolicyRequest,
-  buildInitialMemberGroupPolicyRequest,
-} from "../../../data/principals/principalPolicyRequest";
-import type { SecurityIncidentReporter } from "../../../data/shared/securityIncidents";
 import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { TrustedUserIdentityResolver } from "../../../data/trustedUserIdentity";
-import { assertGroupMembershipName } from "../groupNames/groupMembershipName";
 import { prepareAuthoredGroupPolicy } from "../groupPolicy/groupPolicyMutationAcknowledgement";
 import {
   type AcknowledgedGroupPolicyBundle,
@@ -37,20 +28,13 @@ import {
   type PrincipalPolicyReadWriteApi,
 } from "../groupPolicy/groupPolicyMutationContext";
 import { groupPolicyMutationHead } from "../groupPolicy/groupPolicyMutationHead";
-import {
-  buildAddGroupUserPolicyRequest,
-  buildGroupAccessSetShrinkPolicyRequest,
-  buildRemoveGroupUserPolicyRequest,
-  buildSetGroupContainerGrantPolicyRequest,
-} from "../groupPolicy/groupPolicyRequests";
+import { buildSetGroupContainerGrantPolicyRequest } from "../groupPolicy/groupPolicyRequests";
 import {
   createUserEncryptionTargetsRefresher,
   projectionUserIds,
   resolveRequiredUserEncryptionTargets,
   resolveRequiredUserIdentities,
 } from "../trustedOrganizationUsers";
-
-export { buildInitialGroupPolicyRequest, buildInitialMemberGroupPolicyRequest };
 
 interface PreparedGroupContainerMutations {
   readonly retiredContainerIds: readonly string[];
@@ -218,191 +202,6 @@ async function commitAndCacheGroupPolicyMutation(
   return acknowledgedBundle;
 }
 
-export async function addOrganizationGroupUser(input: {
-  readonly afterPolicyCommitBeforeCache?: (() => Promise<void>) | undefined;
-  readonly apiClient: PrincipalPolicyReadWriteApi;
-  readonly currentUserSecretKey: UnwrapSecretKey;
-  readonly execSql: ExecSql;
-  readonly expectedGroupName: string;
-  readonly readEncryptedName?: GroupPolicyNameReader;
-  readonly groupId: string;
-  readonly organizationId: string;
-  readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
-  readonly signerDeviceId?: string | undefined;
-  readonly signerUserId: string;
-  readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
-  readonly targetUserId: string;
-  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
-  readonly beforePolicyCommit: (
-    head: ReferencedPrincipalHead,
-    authority: {
-      readonly adminGroupId: string;
-      readonly memberGroupId: string;
-    },
-  ) => void;
-  readonly prepareContainerMutations?:
-    | PrepareGroupContainerMutations
-    | undefined;
-}): Promise<AcknowledgedGroupPolicyBundle> {
-  const policyContext = await loadGroupPolicyMutationContext(input);
-  await assertGroupMembershipName(
-    policyContext.currentPolicy,
-    input.expectedGroupName,
-    input.readEncryptedName,
-  );
-  const identities = await resolveRequiredUserIdentities({
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    userIds: [
-      ...projectionUserIds(policyContext.currentPolicy.currentProjection),
-      input.targetUserId,
-    ],
-  });
-  const targetUser = identities.find(
-    (identity) => identity.userId === input.targetUserId,
-  );
-  if (!targetUser) {
-    throw new Error(
-      `User identity could not be loaded for ${input.targetUserId}`,
-    );
-  }
-  const userEncryptionKeys = await resolveRequiredUserEncryptionTargets({
-    identities,
-    refreshUserIds: new Set([input.targetUserId]),
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-  });
-  const targetUserEncryptionKey = userEncryptionKeys.find(
-    (target) => target.userId === input.targetUserId,
-  );
-  if (!targetUserEncryptionKey) {
-    throw new Error(
-      `User encryption key could not be loaded for ${input.targetUserId}`,
-    );
-  }
-  const currentUsers = identities.filter(
-    (identity) => identity.userId !== input.targetUserId,
-  );
-  const request = await buildAddGroupUserPolicyRequest({
-    ...policyContext,
-    currentUserEncryptionKeys: userEncryptionKeys.filter(
-      (target) => target.userId !== input.targetUserId,
-    ),
-    currentUserSecretKey: input.currentUserSecretKey,
-    currentUsers,
-    refreshCurrentUserEncryptionKeys: createUserEncryptionTargetsRefresher(
-      currentUsers,
-      input.resolveTrustedUserIdentity,
-    ),
-    reportSecurityIncident: input.reportSecurityIncident,
-    targetUser,
-    targetUserEncryptionKey,
-  });
-  return commitAndCacheGroupPolicyMutation({
-    currentUserSecretKey: input.currentUserSecretKey,
-    afterPolicyCommitBeforeCache: input.afterPolicyCommitBeforeCache,
-    apiClient: input.apiClient,
-    beforePolicyCommit: (head) =>
-      input.beforePolicyCommit(head, {
-        adminGroupId: policyContext.adminGroupId,
-        memberGroupId: policyContext.memberGroupId,
-      }),
-    currentPolicy: policyContext.currentPolicy,
-    execSql: input.execSql,
-    externalAuthority: policyContext.externalAuthority,
-    groupId: input.groupId,
-    prepareContainerMutations: input.prepareContainerMutations,
-    request,
-    organizationId: input.organizationId,
-    policyContext,
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-  });
-}
-
-/**
- * Removes a user from a group and commits the group's rotated policy with the
- * organization directory successor. With `currentUserSecretKey` the directory
- * keeps its key while the Admins projection is unchanged; without it the
- * directory rotates to a fresh key.
- */
-export async function removeOrganizationGroupUser(input: {
-  readonly afterPolicyCommitBeforeCache?: (() => Promise<void>) | undefined;
-  /** The signer's KEM secret; without it the organization directory rotates. */
-  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
-  readonly apiClient: PrincipalPolicyReadWriteApi;
-  readonly execSql: ExecSql;
-  readonly expectedGroupName: string;
-  readonly readEncryptedName?: GroupPolicyNameReader;
-  readonly groupId: string;
-  readonly organizationId: string;
-  readonly removedUserId: string;
-  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
-  readonly signerDeviceId?: string | undefined;
-  readonly signerUserId: string;
-  readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
-  readonly beforePolicyCommit: (
-    head: ReferencedPrincipalHead,
-    authority: {
-      readonly adminGroupId: string;
-      readonly memberGroupId: string;
-    },
-  ) => void;
-  readonly prepareContainerMutations?:
-    | PrepareGroupContainerMutations
-    | undefined;
-}): Promise<AcknowledgedGroupPolicyBundle> {
-  const policyContext = await loadGroupPolicyMutationContext(input);
-  await assertGroupMembershipName(
-    policyContext.currentPolicy,
-    input.expectedGroupName,
-    input.readEncryptedName,
-  );
-  const removedKey = input.removedUserId;
-  const projection = policyContext.currentPolicy.currentProjection.filter(
-    (member) => member.userId !== removedKey,
-  );
-  if (
-    projection.length === policyContext.currentPolicy.currentProjection.length
-  ) {
-    throw new Error("User is not a group member");
-  }
-  const remainingUsers = await resolveRequiredUserIdentities({
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    userIds: projectionUserIds(projection),
-  });
-  const remainingUserEncryptionKeys =
-    await resolveRequiredUserEncryptionTargets({
-      identities: remainingUsers,
-      refresh: true,
-      resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    });
-  const request = await buildRemoveGroupUserPolicyRequest({
-    ...policyContext,
-    remainingUserEncryptionKeys,
-    remainingUsers,
-    removedUserId: input.removedUserId,
-  });
-  return commitAndCacheGroupPolicyMutation({
-    currentUserSecretKey: input.currentUserSecretKey ?? null,
-    afterPolicyCommitBeforeCache: input.afterPolicyCommitBeforeCache,
-    apiClient: input.apiClient,
-    beforePolicyCommit: (head) =>
-      input.beforePolicyCommit(head, {
-        adminGroupId: policyContext.adminGroupId,
-        memberGroupId: policyContext.memberGroupId,
-      }),
-    currentPolicy: policyContext.currentPolicy,
-    execSql: input.execSql,
-    externalAuthority: policyContext.externalAuthority,
-    groupId: input.groupId,
-    prepareContainerMutations: input.prepareContainerMutations,
-    request,
-    organizationId: input.organizationId,
-    policyContext,
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-  });
-}
-
 /**
  * Adds or changes one container in the group's signed complete grant set and
  * commits every resulting container rematerialization in the same request.
@@ -443,52 +242,5 @@ export async function setOrganizationGroupContainerGrant(input: {
     organizationId: input.organizationId,
     policyContext,
     resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-  });
-}
-
-/**
- * A group losing a container grant rotates its own key in the same request as
- * that container revoke and the rekeys of all remaining grants. This prevents
- * a later member from using the group's still-current key to open a retained
- * wrap from before the revoke.
- */
-export async function rotateOrganizationGroupForAccessSetShrink(input: {
-  readonly apiClient: PrincipalPolicyReadWriteApi;
-  /** The signer's KEM secret; without it the organization directory rotates. */
-  readonly currentUserSecretKey?: UnwrapSecretKey | null | undefined;
-  readonly execSql: ExecSql;
-  readonly groupId: string;
-  readonly organizationId: string;
-  readonly revokedContainerId: string;
-  readonly prepareContainerMutations: PrepareGroupContainerMutations;
-  readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;
-  readonly signerDeviceId?: string | undefined;
-  readonly signerUserId: string;
-  readonly signingFingerprint: string;
-  readonly signingKeyPair: SigningKeyPair;
-}): Promise<AcknowledgedGroupPolicyBundle> {
-  const policyContext = await loadGroupPolicyMutationContext(input);
-  const currentUsers = await resolveRequiredUserIdentities({
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-    userIds: projectionUserIds(policyContext.currentPolicy.currentProjection),
-  });
-  const currentUserEncryptionKeys = await resolveRequiredUserEncryptionTargets({
-    identities: currentUsers,
-    refresh: true,
-    resolveTrustedUserIdentity: input.resolveTrustedUserIdentity,
-  });
-  const request = await buildGroupAccessSetShrinkPolicyRequest({
-    ...policyContext,
-    currentUserEncryptionKeys,
-    currentUsers,
-    revokedContainerId: input.revokedContainerId,
-  });
-  return commitAndCacheGroupPolicyMutation({
-    ...input,
-    currentUserSecretKey: input.currentUserSecretKey ?? null,
-    currentPolicy: policyContext.currentPolicy,
-    externalAuthority: policyContext.externalAuthority,
-    policyContext,
-    request,
   });
 }
