@@ -61,7 +61,10 @@ const clientSdkRootAllowedReExports = new Set([
 ]);
 const clientSdkRootAllowedPrefixes = [
   "./data/backup/",
+  "./data/blobs/",
+  "./data/containers/shared/",
   "./data/documents/",
+  "./data/keyingProjectionVerification/",
   "./data/principals/",
   "./data/sqlite/availability/",
   "./data/sync/",

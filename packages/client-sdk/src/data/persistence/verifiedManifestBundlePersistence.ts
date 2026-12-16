@@ -2,7 +2,6 @@ import type { VerifiedManifestCitations } from "@tearleads/api-client";
 import { toFingerprint } from "@tearleads/crypto";
 import type {
   HeldDirectoryCitation,
-  HeldKekLevelUsed,
   HeldProjectionCitation,
   WriterProjectionTarget,
 } from "@tearleads/validators/response";
@@ -36,21 +35,12 @@ import {
   beginCitationLoad,
   citableKey,
   endCitationLoad,
-  releaseHeldDirectoryCitations,
-  suppressHeldCitations,
-  suppressHeldDirectoryCitations,
 } from "./verifiedCitations/citationSuppression";
 import {
   KEK_LEVEL_OBJECT_KIND,
   kekLevelRow,
   type VerifiedKekLevel,
 } from "./verifiedCitations/kekLevelCitations";
-
-export {
-  releaseHeldDirectoryCitations,
-  suppressHeldCitations,
-  suppressHeldDirectoryCitations,
-};
 
 /**
  * Bounds local bytes (a bundle is ~10–20 KB). Evicting the least recently
@@ -376,56 +366,6 @@ async function loadCitableManifestCitations(
       key: citation.directoryState.stateHash,
     })),
   ];
-}
-
-/**
- * Drops the stored rows of held bundles and KEK levels a projection that cited
- * them failed to verify with, so the next read fetches them from the server.
- * Only a row still holding the exact bytes cited goes, so a newer verified copy
- * written meanwhile stays; nothing is dropped once `stillCurrent` turns false.
- * Resolves whether the drop committed.
- */
-export async function dropHeldManifestBundles(
-  execSql: ExecSql,
-  heldBundles: readonly ServedAccessManifestBundleWireResponse[],
-  stillCurrent?: () => boolean,
-  heldKekLevels: readonly HeldKekLevelUsed[] = [],
-): Promise<boolean> {
-  if (heldBundles.length === 0 && heldKekLevels.length === 0) return true;
-  const cited = [
-    ...(await Promise.all(
-      heldBundles.map(async (bundle) => ({
-        manifestHash: bundle.manifestHash,
-        bundleDigest: await sha256Hex(JSON.stringify(bundle)),
-      })),
-    )),
-    ...heldKekLevels.map((entry) => ({
-      manifestHash: entry.levelDigest,
-      bundleDigest: entry.levelDigest,
-    })),
-  ];
-  await ensureSqlTables(execSql, verifiedManifestBundleTables);
-  const runtime = getClientSQLitePersistenceRuntime(execSql);
-  const drop = async (tx: ClientSQLiteTransactionScope) => {
-    for (const row of cited)
-      await tx
-        .delete(bundles)
-        .where(
-          and(
-            eq(bundles.manifestHash, row.manifestHash),
-            eq(bundles.bundleDigest, row.bundleDigest),
-          ),
-        )
-        .run();
-  };
-  if (!stillCurrent) {
-    await runtime.transaction(drop, { behavior: "immediate" });
-    return true;
-  }
-  const { committed } = await runtime.guardedTransaction(drop, stillCurrent, {
-    behavior: "immediate",
-  });
-  return committed;
 }
 
 /** Drops damaged stored rows so no later read cites them. */

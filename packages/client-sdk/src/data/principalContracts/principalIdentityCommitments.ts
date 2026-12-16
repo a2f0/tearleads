@@ -19,7 +19,7 @@ import { resolvePolicyArtifactSignerPublicKey } from "./principalSignerKey";
  * Before that, a member seen for the first time is compared but not pinned,
  * so neither a forged projection nor a refused candidate reaches the store.
  */
-export async function assertPrincipalIdentityCommitments(input: {
+async function assertPrincipalIdentityCommitments(input: {
   readonly authenticated: boolean;
   readonly projections: readonly (readonly PrincipalProjectionMember[])[];
   readonly resolveTrustedUserIdentity: TrustedUserIdentityResolver;

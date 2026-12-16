@@ -49,9 +49,8 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
   {
     name: "Document Projection Contracts",
     package: "client-sdk",
-    responsibility:
-      "Verified document projection reads, container KEK path resolution and wrapping, content-record keys and crypto, document readers and response decoding, and the document sync wire contracts that container, blob, and document workflows share.",
-    seam: "data/documents/shared/projection; data/documents/shared/containerKek",
+    responsibility: "Public stable document ID derivation helpers.",
+    seam: "data/documents/shared/stableDocumentId",
     paths: [`${sdk}/data/documents/shared/`],
     surface: documentProjectionContractsSurface,
   },
@@ -316,7 +315,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/keyingProjectionVerification/`,
       `${sdk}/data/keying/`,
       `${sdk}/data/persistence/keyingCheckpoints/`,
-      `${sdk}/data/persistence/organizationFounderPersistence.ts`,
       `${sdk}/data/persistence/verifiedManifestBundlePersistence.ts`,
       `${sdk}/data/persistence/verifiedCitations/`,
     ],
@@ -347,8 +345,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/shared/userTiming.ts`,
       `${sdk}/data/shared/listenerSet.ts`,
       `${sdk}/data/shared/keyedQueue.ts`,
-      `${sdk}/data/shared/unwrapSecretKeys.ts`,
-      `${sdk}/data/shared/waitForRead.ts`,
       `${sdk}/workflows/shared/`,
     ],
   },
