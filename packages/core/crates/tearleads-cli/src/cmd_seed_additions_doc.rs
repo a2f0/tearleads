@@ -25,6 +25,7 @@ use crate::cmd_seed_additions::PendingMemberTask;
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
+use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::trace::Tracer;
 
 #[allow(clippy::too_many_arguments)]
@@ -55,7 +56,7 @@ pub(crate) fn apply_one_member_task<
             ..
         } => (local_id.as_str(), document_id.as_str()),
     };
-    session.sync_single_document(
+    let _ = session.pull_single_document(
         store.db_mut(),
         client,
         &crypto,
@@ -120,7 +121,7 @@ pub(crate) fn apply_one_member_task<
         }],
     )?;
 
-    session.sync_single_document(
+    let _ = session.sync_single_document(
         store.db_mut(),
         client,
         &crypto,
@@ -170,8 +171,11 @@ pub(crate) fn refresh_owner_collaborative_docs<
         &crypto,
         owner_rng,
         &pairs,
-        false,
-        true,
+        DocumentBatchSyncOptions {
+            include_blobs: false,
+            ignore_missing: true,
+            pull_only: true,
+        },
         now_iso,
         None,
         tracer,

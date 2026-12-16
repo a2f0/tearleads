@@ -114,10 +114,7 @@ impl RecoverDocumentPurgeStep {
                     let proof = match decode_step_json_response(raw) {
                         Ok(val) => val,
                         Err(SyncError::HttpStatus { status: 404, .. }) => {
-                            return Err(SyncError::Protocol(
-                                "Remote document deletion is missing its signed purge proof"
-                                    .to_owned(),
-                            ));
+                            return Err(SyncError::MissingPurgeProof);
                         }
                         Err(err) => return Err(err),
                     };

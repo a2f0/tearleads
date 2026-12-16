@@ -30,6 +30,29 @@ use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
 
+/// Outcome of a single [`DefaultSyncLaneExecutor::sync_document_with_prefetch`] pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentSyncPassOutcome {
+    /// Document synced normally (live state materialized locally).
+    Synced,
+    /// Document was verified as terminally purged and torn down/detached locally.
+    TerminallyPurged,
+}
+
+/// Optional prefetch and mode settings for
+/// [`DefaultSyncLaneExecutor::sync_document_with_prefetch`].
+#[derive(Debug, Clone, Default)]
+pub struct DocumentSyncPrefetchOptions {
+    /// Additional document IDs to prefetch in a batched writer-projection query.
+    pub extra_prefetch_doc_ids: Vec<String>,
+    /// Additional `(container_id, metadata_document_id)` pairs to prefetch in a
+    /// batched container metadata query.
+    pub extra_prefetch_meta_containers: Vec<(String, String)>,
+    /// When `true`, performs a read-only pull without pushing queued local edits,
+    /// repairing ancestors, or rekeying stale bundles.
+    pub pull_only: bool,
+}
+
 impl DefaultSyncLaneExecutor {
     /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for `container_id`.
     ///
@@ -275,10 +298,9 @@ impl DefaultSyncLaneExecutor {
         app_kind: &str,
         local_id: &str,
         document_id: &str,
-        extra_prefetch_doc_ids: Vec<String>,
-        extra_prefetch_meta_containers: Vec<(String, String)>,
+        options: DocumentSyncPrefetchOptions,
         now_iso: &str,
-    ) -> Result<(), SyncError>
+    ) -> Result<DocumentSyncPassOutcome, SyncError>
     where
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -287,8 +309,9 @@ impl DefaultSyncLaneExecutor {
         R: RngPort + ?Sized,
     {
         let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
-            .with_prefetch_doc_ids(extra_prefetch_doc_ids)
-            .with_prefetch_meta_containers(extra_prefetch_meta_containers);
+            .with_prefetch_doc_ids(options.extra_prefetch_doc_ids)
+            .with_prefetch_meta_containers(options.extra_prefetch_meta_containers)
+            .with_pull_only(options.pull_only);
         run_step_machine_blocking(
             self,
             storage,
@@ -298,17 +321,23 @@ impl DefaultSyncLaneExecutor {
             held_citations,
             now_iso,
             |deps, incoming| machine.step(deps, incoming),
-        )
+        )?;
+        Ok(if machine.was_terminally_purged() {
+            DocumentSyncPassOutcome::TerminallyPurged
+        } else {
+            DocumentSyncPassOutcome::Synced
+        })
     }
 
-    /// Runs one complete `AttachmentSync` lane pass synchronously over `client`
-    /// and returns every first-time attachment download persisted during hydration.
+    /// Runs a read-only `AttachmentSync` hydration pass synchronously over `client`
+    /// (skipping pending uploads and removed-slot detaches) and returns every
+    /// first-time attachment download persisted during hydration.
     ///
     /// # Errors
     /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
     /// crypto failure, blob I/O error, or SQLite failure.
     #[allow(clippy::too_many_arguments)]
-    pub fn sync_attachments_with_downloads<S, H, B, C, K, R>(
+    pub fn hydrate_attachments_with_downloads<S, H, B, C, K, R>(
         &mut self,
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
@@ -328,7 +357,8 @@ impl DefaultSyncLaneExecutor {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let mut machine = AttachmentSyncStepMachine::new(local_id, document_id);
+        let mut machine =
+            AttachmentSyncStepMachine::new(local_id, document_id).with_hydrate_only(true);
         run_step_machine_blocking_with_blobs(
             self,
             storage,

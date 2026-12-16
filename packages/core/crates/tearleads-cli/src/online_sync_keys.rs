@@ -44,6 +44,7 @@ pub(crate) struct CliSyncSession {
     pub(crate) principal_policy_snapshots:
         BTreeMap<(String, String), CurrentPrincipalPolicySnapshot>,
     refreshed_user_chains: BTreeSet<String>,
+    pub(crate) recovered_kek_history_containers: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for CliSyncSession {
@@ -79,6 +80,7 @@ impl CliSyncSession {
             own_latest_encryption_secret_key: None,
             principal_policy_snapshots: BTreeMap::new(),
             refreshed_user_chains: BTreeSet::new(),
+            recovered_kek_history_containers: BTreeSet::new(),
         }
     }
 
@@ -197,6 +199,7 @@ impl CliSyncSession {
             own_latest_encryption_secret_key,
             principal_policy_snapshots: BTreeMap::new(),
             refreshed_user_chains: BTreeSet::new(),
+            recovered_kek_history_containers: BTreeSet::new(),
         })
     }
 

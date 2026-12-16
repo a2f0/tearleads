@@ -275,7 +275,7 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
     let stored_local_id =
         find_document_by_server_id(run.store.db_mut(), DOCUMENTS_APP_KIND, document_id)?
             .map_or_else(|| fixture.local_id.clone(), |d| d.local_id);
-    run.account.sync.sync_single_document(
+    let _ = run.account.sync.pull_single_document(
         run.store.db_mut(),
         client,
         &crypto,
@@ -367,6 +367,22 @@ fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     )?;
     if prepared.is_empty() {
         return Ok(0);
+    }
+    let container_ids_and_projs: Vec<(String, Value)> = run
+        .account
+        .container_projections
+        .iter()
+        .map(|(cid, proj)| (cid.clone(), proj.clone()))
+        .collect();
+    for (cid, proj) in &container_ids_and_projs {
+        run.account.sync.ensure_container_kek_history(
+            run.store.db_mut(),
+            client,
+            &crypto,
+            cid,
+            proj,
+            run.now_iso,
+        )?;
     }
     let keks_flat = run.account.sync.executor.known_container_keks().clone();
     let (db, blobs) = run.store.split_mut();

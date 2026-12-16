@@ -29,12 +29,10 @@ use tearleads_host::targets::TargetName;
 use crate::cmd_seed_additions_doc::{apply_one_member_task, refresh_owner_collaborative_docs};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
-use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::seed_registrar::with_factory_session;
 use crate::trace::Tracer;
-
-const DOCUMENTS_APP_KIND: &str = "documents";
 
 /// Summary of collaborative member additions applied during `seed --roster`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

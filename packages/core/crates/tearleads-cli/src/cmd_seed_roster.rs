@@ -248,6 +248,7 @@ where
     let proj = account
         .container_projections
         .get(&meta_ctr_id)
+        .cloned()
         .ok_or_else(|| {
             CliError::Runtime("Missing Organization Metadata container projection.".to_owned())
         })?;
@@ -264,24 +265,14 @@ where
             )
         })?
         .to_owned();
-    let leaf_epoch = proj
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|k| k.last())
-        .and_then(|level| level.get("containerKeyEpoch"))
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    if leaf_epoch > 1 {
-        let _ = account.sync.executor.verify_and_unwrap_container(
-            store.db_mut(),
-            sync_client,
-            &PureRustBulkCrypto,
-            &mut account.sync.held_citations,
-            &meta_ctr_id,
-            true,
-            now_iso,
-        )?;
-    }
+    account.sync.ensure_container_kek_history(
+        store.db_mut(),
+        sync_client,
+        &PureRustBulkCrypto,
+        &meta_ctr_id,
+        &proj,
+        now_iso,
+    )?;
     let kek = account
         .sync
         .executor

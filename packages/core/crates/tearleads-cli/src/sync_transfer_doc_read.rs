@@ -22,10 +22,10 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
+use crate::online_sync_keys::DOCUMENTS_APP_KIND;
+use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
-
-const DOCUMENTS_APP_KIND: &str = "documents";
 
 type DiscoveredDocMap = BTreeMap<String, String>;
 
@@ -168,7 +168,19 @@ where
     let crypto = PureRustBulkCrypto;
     let _ = tracer.span("read documents", || {
         account.sync.sync_documents_batch(
-            store, client, &crypto, rng, &targets, false, false, now_iso, None, tracer,
+            store,
+            client,
+            &crypto,
+            rng,
+            &targets,
+            DocumentBatchSyncOptions {
+                include_blobs: false,
+                ignore_missing: false,
+                pull_only: true,
+            },
+            now_iso,
+            None,
+            tracer,
         )
     })?;
     for (doc_id, local_id) in unique_docs {

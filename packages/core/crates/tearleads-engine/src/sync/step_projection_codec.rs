@@ -201,14 +201,22 @@ fn decode_container_batch_result(
 
 fn attach_authorizing_container_path(
     metadata_document: Option<Value>,
+    container_id: &str,
     expected_did: &str,
     container_proj: &Value,
-) -> Option<Value> {
-    let Some(Value::Object(mut meta_obj)) = metadata_document else {
-        return None;
+) -> Result<Option<Value>, SyncError> {
+    let Some(meta_val) = metadata_document else {
+        return Ok(None);
+    };
+    let Value::Object(mut meta_obj) = meta_val else {
+        return Err(SyncError::Protocol(format!(
+            "container {container_id} metadataDocument must be an object"
+        )));
     };
     if meta_obj.get("documentId").and_then(Value::as_str) != Some(expected_did) {
-        return None;
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} metadataDocument documentId disagrees with expected {expected_did}"
+        )));
     }
     let mut auth_path = container_proj.clone();
     let policy_evidence = auth_path
@@ -221,7 +229,7 @@ fn attach_authorizing_container_path(
     if let Some(pe) = policy_evidence {
         meta_obj.insert("policyEvidence".to_owned(), pe);
     }
-    Some(Value::Object(meta_obj))
+    Ok(Some(Value::Object(meta_obj)))
 }
 
 #[inline(never)]
@@ -270,20 +278,18 @@ fn decode_container_metadata_result(
                     extras.push((cid, container_proj));
                     continue;
                 }
-                let meta_opt = attach_authorizing_container_path(
+                let meta_res = attach_authorizing_container_path(
                     metadata_document,
+                    &cid,
                     expected_did,
                     &container_proj,
                 );
                 extras.push((cid.clone(), container_proj));
                 if is_primary {
-                    let meta_val = meta_opt.ok_or_else(|| {
-                        SyncError::Protocol(format!(
-                            "container {cid} metadataDocument missing or documentId disagrees with expected {expected_did}"
-                        ))
-                    })?;
+                    let meta_val = meta_res?
+                        .ok_or(SyncError::MetadataDocumentMissing { container_id: cid })?;
                     primary_meta = Some(meta_val);
-                } else if let Some(meta_val) = meta_opt {
+                } else if let Ok(Some(meta_val)) = meta_res {
                     extras.push((expected_did.to_owned(), meta_val));
                 }
             }

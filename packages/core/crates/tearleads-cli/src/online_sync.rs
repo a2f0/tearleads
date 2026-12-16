@@ -21,6 +21,7 @@ use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_containers::crawl_target_container_tree;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
+use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::online_sync_orgs::{
     OrganizationMembership, fetch_organization_memberships, select_target_organizations,
     sync_principal_and_unwrap,
@@ -160,8 +161,11 @@ where
             &crypto,
             rng,
             &targets,
-            include_blobs,
-            false,
+            DocumentBatchSyncOptions {
+                include_blobs,
+                ignore_missing: false,
+                pull_only: true,
+            },
             params.now_iso,
             deadline,
             tracer,

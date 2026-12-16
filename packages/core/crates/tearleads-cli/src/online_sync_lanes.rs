@@ -6,10 +6,11 @@ use std::time::Instant;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
@@ -19,6 +20,17 @@ use crate::trace::Tracer;
 
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
 const DOCUMENT_PROJECTION_BATCH_SIZE: usize = 32;
+
+/// Options controlling a [`CliSyncSession::sync_documents_batch`] run.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DocumentBatchSyncOptions {
+    /// Download and hydrate referenced attachment blobs in hydrate-only mode.
+    pub(crate) include_blobs: bool,
+    /// Skip documents that return `404`/`410` or lack a purge proof.
+    pub(crate) ignore_missing: bool,
+    /// Perform read-only pulls without pushing queued local edits or rekeying.
+    pub(crate) pull_only: bool,
+}
 
 fn map_container_projection_err(container_id: &str, err: SyncError) -> CliError {
     match err {
@@ -135,11 +147,14 @@ impl CliSyncSession {
             CONTAINER_METADATA_APP_KIND,
             &ctr.id,
             meta_doc_id,
-            Vec::new(),
-            extra_pairs,
+            DocumentSyncPrefetchOptions {
+                extra_prefetch_doc_ids: Vec::new(),
+                extra_prefetch_meta_containers: extra_pairs,
+                pull_only: true,
+            },
             now_iso,
         ) {
-            Ok(()) => {
+            Ok(_) => {
                 let proj = match self
                     .executor
                     .cached_verified_container_projection(&ctr.id)
@@ -152,7 +167,7 @@ impl CliSyncSession {
                 };
                 Ok((proj, true))
             }
-            Err(SyncError::Protocol(ref msg)) if msg.contains("metadataDocument missing") => {
+            Err(SyncError::MetadataDocumentMissing { .. }) => {
                 let proj =
                     self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
                 Ok((proj, false))
@@ -189,9 +204,55 @@ impl CliSyncSession {
             .map_err(|e| map_container_projection_err(container_id, e))
     }
 
-    /// Syncs one document via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
+    /// Recovers historical KEK epochs (via inline keyring / `/kek-log`) for
+    /// `container_id` once per session whenever its verified projection is past
+    /// `containerKeyEpoch == 1`.
+    pub(crate) fn ensure_container_kek_history<S, H, K, C>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        container_id: &str,
+        projection: &Value,
+        now_iso: &str,
+    ) -> Result<(), CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+    {
+        let leaf_epoch = projection
+            .get("containerKeks")
+            .and_then(Value::as_array)
+            .and_then(|k| k.last())
+            .and_then(|level| level.get("containerKeyEpoch"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        if leaf_epoch <= 1 || self.recovered_kek_history_containers.contains(container_id) {
+            return Ok(());
+        }
+        let _ = self
+            .executor
+            .verify_and_unwrap_container(
+                storage,
+                client,
+                crypto,
+                &mut self.held_citations,
+                container_id,
+                true,
+                now_iso,
+            )
+            .map_err(|e| map_container_projection_err(container_id, e))?;
+        let _ = self
+            .recovered_kek_history_containers
+            .insert(container_id.to_owned());
+        Ok(())
+    }
+
+    /// Pulls one document in read-only mode (no push of queued local edits).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_single_document<S, H, K, C, R>(
+    pub(crate) fn pull_single_document<S, H, K, C, R>(
         &mut self,
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
@@ -200,7 +261,7 @@ impl CliSyncSession {
         local_id: &str,
         document_id: &str,
         now_iso: &str,
-    ) -> Result<(), CliError>
+    ) -> Result<DocumentSyncPassOutcome, CliError>
     where
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -218,16 +279,54 @@ impl CliSyncSession {
                 DOCUMENTS_APP_KIND,
                 local_id,
                 document_id,
-                Vec::new(),
-                Vec::new(),
+                DocumentSyncPrefetchOptions {
+                    pull_only: true,
+                    ..DocumentSyncPrefetchOptions::default()
+                },
+                now_iso,
+            )
+            .map_err(|err| map_document_projection_err(document_id, err))
+    }
+
+    /// Syncs one document (pushing queued local edits and pulling remote updates)
+    /// via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_single_document<S, H, K, C, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<DocumentSyncPassOutcome, CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        self.executor
+            .sync_document_with_prefetch(
+                storage,
+                client,
+                crypto,
+                rng,
+                &mut self.held_citations,
+                DOCUMENTS_APP_KIND,
+                local_id,
+                document_id,
+                DocumentSyncPrefetchOptions::default(),
                 now_iso,
             )
             .map_err(|err| map_document_projection_err(document_id, err))
     }
 
     /// Syncs a batch of `(local_id, document_id)` documents (with batched
-    /// projection prefetching) and optionally hydrates attachment blobs via
-    /// [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
+    /// projection prefetching) and optionally hydrates attachment blobs in
+    /// hydrate-only mode via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_documents_batch<H, K, C, R>(
         &mut self,
@@ -236,8 +335,7 @@ impl CliSyncSession {
         crypto: &C,
         rng: &mut R,
         targets: &[(String, String)],
-        include_blobs: bool,
-        ignore_missing: bool,
+        options: DocumentBatchSyncOptions,
         now_iso: &str,
         deadline: Option<Instant>,
         tracer: &Tracer,
@@ -253,6 +351,9 @@ impl CliSyncSession {
         for chunk in targets.chunks(DOCUMENT_PROJECTION_BATCH_SIZE) {
             for (idx, (local_id, doc_id)) in chunk.iter().enumerate() {
                 check_deadline(deadline, "syncing documents")?;
+                if get_document_purge_checkpoint(store.db_mut(), doc_id)?.is_some() {
+                    continue;
+                }
                 let extra_ids: Vec<String> = if self.executor.has_prefetched_doc_projection(doc_id)
                 {
                     Vec::new()
@@ -276,22 +377,27 @@ impl CliSyncSession {
                     DOCUMENTS_APP_KIND,
                     local_id,
                     doc_id,
-                    extra_ids,
-                    Vec::new(),
+                    DocumentSyncPrefetchOptions {
+                        extra_prefetch_doc_ids: extra_ids,
+                        extra_prefetch_meta_containers: Vec::new(),
+                        pull_only: options.pull_only,
+                    },
                     now_iso,
                 ) {
-                    Ok(()) => {}
+                    Ok(DocumentSyncPassOutcome::Synced) => {}
+                    Ok(DocumentSyncPassOutcome::TerminallyPurged) => continue,
+                    Err(SyncError::MissingPurgeProof) if options.ignore_missing => continue,
                     Err(SyncError::HttpStatus { status, .. })
-                        if ignore_missing && (status == 404 || status == 410) =>
+                        if options.ignore_missing && (status == 404 || status == 410) =>
                     {
                         continue;
                     }
                     Err(err) => return Err(map_document_projection_err(doc_id, err)),
                 }
                 synced_docs += 1;
-                if include_blobs {
+                if options.include_blobs {
                     let (db, blobs) = store.split_mut();
-                    let downloads = self.executor.sync_attachments_with_downloads(
+                    let downloads = self.executor.hydrate_attachments_with_downloads(
                         db,
                         client,
                         blobs,

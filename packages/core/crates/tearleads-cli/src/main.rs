@@ -86,6 +86,8 @@ mod keepass_tests;
 #[cfg(test)]
 mod online_sync_keys_tests;
 #[cfg(test)]
+mod online_sync_lanes_tests;
+#[cfg(test)]
 mod online_sync_mock_attachments;
 #[cfg(test)]
 mod online_sync_mock_crypto;
