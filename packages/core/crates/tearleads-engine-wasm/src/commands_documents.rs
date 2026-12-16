@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Map, Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
@@ -31,9 +31,9 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_doc_mutations::parse_json_save_mutations;
 use crate::commands_doc_mutations::{
     PersistSavedDocumentInput, SaveDocumentMutations, apply_document_mutations_core,
@@ -123,7 +123,7 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
     Ok((existing_links, effective_org_id))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_save_document_response(
     local_id: &str,
     update_id: &str,
@@ -278,7 +278,7 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     Ok((update_id, summary))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -417,7 +417,7 @@ pub(crate) fn read_document_core<H: EngineHostCallbacks>(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -464,7 +464,7 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

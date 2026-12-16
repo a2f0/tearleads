@@ -1,4 +1,3 @@
-import { asRecord } from "./engineWasmDecoders";
 import type {
   EngineWasmContainerProjectionItem,
   EngineWasmDocumentPullResponse,
@@ -23,6 +22,17 @@ import {
   type SyncStatus,
   type SyncWorkflowResult,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
+
+function asRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Invalid engine ${label}: expected object`);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = v;
+  }
+  return out;
+}
 
 export function mapSyncLifecycle(
   value: SyncLifecycle,

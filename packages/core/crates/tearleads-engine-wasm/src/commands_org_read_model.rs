@@ -1,13 +1,13 @@
 //! Local organization listing (`listLocalOrganizations`) and organization
 //! read-model query (`getOrgReadModel`) for `tearleads-engine-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pause_state,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::org_read_model::OrgContainerGrantSubject;
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow, OrgGroupRow,
@@ -16,7 +16,7 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_core::canonical::StringMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -157,7 +157,7 @@ pub(crate) fn list_local_organizations_core<H: EngineHostCallbacks>(
     Ok(out)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
     host: &H,
@@ -223,7 +223,7 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_org_read_model_lanes(
     directory: Vec<OrgDirectoryUserRow>,
     groups: Vec<OrgGroupRow>,
@@ -290,7 +290,7 @@ fn encode_org_read_model_lanes(
     (dir_json, groups_json, members_json, grants_json)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_get_org_read_model<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

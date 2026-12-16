@@ -116,10 +116,10 @@ restate the table locally with `unsafe_code = "deny"`:
     zero `wasm-bindgen` glue and zero WASM host imports.
   - `crates/tearleads-engine-wasm`
     ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs))
-    exposes 7 `extern "C"` symbols (`tearleads_engine_alloc`,
-    `tearleads_engine_free`, `tearleads_engine_call`,
-    `tearleads_engine_proto_call`, `tearleads_engine_result_len`,
-    `tearleads_engine_version_ptr`, `tearleads_engine_version_len`) and imports
+    exposes 6 `extern "C"` symbols (`tearleads_engine_alloc`,
+    `tearleads_engine_free`, `tearleads_engine_proto_call`,
+    `tearleads_engine_result_len`, `tearleads_engine_version_ptr`,
+    `tearleads_engine_version_len`) and imports
     5 synchronous `tearleads_host` callbacks (`host_sql_exec`, `host_blob_op`,
     `host_last_len`, `host_now_ms`, `host_random_bytes`) with zero
     `wasm-bindgen` glue.

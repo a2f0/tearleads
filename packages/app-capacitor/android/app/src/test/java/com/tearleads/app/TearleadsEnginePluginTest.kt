@@ -65,10 +65,10 @@ class TearleadsEnginePluginTest {
         assertEquals(
             listOf(
                 "nativeAbiVersion",
-                "nativeEngineCall",
                 "nativeEngineClose",
                 "nativeEngineOpenMemory",
                 "nativeEngineOpenPersistent",
+                "nativeEngineProtoCall",
             ),
             engineNativeMethods,
         )

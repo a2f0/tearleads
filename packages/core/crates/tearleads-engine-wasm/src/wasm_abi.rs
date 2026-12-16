@@ -1,4 +1,4 @@
-//! Minimal `wasm32` C ABI exports (7 symbols) and synchronous Dedicated Worker
+//! Minimal `wasm32` C ABI exports (6 symbols) and synchronous Dedicated Worker
 //! host imports (5 `tearleads_host` symbols), mirroring `tearleads-wasm` with
 //! zero `wasm-bindgen` glue. Compiled only on `target_arch = "wasm32"` via
 //! `lib.rs`.
@@ -10,7 +10,6 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use tearleads_client::ports::PortError;
 use zeroize::Zeroize as _;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::session_state::WasmEngineState;
@@ -134,7 +133,7 @@ pub extern "C" fn tearleads_engine_alloc(len: usize) -> *mut u8 {
 }
 
 /// Zeroizes and frees an exact-sized buffer allocated by [`tearleads_engine_alloc`]
-/// or returned by [`tearleads_engine_call`] / [`tearleads_engine_proto_call`].
+/// or returned by [`tearleads_engine_proto_call`].
 ///
 /// # Safety
 /// `(ptr, len)` must be `(null, _)` / `(_, 0)` or an exact buffer allocated by
@@ -151,8 +150,17 @@ pub unsafe extern "C" fn tearleads_engine_free(ptr: *mut u8, len: usize) {
     boxed.zeroize();
 }
 
+/// Executes one binary Protobuf `tearleads.core.v1.RpcRequest` targeting
+/// stateful `tearleads.engine.*` services on `wasm32`, wiping the request
+/// buffer before returning an owned `RpcResponse` pointer whose length is read
+/// via [`tearleads_engine_result_len`].
+///
+/// # Safety
+/// When `req_ptr` is non-null and `req_len > 0`, `(req_ptr, req_len)` must be
+/// an exact buffer allocated via [`tearleads_engine_alloc`].
 #[allow(unsafe_code)]
-unsafe fn run_engine_call(req_ptr: *mut u8, req_len: usize, is_proto: bool) -> *mut u8 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tearleads_engine_proto_call(req_ptr: *mut u8, req_len: usize) -> *mut u8 {
     let mut request_bytes = if req_ptr.is_null() || req_len == 0 {
         Vec::new()
     } else {
@@ -164,11 +172,7 @@ unsafe fn run_engine_call(req_ptr: *mut u8, req_len: usize, is_proto: bool) -> *
 
     let response = ENGINE_STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        if is_proto {
-            dispatch_engine_proto_with_state(&WasmWorkerHost, &mut state, &request_bytes)
-        } else {
-            dispatch_engine_command_with_state(&WasmWorkerHost, &mut state, &request_bytes)
-        }
+        dispatch_engine_proto_with_state(&WasmWorkerHost, &mut state, &request_bytes)
     });
     request_bytes.zeroize();
     if response.is_empty() {
@@ -181,37 +185,8 @@ unsafe fn run_engine_call(req_ptr: *mut u8, req_len: usize, is_proto: bool) -> *
     Box::into_raw(boxed).cast::<u8>()
 }
 
-/// Executes one coarse JSON engine command on `wasm32`, wiping the request
-/// buffer before returning an owned response pointer whose length is read via
-/// [`tearleads_engine_result_len`].
-///
-/// # Safety
-/// When `req_ptr` is non-null and `req_len > 0`, `(req_ptr, req_len)` must be
-/// an exact buffer allocated via [`tearleads_engine_alloc`].
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tearleads_engine_call(req_ptr: *mut u8, req_len: usize) -> *mut u8 {
-    // SAFETY: Caller upholds the `tearleads_engine_alloc` transfer contract.
-    unsafe { run_engine_call(req_ptr, req_len, false) }
-}
-
-/// Executes one binary Protobuf `tearleads.core.v1.RpcRequest` targeting
-/// stateful `tearleads.engine.*` services on `wasm32`, wiping the request
-/// buffer before returning an owned `RpcResponse` pointer whose length is read
-/// via [`tearleads_engine_result_len`].
-///
-/// # Safety
-/// When `req_ptr` is non-null and `req_len > 0`, `(req_ptr, req_len)` must be
-/// an exact buffer allocated via [`tearleads_engine_alloc`].
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tearleads_engine_proto_call(req_ptr: *mut u8, req_len: usize) -> *mut u8 {
-    // SAFETY: Caller upholds the `tearleads_engine_alloc` transfer contract.
-    unsafe { run_engine_call(req_ptr, req_len, true) }
-}
-
 /// Returns the byte length of the buffer returned by the most recent
-/// [`tearleads_engine_call`] or [`tearleads_engine_proto_call`].
+/// [`tearleads_engine_proto_call`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 #[must_use]

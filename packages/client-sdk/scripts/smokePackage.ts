@@ -85,7 +85,7 @@ test("the bundled @tearleads/core WASM runs ML-DSA-87 and ML-KEM-1024", async ()
   expect([...decrypted]).toEqual([...payload]);
 });
 
-test("the published engine WASM resolves and exports tearleads_engine_call", async () => {
+test("the published engine WASM resolves and exports tearleads_engine_proto_call", async () => {
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const wasmUrl = import.meta.resolve(
@@ -95,7 +95,8 @@ test("the published engine WASM resolves and exports tearleads_engine_call", asy
     readFileSync(fileURLToPath(wasmUrl)),
   );
   const exportNames = WebAssembly.Module.exports(wasmModule).map((e) => e.name);
-  expect(exportNames).toContain("tearleads_engine_call");
+  expect(exportNames).toContain("tearleads_engine_proto_call");
+  expect(exportNames).not.toContain("tearleads_engine_call");
 });
 `;
 

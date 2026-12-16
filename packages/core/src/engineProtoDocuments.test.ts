@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
   buildRestoreDocumentContentRequest,
@@ -11,33 +10,10 @@ import {
 import { createEngineProtoClients } from "./engineWasm";
 import {
   captureCoreErrorCode,
-  createBunSqliteAdapter,
-  createMemoryBlobStore,
-  loadEngineWasmModule,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
-import { EngineWasmHostImpl } from "./engineWasmHostImpl";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
-
-const MIGRATED_DOC_AND_SESSION_METHODS = [
-  "saveDocument",
-  "readDocument",
-  "deleteDocument",
-  "listDocuments",
-  "setDocumentContainerLinks",
-  "listDocumentContainerLinks",
-  "listDocumentHistory",
-  "purgeDocument",
-  "relinkDocument",
-  "restoreDocumentContent",
-  "runIndexBackfillBatch",
-  "inspectDocumentBlame",
-  "openDocumentSession",
-  "applyDocumentSessionEdit",
-  "closeDocumentSession",
-  "inspectDocumentHistory",
-] as const;
 
 describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity", () => {
   test("EngineWasmHost and NativeEngineHost match across document CRUD, relink, restore, blame, and sessions", async () => {
@@ -243,24 +219,6 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
     } finally {
       native.close();
       close();
-    }
-  });
-
-  test("wasm32 JSON dispatcher rejects all 16 migrated document & session methods as unknown_method", async () => {
-    const wasmModule = await loadEngineWasmModule();
-    const db = new Database(":memory:");
-    const impl = new EngineWasmHostImpl({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
-      wasmModule,
-    });
-    try {
-      for (const method of MIGRATED_DOC_AND_SESSION_METHODS) {
-        expect(() => impl.callJson(method, {})).toThrow(/unknown_method/i);
-      }
-    } finally {
-      impl.dispose();
-      db.close();
     }
   });
 

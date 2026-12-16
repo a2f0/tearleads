@@ -1,22 +1,22 @@
 //! Command handlers for durable device-first document relink (`relinkDocument`)
 //! and forward-only document content restore (`restoreDocumentContent`).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::crdt::document_shape::DocumentAttachment;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, RelinkDocumentInput, RelinkDocumentResult, RestoreDocumentInput,
     RestoreDocumentResult, RestoreDocumentSource, relink_document, restore_document_content,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_engine::editing::{RestoreDocumentPayload, RestoreDocumentRow};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_container_mutations::auto_enqueue_local_intents;
 use crate::commands_documents::{auto_enqueue_document_sync, derive_record_peer_id};
@@ -24,7 +24,7 @@ use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'static str, String)> {
     match params.get(field) {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -48,7 +48,7 @@ fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'sta
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_restore_attachments(
     raw: Option<&Value>,
 ) -> Result<Option<Vec<DocumentAttachment>>, (&'static str, String)> {
@@ -87,7 +87,7 @@ fn parse_restore_attachments(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'static str, String)> {
     let Some(obj) = raw.as_object() else {
         return Err(crate::cmd_errors::err_msg(
@@ -241,7 +241,7 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
     Ok(res)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
     host: &H,
@@ -330,7 +330,7 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     Ok(res)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_restore_document_content<H: EngineHostCallbacks>(
     host: &H,

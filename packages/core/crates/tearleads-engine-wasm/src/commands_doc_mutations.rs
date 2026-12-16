@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
@@ -26,7 +26,7 @@ use tearleads_engine::materializer::{
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -98,7 +98,7 @@ pub(crate) fn build_doc_record_core(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
     match att.get("byteLength") {
         None => Ok(0),
@@ -148,7 +148,7 @@ pub(crate) fn apply_document_mutations_core(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) struct ParsedJsonSaveMutations {
     pub(crate) text: Option<String>,
     pub(crate) fields: Option<tearleads_core::canonical::StringMap<Option<String>>>,
@@ -157,7 +157,7 @@ pub(crate) struct ParsedJsonSaveMutations {
     pub(crate) attachments_meta: Vec<AttachmentBlobProjectionRecord>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn parse_json_save_mutations(
     local_id: &str,
     params: &Value,
@@ -231,7 +231,7 @@ pub(crate) fn parse_json_save_mutations(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn parse_attachment_projections(
     local_id: &str,
     params: &Value,

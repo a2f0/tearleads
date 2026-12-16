@@ -40,11 +40,10 @@ function encSleb(n: number): number[] {
 }
 
 /**
- * Minimal valid WASM module matching the 7 `tearleads_engine_*` exports where
+ * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
  * `tearleads_engine_proto_call` returns valid Protobuf `RpcResponse` payloads
  * on calls #1 (`InstallBlobKey`) and #2 (`GetVersion`), and traps via
- * `unreachable` on call #3 (on either `tearleads_engine_call` or
- * `tearleads_engine_proto_call`).
+ * `unreachable` on call #3.
  */
 export function buildTrappingEngineWasm(): WebAssembly.Module {
   const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
@@ -91,7 +90,6 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
   const exportEntries: ReadonlyArray<[string, number, number]> = [
     ["memory", 0x02, 0],
     ["tearleads_engine_alloc", 0x00, 0],
-    ["tearleads_engine_call", 0x00, 1],
     ["tearleads_engine_free", 0x00, 2],
     ["tearleads_engine_proto_call", 0x00, 1],
     ["tearleads_engine_result_len", 0x00, 3],

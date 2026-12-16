@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -27,7 +27,7 @@ pub(crate) enum ContainerSyncStateKind {
 }
 
 impl ContainerSyncStateKind {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::LocalOnly => "local-only",
@@ -45,7 +45,7 @@ pub(crate) struct EnrichedContainerSummary<'a> {
     pub(crate) sync_state: ContainerSyncStateKind,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn encode_container_summary_with(
     c: &ContainerRecord,
     primary_document_id: Option<&str>,
@@ -288,7 +288,7 @@ pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
 
 /// JSON encoder wrapper over [`build_container_summaries`].
 #[inline(never)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
     storage: &mut S,
     containers: &[ContainerRecord],

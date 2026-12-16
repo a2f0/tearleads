@@ -52,10 +52,9 @@ as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 ## Host imports and WASM ABI
 
 [`wasm_abi.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)
-exposes 7 C exports (`tearleads_engine_alloc`, `tearleads_engine_free`,
-`tearleads_engine_call`, `tearleads_engine_proto_call`,
-`tearleads_engine_result_len`, `tearleads_engine_version_ptr`,
-`tearleads_engine_version_len`) and imports 5
+exposes 6 C exports (`tearleads_engine_alloc`, `tearleads_engine_free`,
+`tearleads_engine_proto_call`, `tearleads_engine_result_len`,
+`tearleads_engine_version_ptr`, `tearleads_engine_version_len`) and imports 5
 synchronous functions from `tearleads_host` (`host_sql_exec`, `host_blob_op`,
 `host_last_len`, `host_now_ms`, `host_random_bytes`), with zero `wasm-bindgen`
 glue.
@@ -111,7 +110,7 @@ Both `tearleads-engine-wasm` and `tearleads-native` serve `listSliceRevisions`
 and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
 `explorer`, `document-session`, `document-history`, `calendar`, `sync-queues`,
 `org-manager`, `favorites`, `contacts`, `system-monitor`; see
-[`commands_slices.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_slices.rs)).
+[`proto_slices.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_slices.rs)).
 
 - [`createEngineClient`](../../../packages/client-sdk/src/engine/engineClient.ts)
   provides a host-agnostic `useSyncExternalStore`-compatible cache with explicit
@@ -129,10 +128,11 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
     for in-process `NativeEngineHost` or `EngineWasmHost` handles.
   - [`createRemoteEngineTransport`](../../../packages/client-sdk/src/engine/remoteEngineTransport.ts)
     for WebView-to-native bridges in Electrobun
-    ([`electrobunNativeEngineClient.ts`](../../../packages/app-electrobun/src/renderer/electrobunNativeEngineClient.ts),
-    which routes migrated `tearleads.engine.*` services over binary Protobuf
-    via `callRawProto` and unmigrated commands over JSON-RPC) and Capacitor
-    ([`capacitorNativeEngineClient.ts`](../../../packages/app-capacitor/src/native/capacitorNativeEngineClient.ts)).
+    ([`electrobunNativeEngineClient.ts`](../../../packages/app-electrobun/src/renderer/electrobunNativeEngineClient.ts))
+    and Capacitor
+    ([`capacitorNativeEngineClient.ts`](../../../packages/app-capacitor/src/native/capacitorNativeEngineClient.ts)),
+    both routing all stateful `tearleads.engine.*` RPCs over binary Protobuf
+    via `callRawProto`.
 - [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx),
   [`useEngineSliceSnapshot`](../../../packages/app/src/providers/sdk/useTearleadsSubscription.ts),
   [`useOptionalEngineSlice`](../../../packages/app/src/providers/engine/useEngineSlice.ts),

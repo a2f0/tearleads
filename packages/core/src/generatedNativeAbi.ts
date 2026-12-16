@@ -2,7 +2,7 @@
 // Do not edit by hand; run: bun run --cwd packages/core generate:native-abi
 import { FFIType } from "bun:ffi";
 
-export const EXPECTED_NATIVE_ABI_VERSION = 5;
+export const EXPECTED_NATIVE_ABI_VERSION = 6;
 
 export const NATIVE_SYMBOLS = {
   tearleads_native_abi_version: {
@@ -166,10 +166,6 @@ export const NATIVE_SYMBOLS = {
       FFIType.ptr,
       FFIType.ptr,
     ],
-    returns: FFIType.i32,
-  },
-  tearleads_native_engine_call: {
-    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
     returns: FFIType.i32,
   },
   tearleads_native_engine_proto_call: {

@@ -2,61 +2,61 @@
 //! `listSliceRevisions`) and deterministic per-command dirty-slice attribution
 //! across all 10 canonical [`SliceId`] values.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::containers::get_container;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::documents::get_document_projection;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_viewmodels::slice::SliceId;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_limit, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_calendar_queries::cmd_query_calendar;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_contacts::cmd_list_contacts;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_containers::{
     cmd_list_containers, cmd_search_containers, encode_container_summaries,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_doc_lifecycle::{cmd_list_document_container_links, cmd_list_document_history};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_documents::{cmd_list_documents, cmd_read_document};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_org::{
     cmd_list_local_intents, cmd_list_local_sync_notices, cmd_list_org_sync_pauses,
     cmd_list_security_incidents,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_org_read_model::cmd_get_org_read_model;
 use crate::commands_pending_writes::count_orphaned_documents;
 use crate::commands_projection::{count_pending_downloads, count_recovery_folders};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands_queries::{cmd_search_documents, encode_rich_document_summaries};
 use crate::host_bridge::EngineHostCallbacks;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 const MAX_FAVORITE_IDS: usize = 500;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn take_field(mut obj: Value, key: &str) -> Value {
     obj.as_object_mut()
         .and_then(|m| m.remove(key))
         .unwrap_or(Value::Null)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_slice_revisions(state: &WasmEngineState) -> Value {
     let entries: Vec<Value> = state
         .all_slice_revisions()
@@ -66,7 +66,7 @@ pub(crate) fn cmd_list_slice_revisions(state: &WasmEngineState) -> Value {
     json!({ "revisions": entries })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_optional_id_list<'a>(
     params: &'a Value,
     field: &str,
@@ -104,7 +104,7 @@ fn parse_optional_id_list<'a>(
     Ok(ids)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_runtime_slice<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
@@ -163,7 +163,7 @@ pub(crate) fn resolve_orphaned_document_count<H: EngineHostCallbacks>(
     Ok(count)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_explorer_slice<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -199,7 +199,7 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_document_session_slice<H: EngineHostCallbacks>(
     host: &H,
     slice_params: &Value,
@@ -221,7 +221,7 @@ fn build_document_session_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_document_history_slice<H: EngineHostCallbacks>(
     host: &H,
     slice_params: &Value,
@@ -233,7 +233,7 @@ fn build_document_history_slice<H: EngineHostCallbacks>(
     Ok(json!({ "localId": local_id, "updates": take_field(history, "updates") }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_calendar_slice<H: EngineHostCallbacks>(
     host: &H,
     slice_params: &Value,
@@ -251,7 +251,7 @@ fn build_calendar_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_sync_queues_slice<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -273,7 +273,7 @@ fn build_sync_queues_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_org_manager_slice<H: EngineHostCallbacks>(
     host: &H,
     slice_params: &Value,
@@ -296,7 +296,7 @@ fn build_org_manager_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_favorites_slice<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -328,7 +328,7 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
     Ok(json!({ "containers": containers, "documents": documents }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn build_system_monitor_slice<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
@@ -353,7 +353,7 @@ fn build_system_monitor_slice<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_get_slice_snapshot<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

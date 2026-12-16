@@ -21,8 +21,8 @@ rules, see [Rust standards](rust-standards.md).
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
-| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 7 `tearleads_engine_*` exports (including `tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving domain/sync commands and all 10 live SQLite-backed ViewModel slices (≤ 2,415,000 B gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v5 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and optional Capacitor iOS/Android builds |
+| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,430,000 B gzip) |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v6 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and optional Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
@@ -47,7 +47,7 @@ rules, see [Rust standards](rust-standards.md).
    `Cache-Control: no-cache`) and Electrobun worker fallbacks via
    `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
-3. **Native C ABI v5 (`tearleads-native` — `@tearleads/core/native`)**: built
+3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
    from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))
    into both
    [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)
@@ -55,9 +55,8 @@ rules, see [Rust standards](rust-standards.md).
    [`include/tearleads_native.h`](../../packages/core/include/tearleads_native.h),
    exposing both low-level SQLite/AEAD/keychain symbols and the unified Rust
    engine handle bus (`openNativeMemoryEngine`, `openNativePersistentEngine`,
-   `NativeEngineHost.callRawJson`, `NativeEngineHost.callRawProto`,
-   `createEngineProtoClients`, `createAsyncEngineProtoClients`, and
-   `createAsyncEngineHost`).
+   `NativeEngineHost.callRawProto`, `createEngineProtoClients`,
+   `createAsyncEngineProtoClients`, and `createAsyncEngineHost`).
    - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
      `tearleads_native.dll` in the Bun main process for native SQLite, atomic
      disk blobs, and native Rust engine handles

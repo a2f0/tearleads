@@ -3,28 +3,28 @@
 
 use std::collections::BTreeSet;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::containers::{
     ContainerRecord, count_pending_container_intents, delete_containers_cascade, get_container,
     list_child_containers, upsert_container,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::containers::{
     TombstoneReason, list_all_containers, record_container_tombstone,
 };
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::repos::search::{
     delete_container_search_entry, upsert_container_search_entry,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) use crate::commands_containers_summary::encode_container_summaries;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -47,7 +47,7 @@ pub(crate) fn upsert_container_core<H: EngineHostCallbacks>(
     .map_err(crate::cmd_errors::repo_err)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -83,7 +83,7 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     Ok(json!({ "id": id }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -110,7 +110,7 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -127,7 +127,7 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containers": items }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -243,7 +243,7 @@ pub(crate) fn delete_containers_core<H: EngineHostCallbacks>(
 /// intent). Refuses containers belonging to a paused org or carrying pending
 /// local intents unless `force: true` is passed. `deletedCount` counts every
 /// existing container removed across the deleted subtree(s).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -277,7 +277,7 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -290,7 +290,7 @@ pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containerIds": ids }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn cmd_record_container_tombstone<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

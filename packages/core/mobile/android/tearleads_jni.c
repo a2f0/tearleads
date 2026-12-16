@@ -154,7 +154,7 @@ Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineOpenPersistent(
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineCall(
+Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineProtoCall(
     JNIEnv *env, jclass clazz, jlong handle, jbyteArray req_arr) {
   (void)clazz;
   if (req_arr == NULL) {
@@ -172,7 +172,7 @@ Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineCall(
   }
   uint64_t out_ptr = 0;
   uint64_t out_len = 0;
-  int32_t rc = tearleads_native_engine_call(
+  int32_t rc = tearleads_native_engine_proto_call(
       (uint64_t)handle, (const uint8_t *)req_bytes, (uint64_t)req_len, &out_ptr,
       &out_len);
   (*env)->ReleaseByteArrayElements(env, req_arr, req_bytes, JNI_ABORT);

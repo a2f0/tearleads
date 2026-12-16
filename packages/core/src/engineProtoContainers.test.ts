@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
@@ -19,18 +18,14 @@ import {
 } from "./engineWasm";
 import {
   captureCoreErrorCode,
-  createBunSqliteAdapter,
-  createMemoryBlobStore,
-  loadEngineWasmModule,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
-import { EngineWasmHostImpl } from "./engineWasmHostImpl";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { SyncStatusSchema } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { openNativeMemoryEngine } from "./native";
 
 describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => {
-  test("WASM gates migrated container JSON methods off while EngineWasmHost and NativeEngineHost match over Protobuf", async () => {
+  test("EngineWasmHost and NativeEngineHost match across container RPCs over Protobuf", async () => {
     const { close, host } = await openMemoryEngineWasmHost();
     const native = openNativeMemoryEngine({
       runtimePeerSeed: "ctr-proto-native-seed",
@@ -137,46 +132,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
     } finally {
       native.close();
       close();
-    }
-  });
-
-  test("wasm32 JSON dispatcher rejects migrated container methods as unknown_method", async () => {
-    const wasmModule = await loadEngineWasmModule();
-    const db = new Database(":memory:");
-    const impl = new EngineWasmHostImpl({
-      blobs: createMemoryBlobStore(),
-      database: createBunSqliteAdapter(db),
-      wasmModule,
-    });
-    try {
-      for (const method of [
-        "bootstrapLocalRootContainer",
-        "getContainer",
-        "listContainers",
-        "listChildContainers",
-        "upsertContainer",
-        "deleteContainers",
-        "searchContainers",
-        "recordContainerTombstone",
-        "setContainerPrimaryDocument",
-        "listRecoveryFolders",
-        "discardRecoveryFolder",
-        "createChildContainer",
-        "ensureSystemContainer",
-        "renameContainer",
-        "setContainerIcon",
-        "moveContainer",
-        "cancelContainerMove",
-        "discardBlockedContainerCreate",
-        "deleteContainer",
-        "purgeContainer",
-        "emptyTrash",
-      ]) {
-        expect(() => impl.callJson(method, {})).toThrow(/unknown_method/i);
-      }
-    } finally {
-      impl.dispose();
-      db.close();
     }
   });
 

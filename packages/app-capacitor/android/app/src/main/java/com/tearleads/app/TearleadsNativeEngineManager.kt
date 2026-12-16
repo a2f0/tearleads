@@ -9,7 +9,7 @@ import java.util.Base64
 internal interface TearleadsEngineBackend {
     fun openMemory(): Long
     fun openPersistent(databaseFile: String, key: ByteArray, blobDirectory: String): Long
-    fun call(handle: Long, requestJson: ByteArray): ByteArray
+    fun callProto(handle: Long, requestBytes: ByteArray): ByteArray
     fun close(handle: Long)
 }
 
@@ -19,7 +19,7 @@ internal interface TearleadsEngineBackend {
  * Android native libraries compile and pass JVM unit tests cleanly.
  */
 internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
-    private const val EXPECTED_ABI_VERSION = 5
+    private const val EXPECTED_ABI_VERSION = 6
 
     val isAvailable: Boolean = loadLibraries()
 
@@ -47,7 +47,7 @@ internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
     ): Long
 
     @JvmStatic
-    external fun nativeEngineCall(handle: Long, requestJson: ByteArray): ByteArray
+    external fun nativeEngineProtoCall(handle: Long, requestBytes: ByteArray): ByteArray
 
     @JvmStatic
     external fun nativeEngineClose(handle: Long)
@@ -68,9 +68,9 @@ internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
             )
         }
 
-    override fun call(handle: Long, requestJson: ByteArray): ByteArray =
+    override fun callProto(handle: Long, requestBytes: ByteArray): ByteArray =
         wrapNativeCall("Native engine command failed.") {
-            nativeEngineCall(handle, requestJson)
+            nativeEngineProtoCall(handle, requestBytes)
         }
 
     override fun close(handle: Long) {
@@ -165,7 +165,7 @@ internal class TearleadsNativeEngineManager(
             when (method) {
                 "ping" -> "{\"ok\":true,\"message\":\"pong\"}"
                 "open" -> handleOpen(connectionId, paramsJson)
-                "call" -> handleCall(connectionId, paramsJson)
+                "callProto" -> handleCallProto(connectionId, paramsJson)
                 "close" -> {
                     closeConnection(connectionId)
                     "{\"ok\":true}"
@@ -218,23 +218,10 @@ internal class TearleadsNativeEngineManager(
     }
 
     private fun installBlobKey(handle: Long, blobKeyBytes: ByteArray, blobNamespace: String) {
-        val encoded = Base64.getEncoder().encodeToString(blobKeyBytes)
-        val reqObj = JSONObject()
-            .put("method", "installBlobKey")
-            .put(
-                "params",
-                JSONObject()
-                    .put("blobKeyBase64", encoded)
-                    .put("blobNamespace", blobNamespace),
-            )
-        val reqBytes = reqObj.toString().toByteArray(Charsets.UTF_8)
+        val reqBytes = encodeInstallBlobKeyRpcRequest(blobKeyBytes, blobNamespace)
         try {
-            val respBytes = backend.call(handle, reqBytes)
-            val respObj = JSONObject(String(respBytes, Charsets.UTF_8))
-            if (!respObj.optBoolean("ok", false)) {
-                val errMsg = respObj.optString("message", "Failed to install native engine blob key.")
-                throw TearleadsEngineStorageException(false, errMsg)
-            }
+            val respBytes = backend.callProto(handle, reqBytes)
+            assertInstallBlobKeyRpcResponse(respBytes)
         } finally {
             reqBytes.fill(0)
         }
@@ -332,30 +319,49 @@ internal class TearleadsNativeEngineManager(
         }
     }
 
-    private fun handleCall(connectionId: String, paramsJson: String?): String {
+    private fun handleCallProto(connectionId: String, paramsJson: String?): String {
         val active = connections[connectionId]
             ?: return encodeEngineJsonError(ENGINE_NOT_OPEN_MESSAGE)
-        val obj = parseJsonObject(paramsJson, "Engine call params")
-        val requestJson = obj.opt("requestJson") as? String
-        if (requestJson.isNullOrEmpty()) {
-            throw TearleadsEngineStorageException(true, "Engine call requires a non-empty requestJson string.")
+        val obj = parseJsonObject(paramsJson, "Engine callProto params")
+        val requestBase64 = obj.opt("requestBase64") as? String
+        if (requestBase64.isNullOrEmpty()) {
+            throw TearleadsEngineStorageException(
+                true,
+                "Engine callProto requires a non-empty requestBase64 string.",
+            )
         }
-        val requestBytes = requestJson.toByteArray(Charsets.UTF_8)
+        val requestBytes = try {
+            Base64.getDecoder().decode(requestBase64)
+        } catch (error: IllegalArgumentException) {
+            throw TearleadsEngineStorageException(
+                true,
+                "Engine callProto requestBase64 must be valid base64.",
+                error,
+            )
+        }
+        var responseBytes: ByteArray? = null
         try {
+            if (requestBytes.isEmpty()) {
+                throw TearleadsEngineStorageException(
+                    true,
+                    "Engine callProto requires a non-empty requestBase64 payload.",
+                )
+            }
             if (requestBytes.size > MAX_ENGINE_REQUEST_BYTES) {
                 throw TearleadsEngineStorageException(
                     true,
-                    "Engine call request exceeds $MAX_ENGINE_REQUEST_BYTES bytes.",
+                    "Engine callProto request exceeds $MAX_ENGINE_REQUEST_BYTES bytes.",
                 )
             }
-            val responseBytes = backend.call(active.handle, requestBytes)
-            val responseJson = String(responseBytes, Charsets.UTF_8)
+            responseBytes = backend.callProto(active.handle, requestBytes)
+            val responseBase64 = Base64.getEncoder().encodeToString(responseBytes)
             return JSONObject()
                 .put("ok", true)
-                .put("responseJson", responseJson)
+                .put("responseBase64", responseBase64)
                 .toString()
         } finally {
             requestBytes.fill(0)
+            responseBytes?.fill(0)
         }
     }
 
