@@ -8,6 +8,7 @@ use tearleads_client::ports::{HttpMethod, WebSocketFrame};
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
+use tearleads_proto::engine::v1::SessionStanding as ProtoSessionStanding;
 use tearleads_proto::engine::v1::{
     CancelTimerEffect, CloseWebSocketEffect, ConnectWebSocketEffect, ContainerProjectionEntry,
     ContainerProjectionFailure, ContainerProjectionResultItem,
@@ -20,6 +21,7 @@ use tearleads_proto::engine::v1::{
     container_projection_result_item, host_effect, send_web_socket_effect, sync_workflow_result,
 };
 
+use crate::session_renewal::SessionStanding;
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn encode_http_method(method: HttpMethod) -> i32 {
@@ -336,6 +338,13 @@ pub(crate) fn encode_sync_status_proto(
         SyncEngineLifecycle::Active => SyncLifecycle::Active,
         SyncEngineLifecycle::LoggedOut => SyncLifecycle::LoggedOut,
     };
+    let session_standing = match rt.session_renewal.standing() {
+        SessionStanding::Usable { .. } => ProtoSessionStanding::Usable,
+        SessionStanding::Due { .. } | SessionStanding::Renewing { .. } => {
+            ProtoSessionStanding::Renewing
+        }
+        SessionStanding::HostSignInRequired => ProtoSessionStanding::SignInRequired,
+    };
     let realtime_state = match rt.engine.realtime().connection_state() {
         RealtimeConnectionState::Disconnected { .. } => RealtimeState::Disconnected,
         RealtimeConnectionState::Connecting { .. } => RealtimeState::Connecting,
@@ -394,5 +403,7 @@ pub(crate) fn encode_sync_status_proto(
         ),
         last_workflow_result: workflow_result.and_then(encode_workflow_result),
         effects: effects.iter().filter_map(encode_host_effect).collect(),
+        renewed_session_workflow_id: rt.session_renewal.renewed_workflow_id(),
+        session_standing: session_standing.into(),
     }
 }

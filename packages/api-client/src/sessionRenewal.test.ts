@@ -198,6 +198,36 @@ test("a second expiry cannot replace verification of the provisional bearer", as
   expect(credential()).toBe(true);
 });
 
+test("a verified renewal continues the sign-in that an unexplained token ends", () => {
+  let token = "original";
+  const tracker = new SessionRenewalTracker(() => token);
+  const credential = tracker.captureCredential();
+  token = "renewed";
+  tracker.tokenRenewed("original", token);
+  expect(tracker.currentToken("original")).toBe("renewed");
+  expect(credential()).toBe(true);
+  token = "unexplained";
+  tracker.tokenChanged();
+  expect(tracker.currentToken("original")).toBeNull();
+  expect(tracker.currentToken("renewed")).toBeNull();
+  expect(credential()).toBe(false);
+});
+
+test("an unexplained token cannot borrow a verified renewal before it", async () => {
+  let token = "original";
+  const tracker = new SessionRenewalTracker(() => token);
+  const credential = tracker.captureCredential();
+  await tracker.renew(() => {
+    token = "renewed";
+    tracker.tokenRenewed("original", token);
+    token = "unexplained";
+    tracker.tokenChanged();
+    return true;
+  });
+  expect(tracker.currentToken("original")).toBeNull();
+  expect(credential()).toBe(false);
+});
+
 test("credentials captured during a renewal belong to its initiating bearer", async () => {
   let token = "original";
   const tracker = new SessionRenewalTracker(() => token);

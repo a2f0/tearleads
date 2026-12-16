@@ -2,20 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
+import type { Tearleads } from "../../Tearleads";
 import type { EngineShellSessionRenewer } from "../session/engineShellSession";
 import { createEngineRuntimeShell } from "./engineRuntimeShell";
 
-function startTicketServer() {
+function startTicketServer(beforeRefusal: () => unknown = () => undefined) {
   const seenAuthHeaders: Array<string | null> = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const auth = request.headers.get("authorization");
       seenAuthHeaders.push(auth);
       if (auth === "Bearer fresh-token") {
         return Response.json({ ticket: "ticket-renewed" });
       }
+      await beforeRefusal();
       return Response.json(
         {
           code: SESSION_ERROR_CODES.refreshRequired,
@@ -52,6 +54,53 @@ function createSignedInShell(input: {
 }
 
 describe("createEngineRuntimeShell 401 session renewal", () => {
+  const renewedAs = (authToken: string) => ({ authToken, userId: "user-1" });
+
+  test.each<
+    [string, { before?: (shell: Tearleads) => unknown; during?: string }]
+  >([
+    [
+      "the engine's renewal is adopted before its refusal arrives",
+      {
+        before: (shell) =>
+          shell.session.adoptRenewal("stale-token", renewedAs("fresh-token")),
+      },
+    ],
+    [
+      "the host signs in for the engine before its refusal arrives",
+      { before: (shell) => shell.session.renewExpired() },
+    ],
+    [
+      "a renewal is adopted while the host signs in",
+      { during: "adopted-token" },
+    ],
+  ])("retries a request when %s", async (_name, { before, during }) => {
+    const { seenAuthHeaders, server } = startTicketServer(() =>
+      before?.(shell),
+    );
+    const shell: Tearleads = createSignedInShell({
+      apiBaseUrl: server.url.origin,
+      onSessionExpired: async () => {
+        if (during) {
+          shell.session.adoptRenewal("stale-token", renewedAs(during));
+        }
+        return { context: renewedAs("fresh-token"), status: "renewed" };
+      },
+    });
+    try {
+      await expect(shell.requestWebSocketTicket()).resolves.toBe(
+        "ticket-renewed",
+      );
+      expect(seenAuthHeaders).toEqual([
+        "Bearer stale-token",
+        "Bearer fresh-token",
+      ]);
+    } finally {
+      shell.dispose();
+      await server.stop(true);
+    }
+  });
+
   test("renews an expired token in place, preserves domainScope, and retries the request", async () => {
     const { seenAuthHeaders, server } = startTicketServer();
     let renewalCalls = 0;
@@ -84,6 +133,25 @@ describe("createEngineRuntimeShell 401 session renewal", () => {
       expect(shell.session.authToken).toBe("fresh-token");
       expect(shell.session.isAuthenticated).toBe(true);
       expect(shell.domainScope).toBe(scopeBefore);
+    } finally {
+      shell.dispose();
+      await server.stop(true);
+    }
+  });
+
+  test("does not retry under a token that no renewal explains", async () => {
+    const { seenAuthHeaders, server } = startTicketServer();
+    const shell: Tearleads = createSignedInShell({
+      apiBaseUrl: server.url.origin,
+      onSessionExpired: async () => {
+        shell.session.setAuthToken("fresh-token");
+        return { status: "refused" };
+      },
+    });
+    try {
+      await expect(shell.requestWebSocketTicket()).resolves.toBeNull();
+      expect(seenAuthHeaders).toEqual(["Bearer stale-token"]);
+      expect(shell.session.authToken).toBe("fresh-token");
     } finally {
       shell.dispose();
       await server.stop(true);

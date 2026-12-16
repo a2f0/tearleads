@@ -256,6 +256,16 @@ export interface EngineWasmOrganizationMembership {
   readonly leaveRequestedAt: string | null;
 }
 
+/**
+ * Whether the API still accepts the engine's session. While it is `renewing`
+ * the engine is replacing a refused session and a host must not sign in;
+ * `sign_in_required` means that the engine needs the host to.
+ */
+export type EngineWasmSessionStanding =
+  | "renewing"
+  | "sign_in_required"
+  | "usable";
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -277,6 +287,13 @@ export interface EngineWasmSyncStatus {
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
+  /**
+   * Set after the engine replaced a refused session by itself. Collect the new
+   * session with `takeRemoteWorkflowResult`, passing the replaced token as the
+   * claim token.
+   */
+  readonly renewedSessionWorkflowId?: number | null;
+  readonly sessionStanding?: EngineWasmSessionStanding;
 }
 
 export interface EngineWasmSyncLogoutOptions {

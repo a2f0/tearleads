@@ -85,8 +85,6 @@ pub enum RealtimeOutcomeKind {
     Normal,
     /// Initial `known_containers_ack` barrier just latched.
     InitialAcknowledged,
-    /// Socket closed with `1008`/`1013` (session revoked/unverified).
-    NeedsSessionReauth,
     /// Incoming frame was malformed, binary, or unknown and dropped fail-closed.
     DroppedMalformed,
 }
@@ -95,7 +93,7 @@ pub enum RealtimeOutcomeKind {
 /// WebSocket lifecycle transitions or incoming frames.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RealtimeEffects {
-    /// Closed lifecycle/frame outcome (`Normal`, `InitialAcknowledged`, `NeedsSessionReauth`, `DroppedMalformed`).
+    /// Closed lifecycle/frame outcome (`Normal`, `InitialAcknowledged`, `DroppedMalformed`).
     pub outcome: RealtimeOutcomeKind,
     /// Whether a root-lane container crawl is owed (`SharedWithYou` or initial ack).
     pub crawl_root_lane: bool,
@@ -344,6 +342,14 @@ impl ReconnectCrawlTracker {
         self.slot = ReconnectCrawlSlot::None;
         self.refresh =
             transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::RuntimeChanged).next;
+    }
+
+    /// Makes the crawl owed again after `crawl_id` was cut short, so the one
+    /// that replaces it can settle catch-up.
+    pub(super) fn interrupt_crawl(&mut self, crawl_id: u64) {
+        if self.slot == (ReconnectCrawlSlot::Crawling { crawl_id }) {
+            self.on_socket_close();
+        }
     }
 
     pub(super) fn on_stop(&mut self) {

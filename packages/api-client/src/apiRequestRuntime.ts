@@ -142,10 +142,17 @@ export class ApiRequestRuntime {
     this.onPaymentRequired = handler;
   }
 
-  setAuthToken(token: string | null, boundary?: SessionBoundary): boolean {
-    const changed = Boolean(boundary) || this.authToken !== token;
+  setAuthToken(
+    token: string | null,
+    boundary?: SessionBoundary,
+    renewed = false,
+  ): boolean {
+    const from = this.authToken;
+    const changed = Boolean(boundary) || from !== token;
     if (boundary) this.requestFailuresByKey.clear();
-    if (changed) this.sessionRenewals.tokenChanged(boundary);
+    if (changed && renewed && !boundary && from && token)
+      this.sessionRenewals.tokenRenewed(from, token);
+    else if (changed) this.sessionRenewals.tokenChanged(boundary);
     this.authToken = token;
     return changed;
   }

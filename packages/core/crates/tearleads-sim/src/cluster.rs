@@ -250,7 +250,7 @@ impl SimCluster {
                     }
                     if partitioned {
                         dev.ws.force_drop();
-                        dev.engine.on_ws_close(Some(1006), dev.clock.now_ms());
+                        dev.engine.on_ws_close(dev.clock.now_ms());
                     }
                 }
             }

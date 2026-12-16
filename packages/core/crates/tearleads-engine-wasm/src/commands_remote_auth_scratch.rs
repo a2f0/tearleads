@@ -4,8 +4,10 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
+use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::http::SessionContext;
+use zeroize::Zeroizing;
 
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -16,8 +18,27 @@ pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
 /// unrepresentable).
 pub(crate) enum AuthSessionTransition {
     Unchanged,
-    Install(Box<SessionContext>),
+    Install {
+        session: Box<SessionContext>,
+        /// Lets the engine renew this session without a two-factor code.
+        two_factor_device_token: Option<Zeroizing<String>>,
+    },
     Clear,
+}
+
+impl AuthSessionTransition {
+    /// Installs a finished sign-in, keeping the trusted-device token the server
+    /// issued or else the one the sign-in `presented`.
+    pub(crate) fn install(authed: &AuthenticatedSession, presented: Option<&str>) -> Self {
+        Self::Install {
+            session: Box::new(authed.session.clone()),
+            two_factor_device_token: authed
+                .two_factor_device_token
+                .as_deref()
+                .or(presented)
+                .map(|token| Zeroizing::new(token.to_owned())),
+        }
+    }
 }
 
 /// Transactional scratch copy of in-memory auth runtime state mutated during
@@ -105,12 +126,17 @@ impl AuthRuntimeScratch {
             rt.primed_bootstrap = Some(primed);
         }
         match self.session_transition {
-            AuthSessionTransition::Install(session) => {
+            AuthSessionTransition::Install {
+                session,
+                two_factor_device_token,
+            } => {
                 if rt.engine.lifecycle() != SyncEngineLifecycle::Active {
                     return SessionInstallOutcome::Skipped {
                         reason: "sync_engine_not_active",
                     };
                 }
+                rt.session_renewal
+                    .trust_device(&session.user_id, two_factor_device_token);
                 if rt.engine.config().user_id != session.user_id {
                     if let Some(ticket) = session.login_ws_ticket {
                         rt.pending_login_ws_ticket = Some((session.user_id, session.token, ticket));

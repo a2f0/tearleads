@@ -30,7 +30,9 @@ export type EngineShellSessionRenewalResult =
   | {
       readonly signInRefusal?: "device_removed" | null | undefined;
       readonly status: "refused";
-    };
+    }
+  /** The engine is still renewing, so the session stays as it is for now. */
+  | { readonly status: "pending" };
 
 export type EngineShellSessionRenewer =
   () => Promise<EngineShellSessionRenewalResult | null>;
@@ -275,42 +277,55 @@ export class EngineShellSession implements Session {
       this.clearRenewalRefused();
       return false;
     }
-    let outcome: EngineShellSessionRenewalResult | null;
-    try {
-      outcome = await renewer();
-    } catch {
-      if (isCurrent()) {
-        this.clearRenewalRefused();
-      }
-      return false;
-    }
+    const outcome = await renewer().catch(() => null);
     if (!isCurrent()) {
       return false;
     }
-    if (outcome?.status !== "renewed") {
-      this.clearRenewalRefused(outcome?.signInRefusal ?? null);
-      return false;
-    }
-    const nextToken = outcome.context.authToken;
-    const nextUserId = outcome.context.userId;
+    // The host's own sign-in came last, so it wins over an adopted renewal.
     if (
-      typeof nextToken !== "string" ||
-      nextToken.length === 0 ||
-      nextToken === snapshotAtStart.authToken ||
-      (snapshotAtStart.userId !== null &&
-        nextUserId !== undefined &&
-        nextUserId !== snapshotAtStart.userId)
+      outcome?.status === "renewed" &&
+      this.commitRenewal(snapshotAtStart, outcome.context)
     ) {
-      this.clearRenewalRefused();
+      return true;
+    }
+    if (this.authToken !== snapshotAtStart.authToken) {
+      // The outcome is about a session that was replaced meanwhile. Only an
+      // adopted renewal continues it; any other token ends its requests.
+      return sessionLifetime(this).lastRenewal?.authToken === this.authToken;
+    }
+    if (outcome?.status !== "pending") {
+      this.clearRenewalRefused(
+        outcome?.status === "refused" ? outcome.signInRefusal : null,
+      );
+    }
+    return false;
+  }
+
+  adoptRenewal(replacedToken: string, renewed: SessionContext): boolean {
+    return (
+      this.authToken === replacedToken &&
+      this.commitRenewal(this.snapshotValue, renewed)
+    );
+  }
+
+  /** Replaces `previous` in place, unless `context` is not its renewal. */
+  private commitRenewal(
+    previous: SessionSnapshot,
+    context: SessionContext,
+  ): boolean {
+    const { authToken, userId } = context;
+    if (
+      typeof authToken !== "string" ||
+      authToken.length === 0 ||
+      authToken === previous.authToken ||
+      (previous.userId !== null &&
+        userId !== undefined &&
+        userId !== previous.userId)
+    ) {
       return false;
     }
     this.commitContext(
-      {
-        ...outcome.context,
-        authToken: nextToken,
-        isAuthenticated: true,
-        signInRefusal: null,
-      },
+      { ...context, authToken, isAuthenticated: true, signInRefusal: null },
       "renewal",
     );
     return true;
@@ -380,9 +395,10 @@ export class EngineShellSession implements Session {
       this.dependencies.api.setAuthToken(next.authToken, {
         verifiedTicket,
         boundary,
+        renewed: kind === "renewal",
       });
+      lifetime.lastRenewal = kind === "renewal" ? next : null;
     }
-    lifetime.lastRenewal = kind === "renewal" ? next : null;
     if (!retired && sessionSnapshotsEqual(previous, next)) {
       return;
     }

@@ -46,6 +46,7 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
         ...pbVarintField(1, 1), // SYNC_LIFECYCLE_ACTIVE
         ...pbVarintField(2, 1), // authenticated = true
         ...pbVarintField(4, 1), // REALTIME_STATE_DISCONNECTED
+        ...pbVarintField(21, 1), // SESSION_STANDING_USABLE
         ...effectBytesList.flatMap((effect) => pbBytes(19, effect)),
       ];
       return rpcOk(pbBytes(1, status));

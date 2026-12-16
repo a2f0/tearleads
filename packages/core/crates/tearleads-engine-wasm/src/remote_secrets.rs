@@ -188,6 +188,7 @@ pub(crate) fn redact_sensitive_workflow_payload(value: &Value) -> (Value, bool) 
 /// One unclaimed remote workflow result whose raw JSON bytes are zeroized on
 /// drop, claim, logout, or session clear, and bound to the initiating caller's
 /// `claim_token_digest`.
+#[derive(Clone)]
 pub(crate) struct StoredSensitiveWorkflowResult {
     pub(crate) workflow_id: u64,
     claim_token_digest: [u8; 32],
@@ -220,6 +221,9 @@ pub(crate) struct RemoteResultMeta {
 #[derive(Debug, Default)]
 pub(crate) struct SensitiveWorkflowStash {
     entries: VecDeque<StoredSensitiveWorkflowResult>,
+    /// Session the engine renewed on its own. Unlike `entries` it can be claimed
+    /// repeatedly: every tab sharing this engine held the replaced token.
+    handover: Option<StoredSensitiveWorkflowResult>,
 }
 
 impl SensitiveWorkflowStash {
@@ -252,6 +256,11 @@ impl SensitiveWorkflowStash {
         workflow_id: u64,
         claim_token_digest: &[u8; 32],
     ) -> Option<StoredSensitiveWorkflowResult> {
+        if let Some(handover) = self.handover.as_ref().filter(|e| {
+            e.workflow_id == workflow_id && ct_eq_32(&e.claim_token_digest, claim_token_digest)
+        }) {
+            return Some(handover.clone());
+        }
         let pos = self.entries.iter().position(|e| {
             e.workflow_id == workflow_id && ct_eq_32(&e.claim_token_digest, claim_token_digest)
         })?;
@@ -260,6 +269,29 @@ impl SensitiveWorkflowStash {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.handover = None;
+    }
+
+    /// Keeps a finished session renewal claimable by every host.
+    pub(crate) fn retain_for_handover(&mut self, workflow_id: u64) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|e| e.workflow_id == workflow_id)
+        {
+            self.handover = self.entries.remove(pos);
+        }
+    }
+
+    pub(crate) fn clear_handover(&mut self) {
+        self.handover = None;
+    }
+
+    /// Whether `token` is the one the current handover replaced.
+    pub(crate) fn handover_replaced(&self, token: &str) -> bool {
+        self.handover
+            .as_ref()
+            .is_some_and(|e| ct_eq_32(&e.claim_token_digest, &sha256_bytes(token.as_bytes())))
     }
 
     pub(crate) fn finalize_result(

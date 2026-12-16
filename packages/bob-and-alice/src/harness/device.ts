@@ -15,7 +15,6 @@ import {
 } from "@tearleads/crypto";
 import {
   type BunExecSql,
-  bindEngineRenewalShell,
   createBunExecSql,
   createDeviceStorage,
   createEngineBackedBlobStore,
@@ -28,6 +27,7 @@ import {
   readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
   restoreDeviceBackupBytes,
+  shellByClient,
   syncLiveEngineCredentials,
   waitForEngineIdle,
 } from "./engineDeviceHost";
@@ -153,7 +153,7 @@ export class Device {
       if (keys) {
         await shell.identity.setKeyPairs(keys);
       }
-      bindEngineRenewalShell(engine, shell);
+      shellByClient.set(engine, shell);
       const { sdk } = assembleEngineSdk({ engine, origin, shell, storage });
       return new Device(label, sdk, engine, storage, origin, keys);
     } catch (error) {
