@@ -731,9 +731,12 @@ and canonically sorts `exdates`.
 `tearleads.deviceFirst.open().documentIndexes`
 ([`DocumentIndexes`](../../../packages/client-sdk/src/client/deviceFirst/index.ts))
 exposes the typed document index contract (`DocumentIndexesSnapshot`,
-`DocumentIndexSnapshot`, `DocumentIndexState`). Search and calendar indexes are
-maintained inside the Rust client engine (`tearleads-client` /
-`tearleads-engine`).
+`DocumentIndexSnapshot`, `DocumentIndexState`: `idle`, `indexing`, `ready`, or
+`error`, plus a monotonic `revision` that advances when a completed pass may
+have changed query results). `retain()` nests and returns a release function;
+`subscribe(listener)` observes snapshot updates and `requestRefresh()` requests
+a fresh pass. Search and calendar index maintenance runs inside the Rust client
+engine (`tearleads-client` / `tearleads-engine`).
 
 ### Local backup
 
@@ -746,9 +749,12 @@ maintained inside the Rust client engine (`tearleads-client` /
 and the [`BackupByteSource`](../../../packages/client-sdk/src/data/backup/backupTypes.ts),
 [`BackupProgress`](../../../packages/client-sdk/src/data/backup/backupTypes.ts),
 and [`BackupSummary`](../../../packages/client-sdk/src/data/backup/backupTypes.ts)
-contracts describe the streamed `.tbu` local backup format; export and restore
-execution live in the Rust client engine. See
-[backup-and-restore.md](../../backup-and-restore.md).
+contracts describe the streamed `.tbu` local backup format (PBKDF2-HMAC-SHA-256
+and per-chunk AES-256-GCM authenticated framing, with strict format-version and
+terminal security-anchor conflict checks). Export and restore execution live in
+the Rust client engine
+([`tearleads-engine/src/backup`](../../../packages/core/crates/tearleads-engine/src/backup/mod.rs)).
+See [backup-and-restore.md](../../backup-and-restore.md).
 
 ### Two-factor sign-in
 
